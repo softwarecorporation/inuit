@@ -344,6 +344,11 @@ in `--tree` and `--after-tree` reports names, paths, rectangles in points,
 focus, disabled and pressed states, and each input's value. On macOS the
 view exposes the controls to AppKit. `handle.activate("launch-at-login")`
 queues a tap for the next frame. Pass the full path when keys repeat.
+
+Every node has a key and a path of its own. A child of a loop whose body has
+several children is named from the item of its turn and its place in the body,
+as `rows[1].#0` is. A child of a conditional that would share a name with a
+sibling is named from the conditional's place and its own, as `#1.#0` is.
 Wrappers around `ScreenFrames` should forward `Frames::accessibility`.
 
 Enter, Escape and the four arrows give lines like

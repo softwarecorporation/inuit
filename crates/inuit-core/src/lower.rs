@@ -88,7 +88,7 @@ pub fn read_for_cache<'a>(
     };
     lower.nodes.push(scratch, root_node(scale))?;
     for (index, node) in root.iter().enumerate() {
-        lower.node(*node, None, ROOT, 1, index as u32, None, scratch)?;
+        lower.node(*node, None, ROOT, 1, index as u32, None, None, root, scratch)?;
     }
     // A node lowered inside another is appended after it, so the root's own
     // children are found by their parent rather than counted.
@@ -209,6 +209,19 @@ struct Inherited {
     line_height: Option<f32>,
 }
 
+/// One turn of a `forEach` loop, which says how the nodes of its body are
+/// named. `alone` says that the node is the only child of the body, which
+/// then takes the name of the item itself, as `rows[1]` is. The other children
+/// of a body are named from the item and their own place in it, as
+/// `rows[1].#0` is.
+#[derive(Clone, Copy)]
+struct Turn<'a> {
+    /// The binding of the list the loop runs over, as the template writes it.
+    list: &'a str,
+    position: usize,
+    alone: bool,
+}
+
 /// One turn of a `forEach` loop: the name the loop gives its item, the item
 /// itself, and where the item lies in the context, as `rows[1]` does. Scopes
 /// nest, and an inner name hides an outer one of the same name.
@@ -273,9 +286,11 @@ impl<'a> Lower<'a> {
 
     /// Reads one View IR node and everything under it into the screen.
     ///
-    /// `index` is the node's place among its siblings. `instance` is the list
-    /// and position of the repeated item that holds the node, when the node
-    /// is that item's only child; the node then takes the item's name.
+    /// `index` is the node's place among `siblings`, the children it is read
+    /// with. `turn` is the turn of a loop that stands over the node.
+    /// `named` is the key a conditional over the node chose for it, which
+    /// comes before the name the node would otherwise take, and after an `id`
+    /// of its own.
     #[allow(clippy::too_many_arguments)]
     fn node(
         &mut self,
@@ -284,7 +299,9 @@ impl<'a> Lower<'a> {
         parent: u32,
         depth: u8,
         index: u32,
-        instance: Option<(&'a str, usize)>,
+        turn: Option<Turn<'a>>,
+        named: Option<&'a str>,
+        siblings: &'a [Json<'a>],
         scratch: &mut Scratch<'a>,
     ) -> Result<(), ReadError> {
         if depth >= json::MAX_DEPTH {
@@ -298,8 +315,34 @@ impl<'a> Lower<'a> {
             let chosen = self.condition(condition, scope, at)?;
             let branches = if chosen { "thenChildren" } else { "elseChildren" };
             let children = node.field(branches).map(Json::arr).unwrap_or(&[]);
-            for (index, child) in children.iter().enumerate() {
-                self.node(*child, scope, parent, depth + 1, index as u32, instance, scratch)?;
+            // A conditional leaves its children where it stood. Each takes the
+            // name of a direct child at its place in the branch, and the only
+            // child of a loop's only child takes the name of the item. A name
+            // is not free when a direct sibling has it, or when a node already
+            // read under the same parent took it. The child then takes the
+            // name of the conditional's own place, a dot, and its own, as
+            // `#1.#0` does for the first child of a conditional that is the
+            // second child of its parent.
+            let alone = children.len() == 1 && turn.is_some_and(|turn| turn.alone);
+            for (position, child) in children.iter().enumerate() {
+                let turn = if children.len() == 1 { turn } else { turn.map(|turn| Turn { alone: false, ..turn }) };
+                let direct = siblings.get(position).is_some_and(|sibling| {
+                    position != index as usize
+                        && !matches!(sibling.field("kind").and_then(Json::str), Some("if" | "forEach"))
+                        && id_of(*sibling).is_none()
+                });
+                let named = if alone {
+                    None
+                } else {
+                    let plain = unnamed(scratch, position as u32, turn)?;
+                    let taken = direct || self.taken(parent, plain);
+                    taken.then(|| {
+                        let own = unnamed(scratch, index, turn)?;
+                        let plain = unnamed(scratch, position as u32, None)?;
+                        concat(scratch, &[own, ".", plain])
+                    }).transpose()?
+                };
+                self.node(*child, scope, parent, depth + 1, position as u32, turn, named, children, scratch)?;
             }
             return Ok(());
         }
@@ -322,9 +365,9 @@ impl<'a> Lower<'a> {
                 let at = decimal(scratch, position)?;
                 let path = concat(scratch, &[list, "[", at, "]"])?;
                 let scope = Scope { name: item_name, value: *item, path, parent: scope };
+                let turn = Turn { list: bind, position, alone: body.len() == 1 };
                 for (index, child) in body.iter().enumerate() {
-                    let instance = if body.len() == 1 { Some((bind, position)) } else { None };
-                    self.node(*child, Some(&scope), parent, depth + 1, index as u32, instance, scratch)?;
+                    self.node(*child, Some(&scope), parent, depth + 1, index as u32, Some(turn), None, body, scratch)?;
                 }
             }
             return Ok(());
@@ -344,18 +387,9 @@ impl<'a> Lower<'a> {
             _ => return Err(unknown_kind(at, kind)),
         };
 
-        let key = match id_of(node) {
+        let key = match id_of(node).or(named) {
             Some(id) => id,
-            None => match instance {
-                Some((bind, position)) => {
-                    let position = decimal(scratch, position)?;
-                    concat(scratch, &[bind, "[", position, "]"])?
-                }
-                None => {
-                    let index = decimal(scratch, index as usize)?;
-                    concat(scratch, &["#", index])?
-                }
-            },
+            None => unnamed(scratch, index, turn)?,
         };
         let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
         let path = concat(scratch, &[parent_path, "/", key])?;
@@ -454,7 +488,7 @@ impl<'a> Lower<'a> {
                 // nodes, so the children are counted after they are read.
                 let first = self.nodes.len() as u32;
                 for (index, child) in children.iter().enumerate() {
-                    self.node(*child, scope, at, depth + 1, index as u32, None, scratch)?;
+                    self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
                 }
                 let count = nodes_with_parent(self.nodes.as_slice(), first, at);
                 let Some(stack) = self.nodes.as_mut_slice().get_mut(at as usize) else {
@@ -594,7 +628,7 @@ impl<'a> Lower<'a> {
         let first = self.nodes.len() as u32;
         if !children.is_empty() {
             for (index, child) in children.iter().enumerate() {
-                self.node(*child, scope, at, depth + 1, index as u32, None, scratch)?;
+                self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
             }
         } else {
             let label = self.label(node, scope, at, scratch)?;
@@ -649,6 +683,13 @@ impl<'a> Lower<'a> {
         button.first_child = first;
         button.child_count = count;
         Ok(())
+    }
+
+    /// Whether a node already read under `parent` has the key `key`.
+    fn taken(&self, parent: u32, key: &str) -> bool {
+        self.nodes.as_slice().get(parent as usize + 1..).is_some_and(|nodes| {
+            nodes.iter().any(|node| node.parent == parent && node.key == key)
+        })
     }
 
     /// The truth of an `if` condition. A condition is a name, or a name with
@@ -1279,6 +1320,25 @@ fn decimal<'a>(scratch: &mut Scratch<'a>, value: usize) -> Result<&'a str, Full>
     }
     let out = scratch.put_slice(&digits[20 - len..])?;
     core::str::from_utf8(out).map_err(|_| Full { needed: len })
+}
+
+/// The name a node takes when it has none of its own: `#` and its index among
+/// the children it is read with; the name of the item of a loop when the node
+/// is the only child of the body; or else the name of the item, a dot, `#` and
+/// its index in the body.
+fn unnamed<'a>(scratch: &mut Scratch<'a>, index: u32, turn: Option<Turn<'a>>) -> Result<&'a str, Full> {
+    let Some(Turn { list, position, alone }) = turn else {
+        let index = decimal(scratch, index as usize)?;
+        return concat(scratch, &["#", index]);
+    };
+    let position = decimal(scratch, position)?;
+    let item = concat(scratch, &[list, "[", position, "]"])?;
+    if alone {
+        Ok(item)
+    } else {
+        let index = decimal(scratch, index as usize)?;
+        concat(scratch, &[item, ".#", index])
+    }
 }
 
 /// Splits a step of a binding into its name and the position it may name, as in

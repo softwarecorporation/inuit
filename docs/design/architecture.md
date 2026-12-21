@@ -163,6 +163,18 @@ bottom-left coordinates. Its press action borrows the frame's action weakly.
 `ScreenHandle::activate` resolves the key or full path on the next frame,
 ignores disabled and missing controls and uses the pointer's event format.
 
+Every node of a screen has a key and a path of its own. A node with an `id`
+has it for its key. An unnamed child is `#` and its place among the children
+it is read with, as `#1` is. The only child of a `forEach` body takes the name
+of the item of its turn, as `rows[1]` is. When the body has several children,
+each is named from the item and its own place, as `rows[1].#0` is. A
+conditional leaves its children where it stood, and each takes the name of a
+direct child at its place in the branch. When a sibling has that name, or the
+child of an earlier conditional took it, the child takes the name of the
+conditional's own place, a dot and its own: `#1.#0` is the first child of a
+conditional that is the second child of its parent. A path joins the keys from
+the root with `/`.
+
 ### Pointer input
 
 The view tracks its visible rectangle and passes pointer locations in device
