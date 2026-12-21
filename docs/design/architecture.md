@@ -20,7 +20,7 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-crepus` | The lowering of an `.inui` file on a host, through Crepuscularity's parser | No: it needs Crepuscularity |
 | `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
-| `inuit-abi` | One C function over the five crates above, for a guest that is not written in Rust | Yes |
+| `inuit-abi` | Three C functions over the five crates above, for a guest that is not written in Rust: draw a screen, describe its scene, and paint a list of records | Yes |
 | `inuit-gpu` | The Metal backend, which draws the same records with a graphics processor | No: it needs Metal |
 | `inuit-window` | A window on macOS, made with AppKit, that shows a screen and gives clicks to it | No |
 
@@ -115,6 +115,18 @@ virtio-gpu, receives the pixels Inuit paints. For a device that will draw more,
 Inuit's records stay the scene format: they carry no pointer, so a driver in the
 guest can read them.
 
+`inuit_export_scene` describes the scene of a screen the way a device reads it.
+It tells how many records there are and where the first one is, and it
+describes each page of glyph masks and of pictures by its format, its size,
+its stride and its place in the working memory. Every offset counts from the
+start of that memory, so no pointer crosses into the guest. The scene lasts
+until the working memory is used again. `inuit_paint` draws any list of
+records with the processor from descriptions of the same shape, without
+reading a screen, so a guest paints what its device cannot draw. The screen
+under `examples/scene/` is the first fixture for both: a clipped rounded box,
+a line of text and a picture, with the pixels to expect and the working memory
+it needs.
+
 ## From an `.inui` file to the screen
 
 1. **Lowering.** On a host, `inuit-crepus` reads the `.inui` file with
@@ -181,9 +193,9 @@ nearest node above it that reports an event gives its event string.
    manifest are written and built, and Space's packager applies the payload's
    base-relative fixups. Space ran the payload of 2026-12-21 in an x86_64
    guest with no operating system and drew all 16 of its templates in two
-   states each. Still to do: the same inside Space's own compositor, and a
-   scene that a device of the guest can read (see "One interface over Metal,
-   Vulkan and the processor").
+   states each. A scene can now be described for a device of the guest (see
+   "One interface over Metal, Vulkan and the processor"). Still to do: the
+   same inside Space's own compositor, and a device there that reads a scene.
 6. **Draw everything a template can describe.** Scrolling, fields, shadows and
    full shaping of text with OpenType. Pictures are drawn; a PNG that is
    interlaced or has 16-bit samples is refused by name.

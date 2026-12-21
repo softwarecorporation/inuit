@@ -58,14 +58,24 @@ fn context(args: &[String]) -> Result<(Vec<u8>, Vec<String>), String> {
 }
 
 /// Prints the View IR that an `.inui` file lowers to.
+///
+/// With `--for-inuit`, it is the View IR that Inuit's own lowering writes and
+/// its reader reads, which keeps parts of a screen that Crepuscularity's View IR
+/// leaves out. Without it, it is Crepuscularity's own.
 fn ir(args: &[String]) -> Result<(), String> {
     let (context, rest) = context(args)?;
+    let for_inuit = rest.iter().any(|arg| arg == "--for-inuit");
+    let rest: Vec<String> = rest.into_iter().filter(|arg| arg != "--for-inuit").collect();
     let Some(file) = rest.first() else {
-        return Err("usage: inuit ir <file.inui> [--context <json>]".into());
+        return Err("usage: inuit ir <file.inui> [--context <json>] [--for-inuit]".into());
     };
     let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
-    let context: serde_json::Value = serde_json::from_slice(&context).map_err(|error| error.to_string())?;
-    let ir = inuit_crepus::lower(&source, &context).map_err(|error| format!("{file}: {error}"))?;
+    let ir = if for_inuit {
+        inuit_crepus::lower_for_inuit(&source).map_err(|error| format!("{file}: {error}"))?
+    } else {
+        let context: serde_json::Value = serde_json::from_slice(&context).map_err(|error| error.to_string())?;
+        inuit_crepus::lower(&source, &context).map_err(|error| format!("{file}: {error}"))?
+    };
     println!("{ir}");
     Ok(())
 }

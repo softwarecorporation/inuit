@@ -1,0 +1,5 @@
+vstack p-4 gap-3 bg-[#f4f4f5] w-[160px] items-start
+  div w-12 h-8 rounded-lg bg-[#3366cc] border-2 border-[#cc3333] overflow-hidden p-1
+    div w-24 h-4 bg-[#ffcc00]
+  span text-sm text-[#222222] "Hello"
+  img w-8 h-8 rounded-full src="{dot}"
