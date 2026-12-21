@@ -525,6 +525,9 @@ fn layout_lines<'a>(
     let mut pen = 0.0f32;
     // The width of the current line up to its last character that is not a space.
     let mut ink = 0.0f32;
+    // The ink of the line when its last space was laid out. A line keeps this
+    // width when the word after the space moves to the next line.
+    let mut ink_before_space = 0.0f32;
     let mut after_space = 0.0f32;
     // Where a long word may be cut: after its last mark, and the pen there.
     let mut cut: Option<(usize, f32)> = None;
@@ -553,7 +556,7 @@ fn layout_lines<'a>(
                     moved.line += 1;
                     moved.x -= after_space;
                 }
-                widest = widest.max(ink);
+                widest = widest.max(ink_before_space);
                 line += 1;
                 pen -= after_space;
                 ink = pen;
@@ -590,6 +593,7 @@ fn layout_lines<'a>(
         pen += item.advance;
         if item.space {
             word_start = index + 1;
+            ink_before_space = ink;
             after_space = pen;
             cut = None;
         } else {
@@ -870,6 +874,20 @@ mod tests {
         let long = layout(&face, "aaaaaaaaaaaaaaaaaaaa", 20.0, 60.0, &mut scratch).unwrap();
         assert!(long.width <= 60.0 + 14.0, "{}", long.width);
         assert_eq!(long.lines, 4);
+    }
+
+    #[test]
+    fn a_word_that_moves_to_the_next_line_leaves_the_width_of_the_line_it_left() {
+        let face = font();
+        let mut buffer = [0u8; 8192];
+        let mut scratch = Scratch::new(&mut buffer);
+        // Two words with two spaces between them. The last one is wider than
+        // the room left on the first line, so it moves to the second.
+        let whole = layout(&face, "aaaa  bb", 20.0, f32::INFINITY, &mut scratch).unwrap();
+        let wrapped = layout(&face, "aaaa  bb", 20.0, whole.width - 1.0, &mut scratch).unwrap();
+        let first = layout(&face, "aaaa", 20.0, f32::INFINITY, &mut scratch).unwrap();
+        assert_eq!(wrapped.lines, 2);
+        assert!((wrapped.width - first.width).abs() < 0.001, "{}", wrapped.width);
     }
 
     #[test]
