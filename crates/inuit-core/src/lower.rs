@@ -630,7 +630,7 @@ impl<'a> Lower<'a> {
                     // focus when the context says which one does, because two
                     // inputs can share a key.
                     if out.focused || state.field("focusPath").is_none() {
-                        out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| if hidden { Self::in_mask(caret, text) } else { caret });
+                        out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| if hidden { caret_in_hidden(caret, text) } else { caret });
                         out.focused |= out.caret.is_some();
                     }
                 }
@@ -994,24 +994,7 @@ impl<'a> Lower<'a> {
     /// text in the way a keyboard counts, so that the caret is drawn where it
     /// stands in the text itself.
     fn masked(&mut self, text: &str, scratch: &mut Scratch<'a>) -> Result<&'a str, ReadError> {
-        let mut out = ScratchVec::<u8>::new(scratch)?;
-        for _ in 0..text.encode_utf16().count() {
-            for byte in "•".bytes() {
-                out.push(scratch, byte).map_err(ReadError::from)?;
-            }
-        }
-        Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
-    }
-
-    /// A caret of the text of a field, placed among the marks that stand for
-    /// its characters when the field hides it: each unit of the text is one
-    /// mark of three bytes. It is used for a field that hides its text alone.
-    fn in_mask(caret: Caret, text: &str) -> Caret {
-        let units = |end: usize| text.get(..end).map_or(text, |before| before).encode_utf16().count() * 3;
-        Caret {
-            selection: Selection { caret: units(caret.selection.caret), anchor: units(caret.selection.anchor) },
-            marked: caret.marked.map(|(start, end)| (units(start), units(end))),
-        }
+        hidden_text(text, scratch).map_err(ReadError::from)
     }
 
     /// The value that a binding names.
@@ -1581,6 +1564,30 @@ fn rounding(class: &str) -> Option<(u8, f32)> {
         }
     };
     Some((mask, radius))
+}
+
+/// The text of a field that hides its text: one bullet for each unit of the
+/// text in the way a keyboard counts, so that the caret is drawn where it
+/// stands in the text itself.
+pub fn hidden_text<'a>(text: &str, scratch: &mut Scratch<'a>) -> Result<&'a str, Full> {
+    let mut out = ScratchVec::<u8>::new(scratch)?;
+    for _ in 0..text.encode_utf16().count() {
+        for byte in "•".bytes() {
+            out.push(scratch, byte)?;
+        }
+    }
+    Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
+}
+
+/// A caret of the text of a field, placed among the marks that stand for its
+/// characters when the field hides it: each unit of the text is one mark of
+/// three bytes. It is used for a field that hides its text alone.
+pub fn caret_in_hidden(caret: Caret, text: &str) -> Caret {
+    let units = |end: usize| text.get(..end).map_or(text, |before| before).encode_utf16().count() * 3;
+    Caret {
+        selection: Selection { caret: units(caret.selection.caret), anchor: units(caret.selection.anchor) },
+        marked: caret.marked.map(|(start, end)| (units(start), units(end))),
+    }
 }
 
 /// Writes a whole number as text in the arena.

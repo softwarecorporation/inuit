@@ -1,0 +1,158 @@
+// The hidden text of a field, written in Inauguration.
+//
+// These are `hidden_text` and `caret_in_hidden` of crates/inuit-core/src/lower.rs,
+// written again in Inauguration so that Rust can call them through C and compare
+// every result.
+//
+// A field that hides its text, as one for a password does, draws one bullet for
+// each unit of the text in the way a keyboard counts it, which is UTF-16: a
+// character of one, two or three bytes is one unit and a character of four
+// bytes is two. Each bullet is U+2022, of three bytes. So that the caret is
+// drawn where it stands in the text itself, a position in the text lies among
+// the bullets at three bytes for each unit before it.
+//
+// Each function takes the text as a pointer and a length in bytes, and the text
+// must be UTF-8. Every argument and every result is a 64-bit integer. Nothing is
+// allocated.
+//
+// `inuit-mask-text` writes the bullets to an arena, the three words that
+// `inaug/scratch.in` describes, and takes two words at `out`. It returns 0 with
+// the address of the text in `out[0]` and its length in `out[1]`. It returns 3
+// when the arena has not the room, with 0 in `out[0]` and the size it needed in
+// `out[1]`. The arena then holds the same bytes as it holds after the Rust.
+
+// Takes `len` bytes from the arena for a text, as `Scratch::alloc` does in the
+// Rust for a block that needs no alignment. Returns the address of the block,
+// or 0 when the arena has not the room, with the size it needed through
+// `needed`. This file does not import `inaug/scratch.in`, because two libraries
+// cannot both hold the functions of one file.
+fn mask-room(arena: Int, len: Int, needed: Int) -> Int {
+  let left = arena[1] - arena[2];
+  if len <= left {
+    let block = arena[2];
+    arena[2] = block + len;
+    return block;
+  }
+  needed[0] = arena[2] - arena[0] + len;
+  return 0;
+}
+
+// How many units of UTF-16 the `len` bytes at `text` take: one for each
+// character, and one more for each character of four bytes.
+fn mask-units(text: Int, len: Int) -> Int {
+  let units = 0;
+  let at = 0;
+  while at < len {
+    let byte = load8(text + at);
+    // A byte from 0x80 to 0xBF continues the character before it, so any other
+    // byte starts a character.
+    if (byte & 192) != 128 {
+      units = units + 1;
+      if byte >= 240 {
+        units = units + 1;
+      }
+    }
+    at = at + 1;
+  }
+  return units;
+}
+
+// Where a position of the text lies among its bullets: three bytes for each
+// unit before it. A position that does not start a character inside the text,
+// or that lies beyond the text, takes the whole text.
+fn mask-place(text: Int, len: Int, at: Int) -> Int {
+  // The comparison is of numbers without a sign. A word with a sign reads the
+  // largest positions as less than nothing, so the top bit is flipped on both
+  // sides before they are compared.
+  let high = 1 << 63;
+  let end = at;
+  if (at ^ high) > (len ^ high) {
+    end = len;
+  } else if (at ^ high) < (len ^ high) {
+    // Only a position inside the text is looked at: at the end of the text
+    // there is no byte to read, and the whole text is taken anyway.
+    if (load8(text + at) & 192) == 128 {
+      end = len;
+    }
+  }
+  return mask-units(text, end) * 3;
+}
+
+// Gives the list of `count` bytes whose block is `block` a block twice the
+// size, and copies the bytes into it, as `ScratchVec` does in the Rust. Returns
+// the new block, or 0 when the arena has not the room, with the size it needed
+// through `needed`.
+fn mask-grow(arena: Int, block: Int, count: Int, needed: Int) -> Int {
+  let next = mask-room(arena, count + count, needed);
+  if next == 0 {
+    return 0;
+  }
+  let at = 0;
+  while at < count {
+    // The byte is read into its own place before the store: on the Mac
+    // Inauguration `0.9.322` loses the first argument of a call when the second
+    // is a call.
+    let byte = load8(block + at);
+    store8(next + at, byte);
+    at = at + 1;
+  }
+  return next;
+}
+
+// Writes the text of a field that hides its text to the arena: one bullet for
+// each unit of `text`.
+fn inuit-mask-text(arena: Int, text: Int, text-len: Int, out: Int) -> Int {
+  let units = mask-units(text, text-len);
+  // The Rust keeps the bullets in a list that starts with room for four bytes
+  // and doubles when it is full.
+  let block = mask-room(arena, 4, out + 8);
+  if block == 0 {
+    out[0] = 0;
+    return 3;
+  }
+  let room = 4;
+  let count = 0;
+  let unit = 0;
+  while unit < units {
+    // A bullet is U+2022: 0xE2, 0x80 and 0xA2.
+    let part = 0;
+    while part < 3 {
+      let byte = 226;
+      if part == 1 {
+        byte = 128;
+      } else if part == 2 {
+        byte = 162;
+      }
+      if count == room {
+        block = mask-grow(arena, block, count, out + 8);
+        if block == 0 {
+          out[0] = 0;
+          return 3;
+        }
+        room = room + room;
+      }
+      store8(block + count, byte);
+      count = count + 1;
+      part = part + 1;
+    }
+    unit = unit + 1;
+  }
+  out[0] = block;
+  out[1] = count;
+  return 0;
+}
+
+// Places a caret of the text among its bullets. The caret and the anchor come
+// in `caret` and `anchor`, and their new positions are written to `out[0]` and
+// `out[1]`. When `marked` is not 0, a range from `start` to `end` that an input
+// method is composing is placed too, into `out[2]` and `out[3]`; otherwise
+// those two words are not written. Returns 0.
+fn inuit-mask-caret(text: Int, text-len: Int, caret: Int, anchor: Int, marked: Int, start: Int, end: Int, out: Int) -> Int {
+  out[0] = mask-place(text, text-len, caret);
+  out[1] = mask-place(text, text-len, anchor);
+  if marked != 0 {
+    out[2] = mask-place(text, text-len, start);
+    out[3] = mask-place(text, text-len, end);
+  }
+  return 0;
+}
