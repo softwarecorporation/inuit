@@ -224,6 +224,13 @@ impl Lower {
         self.control_state(element, &mut value);
         value["bind"] = json!(binding("bind").map(|binding| unquote(&binding.value)).unwrap_or_default());
         value["placeholder"] = json!(binding("placeholder").map(|binding| unquote(&binding.value)).unwrap_or_default());
+        // The parser can keep :placeholder among the classes. Keep its spoken
+        // fallback without changing what the field paints.
+        if value.get("label").is_none() && value["placeholder"] == ""
+            && let Some(placeholder) = attribute(element, "placeholder")
+        {
+            value["label"] = json!(placeholder);
+        }
         value["multiline"] = json!(tag == "textarea" || classes.split_whitespace().any(|class| class == "multiline"));
         value["secure"] = json!(binding("type").is_some_and(|binding| binding.value.trim_matches('"') == "password") || classes.split_whitespace().any(|class| class == "secure"));
         for (event, name) in [("change", "onChange"), ("input", "onInput")] {
@@ -272,6 +279,9 @@ impl Lower {
     // Native 0.7 rejects disabled bindings. Keep the condition for each loop
     // instance and resolve its utilities once, even for a single headless frame.
     fn control_state(&mut self, element: &Element, node: &mut Value) {
+        if let Some(label) = attribute(element, "label").filter(|label| !label.trim().is_empty()) {
+            node["label"] = json!(label);
+        }
         let Some(binding) = element.bindings.iter().find(|b| b.matches_prop("disabled")) else { return };
         node["disabled"] = match binding.value.as_str() {
             "\"\"" | "true" => json!(true),
@@ -340,6 +350,14 @@ fn text_node(parts: &[TextPart], known: &Value) -> Value {
 }
 
 /// A quoted attribute value without its quotes.
+fn attribute(element: &Element, name: &str) -> Option<String> {
+    element.bindings.iter().find(|b| b.matches_prop(name)).map(|b| unquote(&b.value))
+        .or_else(|| element.classes.iter().find_map(|class| {
+            let (key, value) = class.split_once('=')?;
+            (key.trim_start_matches(':') == name).then(|| unquote(value))
+        }))
+}
+
 fn unquote(value: &str) -> String {
     value.trim().trim_matches('"').to_string()
 }

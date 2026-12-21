@@ -1,4 +1,4 @@
-//! Keyboard input in a view attached to a panel of another program. Tab and
+//! Keyboard input and accessibility in a view attached to a host panel. Tab and
 //! Shift+Tab move focus without reporting a key to the program. Each arrow
 //! is a key event for the program and never text, whether the system gives the
 //! key to the view or the program hands the key over. A standalone main keeps
@@ -11,8 +11,8 @@ use std::rc::Rc;
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPanel,
-    NSWindow, NSWindowStyleMask,
+    NSAccessibility, NSAccessibilityElement, NSApplication, NSBackingStoreType, NSEvent,
+    NSEventModifierFlags, NSEventType, NSObjectNSAccessibility, NSPanel, NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 
@@ -49,6 +49,46 @@ const ARROWS: [(u16, &str, &str); 4] = [(125, "\u{f701}", "down"), (126, "\u{f70
 
 fn key_line(name: &str) -> String {
     format!(r#"{{"key":"{name}","type":"key"}}"#)
+}
+
+fn controls(
+    parent: &NSView,
+    expected: &[(&str, &str, bool)],
+    focused: Option<usize>,
+) -> Vec<Retained<NSAccessibilityElement>> {
+    let view = parent.subviews().lastObject().expect("attached view");
+    let children = view.accessibilityChildren().expect("accessible controls");
+    assert_eq!(children.count(), expected.len(), "only buttons and inputs");
+    if let Some(index) = focused {
+        let current = view.accessibilityFocusedUIElement().expect("focused control");
+        assert!(std::ptr::eq(&*current, &*children.objectAtIndex(index)));
+    }
+    let bounds = view.window().unwrap().convertRectToScreen(view.convertRect_toView(view.bounds(), None));
+    let mut controls = Vec::new();
+    let mut previous: Option<NSRect> = None;
+    for (i, &(role, name, enabled)) in expected.iter().enumerate() {
+        let child = children.objectAtIndex(i).downcast::<NSAccessibilityElement>().expect("AppKit element");
+        assert_eq!(child.accessibilityRole().unwrap().to_string(), role, "{name}");
+        let label = child.accessibilityLabel().unwrap().to_string();
+        assert!(label.contains(name), "child {i}: expected {name} in {label}");
+        assert_eq!(child.isAccessibilityEnabled(), enabled, "{name}");
+        assert_eq!(child.isAccessibilityFocused(), focused == Some(i), "{name}");
+
+        // AppKit measures from the bottom of the screen. The last bar rows
+        // extend below the viewport and the three position choices share a row.
+        let frame = child.accessibilityFrame();
+        assert!(frame.size.width > 0.0 && frame.size.height > 0.0, "{name}: {frame:?}");
+        assert!(frame.origin.x >= bounds.origin.x && frame.origin.x + frame.size.width <= bounds.origin.x + bounds.size.width,
+            "{name}: {frame:?} outside {bounds:?}");
+        assert!(frame.origin.y + frame.size.height <= bounds.origin.y + bounds.size.height, "{name}: {frame:?}");
+        if let Some(last) = previous {
+            assert!(frame.origin.y < last.origin.y || (frame.origin.y == last.origin.y && frame.origin.x > last.origin.x),
+                "{name}: {frame:?} should follow {last:?}");
+        }
+        previous = Some(frame);
+        controls.push(child);
+    }
+    controls
 }
 
 pub(super) fn run() {
@@ -220,4 +260,65 @@ pub(super) fn run() {
             &[(false, "screen/#0/body/rows[1]/#0"), (true, "#search")],
         );
     }
+
+    let general = include_str!("../../../../examples/settings/general.inui")
+        .replace("#compact-mode", "#compact-mode disabled");
+    let (attached, lines, _) = attach(
+        &general,
+        include_bytes!("../../../../examples/settings/default.json"),
+        NSSize::new(460.0, 420.0),
+    );
+    let settings = [
+        ("AXButton", "Launch at Login Automatically start Rover when you log in", true),
+        ("AXButton", "Show Recent Apps", true),
+        ("AXButton", "Top", true),
+        ("AXButton", "Center", true),
+        ("AXButton", "Bottom", true),
+        ("AXButton", "Compact Mode", false),
+    ];
+    controls(&parent, &settings, None);
+    attached.handle(&key(&window, 48, "\t", plain));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [r##"{"focus":"#launch-at-login","type":"focus"}"##]);
+    let switches = controls(&parent, &settings, Some(0));
+    assert!(!switches[5].accessibilityPerformPress(), "disabled switch");
+    assert!(switches[0].accessibilityPerformPress());
+    assert!(lines.borrow().is_empty(), "press waits for draw");
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [r#"{"event":"toggle:launch_at_login","key":"launch-at-login","path":"screen/#0/launch-at-login","type":"event"}"#]);
+    attached.detach();
+    assert!(!switches[0].accessibilityPerformPress(), "detached switch");
+
+    let (attached, lines, handle) = attach(
+        include_str!("../../../../examples/bar/bar.inui"),
+        include_bytes!("../../../../examples/bar/results.json"),
+        NSSize::new(620.0, 520.0),
+    );
+    let results = [
+        ("AXTextField", "Search for apps and commands…", true),
+        ("AXButton", "Left Half", true),
+        ("AXButton", "Right Half", true),
+        ("AXButton", "Maximize", true),
+        ("AXButton", "Center", true),
+        ("AXButton", "Switch Room", true),
+        ("AXButton", "Clipboard History", true),
+        ("AXButton", "File Search", true),
+        ("AXButton", "Open Terminal", true),
+        ("AXButton", "Safari", true),
+        ("AXButton", "Terminal", true),
+        ("AXButton", "Zed", true),
+    ];
+    let initial = controls(&parent, &results, Some(0));
+    let value = initial[0].accessibilityValue().unwrap().downcast::<NSString>().unwrap();
+    assert_eq!(value.to_string(), "");
+    attached.handle(&key(&window, 48, "\t", plain));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [r#"{"focus":"screen/#0/body/rows[1]/#0","type":"focus"}"#]);
+    let rows = controls(&parent, &results, Some(1));
+    assert!(handle.set_data(include_bytes!("../../../../examples/bar/empty.json")).unwrap());
+    assert!(attached.draw());
+    assert!(!rows[1].accessibilityPerformPress(), "removed result");
+    attached.draw();
+    assert!(lines.take().is_empty(), "no event from a stale result");
+    attached.detach();
 }

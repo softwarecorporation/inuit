@@ -300,6 +300,11 @@ pub struct Node<'a> {
     pub classes: &'a [Json<'a>],
     /// The control displays its value but cannot receive input.
     pub disabled: bool,
+    /// Explicit control label or input placeholder. The host joins descendant
+    /// text for an unnamed button, without storing a second copy in the arena.
+    pub name: &'a str,
+    pub focused: bool,
+    pub pressed: bool,
     /// Requested main-axis offset in device pixels, before layout clamps it.
     pub scroll: f32,
     /// The text of a text node or of an input, in the order a person reads it.

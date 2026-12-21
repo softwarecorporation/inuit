@@ -153,6 +153,9 @@ fn root_node(scale: f32) -> Node<'static> {
         },
         classes: &[],
         disabled: false,
+        name: "",
+        focused: false,
+        pressed: false,
         scroll: 0.0,
         text: "",
         muted: false,
@@ -367,6 +370,8 @@ impl<'a> Lower<'a> {
             line_height: named.line_height.or(outer.line_height),
         };
 
+        let control = matches!(kind, Kind::Input | Kind::Button);
+        let state = self.context.field("inuit").unwrap_or(Json::Null);
         let mut out = Node {
             kind,
             role,
@@ -377,6 +382,9 @@ impl<'a> Lower<'a> {
             style,
             classes: base.field("classes").map(Json::arr).unwrap_or(&[]),
             disabled,
+            name: "",
+            focused: control && !disabled && state.field("focusPath").and_then(Json::str) == Some(path),
+            pressed: control && !disabled && state.field("pressPath").and_then(Json::str) == Some(path),
             scroll: 0.0,
             text: "",
             muted: false,
@@ -425,10 +433,16 @@ impl<'a> Lower<'a> {
             }
             Kind::Text => {
                 out.text = self.text(node, scope, at, scratch)?;
+                out.name = out.text;
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Input => {
                 self.direct = false;
+                let placeholder = self.attribute(node, "placeholder", scope);
+                out.name = self.attribute(node, "label", scope);
+                if out.name.is_empty() {
+                    out.name = if placeholder.is_empty() { key } else { placeholder };
+                }
                 // An input shows what it is bound to, or its placeholder when
                 // that is empty. Whoever draws the screen may also say, in the
                 // context, where the caret of the field that has the focus is.
@@ -443,6 +457,7 @@ impl<'a> Lower<'a> {
                 if !disabled {
                     out.bind = bind;
                     out.caret = self.caret(out.key, out.text);
+                    out.focused |= out.caret.is_some() && state.field("focusPath").is_none();
                 }
                 out.style.clip = true;
                 self.nodes.push(scratch, out).map_err(ReadError::from)
@@ -460,6 +475,9 @@ impl<'a> Lower<'a> {
                 out.align = self.align_of(node, "alignItems", at, Align::Center)?;
                 out.justify = self.justify_of(node, at)?;
                 let content = node.field("children").map(Json::arr).is_some_and(|children| !children.is_empty());
+                if content {
+                    out.name = self.attribute(node, "label", scope);
+                }
                 if !content && node.field("justifyContent").is_none() {
                     out.justify = Justify::Center;
                 }
@@ -536,7 +554,8 @@ impl<'a> Lower<'a> {
         } else {
             let label = self.label(node, scope, at, scratch)?;
             if !label.is_empty() {
-                let parent = self.nodes.as_slice().get(at as usize).ok_or(ReadError::NoKind { at })?;
+                let parent = self.nodes.as_mut_slice().get_mut(at as usize).ok_or(ReadError::NoKind { at })?;
+                parent.name = label;
                 let style = parent.style;
                 let path = parent.path;
                 let text = Node {
@@ -563,6 +582,9 @@ impl<'a> Lower<'a> {
                     justify: Justify::Start,
                     classes: &[],
                     disabled: false,
+                    name: label,
+                    focused: false,
+                    pressed: false,
                     scroll: 0.0,
                     muted: false,
                     src: "",
@@ -620,6 +642,14 @@ impl<'a> Lower<'a> {
             Ok(value) => Ok(Some(value)),
             Err(()) if is_path(bind) => Ok(None),
             Err(()) => Err(unsupported_expression(at, bind)),
+        }
+    }
+
+    fn attribute(&self, node: Json<'a>, field: &str, scope: Option<&Scope<'a, '_>>) -> &'a str {
+        let text = node.field(field).and_then(Json::str).unwrap_or("");
+        match text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            Some(path) => self.lookup(path.trim(), scope).ok().and_then(Json::str).unwrap_or(""),
+            None => text,
         }
     }
 

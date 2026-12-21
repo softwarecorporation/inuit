@@ -29,7 +29,14 @@ fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(String, Strin
 
 fn target<'a>(frame: &'a Frame<'_>, point: Option<(f32, f32)>) -> Option<&'a inuit_core::Node<'a>> {
     let (x, y) = point?;
-    frame.screen.node(frame.layout.hit_pressable(&frame.screen, x, y)?)
+    let hit = frame.layout.hit(x, y)?;
+    if let Some(index) = frame.screen.pressable(hit) {
+        return frame.screen.node(index);
+    }
+    // Inputs and buttons without an event still report a held pointer.
+    ancestors(frame, hit).map(|i| &frame.screen.nodes[i])
+        .take_while(|node| !node.disabled)
+        .find(|node| matches!(node.kind, Kind::Button | Kind::Input))
 }
 
 pub(super) fn disabled(frame: &Frame<'_>, x: f32, y: f32) -> bool {
@@ -51,6 +58,9 @@ impl Pointer {
         if !self.offsets.is_empty() {
             context["inuit"]["scroll"] = json!(self.offsets);
         }
+        if let Some((path, _)) = &self.down {
+            context["inuit"]["pressPath"] = json!(path);
+        }
         for (name, state) in [("hover", &self.hover), ("pressed", &self.pressed)] {
             if let Some((path, classes)) = state {
                 context["inuit"][name] = json!({(path): self.styles[classes]});
@@ -65,7 +75,9 @@ impl Pointer {
 
     pub fn up(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) -> Option<Value> {
         self.track(frame, Some((x, y)), scale);
-        self.down.take()?;
+        if self.down.take()?.1.is_empty() {
+            return None;
+        }
         Some(tap_line(frame, x, y, Value::Null))
     }
 
@@ -87,9 +99,11 @@ impl Pointer {
             ancestors(frame, hit).take_while(|&i| !frame.screen.nodes[i].disabled)
                 .find_map(|i| utilities(&frame.screen.nodes[i], "hover:"))
         });
-        let pressed = self.down.as_ref().and_then(|_| utilities(target(frame, point)?, "active:"));
+        let pressed = self.down.as_ref().filter(|(_, event)| !event.is_empty())
+            .and_then(|_| utilities(target(frame, point)?, "active:"));
         if self.hover == next && self.pressed == pressed {
-            return Ok(false);
+            let drawn = frame.screen.nodes.iter().find(|n| n.pressed).map(|n| n.path);
+            return Ok(drawn != self.down.as_ref().map(|(path, _)| path.as_str()));
         }
         for (_, classes) in next.iter().chain(&pressed) {
             // Native preserves pseudo-classes but skips their effects. Resolve
@@ -210,6 +224,7 @@ impl PressScript {
         if let Some(state) = context["inuit"].as_object_mut() {
             state.remove("hover");
             state.remove("pressed");
+            state.remove("pressPath");
         }
         self.0.bind(context);
         Ok(true)

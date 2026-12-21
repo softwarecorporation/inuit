@@ -104,7 +104,7 @@ retains measurements and masks as described in [guest-cache.md](guest-cache.md).
 
 ### Keyboard focus
 
-Tab and Shift+Tab walk the resolved buttons and inputs, wrapping at either
+Tab and Shift+Tab walk the enabled buttons and inputs, wrapping at either
 end. `ScreenHandle::focus_next` queues the same steps against the last drawn
 screen. The field keeps its text when focus leaves it, but loses its caret.
 Keyboard focus follows the full node path because rows can reuse local keys.
@@ -112,6 +112,25 @@ The host reveals the target by index and merges its `focus:` utilities over
 the hover style before layout. Without those utilities the control keeps its
 radius and gets a two-point `#3b82f6` border. A click clears that keyboard
 style and follows the usual field hit test.
+
+### Accessibility
+
+Inuit's lowering keeps `label` separate from a button's visible children.
+The core borrows a label or placeholder from the template or bound data.
+The host walks child ranges in reading order, joining nonempty text with a
+space for a button without a label. A control with no name uses its key.
+`inuit.focusPath` and `inuit.pressPath` identify controls independently of
+the style overrides. A placeholder never counts as an input's value.
+
+`tree_json` reports `path`, `key`, `role`, `name` (also `label` for existing
+readers), `rect`, `focused`, `disabled` and `pressed` in `accessibility`.
+Inputs also report `value`. Rectangles are `[x, y, width, height]` in points
+from the top left. `Frames::accessibility` gives a bridge the last frame's
+buttons and inputs. Its default is empty. A wrapper must forward this method.
+AppKit receives a new element per control with the frame in the parent's
+bottom-left coordinates. Its press action borrows the frame's action weakly.
+`ScreenHandle::activate` resolves the key or full path on the next frame,
+ignores disabled and missing controls and uses the pointer's event format.
 
 ### Pointer input
 
