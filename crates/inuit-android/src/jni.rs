@@ -43,9 +43,12 @@ fn run<R: Default>(unowned: EnvUnowned<'_>, work: impl FnOnce(&mut Env<'_>) -> j
     let mut unowned = unowned;
     unowned
         .with_env(|env| {
-            ENV.set(env as *mut Env as *mut Env<'static>);
+            // A program may call into this layer again from an event, as an
+            // input method does. The environment of the outer call is put back
+            // when the inner one returns, for the events that follow it.
+            let outer = ENV.replace(env as *mut Env as *mut Env<'static>);
             let result = work(env);
-            ENV.set(core::ptr::null_mut());
+            ENV.set(outer);
             result
         })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
@@ -123,7 +126,14 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeAttach(
 #[unsafe(no_mangle)]
 extern "system" fn Java_software_corporation_inuit_InuitView_nativePark(unowned: EnvUnowned, _view: JObject, handle: jlong) -> jlong {
     run(unowned, |_| {
-        let Some(screen) = screen(handle) else { return Ok(0) };
+        let pointer = handle as usize as *mut Screen;
+        // SAFETY: a handle is a screen Inuit made, and it is used only while it exists.
+        let Some(screen) = (unsafe { pointer.as_mut() }) else { return Ok(0) };
+        // A frame that is drawing the screen on this thread still uses it. It is ended instead of kept.
+        if capi::drawing() {
+            capi::end_of(pointer);
+            return Ok(0);
+        }
         // SAFETY: the handle was made from a box of the screen, and it is taken once.
         let parked = unsafe { Box::from_raw(screen) };
         Ok(Box::into_raw(Box::new(parked.park())) as jlong)
@@ -187,7 +197,7 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeSetData(unown
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_software_corporation_inuit_InuitView_nativeFrame(unowned: EnvUnowned, _view: JObject, handle: jlong) -> jint {
-    run(unowned, |_| Ok(screen(handle).map_or(0, |screen| screen.frame() as jint)))
+    run(unowned, |_| Ok(capi::frame_of(handle as usize as *mut Screen) as jint))
 }
 
 #[unsafe(no_mangle)]
@@ -290,8 +300,8 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeCaret(unowned
 extern "system" fn Java_software_corporation_inuit_InuitView_nativeDetach(unowned: EnvUnowned, _view: JObject, handle: jlong) {
     run(unowned, |_| {
         if handle != 0 {
-            // SAFETY: the handle was made from a box of the screen, and it is detached once.
-            drop(unsafe { Box::from_raw(handle as usize as *mut Screen) });
+            // The screen may be drawing a frame on this thread, because a program can end it from an event. It is released when that frame has returned.
+            capi::end_of(handle as usize as *mut Screen);
         }
         Ok(())
     });

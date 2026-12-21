@@ -265,7 +265,7 @@ impl Renderer {
         let d = &self.device;
         let info = vk::BufferCreateInfo::default()
             .size(bytes)
-            .usage(vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC);
+            .usage(vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST);
         // SAFETY: every call checks what the device gives back, and the
         // storage releases what was made even when a later call fails.
         unsafe {
@@ -537,12 +537,12 @@ impl Storage {
         Ok(self.another)
     }
 
-    /// Changes pixels of the buffer on the processor after its commands have
-    /// finished: each pixel at `offset` gives up the byte of its red channel to
-    /// the place of its blue and the other way round, and its fourth byte is
-    /// set to 255.
+    /// Changes `pixels` pixels of the buffer on the processor after its commands
+    /// have finished, starting `offset` bytes into the buffer: each gives up the
+    /// byte of its red channel to the place of its blue and the other way round,
+    /// and its fourth byte is set to 255.
     #[cfg(target_os = "android")]
-    pub(crate) fn swap_red_and_blue(&self, offset: usize, count: usize) -> Result<()> {
+    pub(crate) fn swap_red_and_blue(&self, offset: usize, pixels: usize) -> Result<()> {
         // SAFETY: the memory is mapped for the size of the buffer, its storage
         // is visible to the processor, and the queue that wrote it is idle.
         unsafe {
@@ -550,7 +550,7 @@ impl Storage {
                 .map_memory(self.memory, 0, self.size, vk::MemoryMapFlags::empty())
                 .map_err(error)?
                 .cast::<u8>();
-            for pixel in core::slice::from_raw_parts_mut(mapped.add(offset), count).chunks_exact_mut(4) {
+            for pixel in core::slice::from_raw_parts_mut(mapped.add(offset), pixels * 4).chunks_exact_mut(4) {
                 pixel.swap(0, 2);
                 pixel[3] = 255;
             }

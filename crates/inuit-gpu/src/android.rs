@@ -155,6 +155,31 @@ pub struct Presenter {
     stale: bool,
 }
 
+/// A presenter that was moved to the thread that ends it.
+struct Retired(Presenter);
+
+// SAFETY: The presenter is used on one thread only: the thread it was moved to.
+unsafe impl Send for Retired {}
+
+impl Retired {
+    /// Makes the queue idle and releases the presenter.
+    fn finish(self) {
+        drop(self.0);
+    }
+}
+
+impl Presenter {
+    /// Ends the presentation on a thread of its own, so that the thread of the
+    /// program does not wait for the queue. The queue is made idle there before
+    /// anything is released, so nothing is destroyed while the queue uses it.
+    pub fn retire(self) {
+        // When no thread can be made, the closure is dropped here and the
+        // presenter with it, on the thread of the program.
+        let retired = Retired(self);
+        let _ = std::thread::Builder::new().name("inuit-surface".into()).spawn(move || retired.finish());
+    }
+}
+
 impl Drop for Presenter {
     fn drop(&mut self) {
         // SAFETY: The queue is made idle first, so nothing of Inuit uses the
@@ -461,7 +486,7 @@ impl Presenter {
                     self.stale = true;
                     Ok(chain.images.get(index as usize).map(|image| (index, *image)))
                 }
-                Err(vk::Result::TIMEOUT) => Ok(None),
+                Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => Ok(None),
                 Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                     self.stale = true;
                     Ok(None)
@@ -542,9 +567,10 @@ impl Presenter {
             // it, and the screen is drawn again there.
             Ok(true) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::SUBOPTIMAL_KHR) => self.stale = true,
             Err(error) => {
-                // The copy may still be running, so the storage is kept until it is finished.
+                // The copy may still be running, so the storage is kept until it is finished. The presentation did not wait for the semaphore, which stays signalled: the swapchain is made again with new semaphores before another picture is shown.
                 held.waiting = Some(Waiting::Copied);
                 self.held = Some(held);
+                self.stale = true;
                 return Err(format!("Vulkan could not show the picture: {error:?}"));
             }
         }

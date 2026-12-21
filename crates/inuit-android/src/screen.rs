@@ -10,6 +10,9 @@
 //! its data and the text of its fields, and is given the new surface: it is not
 //! built again from the source, and the program does not give the data again.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use inuit_gpu::{Outcome, Presenter};
 use inuit::ScreenHandle;
 use inuit_core::edit::Move;
@@ -30,6 +33,9 @@ pub struct Kept {
     dirty: bool,
     /// Set when a frame failed. Nothing is tried again until something changes.
     failed: bool,
+    /// Set when the program ended the screen. The event callback is not called
+    /// after that, even in the frame that was being drawn when it happened.
+    ended: Rc<Cell<bool>>,
 }
 
 /// A screen drawn with Vulkan onto a surface, and presented there.
@@ -40,12 +46,14 @@ pub struct Screen {
 
 impl Kept {
     /// A screen for a surface that has `scale` device pixels for each point of
-    /// the screen. It has no surface until [`attach`](Self::attach).
-    pub fn new(scale: f32, frames: Box<dyn Frames>, handle: ScreenHandle) -> Result<Self, String> {
+    /// the screen. It has no surface until [`attach`](Self::attach). `ended` is
+    /// set when the screen is ended, and the event callback reads it before
+    /// each event.
+    pub fn new(scale: f32, frames: Box<dyn Frames>, handle: ScreenHandle, ended: Rc<Cell<bool>>) -> Result<Self, String> {
         if !scale.is_finite() || scale <= 0.0 {
             return Err("the scale of the screen must be above zero".into());
         }
-        Ok(Self { frames, handle, scale, input: Vec::new(), dirty: true, failed: false })
+        Ok(Self { frames, handle, scale, input: Vec::new(), dirty: true, failed: false, ended })
     }
 
     /// Gives the screen the surface of `window`, which is kept alive until the
@@ -112,12 +120,11 @@ impl Kept {
     /// UTF-16 units.
     pub fn composing(&mut self, text: &[u8], cursor: i32) {
         let Ok(text) = std::str::from_utf8(text) else { return };
-        if text.is_empty() {
-            self.push(Input::Unmarked);
-        } else {
-            let cursor = cursor.max(0) as usize;
-            self.push(Input::Marked { text: text.to_owned(), selected: cursor..cursor });
-        }
+        // Composing text takes the place of what was being composed. Composing
+        // no text removes it; the method of a keyboard that ends a composition
+        // without new text keeps it, and that is `unmark`.
+        let cursor = cursor.max(0) as usize;
+        self.push(Input::Marked { text: text.to_owned(), selected: cursor.min(text.encode_utf16().count())..cursor.min(text.encode_utf16().count()) });
     }
 
     /// An input method stopped composing without confirming new text.
@@ -168,6 +175,24 @@ impl Kept {
 }
 
 impl Screen {
+    /// True once the program ended the screen. No event is reported after that.
+    pub fn ended(&self) -> bool {
+        self.kept.ended.get()
+    }
+
+    /// Notes that the program ended the screen: no event is reported after it.
+    pub fn end(&mut self) {
+        self.kept.ended.set(true);
+    }
+
+    /// Ends the screen. The surface is let go on a thread of its own, so that
+    /// the thread of the program does not wait for the graphics processor.
+    pub fn release(self) {
+        let Self { presenter, kept } = self;
+        presenter.retire();
+        drop(kept);
+    }
+
     /// Gives the surface a new size. The swapchain is made again for it when
     /// the screen is next drawn.
     pub fn set_frame(&mut self) {
@@ -235,7 +260,9 @@ impl Screen {
     /// its fields and their focus, for another surface of the same view.
     pub fn park(self) -> Kept {
         let Self { presenter, kept } = self;
-        drop(presenter);
+        // The queue may still be drawing: the surface is let go when it has
+        // finished, on a thread of its own.
+        presenter.retire();
         kept
     }
 
@@ -297,7 +324,7 @@ impl Screen {
     /// screen changed since one was given to the graphics processor. The program
     /// calls [frame](Self::frame) on each frame of the display while it is true.
     pub fn pending(&self) -> bool {
-        !self.kept.failed && (self.kept.dirty() || self.presenter.busy())
+        !self.kept.ended.get() && !self.kept.failed && (self.kept.dirty() || self.presenter.busy())
     }
 
     /// Reports a frame that failed. Nothing is tried again until something
