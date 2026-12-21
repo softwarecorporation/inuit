@@ -158,6 +158,14 @@ fn main() {
     assert!(window.draw(), "Command-Shift-Left draws");
     check("Command with an arrow moves the caret to an end of the text, and Shift extends the selection", &asked.borrow(), &shown);
 
+    // Up and down are key events in a window of Inuit's own, as in a panel of
+    // another program, and move no caret.
+    window.handle(&key(126, &function(0xf700), NSEventModifierFlags(0)));
+    window.handle(&key(125, &function(0xf701), NSEventModifierFlags(0)));
+    shown.push((300.0, 50.0, scale, vec![Input::Key(Key::Up), Input::Key(Key::Down)]));
+    assert!(window.draw(), "the arrow keys draw");
+    check("up and down are key events in a window of Inuit's own", &asked.borrow(), &shown);
+
     // An input method composes text through the methods the system calls: the
     // text being composed is marked, and the confirmed text replaces it.
     let client = window.text_input();

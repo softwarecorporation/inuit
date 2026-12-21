@@ -132,6 +132,7 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            trace(event);
             if self.ivars().borrow().standalone && event.keyCode() == ESCAPE {
                 NSApplication::sharedApplication(self.mtm()).terminate(None);
                 return;
@@ -162,8 +163,7 @@ define_class!(
 
         #[unsafe(method(doCommandBySelector:))]
         unsafe fn do_command(&self, selector: Sel) {
-            let standalone = self.ivars().borrow().standalone;
-            if let Some(key) = key_of(selector, standalone) {
+            if let Some(key) = key_of(selector) {
                 self.push(Input::Key(key));
             }
         }
@@ -171,7 +171,9 @@ define_class!(
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
         unsafe fn set_marked(&self, string: &AnyObject, selected: NSRange, _replacement: NSRange) {
             if let Some(text) = text_of(string) {
-                self.ivars().borrow_mut().composing = true;
+                // An input method clears what it composed with empty marked
+                // text, which is no composition.
+                self.ivars().borrow_mut().composing = !text.is_empty();
                 let end = selected.location.saturating_add(selected.length);
                 self.push(Input::Marked { text, selected: selected.location..end });
             }
@@ -284,12 +286,8 @@ impl InputView {
             }
             return;
         }
-        let (composing, standalone) = {
-            let shared = self.ivars().borrow();
-            (shared.composing, shared.standalone)
-        };
-        if !composing {
-            if let Some(key) = plain_key(event, standalone) {
+        if !self.ivars().borrow().composing {
+            if let Some(key) = plain_key(event) {
                 self.push(Input::Key(key));
                 return;
             }
@@ -307,11 +305,15 @@ impl InputView {
 }
 
 /// A key that gives no text of its own, read from its place on the
-/// keyboard. The places are the same on every keyboard layout. A key held
-/// with Command, Option or Control is left to the system's text input, whose
-/// key bindings name where it moves the caret. With Shift, an arrow key
-/// extends the selection.
-fn plain_key(event: &NSEvent, standalone: bool) -> Option<Key> {
+/// keyboard. The places are the same on every keyboard layout, and the same
+/// in a window of Inuit's own and in a panel of another program.
+///
+/// An arrow key is a key event for the program and never text, in a window of
+/// Inuit's own as well as in a panel of another program. Left and right also
+/// move the caret of the field that has the focus. A key held with Command,
+/// Option or Control is left to the system's text input, whose key bindings
+/// name where it moves the caret.
+fn plain_key(event: &NSEvent) -> Option<Key> {
     if event.modifierFlags().intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option | NSEventModifierFlags::Control) {
         return None;
     }
@@ -319,17 +321,23 @@ fn plain_key(event: &NSEvent, standalone: bool) -> Option<Key> {
     match event.keyCode() {
         123 => Some(Key::Move { to: Move::Backward, extend: shift }),
         124 => Some(Key::Move { to: Move::Forward, extend: shift }),
-        // Above and below the field: the start and the end of its one line
-        // where the view fills a window of Inuit's own, and a row above and
-        // below where it sits in a panel of another program.
-        125 => Some(if shift { Key::Move { to: Move::End, extend: true } } else if standalone { Key::Move { to: Move::End, extend: false } } else { Key::Down }),
-        126 => Some(if shift { Key::Move { to: Move::Start, extend: true } } else if standalone { Key::Move { to: Move::Start, extend: false } } else { Key::Up }),
+        125 => Some(Key::Down),
+        126 => Some(Key::Up),
         53 => Some(Key::Escape),
         48 => Some(Key::Tab),
         36 | 76 => Some(Key::Enter),
         51 => Some(Key::Backspace),
         117 => Some(Key::Delete),
         _ => None,
+    }
+}
+
+/// Says each key the view is given when `INUIT_TRACE_KEYS` is set, so that a
+/// program that holds a panel can find where a key is lost on its way to
+/// Inuit.
+fn trace(event: &NSEvent) {
+    if std::env::var_os("INUIT_TRACE_KEYS").is_some() {
+        eprintln!("inuit: key down, code {}, modifiers {:#x}", event.keyCode(), event.modifierFlags().0);
     }
 }
 
@@ -357,7 +365,7 @@ fn text_of(string: &AnyObject) -> Option<String> {
 /// The key a command of the system names, when it is one Inuit knows. The
 /// commands come from the key bindings of the system, so they are the same on
 /// every keyboard layout.
-fn key_of(selector: Sel, standalone: bool) -> Option<Key> {
+fn key_of(selector: Sel) -> Option<Key> {
     let (to, extend) = match selector.name().to_bytes() {
         b"moveLeft:" => (Move::Backward, false),
         b"moveLeftAndModifySelection:" => (Move::Backward, true),
@@ -366,8 +374,6 @@ fn key_of(selector: Sel, standalone: bool) -> Option<Key> {
         b"insertNewline:" | b"insertLineBreak:" => return Some(Key::Enter),
         b"cancelOperation:" => return Some(Key::Escape),
         b"insertTab:" | b"insertBacktab:" => return Some(Key::Tab),
-        b"moveUp:" if standalone => (Move::Start, false),
-        b"moveDown:" if standalone => (Move::End, false),
         b"moveUp:" => return Some(Key::Up),
         b"moveDown:" => return Some(Key::Down),
         b"moveToLeftEndOfLine:" | b"moveToBeginningOfDocument:" => (Move::Start, false),

@@ -333,10 +333,13 @@ pub fn change_line(change: &Change, id: &str) -> Value {
     json!({ "type": "change", "change": change.value, "key": change.key, "path": change.path, "id": id })
 }
 
-/// Commands that belong to the host rather than the text editor.
-const COMMANDS: [(&str, Key); 5] = [
+/// The keys a program is told about by name: the keys that give no text of
+/// their own, which belong to the host rather than to the text editor.
+const COMMANDS: [(&str, Key); 7] = [
     ("enter", Key::Enter), ("escape", Key::Escape), ("tab", Key::Tab),
     ("up", Key::Up), ("down", Key::Down),
+    ("left", Key::Move { to: Move::Backward, extend: false }),
+    ("right", Key::Move { to: Move::Forward, extend: false }),
 ];
 
 pub fn command_line(name: &str) -> Option<Value> {
@@ -349,12 +352,16 @@ pub fn command_line(name: &str) -> Option<Value> {
     key_line(key)
 }
 
-/// The line for a key that is not text.
+/// The line for a key that is not text. An arrow is named the same whether
+/// Shift extends the selection or not.
 pub(crate) fn key_line(key: &Key) -> Option<Value> {
     if let Key::Command(name) = key {
         return Some(json!({ "type": "key", "key": name }));
     }
-    let (name, _) = COMMANDS.iter().find(|(_, command)| *command == *key)?;
+    let (name, _) = COMMANDS.iter().find(|(_, command)| match (command, key) {
+        (Key::Move { to, .. }, Key::Move { to: other, .. }) => to == other,
+        _ => *command == *key,
+    })?;
     Some(json!({ "type": "key", "key": name }))
 }
 
@@ -363,8 +370,8 @@ pub(crate) fn key_line(key: &Key) -> Option<Value> {
 ///
 /// A step names the input by its key and does one of three things: `"type"`
 /// puts its text in the field, `"press"` presses a key, written as `backspace`,
-/// `delete`, `left`, `right` or `a` with `shift` and `cmd` or `command` joined
-/// by `+`, such as `shift+left`, and `"paste"` puts its text in the field from
+/// `delete`, `up`, `down`, `left`, `right` or `a` with `shift` and `cmd` or
+/// `command` joined by `+`, such as `shift+left`, and `"paste"` puts its text in the field from
 /// the clipboard. The step gives the field the focus first, as a click on it
 /// would.
 pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Option<Change>, String> {
@@ -387,11 +394,14 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
     if parts.iter().any(|part| !matches!(*part, "shift" | "cmd" | "command")) {
         return Err(format!("`{press}` is not a key a script can press: modifiers are `shift`, `cmd` and `command`"));
     }
-    // An arrow moves by a character, or to an end of the text with Command,
-    // and Shift keeps the anchor so that the selection grows.
+    // A left or right arrow moves by a character, or to an end of the text
+    // with Command, and Shift keeps the anchor so that the selection grows.
+    // Up and down are keys of the host and move no caret.
     let key = match (name, parts.is_empty()) {
         ("backspace", true) => Key::Backspace,
         ("delete", true) => Key::Delete,
+        ("up", true) => Key::Up,
+        ("down", true) => Key::Down,
         ("a" | "select-all", false) if command && !extend => Key::SelectAll,
         ("left", false) => Key::Move { to: if command { Move::Start } else { Move::Backward }, extend },
         ("right", false) => Key::Move { to: if command { Move::End } else { Move::Forward }, extend },
