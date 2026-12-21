@@ -152,6 +152,13 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
             .unwrap();
         check(&frame, 128, 48);
     }
+    // A box with a border, cut off by a clip, with text and a picture: the
+    // fixture under examples/scene. Its fill lies inside its border.
+    let bordered = std::fs::read_to_string(example("examples/scene/scene.v7.json")).unwrap();
+    let context = std::fs::read_to_string(example("examples/scene/context.json")).unwrap();
+    let context = context.as_str();
+    let frame = host.frame(bordered.as_bytes(), context.as_bytes(), 160.0, 140.0, 1.0).unwrap();
+    check(&frame, 160, 140);
     host.set_folder(example("examples/companion"));
     let screen =
         std::fs::read_to_string(example("examples/companion/CompanionScreen.inui")).unwrap();

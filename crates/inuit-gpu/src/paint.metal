@@ -87,7 +87,7 @@ fragment float4 inuit_fragment(
             return float4(fill_colour.rgb, fill_colour.a * fill);
         }
         float4 edge_colour = rgba(in.extra);
-        float inner = fill_colour.a * (fill - coverage_of(distance + in.border));
+        float inner = fill_colour.a * coverage_of(distance + in.border);
         float ring = edge_colour.a * (fill - coverage_of(distance + in.border));
         float alpha = ring + inner * (1.0 - ring);
         float3 rgb = edge_colour.rgb * ring + fill_colour.rgb * inner * (1.0 - ring);
