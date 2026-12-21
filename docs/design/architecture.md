@@ -127,13 +127,20 @@ guest can read them.
    so both consumers meet here.
 3. **Reading.** `inuit-core` reads the View IR with the JSON object that binds
    it. It resolves every `if`, every `forEach` and every bound text, and refuses
-   an expression that is not a plain name. It draws stacks, text, buttons,
-   spacers, dividers, scrolling boxes, lists, and an input with its value or its
+   an expression that is not a plain path. A path is names joined by dots,
+   and an item of a list may be named by its position, as in `items[1]` and
+   `items.1`. It draws stacks, text, buttons, spacers, dividers, scrolling
+   boxes, lists, and an input with its value or its
    placeholder, and a picture. It refuses any other kind of node by name.
    Typing into an input is not handled yet.
 4. **Layout.** `inuit-layout` gives every node a rectangle. A stack lays its
    children along one axis with a gap. A child keeps a size it names, grows to
-   share the room left over, or takes the size of its content. Text wraps at the
+   share the room left over, or takes the size of its content. A size the
+   caller only limits is not filled: a stack that is limited is as large as its
+   content unless it asks for all the room, as `w-full` does, and a stretched
+   child fills the stack only where the stack's own size is fixed. A button
+   lays its content out in a row, so a button is as wide as its label and its
+   padding until the template asks for more. Text wraps at the
    width offered to it, wherever it lies, and breaks inside a word that is
    longer than a line. A row that is told to wrap continues on a second line
    when it has no room.

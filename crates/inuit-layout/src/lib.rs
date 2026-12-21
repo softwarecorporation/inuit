@@ -6,6 +6,12 @@
 //! axis a child sits at the start, in the middle, at the end, or it stretches
 //! to the full width or height.
 //!
+//! A size the caller fixes is kept. A size the caller only limits is not
+//! filled: a stack that is limited is as large as its content, as a text is,
+//! unless it asks for all the room. A child that is stretched fills the stack
+//! only where the stack's own size is fixed; under a limit the child is as
+//! large as its content and wraps there.
+//!
 //! For each stack the engine runs in three passes. It finds how large each
 //! child wants to be along the main axis, it finds each child's size across the
 //! axis, and it lays each child out at its final size and position. A size
@@ -173,6 +179,22 @@ fn fixed(size: Size) -> Option<f32> {
     }
 }
 
+/// The size of a node along one axis, from the size the caller fixed for it,
+/// the most the caller lets it take there, the size of its content and the
+/// size it names for itself.
+///
+/// A node that fits its content keeps it, whatever the caller fixed. A node
+/// that asks for all the room takes it: the size the caller fixed, or else the
+/// most it may take. Any other node takes the size the caller fixed, or else
+/// its content, and never more than the caller lets it take.
+fn sized(own: Size, fixed: Option<f32>, limit: Option<f32>, content: f32) -> f32 {
+    match own {
+        Size::Fit => content,
+        Size::Fill => fixed.or(limit).unwrap_or(content),
+        Size::Auto | Size::Points(_) => fixed.or_else(|| limit.map(|room| content.min(room))).unwrap_or(content),
+    }
+}
+
 fn along(size: (f32, f32), axis: Axis) -> f32 {
     match axis {
         Axis::Row => size.0,
@@ -330,8 +352,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // An input keeps its text on one line and cuts off what does not fit.
         let room = if node.kind == Kind::Input { f32::INFINITY } else { limit_width.map_or(f32::INFINITY, |value| (value - padding.horizontal()).max(0.0)) };
         let laid = self.text.measure(node.text, style.font_size, style.font_weight, room, scratch)?;
-        let w = width.or(limit_width.map(|limit| (laid.width + padding.horizontal()).min(limit))).unwrap_or(laid.width + padding.horizontal());
-        let h = height.or(limit_height.map(|limit| (laid.height + padding.vertical()).min(limit))).unwrap_or(laid.height + padding.vertical());
+        let w = sized(style.width, width, limit_width, laid.width + padding.horizontal());
+        let h = sized(style.height, height, limit_height, laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();
         let inner_h = h - padding.vertical();
         if laid.width > inner_w + 0.5 && node.kind != Kind::Input {
@@ -455,24 +477,37 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 
     /// The size a child asks for across the main axis of its stack.
     ///
-    /// A child that names its own size gets it. A child that is stretched gets
-    /// the full width or height of the stack. Any other child gets as much room
-    /// as the stack has, and may take less: its text still wraps at that width.
-    fn cross(&self, child: Node<'p>, stack: Node<'p>, inner_cross: Option<f32>) -> Constraint {
+    /// `fixed` is the size the caller fixed for the stack across that axis,
+    /// inside its padding, and `limit` is the most the stack may take there.
+    /// Either is `None` when the caller does not say.
+    ///
+    /// A child that names its own size gets it. A child that asks for all the
+    /// room gets it, fixed or only limited. A child that is stretched gets the
+    /// full width or height of the stack when the stack's own size there is
+    /// fixed; under a limit it may take less, as any other child does, and its
+    /// text still wraps at the limit. A child that fits its content is never
+    /// stretched to the stack.
+    fn cross(&self, child: Node<'p>, stack: Node<'p>, fixed: Option<f32>, limit: Option<f32>) -> Constraint {
         let own = match stack.axis {
-            Axis::Row => fixed(child.style.height),
-            Axis::Column => fixed(child.style.width),
+            Axis::Row => child.style.height,
+            Axis::Column => child.style.width,
         };
         let margins = match stack.axis {
             Axis::Row => child.style.margin.vertical(),
             Axis::Column => child.style.margin.horizontal(),
         };
         let align = child.style.align_self.unwrap_or(stack.align);
-        match (own, inner_cross) {
-            (Some(size), _) => Constraint::Fixed(size),
-            (None, Some(room)) if align == Align::Stretch => Constraint::Fixed((room - margins).max(0.0)),
-            (None, Some(room)) => Constraint::AtMost((room - margins).max(0.0)),
-            (None, None) => Constraint::Content,
+        let room = |value: f32| Constraint::Fixed((value - margins).max(0.0));
+        let most = |value: f32| Constraint::AtMost((value - margins).max(0.0));
+        match own {
+            Size::Points(size) => Constraint::Fixed(size),
+            Size::Fill => fixed.or(limit).map_or(Constraint::Content, room),
+            Size::Fit => limit.map_or(Constraint::Content, most),
+            Size::Auto if align != Align::Stretch => limit.map_or(Constraint::Content, most),
+            Size::Auto => match fixed {
+                Some(size) => room(size),
+                None => limit.map_or(Constraint::Content, most),
+            },
         }
     }
 
@@ -496,7 +531,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let row = axis == Axis::Row;
         let inner_w = limit_width.map(|value| (value - padding.horizontal()).max(0.0));
         let inner_h = limit_height.map(|value| (value - padding.vertical()).max(0.0));
+        // The size the caller fixed for the stack along each axis, inside its
+        // padding. Either is `None` when the caller only limited the stack or
+        // left it to its content.
+        let stack_w = width.map(|value| (value - padding.horizontal()).max(0.0));
+        let stack_h = height.map(|value| (value - padding.vertical()).max(0.0));
         let (inner_main, inner_cross) = if row { (inner_w, inner_h) } else { (inner_h, inner_w) };
+        let (stack_main, stack_cross) = if row { (stack_w, stack_h) } else { (stack_h, stack_w) };
         let children = node.children();
         let count = children.len();
         let plan = scratch.alloc_slice::<Child>(count)?;
@@ -516,7 +557,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let main = match fixed_main {
                 Some(size) => size,
                 None => {
-                    let cross = self.cross(child, node, inner_cross);
+                    let cross = self.cross(child, node, stack_cross, inner_cross);
                     // A row gives a child the room that is left in it, so that text
                     // wraps inside a row as it does inside a column.
                     let left = inner_main.map(|room| (room - used - node.spacing * gaps(count)).max(0.0));
@@ -561,7 +602,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut cross_content = 0.0f32;
         for (position, child) in plan.iter().enumerate() {
             let Some(child_node) = self.node(child.index) else { continue };
-            let cross = self.cross(child_node, node, inner_cross);
+            let cross = self.cross(child_node, node, stack_cross, inner_cross);
             let main = Constraint::Fixed(child.main);
             let size = match cross {
                 Constraint::Fixed(across) => match axis {
@@ -584,15 +625,24 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             }
         }
         let content_main = used + node.spacing * gaps(count);
-        let main = inner_main.unwrap_or(content_main);
-        let cross = inner_cross.unwrap_or(cross_content);
+        // A stack takes the size the caller fixed for it, or else the size of
+        // its content. Only a stack that asks for all the room fills a size it
+        // was merely limited to: a button beside another is as wide as its
+        // label and its padding, and fills its container when the template
+        // says so.
+        let main = sized(if row { style.width } else { style.height }, stack_main, inner_main, content_main);
+        let cross = sized(if row { style.height } else { style.width }, stack_cross, inner_cross, cross_content);
         let (w, h) = if row {
             (main + padding.horizontal(), cross + padding.vertical())
         } else {
             (cross + padding.horizontal(), main + padding.vertical())
         };
-        // A size the caller fixed is kept, even when the content needs more.
-        let (w, h) = (width.unwrap_or(w), height.unwrap_or(h));
+        // A size the caller fixed is kept, even when the content needs more,
+        // unless the node asks for the size of its content.
+        let (w, h) = (
+            width.filter(|_| style.width != Size::Fit).unwrap_or(w),
+            height.filter(|_| style.height != Size::Fit).unwrap_or(h),
+        );
         let _ = (limit_width, limit_height);
         let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
         let children_clip =
@@ -622,7 +672,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let (before, after) = if row { (margins.left, margins.right) } else { (margins.top, margins.bottom) };
             let (above, below) = if row { (margins.top, margins.bottom) } else { (margins.left, margins.right) };
             let align = child_node.style.align_self.unwrap_or(node.align);
-            let offered = self.cross(child_node, node, inner_cross);
+            let offered = self.cross(child_node, node, stack_cross, inner_cross);
             let across_size = across(size, axis);
             let cross_offset = match align {
                 Align::Stretch | Align::Start => above,

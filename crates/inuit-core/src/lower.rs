@@ -365,6 +365,21 @@ impl<'a> Lower<'a> {
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Button => {
+                // A button lays its content out in a row, as a flex button does,
+                // and the template's classes say where the content sits. View IR
+                // from Crepuscularity gives a button a label in place of
+                // content, which a native control centres; such a button starts
+                // centred, and the classes move it from there.
+                out.axis = match node.field("axis").and_then(Json::str) {
+                    Some("column") => Axis::Column,
+                    _ => Axis::Row,
+                };
+                out.align = self.align_of(node, "alignItems", at, Align::Center)?;
+                out.justify = self.justify_of(node, at)?;
+                let content = node.field("children").map(Json::arr).is_some_and(|children| !children.is_empty());
+                if !content && node.field("justifyContent").is_none() {
+                    out.justify = Justify::Center;
+                }
                 out.event = self.event(node, scope, at, scratch)?;
                 self.nodes.push(scratch, out)?;
                 self.button_content(node, scope, at, depth, scratch)
@@ -505,7 +520,9 @@ impl<'a> Lower<'a> {
     ///
     /// A binding is a plain path such as `item.label`. The first name is looked
     /// up in the open scopes and then in the context. Every later name is a
-    /// field of what came before.
+    /// field of what came before. An item of a list is named by its position
+    /// after the name, in brackets or after a dot, as in `items[1]` and
+    /// `items.1`.
     fn lookup(&self, binding: &str, scope: Option<&Scope<'a, '_>>) -> Result<Json<'a>, ()> {
         let binding = binding.trim();
         let mut names = binding.split('.');
@@ -527,12 +544,16 @@ impl<'a> Lower<'a> {
         Ok(value)
     }
 
-    /// Follows one step of a binding: a field, or an item of a list written as
-    /// `name[position]`.
+    /// Follows one step of a binding: a field, an item of a list written as
+    /// `name[position]`, or an item of a list named by its position alone, as
+    /// `0` is in `items.0`.
     fn step(&self, value: Json<'a>, step: &str) -> Result<Json<'a>, ()> {
         let (name, index) = split_index(step);
         if !is_name(name) {
-            return Err(());
+            return match numeric_step(step) {
+                Some(at) => item_at(value, at),
+                None => Err(()),
+            };
         }
         let value = value.field(name).ok_or(())?;
         match index {
@@ -914,19 +935,29 @@ fn item_at(value: Json<'_>, position: usize) -> Result<Json<'_>, ()> {
 }
 
 /// True when a binding is a plain path: names joined by dots, where a name may
-/// be followed by a position in square brackets.
+/// be followed by a position in square brackets, and a step may be a position
+/// on its own, as in `items.0`.
 fn is_path(path: &str) -> bool {
     !path.trim().is_empty()
         && path.trim().split('.').all(|step| {
             let name = step.split('[').next().unwrap_or("");
             match step.find('[') {
-                None => is_name(step),
+                None => is_name(step) || numeric_step(step).is_some(),
                 Some(open) => {
                     is_name(name)
                         && step[open + 1..].strip_suffix(']').is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
                 }
             }
         })
+}
+
+/// The position that a step of a binding names on its own, as `0` does in
+/// `items.0`. A step that holds anything but digits names no position.
+fn numeric_step(step: &str) -> Option<usize> {
+    if step.is_empty() || !step.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    step.parse().ok()
 }
 
 /// True when a word can be a name in a binding.
@@ -1160,5 +1191,31 @@ mod tests {
         assert_eq!(button.event, "open");
         let label = screen.node(button.first_child).unwrap();
         assert_eq!((label.text, label.style.text_align), ("Open", Align::Center));
+    }
+
+    #[test]
+    fn a_button_lays_its_content_out_in_a_row_and_reads_where_the_template_puts_it() {
+        let told = read(r#"{"version":7,"root":[{"kind":"button","axis":"column","justifyContent":"center","alignItems":"end","style":{"padding":16.0},"children":[{"kind":"text","content":"Open"}]}]}"#, "{}", 1.0);
+        let button = told.node(1).unwrap();
+        assert_eq!((button.axis, button.align, button.justify), (Axis::Column, Align::End, Justify::Center));
+        assert_eq!(button.child_count, 1, "the content stays the button's children");
+        let plain = read(r#"{"version":7,"root":[{"kind":"button","style":{},"children":[{"kind":"text","content":"Open"}]}]}"#, "{}", 1.0);
+        let button = plain.node(1).unwrap();
+        assert_eq!((button.axis, button.align, button.justify), (Axis::Row, Align::Center, Justify::Start), "content that is told nothing starts at the left");
+        let native = read(r#"{"version":7,"root":[{"kind":"button","label":"Open","onClick":"open"}]}"#, "{}", 1.0);
+        let button = native.node(1).unwrap();
+        assert_eq!((button.axis, button.align, button.justify), (Axis::Row, Align::Center, Justify::Center), "a label alone is centred, as a native control centres it");
+    }
+
+    #[test]
+    fn an_item_of_a_list_is_named_by_its_position_after_a_dot_as_well_as_in_brackets() {
+        let ir = r#"{"version":7,"root":[{"kind":"text","content":"","bind":"actions.0.label"},{"kind":"if","condition":"actions.1.primary","thenChildren":[{"kind":"text","content":"primary"}],"elseChildren":[{"kind":"text","content":"not primary"}]},{"kind":"forEach","bind":"lists.0","itemBody":[{"kind":"text","content":"","bind":"item"}]}]}"#;
+        let context = r#"{"actions":[{"label":"Open"},{"label":"Save","primary":true}],"lists":[["a","b"]]}"#;
+        let screen = read(ir, context, 1.0);
+        assert_eq!(screen.node(1).unwrap().text, "Open", "the position after the dot names the item");
+        assert_eq!(screen.node(2).unwrap().text, "primary", "and a condition may name an item that way");
+        assert_eq!((screen.node(3).unwrap().text, screen.node(4).unwrap().text), ("a", "b"), "and a loop may run over an item that way");
+        let refused = read_view_ir(br#"{"version":7,"root":[{"kind":"text","content":"","bind":"actions.-1.label"}]}"#, Some(owned(context)), 1.0, &mut Scratch::new(arena(4096)));
+        assert!(matches!(refused, Err(ReadError::UnsupportedExpression { .. })), "a step that is neither a name nor a position is still refused: {refused:?}");
     }
 }
