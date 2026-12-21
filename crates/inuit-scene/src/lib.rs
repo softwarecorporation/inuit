@@ -173,6 +173,9 @@ pub fn build_cached<'a>(
             continue;
         }
         let mut push = |record: DrawRecord| -> Result<(), Full> {
+            if record.op == op::RECT && alpha(record.color) == 0 && record.border == 0.0 {
+                return Ok(());
+            }
             let slot = out.get_mut(written).ok_or(Full { needed: (written + 1) * core::mem::size_of::<DrawRecord>() })?;
             *slot = record;
             written += 1;

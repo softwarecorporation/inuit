@@ -49,6 +49,20 @@ fn cover() -> DrawRecord {
 }
 
 #[test]
+fn a_transparent_input_emits_only_its_visible_border() {
+    let plain = draw(
+        r#""children":[{"kind":"input","bind":"query","style":{"width":50,"height":32,"backgroundColor":"transparent"}}]"#,
+    );
+    assert_eq!(plain, [background()]);
+    let framed = draw(
+        r##""children":[{"kind":"input","bind":"query","style":{"width":50,"height":32,"backgroundColor":"#12345600","borderColor":"#ff0000ff","borderWidth":1}}]"##,
+    );
+    assert_eq!(framed.len(), 2);
+    assert_eq!(framed[1].border, 1.0);
+    assert_eq!(framed[1].extra, 0xff0000ff);
+}
+
+#[test]
 fn a_sheet_hides_only_whole_glyphs_and_moving_it_restores_them() {
     use inuit_core::math::Rect;
     let ir = br##"{"version":7,"root":[{"kind":"text","content":"HH"},
