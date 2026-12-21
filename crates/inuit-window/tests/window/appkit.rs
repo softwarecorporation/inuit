@@ -89,7 +89,7 @@ fn function(key: u32) -> String {
     char::from_u32(key).unwrap().to_string()
 }
 
-fn main() {
+pub(super) fn run() {
     let asked = Rc::new(RefCell::new(Vec::new()));
     let window = Window::open(Options { size: (200.0, 100.0), title: "Inuit window test".into() }, Box::new(OneRect(Rc::clone(&asked), None)));
     let window = match window {

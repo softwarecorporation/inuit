@@ -35,8 +35,9 @@ Milestone 3 is in progress. `inuit-gpu` with `--features vulkan` takes the
 same records on Linux and Windows. Both targets have been cross-checked;
 the [pixel tests](crates/inuit-gpu/tests/parity.rs) ran on macOS through
 MoltenVK. Run `cargo test -p inuit-gpu --features vulkan --test parity`
-with a Vulkan driver and loader. Outside macOS set `INUIT_TEST_FONT` to a
-readable TrueType font. The command-line renderer still uses the processor
+with a Vulkan driver and loader. The test uses bundled Geist if no system
+font is available. Set `INUIT_TEST_FONT` to try another TrueType font.
+The command-line renderer still uses the processor
 for headless output. [Linux display](docs/design/linux-display.md) describes
 the remaining window and direct scanout work.
 [The architecture](docs/design/architecture.md) lists the milestones in order
@@ -184,6 +185,11 @@ The best parts not taken yet are these, in the order they matter:
 ## Build and run
 
 The build was made with Rust 1.98.1 and 1.100.1 and, on macOS, Xcode. The edition is 2024.
+
+[CI](.github/workflows/ci.yml) checks all features and runs the default
+workspace tests on Linux, macOS and Windows. Linux also builds `inuit-abi`
+and `inuit-soft` for `x86_64-unknown-none`. The AppKit and Metal tests need
+a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
 ```sh
 cargo build

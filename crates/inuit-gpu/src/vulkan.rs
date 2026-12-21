@@ -111,7 +111,7 @@ impl Renderer {
             let entry = Entry::load();
             #[cfg(target_os = "macos")]
             let entry = entry.or_else(|_| Entry::load_from("libMoltenVK.dylib"));
-            let entry = entry.map_err(|e| e.to_string())?;
+            let entry = entry.map_err(|e| format!("Vulkan loader unavailable: {e}"))?;
             let mut info = vk::InstanceCreateInfo::default();
             let portability = ash::khr::portability_enumeration::NAME;
             let properties = ash::khr::get_physical_device_properties2::NAME;

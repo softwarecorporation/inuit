@@ -1,31 +1,23 @@
 //! The scene of a screen as a guest's device reads it: the export describes
 //! the records and the pages, the processor paints them again to the same
 //! pixels, and a list of records a caller made is painted without a screen.
-//!
-//! The screen needs a font. The tests do nothing where no font can be read.
 
 use inuit_abi::{inuit_export_scene, inuit_paint, inuit_render, PageExport, PaintRequest, RenderReport, RenderRequest, SceneExport, INVALID, MASK, OK, PICTURE, SCENE_VERSION};
 
 const SCREEN: &str = include_str!("../../../examples/scene/scene.v7.json");
 const CONTEXT: &str = include_str!("../../../examples/scene/context.json");
-
-/// A font file, with the face to draw with.
-fn font() -> Option<(Vec<u8>, u32)> {
-    std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").ok().map(|bytes| (bytes, 0))
-}
+const FONT: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 
 /// Everything a call needs for the fixture screen, at 160 by 140 pixels.
 struct Fixture {
-    font: Vec<u8>,
     scratch: Vec<u8>,
     pixels: Vec<u8>,
 }
 
 impl Fixture {
     /// A fixture with working memory of `scratch` bytes.
-    fn new(scratch: usize) -> Option<Self> {
-        let (font, _) = font()?;
-        Some(Self { font, scratch: vec![0u8; scratch], pixels: vec![0u8; 160 * 140 * 4] })
+    fn new(scratch: usize) -> Self {
+        Self { scratch: vec![0u8; scratch], pixels: vec![0u8; 160 * 140 * 4] }
     }
 
     fn request(&mut self) -> RenderRequest {
@@ -37,8 +29,8 @@ impl Fixture {
             width: 160.0,
             height: 140.0,
             scale: 1.0,
-            font: self.font.as_ptr(),
-            font_len: self.font.len() as u32,
+            font: FONT.as_ptr(),
+            font_len: FONT.len() as u32,
             font_index: 0,
             scratch: self.scratch.as_mut_ptr(),
             scratch_len: self.scratch.len() as u32,
@@ -78,7 +70,7 @@ const PLACES: [(&str, usize, usize, [u8; 4]); 9] = [
 
 #[test]
 fn the_fixture_is_drawn_through_the_c_interface() {
-    let Some(mut fixture) = Fixture::new(512 * 1024) else { return };
+    let mut fixture = Fixture::new(512 * 1024);
     let (code, report, pixels) = fixture.draw();
     assert_eq!((code, report.code, report.records, report.warnings), (OK, OK, 10, 0));
     for (what, x, y, expected) in PLACES {
@@ -88,7 +80,7 @@ fn the_fixture_is_drawn_through_the_c_interface() {
 
 #[test]
 fn the_exported_scene_is_painted_to_the_same_pixels() {
-    let Some(mut fixture) = Fixture::new(512 * 1024) else { return };
+    let mut fixture = Fixture::new(512 * 1024);
     let (code, _, drawn) = fixture.draw();
     assert_eq!(code, OK);
     let request = fixture.request();
@@ -142,14 +134,14 @@ fn the_exported_scene_is_painted_to_the_same_pixels() {
 
 #[test]
 fn the_export_names_the_room_it_needed_when_the_export_itself_runs_out() {
-    let Some(mut fixture) = Fixture::new(512 * 1024) else { return };
+    let mut fixture = Fixture::new(512 * 1024);
     let request = fixture.request();
     let mut export = empty();
     // SAFETY: every buffer is alive and as long as its length says.
     assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, OK);
     // One byte less than the scene needs: the export runs out of room while
     // it writes the descriptions of the pages, after the screen was read.
-    let Some(mut short) = Fixture::new(export.used as usize - 1) else { return };
+    let mut short = Fixture::new(export.used as usize - 1);
     let request = short.request();
     let mut export = empty();
     // SAFETY: every buffer is alive and as long as its length says.
@@ -287,7 +279,7 @@ fn a_page_outside_its_memory_or_of_another_format_is_refused() {
 
 #[test]
 fn a_null_pointer_is_refused_by_the_export() {
-    let Some(mut fixture) = Fixture::new(512 * 1024) else { return };
+    let mut fixture = Fixture::new(512 * 1024);
     let mut request = fixture.request();
     request.view_ir = std::ptr::null();
     let mut export = empty();

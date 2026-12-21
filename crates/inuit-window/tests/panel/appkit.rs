@@ -110,7 +110,7 @@ define_class!(
     }
 );
 
-fn main() {
+pub(super) fn run() {
     let main = MainThreadMarker::new().expect("AppKit runs on the main thread");
     let _app = NSApplication::sharedApplication(main);
     let window = NSPanel::initWithContentRect_styleMask_backing_defer(

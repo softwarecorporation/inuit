@@ -715,28 +715,26 @@ mod tests {
     use super::*;
     use inuit_core::scratch::Scratch;
 
-    /// A font from the machine the tests run on. The tests are skipped where
-    /// it is not there.
-    fn font() -> Option<Vec<u8>> {
-        std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").ok()
+    const FONT: &[u8] = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+
+    fn font() -> Face<'static> {
+        Face::new(FONT, 0, 400).unwrap()
     }
 
     #[test]
     fn metrics_come_from_the_font() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         assert!(face.glyph('A') > 0 && face.glyph('\u{1}') == 0);
         let advance = face.advance(face.glyph('A'));
-        assert!(advance > 0.6 && advance < 0.8, "{advance}");
-        assert!(face.ascent() > 0.8 && face.ascent() < 1.0);
-        assert!(face.descent() < 0.0 && face.descent() > -0.3);
-        assert!(face.line_height() > 1.0 && face.line_height() < 1.2);
+        assert!((advance - 0.728).abs() < 0.001, "{advance}");
+        assert!((face.ascent() - 0.970).abs() < 0.001);
+        assert!((face.descent() + 0.250).abs() < 0.001);
+        assert!((face.line_height() - 1.220).abs() < 0.001);
     }
 
     #[test]
     fn text_keeps_to_its_width_and_breaks_inside_a_long_word() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
         let one = layout(&face, "aaa bbb", 20.0, f32::INFINITY, &mut scratch).unwrap();
@@ -752,20 +750,18 @@ mod tests {
 
     #[test]
     fn a_space_moves_the_pen_by_the_width_of_the_space_glyph() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
-        // In Arial a space is 278 units of a thousand, an `n` is 556.
+        // In Instrument Sans a space is 200 units of a thousand.
         let space = layout(&face, "n n", 100.0, f32::INFINITY, &mut scratch).unwrap().width
             - 2.0 * layout(&face, "n", 100.0, f32::INFINITY, &mut scratch).unwrap().width;
-        assert!((space - 27.8).abs() < 0.3, "a space moves {space}");
+        assert!((space - 20.0).abs() < 0.01, "a space moves {space}");
     }
 
     #[test]
     fn a_long_word_breaks_after_its_marks() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
         // The line is 700 wide. The text is broken after its second quote, so
@@ -779,8 +775,7 @@ mod tests {
 
     #[test]
     fn a_glyph_has_ink_inside_its_box_and_none_outside() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 16 * 1024];
         let mut scratch = Scratch::new(&mut buffer);
         let outline = raster::outline(&face, face.glyph('A'), 40.0, &mut scratch).unwrap();
@@ -795,11 +790,10 @@ mod tests {
     #[test]
     #[cfg(feature = "atlas")]
     fn an_atlas_keeps_each_mask_once() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 16 * 1024];
         let mut scratch = Scratch::new(&mut buffer);
-        let mut atlas = atlas::Atlas::new(&data, 0, 128);
+        let mut atlas = atlas::Atlas::new(FONT, 0, 128);
         let first = atlas.mask(face.glyph('A'), 20.0, 400, Family::Sans, &mut scratch).unwrap();
         let again = atlas.mask(face.glyph('A'), 20.0, 400, Family::Sans, &mut scratch).unwrap();
         assert_eq!(first, again);
@@ -839,8 +833,7 @@ mod tests {
 
     #[test]
     fn a_text_measured_again_at_its_own_width_keeps_its_line() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
         // The layout engine sizes a text to its width and measures it again at
@@ -858,8 +851,7 @@ mod tests {
 
     #[test]
     fn the_widest_word_is_named_and_a_word_breaks_only_when_longer_than_a_line() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
         let text = layout(&face, "aaa bbbbb", 20.0, f32::INFINITY, &mut scratch).unwrap();

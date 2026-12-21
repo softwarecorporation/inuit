@@ -41,7 +41,7 @@ fn key_line(name: &str) -> String {
     format!(r#"{{"key":"{name}","type":"key"}}"#)
 }
 
-fn main() {
+pub(super) fn run() {
     let main = MainThreadMarker::new().expect("AppKit runs on the main thread");
     let _app = NSApplication::sharedApplication(main);
     let window = NSPanel::initWithContentRect_styleMask_backing_defer(
@@ -55,8 +55,8 @@ fn main() {
     let (font, index) = inuit::system_font().expect("a system font");
     let screen = inuit::ScreenFrames::new(
         inuit::Host::new(font, index).expect("a host"),
-        include_str!("../../../examples/panel/Panel.inui"),
-        include_bytes!("../../../examples/panel/data.json"),
+        include_str!("../../../../examples/panel/Panel.inui"),
+        include_bytes!("../../../../examples/panel/data.json"),
     )
     .expect("the screen of the panel");
     let lines = Rc::new(RefCell::new(Vec::new()));
