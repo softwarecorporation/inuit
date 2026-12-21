@@ -199,6 +199,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags",
+ "block2",
  "objc2",
 ]
 
@@ -293,6 +294,7 @@ name = "inuit-gpu"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "dispatch2",
  "inuit",
  "inuit-crepus",
  "inuit-scene",
