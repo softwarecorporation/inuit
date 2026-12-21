@@ -812,6 +812,26 @@ one line and passes. The cases are in
 [`rects.rs`](../../crates/inuit-core/tests/common/rects.rs), which the test of
 the guest reads too.
 
+**In the code of the guest.** The same functions are compared again as the
+newer compiler writes them for `x86_64-unknown-none`, in
+[`inauguration-math-guest.rs`](../../crates/inuit-abi/tests/inauguration-math-guest.rs).
+It uses the harness under
+[The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
+reads a case of this piece in its kind 14. One case in a hundred of those drawn
+from the seed is read. The harness runs on this Mac through Rosetta, so the Rust
+and the code of the guest run there on two kinds of machine: the cases whose
+result is a NaN that was made are left out, as above. All 223,453 cases run with
+no difference. When the compiler the test finds cannot read the type `f32`, it
+prints one line and passes.
+
+This object uses the vector registers, which Space's guest has none of. So this
+comparison shows what the compiler writes, and not something a guest can run
+today.
+
+```sh
+cargo test -p inuit-core --test inauguration-math -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-math-guest -j 2 -- --nocapture
+```
 
 ### The entry of the guest moved too
 
