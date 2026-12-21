@@ -22,11 +22,121 @@ JSON line the iOS companion sends. Pictures are drawn from PNG and JPEG files,
 and a C interface and a payload serve a guest with no operating system: Space
 ran that payload in such a guest and drew all of its templates with it. A
 guest can also have the scene of a screen described for a device of its own,
-and can paint any list of records with the processor. The
-same screen now shows in a window on macOS, drawn with Metal, and a test
-compares that picture with the picture of the processor, pixel by pixel.
-[The architecture](docs/design/architecture.md) lists the milestones in order
-and says what is built.
+and can paint any list of records with the processor. The same screen shows in
+a window on macOS, drawn with Metal, and a test compares that picture with the
+picture of the processor, pixel by pixel. [The architecture](docs/design/architecture.md)
+lists the milestones in order and says what is built.
+
+## Design
+
+Inuit is a line of small crates, and one shape passes through all of them.
+
+![The path of a screen, from an .inui file to the screen](docs/design/pipeline.svg)
+
+- **One list of records.** Everything visible becomes one drawing record of
+  64 bytes, with numbers only and no pointer. A record is a rounded rectangle,
+  a glyph copied from a page of masks, or a picture copied from a page of
+  pixels. It also names the rectangle it is confined to.
+- **Every backend draws the same list.** The processor's painter in
+  `inuit-soft` and the Metal backend in `inuit-gpu` read the same records. The
+  distance from a point to a rounded rectangle, and the coverage of a pixel,
+  are one function each in the painter and the same two in the shader, so the
+  pictures agree. A test compares them.
+- **The lowest layer of each system.** Metal is called through bindings to
+  the Metal framework, with no graphics library above it. The window on macOS
+  is made with AppKit directly, with no window library between. Vulkan is
+  next, and on Linux a frame will also reach a screen through the kernel's
+  own calls.
+- **Nothing is allocated behind the caller's back.** The five crates at the
+  core build without the Rust standard library and work only in memory the
+  caller lends them. A call that runs out of room says how much it needed.
+  This is what lets the same renderer run in a guest with no operating system.
+- **Two consumers, one scene.** Rover draws the records with Metal. Space draws
+  them with the processor inside its guest, and can also hand them to a device
+  of its own through the scene export.
+
+## Benchmarks
+
+Each stage of a frame was timed in a release build on the Mac of 2026-12-21.
+The number is the shortest of at least 20 frames, which is the steadiest figure
+on a machine that other projects were building on. The companion screen is
+780 by 1688 pixels.
+
+![Time of each stage of drawing the companion screen](docs/benchmarks/companion.svg)
+
+![Time of each stage of drawing the keycap screen](docs/benchmarks/keycap.svg)
+
+| Stage of the companion screen | Time | What it does |
+| --- | --- | --- |
+| lower | 108 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
+| read | 29 µs | Reads View IR with its context and resolves every binding. |
+| layout | 216 µs | Gives every node a rectangle. |
+| records | 867 µs | Writes the drawing records, and makes a mask for every glyph because the frame starts from empty working memory. |
+| paint | 11.0 ms | Fills the pixels with the processor alone. |
+| render | 11.9 ms | A whole frame of a guest: read, layout, records and paint. |
+| frame | 191 µs | A whole frame on a host, where the glyph masks of the last frame are kept. |
+| metal | 26 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
+| gpu | 468 µs | The wait for the graphics processor to finish. A window does not wait, because it makes the next frame meanwhile. |
+
+**The processor's painter is the slow part.** It takes 11.0 of the 11.9
+milliseconds a guest needs for one frame of the companion screen, because it
+computes the coverage of every pixel of every rectangle, even the opaque
+middle of one. That is the next thing to change.
+
+**Keeping pages saved most of Metal's time.** The Metal backend used to make a
+new texture for every page of glyph masks and every picture on each frame, and
+to upload it again. A page now keeps its texture while its content does not
+change. The processor's part of a Metal frame fell from 410 to 26 microseconds
+for the companion screen, and from 367 to 13 for the keycap.
+
+![How drawing the companion screen changed from one revision to the next](docs/benchmarks/improvement.svg)
+
+The bars for the painter did not change between these two revisions, because
+the painter was not touched: what differs is the noise of the machine.
+
+To measure again and add a revision to the history:
+
+```sh
+cargo run --release -p inuit --example bench --write docs/benchmarks
+```
+
+The program is `crates/inuit/examples/bench.rs`. It writes its numbers to
+`docs/benchmarks/history.json` and draws the charts from them.
+
+## What Inuit takes from other renderers
+
+Inuit was designed after a study of twenty renderers, which is kept under
+[`docs/research/`](docs/research/). The table names what each gave to Inuit.
+[The comparison](docs/design/comparison.md) has more on each.
+
+| Renderer | What Inuit takes from it | Where it is in Inuit |
+| --- | --- | --- |
+| [Rune](docs/research/rune.md) | Every visible thing is one plain record in a flat list. One shader draws the list, and a painter on the processor reads the same list. | `inuit-scene`, `inuit-soft`, `inuit-gpu` |
+| [GPUI](docs/research/gpui.md) | Each effect is a short formula evaluated for every pixel, the same on a graphics processor and on the processor. | `distance` and `coverage` in the painter, and the same two in the shader |
+| [Halcyon](docs/research/halcyon.md) | The renderer reads only a list built on the processor, and the list holds no handle to a graphics processor. | `inuit_scene::build` |
+| [Native SDK from Vercel Labs](docs/research/vercel-native.md) | A renderer on the processor that allocates nothing and draws into buffers the caller supplies. | `inuit_soft::paint` |
+| [Clay](docs/research/clay.md) | A layout engine that works in one block of memory the caller supplies. | `Scratch` in `inuit-core` |
+| [Masonry](docs/research/masonry.md) | Each node carries its role for a person who cannot see the screen. | `Role` on every node |
+| [Vello](docs/research/vello-sparse-strips.md) | A twin of each stage that runs on the processor, so a test can compare the two pictures. | The parity test in `inuit-gpu` |
+| [UI SDK from Vercel Labs](docs/research/vercel-ui.md) | One list of the live components, which a program reads to drive the page. | `tree_json`, and scripts of taps |
+
+Inuit goes further than Halcyon, which has no painter on the processor to read
+its list. Its record is 64 bytes, where Rune's is 128. And where Clay calls an
+error handler when its memory runs out, Inuit says how much it needed, so the
+caller can lend more and ask again.
+
+The best parts not taken yet are these, in the order they matter:
+
+1. **Draw again only what changed**, as Chromium's compositor does with its
+   damage rectangles.
+2. **Keep glyph masks and measured text from one frame to the next** inside a
+   guest, as Rune, Taffy and Clay do.
+3. **Compile shaders when Inuit is built**, as Impeller does, so that no frame
+   waits for a shader compiler.
+4. **Fill solid spans without computing a coverage for each pixel**, as Vello's
+   processor painter does.
+5. **Take the target value apart from the value on screen**, as Core Animation
+   does, so that an animation keeps time when the program stalls.
 
 ## Build and run
 
@@ -48,8 +158,11 @@ cargo run -p inuit -- render screen.json --context context.json --snap screen.pn
 
 # The companion screen in a window on macOS, drawn with Metal. A click in the
 # window prints the line a tap prints. Escape closes the window.
-cargo run -p inuit -- window examples/companion/CompanionScreen.inui \\
+cargo run -p inuit -- window examples/companion/CompanionScreen.inui \
   --context examples/companion/context.json
+
+# Measure each stage of a frame
+cargo run --release -p inuit --example bench
 ```
 
 The core also builds for a target with no operating system:
@@ -57,6 +170,10 @@ The core also builds for a target with no operating system:
 ```sh
 cargo build --target x86_64-unknown-none -p inuit-soft
 ```
+
+When several threads build Inuit on one Mac, each goes through
+`scripts/build-slot.sh`, which lets two builds run at once and none start
+below 25 GB of free space.
 
 ## Consumers
 

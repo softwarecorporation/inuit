@@ -1,0 +1,61 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='900' height='252' viewBox='0 0 900 252' font-family='system-ui, sans-serif' font-size='12'>
+  <title>The path of a screen, from an .inui file to the screen</title>
+  <rect width='900' height='252' fill='#fff'/>
+  <defs>
+    <marker id='arrow' markerWidth='8' markerHeight='8' refX='7' refY='4' orient='auto'>
+      <path d='M0,0 L8,4 L0,8 z' fill='#7a8a99'/>
+    </marker>
+  </defs>
+  <text x='16' y='24' font-size='15' font-weight='600'>The path of a screen</text>
+
+  <g stroke='#3b6ea5' fill='#eef3f8'>
+    <rect x='16' y='44' width='114' height='48' rx='5'/>
+    <rect x='150' y='44' width='114' height='48' rx='5' stroke-dasharray='4 3'/>
+    <rect x='284' y='44' width='114' height='48' rx='5'/>
+    <rect x='418' y='44' width='114' height='48' rx='5'/>
+    <rect x='552' y='44' width='114' height='48' rx='5'/>
+    <rect x='686' y='44' width='114' height='48' rx='5'/>
+  </g>
+  <g fill='#1d2b36' text-anchor='middle'>
+    <text x='73' y='64'>an .inui file</text><text x='73' y='80' fill='#666'>the Crepus format</text>
+    <text x='207' y='64'>Crepuscularity</text><text x='207' y='80' fill='#666'>lowers it, on a host</text>
+    <text x='341' y='64'>View IR</text><text x='341' y='80' fill='#666'>JSON, version 7</text>
+    <text x='475' y='64'>inuit-core</text><text x='475' y='80' fill='#666'>a tree of nodes</text>
+    <text x='609' y='64'>inuit-layout</text><text x='609' y='80' fill='#666'>a rectangle for each</text>
+    <text x='743' y='64'>inuit-scene</text><text x='743' y='80' fill='#666'>drawing records</text>
+  </g>
+  <g stroke='#7a8a99' stroke-width='1.5' marker-end='url(#arrow)'>
+    <line x1='130' y1='68' x2='146' y2='68'/>
+    <line x1='264' y1='68' x2='280' y2='68'/>
+    <line x1='398' y1='68' x2='414' y2='68'/>
+    <line x1='532' y1='68' x2='548' y2='68'/>
+    <line x1='666' y1='68' x2='682' y2='68'/>
+  </g>
+
+  <text x='390' y='118' text-anchor='middle' fill='#666'>One list of records of 64 bytes, with no pointer in it. Every backend draws the same list.</text>
+  <g stroke='#7a8a99' stroke-width='1.5' fill='none'>
+    <path d='M743,92 L743,150'/>
+    <line x1='500' y1='150' x2='856' y2='150'/>
+  </g>
+  <g stroke='#7a8a99' stroke-width='1.5' marker-end='url(#arrow)'>
+    <line x1='500' y1='150' x2='500' y2='166'/>
+    <line x1='743' y1='150' x2='743' y2='166'/>
+    <line x1='856' y1='150' x2='856' y2='166'/>
+  </g>
+
+  <rect x='16' y='172' width='356' height='52' rx='5' fill='#f4f6f8'/>
+  <g fill='#1d2b36'>
+    <text x='28' y='193'>Five of the crates need no standard library,</text>
+    <text x='28' y='209' fill='#666'>so they run in a guest with no operating system.</text>
+  </g>
+  <rect x='436' y='170' width='128' height='52' rx='5' fill='#e9edf1' stroke='#5b6b7a'/>
+  <rect x='679' y='170' width='128' height='52' rx='5' fill='#f7ebe6' stroke='#c2552f'/>
+  <rect x='820' y='170' width='72' height='52' rx='5' fill='#fff' stroke='#9aa7b2' stroke-dasharray='4 3'/>
+  <g fill='#1d2b36' text-anchor='middle'>
+    <text x='500' y='191'>inuit-soft</text><text x='500' y='207' fill='#666'>the processor alone</text>
+    <text x='743' y='191'>Metal</text><text x='743' y='207' fill='#666'>macOS, in a window</text>
+    <text x='856' y='191'>Vulkan</text><text x='856' y='207' fill='#666'>to come</text>
+  </g>
+
+  <text x='16' y='244' fill='#666'>Blue boxes are built and tested. Dashed boxes are not: lowering needs Crepuscularity, and Vulkan is the next milestone.</text>
+</svg>
