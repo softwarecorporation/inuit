@@ -39,9 +39,9 @@ use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSArray, NSComparisonResult, NSInteger, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSRange, NSSet, NSString,
+    NSArray, NSComparisonResult, NSInteger, NSNumber, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSRange, NSSet, NSString,
 };
-use objc2_ui_kit::{UIGestureRecognizerState, UIPanGestureRecognizer, UIScrollTypeMask};
+use objc2_ui_kit::{UIGestureRecognizerState, UIPanGestureRecognizer, UIScrollTypeMask, UITouchType};
 use objc2_ui_kit::{
     NSObjectUIAccessibilityContainer, UIAccessibilityElement, UIAccessibilityIdentification, UIAccessibilityLayoutChangedNotification,
     UIAccessibilityPostNotification, UIAccessibilityScreenChangedNotification, UIAccessibilityTraitButton, UIAccessibilityTraitNone,
@@ -156,9 +156,23 @@ pub struct Shared {
 /// A drag that ended with speed: how fast the content moves, in points a
 /// second, and the point it moves from, in device pixels.
 struct Fling {
+    finger: bool,
     velocity: (f32, f32),
     at: (f32, f32),
     last: std::time::Instant,
+}
+
+fn on_mac() -> bool {
+    let process = NSProcessInfo::processInfo();
+    process.isMacCatalystApp() || process.isiOSAppOnMac()
+}
+
+fn scroll(finger: bool, (x, y): (f32, f32), dx: f32, dy: f32) -> Input {
+    if finger {
+        Input::FingerScroll { x, y, dx, dy }
+    } else {
+        Input::Scroll { x, y, dx, dy }
+    }
 }
 
 impl Shared {
@@ -174,10 +188,9 @@ impl Shared {
         // As a scroll view of the system slows a fling: a little slower on every millisecond.
         let decay = 0.998_f32.powf(dt * 1000.0);
         fling.velocity = (vx * decay, vy * decay);
-        let (x, y) = fling.at;
         self.dirty = true;
         if fling.velocity.0.hypot(fling.velocity.1) > 30.0 {
-            self.input.push(Input::Scroll { x, y, dx, dy });
+            self.input.push(scroll(fling.finger, fling.at, dx, dy));
             return true;
         }
         // The fling is over, and nothing is hovered any more.
@@ -305,14 +318,17 @@ define_class!(
             let at = gesture.locationInView(Some(self));
             let moved = gesture.translationInView(Some(self));
             gesture.setTranslation_inView(CGPoint::ZERO, Some(self));
-            self.push(Input::Scroll { x: at.x as f32 * scale, y: at.y as f32 * scale, dx: -(moved.x as f32), dy: -(moved.y as f32) });
+            let at = (at.x as f32 * scale, at.y as f32 * scale);
+            // On a Mac even a drag UIKit reports as direct comes from a pointer.
+            let finger = gesture.allowedScrollTypesMask().is_empty() && !on_mac();
+            self.push(scroll(finger, at, -(moved.x as f32), -(moved.y as f32)));
             let mut shared = self.ivars().borrow_mut();
             shared.fling = None;
             match gesture.state() {
                 UIGestureRecognizerState::Ended => {
                     // The drag ended with speed, so it goes on slowing down.
                     let speed = gesture.velocityInView(Some(self));
-                    shared.fling = Some(Fling { velocity: (-(speed.x as f32), -(speed.y as f32)), at: (at.x as f32 * scale, at.y as f32 * scale), last: std::time::Instant::now() });
+                    shared.fling = Some(Fling { finger, velocity: (-(speed.x as f32), -(speed.y as f32)), at, last: std::time::Instant::now() });
                 }
                 UIGestureRecognizerState::Cancelled | UIGestureRecognizerState::Failed => {}
                 _ => return,
@@ -423,10 +439,9 @@ define_class!(
         }
 
         #[unsafe(method(replaceRange:withText:))]
-        fn replace_range(&self, _range: &UITextRange, text: &NSString) {
-            // The text replaces the selection of the field, which the program
-            // keeps, so the range the keyboard names is not needed.
-            self.typed(text);
+        fn replace_range(&self, range: &UITextRange, text: &NSString) {
+            let (start, end) = bounds(range);
+            self.push(Input::Replace { range: start..end, text: text.to_string() });
         }
 
         #[unsafe(method_id(selectedTextRange))]
@@ -685,10 +700,9 @@ impl InuitView {
             let mut shared = self.ivars().borrow_mut();
             (shared.field.is_some(), std::mem::take(&mut shared.tapped))
         };
-        let on_mac = NSProcessInfo::processInfo().isMacCatalystApp() || NSProcessInfo::processInfo().isiOSAppOnMac();
         if !focused && self.isFirstResponder() {
             self.resignFirstResponder();
-        } else if focused && (tapped || on_mac) && !self.isFirstResponder() {
+        } else if focused && (tapped || on_mac()) && !self.isFirstResponder() {
             self.becomeFirstResponder();
         }
     }
@@ -1033,11 +1047,19 @@ impl App {
             link
         };
         link.setPaused(true);
-        // A finger that drags the view, and a wheel or a trackpad that scrolls,
-        // move the screen as a wheel does on a Mac.
-        let drag = unsafe { UIPanGestureRecognizer::initWithTarget_action(UIPanGestureRecognizer::alloc(view.mtm()), Some(&*view), Some(sel!(inuitPan:))) };
-        drag.setAllowedScrollTypesMask(UIScrollTypeMask::All);
-        view.addGestureRecognizer(&drag);
+        // Let UIKit separate direct touches from pointer drags. Only the
+        // pointer recognizer also accepts wheel and trackpad scroll events.
+        // The recognizer still identifies the source after the last touch lifts.
+        for (types, mask) in [
+            (&[UITouchType::Direct][..], UIScrollTypeMask::empty()),
+            (&[UITouchType::IndirectPointer, UITouchType::Indirect, UITouchType::Pencil][..], UIScrollTypeMask::All),
+        ] {
+            let drag = unsafe { UIPanGestureRecognizer::initWithTarget_action(UIPanGestureRecognizer::alloc(view.mtm()), Some(&*view), Some(sel!(inuitPan:))) };
+            let types: Vec<_> = types.iter().map(|kind| NSNumber::new_isize(kind.0)).collect();
+            drag.setAllowedTouchTypes(&NSArray::from_retained_slice(&types));
+            drag.setAllowedScrollTypesMask(mask);
+            view.addGestureRecognizer(&drag);
+        }
         let state = Rc::new(RefCell::new(Self {
             view,
             holder,
@@ -1179,7 +1201,8 @@ fn edits(input: &[Input]) -> (bool, bool) {
     input.iter().fold((false, false), |(text, selection), input| match input {
         // The field stays as it is: the pointer or the screen moves, a
         // composition ends, or a key is told to the program instead.
-        Input::Scroll { .. } | Input::Drag(..) | Input::Hover(_) | Input::Unmarked | Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down) => (text, selection),
+        Input::Scroll { .. } | Input::FingerScroll { .. } | Input::Drag(..) | Input::Hover(_) | Input::Unmarked
+        | Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down) => (text, selection),
         // The caret moves alone.
         Input::Key(Key::Move { .. } | Key::SelectAll) => (text, true),
         // Text enters the field, or the focus moves to another field.

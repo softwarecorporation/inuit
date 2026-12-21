@@ -73,7 +73,7 @@ impl Drop for Presenter {
     }
 }
 
-fn fonts() -> Fonts {
+pub(super) fn fonts() -> Fonts {
     let sans = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let absent = || Font {
         file: std::ptr::null(),
@@ -89,6 +89,40 @@ fn fonts() -> Fonts {
         bold: absent(),
         mono: absent(),
     }
+}
+
+#[test]
+fn a_correction_replaces_utf16_units_even_with_another_selection() {
+    let mut window = ANativeWindow::default();
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = changes.clone();
+    let mut screen = attach(&raw mut window, 1.0, b"div\n  input #search bind=query w-full h-10\n", Some(&fonts()), move |line| {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        if let Some(change) = event["change"].as_str() {
+            log.borrow_mut().push(change.to_owned());
+        }
+    }).unwrap();
+    screen.set_data(r#"{"query":"a😀bc"}"#.as_bytes()).unwrap();
+    assert!(screen.frame());
+    screen.tap(10.0, 10.0);
+    screen.key(crate::interface::KEY_SELECT_ALL);
+    assert!(screen.frame());
+    assert_eq!(screen.selection(), Some(([5, 0], None)));
+
+    screen.replace(4, 3, "你".as_bytes());
+    assert!(screen.frame());
+    assert_eq!(*changes.borrow(), ["a😀你c"]);
+    assert_eq!(screen.selection(), Some(([4, 4], None)));
+    assert!(screen.caret().is_some());
+
+    screen.composing_region(1, 3);
+    screen.composing(b"xy", 2);
+    assert!(screen.frame());
+    assert_eq!(screen.selection(), Some(([3, 3], Some((1, 3)))));
+    screen.text(b"X");
+    assert!(screen.frame());
+    assert_eq!(changes.borrow().last().unwrap(), "aX你c");
+    assert_eq!(screen.selection(), Some(([2, 2], None)));
 }
 
 #[test]
