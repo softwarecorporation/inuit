@@ -59,8 +59,9 @@ With Geist of regular weight the scene has 24 drawing records and no
 warnings.
 
 The tests `crates/inuit-abi/tests/controls.rs` call both queries through the
-C interface with this screen, at scale 2. They check that the input keeps its
-ID when the row moves, that the focus skips the button that cannot be used,
+C interface with this screen, at scale 2. They check that each record holds
+the path, the key, the name and the action written above, that the input keeps
+its ID when the row moves, that the focus skips the button that cannot be used,
 stays inside its scope and does not wrap around, that a control cut off by its
 ancestors or by the edge of the screen is not visible and is skipped, and
 that a short working memory and wrong arguments are reported.

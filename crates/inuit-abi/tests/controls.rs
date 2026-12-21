@@ -23,20 +23,32 @@ fn request(ir: &str, scratch: &mut [u8]) -> RenderRequest {
     }
 }
 
-fn read(req: &RenderRequest, focused: u32) -> [ControlRecord; 3] {
+fn read(req: &RenderRequest, focused: u32) -> (ControlExport, [ControlRecord; 3]) {
     let mut out = ControlExport::default();
     // SAFETY: the fixture owns all buffers for this call and the read below.
     assert_eq!(unsafe { inuit_controls(req, &mut out, focused) }, OK);
+    assert_eq!((out.code, out.size, out.version), (OK, 44, CONTROL_VERSION));
     assert_eq!(out.records, 3);
     assert_eq!(out.record_offset + 3 * 64, out.text_offset);
     assert_eq!(out.text_offset + out.text_len, out.used);
     assert!(out.used <= req.scratch_len);
-    unsafe {
+    // SAFETY: the records lie inside the working memory, which is alive and as long as its length says.
+    let records = unsafe {
         req.scratch
             .add(out.record_offset as usize)
             .cast::<[ControlRecord; 3]>()
             .read_unaligned()
-    }
+    };
+    (out, records)
+}
+
+/// A string of a record, copied out of the block of text in the working memory.
+fn text(req: &RenderRequest, out: &ControlExport, offset: u32, len: u32) -> Vec<u8> {
+    // `read` has checked that the block of text ends inside the working memory.
+    assert!(offset + len <= out.text_len);
+    // SAFETY: the string lies inside the block of text.
+    let bytes = unsafe { core::slice::from_raw_parts(req.scratch.add((out.text_offset + offset) as usize), len as usize) };
+    bytes.to_vec()
 }
 
 fn step(req: &RenderRequest, current: u32, direction: u32, scope: u32) -> u32 {
@@ -51,21 +63,50 @@ fn step(req: &RenderRequest, current: u32, direction: u32, scope: u32) -> u32 {
 }
 
 #[test]
+fn a_control_names_its_path_its_key_its_name_and_its_action() {
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(SCREEN, &mut scratch);
+    let (out, [open, locked, search]) = read(&req, 0);
+    assert_eq!((out.record_size, open.version, locked.version, search.version), (64, 1, 1, 1));
+    assert_eq!(text(&req, &out, open.path_offset, open.path_len), b"screen/row/open");
+    assert_eq!(text(&req, &out, open.key_offset, open.key_len), b"open");
+    // The text inside the button is trimmed and joined with one space.
+    assert_eq!(text(&req, &out, open.name_offset, open.name_len), b"Open file");
+    assert_eq!(text(&req, &out, open.action_offset, open.action_len), b"open");
+    assert_eq!(text(&req, &out, locked.path_offset, locked.path_len), b"screen/row/locked");
+    assert_eq!(text(&req, &out, locked.key_offset, locked.key_len), b"locked");
+    assert_eq!(text(&req, &out, locked.name_offset, locked.name_len), b"Locked");
+    assert_eq!(text(&req, &out, search.path_offset, search.path_len), b"screen/search");
+    assert_eq!(text(&req, &out, search.key_offset, search.key_len), b"search");
+    assert_eq!(text(&req, &out, search.name_offset, search.name_len), b"Search");
+    assert_eq!((open.role, locked.role, search.role), (1, 1, 2));
+    // The strings are packed in the order of the records, each after the last.
+    assert_eq!((open.path_offset, locked.path_offset), (0, open.action_offset + open.action_len));
+    assert_eq!(open.key_offset, open.path_offset + open.path_len);
+    assert_eq!(open.name_offset, open.key_offset + open.key_len);
+    assert_eq!(open.action_offset, open.name_offset + open.name_len);
+    assert_eq!(search.path_offset, locked.name_offset + locked.name_len);
+    assert_eq!(search.action_offset + search.action_len, out.text_len);
+}
+
+#[test]
 fn moving_the_second_row_preserves_identity_and_document_order() {
     let mut scratch = vec![0; 128 * 1024];
     let req = request(SCREEN, &mut scratch);
-    let [open, locked, search] = read(&req, 0);
+    let (_, [open, locked, search]) = read(&req, 0);
     assert_eq!((open.flags, locked.flags, search.flags), (12, 10, 8));
     assert_eq!(locked.action_len, 0);
     assert_eq!(step(&req, 0, 0, 0), open.id);
     assert_eq!(step(&req, open.id, 0, 0), search.id);
     assert_eq!(step(&req, search.id, 1, 0), open.id);
     assert_eq!(step(&req, open.id, 0, 1), 0);
+    assert_eq!(step(&req, 0, 1, 1), open.id, "the row holds the last control that can be used");
     assert_eq!(step(&req, search.id, 0, 0), 0);
     assert_eq!(step(&req, open.id, 1, 0), 0);
     let moved = SCREEN.replace("\"height\":40", "\"height\":60");
     let req = request(&moved, &mut scratch);
-    let after = read(&req, search.id)[2];
+    let (_, records) = read(&req, search.id);
+    let after = records[2];
     assert_eq!(
         (after.id, after.flags, after.y - search.y),
         (search.id, 9, 40.0)
@@ -78,7 +119,7 @@ fn ancestor_and_viewport_clips_limit_geometry_and_traversal() {
     let clipped = SCREEN.replace("\"width\":200", "\"width\":70");
     let mut req = request(&clipped, &mut scratch);
     req.height = 40.0;
-    let [open, locked, search] = read(&req, 0);
+    let (_, [open, locked, search]) = read(&req, 0);
     assert_eq!(open.w, 140.0);
     assert_eq!((locked.flags, search.flags, search.h), (2, 0, 0.0));
     assert_eq!(step(&req, 0, 1, 0), open.id);
