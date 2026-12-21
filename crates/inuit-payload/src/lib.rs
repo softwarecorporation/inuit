@@ -13,6 +13,9 @@
 
 pub use inuit_abi::*;
 
+// The handler exists only in an image without a standard library, which has
+// none of its own. On a host the standard library supplies one.
+#[cfg(target_os = "none")]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     loop {}
