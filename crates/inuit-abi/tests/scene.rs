@@ -205,6 +205,61 @@ fn the_export_names_the_room_it_needed_when_the_export_itself_runs_out() {
     assert!(export.needed > 0, "the export says how much room it needed");
 }
 
+#[test]
+fn gradient_table_replays_and_is_checked_before_painting() {
+    let ir = include_bytes!("../../../examples/effects/clipped.v7.json");
+    let mut fixture = Fixture::new(512 * 1024);
+    let mut request = fixture.request();
+    request.view_ir = ir.as_ptr();
+    request.view_ir_len = ir.len() as u32;
+    request.context_len = 2;
+    request.context = b"{}".as_ptr();
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    let mut export = empty();
+    // SAFETY: the fixture owns all buffers for both calls.
+    unsafe {
+        assert_eq!(inuit_render(&request, &mut report), OK);
+        assert_eq!(inuit_export_scene(&request, &mut export), OK);
+    }
+    assert_eq!((export.version, export.record_size, export.warnings), (2, 64, 0));
+    assert_eq!(pixel(&fixture.pixels, 8, 8), [0x45, 0x30, 0x28, 255]);
+    assert_eq!(pixel(&fixture.pixels, 42, 9), [0x90, 0xd0, 0xff, 255]);
+    assert_ne!(pixel(&fixture.pixels, 111, 32), pixel(&fixture.pixels, 112, 32));
+    assert_ne!(pixel(&fixture.pixels, 24, 32), pixel(&fixture.pixels, 96, 32));
+    let start = export.record_offset as usize;
+    let len = export.records as usize * 64;
+    let mut words: Vec<u32> = fixture.scratch[start..start + len].chunks_exact(4)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let table = words.len() - 32;
+    assert_eq!(&words[table..table + 8], &[5, 1, 0, 0, 128f32.to_bits(), 60f32.to_bits(), 0xf0445580, 0x4080ffff]);
+    assert_eq!(&words[table + 16..table + 18], &[5, 1]);
+    let mut pixels = vec![0; fixture.pixels.len()];
+    let mut paint = PaintRequest {
+        records: words.as_ptr().cast(), records_len: len as u32,
+        pages: core::ptr::null(), masks: 0, pictures: 0, base: core::ptr::null(), base_len: 0,
+        pixels: pixels.as_mut_ptr(), stride: 640, width: 160, height: 140,
+    };
+    let mut count = 0;
+    // SAFETY: words is aligned, and neither vector is resized during replay.
+    unsafe {
+        assert_eq!(inuit_paint(&paint, &mut count), OK);
+        assert_eq!(pixels, fixture.pixels);
+        pixels.fill(37);
+        paint.records_len -= 64;
+        assert_eq!(inuit_paint(&paint, &mut count), INVALID);
+        paint.records_len += 64;
+        words[table + 17] = 731;
+        paint.records = words.as_ptr().cast();
+        assert_eq!(inuit_paint(&paint, &mut count), inuit_abi::UNSUPPORTED);
+        assert_eq!(count, 731);
+        assert!(pixels.iter().all(|p| *p == 37));
+        request.scratch_len = (start + len - 1) as u32;
+        assert_eq!(inuit_export_scene(&request, &mut export), inuit_abi::NO_ROOM);
+        assert!(export.needed > request.scratch_len);
+        assert_eq!((export.records, export.used), (0, 0));
+    }
+}
+
 /// Reads a page description out of the working memory.
 fn read_page(bytes: &[u8]) -> PageExport {
     let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);

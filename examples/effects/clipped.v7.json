@@ -1,0 +1,8 @@
+{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start",
+  "style":{"width":112,"height":116,"padding":8,"overflowHidden":true,"backgroundColor":"#283045"},
+  "children":[
+    {"kind":"stack","axis":"row","style":{"width":128,"height":60,"cornerRadius":15,"borderWidth":3,"borderColor":"#ffd090",
+      "backgroundGradientDirection":"to-br","backgroundGradientFrom":"#f0445580","backgroundGradientTo":"#4080ffff"}},
+    {"kind":"stack","axis":"row","style":{"width":96,"height":40,"cornerRadius":20,"borderWidth":2,"borderColor":"#ffffff80",
+      "backgroundGradientDirection":"to-l","backgroundGradientFrom":"#20ddb0","backgroundGradientTo":"#302080"}}
+  ]}]}

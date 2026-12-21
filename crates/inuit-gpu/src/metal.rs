@@ -251,6 +251,7 @@ impl Renderer {
     }
 
     fn encode(&self, source: &Source<'_>, target: &ProtocolObject<dyn MTLTexture>, width: u32, height: u32, retain: bool) -> Result<Commands, String> {
+        crate::validate_effects(source.records)?;
         let commands = self.queue.commandBuffer().ok_or("Metal made no command buffer")?;
         let mut previous = self.screen.take().filter(|s| retain && s.texture.width() == width as usize
             && s.texture.height() == height as usize && s.commands.status() == MTLCommandBufferStatus::Completed);
@@ -331,8 +332,10 @@ impl Renderer {
         }
         encoder.setRenderPipelineState(&self.replace);
         // SAFETY: Metal copies one complete record for the single instance.
+        // Neither the clear nor the copy reads the effects binding.
         unsafe {
             encoder.setVertexBytes_length_atIndex(NonNull::from(&quad).cast(), size_of::<DrawRecord>(), 0);
+            encoder.setVertexBytes_length_atIndex(NonNull::from(&quad).cast(), size_of::<DrawRecord>(), 2);
             encoder.setFragmentTexture_atIndex(None, 0);
             encoder.setFragmentTexture_atIndex(image, 1);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
@@ -341,18 +344,22 @@ impl Renderer {
 
     #[allow(clippy::too_many_arguments)]
     fn encode_records(&self, scene: &[DrawRecord], encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, commands: &ProtocolObject<dyn MTLCommandBuffer>, masks: &[Texture], pictures: &[Texture], damage: Option<&[Region]>, viewport: [f32; 2], skipped: usize) -> Result<(), String> {
+        let (draws, effects) = inuit_scene::split_effects(scene);
         let mut selected = Vec::new();
         let mut ends = Vec::new();
         let records = if let Some(regions) = damage {
             for region in regions {
-                selected.extend(scene.iter().filter(|r| region.meets(r)).copied());
+                selected.extend(draws.iter().filter(|r| region.meets(r)).copied());
                 ends.push(selected.len());
             }
+            // The indices in every region still refer to the original table.
+            selected.extend_from_slice(effects);
             &selected[..]
         } else {
-            ends.push(scene.len());
+            ends.push(draws.len());
             scene
         };
+        let effects_offset = if effects.is_empty() { 0 } else { (records.len() - effects.len()) * size_of::<DrawRecord>() };
         // SAFETY: a record is plain data with no pointer in it.
         let bytes = unsafe { core::slice::from_raw_parts(records.as_ptr().cast(), core::mem::size_of_val(records)) };
         let buffer = self.put_records(bytes, commands)?;
@@ -365,8 +372,12 @@ impl Renderer {
                 self.replace_screen(encoder, viewport, None);
             }
             encoder.setRenderPipelineState(&self.pipeline);
-            // SAFETY: this buffer contains every run of the pass.
-            unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0) };
+            // SAFETY: this buffer contains every run followed by the validated
+            // table. With no effects the shader never reads binding 2.
+            unsafe {
+                encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
+                encoder.setVertexBuffer_offset_atIndex(Some(&buffer), effects_offset, 2);
+            }
             Self::runs(encoder, &records[..end], first, masks, pictures);
             first = end;
         }

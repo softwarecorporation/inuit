@@ -112,3 +112,33 @@ fn rectangles_draw_the_same_pixels_as_their_plain_formula() {
     assert_eq!(differing, 0, "a pixel differs between the painter and its plain formula");
     assert!(quick != canvas(), "the rectangles drew something");
 }
+
+#[test]
+fn diagonal_gradient_projects_local_pixel_centres_and_mixes_before_blending() {
+    let rect = [2.0, 1.0, 5.0, 5.0];
+    let draw = DrawRecord { op: op::EFFECT, ..DrawRecord::fill(rect, rect, 1) };
+    let unused = DrawRecord::linear_gradient([0.0; 4], 0, 0);
+    let gradient = DrawRecord::linear_gradient([1.5, 1.5, 3.5, 3.5], 0xffff_00ff, 0x00ff_ff00);
+    let mut pixels = [0; 7 * 6 * 4];
+    paint(&[draw, unused, gradient], &[], &[], &mut Target { pixels: &mut pixels, stride: 28, width: 7, height: 6 });
+    let pixel = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * 7 + x];
+    assert_eq!(pixel(2, 1), [0, 255, 255, 255]);
+    // At t = 1/2 straight RGBA is (128, 255, 128, 128), then blended over black.
+    assert_eq!(pixel(4, 3), [64, 128, 64, 255]);
+    assert_eq!(pixel(3, 4), pixel(4, 3));
+    assert_eq!(pixel(6, 5), [0; 4]);
+}
+
+#[test]
+fn zero_length_gradient_uses_first_colour_with_rectangle_coverage_and_border() {
+    let mut rect = DrawRecord::fill([1.25, 2.5, 32.0, 16.0], [0.0, 0.0, 30.25, 24.0], 0x3366_cc80);
+    rect.detail = [4.0, 2.0, 0.0, 6.0];
+    rect.border = 1.25;
+    rect.extra = 0xff00_00ff;
+    let draw = DrawRecord { op: op::EFFECT, color: 0, ..rect };
+    let gradient = DrawRecord::linear_gradient([2.0; 4], rect.color, 0xffff_ffff);
+    let (mut actual, mut expected) = (canvas(), canvas());
+    paint(&[draw, gradient], &[], &[], &mut Target { pixels: &mut actual, stride: 512, width: 128, height: 96 });
+    plain(&rect, &mut Target { pixels: &mut expected, stride: 512, width: 128, height: 96 });
+    assert!(actual == expected);
+}

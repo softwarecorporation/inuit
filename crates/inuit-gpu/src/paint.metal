@@ -12,6 +12,16 @@ struct RecordIn {
     float border [[attribute(6)]];
 };
 
+// A validated 64-byte slot in the table following the draws.
+struct Effect {
+    uint tag;
+    uint kind;
+    float2 start;
+    float2 end;
+    uint2 colours;
+    uint4 reserved[2];
+};
+
 // What the vertex function passes on for each pixel of a quad.
 struct VertexOut {
     float4 position [[position]];
@@ -22,16 +32,19 @@ struct VertexOut {
     uint color [[user(locn4)]];
     uint extra [[user(locn5)]];
     float border [[user(locn6)]];
+    float4 segment [[user(locn7), flat]];
+    uint2 colours [[user(locn8), flat]];
 };
 
 vertex VertexOut inuit_vertex(
     uint corner [[vertex_id]],
     const RecordIn record [[stage_in]],
-    constant float2& viewport [[buffer(1)]]
+    constant float2& viewport [[buffer(1)]],
+    const device Effect* effects [[buffer(2)]]
 ) {
     float2 edge = float2(corner & 1u, (corner >> 1u) & 1u);
     float2 point;
-    if (record.op == 1u) {
+    if (record.op == 1u || record.op == 4u) {
         // A rectangle is drawn half a pixel larger on every side, so that its
         // antialiased edge is not cut off.
         point = record.rect.xy - 0.5 + edge * (record.rect.zw + 1.0);
@@ -47,6 +60,13 @@ vertex VertexOut inuit_vertex(
     out.color = record.color;
     out.extra = record.extra;
     out.border = record.border;
+    out.segment = float4(0.0);
+    out.colours = uint2(0u);
+    if (record.op == 4u) {
+        const device Effect& effect = effects[record.color];
+        out.segment = float4(effect.start, effect.end);
+        out.colours = effect.colours;
+    }
     return out;
 }
 
@@ -64,8 +84,19 @@ float coverage_of(float distance) {
     return clamp(0.5 - distance, 0.0, 1.0);
 }
 
+float4 channels(uint color) {
+    return float4((color >> 24) & 0xffu, (color >> 16) & 0xffu, (color >> 8) & 0xffu, color & 0xffu);
+}
+
 float4 rgba(uint color) {
-    return float4((color >> 24) & 0xffu, (color >> 16) & 0xffu, (color >> 8) & 0xffu, color & 0xffu) / 255.0;
+    return channels(color) / 255.0;
+}
+
+float4 gradient(float2 point, float4 segment, uint2 colours) {
+    float2 axis = segment.zw - segment.xy;
+    float squared = dot(axis, axis);
+    float t = squared > 0.0 ? clamp(dot(point - segment.xy, axis) / squared, 0.0, 1.0) : 0.0;
+    return round(mix(channels(colours.x), channels(colours.y), t)) / 255.0;
 }
 
 fragment float4 inuit_fragment(
@@ -79,8 +110,8 @@ fragment float4 inuit_fragment(
         pixel.x >= in.clip.x + in.clip.z || pixel.y >= in.clip.y + in.clip.w) {
         discard_fragment();
     }
-    if (in.op == 1u) {
-        float4 fill_colour = rgba(in.color);
+    if (in.op == 1u || in.op == 4u) {
+        float4 fill_colour = in.op == 4u ? gradient(pixel - in.rect.xy, in.segment, in.colours) : rgba(in.color);
         float distance = rounded(pixel, in.rect, in.detail);
         float fill = coverage_of(distance);
         if (in.border <= 0.0) {

@@ -172,6 +172,14 @@ impl Edges {
     }
 }
 
+/// A two-stop background. Each axis runs backwards, stays fixed or runs forwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gradient {
+    pub direction: [i8; 2],
+    pub from: Color,
+    pub to: Color,
+}
+
 /// Everything about a node that affects where it is or how it looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
@@ -198,6 +206,7 @@ pub struct Style {
     pub text_align: Align,
     pub color: Color,
     pub background: Option<Color>,
+    pub gradient: Option<Gradient>,
     /// Uniform View IR radius, also used by the single-radius image record.
     pub corner_radius: f32,
     /// Rectangle overrides in clockwise order from the top left.
@@ -239,6 +248,7 @@ impl Style {
             text_align: Align::Start,
             color: theme::TEXT,
             background: None,
+            gradient: None,
             corner_radius: 0.0,
             corners: None,
             border_width: 0.0,

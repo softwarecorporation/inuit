@@ -1342,6 +1342,7 @@ impl<'a> Lower<'a> {
         if truncate {
             style.line_clamp = 1;
         }
+        let (mut direction, mut from, mut to) = (None, None, None);
         for (source, field) in sources.flat_map(|source| {
             source.fields().iter().map(move |field| (source, field))
         }) {
@@ -1448,6 +1449,19 @@ impl<'a> Lower<'a> {
                     named.color = Some(style.color);
                 }
                 b"backgroundColor" => style.background = Some(color(value)?),
+                b"backgroundGradientFrom" => from = Some(color(value)?),
+                b"backgroundGradientTo" => to = Some(color(value)?),
+                b"backgroundGradientDirection" => direction = Some(match value.str() {
+                    Some("to-r") => [1, 0],
+                    Some("to-l") => [-1, 0],
+                    Some("to-t") => [0, -1],
+                    Some("to-b") => [0, 1],
+                    Some("to-tr") => [1, -1],
+                    Some("to-tl") => [-1, -1],
+                    Some("to-br") => [1, 1],
+                    Some("to-bl") => [-1, 1],
+                    _ => return Err(ReadError::BadField { at, field: "backgroundGradientDirection" }),
+                }),
                 b"cornerRadius" => {}
                 b"borderWidth" => {}
                 b"borderColor" => style.border_color = color(value)?,
@@ -1468,6 +1482,9 @@ impl<'a> Lower<'a> {
                 | b"ariaLabel" | b"cursor" | b"userSelect" => {}
                 _ => self.undrawn(at, name, scratch)?,
             }
+        }
+        if let (Some(direction), Some(from), Some(to)) = (direction, from, to) {
+            style.gradient = Some(crate::tree::Gradient { direction, from, to });
         }
         Ok((self.finish_style(style, kind, padded, rounded), named))
     }

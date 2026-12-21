@@ -14,9 +14,10 @@
 // A record is 64 bytes: sixteen words of 32 bits, with no pointer in it, as
 // the layout of a C structure gives them. In order, they are:
 //
-//   0   what the record draws: 1 for a rectangle, 2 for a glyph and 3 for a
-//       picture
-//   1   the fill of a rectangle or the colour of a glyph
+//   0   what the record draws: 1 for a rectangle, 2 for a glyph, 3 for a
+//       picture and 4 for the rectangle of an effect
+//   1   the fill of a rectangle, the colour of a glyph or the entry of an
+//       effect in the table of effects
 //   2   to 5    where the record draws: `x`, `y`, `width` and `height`
 //   6   to 9    the rectangle the record is confined to
 //   10  to 13   the radius of each corner, or the place of a glyph in its page
@@ -135,7 +136,7 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
       while j < i {
         let draw = records + 64 * j;
         let op = hidden-op(draw);
-        if (op == 1 || op == 2 || op == 3) && hidden-holds(cover + 8, draw + 8) == 1 && hidden-holds(cover + 24, draw + 8) == 1 {
+        if (op == 1 || op == 2 || op == 3 || op == 4) && hidden-holds(cover + 8, draw + 8) == 1 && hidden-holds(cover + 24, draw + 8) == 1 {
           store32(draw, op | mark);
           changed = 1;
         }
