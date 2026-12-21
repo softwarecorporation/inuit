@@ -18,12 +18,15 @@ run that command from the root of the repository.
 
 The screen is 160 by 140 points. With a font of regular weight, at scale 1:
 
-- 10 drawing records: one for the screen, two for the box and its child, five
-  for the glyphs of "Hello", and one for the picture.
-- One page of glyph masks and one page for the picture.
-- 47,672 bytes of working memory, from the start of the memory to its farthest
-  byte, with Arial as the font. Another font gives another number. The number
-  is what `inuit_export_scene` writes to `used`.
+- 9 drawing records: one for the screen, one for the box with its border, one
+  for the child of the box, five for the glyphs of "Hello", and one for the
+  picture.
+- Four pages of glyph masks, one for each kind of glyph in "Hello": the two
+  `l` share a page. One page for the picture.
+- 34,152 bytes of working memory, from the start of the memory to its farthest
+  byte, with Arial as the font. Another font gives another number: Geist
+  Regular needs 34,472. The number is what `inuit_export_scene` writes to
+  `used`.
 
 These pixels are in blue, green, red and the unused byte:
 
