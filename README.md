@@ -378,7 +378,9 @@ program as well as in a window of Inuit's own. Control, Option and Command
 shortcuts always send a key line, even without a field. Modifiers appear in
 `ctrl+alt+shift+cmd` order, as in `{"key":"shift+cmd+k","physical":"shift+cmd+k","type":"key"}`.
 Replay `{"press":"ctrl+space"}` for Control-Space. Option can also type the
-text AppKit supplies. Command arrows still move the caret.
+text AppKit supplies, so Option-Space is the key event `alt+space` and puts a
+no-break space in the field, unless a key is being captured.
+Command arrows still move the caret.
 
 The keyboard of a phone counts positions in UTF-16 units. `Frames::field`
 gives the text of the field that has the focus, its selection and what an
