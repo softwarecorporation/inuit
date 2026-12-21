@@ -376,3 +376,22 @@ fn an_input_places_its_caret_after_a_character_and_keeps_it_in_view() {
     let (_, layout) = laid(ir, r#"{"query":"files"}"#, 200.0, 60.0);
     assert_eq!(layout.nodes[1].caret, None, "an input without a state in the context has no caret");
 }
+
+#[test]
+fn a_child_that_grows_fills_the_room_a_later_child_leaves() {
+    use inuit_core::tree::Kind;
+    // The approval row of Rover's bar: a button that grows, with a spacer
+    // inside it, and beside it a button that is as wide as its label.
+    let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","spacing":8.0,"alignItems":"center","style":{"width":300.0,"padding":0.0},"children":[{"kind":"button","style":{"padding":8.0,"flexGrow":1.0,"flexShrink":1.0},"children":[{"kind":"text","content":"Allow?","style":{"fontSize":12.0}},{"kind":"spacer"},{"kind":"text","content":"args","style":{"fontSize":12.0}}]},{"kind":"button","label":"Deny","style":{"padding":8.0}}]}]}"##;
+    let (screen, layout) = laid(ir, "{}", 300.0, 100.0);
+    let node = |fits: &dyn Fn(&inuit_core::Node<'_>) -> bool| screen.nodes.iter().zip(layout.nodes).find(|(node, _)| fits(node)).map(|(_, laid)| laid).unwrap();
+    let width = |content: &str| node(&|node| node.text == content).text.unwrap().width;
+    let allow = node(&|node| node.kind == Kind::Button && node.child_count == 3).rect;
+    let deny = node(&|node| node.kind == Kind::Button && node.child_count == 1).rect;
+    assert!((deny.w - width("Deny") - 16.0).abs() < 0.01, "`Deny` is as wide as its label and its padding: {deny:?}");
+    assert!((deny.h - (node(&|node| node.text == "Deny").text.unwrap().height + 16.0)).abs() < 0.01, "and its label stays on one line: {deny:?}");
+    assert!((deny.x - (allow.right() + 8.0)).abs() < 0.01 && (deny.right() - 300.0).abs() < 0.01, "`Deny` ends the row: {allow:?} {deny:?}");
+    let spacer = node(&|node| node.kind == Kind::Spacer).rect;
+    assert!((spacer.w - (300.0 - 8.0 - deny.w - 16.0 - width("Allow?") - width("args"))).abs() < 0.5, "the spacer inside the growing button takes the room it grew by: {spacer:?}");
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+}
