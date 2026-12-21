@@ -491,7 +491,10 @@ it needs.
    field for this, and a context that says nothing draws no caret.
 4. **Layout.** `inuit-layout` gives every node a rectangle. A stack lays its
    children along one axis with a gap. A child keeps a size it names, grows to
-   share the room left over, or takes the size of its content. A size the
+   share the room left over, or takes the size of its content. A child that
+   grows is measured after the other children and fills the room they leave:
+   a `flex-1` button before a `Deny` button leaves `Deny` the width of its
+   label. A size the
    caller only limits is not filled: a stack that is limited is as large as its
    content unless it asks for all the room, as `w-full` does, and a stretched
    child fills the stack only where the stack's own size is fixed. A button

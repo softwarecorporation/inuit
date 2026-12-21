@@ -83,3 +83,15 @@ fn a_placeholder_is_drawn_in_the_colour_its_class_names() {
     let colours: Vec<u32> = plain.records.iter().filter(|record| record.op == op::BLIT).map(|record| record.color).collect();
     assert!(!colours.is_empty() && colours.iter().all(|color| *color == 0xa6adc87f), "{colours:x?}");
 }
+
+#[test]
+fn an_approval_row_leaves_deny_the_width_of_its_label() {
+    let tree = drawn(BAR, include_bytes!("../../../examples/bar/approval.json"), 620.0, 520.0).tree;
+    let at = |path: &str| elements(&tree).into_iter().find(|e| e["path"] == path).unwrap();
+    // The row of an approval: a button that grows, and beside it `Deny`.
+    let (allow, deny) = (rect(at("screen/#0/body/approvals[0]/#0/#0")), rect(at("screen/#0/body/approvals[0]/#0/#1")));
+    let label = rect(holding(&tree, "Deny"));
+    assert!((deny[2] - (label[2] + 16.0)).abs() < 0.5 && (deny[3] - (label[3] + 16.0)).abs() < 0.5, "`Deny` is as large as its label and `px-2 py-2`: {deny:?} against {label:?}");
+    assert!((deny[0] + deny[2] - 608.0).abs() < 0.01, "and it ends the row, inside the 12 points of its margin: {deny:?}");
+    assert!((allow[0] + allow[2] + 8.0 - deny[0]).abs() < 0.01, "the button that grows fills the room up to `Deny`: {allow:?}");
+}

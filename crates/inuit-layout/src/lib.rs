@@ -831,12 +831,29 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let sizes = scratch.filled(count, (0.0f32, 0.0f32))?;
 
         // First pass: the size each child starts with along the main axis.
+        // A child that keeps the size of its content is measured before a
+        // child that grows, wherever each of them stands. What grows then
+        // fills the room the others leave, as `flex-1` does beside a button
+        // that names no size, instead of taking the room that button needs.
+        let order = scratch.filled(count, 0u32)?;
+        let mut ordered = 0usize;
+        for grows in [false, true] {
+            for child_index in children.clone() {
+                if self.node(child_index).is_some_and(|child| (child.style.flex_grow > 0.0) == grows) {
+                    if let Some(slot) = order.get_mut(ordered) {
+                        *slot = child_index;
+                    }
+                    ordered += 1;
+                }
+            }
+        }
         let mut used = 0.0f32;
         let mut growing = 0.0f32;
         // True when a child could not fit in the room that was left for it
         // without breaking a word, so the row continues on a new line for it.
         let mut continues = false;
-        for (position, child_index) in children.clone().enumerate() {
+        for child_index in order.iter().copied() {
+            let position = (child_index - children.start) as usize;
             let Some(child) = self.node(child_index) else { continue };
             let margins = child.style.margin;
             let around = if row { margins.horizontal() } else { margins.vertical() };
@@ -888,7 +905,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 }
             };
             let grow = if child.style.flex_grow > 0.0 { child.style.flex_grow } else { 0.0 };
-            plan[position] = Child { index: child_index, main, grow };
+            if let Some(slot) = plan.get_mut(position) {
+                *slot = Child { index: child_index, main, grow };
+            }
             used += main + around;
             growing += grow;
         }
