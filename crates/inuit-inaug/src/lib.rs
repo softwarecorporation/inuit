@@ -11,7 +11,8 @@
 //! and pass on every machine.
 //!
 //! Every argument and every result of these functions is an integer of 64
-//! bits, and each function writes only into memory the caller lends, as its
+//! bits, except in the binding of `inaug/math.in`, where they are numbers of
+//! 32 bits. Each function writes only into memory the caller lends, as its
 //! file of Inauguration says.
 //!
 //! A binding must name every function of its library. A call from one function

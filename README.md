@@ -274,9 +274,10 @@ the working memory, the list that grows in it, the strings and the arithmetic
 of a number of the JSON reader, the steps of a binding, the addresses of the
 items of a list, the hidden text of a field, the arithmetic of rectangles and of
 rounding, the entry by which a guest edits a field and the names of the keys, in
-`inaug/`. The arithmetic of rectangles needs a compiler newer than `0.9.322`,
-which has the type `f32`; the build script passes it over without one. A test compares each with the Rust when its
-library is built. On a Mac with Inauguration's compiler installed, run
+`inaug/`. The arithmetic of rectangles needs a compiler newer than `0.9.322`
+that has the type `f32` and passes a number of it through C; the build script
+passes it over without one. A test compares each with the Rust when its library
+is built. On a Mac with Inauguration's compiler installed, run
 `sh scripts/inaugurate.sh` and then
 `cargo test -p inuit-core --test inauguration -- --nocapture`.
 [Inuit in Inauguration](docs/design/inauguration.md) says what moved and what

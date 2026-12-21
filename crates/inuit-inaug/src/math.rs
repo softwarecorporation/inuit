@@ -1,14 +1,19 @@
 //! The binding of `inaug/math.in`, the arithmetic of rectangles and of
-//! rounding. That file needs a compiler that has the type `f32`.
+//! rounding. That file needs a compiler that has the type `f32` and passes a
+//! number of it to and from C in a register of floats. Inauguration `0.9.322`
+//! has no such type; the revision `cdfa540f` of Inauguration is the first that
+//! does both.
 //!
-//! The functions there take and return numbers of 32 bits, which such a
-//! compiler does not yet pass to and from C in a float register. So each has a
-//! second one beside it, whose name ends in `-bits`: the functions here. Each
-//! takes the 32 bits of a number as an integer and gives the 32 bits of each
-//! result as an integer. A rectangle comes out in four words of eight bytes,
-//! each holding the 32 bits of one number.
+//! The functions here take and return numbers of 32 bits, as the functions of
+//! `inuit_core::math` do. A rectangle comes out in four words of eight bytes
+//! that the caller lends, each holding the 32 bits of one number.
+//!
+//! Each function has a second one beside it in the file, whose name ends in
+//! `-bits` and which takes and gives the 32 bits of each number as integers.
+//! The harness of the guest calls those, because its cases hold whole numbers
+//! alone. This binding names them, so that the linker keeps them.
 
-type One = unsafe extern "C" fn(value: u32) -> u32;
+type One = unsafe extern "C" fn(value: f32) -> f32;
 
 /// The functions of `inaug/math.in` that a test calls, each with the C calling
 /// convention. They do what the functions of `inuit_core::math` do.
@@ -18,7 +23,7 @@ type One = unsafe extern "C" fn(value: u32) -> u32;
 /// Lend four writable words of eight bytes where a function writes a rectangle.
 pub struct Math {
     /// Clamps a value between two others. A NaN comes back as it is.
-    pub clamp: unsafe extern "C" fn(value: u32, low: u32, high: u32) -> u32,
+    pub clamp: unsafe extern "C" fn(value: f32, low: f32, high: f32) -> f32,
     /// The largest whole number not greater than the value.
     pub floor: One,
     /// The smallest whole number not less than the value.
@@ -28,30 +33,30 @@ pub struct Math {
     /// The square root, and zero for a value that is not above zero.
     pub sqrt: One,
     /// The edge on the right of a rectangle.
-    pub right: unsafe extern "C" fn(x: u32, w: u32) -> u32,
+    pub right: unsafe extern "C" fn(x: f32, w: f32) -> f32,
     /// The edge at the bottom of a rectangle.
-    pub bottom: unsafe extern "C" fn(y: u32, h: u32) -> u32,
+    pub bottom: unsafe extern "C" fn(y: f32, h: f32) -> f32,
     /// 1 when a rectangle has no area, and 0 otherwise.
-    pub is_empty: unsafe extern "C" fn(w: u32, h: u32) -> usize,
+    pub is_empty: unsafe extern "C" fn(w: f32, h: f32) -> usize,
     /// 1 when a point is inside a rectangle, and 0 otherwise.
-    pub contains: unsafe extern "C" fn(x: u32, y: u32, w: u32, h: u32, px: u32, py: u32) -> usize,
+    pub contains: unsafe extern "C" fn(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> usize,
     /// 1 and the shared part in four words when two rectangles meet, and 0.
     pub intersect: unsafe extern "C" fn(
-        x: u32,
-        y: u32,
-        w: u32,
-        h: u32,
-        other_x: u32,
-        other_y: u32,
-        other_w: u32,
-        other_h: u32,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        other_x: f32,
+        other_y: f32,
+        other_w: f32,
+        other_h: f32,
         out: *mut usize,
     ) -> usize,
     /// A rectangle grown on every side, in four words. Returns 0.
-    pub inflated: unsafe extern "C" fn(x: u32, y: u32, w: u32, h: u32, dx: u32, dy: u32, out: *mut usize) -> usize,
-    // The same functions with numbers of 32 bits going in and coming out, as
-    // `inuit_core::math` has them. They cannot be called through C until the
-    // compiler passes such a number in a float register.
+    pub inflated: unsafe extern "C" fn(x: f32, y: f32, w: f32, h: f32, dx: f32, dy: f32, out: *mut usize) -> usize,
+    // The same functions with the 32 bits of each number as an integer, which
+    // the harness of the guest calls, and `math-negate`, which only the library
+    // itself calls.
     called: [unsafe extern "C" fn(); 12],
 }
 
@@ -66,50 +71,50 @@ impl Math {
 #[cfg(inauguration_math)]
 pub fn math() -> Option<&'static Math> {
     unsafe extern "C" {
-        #[link_name = "inuit-math-clamp-bits"]
-        fn clamp(value: u32, low: u32, high: u32) -> u32;
-        #[link_name = "inuit-math-floor-bits"]
-        fn floor(value: u32) -> u32;
-        #[link_name = "inuit-math-ceil-bits"]
-        fn ceil(value: u32) -> u32;
-        #[link_name = "inuit-math-round-bits"]
-        fn round(value: u32) -> u32;
-        #[link_name = "inuit-math-sqrt-bits"]
-        fn sqrt(value: u32) -> u32;
-        #[link_name = "inuit-math-right-bits"]
-        fn right(x: u32, w: u32) -> u32;
-        #[link_name = "inuit-math-bottom-bits"]
-        fn bottom(y: u32, h: u32) -> u32;
-        #[link_name = "inuit-math-is-empty-bits"]
-        fn is_empty(w: u32, h: u32) -> usize;
-        #[link_name = "inuit-math-contains-bits"]
-        fn contains(x: u32, y: u32, w: u32, h: u32, px: u32, py: u32) -> usize;
-        #[link_name = "inuit-math-intersect-bits"]
-        fn intersect(x: u32, y: u32, w: u32, h: u32, other_x: u32, other_y: u32, other_w: u32, other_h: u32, out: *mut usize) -> usize;
-        #[link_name = "inuit-math-inflated-bits"]
-        fn inflated(x: u32, y: u32, w: u32, h: u32, dx: u32, dy: u32, out: *mut usize) -> usize;
         #[link_name = "inuit-math-clamp"]
-        fn with_clamp();
+        fn clamp(value: f32, low: f32, high: f32) -> f32;
         #[link_name = "inuit-math-floor"]
-        fn with_floor();
+        fn floor(value: f32) -> f32;
         #[link_name = "inuit-math-ceil"]
-        fn with_ceil();
+        fn ceil(value: f32) -> f32;
         #[link_name = "inuit-math-round"]
-        fn with_round();
+        fn round(value: f32) -> f32;
         #[link_name = "inuit-math-sqrt"]
-        fn with_sqrt();
+        fn sqrt(value: f32) -> f32;
         #[link_name = "inuit-math-right"]
-        fn with_right();
+        fn right(x: f32, w: f32) -> f32;
         #[link_name = "inuit-math-bottom"]
-        fn with_bottom();
+        fn bottom(y: f32, h: f32) -> f32;
         #[link_name = "inuit-math-is-empty"]
-        fn with_is_empty();
+        fn is_empty(w: f32, h: f32) -> usize;
         #[link_name = "inuit-math-contains"]
-        fn with_contains();
+        fn contains(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> usize;
         #[link_name = "inuit-math-intersect"]
-        fn with_intersect();
+        fn intersect(x: f32, y: f32, w: f32, h: f32, other_x: f32, other_y: f32, other_w: f32, other_h: f32, out: *mut usize) -> usize;
         #[link_name = "inuit-math-inflated"]
-        fn with_inflated();
+        fn inflated(x: f32, y: f32, w: f32, h: f32, dx: f32, dy: f32, out: *mut usize) -> usize;
+        #[link_name = "inuit-math-clamp-bits"]
+        fn bits_clamp();
+        #[link_name = "inuit-math-floor-bits"]
+        fn bits_floor();
+        #[link_name = "inuit-math-ceil-bits"]
+        fn bits_ceil();
+        #[link_name = "inuit-math-round-bits"]
+        fn bits_round();
+        #[link_name = "inuit-math-sqrt-bits"]
+        fn bits_sqrt();
+        #[link_name = "inuit-math-right-bits"]
+        fn bits_right();
+        #[link_name = "inuit-math-bottom-bits"]
+        fn bits_bottom();
+        #[link_name = "inuit-math-is-empty-bits"]
+        fn bits_is_empty();
+        #[link_name = "inuit-math-contains-bits"]
+        fn bits_contains();
+        #[link_name = "inuit-math-intersect-bits"]
+        fn bits_intersect();
+        #[link_name = "inuit-math-inflated-bits"]
+        fn bits_inflated();
         #[link_name = "math-negate"]
         fn with_negate();
     }
@@ -126,8 +131,18 @@ pub fn math() -> Option<&'static Math> {
         intersect,
         inflated,
         called: [
-            with_clamp, with_floor, with_ceil, with_round, with_sqrt, with_right, with_bottom, with_is_empty, with_contains,
-            with_intersect, with_inflated, with_negate,
+            bits_clamp,
+            bits_floor,
+            bits_ceil,
+            bits_round,
+            bits_sqrt,
+            bits_right,
+            bits_bottom,
+            bits_is_empty,
+            bits_contains,
+            bits_intersect,
+            bits_inflated,
+            with_negate,
         ],
     };
     Some(&MATH)

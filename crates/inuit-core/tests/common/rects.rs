@@ -53,6 +53,19 @@ pub enum Ask {
     Inflate([u32; 6]),
 }
 
+impl Ask {
+    /// The 32 bits of every number the call takes.
+    pub fn inputs(&self) -> &[u32] {
+        match self {
+            Ask::Clamp(values) => values,
+            Ask::Floor(value) | Ask::Ceil(value) | Ask::Round(value) | Ask::Sqrt(value) => std::slice::from_ref(value),
+            Ask::Right(values) | Ask::Bottom(values) | Ask::Empty(values) => values,
+            Ask::Contains(values) | Ask::Inflate(values) => values,
+            Ask::Meet(values) => values,
+        }
+    }
+}
+
 /// One call, and what the Rust gives for it.
 #[derive(Clone, Debug)]
 pub struct Case {
