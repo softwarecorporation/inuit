@@ -170,9 +170,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private external fun nativePending(handle: Long): Boolean
     private external fun nativeTap(handle: Long, x: Float, y: Float)
     private external fun nativeScroll(handle: Long, x: Float, y: Float, dx: Float, dy: Float)
-    private external fun nativeReplace(handle: Long, start: Int, end: Int, text: ByteArray)
+    private external fun nativeReplace(handle: Long, start: Int, end: Int, cursor: Int, text: ByteArray)
     private external fun nativeConfirmRegion(handle: Long, start: Int, end: Int, text: ByteArray)
-    private external fun nativePlace(handle: Long, caret: Int)
     private external fun nativeComposingRegion(handle: Long, start: Int, end: Int)
     private external fun nativeText(handle: Long, text: ByteArray)
     private external fun nativeComposing(handle: Long, text: ByteArray, cursor: Int)
@@ -772,12 +771,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
             val screen = handle
             if (screen == 0L) return false
-            nativeReplace(screen, start, end, text.toString().toByteArray(Charsets.UTF_8))
-            // The keyboard says where the caret stands afterwards: at the start of the new text for 1, before it for less, and after its end from 2 on.
-            if (newCursorPosition != 1) {
-                val at = if (newCursorPosition <= 1) start + newCursorPosition else start + text.length + (newCursorPosition - 1)
-                nativePlace(screen, at)
-            }
+            // The keyboard says where the caret stands afterwards, as its number says: after the new text for 1, before it for less, and after its end from 2 on.
+            nativeReplace(screen, start, end, newCursorPosition, text.toString().toByteArray(Charsets.UTF_8))
             draw()
             return true
         }

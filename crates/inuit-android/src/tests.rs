@@ -109,7 +109,7 @@ fn a_correction_replaces_utf16_units_even_with_another_selection() {
     assert!(screen.frame());
     assert_eq!(screen.selection(), Some(([5, 0], None)));
 
-    screen.replace(4, 3, "你".as_bytes());
+    screen.replace(4, 3, 1, "你".as_bytes());
     assert!(screen.frame());
     assert_eq!(*changes.borrow(), ["a😀你c"]);
     assert_eq!(screen.selection(), Some(([4, 4], None)));
@@ -232,14 +232,31 @@ fn a_region_of_composition_outside_the_field_commits_at_the_caret() {
     assert!(screen.frame());
     assert_eq!(screen.selection(), Some(([4, 4], None)));
 
-    // A replacement keeps its ends inside the text, and the keyboard may put the caret where it wants afterwards.
-    screen.replace(1, 4, b"W");
+    // The keyboard puts the caret where it asks: at the start of the new text, and after its end. The frame that replaces puts the caret after the new text, so the place it asked for is given to the frame after it.
+    screen.replace(1, 4, 0, b"WQ");
     assert!(screen.frame());
-    screen.place(2);
+    assert_eq!(changes.borrow().last().unwrap(), "aWQcd");
+    assert!(screen.pending());
     assert!(screen.frame());
-    assert_eq!(changes.borrow().last().unwrap(), "aWcd");
-    assert_eq!(screen.selection(), Some(([2, 2], None)));
-    screen.replace(9, 12, b"V");
+    assert_eq!(screen.selection(), Some(([1, 1], None)));
+
+    // A range the keyboard gives the other way round is read from its lower end.
+    screen.replace(3, 1, 0, b"X");
     assert!(screen.frame());
-    assert_eq!(changes.borrow().last().unwrap(), "aWcdV");
+    assert!(screen.pending());
+    assert!(screen.frame());
+    assert_eq!(changes.borrow().last().unwrap(), "aXcd");
+    assert_eq!(screen.selection(), Some(([1, 1], None)));
+
+    screen.replace(0, 0, 3, b"V");
+    assert!(screen.frame());
+    assert!(screen.frame());
+    assert_eq!(changes.borrow().last().unwrap(), "VaXcd");
+    assert_eq!(screen.selection(), Some(([3, 3], None)));
+
+    // A range that lies past the end of the text puts its text at the end, and the caret after it when nothing else is asked.
+    screen.replace(9, 12, 1, b"U");
+    assert!(screen.frame());
+    assert_eq!(changes.borrow().last().unwrap(), "VaXcdU");
+    assert_eq!(screen.selection(), Some(([6, 6], None)));
 }

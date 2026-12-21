@@ -218,10 +218,10 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeScroll(unowne
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_software_corporation_inuit_InuitView_nativeReplace(unowned: EnvUnowned, _view: JObject, handle: jlong, start: jint, end: jint, text: JByteArray) {
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeReplace(unowned: EnvUnowned, _view: JObject, handle: jlong, start: jint, end: jint, cursor: jint, text: JByteArray) {
     run(unowned, |env| {
         let text = env.convert_byte_array(&text)?;
-        screen(handle, |s| s.replace(start, end, &text));
+        screen(handle, |s| s.replace(start, end, cursor, &text));
         Ok(())
     });
 }
@@ -231,14 +231,6 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeConfirmRegion
     run(unowned, |env| {
         let text = env.convert_byte_array(&text)?;
         screen(handle, |s| s.confirm_region(start, end, &text));
-        Ok(())
-    });
-}
-
-#[unsafe(no_mangle)]
-extern "system" fn Java_software_corporation_inuit_InuitView_nativePlace(unowned: EnvUnowned, _view: JObject, handle: jlong, caret: jint) {
-    run(unowned, |_| {
-        screen(handle, |s| s.place(caret));
         Ok(())
     });
 }

@@ -30,6 +30,7 @@ use inuit_window::{Frames, Input, Key};
 /// starts and ends.
 pub type Selection = ([i32; 2], Option<(usize, usize)>);
 
+/// The start of a range a keyboard named, in UTF-16 units, kept inside the text of the field.
 /// Whether the text at `at` belongs to a control: it lies inside one, or it
 /// says the same as the input that follows it and names it.
 fn belongs(all: &[inuit_window::Control], at: usize) -> bool {
@@ -55,6 +56,10 @@ pub struct Kept {
     scale: f32,
     /// What the view forwarded since the last frame.
     input: Vec<Input>,
+    /// An input that waits for the frame after the one it was given in: the
+    /// place of the caret after a replacement. The screen puts the caret after
+    /// the new text while it draws the frame that replaced it.
+    later: Option<Input>,
     /// Whether the screen has to be drawn again.
     dirty: bool,
     /// Set when a frame failed. Nothing is tried again until something changes.
@@ -81,7 +86,7 @@ impl Kept {
         if !scale.is_finite() || scale <= 0.0 {
             return Err("the scale of the screen must be above zero".into());
         }
-        Ok(Self { frames, handle, scale, input: Vec::new(), dirty: true, failed: false, ended })
+        Ok(Self { frames, handle, scale, input: Vec::new(), later: None, dirty: true, failed: false, ended })
     }
 
     /// Gives the screen the surface of `window`, which is kept alive until the
@@ -283,10 +288,17 @@ impl Screen {
         self.kept.scroll(x, y, dx, dy);
     }
 
-    /// A correction names its own range in UTF-16 units, independent of the selection. The ends of the range are kept inside the text of the field.
-    pub fn replace(&mut self, start: i32, end: i32, text: &[u8]) {
+    /// A correction names its own range in UTF-16 units, independent of the selection. The ends of the range are kept inside the text of the field. The keyboard says where the caret stands afterwards: after the new text when `cursor` is 1, which needs nothing more, at `cursor` places from the start of the range for less, and after the end of the new text from 2 on.
+    pub fn replace(&mut self, start: i32, end: i32, cursor: i32, text: &[u8]) {
         let Ok(text) = std::str::from_utf8(text) else { return };
-        self.kept.push(Input::Replace { range: self.kept.clipped(start, end), text: text.to_owned() });
+        let range = self.kept.clipped(start, end);
+        let from = range.start as i32;
+        self.kept.push(Input::Replace { range, text: text.to_owned() });
+        if cursor != 1 {
+            let at = if cursor <= 1 { from + cursor } else { from + text.encode_utf16().count() as i32 + cursor - 1 };
+            let at = at.max(0) as usize;
+            self.kept.later = Some(Input::Select { caret: at, anchor: at });
+        }
     }
 
     /// Confirms text over a region of composition that the keyboard named before it gave the text. Android keeps the ends of such a region inside the text, and a region that has no length after that is no region: the text then goes in at the caret, as text committed with no region does.
@@ -307,11 +319,6 @@ impl Screen {
         if !range.is_empty() {
             self.kept.push(Input::Select { anchor: range.start, caret: range.end });
         }
-    }
-
-    /// Puts the caret of the field at a place in UTF-16 units from the start of its text.
-    pub fn place(&mut self, caret: i32) {
-        self.kept.push(Input::Select { caret: caret.max(0) as usize, anchor: caret.max(0) as usize });
     }
 
     /// Text that the keyboard or an input method confirmed.
@@ -420,6 +427,10 @@ impl Screen {
         kept.dirty |= kept.frames.needs_frame();
         if let Some(error) = failure.or(drawn.err()) {
             return self.fail(error);
+        }
+        // The caret the keyboard asked for after a replacement goes in now, in a frame of its own.
+        if let Some(input) = kept.later.take() {
+            kept.input.push(input);
         }
         // The surface gave no image now. The screen is drawn again on the next call.
         if busy {
