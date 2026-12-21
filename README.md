@@ -5,7 +5,12 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
 ## What it is
 
 - **One file format.** `.inui` uses the Crepus format. A `.crepus` template
-  renders unchanged, and React is an input, as it is in Crepuscularity.
+  renders unchanged, and React is an input, as it is in Crepuscularity. A
+  template is made of parts, the way the web is: an `include` names a
+  component in a file beside the template, and a tag that is not one of the
+  tags of the format names one in a file of the same name, as
+  `kbd-badge key="⌘K"` includes `kbd-badge.crepus`. The attributes of the
+  include or of the tag are the props of the component.
 - **A renderer of its own.** Inuit draws the screen itself on every platform:
   Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan
   do the drawing where they exist, through the lowest layer each system offers.

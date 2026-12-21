@@ -1,0 +1,5 @@
+# The keys of the hotkeys, one badge a row. The `key` of each badge comes
+# from the row the loop is on: `include kbd-badge.crepus key={row.key}`.
+list inset
+  for row in {rows}
+    include kbd-badge.crepus key={row.key}
