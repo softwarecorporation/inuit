@@ -60,9 +60,11 @@ fn main() {
             let mut export = SceneExport { size: 0, version: 0, code: 0, node: 0, needed: 0, width: 0, height: 0, scale: 0.0, records: 0, record_offset: 0, record_size: 0, masks: 0, pictures: 0, page_offset: 0, page_size: 0, used: 0, warnings: 0 };
             // SAFETY: every buffer is alive and as long as its length says.
             let exported = unsafe { inuit_export_scene(&request, &mut export) };
-            assert_eq!((code, exported), (0, 0), "records {} used {}", report.records, export.used);
+            assert_eq!((code, exported), (0, 0));
+            println!("{:>9} bytes of working memory, {:>3} records, {:>2} pages", export.used, export.records, export.masks + export.pictures);
+            let _ = core::mem::size_of::<inuit_text::Face>();
         }
     }).expect("the thread is made");
     handle.join().expect("the thread finished");
-    println!("ok in {size} bytes");
+    println!("ok in {size} bytes; one face is {} bytes", core::mem::size_of::<inuit_text::Face>());
 }

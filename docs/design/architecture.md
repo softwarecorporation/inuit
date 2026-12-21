@@ -37,7 +37,9 @@ them in a file of pairs for the packager to apply where the payload is bound.
 After that 20,952 bytes can be read-only, and 8 bytes stay writable, which the
 core writes only if it panics, and it is written never to panic.
 
-One function, `inuit_render`, takes
+Four functions form the interface of a guest, and [`abi.md`](abi.md) publishes
+it: the version, the size and the place of every field, the stack a guest must
+lend, and the working memory the screens need. One of them, `inuit_render`, takes
 a structure in the layout of a C structure: the View IR and the JSON object that
 binds it, the size of the screen and its scale, a font file and the face to draw
 with, the working memory, and the pixels with their stride. It reads the screen,

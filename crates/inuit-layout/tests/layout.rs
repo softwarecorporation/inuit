@@ -206,9 +206,23 @@ fn a_tag_with_no_room_in_a_row_moves_whole_to_its_own_line() {
     assert!((middle(tag) - middle(label)).abs() < 0.01, "on the label's line: {:?} {:?}", label.rect, tag.rect);
     assert!(spacer.rect.w > 30.0, "{:?}", spacer.rect);
     assert!((tag.rect.right() - 334.0).abs() < 0.01, "{:?}", tag.rect);
-    }
+}
 
-    #[test]
+#[test]
+fn a_clip_that_does_not_meet_a_box_is_empty_and_not_absent() {
+    // A box that cuts off its content lies outside the clip of the box that
+    // cuts off its own content. Nothing of it can be drawn.
+    let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"overflowHidden":true,"width":40.0,"height":40.0},"children":[{"kind":"stack","axis":"column","style":{"marginTop":100.0,"width":40.0,"height":40.0,"overflowHidden":true},"children":[{"kind":"text","content":"x"}]}]}]}"##;
+    let Some((_, layout)) = laid(ir, "{}", 100.0, 200.0) else { return };
+    let inner = layout.nodes[2];
+    let clip = inner.clip.expect("the inner box is still confined");
+    assert!(clip.w <= 0.0 || clip.h <= 0.0, "the clip is empty and does not open again: {clip:?}");
+    let text = layout.nodes[3];
+    let clip = text.clip.expect("the text is confined too");
+    assert!(clip.w <= 0.0 || clip.h <= 0.0, "nothing of the text is drawn: {clip:?}");
+}
+
+#[test]
 fn an_input_places_its_caret_after_a_character_and_keeps_it_in_view() {
     let ir = r##"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search","style":{"width":80.0}}]}"##;
     let Some((_, layout)) = laid(ir, r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2,"anchor":0,"marked":[0,2]}}}}"##, 200.0, 60.0) else { return };

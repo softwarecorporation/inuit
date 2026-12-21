@@ -4,7 +4,7 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
-use inuit_abi::{PageExport, PaintRequest, RenderReport, RenderRequest, SceneExport, SCENE_VERSION};
+use inuit_abi::{EditReport, EditRequest, PageExport, PaintRequest, RenderReport, RenderRequest, SceneExport, SCENE_VERSION};
 
 #[test]
 fn the_structures_have_the_published_size_and_alignment() {
@@ -18,6 +18,10 @@ fn the_structures_have_the_published_size_and_alignment() {
     assert_eq!(align_of::<PageExport>(), 4);
     assert_eq!(size_of::<PaintRequest>(), 72);
     assert_eq!(align_of::<PaintRequest>(), 8);
+    assert_eq!(size_of::<EditRequest>(), 56);
+    assert_eq!(align_of::<EditRequest>(), 8);
+    assert_eq!(size_of::<EditReport>(), 16);
+    assert_eq!(align_of::<EditReport>(), 4);
     assert_eq!(SCENE_VERSION, 1);
 }
 
@@ -80,4 +84,19 @@ fn every_field_is_at_the_place_the_document_names() {
     assert_eq!(offset_of!(PaintRequest, stride), 56);
     assert_eq!(offset_of!(PaintRequest, width), 60);
     assert_eq!(offset_of!(PaintRequest, height), 64);
+
+    assert_eq!(offset_of!(EditRequest, text), 0);
+    assert_eq!(offset_of!(EditRequest, text_len), 8);
+    assert_eq!(offset_of!(EditRequest, caret), 12);
+    assert_eq!(offset_of!(EditRequest, anchor), 16);
+    assert_eq!(offset_of!(EditRequest, op), 20);
+    assert_eq!(offset_of!(EditRequest, inserted), 24);
+    assert_eq!(offset_of!(EditRequest, inserted_len), 32);
+    assert_eq!(offset_of!(EditRequest, extend), 36);
+    assert_eq!(offset_of!(EditRequest, out), 40);
+    assert_eq!(offset_of!(EditRequest, out_len), 48);
+    assert_eq!(offset_of!(EditReport, code), 0);
+    assert_eq!(offset_of!(EditReport, needed), 4);
+    assert_eq!(offset_of!(EditReport, caret), 8);
+    assert_eq!(offset_of!(EditReport, anchor), 12);
 }
