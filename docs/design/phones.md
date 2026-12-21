@@ -1,0 +1,231 @@
+# Inuit on the phones
+
+The fourth milestone of Inuit is to reach phones: the same screen on iOS and
+Android, drawn by Inuit, with the font service of each platform beside Inuit's
+own. This document describes what a program on a phone calls, how it gives Inuit
+a place to draw in, how it gives a screen and its data, how it receives events,
+how fonts are found, how the libraries are built and linked, and what was
+checked.
+
+Two crates hold the work. Each exposes a plain C interface, in the style of
+[`abi.md`](abi.md), so a program written in Swift, Objective-C, Objective-C++ or
+Kotlin calls it without Rust, and a program in any other language calls the same
+functions through the library of Inauguration.
+
+| Crate | Where it draws | Header |
+| --- | --- | --- |
+| `inuit-ios` | In a view of a UIKit program, on iOS and Mac Catalyst, with Metal | `crates/inuit-ios/include/inuit_ios.h` |
+| `inuit-android` | On the surface of an Android program, with Vulkan | `crates/inuit-android/include/inuit_android.h` |
+
+Both take the screen from `inuit::ScreenFrames`, which keeps the data and the
+fields of a screen and reports its events. It is built for every target, so a
+screen behaves the same on a desktop and on a phone.
+
+## What a program calls
+
+### iOS and Mac Catalyst
+
+```c
+typedef struct { float x, y, width, height; } inuit_rect;
+typedef struct inuit_view inuit_view;
+typedef void (*inuit_event_fn)(void *user, const uint8_t *line, size_t length);
+
+inuit_view *inuit_ios_attach(void *parent, inuit_rect frame,
+                             const uint8_t *source, size_t source_length,
+                             const inuit_fonts *fonts,
+                             inuit_event_fn event, void *user,
+                             char *error, size_t error_capacity);
+void inuit_ios_set_frame(inuit_view *view, inuit_rect frame);
+int inuit_ios_set_data(inuit_view *view, const uint8_t *data, size_t length);
+void inuit_ios_detach(inuit_view *view);
+```
+
+Every function is called on the main thread. `inuit_ios_attach` returns `NULL`
+when the screen or a font could not be read, and writes the reason to `error`.
+The header says what each parameter is.
+
+### Android
+
+```c
+inuit_view *inuit_android_attach(ANativeWindow *window, float scale,
+                                 const uint8_t *source, size_t source_length,
+                                 const inuit_fonts *fonts,
+                                 inuit_event_fn event, void *user,
+                                 char *error, size_t error_capacity);
+void inuit_android_set_frame(inuit_view *view, uint32_t width, uint32_t height);
+int inuit_android_set_data(inuit_view *view, const uint8_t *data, size_t length);
+int inuit_android_frame(inuit_view *view);
+void inuit_android_tap(inuit_view *view, float x, float y);
+void inuit_android_text(inuit_view *view, const uint8_t *text, size_t length);
+void inuit_android_composing(inuit_view *view, const uint8_t *text, size_t length, int32_t cursor);
+void inuit_android_unmark(inuit_view *view);
+void inuit_android_key(inuit_view *view, int32_t key);
+int inuit_android_selection(inuit_view *view, int32_t selection[2], int32_t composing[2]);
+int inuit_android_caret(inuit_view *view, float rect[4]);
+void inuit_android_detach(inuit_view *view);
+```
+
+A program in Kotlin calls none of these directly. It adds one Kotlin class to
+its module, `InuitView`, which is a `SurfaceView` that calls them through JNI
+and gives each event back as a string of Java. The class is kept at
+`examples/phone/android/app/src/main/java/software/corporation/inuit/InuitView.kt`:
+
+```kotlin
+val screen = InuitView(context)
+screen.setOnEvent { line -> /* one JSON object on one line */ }
+screen.show(source, sans, bold, mono)   // the .inui file and three font files
+screen.setData(json)
+```
+
+The functions after `inuit_android_set_data` in the list above are what
+`InuitView` forwards: a touch, the text the keyboard commits, the text an input
+method is composing, a key that gives no text, and the questions the input
+method asks about the caret and the selection. `inuit_android_frame` draws the
+screen when something changed, and is called once for each frame of the display.
+
+## The place to draw in, and its size
+
+**On iOS** the program gives Inuit one of its views, a `UIView`. Inuit makes a
+view of its own, adds it to that view over `frame` and draws into it with Metal:
+the layer of the new view is the Metal layer. No window is made, and no view
+library and no graphics library sits between Inuit and UIKit and Metal. The
+rectangle is in points. Inuit multiplies by the scale of the view to get pixels,
+and `inuit_ios_set_frame` moves the screen when the layout changes.
+
+**On Android** the program gives Inuit a surface, an `ANativeWindow` that
+`ANativeWindow_fromSurface` makes from the surface of a `SurfaceView`. Android
+has no layer for a graphics processor to draw into directly, so Inuit makes a
+Vulkan swapchain on the surface. The same compute shader as the offscreen Vulkan
+backend draws the records into a storage buffer, and a copy puts the pixels into
+an image of the swapchain, which is then handed to the surface. The size comes
+from the surface in pixels. The program gives the scale, the density of the
+display, when it attaches, and `inuit_android_set_frame` says that the surface
+has a new size.
+
+## The screen, its data and events
+
+- **The screen** is given once, when the program attaches. It is the bytes of an
+  `.inui` file, which Inuit lowers on the phone, or View IR as JSON, which Inuit
+  reads as it is.
+- **The data** is one JSON object, given through `set_data`. The bytes are
+  compared with the ones given before. The function returns 1 and nothing is laid
+  out again when they are the same, 0 when the screen is drawn again, and -1 when
+  the bytes are not a JSON object, in which case the old data stays. The screen
+  has no data until the program gives it some.
+- **Each event** calls the callback once, on the main thread, with one JSON
+  object on one line and no newline at the end. The line is valid only until the
+  callback returns. The lines are the same as those the headless command prints:
+  - a tap on a node that reports an event:
+    `{"event":"choose:1","key":"items[1]","path":"...","type":"event"}`
+  - a tap that hit no such node: `{"hit":false,"key":null,"type":"tap"}`
+  - a change in the text of a field that has the focus:
+    `{"change":"files","id":"...","key":"#3","path":"screen/#3","type":"change"}`
+  - a key that gives no text of its own, such as enter, escape, tab, up and
+    down: `{"key":"enter","type":"key"}`
+
+**The keyboard.** Whoever draws a screen keeps the state of its fields. The
+view of Inuit keeps no text of its own: it hands whatever the system gives it to
+the screen as one `Input`, in the words of `inuit-window`, and it answers the
+keyboard's questions with what the screen reported about the focused field after
+the last frame.
+
+- On iOS the view is a text input of UIKit. It receives touches and keys
+  itself, and passes keys through the system's text input, so an input method
+  that composes text works in it. The program forwards nothing. The keyboard
+  comes up when a tap gives a field the focus, and goes away when the field
+  loses it. UIKit keeps Tab for moving between its controls and does not hand it
+  to a view that only reads presses, so the view claims Tab as a key command.
+- On Android a view must be written in Kotlin, so `InuitView` is the text input.
+  Its `InputConnection` commits text and composing text to Inuit, and after each
+  frame it tells the input method where the caret and the selection are. The
+  keyboard comes up by the same rule as on iOS.
+
+## How fonts are found
+
+A program gives the screen up to three font files in an `inuit_fonts`: the sans
+font that every text is drawn with unless it names another, a bold file for the
+heavier weights when the sans font is not variable, and a monospace font. Each
+file is read by Inuit's own font service, `inuit-text`, and Inuit makes the
+glyph masks itself. A variable font gives every weight from one file. Rover
+gives its phones `Geist[wght].ttf` as the sans font and `GeistMono[wght].ttf` as
+the monospace font, so a phone draws with the same typeface and the same weights
+as Rover on the Mac.
+
+When the program gives no fonts, Inuit takes the font of the phone.
+
+- **On iOS** Inuit asks CoreText, the font service of the system, for the file of
+  the system font and reads that file. The outlines of the system font do not
+  open in Inuit's reader, so Inuit then takes the first font file of the system
+  whose outlines it can read, which is Helvetica.
+- **On Android** Inuit reads the files that the system draws its default text
+  with: Roboto Regular, Roboto Bold and Droid Sans Mono, which are under
+  `/system/fonts`.
+
+## Building the libraries
+
+### iOS and Mac Catalyst
+
+```sh
+sh scripts/inuit-apple.sh [folder]
+```
+
+The script builds `inuit-ios` as one static library for four targets and packs
+them into one XCFramework, with the header. The folder receives
+`Inuit.xcframework`, in `target` by default.
+
+| Target | Where it runs | Slice of the XCFramework |
+| --- | --- | --- |
+| `aarch64-apple-ios` | An iPhone or an iPad | `ios-arm64` |
+| `aarch64-apple-ios-sim`, `x86_64-apple-ios` | A simulator on an Apple silicon or an Intel Mac | `ios-arm64_x86_64-simulator` |
+| `aarch64-apple-ios-macabi` | Mac Catalyst | `ios-arm64-maccatalyst` |
+
+The toolchain must have the four targets installed:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-ios-macabi
+```
+
+Each build goes through `scripts/build-slot.sh`. Set `IPHONEOS_DEPLOYMENT_TARGET`
+to the deployment target of the app, which is 17.0 by default.
+
+An Xcode project uses the XCFramework like this:
+
+- Add `Inuit.xcframework` to the target, in the phase that links frameworks, and
+  do not embed it. Xcode picks the slice for the platform it builds for and
+  copies the header beside the built products.
+- Include the header in the bridging header of the target:
+  `#include "inuit_ios.h"`.
+- Link the frameworks that the library calls, which the header names:
+
+```
+OTHER_LDFLAGS = $(inherited) -framework Metal -framework QuartzCore -framework CoreText
+```
+
+The host app under `examples/phone/ios` does exactly this.
+
+### Android
+
+```sh
+sh scripts/inuit-android.sh [folder]
+```
+
+The script builds `inuit-android` as `libinuit_android.so` for `arm64-v8a`,
+`armeabi-v7a` and `x86_64` with the linkers of the Android NDK. An Android
+project puts the folder of the script into `jniLibs` and adds `InuitView.kt` to
+its module. Gradle does the rest.
+
+## What was checked, and what was not
+
+- **iOS, through Mac Catalyst.** No simulator could start on the Mac of
+  2026-12-21, so the host app under `examples/phone/ios` was built for Mac
+  Catalyst and run there. It draws Rover's companion screen and Rover's pairing
+  screen from their `.inui` files, in Geist. A click on a row and real keystrokes
+  typed into the two fields of the pairing screen reached the app as the lines
+  above, through `inuit_ios_attach` and `inuit_ios_set_data`. The Tab key is
+  reported as well.
+- **iOS, linked but not run.** The host app was built and linked against
+  `Inuit.xcframework` for a phone and for the simulator. Nothing has run on
+  them. The software keyboard of a phone and an input method that composes text
+  are written and have not been exercised.
+- **Android.** The library and the Kotlin view are written. They have not been
+  built or run yet.
