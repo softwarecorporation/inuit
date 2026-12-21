@@ -656,7 +656,7 @@ mod tests {
     use inuit_text::{MaskPage, RgbaPage};
 
     #[test]
-    fn the_shader_writes_the_view_in_swapchain_order() {
+    fn output_steps_address_each_pixel_in_swapchain_order() {
         use vk::SurfaceTransformFlagsKHR as T;
         let source = Source { records: &[], masks: &[], pictures: &[], marks: &[] };
         // The view reads ABC on the first row and DEF on the second.
@@ -686,6 +686,41 @@ mod tests {
                 image[offset as usize] = pixel;
             }
             assert_eq!(&image, expected, "{transform:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan compute device"]
+    fn pre_rotate_on_the_gpu() {
+        use inuit_scene::{DrawRecord, op};
+        use vk::SurfaceTransformFlagsKHR as T;
+        let renderer = Renderer::new().unwrap();
+        let pixels: Vec<_> = b"ABCDEF".iter().flat_map(|&red| [red, 0, 0, 255]).collect();
+        let source = Source {
+            records: &[DrawRecord {
+                op: op::IMAGE,
+                color: 0,
+                rect: [0., 0., 3., 2.],
+                clip: [0., 0., 3., 2.],
+                detail: [0., 0., 3., 2.],
+                extra: 0,
+                border: 0.,
+            }],
+            masks: &[],
+            pictures: &[RgbaPage { width: 3, height: 2, pixels: &pixels }],
+            marks: &[],
+        };
+        for (transform, expected) in [(T::ROTATE_90, b"DAEBFC"), (T::ROTATE_180, b"FEDCBA"), (T::ROTATE_270, b"CFBEAD")] {
+            let output = Output { width: 3, height: 2, transform };
+            let words = pack(&source, output, renderer.limits.max_storage_buffer_range).unwrap();
+            let mut image = [0; 24];
+            let storage = renderer.storage((words.len() * 4 + image.len()) as u64).unwrap();
+            storage.write(&words).unwrap();
+            renderer.compute(&storage, 1, 1, (vk::AccessFlags::HOST_READ, vk::PipelineStageFlags::HOST));
+            storage.finish(renderer.queue()).unwrap();
+            storage.read(words.len() * 4, &mut image).unwrap();
+            let red: Vec<_> = image.chunks_exact(4).map(|pixel| pixel[2]).collect();
+            assert_eq!(red.as_slice(), expected, "{transform:?}");
         }
     }
 
