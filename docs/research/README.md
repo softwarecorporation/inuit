@@ -1,6 +1,6 @@
 # Renderer studies
 
-Each study describes how a renderer draws, handles text and layout, structures its element tree, takes input, renders headlessly, and reaches phones and embedded devices. It names the license and the maturity, and ends with what Inuit should borrow and what it should avoid. Every statement has a source in the document.
+Each renderer study describes how a renderer draws, handles text and layout, structures its element tree, takes input, renders headlessly, and reaches phones and embedded devices. It names the license and the maturity, and ends with what Inuit should borrow and what it should avoid. Every statement has a source in the document.
 
 [The comparison table](../design/comparison.md) puts the studies side by side, and [the architecture](../design/architecture.md) is the design they lead to.
 
@@ -26,5 +26,16 @@ Each study describes how a renderer draws, handles text and layout, structures i
 | Supporting crates for drawing | wgpu, Vello, WebRender, tiny-skia and AccessKit | `supporting-crates-drawing.md` |
 | Supporting crates and toolkits | Xilem, Taffy, Parley, Fontique, Slint, Iced and Makepad | `supporting-crates-toolkits.md` |
 | Rive Renderer | `pls` in https://github.com/rive-app/rive-runtime | `rive-renderer.md` |
+
+Each study below traces one question across renderers and ends with the
+[milestones](../design/architecture.md#the-milestones) where Inuit can use the answers.
+
+| Subject | Where | Study |
+| --- | --- | --- |
+| Rounded and nested clipping | Skia, WebRender, Vello and Metal | `clipping.md` |
+| Text shaping and input methods | HarfBuzz, Parley, Core Text and the five host platforms | `text-input.md` |
+| Putting a frame on screen | DRM and KMS, Wayland, X11, Core Animation, DXGI, DirectComposition and SurfaceFlinger | `presentation.md` |
+| Animation and a steady frame | Core Animation, Rune's springs and Inuit's window loop | `animation.md` |
+| Memory in a guest with no operating system | Arenas, caller-owned caches and Space's scene interface | `guest-memory.md` |
 
 The [Rune trial](rune.md#fixture) describes how to compare renderers with the [companion example](../../examples/companion/).

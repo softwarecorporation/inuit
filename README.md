@@ -124,8 +124,10 @@ The program is `crates/inuit/examples/bench.rs`. It writes its numbers to
 
 ## What Inuit takes from other renderers
 
-Inuit was designed after a study of twenty renderers, which is kept under
-[`docs/research/`](docs/research/). The table names what each gave to Inuit.
+Inuit was designed after a study of twenty renderers and of five questions that
+cross them: clipping to rounded corners, text input on every platform, putting a
+frame on a screen, animation and memory in a guest. All of it is kept under
+[`docs/research/`](docs/research/). The table names what each renderer gave to Inuit.
 [The comparison](docs/design/comparison.md) has more on each.
 
 | Renderer | What Inuit takes from it | Where it is in Inuit |
@@ -138,6 +140,7 @@ Inuit was designed after a study of twenty renderers, which is kept under
 | [Masonry](docs/research/masonry.md) | Each node carries its role for a person who cannot see the screen. | `Role` on every node |
 | [Vello](docs/research/vello-sparse-strips.md) | A twin of each stage that runs on the processor, so a test can compare the two pictures. | The parity test in `inuit-gpu` |
 | [UI SDK from Vercel Labs](docs/research/vercel-ui.md) | One list of the live components, which a program reads to drive the page. | `tree_json`, and scripts of taps |
+| [Vulkan and the kernel's display calls](docs/design/linux-display.md) | The same records drawn with Vulkan, and a design for a frame that reaches a screen through DRM and KMS. | `inuit-gpu` with the feature `vulkan`, and its module `kms` |
 
 Inuit goes further than Halcyon, which has no painter on the processor to read
 its list. Its record is 64 bytes, where Rune's is 128. And where Clay calls an
