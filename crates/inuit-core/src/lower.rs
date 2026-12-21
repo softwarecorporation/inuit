@@ -478,7 +478,7 @@ impl<'a> Lower<'a> {
         } else {
             (self.state("hover", path), self.state("pressed", path))
         };
-        let (mut style, named) = self.style(base, [hover, focus, active], at, kind, scratch)?;
+        let (mut style, named) = self.style(base, [hover, focus, active], scope, at, kind, scratch)?;
         if pressed && active.is_none() {
             style.background = Some(pressed_fill(base, hover));
         }
@@ -1270,6 +1270,7 @@ impl<'a> Lower<'a> {
         &mut self,
         base: Json<'a>,
         overrides: [Option<Json<'a>>; 3],
+        scope: Option<&Scope<'a, '_>>,
         at: u32,
         kind: Kind,
         scratch: &mut Scratch<'a>,
@@ -1365,6 +1366,20 @@ impl<'a> Lower<'a> {
                 b"marginLeft" => style.margin.left = length(self, value)?,
                 b"width" => style.width = self.size(value, at)?,
                 b"height" => style.height = self.size(value, at)?,
+                b"widthBind" | b"heightBind" => {
+                    let path = value.str().ok_or(ReadError::BadField { at, field: "a size binding" })?;
+                    if !is_path(path) {
+                        return Err(unsupported_expression(at, path));
+                    }
+                    if let Some(points) = self.lookup(path, scope).ok().and_then(Json::num) {
+                        let size = Size::Points(self.pixels(points as f32, at)?);
+                        if name == "widthBind" {
+                            style.width = size;
+                        } else {
+                            style.height = size;
+                        }
+                    }
+                }
                 b"minWidth" => style.min_width = length(self, value)?,
                 b"minHeight" => style.min_height = length(self, value)?,
                 b"maxWidth" => style.max_width = self.limit(value, at)?,
