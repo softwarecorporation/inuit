@@ -1,0 +1,2 @@
+vstack p-3 bg-[#ffffff] items-start
+  span text-[32px] text-[#bb2222] "A🌊B"

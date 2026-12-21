@@ -6,12 +6,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+inuit-image = { path = "../inuit-image", optional = true }
 ttf-parser = { version = "0.25.1", default-features = false, features = ["no-std-float", "variable-fonts", "opentype-layout"] }
 
 [features]
 # An atlas of glyph masks that grows with `alloc`. A host uses it. A guest
 # brings masks that were made beforehand.
-atlas = []
+atlas = ["dep:inuit-image"]
 
 [dependencies.inuit-core]
 path = "../inuit-core"

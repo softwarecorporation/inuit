@@ -110,6 +110,7 @@ pub struct BorrowedHost<'f> {
     /// The font of the monospace family, when one was given.
     mono: Option<Font<'f>>,
     atlas: Atlas<'f>,
+    tried_emoji: bool,
     /// Pictures read from files, each with the name it was asked for by.
     pictures: Vec<(String, inuit_image::Image)>,
     /// The folder a screen's picture names are read beside.
@@ -204,6 +205,7 @@ pub fn system_font() -> Result<(Vec<u8>, u32), String> {
 
 /// Readable macOS fallback faces, in preference order. Try keyboard symbols
 /// first, then broad Unicode coverage, dingbats and finally ordinary text.
+/// The host reads Apple Color Emoji separately, on the first uncovered symbol.
 pub fn system_fallbacks() -> Vec<(Vec<u8>, u32)> {
     [
         "/System/Library/Fonts/Apple Symbols.ttf",
@@ -213,7 +215,13 @@ pub fn system_fallbacks() -> Vec<(Vec<u8>, u32)> {
     ].into_iter().filter_map(read_system_face).collect()
 }
 
+const EMOJI_FONT: &str = "/System/Library/Fonts/Apple Color Emoji.ttc";
+
 fn read_system_face(path: &str) -> Option<(Vec<u8>, u32)> {
+    #[cfg(all(test, target_os = "macos"))]
+    if path == EMOJI_FONT {
+        emoji_tests::READS.set(emoji_tests::READS.get() + 1);
+    }
     let bytes = std::fs::read(path).ok()?;
     for index in 0..8 {
         let face = Face::new(&bytes, index, 400).ok()?;
@@ -222,6 +230,58 @@ fn read_system_face(path: &str) -> Option<(Vec<u8>, u32)> {
         }
     }
     None
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod emoji_tests {
+    use super::*;
+
+    thread_local! {
+        pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn host() -> Host {
+        READS.set(0);
+        let geist = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut host = Host::new(geist.to_vec(), 0).unwrap();
+        for (font, index) in system_fallbacks() {
+            host.add_fallback(font, index).unwrap();
+        }
+        host
+    }
+
+    #[test]
+    fn outline_text_never_reads_the_colour_font() {
+        let mut host = host();
+        let ir = inuit_crepus::lower_for_inuit("span \"Open ⌘ ⏎\"\n").unwrap();
+        let frame = host.frame(ir.as_bytes(), b"{}", 240., 80., 1.).unwrap();
+        assert!(frame.records.iter().any(|r| r.op == inuit_scene::op::BLIT));
+        assert!(frame.images.is_empty());
+        assert_eq!(READS.get(), 0);
+    }
+
+    #[test]
+    fn the_first_wave_reads_the_colour_font_once() {
+        let mut host = host();
+        assert_eq!(READS.get(), 0);
+        let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/emoji/Wave.inui")).unwrap();
+        for _ in 0..2 {
+            let frame = host.frame(ir.as_bytes(), b"{}", 120., 68., 1.).unwrap();
+            assert_eq!(READS.get(), 1);
+            assert!(frame.records.iter().any(|r| r.op == inuit_scene::op::IMAGE));
+            assert!(software(&frame).chunks_exact(4).any(|p| p[0] > p[2].saturating_add(80)));
+        }
+    }
+
+    #[test]
+    fn a_supplied_colour_font_needs_no_system_copy() {
+        let mut host = host();
+        host.add_fallback(std::fs::read(EMOJI_FONT).unwrap(), 0).unwrap();
+        let ir = inuit_crepus::lower_for_inuit("span leading-4 \"🌊\"\n").unwrap();
+        let frame = host.frame(ir.as_bytes(), b"{}", 120., 68., 1.).unwrap();
+        assert_eq!(frame.images.len(), 1);
+        assert_eq!(READS.get(), 0);
+    }
 }
 
 /// The size rule shared with `inuit-host`: scale must be positive and the
@@ -605,6 +665,7 @@ impl<'f> BorrowedHost<'f> {
         let sans = Font::new(font, index)?;
         Ok(Self {
             atlas: Atlas::new(font, index, 1024),
+            tried_emoji: false,
             sans,
             bold: None,
             mono: None,
@@ -714,6 +775,8 @@ impl<'f> BorrowedHost<'f> {
             bold: self.bold.as_mut(),
             mono: self.mono.as_mut(),
             atlas: &mut self.atlas,
+            tried_emoji: &mut self.tried_emoji,
+            owned: &mut self.owned,
             pictures: &mut self.pictures,
             held: screen.images,
             folder: &self.folder,
@@ -729,8 +792,7 @@ impl<'f> BorrowedHost<'f> {
             inuit_layout::layout(&screen, width * scale, height * scale, &mut measurer, scratch)?
         };
         let records = inuit_scene::record_buffer(&screen, &layout, scratch)?;
-        // Layout has read every picture a node names, so the pages can be made now.
-        let images = pages(screen.images, &self.pictures);
+        let mut images = pages(screen.images, &self.pictures);
         let mut pictures = Pictures { held: screen.images, read: &self.pictures };
         let count = if let Some(cache) = cache {
             let runs: Vec<_> = cache.nodes.iter().zip(&cache.memo)
@@ -741,7 +803,24 @@ impl<'f> BorrowedHost<'f> {
         } else {
             inuit_scene::build(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records)?
         };
-        let records = &records[..count];
+        let records = &mut records[..count];
+        // Retain atlas numbers in cached runs. Only this frame knows how many
+        // ordinary pictures precede its colour glyphs.
+        if self.atlas.has_pictures() {
+            use inuit_scene::op;
+            let mut used = std::collections::BTreeMap::new();
+            for draw in records.iter_mut().filter(|r| r.op == op::BLIT) {
+                let Some(image) = self.atlas.picture(draw.extra) else { continue };
+                draw.op = op::IMAGE;
+                draw.color = 0;
+                draw.detail = [0., 0., image.width as f32, image.height as f32];
+                draw.extra = *used.entry(draw.extra).or_insert_with(|| {
+                    let page = images.len() as u32;
+                    images.push(image);
+                    page
+                });
+            }
+        }
         let pages = self
             .atlas
             .pages()
@@ -852,6 +931,8 @@ struct Measurer<'h, 'f> {
     bold: Option<&'h mut Font<'f>>,
     mono: Option<&'h mut Font<'f>>,
     atlas: &'h mut Atlas<'f>,
+    tried_emoji: &'h mut bool,
+    owned: &'h mut Vec<FontBytes>,
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
     held: &'h [ScreenImage<'h>],
     folder: &'h std::path::Path,
@@ -864,9 +945,8 @@ thread_local! {
 
 impl TextMeasurer for Measurer<'_, '_> {
     fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        let bucket = style.font_weight.clamp(100, 900);
-        let (font, atlas) = self.font_and_atlas(style.family, bucket);
-        inuit_text::layout_styled(font.face(bucket), atlas.fallback_faces(style.font_weight), text, style, room, scratch)
+        let (face, fallbacks) = self.faces(text, style.family, style.font_weight);
+        inuit_text::layout_styled(face, fallbacks, text, style, room, scratch)
     }
 
     fn measure<'a>(
@@ -880,10 +960,8 @@ impl TextMeasurer for Measurer<'_, '_> {
     ) -> Result<TextLayout<'a>, Full> {
         #[cfg(test)]
         MEASURED.with_borrow_mut(|calls| calls.push(text.to_owned()));
-        let bucket = weight.clamp(100, 900);
-        let (font, atlas) = self.font_and_atlas(family, bucket);
-        let face = font.face(bucket);
-        inuit_text::layout_with_fallbacks(face, atlas.fallback_faces(weight), text, px, max_width, scratch)
+        let (face, fallbacks) = self.faces(text, family, weight);
+        inuit_text::layout_with_fallbacks(face, fallbacks, text, px, max_width, scratch)
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
@@ -1703,7 +1781,8 @@ impl<'f> Measurer<'_, 'f> {
     /// [`inuit_text::BOLD_FROM`] or more and a bold font was given for a sans
     /// font that is not variable. A font the host has not been given gives way
     /// to the sans font, which draws a serif family too.
-    fn font_and_atlas(&mut self, family: Family, bucket: u16) -> (&mut Font<'f>, &mut Atlas<'f>) {
+    fn faces(&mut self, text: &str, family: Family, weight: u16) -> (&Face<'f>, &[Face<'f>]) {
+        let bucket = weight.clamp(100, 900);
         let font = match family {
             Family::Mono => self.mono.as_deref_mut().unwrap_or(&mut *self.sans),
             Family::Sans | Family::Serif if bucket >= inuit_text::BOLD_FROM && !self.sans.variable => {
@@ -1711,6 +1790,26 @@ impl<'f> Measurer<'_, 'f> {
             }
             Family::Sans | Family::Serif => &mut *self.sans,
         };
-        (font, self.atlas)
+        let face = font.face(bucket);
+        // Check before line breaking so the first emoji already has the right
+        // advance. A missing letter in another script need not load a 192 MB
+        // collection: only the symbol ranges of Apple's cmap can supply ink.
+        if cfg!(target_os = "macos") && !*self.tried_emoji && !text.is_ascii() {
+            let fallbacks = self.atlas.fallback_faces(weight);
+            if text.chars().any(|ch| {
+                matches!(ch, '©' | '®' | '\u{203c}'..='\u{3299}' | '\u{1f000}'..='\u{1faff}')
+                    && face.glyph(ch) == 0 && fallbacks.iter().all(|f| f.glyph(ch) == 0)
+            }) {
+                *self.tried_emoji = true;
+                if let Some((bytes, index)) = read_system_face(EMOJI_FONT) {
+                    let owned = FontBytes::new(bytes);
+                    // SAFETY: the host drops its atlas before its owned fonts.
+                    if self.atlas.add_fallback(unsafe { owned.lend() }, index).is_ok() {
+                        self.owned.push(owned);
+                    }
+                }
+            }
+        }
+        (face, self.atlas.fallback_faces(weight))
     }
 }
