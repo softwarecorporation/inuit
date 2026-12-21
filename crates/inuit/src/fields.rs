@@ -71,7 +71,7 @@ impl Fields {
     // Siblings are contiguous in storage, but Tab visits their subtrees in order.
     fn controls(frame: &Frame<'_>, index: u32, order: &mut Vec<u32>) {
         let node = &frame.screen.nodes[index as usize];
-        if matches!(node.kind, Kind::Button | Kind::Input) {
+        if !node.disabled && matches!(node.kind, Kind::Button | Kind::Input) {
             order.push(index);
         }
         for child in node.children() {
@@ -105,6 +105,11 @@ impl Fields {
     }
 
     pub(crate) fn bind_focus(&self, context: &mut Value) {
+        if let Some(path) = self.keyboard.as_ref().map(|(path, _)| path)
+            .or_else(|| self.focused.as_ref().map(|field| &field.path))
+        {
+            context["inuit"]["focusPath"] = json!(path);
+        }
         if let Some((path, style)) = &self.keyboard {
             let target = &mut context["inuit"]["hover"][path];
             if let (Some(base), Some(style)) = (target.as_object_mut(), style.as_object()) {
@@ -150,6 +155,10 @@ impl Fields {
     /// nothing. Says whether the focus changed, so the caller knows to draw.
     pub fn focus(&mut self, frame: &Frame<'_>, x: f32, y: f32) -> bool {
         let hit = frame.layout.hit(x, y).and_then(|index| frame.screen.node(index));
+        self.tap(hit)
+    }
+
+    pub(crate) fn tap(&mut self, hit: Option<&inuit_core::Node<'_>>) -> bool {
         let had_ring = self.keyboard.take().is_some();
         self.focus_node(hit) || had_ring
     }

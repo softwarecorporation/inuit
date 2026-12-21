@@ -27,6 +27,8 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions as Tracking};
 use objc2_app_kit::{
+    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityTextFieldRole,
+    NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityPostNotification,
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard,
     NSPasteboardTypeString, NSTextInputClient, NSView, NSWindow, NSWindowStyleMask,
 };
@@ -50,6 +52,7 @@ const TICK: f64 = 1.0 / 60.0;
 #[derive(Default)]
 pub struct Shared {
     standalone: bool,
+    focused: Option<Retained<NSAccessibilityElement>>,
     capture: Option<Rc<std::cell::Cell<bool>>>,
     /// What came in through the view since the last frame.
     input: Vec<Input>,
@@ -60,6 +63,27 @@ pub struct Shared {
     /// text and no confirmed text since.
     composing: bool,
 }
+
+// AppKit can retain an element after a redraw. Only the current frame owns
+// its action, so an old element can never press a replacement row.
+define_class!(
+    #[unsafe(super = NSAccessibilityElement)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = std::rc::Weak<dyn Fn()>]
+    struct InuitControl;
+
+    impl InuitControl {
+        #[unsafe(method(accessibilityPerformPress))]
+        fn press(&self) -> bool {
+            if self.isAccessibilityEnabled() && let Some(activate) = self.ivars().upgrade() {
+                activate();
+                true
+            } else {
+                false
+            }
+        }
+    }
+);
 
 // The view that fills a window. It draws nothing itself, as its layer is the
 // one Metal draws into, and it takes the keyboard: it is the text input client
@@ -75,6 +99,11 @@ define_class!(
     pub struct InputView;
 
     impl InputView {
+        #[unsafe(method_id(accessibilityFocusedUIElement))]
+        fn focused_element(&self) -> Option<Retained<NSAccessibilityElement>> {
+            self.ivars().borrow().focused.clone()
+        }
+
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
             true
@@ -233,6 +262,54 @@ define_class!(
 );
 
 impl InputView {
+    fn publish_controls(&self, controls: &[crate::Control]) {
+        let mut children = Vec::with_capacity(controls.len());
+        let mut focused = None;
+        let height = self.bounds().size.height;
+        for control in controls {
+            let allocated = InuitControl::alloc(self.mtm()).set_ivars(Rc::downgrade(&control.activate));
+            // SAFETY: NSAccessibilityElement uses NSObject's plain initializer.
+            let element: Retained<InuitControl> = unsafe { msg_send![super(allocated), init] };
+            let element = element.into_super();
+            // SAFETY: AppKit's role constants are immutable. The parent is a
+            // live NSView and a text field's value is an NSString.
+            unsafe {
+                element.setAccessibilityParent(Some(self));
+                element.setAccessibilityRole(Some(if control.role == inuit_core::tree::Role::Input {
+                    NSAccessibilityTextFieldRole
+                } else {
+                    NSAccessibilityButtonRole
+                }));
+                if let Some(value) = &control.value {
+                    element.setAccessibilityValue(Some(&NSString::from_str(value)));
+                }
+            }
+            element.setAccessibilityElement(true);
+            element.setAccessibilityLabel(Some(&NSString::from_str(&control.name)));
+            element.setAccessibilityIdentifier(Some(&NSString::from_str(&control.path)));
+            element.setAccessibilityEnabled(!control.disabled);
+            element.setAccessibilityFocused(control.focused);
+            let [x, y, w, h] = control.rect.map(f64::from);
+            element.setAccessibilityFrameInParentSpace(NSRect::new(NSPoint::new(x, height - y - h), NSSize::new(w, h)));
+            if control.focused {
+                focused = Some(element.clone());
+            }
+            children.push(element);
+        }
+        let previous = self.ivars().borrow_mut().focused.take();
+        let changed = previous.as_ref().and_then(|c| c.accessibilityIdentifier())
+            != focused.as_ref().and_then(|c| c.accessibilityIdentifier());
+        self.ivars().borrow_mut().focused = focused.clone();
+        let children: Vec<&AnyObject> = children.iter().map(|c| -> &AnyObject { c }).collect();
+        // SAFETY: every child is an NSAccessibilityElement of this view.
+        unsafe {
+            self.setAccessibilityChildren(Some(&NSArray::from_slice(&children)));
+            if changed && let Some(element) = focused {
+                NSAccessibilityPostNotification(&element, NSAccessibilityFocusedUIElementChangedNotification);
+            }
+        }
+    }
+
     fn point(&self, event: &NSEvent) -> (f32, f32) {
         let point = self.convertPoint_fromView(event.locationInWindow(), None);
         let scale = self.window().map_or(1.0, |w| w.backingScaleFactor());
@@ -723,6 +800,8 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         if app.shared.borrow().standalone {
             NSApplication::sharedApplication(app.view.mtm()).terminate(None);
         }
+    } else {
+        app.view.publish_controls(app.frames.accessibility());
     }
     // The caret is told to the view in the coordinates of the screen, where
     // an input method places its candidates.

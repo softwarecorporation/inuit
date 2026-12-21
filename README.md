@@ -292,6 +292,15 @@ frame, `handle.focus_next(backward)` queues the same move and returns whether
 the frame has controls. Replay `{"focus":"next"}` or `{"focus":"back"}`.
 Use `focus:bg-[#354d77]` to replace the default two-point blue inside border.
 
+Give a button or input a spoken name with `label="Search files"`. Without a
+label, Inuit joins the text inside a button in reading order or uses an
+input's placeholder. The key is the last fallback. The `accessibility` list
+in `--tree` and `--after-tree` reports names, paths, rectangles in points,
+focus, disabled and pressed states, and each input's value. On macOS the
+view exposes the controls to AppKit. `handle.activate("launch-at-login")`
+queues a tap for the next frame. Pass the full path when keys repeat.
+Wrappers around `ScreenFrames` should forward `Frames::accessibility`.
+
 Enter, Escape and the four arrows give lines like
 `{"key":"enter","type":"key"}`. An arrow key is always a key event and never
 text, in a panel of another program as well as in a window of Inuit's own.

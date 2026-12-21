@@ -390,7 +390,7 @@ fn rebind<'a>(
 
 // No reference to either document or to scratch belongs in the snapshot.
 fn inputs(node: Node<'_>) -> Node<'static> {
-    Node { classes: &[], text: "", src: "", bind: "", event: "", key: "", path: "", ..node }
+    Node { classes: &[], text: "", name: "", src: "", bind: "", event: "", key: "", path: "", ..node }
 }
 
 fn shared_bucket(screen: &Screen<'_>, scratch: &mut Scratch<'_>) -> Result<bool, Full> {
