@@ -224,16 +224,25 @@ pub fn layout_cached<'a>(
         rect: Rect::ZERO, clip: None, scroll: 0.0, scroll_max: 0.0,
         text: None, text_origin: (0.0, 0.0), caret: None,
     })?;
-    let cache = scratch.filled(count, None)?;
-    // The text of each node as it was last laid out in this pass, with the
-    // room it was laid out for.
-    let texts = scratch.filled(count, None)?;
+    // A stack measures a child under one pair of constraints and then under
+    // another, so each node keeps the last sizes measured for it.
+    let cache = scratch.filled(count, [None; PROBES])?;
+    // The text of each node as it was last laid out in this pass, with the room
+    // it was laid out for. Each stack around a text asks for it at its own
+    // width and again at the room the stack has, so a node keeps its last rooms.
+    let texts = scratch.filled(count, [None; ROOMS])?;
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
     let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, warnings: &mut warnings, text, measuring: false, memo, previous };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
     Ok(Layout { nodes, warnings: warnings.into_slice(), width, height })
 }
+
+/// How many sizes measured under different constraints, and how many text
+/// layouts made for different rooms, a node keeps during one pass. A stack
+/// asks for a child at its own size and again at the room the stack has.
+const PROBES: usize = 4;
+const ROOMS: usize = 4;
 
 /// A size that was measured for one node under one set of constraints.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -285,10 +294,11 @@ fn shrink_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut deficit: f
 struct Placer<'p, 'a, T: TextMeasurer> {
     screen: &'p Screen<'p>,
     nodes: &'p mut [LayoutNode<'a>],
-    cache: &'p mut [Option<Cached>],
+    /// The last sizes measured for each node, each under one pair of constraints.
+    cache: &'p mut [[Option<Cached>; PROBES]],
     /// The text of each node as it was last laid out in this pass, and the
     /// room it was laid out for.
-    texts: &'p mut [Option<(f32, TextLayout<'a>)>],
+    texts: &'p mut [[Option<(f32, TextLayout<'a>)>; ROOMS]],
     memo: &'p mut [Memo],
     previous: &'p [LayoutNode<'p>],
     warnings: &'p mut ScratchVec<'a, Warning>,
@@ -452,10 +462,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         height: Constraint,
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
-        if let Some(Some(cached)) = self.cache.get(index as usize) {
-            if cached.width == width && cached.height == height {
-                return Ok(cached.size);
-            }
+        if let Some(cached) = self.cache.get(index as usize).and_then(|probes| probes.iter().flatten().find(|cached| cached.width == width && cached.height == height)) {
+            return Ok(cached.size);
         }
         let at = index as usize;
         if let Some(entry) = self.memo.get(at) {
@@ -468,8 +476,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         self.measuring = measuring;
         let size = size?;
         let probe = Some(Cached { width, height, size });
-        if let Some(slot) = self.cache.get_mut(at) {
-            *slot = probe;
+        if let Some(probes) = self.cache.get_mut(at) {
+            probes.rotate_right(1);
+            probes[0] = probe;
         }
         if let Some(entry) = self.memo.get_mut(at) {
             entry.probes.rotate_right(1);
@@ -600,7 +609,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // A text that was laid out in this pass for this room keeps its glyphs.
         // Each stack around it measures it again, and that lays it out no
         // second time.
-        let kept = self.texts.get(index as usize).copied().flatten().filter(|(kept, _)| *kept == room).map(|(_, laid)| laid);
+        let kept = self.texts.get(index as usize).and_then(|rooms| rooms.iter().flatten().find_map(|(kept, laid)| (*kept == room).then_some(*laid)));
         let laid = match old {
             Some(t) => TextLayout { glyphs: scratch.put_slice(t.glyphs)?, ..t },
             None => match kept {
@@ -611,8 +620,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     } else {
                         self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?
                     };
-                    if let Some(slot) = self.texts.get_mut(index as usize) {
-                        *slot = Some((room, laid));
+                    if let Some(rooms) = self.texts.get_mut(index as usize) {
+                        rooms.rotate_right(1);
+                        rooms[0] = Some((room, laid));
                     }
                     laid
                 }
