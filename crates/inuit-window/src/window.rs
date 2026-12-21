@@ -86,7 +86,13 @@ define_class!(
                 window.makeFirstResponder(Some(self));
             }
             let (x, y) = self.point(event);
-            self.push(Input::Tap(x, y));
+            self.push(Input::PressDown(x, y));
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            let (x, y) = self.point(event);
+            self.push(Input::PressUp(x, y));
         }
 
         #[unsafe(method(mouseDragged:))]
@@ -548,12 +554,13 @@ impl Attached {
     }
 
     /// Gives Inuit an event that the system delivered to another view: a
-    /// click, a drag or a key press. A click is taken as a tap on the screen,
-    /// and a key reaches the view as if it were the first responder. Use it
+    /// mouse press, drag, release or key press. A key reaches the view as
+    /// if it were the first responder. Use it
     /// where the program that holds the panel keeps events for itself.
     pub fn handle(&self, event: &NSEvent) {
         match event.r#type() {
-            NSEventType::LeftMouseDown | NSEventType::LeftMouseUp => self.view.mouseDown(event),
+            NSEventType::LeftMouseDown => self.view.mouseDown(event),
+            NSEventType::LeftMouseUp => self.view.mouseUp(event),
             NSEventType::LeftMouseDragged => self.view.mouseDragged(event),
             NSEventType::KeyDown => self.view.keyDown(event),
             _ => {}
@@ -632,13 +639,15 @@ impl Window {
         self.window.backingScaleFactor() as f32
     }
 
-    /// Gives an event to the window as a running window receives it: a mouse
-    /// click is taken as a tap on the screen, and a key reaches the view that
+    /// Gives an event to the window as a running window receives it: mouse
+    /// presses and releases arrive separately, and a key reaches the view that
     /// is the first responder, where the system's text input reads it.
     pub fn handle(&self, event: &NSEvent) {
         let view = self.text_input();
         match event.r#type() {
             NSEventType::LeftMouseDown => view.mouseDown(event),
+            NSEventType::LeftMouseUp => view.mouseUp(event),
+            NSEventType::LeftMouseDragged => view.mouseDragged(event),
             NSEventType::KeyDown => view.keyDown(event),
             _ => {}
         }

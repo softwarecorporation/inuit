@@ -294,6 +294,8 @@ pub struct Node<'a> {
     pub style: Style,
     /// The original `style.classes` array from View IR, before host overrides.
     pub classes: &'a [Json<'a>],
+    /// The control displays its value but cannot receive input.
+    pub disabled: bool,
     /// Requested main-axis offset in device pixels, before layout clamps it.
     pub scroll: f32,
     /// The text of a text node or of an input, in the order a person reads it.
@@ -373,6 +375,9 @@ impl<'a> Screen<'a> {
         let mut at = index;
         loop {
             let node = self.node(at)?;
+            if node.disabled {
+                return None;
+            }
             if node.is_pressable() {
                 return Some(at);
             }

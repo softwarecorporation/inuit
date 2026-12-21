@@ -1,5 +1,5 @@
 //! Offsets live in points, so moving the panel between displays keeps its place.
-use crate::Frame;
+use crate::{Frame, tap_line};
 use inuit_core::tree::{Axis, Kind};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -9,6 +9,8 @@ pub(super) struct Pointer {
     position: Option<(f32, f32)>,
     offsets: HashMap<String, f32>,
     hover: Option<(String, String)>,
+    down: Option<(String, String)>,
+    pressed: Option<(String, String)>,
     styles: HashMap<String, Value>,
 }
 
@@ -17,6 +19,21 @@ fn ancestors(frame: &Frame<'_>, start: u32) -> impl Iterator<Item = usize> {
         let parent = frame.screen.nodes[i].parent as usize;
         (parent != i).then_some(parent)
     })
+}
+
+fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(String, String)> {
+    let classes = node.classes.iter().filter_map(|c| c.str()?.strip_prefix(prefix))
+        .collect::<Vec<_>>().join(" ");
+    (!classes.is_empty()).then(|| (node.path.to_owned(), classes))
+}
+
+fn target<'a>(frame: &'a Frame<'_>, point: Option<(f32, f32)>) -> Option<&'a inuit_core::Node<'a>> {
+    let (x, y) = point?;
+    frame.screen.node(frame.layout.hit_pressable(&frame.screen, x, y)?)
+}
+
+pub(super) fn disabled(frame: &Frame<'_>, x: f32, y: f32) -> bool {
+    frame.layout.hit(x, y).is_some_and(|hit| ancestors(frame, hit).any(|i| frame.screen.nodes[i].disabled))
 }
 
 pub(super) fn resolve(classes: &str) -> Result<Value, String> {
@@ -34,36 +51,47 @@ impl Pointer {
         if !self.offsets.is_empty() {
             context["inuit"]["scroll"] = json!(self.offsets);
         }
-        if let Some((path, classes)) = &self.hover {
-            context["inuit"]["hover"] = json!({(path): self.styles[classes]});
+        for (name, state) in [("hover", &self.hover), ("pressed", &self.pressed)] {
+            if let Some((path, classes)) = state {
+                context["inuit"][name] = json!({(path): self.styles[classes]});
+            }
         }
     }
 
-    pub fn track(&mut self, point: Option<(f32, f32)>, scale: f32) {
+    pub fn down(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) {
+        self.position = Some((x / scale, y / scale));
+        self.down = target(frame, Some((x, y))).map(|n| (n.path.to_owned(), n.event.to_owned()));
+    }
+
+    pub fn up(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) -> Option<Value> {
+        self.track(frame, Some((x, y)), scale);
+        self.down.take()?;
+        Some(tap_line(frame, x, y, Value::Null))
+    }
+
+    pub fn track(&mut self, frame: &Frame<'_>, point: Option<(f32, f32)>, scale: f32) {
         self.position = point.map(|(x, y)| (x / scale, y / scale));
+        if let Some((path, event)) = &self.down {
+            if target(frame, point).is_none_or(|n| n.path != path || n.event != event) {
+                self.down = None;
+            }
+        }
     }
 
     /// Re-hit the stationary pointer after scrolling or replacing rows.
     pub fn hover(&mut self, frame: &Frame<'_>, scale: f32) -> Result<bool, String> {
-        let hit = self
-            .position
-            .and_then(|(x, y)| frame.layout.hit(x * scale, y * scale));
-        let next = hit.and_then(|hit| {
-            ancestors(frame, hit).find_map(|i| {
-                let node = &frame.screen.nodes[i];
-                let classes = node
-                    .classes
-                    .iter()
-                    .filter_map(|c| c.str()?.strip_prefix("hover:"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                (!classes.is_empty()).then(|| (node.path.to_owned(), classes))
-            })
+        let point = self.position.map(|(x, y)| (x * scale, y * scale));
+        self.track(frame, point, scale);
+        let next = point.and_then(|(x, y)| {
+            let hit = frame.layout.hit(x, y)?;
+            ancestors(frame, hit).take_while(|&i| !frame.screen.nodes[i].disabled)
+                .find_map(|i| utilities(&frame.screen.nodes[i], "hover:"))
         });
-        if self.hover == next {
+        let pressed = self.down.as_ref().and_then(|_| utilities(target(frame, point)?, "active:"));
+        if self.hover == next && self.pressed == pressed {
             return Ok(false);
         }
-        if let Some((_, classes)) = &next {
+        for (_, classes) in next.iter().chain(&pressed) {
             // Native preserves pseudo-classes but skips their effects. Resolve
             // the underlying utilities with its normal style rules once.
             if !self.styles.contains_key(classes) {
@@ -71,6 +99,7 @@ impl Pointer {
             }
         }
         self.hover = next;
+        self.pressed = pressed;
         Ok(true)
     }
 
@@ -93,7 +122,7 @@ impl Pointer {
         dx: f32,
         dy: f32,
     ) -> bool {
-        self.track(Some((x, y)), scale);
+        self.track(frame, Some((x, y)), scale);
         let Some(hit) = frame.layout.hit(x, y) else {
             return false;
         };
@@ -154,5 +183,35 @@ impl Pointer {
             }
         }
         changed
+    }
+}
+
+/// State retained across the pointer steps of one headless script.
+#[derive(Default)]
+pub struct PressScript(Pointer);
+
+impl PressScript {
+    /// Returns false for a step owned by another handler. Repaint with the
+    /// updated context after a handled step, even if it emitted no event.
+    pub fn replay(&mut self, frame: &Frame<'_>, step: &Value, context: &mut Value, mut emit: impl FnMut(Value)) -> Result<bool, String> {
+        let down = step.get("press-down");
+        let Some(key) = down.or_else(|| step.get("press-up")) else { return Ok(false) };
+        let key = key.as_str().ok_or("a pointer step needs a key")?;
+        let index = frame.screen.find(key).ok_or_else(|| format!("no node has the key `{key}`"))?;
+        let rect = frame.layout.nodes[index as usize].rect;
+        let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        let scale = frame.screen.scale;
+        if down.is_some() {
+            self.0.down(frame, x, y, scale);
+        } else if let Some(line) = self.0.up(frame, x, y, scale) {
+            emit(line);
+        }
+        self.0.hover(frame, scale)?;
+        if let Some(state) = context["inuit"].as_object_mut() {
+            state.remove("hover");
+            state.remove("pressed");
+        }
+        self.0.bind(context);
+        Ok(true)
     }
 }

@@ -63,6 +63,10 @@ impl Key {
 pub enum Input {
     /// A click at a point of the screen, in device pixels from its top left.
     Tap(f32, f32),
+    /// The left mouse button was pressed, in device pixels from the top left.
+    PressDown(f32, f32),
+    /// The left mouse button was released, in device pixels from the top left.
+    PressUp(f32, f32),
     /// The left mouse button is down and the pointer moved, in device pixels.
     Drag(f32, f32),
     /// Pointer position in device pixels, or None on exit.
