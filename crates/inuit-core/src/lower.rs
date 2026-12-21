@@ -1584,7 +1584,7 @@ fn rounding(class: &str) -> Option<(u8, f32)> {
 }
 
 /// Writes a whole number as text in the arena.
-fn decimal<'a>(scratch: &mut Scratch<'a>, value: usize) -> Result<&'a str, Full> {
+pub fn decimal<'a>(scratch: &mut Scratch<'a>, value: usize) -> Result<&'a str, Full> {
     let mut digits = [b'0'; 20];
     let mut len = 0;
     let mut left = value;
@@ -1604,7 +1604,7 @@ fn decimal<'a>(scratch: &mut Scratch<'a>, value: usize) -> Result<&'a str, Full>
 /// address holds one position, in brackets or after a dot, so a list that is
 /// itself an item of a list names its items after a dot: `rows[0].1`, and not
 /// `rows[0][1]`.
-fn item_address<'a>(scratch: &mut Scratch<'a>, list: &'a str, position: usize) -> Result<&'a str, Full> {
+pub fn item_address<'a>(scratch: &mut Scratch<'a>, list: &'a str, position: usize) -> Result<&'a str, Full> {
     let position = decimal(scratch, position)?;
     let last = list.rsplit('.').next().unwrap_or("");
     let plain = !last.contains('[') && !last.bytes().all(|byte| byte.is_ascii_digit());
@@ -1632,6 +1632,19 @@ fn unnamed<'a>(scratch: &mut Scratch<'a>, index: u32, turn: Option<Turn<'a>>) ->
         let index = decimal(scratch, index as usize)?;
         concat(scratch, &[item, ".#", index])
     }
+}
+
+/// The name a node takes when it has none of its own, as [`unnamed`] gives it,
+/// for the tests that compare it with the code of Inauguration that gives the
+/// same name. Outside a loop `turn` is `None`; in a loop it is the binding of
+/// the list, the position of the item and whether the node is the only child
+/// of the body.
+pub fn name_without_one<'a>(
+    scratch: &mut Scratch<'a>,
+    index: u32,
+    turn: Option<(&'a str, usize, bool)>,
+) -> Result<&'a str, Full> {
+    unnamed(scratch, index, turn.map(|(list, position, alone)| Turn { list, position, alone }))
 }
 
 /// A name and its optional position, or an empty name for a position on its own.
@@ -1703,7 +1716,7 @@ fn weight(value: Json<'_>) -> u16 {
 }
 
 /// Joins pieces of text into one string in the arena.
-fn concat<'a>(scratch: &mut Scratch<'a>, parts: &[&str]) -> Result<&'a str, Full> {
+pub fn concat<'a>(scratch: &mut Scratch<'a>, parts: &[&str]) -> Result<&'a str, Full> {
     let len: usize = parts.iter().map(|part| part.len()).sum();
     let out = scratch.alloc(len, 1)?;
     let mut at = 0;

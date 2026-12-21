@@ -1,0 +1,306 @@
+// The addresses of the items of a list, written in Inauguration.
+//
+// These are `decimal`, `concat`, `item_address` and `unnamed` of
+// crates/inuit-core/src/lower.rs, written again in Inauguration so that Rust can
+// call them through C and compare every result. A binding such as `rows.1` names
+// an item of a list, and a node that has no name of its own takes one from the
+// loop that reads it, as `rows[1].#0` does.
+//
+// Each text is written to an arena, the three words that `inaug/scratch.in`
+// describes: the first byte of the block, the byte after its last, and the
+// first byte not handed out yet. This file takes bytes from the arena with a
+// function of its own and does not import `inaug/scratch.in`: two libraries
+// cannot both hold the functions of one file, because the tests link them into
+// one program and the linker finds each function twice.
+//
+// Each function takes the arena and two
+// words at `out` that the caller lends. It returns 0 when it has written the
+// text: `out[0]` holds its address and `out[1]` its length in bytes. It
+// returns 3 when the arena has not the room: `out[0]` is 0 and `out[1]` is the
+// size the arena needed, as `Full` gives it in the Rust. Nothing else is
+// written, nothing is allocated, and the arena holds the same bytes as it does
+// after the Rust.
+//
+// Every argument and every result is a 64-bit integer.
+
+// The quotient of a number of 64 bits without a sign divided by ten. A word
+// with a sign cannot divide the half of these numbers that have their top bit
+// set, so the number is split into two halves of 32 bits, which it can.
+fn address-div-ten(value: Int) -> Int {
+  let low = value & 4294967295;
+  let high = (value >> 32) & 4294967295;
+  let rest = (high % 10) * 4294967296 + low;
+  return (high / 10) * 4294967296 + rest / 10;
+}
+
+// What remains of a number of 64 bits without a sign after ten is taken out of
+// it as often as it can be.
+fn address-mod-ten(value: Int) -> Int {
+  let low = value & 4294967295;
+  let high = (value >> 32) & 4294967295;
+  let rest = (high % 10) * 4294967296 + low;
+  return rest % 10;
+}
+
+// How many digits a number has when it is written. Zero has one.
+fn address-digits(value: Int) -> Int {
+  let count = 1;
+  let left = value;
+  let more = 1;
+  while more == 1 {
+    left = address-div-ten(left);
+    if left == 0 {
+      more = 0;
+    } else {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+// Takes `len` bytes from the arena for a text, as `Scratch::alloc` does in the
+// Rust for a block that needs no alignment. Returns the address of the block,
+// or 0 when the arena has not the room, with the size it needed through
+// `needed`.
+fn address-room(arena: Int, len: Int, needed: Int) -> Int {
+  let left = arena[1] - arena[2];
+  if len <= left {
+    let block = arena[2];
+    arena[2] = block + len;
+    return block;
+  }
+  needed[0] = arena[2] - arena[0] + len;
+  return 0;
+}
+
+// Copies `len` bytes from `text` to `out`, which must not overlap it.
+fn address-copy(out: Int, text: Int, len: Int) -> Int {
+  let at = 0;
+  while at < len {
+    // The byte is read into its own place before the store: on the Mac
+    // Inauguration `0.9.322` loses the first argument of a call when the second
+    // is a call.
+    let byte = load8(text + at);
+    store8(out + at, byte);
+    at = at + 1;
+  }
+  return 0;
+}
+
+// Writes `value` as text to the arena, as `decimal` does in the Rust. The text
+// is the next block of the arena. Returns 0, or 3 when the arena has not the
+// room, with the size it needed through `needed`.
+fn address-number(arena: Int, value: Int, needed: Int) -> Int {
+  let len = address-digits(value);
+  let block = address-room(arena, len, needed);
+  if block == 0 {
+    return 3;
+  }
+  // The last digit is written first.
+  let at = len;
+  let left = value;
+  while at > 0 {
+    at = at - 1;
+    let digit = address-mod-ten(left);
+    store8(block + at, 48 + digit);
+    left = address-div-ten(left);
+  }
+  return 0;
+}
+
+// Takes a block of `len` bytes from the arena for a text and gives its address
+// and length through `out`. Returns 0, or 3 when the arena has not the room.
+fn address-take(arena: Int, len: Int, out: Int) -> Int {
+  let block = address-room(arena, len, out + 8);
+  if block == 0 {
+    out[0] = 0;
+    return 3;
+  }
+  out[0] = block;
+  out[1] = len;
+  return 0;
+}
+
+// Writes `value` as text to the arena.
+fn inuit-address-decimal(arena: Int, value: Int, out: Int) -> Int {
+  let before = arena[2];
+  let status = address-number(arena, value, out + 8);
+  if status != 0 {
+    out[0] = 0;
+    return status;
+  }
+  out[0] = before;
+  out[1] = arena[2] - before;
+  return 0;
+}
+
+// Joins `count` pieces of text into one in the arena, as `concat` does in the
+// Rust. Each piece is two words at `parts`: its address and its length in
+// bytes.
+fn inuit-address-concat(arena: Int, parts: Int, count: Int, out: Int) -> Int {
+  let total = 0;
+  let at = 0;
+  while at < count {
+    let piece = at * 2;
+    total = total + parts[piece + 1];
+    at = at + 1;
+  }
+  let status = address-take(arena, total, out);
+  if status != 0 {
+    return status;
+  }
+  let block = out[0];
+  let to = block;
+  let at = 0;
+  while at < count {
+    let piece = at * 2;
+    let text = parts[piece];
+    let len = parts[piece + 1];
+    address-copy(to, text, len);
+    to = to + len;
+    at = at + 1;
+  }
+  return 0;
+}
+
+// Writes `text`, an opening bracket, `number` and a closing bracket to the
+// arena.
+fn address-bracket(arena: Int, text: Int, text-len: Int, number: Int, number-len: Int, out: Int) -> Int {
+  let status = address-take(arena, text-len + number-len + 2, out);
+  if status != 0 {
+    return status;
+  }
+  let block = out[0];
+  address-copy(block, text, text-len);
+  store8(block + text-len, 91);
+  address-copy(block + text-len + 1, number, number-len);
+  store8(block + text-len + number-len + 1, 93);
+  return 0;
+}
+
+// Writes `text`, a dot and `number` to the arena.
+fn address-dot(arena: Int, text: Int, text-len: Int, number: Int, number-len: Int, out: Int) -> Int {
+  let status = address-take(arena, text-len + number-len + 1, out);
+  if status != 0 {
+    return status;
+  }
+  let block = out[0];
+  address-copy(block, text, text-len);
+  store8(block + text-len, 46);
+  address-copy(block + text-len + 1, number, number-len);
+  return 0;
+}
+
+// Writes a hash and `number` to the arena.
+fn address-hash(arena: Int, number: Int, number-len: Int, out: Int) -> Int {
+  let status = address-take(arena, number-len + 1, out);
+  if status != 0 {
+    return status;
+  }
+  let block = out[0];
+  store8(block, 35);
+  address-copy(block + 1, number, number-len);
+  return 0;
+}
+
+// Writes `text`, a dot, a hash and `number` to the arena.
+fn address-inner(arena: Int, text: Int, text-len: Int, number: Int, number-len: Int, out: Int) -> Int {
+  let status = address-take(arena, text-len + number-len + 2, out);
+  if status != 0 {
+    return status;
+  }
+  let block = out[0];
+  address-copy(block, text, text-len);
+  store8(block + text-len, 46);
+  store8(block + text-len + 1, 35);
+  address-copy(block + text-len + 2, number, number-len);
+  return 0;
+}
+
+// Where the item at `position` of a list lies in the context, as
+// `item_address` gives it in the Rust: the list and the position in brackets,
+// or after a dot when the last step of the list is itself a position or holds
+// brackets, as `rows[0].1` does.
+fn inuit-address-item(arena: Int, list: Int, list-len: Int, position: Int, out: Int) -> Int {
+  let before = arena[2];
+  let status = address-number(arena, position, out + 8);
+  if status != 0 {
+    out[0] = 0;
+    return status;
+  }
+  let number = before;
+  let number-len = arena[2] - before;
+
+  // The last step of the list starts after its last dot.
+  let last = list-len;
+  let seeking = 1;
+  while seeking == 1 {
+    if last == 0 {
+      seeking = 0;
+    } else if load8(list + last - 1) == 46 {
+      seeking = 0;
+    } else {
+      last = last - 1;
+    }
+  }
+  // The position goes in brackets unless the last step holds brackets or is
+  // made of digits only, which an empty step counts as.
+  let bracket = 0;
+  let other = 0;
+  let at = last;
+  while at < list-len {
+    let byte = load8(list + at);
+    if byte == 91 {
+      bracket = 1;
+    } else if byte < 48 || byte > 57 {
+      other = 1;
+    }
+    at = at + 1;
+  }
+  if bracket == 0 && other == 1 {
+    return address-bracket(arena, list, list-len, number, number-len, out);
+  }
+  return address-dot(arena, list, list-len, number, number-len, out);
+}
+
+// The name a node takes when it has one of its own nowhere: as `unnamed` gives
+// it in the Rust.
+//
+// Without a loop (`turned` is 0) it is a hash and `index`. In a loop it is the
+// name of the item of the loop: `list`, the position in brackets and, unless
+// the node is the only child of the body (`alone` is not 0), a dot, a hash and
+// the index in the body.
+fn inuit-address-unnamed(arena: Int, index: Int, turned: Int, list: Int, list-len: Int, position: Int, alone: Int, out: Int) -> Int {
+  if turned == 0 {
+    let before = arena[2];
+    let status = address-number(arena, index, out + 8);
+    if status != 0 {
+      out[0] = 0;
+      return status;
+    }
+    return address-hash(arena, before, arena[2] - before, out);
+  }
+
+  let before = arena[2];
+  let status = address-number(arena, position, out + 8);
+  if status != 0 {
+    out[0] = 0;
+    return status;
+  }
+  let item = arena[2];
+  let status = address-bracket(arena, list, list-len, before, item - before, out);
+  if status != 0 {
+    return status;
+  }
+  if alone != 0 {
+    return 0;
+  }
+  let item-len = out[1];
+  let before = arena[2];
+  let status = address-number(arena, index, out + 8);
+  if status != 0 {
+    out[0] = 0;
+    return status;
+  }
+  return address-inner(arena, item, item-len, before, arena[2] - before, out);
+}
