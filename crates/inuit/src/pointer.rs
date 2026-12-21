@@ -4,6 +4,13 @@ use inuit_core::tree::{Axis, Kind};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+#[cfg(test)]
+thread_local! {
+    /// How many nodes `clamp` has looked at, for the test that it walks the
+    /// nodes once.
+    static CLAMPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Default)]
 pub(super) struct Pointer {
     position: Option<(f32, f32)>,
@@ -126,14 +133,25 @@ impl Pointer {
         Ok(true)
     }
 
+    /// Keeps an offset while its node is in the screen and the layout leaves
+    /// it scrolled, clamped to what the layout allows. The nodes are walked
+    /// once, however many offsets there are.
     pub fn clamp(&mut self, frame: &Frame<'_>, scale: f32) {
-        self.offsets.retain(|path, offset| {
-            let Some(i) = frame.screen.nodes.iter().position(|node| node.path == path) else {
-                return false;
-            };
-            *offset = frame.layout.nodes[i].scroll / scale;
-            *offset > 0.0
-        });
+        if self.offsets.is_empty() {
+            return;
+        }
+        let mut kept = HashMap::with_capacity(self.offsets.len());
+        for (node, laid) in frame.screen.nodes.iter().zip(&frame.layout.nodes) {
+            #[cfg(test)]
+            CLAMPED.with(|visited| visited.set(visited.get() + 1));
+            if let Some(offset) = self.offsets.get(node.path) {
+                let offset = laid.scroll / scale;
+                if offset > 0.0 {
+                    kept.insert(node.path.to_owned(), offset);
+                }
+            }
+        }
+        self.offsets = kept;
     }
 
     pub fn wheel(
@@ -273,5 +291,42 @@ impl PressScript {
         }
         self.0.bind(context);
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn clamping_the_scroll_offsets_walks_the_nodes_once() {
+        let template = "div\n  scroll #first h-[40px] w-full\n    for row in {rows}\n      span h-10\n        \"{row}\"\n  scroll #second h-[40px] w-full\n    for row in {rows}\n      span h-10\n        \"{row}\"\n  scroll #third h-[40px] w-full\n    for row in {rows}\n      span h-10\n        \"{row}\"\n";
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut host = crate::Host::new(font.to_vec(), 0).unwrap();
+        let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+        let context = json!({ "rows": ["a", "b", "c", "d"], "inuit": { "scroll": { "screen/#0/first": 30.0 } } });
+        let frame = host.frame(ir.as_bytes(), context.to_string().as_bytes(), 200.0, 300.0, 1.0).unwrap();
+        let mut pointer = Pointer::default();
+        for key in ["first", "second", "third", "missing"] {
+            if let Some(index) = frame.screen.find(key) {
+                pointer.offsets.insert(frame.screen.nodes[index as usize].path.to_owned(), 30.0);
+            }
+        }
+        pointer.offsets.insert("screen/#0/gone".to_owned(), 30.0);
+        let (offsets, nodes) = (pointer.offsets.len(), frame.screen.nodes.len());
+        CLAMPED.with(|visited| visited.set(0));
+        pointer.clamp(&frame, 1.0);
+        assert!(offsets >= 4 && nodes > offsets, "{offsets} offsets among {nodes} nodes");
+        let visited = CLAMPED.get();
+        assert!(visited <= nodes, "{offsets} offsets looked at {visited} paths among {nodes} nodes");
+        assert_eq!(
+            pointer.offsets,
+            HashMap::from([("screen/#0/first".to_owned(), 30.0)]),
+            "an offset stays while the layout leaves its node scrolled, and the others go"
+        );
+        CLAMPED.with(|visited| visited.set(0));
+        pointer.clamp(&frame, 1.0);
+        assert_eq!(CLAMPED.get(), nodes, "one offset is as cheap as many");
     }
 }
