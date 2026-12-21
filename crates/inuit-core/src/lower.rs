@@ -1,0 +1,988 @@
+//! The reader that turns View IR into a [`Screen`].
+//!
+//! View IR is what `crepus native ir` writes and what Space puts into its
+//! guest. The reader takes it with the JSON object that binds it and resolves
+//! every `if`, every `forEach` and every bound text, so the layout engine
+//! never meets a binding.
+
+use core::fmt::Write as _;
+
+use crate::color;
+use crate::json::{self, Json, JsonError};
+use crate::scratch::{Full, Scratch, ScratchVec};
+use crate::theme;
+use crate::tree::{
+    unknown_kind, unsupported_expression, Align, Axis, Edges, Justify, Kind, Node, ReadError,
+    Role, Screen, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
+};
+
+/// Reads View IR version 7 with the context that binds it.
+///
+/// `context` is a JSON object, or `None`. `scale` is the number of device
+/// pixels in a point. Everything the screen needs lives in `scratch`. Strings
+/// of the screen are borrowed from the two documents, which must live as long.
+pub fn read_view_ir<'a>(
+    ir: &'a [u8],
+    context: Option<&'a [u8]>,
+    scale: f32,
+    scratch: &mut Scratch<'a>,
+) -> Result<Screen<'a>, ReadError> {
+    if !(scale > 0.0 && scale <= MAX_SCALE) {
+        return Err(ReadError::BadScale(scale));
+    }
+    let ir = json::parse(ir, scratch)?;
+    let version = ir.field("version").and_then(Json::num).ok_or(ReadError::NoVersion)?;
+    if version != f64::from(VIEW_IR_VERSION) {
+        return Err(ReadError::OtherVersion(version));
+    }
+    let root = match ir.field("root") {
+        Some(Json::Arr(nodes)) => nodes,
+        _ => return Err(ReadError::NoRoot),
+    };
+    let context = match context {
+        Some(bytes) if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) => {
+            json::parse(bytes, scratch)?
+        }
+        _ => Json::Null,
+    };
+
+    let mut lower = Lower {
+        nodes: ScratchVec::with_capacity(scratch, root.len().saturating_add(1))?,
+        warnings: ScratchVec::new(scratch)?,
+        context,
+        scale,
+    };
+    lower.nodes.push(scratch, root_node(scale))?;
+    for (index, node) in root.iter().enumerate() {
+        lower.node(*node, None, ROOT, 1, index as u32, None, scratch)?;
+    }
+    // A node lowered inside another is appended after it, so the root's own
+    // children are found by their parent rather than counted.
+    let source = lower.nodes.into_slice();
+    Ok(Screen { nodes: group_children(source, scratch)?, warnings: lower.warnings.into_slice(), scale })
+}
+
+/// Puts the children of every node next to each other.
+///
+/// Nodes are read in the order a person reads the tree, and there the children
+/// of a node are separated by the families of earlier children. The layout
+/// engine wants the children of a node in one run, so they are written again:
+/// the children of a node as one run, and under each of them its own children.
+fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Result<&'a [Node<'a>], ReadError> {
+    let mut map = scratch.alloc_slice::<u32>(source.len())?;
+    map.fill(u32::MAX);
+    let mut out: ScratchVec<'a, Node<'a>> = ScratchVec::with_capacity(scratch, source.len())?;
+    let Some(root) = source.first().copied() else { return Err(ReadError::NoRoot) };
+    map[0] = 0;
+    out.push(scratch, root)?;
+    // The work is kept on an explicit stack so that a deep tree cannot overflow
+    // the call stack.
+    let mut stack = scratch.alloc_slice::<u32>(source.len())?;
+    let mut depth = 0usize;
+    stack[depth] = ROOT;
+    depth += 1;
+    while depth > 0 {
+        depth -= 1;
+        let at = stack[depth];
+        let parent = map[at as usize];
+        let first = out.len() as u32;
+        let mut count = 0u32;
+        for (index, node) in source.iter().enumerate().skip(at as usize + 1) {
+            if node.parent != at || node.role == Role::Screen {
+                continue;
+            }
+            map[index] = out.len() as u32;
+            let mut copy = *node;
+            copy.parent = parent;
+            out.push(scratch, copy)?;
+            stack[depth] = index as u32;
+            depth += 1;
+            count += 1;
+        }
+        let Some(slot) = out.as_mut_slice().get_mut(parent as usize) else { return Err(ReadError::NoRoot) };
+        slot.first_child = first;
+        slot.child_count = count;
+    }
+    Ok(out.into_slice())
+}
+
+/// How many of the nodes from `first` on have the parent `parent`.
+///
+/// A node lowered inside another is appended after it, so the children of a
+/// node are found by their parent rather than counted.
+fn nodes_with_parent(nodes: &[Node<'_>], first: u32, parent: u32) -> u32 {
+    nodes[first as usize..].iter().filter(|node| node.parent == parent).count() as u32
+}
+
+/// The node that holds the whole screen: a column that fills the viewport.
+fn root_node(scale: f32) -> Node<'static> {
+    Node {
+        kind: Kind::Stack,
+        role: Role::Screen,
+        axis: Axis::Column,
+        spacing: 0.0,
+        align: Align::Stretch,
+        justify: Justify::Start,
+        style: Style {
+            width: Size::Fill,
+            height: Size::Fill,
+            background: Some(theme::SCREEN_BACKGROUND),
+            ..Style::plain_text(scale)
+        },
+        text: "",
+        event: "",
+        key: "screen",
+        path: "screen",
+        parent: ROOT,
+        first_child: 1,
+        child_count: 0,
+    }
+}
+
+struct Lower<'a> {
+    nodes: ScratchVec<'a, Node<'a>>,
+    warnings: ScratchVec<'a, Warning<'a>>,
+    context: Json<'a>,
+    scale: f32,
+}
+
+/// One turn of a `forEach` loop: the name the loop gives its item and the item
+/// itself. Scopes nest, and an inner name hides an outer one of the same name.
+struct Scope<'a, 'p> {
+    name: &'a str,
+    value: Json<'a>,
+    parent: Option<&'p Scope<'a, 'p>>,
+}
+
+impl<'a, 'p> Scope<'a, 'p> {
+    fn find(&self, name: &str) -> Option<Json<'a>> {
+        if self.name == name {
+            Some(self.value)
+        } else {
+            self.parent.and_then(|parent| parent.find(name))
+        }
+    }
+}
+
+impl<'a> Lower<'a> {
+    /// Notes something, naming a word of the View IR in the middle.
+    fn warn_around(
+        &mut self,
+        node: u32,
+        before: &str,
+        middle: &str,
+        after: &str,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<(), ReadError> {
+        let text = concat(scratch, &[before, middle, after])?;
+        self.warnings.push(scratch, Warning { node, text })?;
+        Ok(())
+    }
+
+    /// Reads one View IR node and everything under it into the screen.
+    ///
+    /// `index` is the node's place among its siblings. `instance` is the list
+    /// and position of the repeated item that holds the node, when the node
+    /// is that item's only child; the node then takes the item's name.
+    #[allow(clippy::too_many_arguments)]
+    fn node(
+        &mut self,
+        node: Json<'a>,
+        scope: Option<&Scope<'a, '_>>,
+        parent: u32,
+        depth: u8,
+        index: u32,
+        instance: Option<(&'a str, usize)>,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<(), ReadError> {
+        if depth >= json::MAX_DEPTH {
+            return Err(ReadError::Json(JsonError::TooDeep));
+        }
+        let at = (self.nodes.len() as u32).max(1);
+        let kind = node.field("kind").and_then(Json::str).ok_or(ReadError::NoKind { at })?;
+
+        if kind == "if" {
+            let condition = node.field("condition").and_then(Json::str).unwrap_or("");
+            let chosen = self.condition(condition, scope, at)?;
+            let branches = if chosen { "thenChildren" } else { "elseChildren" };
+            let children = node.field(branches).map(Json::arr).unwrap_or(&[]);
+            for (index, child) in children.iter().enumerate() {
+                self.node(*child, scope, parent, depth + 1, index as u32, instance, scratch)?;
+            }
+            return Ok(());
+        }
+
+        if kind == "forEach" {
+            let bind = node.field("bind").and_then(Json::str).unwrap_or("");
+            let item_name = node.field("itemName").and_then(Json::str).unwrap_or("item");
+            let items = match self.lookup(bind, scope) {
+                Ok(Json::Arr(items)) => items,
+                Ok(_) => return Err(unsupported_expression(at, bind)),
+                Err(()) => return Err(unsupported_expression(at, bind)),
+            };
+            let body = node.field("itemBody").map(Json::arr).unwrap_or(&[]);
+            for (position, item) in items.iter().enumerate() {
+                let scope = Scope { name: item_name, value: *item, parent: scope };
+                for (index, child) in body.iter().enumerate() {
+                    let instance = if body.len() == 1 { Some((bind, position)) } else { None };
+                    self.node(*child, Some(&scope), parent, depth + 1, index as u32, instance, scratch)?;
+                }
+            }
+            return Ok(());
+        }
+
+        let (kind, role) = match kind.as_bytes() {
+            b"stack" => (Kind::Stack, Role::Group),
+            b"text" => (Kind::Text, Role::Text),
+            b"button" => (Kind::Button, Role::Button),
+            b"spacer" => (Kind::Spacer, Role::Group),
+            b"divider" => (Kind::Divider, Role::Group),
+            b"scroll" => (Kind::Scroll, Role::List),
+            b"list" => (Kind::List, Role::List),
+            b"listItem" => (Kind::ListItem, Role::ListItem),
+            _ => return Err(unknown_kind(at, kind)),
+        };
+
+        let style = self.style(node, at, kind, scratch)?;
+        if style.hidden {
+            return Ok(());
+        }
+
+        let key = match id_of(node) {
+            Some(id) => id,
+            None => match instance {
+                Some((bind, position)) => {
+                    let position = decimal(scratch, position)?;
+                    concat(scratch, &[bind, "[", position, "]"])?
+                }
+                None => {
+                    let index = decimal(scratch, index as usize)?;
+                    concat(scratch, &["#", index])?
+                }
+            },
+        };
+        let parent_path = match self.nodes.as_slice().get(parent as usize) {
+            Some(parent) => parent.path,
+            None => "",
+        };
+        let path = concat(scratch, &[parent_path, "/", key])?;
+
+        let mut out = Node {
+            kind,
+            role,
+            axis: Axis::Column,
+            spacing: 0.0,
+            align: Align::Stretch,
+            justify: Justify::Start,
+            style,
+            text: "",
+            event: "",
+            key,
+            path,
+            parent,
+            first_child: 0,
+            child_count: 0,
+        };
+
+        match kind {
+            Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
+                if matches!(kind, Kind::Stack | Kind::Scroll) {
+                    out.axis = self.axis(node, at)?;
+                    out.align = self.align_of(node, "alignItems", at, Align::Stretch)?;
+                    out.justify = self.justify_of(node, at)?;
+                }
+                out.spacing = match self.spacing(node, at)? {
+                    Some(spacing) => spacing,
+                    None if kind == Kind::List => theme::LIST_SPACING * self.scale,
+                    None => 0.0,
+                };
+                if matches!(kind, Kind::Scroll | Kind::List) {
+                    out.style.clip = true;
+                }
+                let children = node.field("children").map(Json::arr).unwrap_or(&[]);
+                self.nodes.push(scratch, out)?;
+                // A child that is an `if` or a `forEach` becomes any number of
+                // nodes, so the children are counted after they are read.
+                let first = self.nodes.len() as u32;
+                for (index, child) in children.iter().enumerate() {
+                    self.node(*child, scope, at, depth + 1, index as u32, None, scratch)?;
+                }
+                let count = nodes_with_parent(self.nodes.as_slice(), first, at);
+                let Some(stack) = self.nodes.as_mut_slice().get_mut(at as usize) else {
+                    return Err(ReadError::NoKind { at });
+                };
+                stack.first_child = first;
+                stack.child_count = count;
+                return Ok(());
+            }
+            Kind::Text => {
+                let text = self.text(node, scope, at, scratch)?;
+                out.text = text;
+                self.nodes.push(scratch, out).map_err(ReadError::from)
+            }
+            Kind::Button => {
+                out.event = self.event(node, scope, at, scratch)?;
+                self.nodes.push(scratch, out)?;
+                self.button_content(node, scope, at, depth, scratch)
+            }
+            Kind::Spacer => {
+                if let Some(size) = self.length(node.field("size"), at)? {
+                    out.style.width = Size::Points(size);
+                    out.style.height = Size::Points(size);
+                } else if out.style.flex_grow == 0.0 && out.style.width == Size::Auto {
+                    out.style.flex_grow = 1.0;
+                }
+                self.nodes.push(scratch, out).map_err(ReadError::from)
+            }
+            Kind::Divider => {
+                out.axis = match node.field("axis").and_then(Json::str) {
+                    Some("row") => Axis::Row,
+                    _ => Axis::Column,
+                };
+                if out.style.border_color == 0 {
+                    out.style.border_color = theme::DIVIDER;
+                }
+                self.nodes.push(scratch, out).map_err(ReadError::from)
+            }
+        }
+    }
+
+    /// Lays the content of a button under it.
+    ///
+    /// Inuit's own lowering writes a button's content as its children. View IR
+    /// from Crepuscularity writes a label instead, as parts that are either
+    /// literal text or a binding.
+    fn button_content(
+        &mut self,
+        node: Json<'a>,
+        scope: Option<&Scope<'a, '_>>,
+        at: u32,
+        depth: u8,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<(), ReadError> {
+        let children = node.field("children").map(Json::arr).unwrap_or(&[]);
+        let first = self.nodes.len() as u32;
+        if !children.is_empty() {
+            for (index, child) in children.iter().enumerate() {
+                self.node(*child, scope, at, depth + 1, index as u32, None, scratch)?;
+            }
+        } else {
+            let label = self.label(node, scope, at, scratch)?;
+            if !label.is_empty() {
+                let parent = self.nodes.as_slice().get(at as usize).ok_or(ReadError::NoKind { at })?;
+                let style = parent.style;
+                let path = parent.path;
+                let text = Node {
+                    kind: Kind::Text,
+                    role: Role::Text,
+                    text: label,
+                    parent: at,
+                    path,
+                    style: Style {
+                        font_size: style.font_size,
+                        font_weight: style.font_weight,
+                        color: style.color,
+                        text_align: if style.text_align == Align::Start {
+                            Align::Center
+                        } else {
+                            style.text_align
+                        },
+                        ..Style::plain_text(self.scale)
+                    },
+                    axis: Axis::Column,
+                    spacing: 0.0,
+                    align: Align::Start,
+                    justify: Justify::Start,
+                    event: "",
+                    key: "",
+                    first_child: 0,
+                    child_count: 0,
+                };
+                self.nodes.push(scratch, text)?;
+            }
+        }
+        let count = nodes_with_parent(self.nodes.as_slice(), first, at);
+        let button = self.nodes.as_mut_slice().get_mut(at as usize).ok_or(ReadError::NoKind { at })?;
+        button.first_child = first;
+        button.child_count = count;
+        Ok(())
+    }
+
+    /// The truth of an `if` condition. A condition is a name, or a name with
+    /// `!` in front of it.
+    fn condition(
+        &self,
+        condition: &'a str,
+        scope: Option<&Scope<'a, '_>>,
+        at: u32,
+    ) -> Result<bool, ReadError> {
+        let (negated, name) = match condition.strip_prefix('!') {
+            Some(name) => (true, name),
+            None => (false, condition),
+        };
+        let value = self.lookup(name, scope).map_err(|()| unsupported_expression(at, condition))?;
+        let truth = match value {
+            Json::Null => false,
+            Json::Bool(flag) => flag,
+            Json::Num(number) => number != 0.0,
+            Json::Str(text) => !text.is_empty(),
+            Json::Arr(items) => !items.is_empty(),
+            Json::Obj(_) => true,
+        };
+        Ok(truth != negated)
+    }
+
+    /// The value that a binding names.
+    ///
+    /// A binding is a plain path such as `item.label`. The first name is looked
+    /// up in the open scopes and then in the context. Every later name is a
+    /// field of what came before.
+    fn lookup(&self, binding: &str, scope: Option<&Scope<'a, '_>>) -> Result<Json<'a>, ()> {
+        let binding = binding.trim();
+        let mut names = binding.split('.');
+        let first = names.next().ok_or(())?;
+        if !is_name(first) {
+            return Err(());
+        }
+        let mut value = match scope.and_then(|scope| scope.find(first)) {
+            Some(value) => value,
+            None => self.context.field(first).ok_or(())?,
+        };
+        for name in names {
+            if !is_name(name.trim()) {
+                return Err(());
+            }
+            value = value.field(name.trim()).ok_or(())?;
+        }
+        Ok(value)
+    }
+
+    /// The text of a text node: its bound value, or else its literal content.
+    fn text(
+        &mut self,
+        node: Json<'a>,
+        scope: Option<&Scope<'a, '_>>,
+        at: u32,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<&'a str, ReadError> {
+        // Inuit's own lowering writes a text that mixes words and bindings as
+        // parts, in the same shape as a button label.
+        let parts = node.field("parts").map(Json::arr).unwrap_or(&[]);
+        if !parts.is_empty() {
+            return self.label(node, scope, at, scratch);
+        }
+        let bind = node.field("bind").and_then(Json::str).unwrap_or("");
+        if bind.is_empty() {
+            return Ok(node.field("content").and_then(Json::str).unwrap_or(""));
+        }
+        let value = self.lookup(bind, scope).map_err(|()| unsupported_expression(at, bind))?;
+        if value == Json::Null {
+            self.warn_around(at, "binding `", bind, "` has no value, so an empty text is drawn", scratch)?;
+        }
+        self.value_text(value, scratch)
+    }
+
+    /// What a button reports when it is pressed, with each `{name}` replaced by
+    /// the value it names.
+    fn event(
+        &mut self,
+        node: Json<'a>,
+        scope: Option<&Scope<'a, '_>>,
+        at: u32,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<&'a str, ReadError> {
+        let handler = node.field("onClick").and_then(Json::str).unwrap_or("");
+        if !handler.contains('{') {
+            return Ok(handler);
+        }
+        let mut out = ScratchVec::<u8>::new(scratch)?;
+        let mut rest = handler;
+        while let Some(start) = rest.find('{') {
+            push(&mut out, &rest[..start], scratch)?;
+            let after = &rest[start + 1..];
+            let end = after.find('}').ok_or_else(|| unsupported_expression(at, handler))?;
+            let name = after[..end].trim();
+            let value = self.lookup(name, scope).map_err(|()| unsupported_expression(at, handler))?;
+            let text = self.value_text(value, scratch)?;
+            push(&mut out, text, scratch)?;
+            rest = &after[end + 1..];
+        }
+        push(&mut out, rest, scratch)?;
+        Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
+    }
+
+    /// The label of a button in View IR: its parts, or else its plain label.
+    fn label(
+        &mut self,
+        node: Json<'a>,
+        scope: Option<&Scope<'a, '_>>,
+        at: u32,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<&'a str, ReadError> {
+        let parts = node.field("labelParts").or_else(|| node.field("parts")).map(Json::arr).unwrap_or(&[]);
+        if parts.is_empty() {
+            return Ok(scratch.put_str(node.field("label").and_then(Json::str).unwrap_or(""))?);
+        }
+        let mut out = ScratchVec::<u8>::new(scratch)?;
+        for part in parts {
+            let value = part.field("value").and_then(Json::str).unwrap_or("");
+            let text = match part.field("kind").and_then(Json::str) {
+                Some("literal") => value,
+                Some("expr") => {
+                    let found =
+                        self.lookup(value, scope).map_err(|()| unsupported_expression(at, value))?;
+                    self.value_text(found, scratch)?
+                }
+                _ => return Err(ReadError::BadField { at, field: "labelParts" }),
+            };
+            push(&mut out, text, scratch)?;
+        }
+        Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
+    }
+
+    /// A value as the text that stands in its place.
+    fn value_text(&mut self, value: Json<'a>, scratch: &mut Scratch<'a>) -> Result<&'a str, ReadError> {
+        match value {
+            Json::Str(text) => Ok(scratch.put_str(text)?),
+            Json::Bool(true) => Ok("true"),
+            Json::Bool(false) => Ok("false"),
+            Json::Num(number) => {
+                let mut out = ScratchVec::<u8>::new(scratch)?;
+                let mut sink = Sink { out: &mut out, scratch };
+                core::write!(sink, "{number}").map_err(|_| ReadError::NoRoot)?;
+                Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
+            }
+            _ => Ok(""),
+        }
+    }
+
+    fn axis(&self, node: Json<'a>, at: u32) -> Result<Axis, ReadError> {
+        match node.field("axis").and_then(Json::str) {
+            Some("row") => Ok(Axis::Row),
+            Some("column") => Ok(Axis::Column),
+            _ => Err(ReadError::BadField { at, field: "axis" }),
+        }
+    }
+
+    fn align_of(
+        &self,
+        node: Json<'a>,
+        field: &'static str,
+        at: u32,
+        fallback: Align,
+    ) -> Result<Align, ReadError> {
+        match node.field(field).and_then(Json::str) {
+            None => Ok(fallback),
+            Some("start" | "leading") => Ok(Align::Start),
+            Some("center") => Ok(Align::Center),
+            Some("end" | "trailing") => Ok(Align::End),
+            Some("stretch") => Ok(Align::Stretch),
+            Some(_) => Err(ReadError::BadField { at, field }),
+        }
+    }
+
+    fn justify_of(&self, node: Json<'a>, at: u32) -> Result<Justify, ReadError> {
+        match node.field("justifyContent").and_then(Json::str) {
+            None | Some("start") => Ok(Justify::Start),
+            Some("center") => Ok(Justify::Center),
+            Some("end") => Ok(Justify::End),
+            Some("between") => Ok(Justify::Between),
+            Some(_) => Err(ReadError::BadField { at, field: "justifyContent" }),
+        }
+    }
+
+    /// The gap between a stack's children, and `None` when the node names none.
+    fn spacing(&self, node: Json<'a>, at: u32) -> Result<Option<f32>, ReadError> {
+        match node.field("spacing") {
+            None => Ok(None),
+            Some(value) => self.length(Some(value), at),
+        }
+    }
+
+    /// A length in View IR, in points, as device pixels. `None` when the field
+    /// is missing.
+    fn length(&self, value: Option<Json<'a>>, at: u32) -> Result<Option<f32>, ReadError> {
+        let Some(value) = value else { return Ok(None) };
+        let Some(number) = value.num() else {
+            return Err(ReadError::BadField { at, field: "a length" });
+        };
+        let length = (number as f32) * self.scale;
+        if !length.is_finite() || length < 0.0 {
+            return Err(ReadError::BadField { at, field: "a length" });
+        }
+        Ok(Some(length))
+    }
+
+    fn factor(&self, value: Json<'a>, field: &'static str, at: u32) -> Result<f32, ReadError> {
+        let number = value.num().ok_or(ReadError::BadField { at, field })?;
+        let factor = number as f32;
+        if !factor.is_finite() || factor < 0.0 {
+            return Err(ReadError::BadField { at, field });
+        }
+        Ok(factor)
+    }
+
+    /// The style of a node, in device pixels, with Inuit's defaults where the
+    /// node is silent.
+    fn style(
+        &mut self,
+        node: Json<'a>,
+        at: u32,
+        kind: Kind,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<Style, ReadError> {
+        let mut style = Style::plain_text(self.scale);
+        let Some(Json::Obj(fields)) = node.field("style") else {
+            return Ok(self.finish_style(style, kind));
+        };
+        for field in fields {
+            let name = field.key;
+            let value = field.value;
+            let length = |this: &Self, value: Json<'a>| {
+                this.length(Some(value), at).map(|length| length.unwrap_or(0.0))
+            };
+            let factor = |this: &Self, value: Json<'a>| this.factor(value, "a number", at);
+            let color = |value: Json<'a>| {
+                value
+                    .str()
+                    .and_then(color::from_hex)
+                    .ok_or(ReadError::BadField { at, field: "a colour" })
+            };
+            match name.as_bytes() {
+                b"padding" => style.padding = Edges::all(length(self, value)?),
+                b"paddingHorizontal" => {
+                    let value = length(self, value)?;
+                    style.padding.left = value;
+                    style.padding.right = value;
+                }
+                b"paddingVertical" => {
+                    let value = length(self, value)?;
+                    style.padding.top = value;
+                    style.padding.bottom = value;
+                }
+                b"paddingTop" => style.padding.top = length(self, value)?,
+                b"paddingRight" => style.padding.right = length(self, value)?,
+                b"paddingBottom" => style.padding.bottom = length(self, value)?,
+                b"paddingLeft" => style.padding.left = length(self, value)?,
+                b"margin" => style.margin = Edges::all(length(self, value)?),
+                b"marginHorizontal" => {
+                    let value = length(self, value)?;
+                    style.margin.left = value;
+                    style.margin.right = value;
+                }
+                b"marginVertical" => {
+                    let value = length(self, value)?;
+                    style.margin.top = value;
+                    style.margin.bottom = value;
+                }
+                b"marginTop" => style.margin.top = length(self, value)?,
+                b"marginRight" => style.margin.right = length(self, value)?,
+                b"marginBottom" => style.margin.bottom = length(self, value)?,
+                b"marginLeft" => style.margin.left = length(self, value)?,
+                b"width" => style.width = self.size(value, at)?,
+                b"height" => style.height = self.size(value, at)?,
+                b"minWidth" => style.min_width = length(self, value)?,
+                b"minHeight" => style.min_height = length(self, value)?,
+                b"maxWidth" => style.max_width = self.limit(value, at)?,
+                b"maxHeight" => style.max_height = self.limit(value, at)?,
+                b"fontSize" => style.font_size = length(self, value)?,
+                b"fontWeight" => style.font_weight = weight(value),
+                b"lineHeight" => style.line_height = Some(factor(self, value)?),
+                b"textAlign" => style.text_align = self.align_of(node, "textAlign", at, Align::Start)?,
+                b"foregroundColor" => style.color = color(value)?,
+                b"backgroundColor" => style.background = Some(color(value)?),
+                b"cornerRadius" => style.corner_radius = length(self, value)?,
+                b"borderWidth" => style.border_width = length(self, value)?,
+                b"borderColor" => style.border_color = color(value)?,
+                b"flexGrow" => style.flex_grow = factor(self, value)?,
+                b"flexShrink" => style.flex_shrink = factor(self, value)?,
+                b"alignSelf" => style.align_self = Some(self.align_of(node, "alignSelf", at, Align::Start)?),
+                b"overflowHidden" => style.clip = truth(value),
+                b"hidden" => style.hidden = truth(value),
+                b"opacity" => {
+                    if factor(self, value)? < 1.0 {
+                        self.undrawn(at, name, scratch)?;
+                    }
+                }
+                b"flexWrap" => {
+                    if truth(value) {
+                        self.undrawn(at, name, scratch)?;
+                    }
+                }
+
+                b"classes" | b"id" | b"flexDirection" | b"htmlTag" | b"htmlDisplayContents" | b"htmlFor" | b"formName"
+                | b"formValue" | b"inputType" | b"formMin" | b"formMax" | b"formStep" | b"required"
+                | b"ariaLabel" | b"cursor" | b"userSelect" => {}
+                _ => self.undrawn(at, name, scratch)?,
+            }
+        }
+        Ok(self.finish_style(style, kind))
+    }
+
+    fn undrawn(&mut self, at: u32, name: &str, scratch: &mut Scratch<'a>) -> Result<(), ReadError> {
+        self.warn_around(at, "style `", name, "` is not drawn yet and is ignored", scratch)
+    }
+
+    /// Fills in what a kind of node needs and its style does not say.
+    fn finish_style(&self, mut style: Style, kind: Kind) -> Style {
+        if kind == Kind::Text {
+            if !(style.font_size > 0.0) {
+                style.font_size = theme::FONT_SIZE * self.scale;
+            }
+            if style.color == 0 {
+                style.color = theme::TEXT;
+            }
+        }
+        if kind == Kind::Button {
+            if style.padding == Edges::ZERO {
+                style.padding = Edges::all(theme::BUTTON_PADDING * self.scale);
+            }
+            if style.background.is_none() {
+                style.background = Some(theme::BUTTON_BACKGROUND);
+            }
+            if style.corner_radius == 0.0 {
+                style.corner_radius = theme::BUTTON_RADIUS * self.scale;
+            }
+        }
+        style
+    }
+
+    /// A size in View IR. A positive number is a length in points. `-1` means
+    /// fill and `-2` means fit the content.
+    fn size(&self, value: Json<'a>, at: u32) -> Result<Size, ReadError> {
+        let number = value.num().ok_or(ReadError::BadField { at, field: "a size" })?;
+        Ok(match number {
+            -1.0 => Size::Fill,
+            -2.0 => Size::Fit,
+            value if value > 0.0 => Size::Points(value as f32 * self.scale),
+            _ => Size::Auto,
+        })
+    }
+
+    /// A maximum size in View IR. `-1` means that there is no maximum.
+    fn limit(&self, value: Json<'a>, at: u32) -> Result<f32, ReadError> {
+        match value.num() {
+            Some(-1.0) => Ok(f32::INFINITY),
+            Some(_) => self.length(Some(value), at).map(|length| length.unwrap_or(f32::INFINITY)),
+            None => Err(ReadError::BadField { at, field: "a size" }),
+        }
+    }
+}
+
+/// Writes a whole number as text in the arena.
+fn decimal<'a>(scratch: &mut Scratch<'a>, value: usize) -> Result<&'a str, Full> {
+    let mut digits = [b'0'; 20];
+    let mut len = 0;
+    let mut left = value;
+    loop {
+        digits[19 - len] = b'0' + (left % 10) as u8;
+        len += 1;
+        left /= 10;
+        if left == 0 {
+            break;
+        }
+    }
+    let out = scratch.put_slice(&digits[20 - len..])?;
+    core::str::from_utf8(out).map_err(|_| Full { needed: len })
+}
+
+/// True when a word can be a name in a binding.
+fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The `id` in a node's style, which names the node.
+fn id_of(node: Json<'_>) -> Option<&str> {
+    node.field("style").and_then(|style| style.field("id")).and_then(Json::str)
+}
+
+fn truth(value: Json<'_>) -> bool {
+    match value {
+        Json::Bool(flag) => flag,
+        Json::Num(number) => number != 0.0,
+        _ => false,
+    }
+}
+
+fn weight(value: Json<'_>) -> u16 {
+    match value {
+        Json::Num(number) if (100.0..=900.0).contains(&number) => number as u16,
+        _ => 400,
+    }
+}
+
+/// Joins pieces of text into one string in the arena.
+fn concat<'a>(scratch: &mut Scratch<'a>, parts: &[&str]) -> Result<&'a str, Full> {
+    let len: usize = parts.iter().map(|part| part.len()).sum();
+    let out = scratch.alloc(len, 1)?;
+    let mut at = 0;
+    for part in parts {
+        out[at..at + part.len()].copy_from_slice(part.as_bytes());
+        at += part.len();
+    }
+    Ok(core::str::from_utf8(out).map_err(|_| Full { needed: len })?)
+}
+
+/// Copies text onto a list of bytes.
+fn push<'a>(out: &mut ScratchVec<'a, u8>, text: &str, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+    for byte in text.bytes() {
+        out.push(scratch, byte)?;
+    }
+    Ok(())
+}
+
+/// Receives formatted text into the arena.
+struct Sink<'x, 'a> {
+    out: &'x mut ScratchVec<'a, u8>,
+    scratch: &'x mut Scratch<'a>,
+}
+
+impl core::fmt::Write for Sink<'_, '_> {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        push(self.out, text, self.scratch).map_err(|_| core::fmt::Error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+    use crate::tree::Kind;
+
+    /// Space's first cross-consumer fixture, as `crepus native ir` writes it.
+    const KEYCAP: &str = r##"{"version":7,"root":[{"kind":"if","condition":"selected","thenChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#e4e4e7","cornerRadius":4.0,"flexDirection":"row"},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#18181b"}}]}],"elseChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#414147","cornerRadius":4.0,"flexDirection":"row"},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#ededf0"}}]}]}]}"##;
+
+    /// A buffer that lives for the rest of the test.
+    fn arena(size: usize) -> &'static mut [u8] {
+        Box::leak(vec![0u8; size].into_boxed_slice())
+    }
+
+    /// A document that lives for the rest of the test, as the caller's would.
+    fn owned(text: &str) -> &'static [u8] {
+        Box::leak(text.to_string().into_bytes().into_boxed_slice())
+    }
+
+    fn read(ir: &str, context: &str, scale: f32) -> Screen<'static> {
+        read_view_ir(owned(ir), Some(owned(context)), scale, &mut Scratch::new(arena(64 * 1024)))
+            .unwrap()
+    }
+
+    #[test]
+    fn the_keycap_shows_the_branch_that_is_selected() {
+        for (selected, background, ink) in [(true, 0xe4e4e7ff, 0x18181bff), (false, 0x414147ff, 0xededf0ff)] {
+            let screen = read(KEYCAP, &format!("{{\"selected\":{selected},\"title\":\"Ctrl\"}}"), 1.0);
+            assert_eq!(screen.nodes.len(), 3, "screen, stack and one text");
+            let stack = screen.node(1).unwrap();
+            assert_eq!(stack.kind, Kind::Stack);
+            assert_eq!(stack.style.background, Some(background));
+            assert_eq!(stack.style.corner_radius, 4.0);
+            assert_eq!((stack.axis, stack.align, stack.justify), (Axis::Row, Align::Center, Justify::Center));
+            let text = screen.node(2).unwrap();
+            assert_eq!(text.text, "Ctrl");
+            assert_eq!((text.style.font_size, text.style.color), (12.0, ink));
+            assert!(screen.warnings.is_empty(), "{:?}", screen.warnings);
+        }
+    }
+
+    #[test]
+    fn the_root_lists_its_own_children_and_no_deeper_node() {
+        let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column","children":[{"kind":"text","content":"One"},{"kind":"text","content":"Two"}]},{"kind":"spacer"}]}"#;
+        let screen = read(ir, "{}", 1.0);
+        // The children of each node follow it as one run, so a stack's children
+        // come after all of the root's children.
+        let root = screen.node(0).unwrap();
+        assert_eq!(root.children(), 1..3);
+        assert_eq!(screen.node(1).unwrap().children(), 3..5);
+        assert_eq!(screen.nodes.len(), 5);
+        for (index, node) in screen.nodes.iter().enumerate() {
+            assert!(node.first_child as usize + node.child_count as usize <= screen.nodes.len(), "{index}");
+            for child in node.children() {
+                assert_eq!(screen.node(child).unwrap().parent, index as u32, "{index}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stack_counts_the_nodes_a_loop_or_a_condition_becomes() {
+        let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column","children":[{"kind":"text","content":"One"},{"kind":"forEach","bind":"items","itemName":"item","itemBody":[{"kind":"text","content":"","bind":"item"}]}]}]}"#;
+        let screen = read(ir, r#"{"items":["a","b","c"]}"#, 1.0);
+        assert_eq!(screen.node(1).unwrap().children(), 2..6);
+        assert_eq!(screen.node(1).unwrap().child_count, 4);
+        assert_eq!(screen.nodes.len(), 6);
+    }
+
+    #[test]
+    fn a_scale_turns_points_into_device_pixels() {
+        let screen = read(KEYCAP, r#"{"selected":true,"title":"Ctrl"}"#, 2.0);
+        assert_eq!(screen.node(1).unwrap().style.corner_radius, 8.0);
+        assert_eq!(screen.node(2).unwrap().style.font_size, 24.0);
+    }
+
+    #[test]
+    fn a_list_opens_a_scope_and_an_event_is_resolved_for_each_item() {
+        let ir = r#"{"version":7,"root":[{"kind":"forEach","bind":"items","itemName":"item","itemBody":[{"kind":"button","label":"","labelParts":[{"kind":"expr","value":"item.label"}],"onClick":"choose:{item.id}","style":{"padding":16.0}}]}]}"#;
+        let context = r#"{"items":[{"id":0,"label":"Next track"},{"id":1,"label":"Remind me"}]}"#;
+        let screen = read(ir, context, 1.0);
+        assert_eq!(screen.nodes.len(), 5, "screen, two buttons and their two labels");
+        let second = screen.find("items[1]").unwrap();
+        let button = screen.node(second).unwrap();
+        assert_eq!(button.kind, Kind::Button);
+        assert_eq!(button.event, "choose:1");
+        assert_eq!(screen.node(button.first_child).unwrap().text, "Remind me");
+        assert_eq!(screen.pressable(button.first_child), Some(second));
+    }
+
+    #[test]
+    fn a_node_inuit_does_not_draw_is_refused_by_name() {
+        let ir = r#"{"version":7,"root":[{"kind":"slider","label":"","bind":"x","value":1.0,"min":0.0,"max":2.0}]}"#;
+        let error = read_view_ir(ir.as_bytes(), None, 1.0, &mut Scratch::new(arena(4096))).unwrap_err();
+        assert_eq!(error, unknown_kind(1, "slider"));
+        assert!(error.to_string().contains("slider"), "{}", error);
+    }
+
+    #[test]
+    fn an_expression_that_is_not_a_name_is_refused() {
+        let ir = r#"{"version":7,"root":[{"kind":"text","content":"","bind":"count + 1"}]}"#;
+        let error = read_view_ir(ir.as_bytes(), Some(br#"{"count":1}"#), 1.0, &mut Scratch::new(arena(4096)));
+        assert_eq!(error, Err(unsupported_expression(1, "count + 1")));
+        let ir = r#"{"version":7,"root":[{"kind":"text","content":"","bind":"missing"}]}"#;
+        assert!(matches!(read_view_ir(ir.as_bytes(), None, 1.0, &mut Scratch::new(arena(4096))), Err(ReadError::UnsupportedExpression { .. })));
+    }
+
+    #[test]
+    fn a_style_that_is_not_drawn_is_named_in_a_warning() {
+        let ir = r##"{"version":7,"root":[{"kind":"text","content":"x","style":{"shadowColor":"#000000","opacity":0.5,"htmlTag":"span"}}]}"##;
+        let screen = read(ir, "{}", 1.0);
+        assert_eq!(screen.warnings.len(), 2, "{:?}", screen.warnings);
+        assert_eq!(screen.warnings[0].node, 1);
+        assert!(screen.warnings.iter().all(|w| w.text.contains("not drawn")));
+    }
+
+    #[test]
+    fn another_version_and_a_small_arena_are_reported() {
+        let ir = r#"{"version":6,"root":[]}"#;
+        assert_eq!(read_view_ir(ir.as_bytes(), None, 1.0, &mut Scratch::new(arena(4096))), Err(ReadError::OtherVersion(6.0)));
+        let error = read_view_ir(KEYCAP.as_bytes(), None, 1.0, &mut Scratch::new(arena(64))).unwrap_err();
+        assert!(
+            matches!(error, ReadError::Scratch(full) if full.needed > 64)
+                || matches!(error, ReadError::Json(JsonError::Full(_))),
+            "{error}"
+        );
+        assert_eq!(read_view_ir(KEYCAP.as_bytes(), None, 0.0, &mut Scratch::new(arena(4096))), Err(ReadError::BadScale(0.0)));
+    }
+
+    #[test]
+    fn a_plain_button_gets_the_default_look_and_its_label_is_centred() {
+        let ir = r#"{"version":7,"root":[{"kind":"button","label":"Open","onClick":"open"}]}"#;
+        let screen = read(ir, "{}", 1.0);
+        let button = screen.node(1).unwrap();
+        assert_eq!(button.style.background, Some(theme::BUTTON_BACKGROUND));
+        assert_eq!(button.style.corner_radius, theme::BUTTON_RADIUS);
+        assert_eq!(button.style.padding.horizontal(), 2.0 * theme::BUTTON_PADDING);
+        assert_eq!(button.event, "open");
+        let label = screen.node(button.first_child).unwrap();
+        assert_eq!((label.text, label.style.text_align), ("Open", Align::Center));
+    }
+}

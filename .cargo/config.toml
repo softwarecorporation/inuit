@@ -1,0 +1,3 @@
+# The machine that builds Inuit shares its disk and cores with other work.
+[build]
+jobs = 6

@@ -1,0 +1,9 @@
+[package]
+name = "inuit-core"
+description = "The plain description of an Inuit screen, read from View IR without a standard library"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
