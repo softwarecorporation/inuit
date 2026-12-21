@@ -1,0 +1,274 @@
+//! Glyph masks from font outlines.
+//!
+//! An outline is flattened to straight segments in device pixels, with y
+//! growing downwards and the origin at the glyph's pen on the baseline. The
+//! rasterizer then scans four rows inside every pixel row. Each scan collects
+//! where it enters and leaves the outline, so coverage along a scan is exact
+//! and coverage across scans is the average of four samples.
+
+use crate::Face;
+use inuit_core::math::{ceil, clamp, floor};
+use inuit_core::scratch::{Full, Scratch, ScratchVec};
+
+/// A straight piece of a glyph's outline, in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+/// A glyph's outline, flattened and placed in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline<'a> {
+    pub segments: &'a [Segment],
+    /// The left edge of the glyph's bounding box, in device pixels from the pen.
+    pub left: i32,
+    /// The top edge of the bounding box, in device pixels above the baseline
+    /// when negative.
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A glyph's coverage: one byte for each device pixel, a row at a time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mask<'a> {
+    pub width: u32,
+    pub height: u32,
+    /// The mask's left edge, in device pixels from the pen.
+    pub left: i32,
+    /// The mask's top edge, in device pixels above the baseline when positive.
+    pub top: i32,
+    pub pixels: &'a [u8],
+}
+
+/// The scans under each pixel row.
+const SCANS: u32 = 4;
+
+/// The pieces a curve is cut into.
+const STEPS: u32 = 8;
+
+/// Flattens a glyph's outline into device pixels.
+///
+/// A glyph with no outline, such as a space, comes back with no segments and
+/// no size.
+pub fn outline<'a>(face: &Face<'_>, glyph: u16, px: f32, scratch: &mut Scratch<'a>) -> Result<Outline<'a>, Full> {
+    let mut segments = ScratchVec::<Segment>::with_capacity(scratch, 32)?;
+    let scale = face.scale(px);
+    let mut builder = Builder {
+        segments: &mut segments,
+        scratch,
+        scale,
+        start: (0.0, 0.0),
+        at: (0.0, 0.0),
+        min_x: f32::INFINITY,
+        min_y: f32::INFINITY,
+        max_x: f32::NEG_INFINITY,
+        max_y: f32::NEG_INFINITY,
+        failed: false,
+    };
+    face.outline_glyph(glyph, &mut builder);
+    if builder.failed {
+        return Err(Full { needed: 4096 });
+    }
+    let (min_x, min_y, max_x, max_y) = (builder.min_x, builder.min_y, builder.max_x, builder.max_y);
+    let segments = segments.into_slice();
+    if segments.is_empty() || !min_x.is_finite() {
+        return Ok(Outline { segments, left: 0, top: 0, width: 0, height: 0 });
+    }
+    let left = floor(min_x) as i32;
+    let top = floor(min_y) as i32;
+    Ok(Outline {
+        segments,
+        left,
+        top,
+        width: (ceil(max_x) as i32 - left).max(1) as u32,
+        height: (ceil(max_y) as i32 - top).max(1) as u32,
+    })
+}
+
+/// Fills a mask with the coverage of an outline.
+pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result<Mask<'a>, Full> {
+    if outline.width == 0 || outline.height == 0 {
+        return Ok(Mask { width: 0, height: 0, left: outline.left, top: outline.top, pixels: &[] });
+    }
+    let count = (outline.width as usize).checked_mul(outline.height as usize).ok_or(Full { needed: usize::MAX })?;
+    let pixels = scratch.alloc_slice::<u8>(count)?;
+    pixels.fill(0);
+    let coverage = scratch.alloc_slice::<f32>(outline.width as usize)?;
+    let crossings = scratch.alloc_slice::<f32>(outline.segments.len())?;
+    let directions = scratch.alloc_slice::<i8>(outline.segments.len())?;
+    for row in 0..outline.height {
+        coverage.fill(0.0);
+        for scan in 0..SCANS {
+            let y = outline.top as f32 + row as f32 + (scan as f32 + 0.5) / SCANS as f32;
+            let mut found = 0usize;
+            for segment in outline.segments {
+                let downward = segment.y0 <= y && y < segment.y1;
+                let upward = segment.y1 <= y && y < segment.y0;
+                if !downward && !upward {
+                    continue;
+                }
+                let run = (y - segment.y0) / (segment.y1 - segment.y0);
+                crossings[found] = segment.x0 + run * (segment.x1 - segment.x0);
+                directions[found] = if downward { 1 } else { -1 };
+                found += 1;
+            }
+            // The crossings are put in order of x by moving each one left
+            // until the one before it is no larger.
+            for index in 1..found {
+                let mut at = index;
+                while at > 0 && crossings[at] < crossings[at - 1] {
+                    crossings.swap(at, at - 1);
+                    directions.swap(at, at - 1);
+                    at -= 1;
+                }
+            }
+            let mut winding = 0i8;
+            let mut enter = 0.0f32;
+            for index in 0..found {
+                if winding == 0 {
+                    enter = crossings[index];
+                }
+                winding += directions[index];
+                if winding == 0 {
+                    let from = enter - outline.left as f32;
+                    let to = crossings[index] - outline.left as f32;
+                    let first = floor(from).max(0.0) as usize;
+                    let last = (ceil(to) as usize).min(outline.width as usize);
+                    for x in first..last {
+                        let left = (x as f32).max(from);
+                        let right = (x as f32 + 1.0).min(to);
+                        if right > left {
+                            coverage[x] += (right - left) / SCANS as f32;
+                        }
+                    }
+                }
+            }
+        }
+        for x in 0..outline.width as usize {
+            pixels[row as usize * outline.width as usize + x] = round_byte(coverage[x]);
+        }
+    }
+    Ok(Mask {
+        width: outline.width,
+        height: outline.height,
+        left: outline.left,
+        top: -outline.top,
+        pixels,
+    })
+}
+
+fn round_byte(value: f32) -> u8 {
+    (clamp(value, 0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+/// Collects the outline of a glyph as segments.
+struct Builder<'x, 'a> {
+    segments: &'x mut ScratchVec<'a, Segment>,
+    scratch: &'x mut Scratch<'a>,
+    scale: f32,
+    start: (f32, f32),
+    at: (f32, f32),
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+    /// Set when the arena ran out of room for a segment.
+    failed: bool,
+}
+
+impl Builder<'_, '_> {
+    /// Changes a font unit to a device pixel. Y turns over, because the font
+    /// counts up from the baseline and a screen counts down.
+    fn place(&mut self, x: f32, y: f32) -> (f32, f32) {
+        let x = x * self.scale;
+        let y = -y * self.scale;
+        self.track(x, y);
+        (x, y)
+    }
+
+    fn track(&mut self, x: f32, y: f32) {
+        self.min_x = self.min_x.min(x);
+        self.max_x = self.max_x.max(x);
+        self.min_y = self.min_y.min(y);
+        self.max_y = self.max_y.max(y);
+    }
+
+    fn line(&mut self, to: (f32, f32)) -> Result<(), Full> {
+        if self.segments
+            .push(
+                self.scratch,
+                Segment { x0: self.at.0, y0: self.at.1, x1: to.0, y1: to.1 },
+            )
+            .is_err()
+        {
+            self.failed = true;
+        }
+        Ok(())
+    }
+
+    /// Walks a curve in straight steps.
+    fn curve(&mut self, points: [(f32, f32); 4], cubic: bool) -> Result<(), Full> {
+        let (p0, p1, p2, p3) = (points[0], points[1], points[2], points[3]);
+        for step in 1..=STEPS {
+            let t = step as f32 / STEPS as f32;
+            let u = 1.0 - t;
+            let point = if cubic {
+                let a = u * u * u;
+                let b = 3.0 * u * u * t;
+                let c = 3.0 * u * t * t;
+                let d = t * t * t;
+                (
+                    a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+                    a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
+                )
+            } else {
+                (u * u * p0.0 + 2.0 * u * t * p1.0 + t * t * p3.0, u * u * p0.1 + 2.0 * u * t * p1.1 + t * t * p3.1)
+            };
+            // The points of the curve are already in device pixels, as their
+            // ends are, so they are only kept for the bounding box.
+            let to = (point.0, point.1);
+            self.track(to.0, to.1);
+            self.line(to)?;
+            self.at = to;
+        }
+        Ok(())
+    }
+}
+
+impl ttf_parser::OutlineBuilder for Builder<'_, '_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        let point = self.place(x, y);
+        self.start = point;
+        self.at = point;
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        let to = self.place(x, y);
+        let _ = self.line(to);
+        self.at = to;
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let control = self.place(x1, y1);
+        let end = self.place(x, y);
+        let _ = self.curve([self.at, control, control, end], false);
+        self.at = end;
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let first = self.place(x1, y1);
+        let second = self.place(x2, y2);
+        let end = self.place(x, y);
+        let _ = self.curve([self.at, first, second, end], true);
+        self.at = end;
+    }
+
+    fn close(&mut self) {
+        let _ = self.line(self.start);
+        self.at = self.start;
+    }
+}
