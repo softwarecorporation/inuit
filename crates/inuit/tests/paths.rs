@@ -82,7 +82,7 @@ fn a_conditional_leaves_each_child_a_name_that_no_sibling_has() {
 #[test]
 fn no_two_nodes_of_an_example_screen_share_a_path() {
     let bar = include_str!("../../../examples/bar/bar.inui");
-    for (name, template, data) in [
+    let screens: &[(&str, &str, &[u8])] = &[
         ("bar results", bar, include_bytes!("../../../examples/bar/results.json")),
         ("bar actions", bar, include_bytes!("../../../examples/bar/actions.json")),
         ("bar answer", bar, include_bytes!("../../../examples/bar/answer.json")),
@@ -93,7 +93,8 @@ fn no_two_nodes_of_an_example_screen_share_a_path() {
         ("panel", include_str!("../../../examples/panel/Panel.inui"), include_bytes!("../../../examples/panel/data.json")),
         ("settings", include_str!("../../../examples/settings/general.inui"), include_bytes!("../../../examples/settings/default.json")),
         ("search", include_str!("../../../examples/field/Search.inui"), include_bytes!("../../../examples/field/context.json")),
-    ] {
+    ];
+    for (name, template, data) in screens {
         let keys = keys(template, data);
         let mut paths: Vec<&str> = keys.iter().map(|(_, path)| path.as_str()).collect();
         let count = paths.len();

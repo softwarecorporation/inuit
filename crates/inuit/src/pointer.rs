@@ -156,7 +156,7 @@ impl Pointer {
         for (node, laid) in frame.screen.nodes.iter().zip(frame.layout.nodes.iter()) {
             #[cfg(test)]
             CLAMPED.with(|visited| visited.set(visited.get() + 1));
-            if let Some(offset) = self.offsets.get(node.path) {
+            if self.offsets.contains_key(node.path) {
                 let offset = laid.scroll / scale;
                 if offset > 0.0 {
                     kept.insert(node.path.to_owned(), offset);
@@ -318,7 +318,8 @@ mod tests {
         let mut host = crate::Host::new(font.to_vec(), 0).unwrap();
         let ir = inuit_crepus::lower_for_inuit(template).unwrap();
         let context = json!({ "rows": ["a", "b", "c", "d"], "inuit": { "scroll": { "screen/#0/first": 30.0 } } });
-        let frame = host.frame(ir.as_bytes(), context.to_string().as_bytes(), 200.0, 300.0, 1.0).unwrap();
+        let bound = context.to_string();
+        let frame = host.frame(ir.as_bytes(), bound.as_bytes(), 200.0, 300.0, 1.0).unwrap();
         let mut pointer = Pointer::default();
         for key in ["first", "second", "third", "missing"] {
             if let Some(index) = frame.screen.find(key) {

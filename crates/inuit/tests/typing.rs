@@ -183,8 +183,10 @@ fn the_keyboard_of_a_phone_replaces_a_range_and_sets_a_selection_in_utf16_units(
     assert_eq!(context["query"], "a你", "the text is written where the field is bound");
     assert_eq!(context["inuit"]["fields"]["search"], json!({ "caret": 4, "anchor": 4 }), "and the reader is told the caret in bytes: the selection went with what it covered");
     drop(frame);
-    let frame = host.frame(&ir, &bytes(&context), 400.0, 100.0, 2.0).unwrap();
-    let input = input_of(&inuit::tree_json(&frame));
+    let bound = bytes(&context);
+    let frame = host.frame(&ir, &bound, 400.0, 100.0, 2.0).unwrap();
+    let tree = inuit::tree_json(&frame);
+    let input = input_of(&tree);
     assert_eq!(input["text"], "a你", "the field shows what the keyboard wrote");
 
     // A view that answers the keyboard takes the same inputs with a frame.
