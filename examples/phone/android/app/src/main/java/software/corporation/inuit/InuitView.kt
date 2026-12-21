@@ -19,6 +19,7 @@ import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.TextAttribute
 import android.widget.OverScroller
 import kotlin.math.hypot
 import org.json.JSONArray
@@ -65,6 +66,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private var kept = 0L
     private var shown: Shown? = null
     private val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    private var composingRegion: Pair<Int, Int>? = null
     private val accessibility = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
 
     private class Shown(
@@ -128,6 +130,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     fun close() {
         shown = null
         pendingData = null
+        composingRegion = null
         hadFocus = false
         if (handle != 0L) {
             nativeDetach(handle)
@@ -167,7 +170,9 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private external fun nativePending(handle: Long): Boolean
     private external fun nativeTap(handle: Long, x: Float, y: Float)
     private external fun nativeScroll(handle: Long, x: Float, y: Float, dx: Float, dy: Float)
-    private external fun nativeLeave(handle: Long)
+    private external fun nativeReplace(handle: Long, start: Int, end: Int, cursor: Int, text: ByteArray)
+    private external fun nativeConfirmRegion(handle: Long, start: Int, end: Int, text: ByteArray)
+    private external fun nativeComposingRegion(handle: Long, start: Int, end: Int)
     private external fun nativeText(handle: Long, text: ByteArray)
     private external fun nativeComposing(handle: Long, text: ByteArray, cursor: Int)
     private external fun nativeUnmark(handle: Long)
@@ -452,6 +457,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private fun activate(control: Control): Boolean {
         val screen = handle
         if (screen == 0L || !nativeActivate(screen, control.path)) return false
+        composingRegion = null
         if (control.role == "input") {
             requestFocus()
             tapped = true
@@ -637,6 +643,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
                     flingWith(screen, tracker)
                 } else {
                     tapped = true
+                    composingRegion = null
                     // A point of the screen is in points, as the density of the display counts them.
                     nativeTap(screen, event.x / density, event.y / density)
                 }
@@ -662,7 +669,6 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
 
     /** Continues a drag that ended with speed. The system's fling gives a smaller distance on each frame, and the fling ends when a new touch begins. */
     private fun flingWith(screen: Long, tracker: VelocityTracker?) {
-        nativeLeave(screen)
         if (tracker == null) return
         tracker.computeCurrentVelocity(1000, configuration.scaledMaximumFlingVelocity.toFloat())
         val x = -tracker.xVelocity
@@ -692,6 +698,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     override fun onCheckIsTextEditor(): Boolean = true
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        composingRegion = null
         outAttrs.inputType = android.text.InputType.TYPE_CLASS_TEXT
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         return Keyboard()
@@ -708,6 +715,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         if (event.isCtrlPressed) {
             // Ctrl with a key selects all, as on a Mac. Other combinations are left to the system.
             if (event.keyCode != KeyEvent.KEYCODE_A || event.action != KeyEvent.ACTION_DOWN) return false
+            composingRegion = null
             nativeKey(screen, KEY_SELECT_ALL)
             draw()
             return true
@@ -717,6 +725,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         val key = plainKey(event)
         if (key != 0) {
             if (event.action == KeyEvent.ACTION_DOWN) {
+                composingRegion = null
                 nativeKey(screen, key)
                 draw()
             }
@@ -742,6 +751,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private fun commit(text: String): Boolean {
         val screen = handle
         if (screen == 0L) return false
+        composingRegion = null
         nativeText(screen, text.toByteArray(Charsets.UTF_8))
         draw()
         return true
@@ -750,11 +760,36 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     /** The connection of the keyboard to the field that has the focus. It keeps
      * no text: each edit goes to Inuit, which keeps the text of the field. */
     private inner class Keyboard : BaseInputConnection(this@InuitView, false) {
-        private fun send(text: CharSequence?, composing: Boolean, cursor: Int): Boolean {
+        // Older keyboards name a region before sending the correction. Wait for
+        // the edit: naming the region alone must not move the selection.
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            if (handle == 0L) return false
+            composingRegion = if (start == end) null else start to end
+            return finishMark()
+        }
+
+        override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
+            val screen = handle
+            if (screen == 0L) return false
+            // The keyboard says where the caret stands afterwards, as its number says: after the new text for 1, before it for less, and after its end from 2 on.
+            nativeReplace(screen, start, end, newCursorPosition, text.toString().toByteArray(Charsets.UTF_8))
+            draw()
+            return true
+        }
+
+        private fun send(text: CharSequence?, composing: Boolean, cursor: Int, region: Pair<Int, Int>? = composingRegion): Boolean {
             val screen = handle
             if (screen == 0L || text == null) return false
+            composingRegion = null
             val bytes = text.toString().toByteArray(Charsets.UTF_8)
-            if (composing) nativeComposing(screen, bytes, cursor) else nativeText(screen, bytes)
+            when {
+                composing -> {
+                    if (region != null) nativeComposingRegion(screen, region.first, region.second)
+                    nativeComposing(screen, bytes, cursor)
+                }
+                region != null -> nativeConfirmRegion(screen, region.first, region.second, bytes)
+                else -> nativeText(screen, bytes)
+            }
             draw()
             return true
         }
@@ -765,6 +800,11 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             send(text, true, if (newCursorPosition > 0) text?.length ?: 0 else 0)
 
         override fun finishComposingText(): Boolean {
+            composingRegion = null
+            return finishMark()
+        }
+
+        private fun finishMark(): Boolean {
             val screen = handle
             if (screen == 0L) return false
             nativeUnmark(screen)
@@ -779,6 +819,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         private fun remove(before: Int, after: Int): Boolean {
             val screen = handle
             if (screen == 0L) return false
+            composingRegion = null
             repeat(before) { nativeKey(screen, KEY_BACKSPACE) }
             repeat(after) { nativeKey(screen, KEY_DELETE) }
             draw()

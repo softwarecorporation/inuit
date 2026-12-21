@@ -151,21 +151,24 @@ pixel exchanged on the processor between the drawing and the copy.
     down: `{"key":"enter","type":"key"}`
 
 **Scrolling.** A box of a screen that can scroll scrolls the same way on both
-phones, and as it does when a wheel turns on a Mac: the screen is given the
-`Input::Scroll` of `inuit-window`, the box under the point moves by the distance
-given, and it stops at its ends. A drag up the screen shows what lies below.
+phones, and as it does when a wheel turns on a Mac: the box under the point
+moves by the distance given, and it stops at its ends. A drag up the screen
+shows what lies below. A finger is given to the screen as `Input::FingerScroll`
+and a pointer as `Input::Scroll`: a finger leaves no row hovered where it
+passed, and a press it began ends without a tap.
 
 - On Android the program calls `inuit_android_scroll` for each movement of a
   drag, and then on each frame of a fling. `InuitView` does this. A touch counts
   as a drag once it moved further than the system lets a finger waver, and is
   then no tap. When the finger leaves with speed, the view continues the scroll
   with the fling of the system until the fling ends, and stops it at once when
-  a new touch begins.
-- On iOS the view receives the touches itself, so the program calls nothing. A
-  drag of a finger, a drag of a mouse and the wheel or trackpad of a Mac scroll
-  the screen through one gesture recognizer of UIKit. A drag that ends with
-  speed goes on as a fling until it slows down or a new touch begins. A touch
-  that moved is no tap.
+  a new touch begins. Each movement is given as `Input::FingerScroll`.
+- On iOS the view receives the touches itself, so the program calls nothing.
+  UIKit tells a touch of a finger from a pointer, so the view has a gesture
+  recognizer for each. A drag of a finger, and the fling that follows it, give
+  `Input::FingerScroll`. A drag of a mouse and the wheel or trackpad of a Mac
+  give `Input::Scroll`. A drag that ends with speed goes on as a fling until it
+  slows down or a new touch begins. A touch that moved is no tap.
 
 **The keyboard.** Whoever draws a screen keeps the state of its fields. The
 view of Inuit keeps no text of its own: it hands whatever the system gives it to
@@ -182,14 +185,23 @@ the last frame.
   Catalyst, the view takes the keyboard as soon as a field has the focus,
   because a Mac has no software keyboard. UIKit keeps Tab for moving between its
   controls and does not hand it to a view that only reads presses, so the view
-  claims Tab as a key command.
+  claims Tab as a key command. When the keyboard corrects a word, it names a
+  range of the text of the field and gives the text that replaces it. The view
+  gives the screen `Input::Replace`, with the range in UTF-16 units from the
+  start of the field, as UIKit counts it, and the caret stands after the new
+  text.
 - On Android a view must be written in Kotlin, so `InuitView` is the text input.
   Its `InputConnection` commits text and composing text to Inuit, and after each
   frame it tells the input method where the caret and the selection are. The
   keyboard comes up by the same rule as on iOS. A key of a hardware keyboard
   goes to the input method first; a key the input method leaves is read by the
   view, which commits its character when it is released or forwards it as a key
-  when it is pressed.
+  when it is pressed. A keyboard that corrects a word reaches the field the
+  same way: `InuitView` takes `replaceText`, which Android has from API level
+  34, and on an older system a composing region followed by the text that is
+  committed. The screen is given `Input::Replace`, with the range
+  in UTF-16 units from the start of the field, whatever the field has selected,
+  and the caret stands after the new text.
 
 ## What a screen reader reads
 
@@ -211,15 +223,23 @@ screen reader still holds presses nothing. A path is all a control is known by:
 one with another name at the same path is taken for a replacement, and one with
 the same name is not.
 
+A field is named by `label="..."` in its template, as a button is, and without
+one by its placeholder. A text that says the same as the input that follows it
+is not listed: it is the label of that field, which is read once, with the
+field.
+
 - **On iOS** a plain view around the view that draws is an accessibility
   container of UIKit with one element for each control. UIKit takes the view
   that draws, which is a text input, for an element of its own, and an element
   holds no elements. A button has the trait of a button and a text the trait of
   static text; an input carries its value, because UIKit has no trait for a text
   field that an element of this kind can carry. A disabled control is not
-  enabled, which VoiceOver reads as dimmed. Pressing an element starts the frame
-  in which the screen presses the control, and an input that is pressed takes
-  the keyboard, as it does after a tap. VoiceOver is told that the layout changed
+  enabled, which VoiceOver reads as dimmed. The element of the field that has
+  the focus of the keyboard says that it is focused, and the mark follows the
+  focus, so that a test of the interface of the system finds the field that
+  takes the typing. Pressing an element starts the frame in which the screen
+  presses the control, and an input that is pressed takes the keyboard, as it
+  does after a tap. VoiceOver is told that the layout changed
   when a control appears or goes away, and it is told to move to a control that
   the focus comes to. It is told nothing after a frame that changed neither.
 - **On Android** the view has one virtual child for each control, which keeps

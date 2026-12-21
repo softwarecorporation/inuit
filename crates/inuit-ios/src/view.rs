@@ -39,9 +39,9 @@ use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSArray, NSComparisonResult, NSInteger, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSRange, NSSet, NSString,
+    NSArray, NSComparisonResult, NSInteger, NSNumber, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSRange, NSSet, NSString,
 };
-use objc2_ui_kit::{UIGestureRecognizerState, UIPanGestureRecognizer, UIScrollTypeMask};
+use objc2_ui_kit::{UIGestureRecognizerState, UIPanGestureRecognizer, UIScrollTypeMask, UITouchType};
 use objc2_ui_kit::{
     NSObjectUIAccessibilityContainer, UIAccessibilityElement, UIAccessibilityIdentification, UIAccessibilityLayoutChangedNotification,
     UIAccessibilityPostNotification, UIAccessibilityScreenChangedNotification, UIAccessibilityTraitButton, UIAccessibilityTraitNone,
@@ -106,6 +106,14 @@ fn press(control: &Rc<dyn Fn()>, shared: &Weak<RefCell<Shared>>, input: bool) {
     }
 }
 
+/// Whether the text at `at` belongs to a control: it lies inside one, or it
+/// says the same as the input that follows it and names it.
+fn inside(controls: &[Control], at: usize) -> bool {
+    let text = &controls[at];
+    controls.iter().any(|other| other.path != text.path && holds(other.rect, text.rect))
+        || controls.get(at + 1).is_some_and(|next| next.role == Role::Input && next.name == text.name)
+}
+
 /// Whether the rectangle `outer` holds the rectangle `inner`, with a point to
 /// spare for the rounding of either.
 fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
@@ -156,9 +164,23 @@ pub struct Shared {
 /// A drag that ended with speed: how fast the content moves, in points a
 /// second, and the point it moves from, in device pixels.
 struct Fling {
+    finger: bool,
     velocity: (f32, f32),
     at: (f32, f32),
     last: std::time::Instant,
+}
+
+fn on_mac() -> bool {
+    let process = NSProcessInfo::processInfo();
+    process.isMacCatalystApp() || process.isiOSAppOnMac()
+}
+
+fn scroll(finger: bool, (x, y): (f32, f32), dx: f32, dy: f32) -> Input {
+    if finger {
+        Input::FingerScroll { x, y, dx, dy }
+    } else {
+        Input::Scroll { x, y, dx, dy }
+    }
 }
 
 impl Shared {
@@ -174,10 +196,9 @@ impl Shared {
         // As a scroll view of the system slows a fling: a little slower on every millisecond.
         let decay = 0.998_f32.powf(dt * 1000.0);
         fling.velocity = (vx * decay, vy * decay);
-        let (x, y) = fling.at;
         self.dirty = true;
         if fling.velocity.0.hypot(fling.velocity.1) > 30.0 {
-            self.input.push(Input::Scroll { x, y, dx, dy });
+            self.input.push(scroll(fling.finger, fling.at, dx, dy));
             return true;
         }
         // The fling is over, and nothing is hovered any more.
@@ -190,22 +211,30 @@ impl Shared {
 // One control of the screen, as VoiceOver reads and presses it. The element is
 // the same object while the screen draws a control with the same path, so it
 // keeps what the last frame said in cells that a later frame changes: the
-// action of the control and whether it is disabled. A control that is gone
+// action of the control, whether it is disabled and whether it has the focus. A control that is gone
 // takes its action with it, so an element that VoiceOver still holds presses
 // nothing.
 define_class!(
     #[unsafe(super = UIAccessibilityElement)]
     #[thread_kind = MainThreadOnly]
     #[name = "InuitControl"]
-    #[ivars = (RefCell<Option<Rc<dyn Fn()>>>, Cell<bool>)]
+    #[ivars = (RefCell<Option<Rc<dyn Fn()>>>, Cell<bool>, Cell<bool>)]
     struct Element;
 
     impl Element {
+        /// Whether the control has the focus of the keyboard. UIKit asks an
+        /// element this when a test or a screen reader looks for the field that
+        /// takes the typing.
+        #[unsafe(method(accessibilityElementIsFocused))]
+        fn is_focused(&self) -> bool {
+            self.ivars().2.get()
+        }
+
         #[unsafe(method(accessibilityActivate))]
         fn activate(&self) -> bool {
             // A disabled control does nothing when it is activated, nor does a
             // control that is gone.
-            let (activate, disabled) = self.ivars();
+            let (activate, disabled, _) = self.ivars();
             // The action is taken out before it runs: it can lead to a frame
             // that gives the element another action.
             let action = activate.borrow().clone();
@@ -305,14 +334,17 @@ define_class!(
             let at = gesture.locationInView(Some(self));
             let moved = gesture.translationInView(Some(self));
             gesture.setTranslation_inView(CGPoint::ZERO, Some(self));
-            self.push(Input::Scroll { x: at.x as f32 * scale, y: at.y as f32 * scale, dx: -(moved.x as f32), dy: -(moved.y as f32) });
+            let at = (at.x as f32 * scale, at.y as f32 * scale);
+            // On a Mac even a drag UIKit reports as direct comes from a pointer.
+            let finger = gesture.allowedScrollTypesMask().is_empty() && !on_mac();
+            self.push(scroll(finger, at, -(moved.x as f32), -(moved.y as f32)));
             let mut shared = self.ivars().borrow_mut();
             shared.fling = None;
             match gesture.state() {
                 UIGestureRecognizerState::Ended => {
                     // The drag ended with speed, so it goes on slowing down.
                     let speed = gesture.velocityInView(Some(self));
-                    shared.fling = Some(Fling { velocity: (-(speed.x as f32), -(speed.y as f32)), at: (at.x as f32 * scale, at.y as f32 * scale), last: std::time::Instant::now() });
+                    shared.fling = Some(Fling { finger, velocity: (-(speed.x as f32), -(speed.y as f32)), at, last: std::time::Instant::now() });
                 }
                 UIGestureRecognizerState::Cancelled | UIGestureRecognizerState::Failed => {}
                 _ => return,
@@ -423,10 +455,9 @@ define_class!(
         }
 
         #[unsafe(method(replaceRange:withText:))]
-        fn replace_range(&self, _range: &UITextRange, text: &NSString) {
-            // The text replaces the selection of the field, which the program
-            // keeps, so the range the keyboard names is not needed.
-            self.typed(text);
+        fn replace_range(&self, range: &UITextRange, text: &NSString) {
+            let (start, end) = bounds(range);
+            self.push(Input::Replace { range: start..end, text: text.to_string() });
         }
 
         #[unsafe(method_id(selectedTextRange))]
@@ -685,10 +716,9 @@ impl InuitView {
             let mut shared = self.ivars().borrow_mut();
             (shared.field.is_some(), std::mem::take(&mut shared.tapped))
         };
-        let on_mac = NSProcessInfo::processInfo().isMacCatalystApp() || NSProcessInfo::processInfo().isiOSAppOnMac();
         if !focused && self.isFirstResponder() {
             self.resignFirstResponder();
-        } else if focused && (tapped || on_mac) && !self.isFirstResponder() {
+        } else if focused && (tapped || on_mac()) && !self.isFirstResponder() {
             self.becomeFirstResponder();
         }
     }
@@ -709,7 +739,9 @@ impl InuitView {
     ///
     /// A text inside a button or an input gets no element: the name of the
     /// control joins the text inside it, and an element of its own would take
-    /// the touch from the control, and pressing it would do nothing.
+    /// the touch from the control, and pressing it would do nothing. A text
+    /// that says the same as the input after it gets none either: it is the
+    /// label of that field, which is read once, with the field.
     fn publish_controls(&self, controls: &[Control]) {
         // UIKit takes the drawing view, which is a text input, for an element
         // of its own, and an element holds no elements: the elements belong to
@@ -720,12 +752,12 @@ impl InuitView {
         let mut children: Vec<(String, String, Retained<Element>)> = Vec::with_capacity(controls.len());
         let mut focused = None;
         let mut changed = false;
-        for control in controls.iter().filter(|control| control.role != Role::Text || !controls.iter().any(|other| other.path != control.path && holds(other.rect, control.rect))) {
+        for (_, control) in controls.iter().enumerate().filter(|(at, control)| control.role != Role::Text || !inside(controls, *at)) {
             let element = match kept.iter().position(|(path, name, _)| path == &control.path && name == &control.name) {
                 Some(at) => kept.swap_remove(at).2,
                 None => {
                     changed = true;
-                    let allocated = Element::alloc(self.mtm()).set_ivars((RefCell::new(None), Cell::new(false)));
+                    let allocated = Element::alloc(self.mtm()).set_ivars((RefCell::new(None), Cell::new(false), Cell::new(false)));
                     // UIKit makes an element only with its container, and refuses the plain initializer.
                     let container: &AnyObject = &holder;
                     // SAFETY: the signature is that of the initializer of UIKit, and this is the main thread.
@@ -735,7 +767,8 @@ impl InuitView {
                 }
             };
             {
-                let (action, disabled) = element.ivars();
+                let (action, disabled, focused) = element.ivars();
+                focused.set(control.focused);
                 // A text is read and cannot be pressed.
                 let own = Rc::clone(&control.activate);
                 let shared = Rc::downgrade(self.ivars());
@@ -1033,11 +1066,19 @@ impl App {
             link
         };
         link.setPaused(true);
-        // A finger that drags the view, and a wheel or a trackpad that scrolls,
-        // move the screen as a wheel does on a Mac.
-        let drag = unsafe { UIPanGestureRecognizer::initWithTarget_action(UIPanGestureRecognizer::alloc(view.mtm()), Some(&*view), Some(sel!(inuitPan:))) };
-        drag.setAllowedScrollTypesMask(UIScrollTypeMask::All);
-        view.addGestureRecognizer(&drag);
+        // Let UIKit separate direct touches from pointer drags. Only the
+        // pointer recognizer also accepts wheel and trackpad scroll events.
+        // The recognizer still identifies the source after the last touch lifts.
+        for (types, mask) in [
+            (&[UITouchType::Direct][..], UIScrollTypeMask::empty()),
+            (&[UITouchType::IndirectPointer, UITouchType::Indirect, UITouchType::Pencil][..], UIScrollTypeMask::All),
+        ] {
+            let drag = unsafe { UIPanGestureRecognizer::initWithTarget_action(UIPanGestureRecognizer::alloc(view.mtm()), Some(&*view), Some(sel!(inuitPan:))) };
+            let types: Vec<_> = types.iter().map(|kind| NSNumber::new_isize(kind.0)).collect();
+            drag.setAllowedTouchTypes(&NSArray::from_retained_slice(&types));
+            drag.setAllowedScrollTypesMask(mask);
+            view.addGestureRecognizer(&drag);
+        }
         let state = Rc::new(RefCell::new(Self {
             view,
             holder,
@@ -1179,7 +1220,8 @@ fn edits(input: &[Input]) -> (bool, bool) {
     input.iter().fold((false, false), |(text, selection), input| match input {
         // The field stays as it is: the pointer or the screen moves, a
         // composition ends, or a key is told to the program instead.
-        Input::Scroll { .. } | Input::Drag(..) | Input::Hover(_) | Input::Unmarked | Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down) => (text, selection),
+        Input::Scroll { .. } | Input::FingerScroll { .. } | Input::Drag(..) | Input::Hover(_) | Input::Unmarked
+        | Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down) => (text, selection),
         // The caret moves alone.
         Input::Key(Key::Move { .. } | Key::SelectAll) => (text, true),
         // Text enters the field, or the focus moves to another field.

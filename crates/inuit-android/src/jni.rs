@@ -218,9 +218,27 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeScroll(unowne
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_software_corporation_inuit_InuitView_nativeLeave(unowned: EnvUnowned, _view: JObject, handle: jlong) {
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeReplace(unowned: EnvUnowned, _view: JObject, handle: jlong, start: jint, end: jint, cursor: jint, text: JByteArray) {
+    run(unowned, |env| {
+        let text = env.convert_byte_array(&text)?;
+        screen(handle, |s| s.replace(start, end, cursor, &text));
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeConfirmRegion(unowned: EnvUnowned, _view: JObject, handle: jlong, start: jint, end: jint, text: JByteArray) {
+    run(unowned, |env| {
+        let text = env.convert_byte_array(&text)?;
+        screen(handle, |s| s.confirm_region(start, end, &text));
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeComposingRegion(unowned: EnvUnowned, _view: JObject, handle: jlong, start: jint, end: jint) {
     run(unowned, |_| {
-        screen(handle, Screen::leave);
+        screen(handle, |s| s.composing_region(start, end));
         Ok(())
     });
 }
