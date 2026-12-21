@@ -21,8 +21,29 @@
 //! end in other code. The binding of the editing does it with a private field
 //! that holds the functions only its own library calls, and [`Edit::kept`]
 //! counts them.
+//!
+//! A library that calls `load8` or `store8` is lent both. Inauguration
+//! `0.9.322` writes a call to two functions that do not exist when it compiles
+//! them for the Mac, and an instruction when it compiles them for the guest. The
+//! build script sets `inauguration_bytes` when a linked library calls them, so
+//! the same source serves both targets until the compiler writes the
+//! instructions on the Mac too.
 
 #![no_std]
+
+#[cfg(inauguration_bytes)]
+#[unsafe(no_mangle)]
+extern "C" fn load8(at: *const u8) -> i64 {
+    // SAFETY: the caller lends a readable byte.
+    unsafe { i64::from(*at) }
+}
+
+#[cfg(inauguration_bytes)]
+#[unsafe(no_mangle)]
+extern "C" fn store8(at: *mut u8, value: i64) {
+    // SAFETY: the caller lends a writable byte.
+    unsafe { *at = value as u8 };
+}
 
 // The build script writes the list of the bindings: for each file of `src/`
 // besides this one, a module that names its file and a re-export of everything

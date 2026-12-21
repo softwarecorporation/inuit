@@ -122,7 +122,7 @@ impl Remembered {
 
 /// The pair kerning of a face, in font units.
 ///
-/// A font states each pair once. `GPOS` is read through the pair subtables
+/// `GPOS` is read through the pair subtables
 /// that the `kern` feature names for the default language of the first of
 /// [`SCRIPTS`] that the font has, or of its first script. The `kern` table is
 /// read only when `GPOS` names no pair subtable, as a font with both tables
@@ -164,7 +164,7 @@ impl<'a> Kerning<'a> {
 }
 
 /// The pair adjustments that the `kern` feature of `GPOS` holds for a pair,
-/// added together over its pair subtables. The result is None when the feature
+/// added together over its lookups. The result is None when the feature
 /// names no pair subtable, so that the `kern` table is read instead.
 fn gpos_adjustment(gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Option<i32> {
     let script = SCRIPTS.iter().find_map(|tag| gpos.scripts.find(*tag)).or_else(|| gpos.scripts.get(0))?;
@@ -187,6 +187,9 @@ fn gpos_adjustment(gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Opt
                 // second glyph.
                 if let Some((first, _)) = pair_adjustment(&pair, left, right) {
                     total += i32::from(first.x_advance);
+                    // An explicit pair can override a later class in the
+                    // same lookup, even when its adjustment is zero.
+                    break;
                 }
             }
         }
