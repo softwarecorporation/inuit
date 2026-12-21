@@ -302,6 +302,7 @@ impl TextMeasurer for Text<'_, '_> {
                 let [g, x, y] = chunk.as_chunks::<4>().0 else { continue };
                 *out = Placed {
                     glyph: u32::from_ne_bytes(*g) as u16,
+                    fallback: 0,
                     x: f32::from_ne_bytes(*x),
                     baseline: f32::from_ne_bytes(*y),
                 };

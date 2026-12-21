@@ -324,7 +324,12 @@ impl<'a> Face<'a> {
     /// True when the font's outlines can be read: a font has outlines that
     /// this crate does not read, and then every glyph would be empty.
     pub fn has_outlines(&self) -> bool {
-        self.face.glyph_bounding_box(GlyphId(self.glyph('R'))).is_some()
+        let letter = self.glyph('R');
+        if letter != 0 {
+            return self.face.glyph_bounding_box(GlyphId(letter)).is_some();
+        }
+        // A symbol font can lack both Latin letters and a visible glyph zero.
+        (1..self.face.number_of_glyphs()).any(|id| self.face.glyph_bounding_box(GlyphId(id)).is_some())
     }
 
     /// True when the font changed with `weight`, as a variable font does.
@@ -338,6 +343,8 @@ impl<'a> Face<'a> {
 pub struct Placed {
     /// The glyph in the font.
     pub glyph: u16,
+    /// Zero for the text's own font, otherwise the one-based fallback number.
+    pub fallback: u16,
     /// Where the glyph's pen starts, in device pixels from the left of the text.
     pub x: f32,
     /// The baseline of the glyph's line, in device pixels from the top of the text.
@@ -371,6 +378,7 @@ const FITS: f32 = 0.01;
 #[derive(Clone, Copy, Debug, Default)]
 struct Shaped {
     glyph: u16,
+    fallback: u16,
     advance: f32,
     x: f32,
     line: u32,
@@ -394,6 +402,19 @@ pub fn layout<'a>(
     max_width: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
+    layout_with_fallbacks(face, &[], text, px, max_width, scratch)
+}
+
+/// Like [`layout`], using the first fallback that maps a missing character.
+/// The main face still supplies the baseline and line height.
+pub fn layout_with_fallbacks<'a>(
+    face: &Face<'_>,
+    fallbacks: &[Face<'_>],
+    text: &str,
+    px: f32,
+    max_width: f32,
+    scratch: &mut Scratch<'a>,
+) -> Result<TextLayout<'a>, Full> {
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
@@ -403,25 +424,37 @@ pub fn layout<'a>(
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
         let control = ch.is_control() && !newline && !space;
-        let glyph = if newline || control { 0 } else if space { space_glyph } else { face.glyph(ch) };
+        let mut glyph = if newline || control { 0 } else if space { space_glyph } else { face.glyph(ch) };
+        let mut source = face;
+        let mut fallback = 0;
+        if glyph == 0 && !ch.is_whitespace() && !control {
+            for (slot, candidate) in (1..=u16::MAX).zip(fallbacks) {
+                glyph = candidate.glyph(ch);
+                if glyph != 0 {
+                    source = candidate;
+                    fallback = slot;
+                    break;
+                }
+            }
+        }
         let advance = if newline || control {
             0.0
         } else if tab {
             face.advance(space_glyph) * 4.0 * px
         } else {
-            face.advance(glyph) * px
+            source.advance(glyph) * px
         };
-        // Pair kerning moves a glyph from where the advance of the glyph
-        // before it ends. Glyph 0 draws nothing and a control character moves
-        // nothing.
-        if let Some(before) = shaped.as_mut_slice().last_mut() && before.glyph != 0 && glyph != 0 {
-            let kerning = face.kerning(before.glyph, glyph) * px;
+        // A pair adjustment names two glyphs in the same face.
+        if let Some(before) = shaped.as_mut_slice().last_mut()
+            && before.fallback == fallback && before.glyph != 0 && glyph != 0
+        {
+            let kerning = source.kerning(before.glyph, glyph) * px;
             before.advance += kerning;
         }
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
-        shaped.push(scratch, Shaped { glyph, advance, space, soft, newline, ..Shaped::default() })?;
+        shaped.push(scratch, Shaped { glyph, fallback, advance, space, soft, newline, ..Shaped::default() })?;
     }
 
     // The widest run the text cannot break inside, measured before any line
@@ -532,7 +565,7 @@ pub fn layout<'a>(
         }
         glyphs.push(
             scratch,
-            Placed { glyph: item.glyph, x: item.x, baseline: item.line as f32 * line_height + ascent },
+            Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline: item.line as f32 * line_height + ascent },
         )?;
     }
     Ok(TextLayout { width: widest, min_width, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice() })
@@ -626,6 +659,14 @@ pub trait MaskSource<'a> {
     /// The mask of a glyph in a font of `px` device pixels per em, a weight
     /// and a family. Masks are kept in the arena for as long as it lives.
     fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full>;
+
+    /// Single-font sources cannot interpret another font's glyph numbers.
+    fn placed_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        if placed.fallback != 0 {
+            return Ok(GlyphMask::EMPTY);
+        }
+        self.mask(placed.glyph, px, weight, family, scratch)
+    }
 }
 
 #[derive(Clone, Copy)]
