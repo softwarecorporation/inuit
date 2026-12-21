@@ -411,6 +411,7 @@ name = "inuit-text"
 version = "0.1.0"
 dependencies = [
  "inuit-core",
+ "inuit-image",
  "ttf-parser",
 ]
 

@@ -8,6 +8,13 @@ use alloc::vec::Vec;
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::Family;
 
+#[path = "colour.rs"]
+mod colour;
+
+// Cached glyphs keep their atlas page number until the host assembles a
+// frame. Picture pages count from the high bit, apart from coverage pages.
+const PICTURE: u32 = 1 << 31;
+
 /// One page of an atlas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AtlasPage {
@@ -28,6 +35,7 @@ pub struct AtlasPage {
 /// text of the monospace family when one was given.
 pub struct Atlas<'f> {
     pages: Vec<AtlasPage>,
+    pictures: Vec<inuit_image::Image>,
     size: u32,
     cursor_x: u32,
     cursor_y: u32,
@@ -74,6 +82,7 @@ impl<'f> Atlas<'f> {
     ) -> Self {
         Self {
             pages: Vec::new(),
+            pictures: Vec::new(),
             size,
             cursor_x: 0,
             cursor_y: 0,
@@ -122,6 +131,16 @@ impl<'f> Atlas<'f> {
     /// The pages drawn so far.
     pub fn pages(&self) -> &[AtlasPage] {
         &self.pages
+    }
+
+    /// A colour glyph's original strike, or `None` for a coverage mask.
+    pub fn picture(&self, page: u32) -> Option<crate::RgbaPage<'_>> {
+        let image = self.pictures.get(page.checked_sub(PICTURE)? as usize)?;
+        Some(crate::RgbaPage { width: image.width, height: image.height, pixels: &image.pixels })
+    }
+
+    pub fn has_pictures(&self) -> bool {
+        !self.pictures.is_empty()
     }
 
     /// The face of a family for a weight, read from its font the first time
@@ -209,6 +228,17 @@ impl<'f> Atlas<'f> {
             self.fallback_faces(weight).get(usize::from(fallback - 1)).ok_or(Full { needed: 0 })?
         };
         let outline = raster::outline(face, glyph, px, scratch)?;
+        // Apple records the bounds as two single-point contours. Neither
+        // draws ink. A real outline always wins, even in a font with sbix.
+        if fallback != 0 && face.face.tables().sbix.is_some()
+            && outline.segments.iter().all(|s| s.x0 == s.x1 && s.y0 == s.y1)
+            && let Some((mut packed, image)) = colour::read(face, glyph, px)
+        {
+            packed.page = PICTURE + self.pictures.len() as u32;
+            self.pictures.push(image);
+            self.cache.insert(key, packed);
+            return Ok(packed);
+        }
         if outline.width == 0 || outline.height == 0 {
             self.cache.insert(key, GlyphMask::EMPTY);
             return Ok(GlyphMask::EMPTY);

@@ -586,7 +586,15 @@ it needs.
    or repeated `--fallback <file>` options to `render` and `window`. The list
    starts empty. On macOS `system_fallbacks()` tries Apple Symbols for keyboard
    signs, Arial Unicode for wider coverage, Zapf Dingbats for ornaments and
-   Helvetica for ordinary text, skipping files without readable outlines.
+   Helvetica for ordinary text. The host reads Apple Color Emoji only when
+   it measures a symbol in the font's ranges that none of the supplied faces
+   covers. It tries once and keeps the font until the host drops. If a fallback
+   glyph has no drawable outline, the host atlas reads its `sbix` PNG with
+   `inuit-image`. It scales the strike and its offsets to the text size,
+   measuring from the baseline. When the host assembles a frame it gives
+   each distinct colour glyph in use a picture page after the screen's own
+   pictures. Both painters draw it as an ordinary image without tinting it.
+   Other `sbix` image formats, `CBDT`, `COLR` and SVG glyphs are not read.
    `inuit-text` borrows the faces. A placed glyph carries its fallback number
    (zero for the main face) into the atlas key, since two faces can assign the
    same number to different glyphs. The single-font guest keeps zero and its

@@ -55,6 +55,54 @@ fn metal_parity() {
     screens(|source, w, h| renderer.render(source, w, h).unwrap());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn the_wave_keeps_its_colour_between_two_red_letters() {
+    use inuit_scene::op;
+
+    let _guard = DEVICE.lock().unwrap();
+    let geist = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut host = inuit::Host::new(geist.to_vec(), 0).unwrap();
+    for (data, index) in inuit::system_fallbacks() {
+        host.add_fallback(data, index).unwrap();
+    }
+    // A repeated glyph shares its page after the screen's own picture.
+    // The next frame uses the same atlas entry but has no other pictures.
+    let pair = inuit_crepus::lower_for_inuit(
+        "vstack\n  img w-4 h-4 src=\"{dot}\"\n  span text-[32px] \"🌊🌊\"\n",
+    ).unwrap();
+    let context = include_bytes!("../../../examples/scene/context.json");
+    let mixed = host.frame(pair.as_bytes(), context, 120., 68., 1.).unwrap();
+    assert_eq!(mixed.images.len(), 2);
+    let pages: Vec<_> = mixed.records.iter().filter(|r| r.op == op::IMAGE).map(|r| r.extra).collect();
+    assert_eq!(pages, [0, 1, 1]);
+
+    let screen = include_str!("../../../examples/emoji/Wave.inui");
+    let ir = inuit_crepus::lower_for_inuit(screen).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 120., 68., 1.).unwrap();
+    assert_eq!(frame.records.iter().map(|r| r.op).collect::<Vec<_>>(),
+        [op::RECT, op::BLIT, op::IMAGE, op::BLIT]);
+    let pixels = inuit::software(&frame);
+    let expected = include_bytes!("../../../examples/emoji/Wave.png");
+    assert!(inuit::png_bytes(120, 68, &pixels) == expected, "the wave or its neighbours changed");
+
+    if objc2_metal::MTLCreateSystemDefaultDevice().is_none() {
+        eprintln!("Skipping wave parity: no Metal device");
+        return;
+    }
+    let source = Source {
+        records: frame.records,
+        masks: &frame.pages,
+        pictures: &frame.images,
+        marks: &frame.marks,
+    };
+    let renderer = inuit_gpu::metal::Renderer::new().unwrap();
+    let gpu = renderer.render(&source, 120, 68).unwrap();
+    let (largest, beyond) = compare(&gpu.pixels, &pixels, TOLERANCE);
+    eprintln!("Wave: largest RGB difference {largest}, {beyond} pixels beyond tolerance");
+    assert_eq!(beyond, 0);
+}
+
 #[cfg(feature = "vulkan")]
 fn vulkan_renderer() -> Option<inuit_gpu::vulkan::Renderer> {
     match inuit_gpu::vulkan::Renderer::new() {
