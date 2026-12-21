@@ -613,9 +613,14 @@ impl<'a> Lower<'a> {
                     // path of its value, as `rows[1].label`, and not `item.label`.
                     out.bind = self.address(bind, scope, scratch)?;
                     // The caret stands in the text itself, and is placed among
-                    // the marks that a field which hides it draws for it.
-                    out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| if hidden { Self::in_mask(caret, text) } else { caret });
-                    out.focused |= out.caret.is_some() && state.field("focusPath").is_none();
+                    // the marks that a field which hides it draws for it. The
+                    // caret kept by key is taken only by the input that has the
+                    // focus when the context says which one does, because two
+                    // inputs can share a key.
+                    if out.focused || state.field("focusPath").is_none() {
+                        out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| if hidden { Self::in_mask(caret, text) } else { caret });
+                        out.focused |= out.caret.is_some();
+                    }
                 }
                 out.style.clip = true;
                 self.nodes.push(scratch, out).map_err(ReadError::from)
@@ -1835,6 +1840,29 @@ mod tests {
         assert_eq!(screen.node(1).unwrap().caret, None, "the state of another field is not this one's");
         assert_eq!(read(ir, r#"{"query":"files"}"#, 1.0).node(1).unwrap().caret, None, "a context that says nothing draws no caret");
         assert!(screen.warnings.is_empty(), "{:?}", screen.warnings);
+    }
+
+    /// The node of a screen that lies at a path.
+    fn at<'a>(screen: &Screen<'a>, path: &str) -> Node<'a> {
+        screen.nodes.iter().find(|node| node.path == path).copied().unwrap()
+    }
+
+    #[test]
+    fn the_focus_path_distinguishes_inputs_that_share_a_caret_key() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"stack","axis":"row","children":[{"kind":"input","bind":"first"}]},
+            {"kind":"stack","axis":"row","children":[{"kind":"input","bind":"second"}]}]}"#;
+        let screen = read(ir, r##"{"inuit":{"fields":{"#0":{"caret":0}},"focusPath":"screen/#1/#0"}}"##, 1.0);
+        let focused = at(&screen, "screen/#1/#0");
+        assert!(focused.caret.is_some() && focused.focused, "the input that has the focus draws the caret kept for its key");
+        let other = at(&screen, "screen/#0/#0");
+        assert_eq!((other.key, other.caret, other.focused), ("#0", None, false), "the other input has the same key and no caret");
+
+        let screen = read(ir, r##"{"inuit":{"fields":{"#0":{"caret":0}}}}"##, 1.0);
+        for path in ["screen/#0/#0", "screen/#1/#0"] {
+            let input = at(&screen, path);
+            assert!(input.caret.is_some() && input.focused, "a context that keeps carets by key alone draws them as before");
+        }
     }
 
     #[test]
