@@ -12,9 +12,11 @@
 //! Typing goes through the system's own text input. The view of a window is a
 //! text input client of AppKit, so a keyboard that composes text from several
 //! strokes, as the Chinese and Japanese input methods do, shows what it is
-//! composing in the field until the text is confirmed. The view keeps no text
-//! of its own: it hands whatever the system gives it to the program as an
-//! [`Input`], and the program keeps the state of the field.
+//! composing in the field until the text is confirmed. The view decides nothing
+//! about the text: it hands whatever the system gives it to the program as an
+//! [`Input`], and the program keeps the state of the field. To answer what the
+//! system asks about the field, the view repeats what the program reported of
+//! it at the last frame, with what the system's text input changed since.
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -40,7 +42,7 @@ use objc2_foundation::{
 use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
-use crate::{Chord, Frames, Input, Key};
+use crate::{Chord, Field, Frames, Input, Key};
 
 /// The key code of Escape on every keyboard Apple lists.
 const ESCAPE: u16 = 53;
@@ -62,6 +64,76 @@ pub struct Shared {
     /// An input method is composing text in the view: it was given marked
     /// text and no confirmed text since.
     composing: bool,
+    /// What the system's text input is told about the field that has the
+    /// focus: the text the program reported at the last frame, with what the
+    /// system's text input changed since.
+    editing: Editing,
+}
+
+/// What the system's text input is told about the field that has the focus:
+/// its text in UTF-16 units, as AppKit counts positions, where its selection
+/// is, and what is being composed in it.
+///
+/// The program reports the field with each frame. What the system's text
+/// input changes is reflected at once, before the next frame, so that it is
+/// never told a state that contradicts what it was just given.
+#[derive(Default)]
+struct Editing {
+    text: Vec<u16>,
+    caret: usize,
+    anchor: usize,
+    marked: Option<(usize, usize)>,
+}
+
+impl Editing {
+    /// The field as the program reported it, with every position kept inside
+    /// the text.
+    fn reported(field: Field) -> Self {
+        let text: Vec<u16> = field.text.encode_utf16().collect();
+        let inside = |at: usize| at.min(text.len());
+        Self {
+            caret: inside(field.caret),
+            anchor: inside(field.anchor),
+            marked: field.marked.map(|(start, end)| (inside(start), inside(end))),
+            text,
+        }
+    }
+
+    /// The selection, from its start to its end.
+    fn selection(&self) -> NSRange {
+        NSRange::new(self.caret.min(self.anchor), self.caret.abs_diff(self.anchor))
+    }
+
+    /// The range of the text that new text goes in: the one the system names
+    /// when it names one, and otherwise what is being composed, or else the
+    /// selection.
+    fn replaced(&self, replacement: NSRange) -> (usize, usize) {
+        let end = self.text.len();
+        if replacement.location != usize::MAX {
+            let end = replacement.location.saturating_add(replacement.length).min(end);
+            return (replacement.location.min(end), end);
+        }
+        self.marked.unwrap_or((self.caret.min(self.anchor), self.caret.max(self.anchor)))
+    }
+
+    /// Puts text in place of a range of the text. With `selected`, the text
+    /// is a composition and `selected` is the part of it that is selected;
+    /// without it, nothing stays composed and the selection stands after the
+    /// text.
+    fn replace(&mut self, text: &str, range: (usize, usize), selected: Option<NSRange>) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let length = units.len();
+        let end = range.0 + length;
+        self.text.splice(range.0..range.1, units);
+        let (marked, caret, anchor) = match selected {
+            Some(selected) => {
+                let within = |at: usize| range.0 + at.min(length);
+                (Some((range.0, end)), within(selected.location), within(selected.location.saturating_add(selected.length)))
+            }
+            None => (None, end, end),
+        };
+        (self.marked, self.caret, self.anchor) = (marked, caret, anchor);
+    }
 }
 
 // AppKit can retain an element after a redraw. Only the current frame owns
@@ -185,9 +257,7 @@ define_class!(
     // the methods, each of which checks what it is given.
     unsafe impl NSTextInputClient for InputView {
         #[unsafe(method(insertText:replacementRange:))]
-        unsafe fn insert_text(&self, string: &AnyObject, _replacement: NSRange) {
-            // The text replaces the selection of the field, which the program
-            // keeps, so the replacement range the system names is not needed.
+        unsafe fn insert_text(&self, string: &AnyObject, replacement: NSRange) {
             if let Some(text) = text_of(string) {
                 self.ivars().borrow_mut().composing = false;
                 // The system's text input hands over a control character for
@@ -196,6 +266,13 @@ define_class!(
                 // program. Such a character is never text.
                 let text: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t')).collect();
                 if !text.is_empty() {
+                    // The text goes where the system says, or in place of the
+                    // selection, which the program keeps. What the system is
+                    // told of the field changes at once.
+                    let mut shared = self.ivars().borrow_mut();
+                    let range = shared.editing.replaced(replacement);
+                    shared.editing.replace(&text, range, None);
+                    drop(shared);
                     self.push(Input::Text(text));
                 }
             }
@@ -209,11 +286,18 @@ define_class!(
         }
 
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
-        unsafe fn set_marked(&self, string: &AnyObject, selected: NSRange, _replacement: NSRange) {
+        unsafe fn set_marked(&self, string: &AnyObject, selected: NSRange, replacement: NSRange) {
             if let Some(text) = text_of(string) {
                 // An input method clears what it composed with empty marked
-                // text, which is no composition.
-                self.ivars().borrow_mut().composing = !text.is_empty();
+                // text, which is no composition. The composition goes where
+                // the system says, or in place of what was being composed, or
+                // else of the selection. What the system is told of the field
+                // changes at once.
+                let mut shared = self.ivars().borrow_mut();
+                shared.composing = !text.is_empty();
+                let range = shared.editing.replaced(replacement);
+                shared.editing.replace(&text, range, Some(selected));
+                drop(shared);
                 let end = selected.location.saturating_add(selected.length);
                 self.push(Input::Marked { text, selected: selected.location..end });
             }
@@ -221,30 +305,43 @@ define_class!(
 
         #[unsafe(method(unmarkText))]
         fn unmark_text(&self) {
-            self.ivars().borrow_mut().composing = false;
+            let mut shared = self.ivars().borrow_mut();
+            shared.composing = false;
+            shared.editing.marked = None;
+            drop(shared);
             self.push(Input::Unmarked);
         }
 
-        // The program keeps the text of the field, so the view answers the
-        // questions of an input method about it with nothing.
+        // The program keeps the text of the field and reports it with each
+        // frame. An input method is told that, and what it changed since.
         #[unsafe(method(selectedRange))]
         fn selected_range(&self) -> NSRange {
-            NSRange::new(0, 0)
+            self.ivars().borrow().editing.selection()
         }
 
         #[unsafe(method(markedRange))]
         fn marked_range(&self) -> NSRange {
-            NSRange::new(usize::MAX, 0)
+            let editing = &self.ivars().borrow().editing;
+            editing.marked.map(|(start, end)| NSRange::new(start, end - start)).unwrap_or(NSRange::new(usize::MAX, 0))
         }
 
         #[unsafe(method(hasMarkedText))]
         fn has_marked_text(&self) -> bool {
-            false
+            self.ivars().borrow().editing.marked.is_some()
         }
 
         #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
-        unsafe fn attributed_substring(&self, _range: NSRange, _actual: objc2_foundation::NSRangePointer) -> Option<Retained<NSAttributedString>> {
-            None
+        unsafe fn attributed_substring(&self, range: NSRange, actual: objc2_foundation::NSRangePointer) -> Option<Retained<NSAttributedString>> {
+            let editing = &self.ivars().borrow().editing;
+            // The system asks with NSNotFound when it has no range to propose.
+            let proposed = range.location != usize::MAX;
+            let end = range.location.saturating_add(range.length).min(editing.text.len());
+            let start = range.location.min(end);
+            if proposed && !actual.is_null() {
+                // SAFETY: AppKit passes room for a range, or no pointer.
+                unsafe { *actual = NSRange::new(start, end - start) };
+            }
+            (proposed && start < end).then(|| NSAttributedString::from_nsstring(&NSString::from_str(&String::from_utf16_lossy(&editing.text[start..end]))))
         }
 
         #[unsafe(method_id(validAttributesForMarkedText))]
@@ -879,6 +976,10 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     });
     // The commands may still be running when the next frame is made.
     app.last = commands;
+    // The program has applied the input. What it now reports of its field is
+    // what the system's text input is told, in place of what the view said
+    // would change.
+    app.shared.borrow_mut().editing = Editing::reported(app.frames.field().unwrap_or_default());
     if let Some(error) = failure.clone().or(drawn.err()) {
         eprintln!("inuit: {error}");
         if app.shared.borrow().standalone {

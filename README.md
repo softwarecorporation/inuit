@@ -43,7 +43,8 @@ drawn with Metal, and a test compares that picture with the
 picture of the processor, pixel by pixel. A field takes typing: in the window
 a click on an input gives it the focus and what is typed shows with a caret,
 through the system's own text input, so the input methods of Chinese and
-Japanese work. A script can type into a field headlessly, and each change
+Japanese work. An input method is told what the field holds, as the program
+reports it at each frame. A script can type into a field headlessly, and each change
 prints a line. A field written `type=password` or `secure` draws a bullet for
 each character in place of its text, with the focus and without it; the text
 itself goes to the program alone.
