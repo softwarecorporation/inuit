@@ -47,6 +47,9 @@ use crate::{Chord, Field, Frames, Input, Key};
 /// The key code of Escape on every keyboard Apple lists.
 const ESCAPE: u16 = 53;
 
+/// Where AppKit puts a range it does not have: `NSNotFound`.
+const NOT_FOUND: usize = isize::MAX as usize;
+
 /// How often an open window looks for a reason to draw, in seconds.
 const TICK: f64 = 1.0 / 60.0;
 
@@ -106,10 +109,10 @@ impl Editing {
 
     /// The range of the text that new text goes in: the one the system names
     /// when it names one, and otherwise what is being composed, or else the
-    /// selection.
+    /// selection. The system names none with `NSNotFound`.
     fn replaced(&self, replacement: NSRange) -> (usize, usize) {
         let end = self.text.len();
-        if replacement.location != usize::MAX {
+        if replacement.location != NOT_FOUND {
             let end = replacement.location.saturating_add(replacement.length).min(end);
             return (replacement.location.min(end), end);
         }
@@ -322,7 +325,7 @@ define_class!(
         #[unsafe(method(markedRange))]
         fn marked_range(&self) -> NSRange {
             let editing = &self.ivars().borrow().editing;
-            editing.marked.map(|(start, end)| NSRange::new(start, end - start)).unwrap_or(NSRange::new(usize::MAX, 0))
+            editing.marked.map(|(start, end)| NSRange::new(start, end - start)).unwrap_or(NSRange::new(NOT_FOUND, 0))
         }
 
         #[unsafe(method(hasMarkedText))]
@@ -334,7 +337,7 @@ define_class!(
         unsafe fn attributed_substring(&self, range: NSRange, actual: objc2_foundation::NSRangePointer) -> Option<Retained<NSAttributedString>> {
             let editing = &self.ivars().borrow().editing;
             // The system asks with NSNotFound when it has no range to propose.
-            let proposed = range.location != usize::MAX;
+            let proposed = range.location != NOT_FOUND;
             let end = range.location.saturating_add(range.length).min(editing.text.len());
             let start = range.location.min(end);
             if proposed && !actual.is_null() {

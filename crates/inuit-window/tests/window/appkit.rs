@@ -196,7 +196,8 @@ pub(super) fn run() {
     // An input method composes text through the methods the system calls: the
     // text being composed is marked, and the confirmed text replaces it.
     let client = window.text_input();
-    let none = NSRange::new(usize::MAX, 0);
+    // NSNotFound is how the system says that it names no range.
+    let none = NSRange::new(isize::MAX as usize, 0);
     let _ = unsafe {
         client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("ni"), NSRange::new(2, 0), none);
         client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("你好"), NSRange::new(2, 0), none);
@@ -247,7 +248,7 @@ pub(super) fn run() {
     assert_eq!((part, actual), (Some("c".into()), NSRange::new(4, 1)), "a range past the end of the text stops there");
     assert_eq!(client.selectedRange(), NSRange::new(2, 3), "the selection is in UTF-16 units");
     assert_eq!(text(NSRange::new(0, 3)), Some("😀a".into()), "positions count UTF-16 units");
-    assert_eq!(text(NSRange::new(usize::MAX, 0)), None, "no range is proposed");
+    assert_eq!(text(none), None, "no range is proposed");
     assert!(!client.hasMarkedText() && client.markedRange() == none, "nothing is composed");
 
     // A composition is reflected at once, before any frame: over the
@@ -284,4 +285,12 @@ pub(super) fn run() {
     window.resize((300.0, 100.0));
     assert!(window.draw(), "a resize draws");
     assert_eq!((client.selectedRange(), text(NSRange::new(0, 2))), (NSRange::new(0, 1), Some("ab".into())), "the view tells what the program reported");
+
+    // A key typed through the system's text input comes with NSNotFound as its
+    // replacement range and goes in where the selection is, not at the end.
+    *reported.borrow_mut() = Field { text: "ab".into(), caret: 2, anchor: 0, marked: None };
+    window.resize((310.0, 100.0));
+    assert!(window.draw(), "a resize draws");
+    window.handle(&key(0, "c", NSEventModifierFlags(0)));
+    assert_eq!((client.selectedRange(), text(NSRange::new(0, 3))), (NSRange::new(1, 0), Some("c".into())), "typed text replaces the selection");
 }
