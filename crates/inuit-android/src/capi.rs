@@ -268,10 +268,10 @@ pub unsafe extern "C" fn inuit_android_attach(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn inuit_android_set_frame(view: *mut Screen, _width: u32, _height: u32) {
+pub unsafe extern "C" fn inuit_android_set_frame(view: *mut Screen, width: u32, height: u32) {
     // SAFETY: the caller promises that `view` is a screen Inuit made, or null.
     if let Some(view) = unsafe { view.as_mut() } {
-        view.set_frame();
+        view.set_frame(width, height);
     }
 }
 

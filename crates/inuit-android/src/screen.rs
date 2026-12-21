@@ -42,6 +42,8 @@ pub struct Kept {
 /// A screen drawn with Vulkan onto a surface, and presented there.
 pub struct Screen {
     presenter: Presenter,
+    /// The view in device pixels, which can be rotated relative to the swapchain.
+    view_size: Option<(u32, u32)>,
     kept: Kept,
 }
 
@@ -61,19 +63,13 @@ impl Kept {
     /// screen is parked again or dropped.
     pub fn attach(mut self, window: *mut ANativeWindow) -> Result<Screen, String> {
         self.changed();
-        Ok(Screen { presenter: Presenter::new(window)?, kept: self })
+        Ok(Screen { presenter: Presenter::new(window)?, view_size: None, kept: self })
     }
 
     /// Notes that something changed since the screen was last drawn.
     fn changed(&mut self) {
         self.dirty = true;
         self.failed = false;
-    }
-
-    /// Gives the surface a new size. The swapchain is made again for it when
-    /// the screen is next drawn.
-    pub fn set_frame(&mut self) {
-        self.changed();
     }
 
     /// Gives the screen new data. Returns false when the bytes are the same as
@@ -187,10 +183,10 @@ impl Screen {
         self.kept.ended.set(true);
     }
 
-    /// Gives the surface a new size. The swapchain is made again for it when
-    /// the screen is next drawn.
-    pub fn set_frame(&mut self) {
-        self.kept.set_frame();
+    /// Lays out the next frame in the same coordinates as the view's touches.
+    pub fn set_frame(&mut self, width: u32, height: u32) {
+        self.view_size = Some((width, height));
+        self.kept.changed();
     }
 
     /// Gives the screen new data. Returns false when the bytes are the same as
@@ -281,8 +277,13 @@ impl Screen {
             return false;
         }
         self.kept.dirty = false;
-        let size = self.presenter.size();
-        let Ok((width, height)) = size else { return self.fail(size.unwrap_err()) };
+        let (width, height) = match self.view_size {
+            Some(size) => size,
+            None => match self.presenter.size() {
+                Ok(size) => size,
+                Err(error) => return self.fail(error),
+            },
+        };
         if width == 0 || height == 0 {
             // The surface has no size now. It is drawn when it has one.
             self.kept.dirty = true;

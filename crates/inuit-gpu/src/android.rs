@@ -20,7 +20,7 @@
 //! hands the picture to the surface, or releases what the queue has finished,
 //! on a later call.
 
-use crate::vulkan::{pack, Instance, Renderer, Storage};
+use crate::vulkan::{pack, Instance, Output, Renderer, Storage};
 use crate::Source;
 use ash::vk;
 use core::ffi::c_void;
@@ -70,8 +70,8 @@ impl Drop for Window {
 struct Chain {
     handle: vk::SwapchainKHR,
     images: Vec<vk::Image>,
-    /// The size of the images, in pixels.
-    extent: vk::Extent2D,
+    /// View dimensions and the pre-transform of the swapchain images.
+    output: Output,
     /// Signalled when an image the surface gave can be written, and waited for
     /// by the copy into that image.
     available: vk::Semaphore,
@@ -87,9 +87,8 @@ struct Chain {
 enum Waiting {
     /// The queue draws the picture into the storage. When it has finished, the
     /// processor puts the pixels in the order the surface takes, and the queue
-    /// copies them into an image. The two numbers are the size of the picture
-    /// and the words its input takes, after which its pixels start.
-    Exchanging { width: u32, height: u32, words: usize },
+    /// copies them into an image. The pixels start after `words` input words.
+    Exchanging { words: usize },
     /// The queue copies the picture, or has copied it, into an image that is
     /// shown, or waits to be shown.
     Copied,
@@ -280,10 +279,10 @@ impl Presenter {
         match held.waiting {
             // The picture is with the surface, or on its way: the storage is released.
             Some(Waiting::Copied) | None => Ok(true),
-            Some(Waiting::Exchanging { width, height, words }) => {
-                if !self.fits(width, height) {
-                    // The surface has another size now. The picture is given up,
-                    // and the screen is drawn again there.
+            Some(Waiting::Exchanging { words }) => {
+                let transform = self.capabilities()?.current_transform;
+                if self.stale || self.chain.as_ref().is_none_or(|chain| chain.output.transform != transform) {
+                    // The device turned between drawing and copying.
                     self.stale = true;
                     return Ok(true);
                 }
@@ -315,15 +314,13 @@ impl Presenter {
             // and this is called again.
             return Ok(Outcome::Busy);
         }
-        if !self.fits(width, height) {
-            self.make_chain()?;
+        let capabilities = self.capabilities()?;
+        let output = Output { width, height, transform: capabilities.current_transform };
+        if self.stale || self.chain.as_ref().is_none_or(|chain| chain.output != output) {
+            self.make_chain(capabilities, output)?;
             self.stale = false;
-            // The surface changed size again before the swapchain was made.
-            if !self.fits(width, height) {
-                return Ok(Outcome::Busy);
-            }
         }
-        let words = pack(source, width, height, self.renderer.limits().max_storage_buffer_range)?;
+        let words = pack(source, output, self.renderer.limits().max_storage_buffer_range)?;
         let pixels = u64::from(width) * u64::from(height) * 4;
         let storage = self.renderer.storage(words.len() as u64 * 4 + pixels)?;
         let device = self.renderer.device().clone();
@@ -349,7 +346,7 @@ impl Presenter {
             // The queue draws now. The processor changes the pixels when it has
             // finished, and a later call copies them to an image.
             held.storage.submit(held.storage.command, self.renderer.queue(), vk::Semaphore::null(), vk::Semaphore::null(), held.fence)?;
-            held.waiting = Some(Waiting::Exchanging { width, height, words: words.len() });
+            held.waiting = Some(Waiting::Exchanging { words: words.len() });
             self.held = Some(held);
             return Ok(Outcome::Submitted);
         }
@@ -364,11 +361,6 @@ impl Presenter {
         Ok(Outcome::Submitted)
     }
 
-    /// True when the swapchain was made for a size the surface still has.
-    fn fits(&self, width: u32, height: u32) -> bool {
-        !self.stale && self.chain.as_ref().is_some_and(|chain| chain.extent.width == width && chain.extent.height == height)
-    }
-
     fn capabilities(&self) -> Result<vk::SurfaceCapabilitiesKHR, String> {
         // SAFETY: the surface and the device are those of this presenter.
         unsafe {
@@ -380,8 +372,7 @@ impl Presenter {
 
     /// Makes the swapchain for the size the surface has now. No frame may be
     /// with the queue: the caller sees to it that the last one was released.
-    fn make_chain(&mut self) -> Result<(), String> {
-        let capabilities = self.capabilities()?;
+    fn make_chain(&mut self, capabilities: vk::SurfaceCapabilitiesKHR, output: Output) -> Result<(), String> {
         // SAFETY: the surface is valid, and the commands of the last frame
         // finished before the swapchain they used is destroyed.
         unsafe {
@@ -408,13 +399,6 @@ impl Presenter {
                 (None, Some(format)) => (format, true),
                 (None, None) => return Err(format!("the surface of this window takes no picture of blue, green, red and an unused byte, and none of red, green, blue and alpha; it offers {offered:?}")),
             };
-            let extent = capabilities.current_extent;
-            let extent = if extent.width == u32::MAX || extent.height == u32::MAX {
-                let (width, height) = size(self.window.0);
-                vk::Extent2D { width, height }
-            } else {
-                extent
-            };
             // One image more than the surface needs at least, so that one can
             // be drawn while another is on the screen.
             let mut count = capabilities.min_image_count + 1;
@@ -439,10 +423,10 @@ impl Presenter {
                 .min_image_count(count)
                 .image_format(format.format)
                 .image_color_space(format.color_space)
-                .image_extent(extent)
+                .image_extent(output.extent())
                 .image_array_layers(1)
                 .image_usage(vk::ImageUsageFlags::TRANSFER_DST)
-                .pre_transform(capabilities.current_transform)
+                .pre_transform(output.transform)
                 .composite_alpha(alpha)
                 .present_mode(vk::PresentModeKHR::FIFO)
                 .clipped(true);
@@ -462,7 +446,7 @@ impl Presenter {
                     return Err("Vulkan could not make the semaphores of the swapchain".into());
                 }
             };
-            self.chain = Some(Chain { handle, images, extent, available, copied, swap });
+            self.chain = Some(Chain { handle, images, output, available, copied, swap });
         }
         Ok(())
     }
@@ -508,7 +492,7 @@ impl Presenter {
     fn copy(&mut self, mut held: Held, words: usize) -> Result<(Held, bool), String> {
         let Some((index, image)) = self.acquire()? else { return Ok((held, false)) };
         let chain = self.chain.as_ref().expect("the swapchain of the image");
-        let (width, height) = (chain.extent.width, chain.extent.height);
+        let vk::Extent2D { width, height } = chain.output.extent();
         let device = self.renderer.device().clone();
         if chain.swap {
             // The queue has finished drawing, and its pixels are in the storage.

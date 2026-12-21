@@ -64,7 +64,13 @@ fn kept(handle: jlong) -> Option<Box<Kept>> {
 
 fn attached(env: &mut Env, view: &JObject, made: Result<Screen, String>) -> jni::errors::Result<jlong> {
     match made {
-        Ok(screen) => {
+        Ok(mut screen) => {
+            // Replacing a screen on a live surface gets no surfaceChanged.
+            let width = env.call_method(view, jni_str!("getWidth"), jni_sig!("()I"), &[])?.i()?;
+            let height = env.call_method(view, jni_str!("getHeight"), jni_sig!("()I"), &[])?.i()?;
+            if width > 0 && height > 0 {
+                screen.set_frame(width as u32, height as u32);
+            }
             let handle = NEXT.get();
             NEXT.set(handle + 1);
             SCREENS.with_borrow_mut(|screens| screens.insert(handle, screen));
@@ -147,9 +153,9 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeRelease(unown
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_software_corporation_inuit_InuitView_nativeSetFrame(unowned: EnvUnowned, _view: JObject, handle: jlong, _width: jint, _height: jint) {
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeSetFrame(unowned: EnvUnowned, _view: JObject, handle: jlong, width: jint, height: jint) {
     run(unowned, |_| {
-        screen(handle, Screen::set_frame);
+        screen(handle, |s| s.set_frame(width.max(0) as u32, height.max(0) as u32));
         Ok(())
     });
 }
