@@ -11,6 +11,14 @@ fn a_png_file_is_read() {
 }
 
 #[test]
+fn only_the_named_truecolour_png_pixel_is_transparent() {
+    let image = decode(include_bytes!("fixtures/transparent.png")).unwrap();
+    assert_eq!((image.width, image.height), (2, 1));
+    assert_eq!(&image.pixels[..4], &[255, 0, 0, 0]);
+    assert_eq!(&image.pixels[4..], &[0, 40, 255, 255]);
+}
+
+#[test]
 fn a_jpeg_file_is_read() {
     let image = decode(include_bytes!("fixtures/dots.jpg")).unwrap();
     assert_eq!((image.width, image.height), (4, 2));
