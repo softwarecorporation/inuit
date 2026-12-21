@@ -48,7 +48,13 @@ fn key_event(window: &NSWindow, kind: NSEventType, code: u16, characters: &str, 
 const ARROWS: [(u16, &str, &str); 4] = [(125, "\u{f701}", "down"), (126, "\u{f700}", "up"), (123, "\u{f702}", "left"), (124, "\u{f703}", "right")];
 
 fn key_line(name: &str) -> String {
-    format!(r#"{{"key":"{name}","type":"key"}}"#)
+    placed(name, name)
+}
+
+/// The line of a key whose character in the layout that is active differs
+/// from the name of its place on the keyboard.
+fn placed(key: &str, physical: &str) -> String {
+    format!(r#"{{"key":"{key}","physical":"{physical}","type":"key"}}"#)
 }
 
 fn controls(
@@ -197,6 +203,11 @@ pub(super) fn run() {
     attached.handle(&key(&window, 40, "k", NSEventModifierFlags::Command));
     assert!(attached.draw());
     assert_eq!(lines.take(), [key_line("cmd+k")], "a chord needs no text field");
+    // A key that the layout of the United States has no name for is named by
+    // its character alone. Zero of the numeric pad has the key code 82.
+    assert!(attached.key_equivalent(&key(&window, 82, "0", NSEventModifierFlags::Command)));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [r#"{"key":"cmd+0","type":"key"}"#]);
     attached.detach();
 
     let (attached, lines, handle) = attach(
@@ -208,6 +219,20 @@ pub(super) fn run() {
     attached.handle(&key(&window, 7, "x", plain));
     assert!(attached.draw());
     assert_eq!(lines.take(), [key_line("x")]);
+
+    // A key is named by its place on the keyboard as well as by its character,
+    // so a program keeps a shortcut through a change of keyboard layout. On a
+    // Russian layout the key that the layout of the United States names k gives
+    // к, and on a German layout Shift and the key 7 give a slash.
+    handle.capture_next_key();
+    attached.handle(&key_event(&window, NSEventType::KeyDown, 40, "К", "К", NSEventModifierFlags::Shift));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [placed("shift+к", "shift+k")], "the key is named by its place with the same modifiers");
+    handle.capture_next_key();
+    attached.handle(&key_event(&window, NSEventType::KeyDown, 26, "/", "/", NSEventModifierFlags::Shift));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [placed("shift+/", "shift+7")], "the name of a place does not change with Shift");
+
     attached.handle(&key(&window, 16, "y", plain));
     assert!(attached.draw());
     let resumed = lines.take();

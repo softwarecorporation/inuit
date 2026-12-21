@@ -59,7 +59,7 @@ fn capture_reports_one_key_without_editing_the_bar() {
     lines.take();
     bar.handle().capture_next_key();
     draw(&mut bar, &[Input::Hover(None), Input::Text("x".into())]);
-    assert_eq!(lines.take(), [r#"{"key":"x","type":"key"}"#]);
+    assert_eq!(lines.take(), [r#"{"key":"x","physical":"x","type":"key"}"#]);
     assert_eq!(bar.field().unwrap(), before);
     draw(&mut bar, &[Input::Text("y".into())]);
     assert_eq!(bar.field().unwrap().text, "bary");
@@ -85,9 +85,10 @@ fn scripts_report_shortcuts_with_or_without_a_field() {
         "ctrl+space",
         "enter",
     ];
+    // A key a script names needs no keyboard layout, so its two names are the same.
     assert_eq!(
         script("bar/bar.inui", "bar/empty.json", steps),
-        names.map(|key| json!({"key": key, "type":"key"}))
+        names.map(|key| json!({"key": key, "physical": key, "type":"key"}))
     );
 }
 
@@ -254,7 +255,7 @@ fn focus_utilities_accompany_the_ring_and_tab_falls_through_without_controls() {
         .frame(100., 100., 1., &[Input::Key(Key::Tab)], &mut |_| {})
         .unwrap();
     assert!(!plain.handle().focus_next(false));
-    assert_eq!(lines.take(), [r#"{"key":"tab","type":"key"}"#]);
+    assert_eq!(lines.take(), [r#"{"key":"tab","physical":"tab","type":"key"}"#]);
 }
 
 #[test]

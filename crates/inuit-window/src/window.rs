@@ -40,7 +40,7 @@ use objc2_foundation::{
 use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
-use crate::{Frames, Input, Key};
+use crate::{Chord, Frames, Input, Key};
 
 /// The key code of Escape on every keyboard Apple lists.
 const ESCAPE: u16 = 53;
@@ -355,9 +355,9 @@ impl InputView {
         }
         let flags = event.modifierFlags();
         if modified(event) {
-            let name = chord(event);
-            self.push(Input::Key(Key::Command(name.clone())));
-            match name.as_str() {
+            let shortcut = chord(event);
+            self.push(Input::Key(Key::Command(shortcut.clone())));
+            match shortcut.name.as_str() {
                 "cmd+a" => self.push(Input::Key(Key::SelectAll)),
                 "cmd+v" => {
                     let text = unsafe {
@@ -436,15 +436,17 @@ fn modified(event: &NSEvent) -> bool {
     event.modifierFlags().intersects(Flags::Control | Flags::Option | Flags::Command)
 }
 
-fn chord(event: &NSEvent) -> String {
+fn chord(event: &NSEvent) -> Chord {
     use NSEventModifierFlags as Flags;
     let flags = event.modifierFlags();
+    let (ctrl, alt, shift, cmd) = (flags.contains(Flags::Control), flags.contains(Flags::Option), flags.contains(Flags::Shift), flags.contains(Flags::Command));
     let name = special(event.keyCode()).map(str::to_owned).unwrap_or_else(|| {
         event.charactersIgnoringModifiers().map(|s| s.to_string()).filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("key-{}", event.keyCode()))
     });
-    Key::chord(&name, flags.contains(Flags::Control), flags.contains(Flags::Option),
-        flags.contains(Flags::Shift), flags.contains(Flags::Command))
+    let name = Key::chord(&name, ctrl, alt, shift, cmd);
+    let physical = place(event.keyCode()).map(|place| Key::chord(place, ctrl, alt, shift, cmd));
+    Chord { name, physical }
 }
 
 fn special(code: u16) -> Option<&'static str> {
@@ -457,6 +459,27 @@ fn special(code: u16) -> Option<&'static str> {
         96 => "f5", 97 => "f6", 98 => "f7", 100 => "f8",
         101 => "f9", 109 => "f10", 103 => "f11", 111 => "f12",
         _ => return None,
+    })
+}
+
+/// The name of a key by its place on the keyboard: the key codes of Apple,
+/// read as the layout of the United States names them. The places are the same
+/// on every keyboard layout, so a program keeps this name where the character
+/// a key gives changes with the layout.
+///
+/// A letter, a digit or a sign is the character the layout of the United
+/// States gives it, whatever Shift gives: Shift and the key `7` are named
+/// `shift+7`, where a German layout gives `/`. The keys of the numeric pad,
+/// other than its Enter, are not named.
+fn place(code: u16) -> Option<&'static str> {
+    Some(match code {
+        0 => "a", 1 => "s", 2 => "d", 3 => "f", 4 => "h", 5 => "g", 6 => "z", 7 => "x", 8 => "c", 9 => "v", 11 => "b",
+        12 => "q", 13 => "w", 14 => "e", 15 => "r", 16 => "y", 17 => "t",
+        18 => "1", 19 => "2", 20 => "3", 21 => "4", 22 => "6", 23 => "5", 24 => "=", 25 => "9", 26 => "7", 27 => "-",
+        28 => "8", 29 => "0", 30 => "]", 31 => "o", 32 => "u", 33 => "[", 34 => "i", 35 => "p",
+        37 => "l", 38 => "j", 39 => "'", 40 => "k", 41 => ";", 42 => "\\", 43 => ",", 44 => "/", 45 => "n", 46 => "m",
+        47 => ".", 50 => "`",
+        _ => return special(code),
     })
 }
 

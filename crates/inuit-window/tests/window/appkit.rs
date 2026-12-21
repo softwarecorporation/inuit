@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use inuit_gpu::Source;
 use inuit_core::edit::Move;
-use inuit_window::{Input, Key};
+use inuit_window::{Chord, Input, Key};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSTextInputClient};
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
@@ -149,11 +149,11 @@ pub(super) fn run() {
             Input::Key(Key::Delete),
             Input::Key(Key::Move { to: Move::Backward, extend: false }),
             Input::Key(Key::Move { to: Move::Backward, extend: true }),
-            Input::Key(Key::Command("cmd+left".into())),
+            Input::Key(Key::Command(Chord::named("cmd+left"))),
             Input::Key(Key::Move { to: Move::Start, extend: false }),
-            Input::Key(Key::Command("shift+cmd+right".into())),
+            Input::Key(Key::Command(Chord::named("shift+cmd+right"))),
             Input::Key(Key::Move { to: Move::End, extend: true }),
-            Input::Key(Key::Command("cmd+a".into())),
+            Input::Key(Key::Command(Chord::named("cmd+a"))),
             Input::Key(Key::SelectAll),
         ],
     ));
@@ -162,7 +162,7 @@ pub(super) fn run() {
     assert!(!window.draw(), "a key that gives nothing draws nothing");
     window.handle(&key(123, &function(0xf702), NSEventModifierFlags::Command.union(NSEventModifierFlags::Shift)));
     shown.push((300.0, 50.0, scale, vec![
-        Input::Key(Key::Command("shift+cmd+left".into())),
+        Input::Key(Key::Command(Chord::named("shift+cmd+left"))),
         Input::Key(Key::Move { to: Move::Start, extend: true }),
     ]));
     assert!(window.draw(), "Command-Shift-Left draws");

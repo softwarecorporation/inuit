@@ -356,7 +356,7 @@ sibling is named from the conditional's place and its own, as `#1.#0` is.
 Wrappers around `ScreenFrames` should forward `Frames::accessibility`.
 
 Enter, Escape and the four arrows give lines like
-`{"key":"enter","type":"key"}`. An arrow key is always a key event and never
+`{"key":"enter","physical":"enter","type":"key"}`. An arrow key is always a key event and never
 text, in a panel of another program as well as in a window of Inuit's own.
 Left and right also move the caret of the field that has the focus. Replay
 one with `{"press":"enter"}` or `{"press":"left"}`.
@@ -375,7 +375,7 @@ A key that gives no text of its own is read from its place on the keyboard,
 so an arrow key is always a key event and never text, in a panel of another
 program as well as in a window of Inuit's own. Control, Option and Command
 shortcuts always send a key line, even without a field. Modifiers appear in
-`ctrl+alt+shift+cmd` order, as in `{"key":"shift+cmd+k","type":"key"}`.
+`ctrl+alt+shift+cmd` order, as in `{"key":"shift+cmd+k","physical":"shift+cmd+k","type":"key"}`.
 Replay `{"press":"ctrl+space"}` for Control-Space. Option can also type the
 text AppKit supplies. Command arrows still move the caret.
 
@@ -404,8 +404,19 @@ finger began ends without a tap. Lifting the finger after a scroll hovers
 nothing. A finger that holds a row does hover it, as a mouse does, and the view
 clears that row with `Input::Hover(None)`.
 
+Every line of a key also names the key by its place on the keyboard, under
+`physical`, with the same modifiers. The places are the key codes of Apple,
+read as the layout of the United States names them: letters, digits,
+punctuation, `space`, `tab`, `enter`, `escape`, `backspace`, `delete`, the
+arrows and the function keys. The `key` name is the character that the layout
+in use gives, so on a Russian layout the same line is
+`{"key":"shift+к","physical":"shift+k","type":"key"}`. A program that keeps a
+shortcut, such as a hotkey, keeps the `physical` name, which is the same on
+every layout. A key that has no name in that layout, such as a key of the
+numeric pad other than Enter, has no `physical`.
+
 To record a shortcut, call `handle.capture_next_key()` when recording starts.
-The next press sends just its key line, for example `{"key":"x","type":"key"}`.
+The next press sends just its key line, for example `{"key":"x","physical":"x","type":"key"}`.
 It neither types nor runs a command. A modifier alone keeps recording armed.
 If you wrap `ScreenFrames`, forward `Frames::key_capture` to the screen along
 with `frame` so the view can intercept the key before AppKit interprets it.
