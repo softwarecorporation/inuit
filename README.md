@@ -293,7 +293,9 @@ instead of a key line. An unnamed button reports its full path, such as
 `screen/#0/body/rows[1]/#0`. Without controls, Tab remains a key. After the first
 frame, `handle.focus_next(backward)` queues the same move and returns whether
 the frame has controls. Replay `{"focus":"next"}` or `{"focus":"back"}`.
-Use `focus:bg-[#354d77]` to replace the default two-point blue inside border.
+Keyboard focus draws a 1.5-point blue outline outside the control. Hover
+still fills the row. Use `focus:bg-[#354d77]` to add a keyboard-only fill.
+Clicking a field gives it a caret without the outline.
 
 Give a button or input a spoken name with `label="Search files"`. Without a
 label, Inuit joins the text inside a button in reading order or uses an

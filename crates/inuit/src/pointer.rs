@@ -161,11 +161,16 @@ impl Pointer {
         let Some(index) = frame.screen.find(key) else {
             return false;
         };
-        self.reveal_index(frame, scale, index)
+        self.reveal_index(frame, scale, index, 0.0)
     }
 
-    pub fn reveal_index(&mut self, frame: &Frame<'_>, scale: f32, index: u32) -> bool {
+    pub fn reveal_index(&mut self, frame: &Frame<'_>, scale: f32, index: u32, margin: f32) -> bool {
         let mut target = frame.layout.nodes[index as usize].rect;
+        let margin = margin * scale;
+        target.x -= margin;
+        target.y -= margin;
+        target.w += 2.0 * margin;
+        target.h += 2.0 * margin;
         let mut changed = false;
         for i in ancestors(frame, index).skip(1) {
             let node = &frame.screen.nodes[i];

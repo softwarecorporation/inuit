@@ -304,6 +304,8 @@ pub struct Node<'a> {
     /// text for an unnamed button, without storing a second copy in the arena.
     pub name: &'a str,
     pub focused: bool,
+    /// Only keyboard navigation draws an outline, not a field click.
+    pub focus_ring: bool,
     pub pressed: bool,
     /// Requested main-axis offset in device pixels, before layout clamps it.
     pub scroll: f32,

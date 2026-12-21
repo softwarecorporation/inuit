@@ -94,7 +94,7 @@ impl Fields {
         let classes = node.classes.iter().filter_map(|c| c.str()?.strip_prefix("focus:"))
             .collect::<Vec<_>>().join(" ");
         let style = if classes.is_empty() {
-            json!({"borderWidth": 2, "borderColor": "#3b82f6"})
+            json!({})
         } else {
             crate::pointer::resolve(&classes)?
         };
@@ -111,12 +111,7 @@ impl Fields {
             context["inuit"]["focusPath"] = json!(path);
         }
         if let Some((path, style)) = &self.keyboard {
-            let target = &mut context["inuit"]["hover"][path];
-            if let (Some(base), Some(style)) = (target.as_object_mut(), style.as_object()) {
-                base.extend(style.clone());
-            } else {
-                *target = style.clone();
-            }
+            context["inuit"]["focus"] = json!({(path): style});
         }
     }
 
@@ -125,7 +120,7 @@ impl Fields {
         self.bind(context);
         let Some((index, line)) = self.advance(frame, backward)? else { return Ok(None) };
         let mut scroll = crate::pointer::Pointer::default();
-        scroll.reveal_index(frame, frame.screen.scale, index);
+        scroll.reveal_index(frame, frame.screen.scale, index, inuit_scene::FOCUS_WIDTH);
         scroll.bind(context);
         Ok(Some(line))
     }

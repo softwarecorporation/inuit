@@ -109,10 +109,12 @@ Tab and Shift+Tab walk the enabled buttons and inputs, wrapping at either
 end. `ScreenHandle::focus_next` queues the same steps against the last drawn
 screen. The field keeps its text when focus leaves it, but loses its caret.
 Keyboard focus follows the full node path because rows can reuse local keys.
-The host reveals the target by index and merges its `focus:` utilities over
-the hover style before layout. Without those utilities the control keeps its
-radius and gets a two-point `#3b82f6` border. A click clears that keyboard
-style and follows the usual field hit test.
+The host reveals the target and its outline by index. `inuit.focus` maps
+the keyboard target's full path to its resolved `focus:` style, or `{}`.
+The reader applies that style after hover and before press. The scene draws
+a transparent rectangle with a 1.5-point `#3b82f6` border before the control,
+expanding its bounds and corner radii by that width. A click clears the
+outline even when the field keeps its caret and `inuit.focusPath`.
 
 ### Accessibility
 

@@ -1037,7 +1037,7 @@ mod live {
                         Input::Key(key @ (Key::Tab | Key::BackTab)) => {
                             self.fields.bind(&mut self.context);
                             if let Some((index, line)) = self.fields.advance(&frame, *key == Key::BackTab)? {
-                                self.pointer.reveal_index(&frame, scale, index);
+                                self.pointer.reveal_index(&frame, scale, index, inuit_scene::FOCUS_WIDTH);
                                 (self.event)(&line.to_string());
                                 changed = true;
                                 break;
