@@ -1155,6 +1155,28 @@ position-independent`. The code has not run in the guest. The payload of today
 is all Rust, and the object would have to be linked into it behind the guest's
 interface.
 
+**A number of 64 bits cannot be taken to its bits, or made from them.** The
+arithmetic of the springs in
+[`inuit-anim`](../../crates/inuit-anim/src/math.rs) takes a number of 64 bits to
+its bits for a first estimate of a square root, and makes one from bits to scale
+a series. These are the smallest examples, which Inauguration `cdfa540f`
+refuses:
+
+```in
+fn probe-to(value: Float) -> Int {
+  return value.to_bits();
+}
+
+fn probe-from(bits: Int) -> Float {
+  return f64_from_bits(bits);
+}
+```
+
+Each ends with `"success": false` and the reason code `verify-unresolved-symbol`:
+`unresolved function call `__method__to_bits` in `probe-to`` for the first and
+`unresolved function call `f64_from_bits` in `probe-from`` for the second. The
+type `f32` has both. So the arithmetic of the springs stays in the Rust.
+
 ### What a newer compiler gives
 
 The revision `0ed6b598` of Inauguration, on the branch
