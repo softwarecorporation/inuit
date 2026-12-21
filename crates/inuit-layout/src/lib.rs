@@ -12,6 +12,11 @@
 //! only where the stack's own size is fixed; under a limit the child is as
 //! large as its content and wraps there.
 //!
+//! A word is never broken unless it is longer than a whole line. A text in a
+//! row whose longest word does not fit in the room that is left for it keeps
+//! its words and moves to a new line of the row, whole, as a row that is told
+//! to wrap lays its children out.
+//!
 //! For each stack the engine runs in three passes. It finds how large each
 //! child wants to be along the main axis, it finds each child's size across the
 //! axis, and it lays each child out at its final size and position. A size
@@ -140,7 +145,7 @@ pub fn layout<'a>(
     let cache = scratch.alloc_slice::<Option<Cached>>(count)?;
     cache.fill(None);
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
-    let mut placer = Placer { screen, nodes: &mut *nodes, cache, warnings: &mut warnings, text };
+    let mut placer = Placer { screen, nodes: &mut *nodes, cache, warnings: &mut warnings, text, measuring: false };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
     Ok(Layout { nodes, warnings: warnings.into_slice(), width, height })
@@ -170,6 +175,9 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     cache: &'p mut [Option<Cached>],
     warnings: &'p mut ScratchVec<'a, Warning>,
     text: &'p mut T,
+    /// True while a node is measured for its size. A warning found there may
+    /// not hold where the node is finally placed, so none is kept.
+    measuring: bool,
 }
 
 fn fixed(size: Size) -> Option<f32> {
@@ -248,6 +256,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     }
 
     fn warn(&mut self, node: u32, kind: WarningKind, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+        if self.measuring {
+            return Ok(());
+        }
         let known = self.warnings.as_slice().iter().any(|warning| warning.node == node && warning.kind == kind);
         if !known {
             self.warnings.push(scratch, Warning { node, kind })?;
@@ -255,8 +266,21 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         Ok(())
     }
 
+    /// True when a text child had to break inside a word to fit the room a row
+    /// offered it: its longest word, with its padding, is wider than that room.
+    fn broke_a_word(&self, index: u32, left: Option<f32>) -> bool {
+        let Some(room) = left else { return false };
+        let Some(node) = self.node(index) else { return false };
+        if node.kind != Kind::Text {
+            return false;
+        }
+        let padding = node.style.padding.horizontal();
+        self.nodes.get(index as usize).is_some_and(|entry| entry.text.is_some_and(|laid| laid.min_width + padding > room + 0.01))
+    }
+
     /// Measures a node under constraints and remembers its size. The node is
-    /// placed at the origin, and that placing is thrown away.
+    /// placed at the origin, and that placing is thrown away, with any warning
+    /// it finds: the node is laid out again where it belongs.
     fn measure(
         &mut self,
         index: u32,
@@ -269,7 +293,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 return Ok(cached.size);
             }
         }
-        let size = self.place(index, width, height, 0.0, 0.0, None, scratch)?;
+        let measuring = core::mem::replace(&mut self.measuring, true);
+        let size = self.place(index, width, height, 0.0, 0.0, None, scratch);
+        self.measuring = measuring;
+        let size = size?;
         if let Some(slot) = self.cache.get_mut(index as usize) {
             *slot = Some(Cached { width, height, size });
         }
@@ -416,7 +443,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut lines = ScratchVec::<(usize, usize, f32)>::new(scratch)?;
         let (mut first, mut used, mut tallest) = (0usize, 0.0f32, 0.0f32);
         for position in 0..plan.len() {
-            if position > first && used + main_of(position) > room + 0.01 {
+            // A child starts a new line when the room that is left on the line
+            // does not hold it and the gap before it.
+            let before = if position > first { node.spacing } else { 0.0 };
+            if position > first && used + before + main_of(position) > room + 0.01 {
                 lines.push(scratch, (first, position - first, tallest))?;
                 (first, used, tallest) = (position, 0.0, 0.0);
             }
@@ -546,6 +576,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // First pass: the size each child starts with along the main axis.
         let mut used = 0.0f32;
         let mut growing = 0.0f32;
+        // True when a child could not fit in the room that was left for it
+        // without breaking a word, so the row continues on a new line for it.
+        let mut continues = false;
         for (position, child_index) in children.clone().enumerate() {
             let Some(child) = self.node(child_index) else { continue };
             let margins = child.style.margin;
@@ -565,7 +598,16 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         Axis::Row => left.map_or(Constraint::Content, Constraint::AtMost),
                         Axis::Column => Constraint::Content,
                     };
-                    let size = self.measure(child_index, width_of(axis, main, cross), height_of(axis, main, cross), scratch)?;
+                    let mut size = self.measure(child_index, width_of(axis, main, cross), height_of(axis, main, cross), scratch)?;
+                    // A text whose longest word does not fit in the room that is
+                    // left is not broken to fit there. It is measured against the
+                    // whole row instead, and the row continues on a new line for it,
+                    // as a row that wraps does.
+                    if row && self.broke_a_word(child_index, left) {
+                        let whole = inner_main.map_or(Constraint::Content, Constraint::AtMost);
+                        size = self.measure(child_index, width_of(axis, whole, cross), height_of(axis, whole, cross), scratch)?;
+                        continues = true;
+                    }
                     along(size, axis)
                 }
             };
@@ -616,8 +658,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             used += along(size, axis) + if row { margins.horizontal() } else { margins.vertical() };
             cross_content = cross_content.max(across(size, axis) + if row { margins.vertical() } else { margins.horizontal() });
         }
-        // A row that has no room continues on a second line.
-        if node.style.wrap && row {
+        // A row that has no room continues on a second line: one that is told
+        // to wrap, and one where a word would otherwise have to be broken.
+        if row && (node.style.wrap || continues) {
             if let Some(room) = inner_main {
                 let (fixed_w, fixed_h) = (width.unwrap_or(room + padding.horizontal()), height);
                 let size = self.wrapped(node, index, plan, sizes, room, inner_cross, (fixed_w, fixed_h), x, y, clip, scratch)?;

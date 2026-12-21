@@ -168,3 +168,42 @@ fn a_button_with_only_a_label_is_centred_as_a_native_control_centres_it() {
     assert!((label.rect.x - (200.0 - width) / 2.0).abs() < 0.01, "{:?}", label.rect);
     assert!((label.rect.y - (36.0 - label.rect.h) / 2.0).abs() < 0.01, "{:?}", label.rect);
 }
+
+#[test]
+fn a_group_inside_a_row_keeps_its_own_width_and_the_tag_stays_at_the_right_edge() {
+    // The row of a command: a tile, a title, the keycaps as one group, a
+    // spacer and a tag at the right end.
+    let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"center","spacing":12.0,"style":{"padding":16.0},"children":[{"kind":"stack","axis":"column","style":{"width":24.0,"height":24.0},"children":[]},{"kind":"text","content":"Left Half"},{"kind":"stack","axis":"row","spacing":4.0,"alignItems":"center","children":[{"kind":"stack","axis":"column","style":{"width":48.0,"height":20.0},"children":[]},{"kind":"stack","axis":"column","style":{"width":48.0,"height":20.0},"children":[]},{"kind":"stack","axis":"column","style":{"width":20.0,"height":20.0},"children":[]}]},{"kind":"spacer"},{"kind":"text","content":"Window","style":{"fontSize":12.0}}]}]}"##;
+    let Some((_, layout)) = laid(ir, "{}", 360.0, 100.0) else { return };
+    // The row, its tile, its title and its group come first, then the spacer,
+    // the tag and the three keycaps of the group.
+    let group = layout.nodes[4].rect;
+    let spacer = layout.nodes[5].rect;
+    let tag = layout.nodes[6].rect;
+    assert!((group.w - (48.0 + 4.0 + 48.0 + 4.0 + 20.0)).abs() < 0.01, "the group is as wide as its keycaps and no wider: {group:?}");
+    assert!((spacer.x - (group.right() + 12.0)).abs() < 0.01 && spacer.w > 20.0, "the spacer takes the room between the group and the tag: {spacer:?}");
+    assert!((tag.right() - 344.0).abs() < 0.01, "the tag ends at the right edge of the row: {tag:?}");
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+}
+
+#[test]
+fn a_tag_with_no_room_in_a_row_moves_whole_to_its_own_line() {
+    // The row of the companion screen: a label, a spacer and a tag.
+    let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"center","spacing":12.0,"style":{"padding":16.0},"children":[{"kind":"text","content":"Open the Rover repository"},{"kind":"spacer"},{"kind":"text","content":"open_url","style":{"fontSize":14.0}}]}]}"##;
+    let Some((_, narrow)) = laid(ir, "{}", 300.0, 100.0) else { return };
+    let (label, spacer, tag) = (narrow.nodes[2], narrow.nodes[3], narrow.nodes[4]);
+    assert_eq!(tag.text.unwrap().lines, 1, "the tag stays whole: {:?}", tag.text);
+    assert!((tag.rect.w - tag.text.unwrap().width).abs() < 0.01, "{:?}", tag.rect);
+    assert!(spacer.rect.w < 0.01, "nothing is left for the spacer: {:?}", spacer.rect);
+    assert!((tag.rect.y - (label.rect.bottom() + 12.0)).abs() < 0.01, "the tag is on a line of its own under the label: {:?} {:?}", label.rect, tag.rect);
+    assert!((tag.rect.x - 16.0).abs() < 0.01, "at the start of the row: {:?}", tag.rect);
+    assert!(narrow.warnings.is_empty(), "{:?}", narrow.warnings);
+    // Where the label leaves the tag room, the tag stays on the row, at its
+    // right end.
+    let Some((_, wide)) = laid(ir, "{}", 350.0, 100.0) else { return };
+    let (label, spacer, tag) = (wide.nodes[2], wide.nodes[3], wide.nodes[4]);
+    let middle = |node: inuit_layout::LayoutNode<'_>| node.rect.y + node.rect.h / 2.0;
+    assert!((middle(tag) - middle(label)).abs() < 0.01, "on the label's line: {:?} {:?}", label.rect, tag.rect);
+    assert!(spacer.rect.w > 30.0, "{:?}", spacer.rect);
+    assert!((tag.rect.right() - 334.0).abs() < 0.01, "{:?}", tag.rect);
+}
