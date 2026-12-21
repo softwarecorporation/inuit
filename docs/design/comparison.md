@@ -3,7 +3,7 @@
 Inuit must draw on a graphics processor and inside a guest with neither a
 graphics processor nor an operating system. The first table compares renderers
 and supporting libraries. The [second table](#what-changes-for-inuit) connects
-five design decisions to Inuit's milestones. Each row links to its sources.
+design decisions to Inuit's milestones. Each row links to its sources.
 
 | Renderer | What it is | Licence | Draws with | Draws with the processor alone | Builds without a standard library |
 | --- | --- | --- | --- | --- | --- |
@@ -19,7 +19,10 @@ five design decisions to Inuit's milestones. Each row links to its sources.
 | [Fuchsia Flatland](../research/fuchsia-flatland.md) | Fuchsia's compositor | BSD-3-Clause | Vulkan and its own display compositor | Not applicable | No |
 | [Chromium's compositor](../research/chromium-viz.md) | The compositor of Chrome | BSD-3-Clause | The graphics processor, with surfaces shown straight from a display plane | A C++ fallback (SWGL) | No |
 | [The kernel's graphics interface](../research/linux-drm-compositors.md) | DRM and KMS, read through Smithay and wlroots | MIT for both compositors | Buffers shared as DMA-BUF and put on screen by KMS | Not applicable | No |
-| [WebRender](../research/supporting-crates-drawing.md) | Firefox's renderer | MPL-2.0 | The graphics processor, from tiles and a graph of render tasks | A C++ fallback (SWGL) | No |
+| [WebRender](../research/webrender.md) | Firefox's renderer | MPL-2.0 | OpenGL batches from cached pictures and render tasks | Yes, SWGL in C++ | No |
+| [Android graphics](../research/android-graphics.md) | A phone's window and display services | Mostly Apache-2.0 for AOSP; drivers vary | Vulkan on an `ANativeWindow`, then SurfaceFlinger | A program can write pixels into a locked window buffer | No |
+| [Windows graphics](../research/windows-graphics.md) | Windows drawing and composition services | Proprietary system components | Vulkan on a Win32 surface or Direct3D 12 with DXGI | WARP for Direct3D | No |
+| [Embedded graphics processors](../research/embedded-gpus.md) | Board-specific rendering and display paths | LVGL is MIT; drivers vary | Vulkan display or OpenGL ES with EGL, with KMS on Linux where available | Yes, into a caller's pixel buffer | Inuit's software path can; Linux display calls need a host |
 | [Vello's sparse strips](../research/vello-sparse-strips.md) | One encoding of a scene for two painters | Apache-2.0 OR MIT | A compute shader | Yes, `vello_cpu` | Yes, `vello_cpu`, `vello_common` and `glifo` with `libm` |
 | [Impeller](../research/impeller.md) | Flutter's renderer | BSD-3-Clause | Metal, Vulkan and OpenGL, with shaders compiled ahead of time | No | No |
 | [Rive Renderer](../research/rive-renderer.md) | A vector renderer that fills many paths in one pass | MIT | The graphics processor, with a coverage count kept for each pixel | No | No |
@@ -71,6 +74,10 @@ features already present in the scene or the guest interface.
 | [When is a frame shown?](../research/presentation.md) | Distinguish permission to start another frame, permission to reuse a buffer and evidence of display. Allow missing display feedback. | 3 and 4, windows and phones |
 | [Which value moves?](../research/animation.md) | Keep the target on the element. Sample motion for the predicted display time, budget work against the submission deadline and repeat layout only when its inputs change. | 6, scrolling, and 7, steady frames |
 | [What outlives a frame?](../research/guest-memory.md) | Give retained layout and glyphs caller-owned storage separate from scratch. Keep live scene bytes valid until the reader finishes, even on a cache miss. | 5, Space, and 7, reuse |
+| [What survives a scroll?](../research/webrender.md) | Reuse tiles in content coordinates. Repair each returned window buffer for all changes it missed, even when no tile needs painting. | 6, scrolling, and 7, reuse |
+| [Who queues the phone's buffers?](../research/android-graphics.md) | Let the Vulkan swapchain own the window queue. Use Choreographer for timing and the focused view for composed text. | 4, phones |
+| [What can a Windows frame wait on?](../research/windows-graphics.md) | Use Vulkan's acquisition and submission signals. On a DXGI path, distinguish frame pacing from a fence that protects a resource. | 3, Windows, and 7, pacing |
+| [What fits on a board?](../research/embedded-gpus.md) | Budget the pitched display buffers separately from records, masks and scratch. Check who owns the display before choosing a presentation path. | 3, scanout, and 5, caller-owned storage |
 
 One case needs attention even before rounded corners. At `90366f8`, disjoint
 rectangles intersect to `None` (`crates/inuit-core/src/math.rs:44–54`). Layout
