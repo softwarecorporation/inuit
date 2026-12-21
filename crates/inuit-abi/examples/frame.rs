@@ -133,7 +133,7 @@ fn main() {
                 inuit_layout::layout(&screen, scene.width as f32, scene.height as f32, &mut SingleFace(&face), s)
                     .unwrap();
             let layout = t.elapsed();
-            let records = s.alloc_slice::<DrawRecord>(screen.nodes.len() * 32 + 64).unwrap();
+            let records = s.filled(screen.nodes.len() * 32 + 64, DrawRecord::fill([0.0; 4], [0.0; 4], 0)).unwrap();
             let mut masks = Timed(ScratchMasks::new(&face, s).unwrap(), Duration::ZERO);
             let t = Instant::now();
             let n = inuit_scene::build(&screen, &laid, &mut masks, &mut NoImages, s, records).unwrap();
@@ -144,7 +144,7 @@ fn main() {
             // Time the painter alone with stable mask indices and flat lists.
             let next = inuit_core::read_view_ir(&ir, Some(changed.as_bytes()), req.scale, s).unwrap();
             let layout2 = inuit_layout::layout(&next, laid.width, laid.height, &mut SingleFace(&face), s).unwrap();
-            let out = s.alloc_slice::<DrawRecord>(records.len()).unwrap();
+            let out = s.filled(records.len(), DrawRecord::fill([0.0; 4], [0.0; 4], 0)).unwrap();
             let m = inuit_scene::build(&next, &layout2, &mut masks.0, &mut NoImages, s, out).unwrap();
             let mut target = inuit_soft::Target { pixels: &mut replay, stride: req.stride as usize, width: scene.width, height: scene.height };
             let t = Instant::now();

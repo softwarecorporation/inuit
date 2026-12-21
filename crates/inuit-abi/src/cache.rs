@@ -102,7 +102,10 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         cache.needed = full.needed.min(u32::MAX as usize) as u32;
         no_room(full, report)
     };
-    let [header] = arena.alloc_slice::<Header>(1).map_err(&mut short)? else { return Err(INVALID) };
+    // SAFETY: the caller lends zeroed or intact cache memory, so these bytes
+    // are either all zero, which is the default header, or the header the
+    // last call wrote.
+    let [header] = unsafe { arena.retain::<Header>(1) }.map_err(&mut short)? else { return Err(INVALID) };
     let saved = arena.alloc(if cache.font_revision == 0 { font.len() } else { 0 }, 1).map_err(&mut short)?;
     if header.font_len != req.font_len
         || header.index != req.font_index
@@ -121,9 +124,11 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     }
     // Fixed partitions keep the records and mask indices stable even when
     // the tree or the documents grow. The snapshot owns a third of the rest.
-    let previous = arena.alloc_slice::<DrawRecord>(arena.remaining() / 512).map_err(&mut short)?;
+    // SAFETY: the cache memory is zeroed or holds what the last call left,
+    // and any bytes are a record or a slot: both hold numbers only.
+    let previous = unsafe { arena.retain::<DrawRecord>(arena.remaining() / 512) }.map_err(&mut short)?;
     // One index entry per 256 bytes. Payloads are packed without pointers.
-    let slots = arena.alloc_slice::<Slot>(arena.remaining() / 256).map_err(&mut short)?;
+    let slots = unsafe { arena.retain::<Slot>(arena.remaining() / 256) }.map_err(&mut short)?;
     let snapshot = arena.alloc(arena.remaining() / 3, 1).map_err(&mut short)?;
     let input_len = ir.len() + context.len();
     let available = arena.remaining();
@@ -194,10 +199,10 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     let laid = layout_cached(&screen, req.width * req.scale, req.height * req.scale, &mut text, scratch, memo, prior)
         .map_err(|e| no_room(e, report))?;
     let out = record_buffer(&screen, &laid, scratch).map_err(|e| no_room(e, report))?;
-    let starts = scratch.alloc_slice::<usize>(count).map_err(|e| no_room(e, report))?;
+    let starts = scratch.filled(count, 0usize).map_err(|e| no_room(e, report))?;
     // Sizes sharing a mask bucket must be visited in drawing order.
     let runs = if reuse_runs {
-        let runs = temporary::<Option<&[DrawRecord]>>(scratch, count).map_err(|e| no_room(e, report))?;
+        let runs = copies(scratch, count, None).map_err(|e| no_room(e, report))?;
         let mut start = 0;
         for (i, was) in last.iter().enumerate() {
             runs[i] = memo[i].reused().then_some(&old[start..was.end]);
@@ -272,12 +277,14 @@ fn restore<'a, 'b: 'a>(
     memo: &mut [Memo],
     scratch: &mut Scratch<'b>,
 ) -> Result<&'a [LayoutNode<'a>], Full> {
-    let prior = temporary::<MaybeUninit<LayoutNode>>(scratch, last.len())?;
+    let prior = temporary::<LayoutNode>(scratch, last.len())?;
     let mut bytes = Scratch::new(payload);
     for (i, was) in last.iter().enumerate() {
         let node = screen.nodes[i];
         let text = bytes.alloc(was.len, 1)?;
-        let glyphs = bytes.alloc_slice::<Placed>(was.glyphs)?;
+        // SAFETY: the payload holds the glyphs that the last successful frame
+        // wrote for this node.
+        let glyphs = unsafe { bytes.retain::<Placed>(was.glyphs)? };
         prior[i].write(LayoutNode { text: was.layout.text.map(|t| TextLayout { glyphs, ..t }), ..was.layout });
         if node.kind != Kind::Image && node.text.as_bytes() == text
             && (text_only || inputs(node) == (Node { caret: node.caret, ..was.input }))
@@ -300,6 +307,19 @@ fn restore<'a, 'b: 'a>(
 // The painter compares by index. An extra glyph must not dirty every
 // later row. Pair the common suffix, leaving a clipped gap for insertions
 // or the removed records at the end. Only the new list is ever drawn.
+// These views borrow the working memory only until layout or build returns.
+// A view that comes straight from the scratch of the caller lives as long as
+// its borrow, and a reference inside it would stay borrowed until the end.
+fn temporary<'a, 'b: 'a, T>(scratch: &mut Scratch<'b>, len: usize) -> Result<&'a mut [MaybeUninit<T>], Full> {
+    let bytes = scratch.alloc(len * core::mem::size_of::<T>(), core::mem::align_of::<T>())?;
+    Ok(Scratch::new(bytes).reserve(len)?)
+}
+
+fn copies<'a, 'b: 'a, T: Copy>(scratch: &mut Scratch<'b>, len: usize, value: T) -> Result<&'a mut [T], Full> {
+    let bytes = scratch.alloc(len * core::mem::size_of::<T>(), core::mem::align_of::<T>())?;
+    Ok(Scratch::new(bytes).filled(len, value)?)
+}
+
 fn align_tail<'a>(old: &'a mut [DrawRecord], count: usize, new: &[DrawRecord]) -> &'a [DrawRecord] {
     let n = new.len();
     if count != n {
@@ -312,12 +332,6 @@ fn align_tail<'a>(old: &'a mut [DrawRecord], count: usize, new: &[DrawRecord]) -
         }
     }
     &old[..count.max(n)]
-}
-
-// These views borrow the old snapshot only until layout or build returns.
-fn temporary<'a, 'b: 'a, T>(scratch: &mut Scratch<'b>, len: usize) -> Result<&'a mut [T], Full> {
-    let bytes = scratch.alloc(len * size_of::<T>(), align_of::<T>())?;
-    Scratch::new(bytes).alloc_slice(len)
 }
 
 fn snapshot_full(cache: &mut RenderCache, report: &mut RenderReport, full: Full, capacity: usize) -> u32 {
@@ -336,8 +350,8 @@ impl<'a> Snapshot<'a> {
     fn open(memory: &'a mut [u8], count: usize) -> Result<Self, Full> {
         let mut arena = Scratch::new(memory);
         Ok(Self {
-            memo: arena.alloc_slice(count)?,
-            nodes: arena.alloc_slice(count)?,
+            memo: arena.reserve(count)?,
+            nodes: arena.reserve(count)?,
             payload: arena.alloc(arena.remaining(), 1)?,
         })
     }
@@ -369,10 +383,10 @@ fn rebind<'a>(
         return Ok(None);
     }
     let mut bytes = Scratch::new(payload);
-    let nodes = scratch.alloc_slice::<MaybeUninit<Node>>(saved.len())?;
+    let nodes = scratch.reserve::<Node>(saved.len())?;
     for (node, was) in nodes.iter_mut().zip(saved) {
         let text = bytes.alloc(was.len, 1)?;
-        bytes.alloc_slice::<Placed>(was.glyphs)?;
+        bytes.alloc(was.glyphs * core::mem::size_of::<Placed>(), core::mem::align_of::<Placed>())?;
         let value = match was.binding {
             Some(at) if at == start => body,
             Some(at) => {
@@ -399,7 +413,7 @@ fn shared_bucket(screen: &Screen<'_>, scratch: &mut Scratch<'_>) -> Result<bool,
     if sizes.clone().all(|px| f32::from(bucket(px)) == px * 16.0) {
         return Ok(false);
     }
-    let sorted = scratch.alloc_slice::<f32>(sizes.clone().count())?;
+    let sorted = scratch.filled(sizes.clone().count(), 0.0f32)?;
     for (slot, size) in sorted.iter_mut().zip(sizes) { *slot = size; }
     sorted.sort_unstable_by(f32::total_cmp);
     Ok(sorted.windows(2).any(|pair| pair[0] != pair[1] && bucket(pair[0]) == bucket(pair[1])))
@@ -520,7 +534,7 @@ impl TextMeasurer for Text<'_, '_> {
             let (bytes, run) = rest.split_at(rest.len().saturating_sub(4));
             let mut bits = [0u8; 4];
             bits.copy_from_slice(run);
-            let glyphs = scratch.alloc_slice::<Placed>(bytes.len() / 12)?;
+            let glyphs = scratch.filled(bytes.len() / 12, Placed { glyph: 0, fallback: 0, x: 0.0, baseline: 0.0 })?;
             for (out, chunk) in glyphs.iter_mut().zip(bytes.as_chunks::<12>().0) {
                 let [g, x, y] = chunk.as_chunks::<4>().0 else { continue };
                 *out = Placed {

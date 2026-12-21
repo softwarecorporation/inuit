@@ -145,7 +145,7 @@ fn measure(case: &Case, font: &[u8], index: u32, out: &mut Vec<Measure>) {
         let laid = inuit_layout::layout(&screen, case.size.0 * case.scale, case.size.1 * case.scale, &mut SingleFace(&face), scratch).expect("the screen is laid out");
         guest[1].push(begin.elapsed().as_secs_f64() * 1e6);
         let begin = Instant::now();
-        let records = scratch.alloc_slice::<DrawRecord>(screen.nodes.len() * 32 + 64).expect("room for the records");
+        let records = scratch.filled(screen.nodes.len() * 32 + 64, DrawRecord::fill([0.0; 4], [0.0; 4], 0)).expect("room for the records");
         let mut masks = ScratchMasks::new(&face, scratch).expect("room for the masks");
         let pictures = pages(screen.images, scratch);
         let mut held = Held(screen.images);
@@ -279,11 +279,7 @@ impl ImageSource for Held<'_> {
 
 /// One page for each picture a screen's context holds.
 fn pages<'a>(images: &'a [inuit_core::tree::Image<'a>], scratch: &mut Scratch<'a>) -> &'a mut [RgbaPage<'a>] {
-    let pages = scratch.alloc_slice::<RgbaPage<'_>>(images.len()).expect("room for the pages");
-    for (page, held) in pages.iter_mut().zip(images) {
-        *page = RgbaPage { width: held.width, height: held.height, pixels: held.pixels };
-    }
-    pages
+    scratch.init_with(images.len(), |at| RgbaPage { width: images[at].width, height: images[at].height, pixels: images[at].pixels }).expect("room for the pages")
 }
 
 /// Runs a stage until at least 20 runs are made and a fifth of a second has

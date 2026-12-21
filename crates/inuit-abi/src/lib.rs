@@ -341,6 +341,7 @@ pub struct SceneExport {
 
 /// One page of a scene, as [`inuit_export_scene`] describes it and
 /// [`inuit_paint`] reads it.
+#[derive(Default, Clone, Copy)]
 #[repr(C)]
 pub struct PageExport {
     /// [`MASK`] for a page of glyph masks, or [`PICTURE`] for a page of a picture.
@@ -596,7 +597,7 @@ fn export_scene(request: &RenderRequest, scene: Scene<'_>, scratch: &mut Scratch
     (export.masks, export.pictures) = (scene.masks.len() as u32, scene.pictures.len() as u32);
     let count = scene.masks.len() + scene.pictures.len();
     if count > 0 {
-        let descriptions = match scratch.alloc_slice::<PageExport>(count) {
+        let descriptions = match scratch.filled(count, PageExport::default()) {
             Ok(descriptions) => descriptions,
             Err(full) => return Err(needed(full, export)),
         };
@@ -719,14 +720,9 @@ impl PageSource for Described<'_> {
 /// One page for each picture the context holds. No file can be read inside a
 /// guest.
 fn pages<'a>(images: &'a [inuit_core::tree::Image<'a>], scratch: &mut Scratch<'a>, report: &mut RenderReport) -> Result<&'a mut [RgbaPage<'a>], u32> {
-    let pages = match scratch.alloc_slice::<RgbaPage<'_>>(images.len()) {
-        Ok(pages) => pages,
-        Err(full) => return Err(no_room(full, report)),
-    };
-    for (page, held) in pages.iter_mut().zip(images) {
-        *page = RgbaPage { width: held.width, height: held.height, pixels: held.pixels };
-    }
-    Ok(pages)
+    // Every page is a whole value as it is handed out: no page holds a
+    // reference to nothing while it waits to be written.
+    scratch.init_with(images.len(), |at| RgbaPage { width: images[at].width, height: images[at].height, pixels: images[at].pixels }).map_err(|full| no_room(full, report))
 }
 
 /// Names the pictures the context holds by their position.
