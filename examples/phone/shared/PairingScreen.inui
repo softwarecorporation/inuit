@@ -20,7 +20,7 @@ list inset
     span text-xs font-semibold text-zinc-600
       "Pairing code"
     input bind="code" placeholder="XXXX-XXXX"
-    button @click="pair" disabled="{pairing}"
+    button @click="pair" disabled={pairing}
       hstack gap-3
         span font-medium text-zinc-900
           "{buttonTitle}"
