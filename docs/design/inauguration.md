@@ -713,6 +713,19 @@ line and passes. The cases are in
 [`floats.rs`](../../crates/inuit-core/tests/common/floats.rs), which the test of
 the guest reads too.
 
+**In the code of the guest.** The same arithmetic is compared again as the
+compiler writes it for `x86_64-unknown-none`, in
+[`inauguration-float-guest.rs`](../../crates/inuit-abi/tests/inauguration-float-guest.rs).
+The guest has no instruction for a float that this code could use, so these are
+whole numbers there too. The harness reads in its kind 13 one case in thirty of
+those the Mac test reads, 346,069 calls, and finds no difference in any bit of
+any result, the numbers that are not numbers included. The object has no data
+and no relocation.
+
+```sh
+cargo test -p inuit-core --test inauguration-float -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-float-guest -j 2 -- --nocapture
+```
 
 ### The entry of the guest moved too
 
@@ -1005,9 +1018,10 @@ the steps of a binding, the addresses of the items of a list and the hidden
 text of a field in step 3 are written in Inauguration. In step 6, so are the
 entry of the guest for the editing and the names of the keys, which are the
 first part of `inuit_key`. They pass the check of numbers on the Mac. The
-editing, its entry, the list that grows in an arena, the strings of the JSON
-reader, the steps of a binding, the addresses of the items of a list and the
-hidden text of a field pass it in the code of the guest too. Their Rust stays
+editing, its entry, the list that grows in an arena, the strings and the
+arithmetic of a number of the JSON reader, the steps of a binding, the addresses
+of the items of a list and the hidden text of a field pass it in the code of the
+guest too. Their Rust stays
 until the check has passed in the guest itself.
 
 ## How a step is checked
