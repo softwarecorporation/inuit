@@ -197,7 +197,8 @@ again in [`inaug/scratch.in`](../../inaug/scratch.in), bound by
 [`scratch.rs`](../../crates/inuit-inaug/src/scratch.rs) and compared with the
 Rust by
 [`inauguration-scratch.rs`](../../crates/inuit-core/tests/inauguration-scratch.rs).
-The list that grows in an arena, `ScratchVec`, is not part of this piece.
+The list that grows in an arena, `ScratchVec`, is a piece of its own, under
+[The list that grows in an arena moved the same way](#the-list-that-grows-in-an-arena-moved-the-same-way).
 
 An arena is three words in memory the caller lends: the address of the first
 byte of the block, the address after its last byte, and the address of the
@@ -567,6 +568,73 @@ cargo test -p inuit-core --test inauguration-mask -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-mask-guest -j 2 -- --nocapture
 ```
 
+### The list that grows in an arena moved the same way
+
+A reader keeps the items of a list in a list that grows while it reads them.
+`ScratchVec` of [`scratch.rs`](../../crates/inuit-core/src/scratch.rs) is written
+again in [`inaug/list.in`](../../inaug/list.in), bound by
+[`list.rs`](../../crates/inuit-inaug/src/list.rs) and compared with the Rust by
+[`inauguration-list.rs`](../../crates/inuit-core/tests/inauguration-list.rs).
+
+A list is five words in memory the caller lends:
+
+- the address of its block of items in the arena;
+- how many items the block has room for;
+- how many items the list holds;
+- the size of one item in bytes;
+- the alignment of one item.
+
+| Function in `inaug/list.in` | Arguments | Returns |
+| --- | --- | --- |
+| `inuit-list-open` | `arena`, `list`, `count`, `size`, `align`, `needed` | 0 after it has opened a list with room for `count` items, or 3. |
+| `inuit-list-push` | `arena`, `list`, `value`, `needed` | 0 after it has appended the item whose bytes are at `value`, or 3. |
+
+Each returns 3 when the arena has not the room, with the size it needed through
+`needed`, as `Full` gives it in the Rust. A size that does not fit a word needs
+the largest size there is. A list that was not opened has nothing written to its
+words, and a push that failed leaves the list as it was.
+
+When the block is full, the list takes a block twice the size from the arena,
+one item for an empty list, and copies its items into it. The old block stays
+used. So the arena holds the same bytes as after the Rust, and the block of the
+list lies at the same place.
+
+**How it is checked.** The Rust list is asked to do what the plan of a case
+says, step by step, and each step is given to the port to repeat in an arena of
+the same size. The test compares 48,425 steps and finds no difference:
+
+- items of twelve kinds: of one, two, four, eight, sixteen and thirty-two
+  bytes; of three, ten and twenty-four bytes, which are not a power of two; an
+  item of no bytes; and an item aligned to thirty-two bytes;
+- lists opened with room for no item to eight, and up to seventeen items pushed
+  into them, so that every block from one item to thirty-two is taken;
+- arenas with exactly enough room for every block, and with one byte too little
+  for each block a list takes;
+- bytes handed out before the list is opened, so that its first block does not
+  start on the alignment of its items;
+- the largest capacities a word can hold, which need the largest size there is
+  unless the item has no bytes;
+- 4,000 lists from a fixed seed, in arenas of every size around what they need.
+
+After every step the port must give the same code and the same size needed, its
+five words must hold the same block, room, number of items, size and
+alignment, and the same bytes must be handed out with the arena holding the same
+bytes. The comparison found one fault in the first writing of the port: a
+capacity near the largest word was checked by a division, which has a sign, so
+a size that had wrapped passed as one that fits. It is now checked by
+multiplying the halves of the two numbers.
+
+The room a list needs depends on where the arena starts, since an item must be
+aligned. So the arena is cut from a block aligned to 64 bytes on every side:
+an allocator promises no such alignment, and a block lent by one gave a
+different answer for an item aligned to thirty-two bytes.
+
+The Rust copies only the fields of an item and leaves any padding between them
+as it was, so the items compared have no padding. Without the library the test
+prints one line and passes. The cases and what the Rust gives for each step are
+in [`lists.rs`](../../crates/inuit-core/tests/common/lists.rs), which the test
+of the guest reads too.
+
 ### The entry of the guest moved too
 
 A guest edits a field through `inuit_edit`, which
@@ -848,15 +916,15 @@ Space in a guest with no operating system.
 | 6 | `inuit-abi`, `inuit-payload` | 1,380 / 2,742 and 22 / 22 | Last among the crates a guest uses. The seven functions, their offsets and the ownership of memory do not change. | The binary for a target with no operating system, its relocations, its stack, the keycap fixture, the cache and the start of Space's guest. |
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | Compare GPU and software pictures on real devices with the current tolerance. Check typing, focus and composition. |
 
-The editing of a field, the colours, the working memory, the strings of the
-JSON reader, the steps of a binding, the addresses of the items of a list and
-the hidden text of a field in step 3 are written in Inauguration. In step 6, so
-are the entry of the guest for the editing and the names of the keys, which are
-the first part of `inuit_key`. They pass the check of numbers on the Mac. The
-editing, its entry, the strings of the JSON reader, the steps of a binding, the
-addresses of the items of a list and the hidden text of a field pass it in the
-code of the guest too. Their Rust stays until the check has passed in the guest
-itself.
+The editing of a field, the colours, the working memory, the list that grows in
+an arena, the strings of the JSON reader, the steps of a binding, the addresses
+of the items of a list and the hidden text of a field in step 3 are written in
+Inauguration. In step 6, so are the entry of the guest for the editing and the
+names of the keys, which are the first part of `inuit_key`. They pass the check
+of numbers on the Mac. The editing, its entry, the strings of the JSON reader,
+the steps of a binding, the addresses of the items of a list and the hidden
+text of a field pass it in the code of the guest too. Their Rust stays until the
+check has passed in the guest itself.
 
 ## How a step is checked
 

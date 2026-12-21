@@ -1,0 +1,163 @@
+// The list that grows in an arena, written in Inauguration.
+//
+// This is `ScratchVec` of crates/inuit-core/src/scratch.rs, written again in
+// Inauguration so that Rust can call it through C and compare every result. A
+// reader keeps the items of a list in such a growing list while it reads them.
+//
+// A list is five words that the caller lends at `list`:
+//
+// - `list[0]` is the address of its block of items in the arena;
+// - `list[1]` is how many items the block has room for;
+// - `list[2]` is how many items the list holds;
+// - `list[3]` is the size of one item in bytes;
+// - `list[4]` is the alignment of one item.
+//
+// The arena is the three words that `inaug/scratch.in` describes. This file
+// takes bytes from the arena with a function of its own and does not import that
+// file: two libraries cannot both hold the functions of one file, because the
+// tests link them into one program.
+//
+// Each function returns 0 when it has done its work. It returns 3 when the
+// arena has not the room, with the size it needed through `needed`, as `Full`
+// gives it in the Rust. A size that does not fit a word needs the largest size
+// there is. Nothing else is written, nothing is allocated, and the arena holds
+// the same bytes as it does after the Rust.
+//
+// Every argument and every result is a 64-bit integer.
+
+// Takes `len` bytes aligned to `align` from the arena, as `Scratch::alloc` does
+// in the Rust. An `align` that is not a power of two, zero included, is refused
+// with the largest size there is written through `needed`. Returns the address
+// of the block, or 0 when the arena has not the room.
+fn list-room(arena: Int, len: Int, align: Int, needed: Int) -> Int {
+  if align == 0 {
+    needed[0] = 0 - 1;
+    return 0;
+  }
+  if (align & (align - 1)) != 0 {
+    needed[0] = 0 - 1;
+    return 0;
+  }
+  let next = arena[2];
+  let skip = (0 - next) & (align - 1);
+  // Check the space before adding the length to the address. A Rust
+  // length with its top bit set cannot fit in any slice.
+  let room = arena[1] - next;
+  if len >= 0 {
+    if len <= room - skip {
+      let start = next + skip;
+      arena[2] = start + len;
+      return start;
+    }
+  }
+  // Used and skip each fit in 63 bits, so only the last addition can
+  // wrap. Flip the top bit to compare unsigned sizes as signed Ints.
+  let offset = next - arena[0] + skip;
+  let total = offset + len;
+  let high = 1 << 63;
+  if (total ^ high) < (offset ^ high) {
+    needed[0] = 0 - 1;
+  } else {
+    needed[0] = total;
+  }
+  return 0;
+}
+
+// True when `count` times `size` does not fit in a word of 64 bits without a
+// sign. Both are split into halves of 32 bits, which a word with a sign can
+// multiply, and the product is assembled from the four products of the halves.
+// A division would not do here: its result has a sign, and a product that has
+// wrapped divides as if it had not.
+fn list-too-large(count: Int, size: Int) -> Int {
+  let half = 4294967295;
+  let count-high = (count >> 32) & half;
+  let count-low = count & half;
+  let size-high = (size >> 32) & half;
+  let size-low = size & half;
+  // The top halves together reach beyond the word.
+  if count-high != 0 {
+    if size-high != 0 {
+      return 1;
+    }
+  }
+  let first = count-high * size-low;
+  let second = count-low * size-high;
+  let third = ((count-low * size-low) >> 32) & half;
+  if ((first >> 32) & half) != 0 {
+    return 1;
+  }
+  if ((second >> 32) & half) != 0 {
+    return 1;
+  }
+  if (first & half) + (second & half) + third >= 4294967296 {
+    return 1;
+  }
+  return 0;
+}
+
+// Opens a list with room for `count` items of `size` bytes, each aligned to
+// `align`, as `ScratchVec::with_capacity` does in the Rust. When the arena has
+// not the room, nothing is written to the list.
+fn inuit-list-open(arena: Int, list: Int, count: Int, size: Int, align: Int, needed: Int) -> Int {
+  // A size that does not fit a word is refused before any byte is taken. An
+  // item of no bytes never makes the size too large.
+  if list-too-large(count, size) == 1 {
+    needed[0] = 0 - 1;
+    return 3;
+  }
+  let block = list-room(arena, count * size, align, needed);
+  if block == 0 {
+    return 3;
+  }
+  list[0] = block;
+  list[1] = count;
+  list[2] = 0;
+  list[3] = size;
+  list[4] = align;
+  return 0;
+}
+
+// Copies `len` bytes from `from` to `out`, which must not overlap it.
+fn list-copy(out: Int, from: Int, len: Int) -> Int {
+  let at = 0;
+  while at < len {
+    // The byte is read into its own place before the store: on the Mac
+    // Inauguration `0.9.322` loses the first argument of a call when the second
+    // is a call.
+    let byte = load8(from + at);
+    store8(out + at, byte);
+    at = at + 1;
+  }
+  return 0;
+}
+
+// Appends to the list the item whose `size` bytes are at `value`, as `push` does
+// in the Rust. When the block is full, the list takes a block twice the size
+// from the arena, one item for an empty list, and copies its items into it. The
+// old block stays used. When the arena has not the room, the list is as it was.
+fn inuit-list-push(arena: Int, list: Int, value: Int, needed: Int) -> Int {
+  let size = list[3];
+  let count = list[2];
+  if count == list[1] {
+    let double = count + count;
+    if double < 1 {
+      double = 1;
+    }
+    if list-too-large(double, size) == 1 {
+      needed[0] = 0 - 1;
+      return 3;
+    }
+    let bytes = double * size;
+    let next = list-room(arena, bytes, list[4], needed);
+    if next == 0 {
+      return 3;
+    }
+    list-copy(next, list[0], count * size);
+    list[0] = next;
+    list[1] = double;
+  }
+  let block = list[0];
+  list-copy(block + count * size, value, size);
+  list[2] = count + 1;
+  return 0;
+}
