@@ -372,6 +372,11 @@ way.
 The scene writes no record for a transparent fill without a border. A field
 with that fill still draws its outline, text and caret.
 
+A node that lies outside the screen writes no record: the list of 320 rows
+of the companion screen keeps only the rows that reach the viewport, and the
+glyphs of the others are not looked for in the atlas. Room is left for a focus
+ring and for a glyph that overhangs its line.
+
 Before handing the list to a painter, `inuit-scene` removes a draw when a
 later opaque rectangle and its clip both contain the whole draw. Only square,
 borderless fills on whole pixels qualify: a rounded or fractional edge can
