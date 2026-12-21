@@ -3,6 +3,7 @@ name = "inuit-gpu"
 description = "Draws an Inuit scene with Metal, from the same records the processor draws"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 inuit-scene = { path = "../inuit-scene" }

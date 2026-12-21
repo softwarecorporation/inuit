@@ -3,6 +3,7 @@ name = "inuit-crepus"
 description = "Lowers an .inui file in the Crepus format to View IR, on a host with a standard library"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 crepuscularity-core.workspace = true

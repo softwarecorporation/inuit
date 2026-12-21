@@ -3,6 +3,7 @@ name = "inuit-abi"
 description = "A narrow C interface over the core of Inuit, for a guest that is not written in Rust"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 inuit-core = { path = "../inuit-core" }

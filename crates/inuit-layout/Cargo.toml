@@ -3,6 +3,7 @@ name = "inuit-layout"
 description = "Gives every node of an Inuit screen its rectangle, without a standard library"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 inuit-core = { path = "../inuit-core" }

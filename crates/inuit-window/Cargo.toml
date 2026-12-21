@@ -3,6 +3,7 @@ name = "inuit-window"
 description = "Shows an Inuit screen in a window on macOS, drawn with Metal"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 inuit-gpu = { path = "../inuit-gpu" }

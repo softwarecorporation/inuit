@@ -3,6 +3,7 @@ name = "inuit-text"
 description = "Text for Inuit without a standard library: font metrics, line breaking and glyph masks"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 ttf-parser = { version = "0.25.1", default-features = false, features = ["no-std-float", "variable-fonts"] }

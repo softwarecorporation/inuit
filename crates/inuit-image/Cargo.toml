@@ -3,6 +3,7 @@ name = "inuit-image"
 description = "Reads PNG and JPEG pictures for Inuit, without an operating system"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }

@@ -3,6 +3,7 @@ name = "inuit-soft"
 description = "Draws an Inuit scene with the processor alone, into memory the caller owns"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 inuit-core = { path = "../inuit-core" }

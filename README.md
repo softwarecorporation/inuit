@@ -73,5 +73,9 @@ Inuit is built from a study of existing renderers. The studies live under
 
 ## Repository
 
-`softwarecorporation/inuit`, a public repository. Third-party code is listed
-in `THIRD_PARTY.md`. Inuit declares no licence of its own yet.
+`softwarecorporation/inuit`, a public repository.
+
+Inuit's own code is under the ISC licence, whose text is in [`LICENSE`](LICENSE).
+The same code is also used by Inauguration, under that repository's licence,
+MPL-2.0. Third-party code is listed in `THIRD_PARTY.md`, and each part of it is
+under MIT, Apache-2.0, ISC or BSD.
