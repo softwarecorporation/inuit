@@ -20,14 +20,17 @@ fn contains([x, y, w, h]: [f32; 4], [a, b, width, height]: [f32; 4]) -> bool {
 }
 
 pub(super) fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
-    // Mark in place. Only a solid fill walks its predecessors, so a long
-    // run of glyphs without a cover takes a single scan.
+    // A fill starting below every earlier top edge cannot contain a draw.
+    // This keeps a stack of opaque rows linear even with many glyphs per row.
     const HIDDEN: u32 = 1 << 31;
-    let mut prefix = &mut *records;
+    let mut lowest_top = f32::NEG_INFINITY;
     let mut changed = false;
-    while let Some((cover, earlier)) = prefix.split_last_mut() {
-        if solid(cover) {
-            for draw in earlier.iter_mut() {
+    for i in 0..records.len() {
+        let (earlier, rest) = records.split_at_mut(i);
+        let Some(cover) = rest.first() else { break };
+        let top = cover.rect[1];
+        if top <= lowest_top && solid(cover) {
+            for draw in earlier {
                 if matches!(draw.op, op::RECT | op::BLIT | op::IMAGE)
                     && contains(cover.rect, draw.rect)
                     && contains(cover.clip, draw.rect)
@@ -37,7 +40,7 @@ pub(super) fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize
                 }
             }
         }
-        prefix = earlier;
+        lowest_top = lowest_top.max(top);
     }
     if !changed {
         return records.len();
