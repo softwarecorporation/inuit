@@ -135,7 +135,7 @@ The same list feeds three backends.
 | --- | --- | --- |
 | The processor, `inuit-soft` | Everywhere, and alone in Space's guest | Built and tested |
 | Metal | macOS, iOS and Mac Catalyst | Built, shown in a window on macOS and in a view of a host app on Mac Catalyst |
-| Vulkan | Linux and Windows cross-checked, macOS tested with MoltenVK, Android | Offscreen with feature `vulkan`. On Android the same shader presents on the surface of a window, which is written and has not run |
+| Vulkan | Linux and Windows cross-checked, macOS tested with MoltenVK, Android | Offscreen with feature `vulkan`. On Android the same shader presents on the surface of a window, shown in a host app on the Android emulator |
 
 [`vulkan::Renderer`](../../crates/inuit-gpu/src/vulkan.rs) calls Vulkan through
 `ash`. One compute invocation owns one pixel and walks the 64-byte records in
@@ -301,14 +301,15 @@ Rover sends: one object, keys sorted, and a new `id` for each.
    its own language, directly with Objective-C, Objective-C++ or Kotlin, or
    through the library of Inauguration for any language, so the view layer of
    each phone has a plain C interface.
-   *Done for iOS and not run on a phone.* `inuit-ios` draws a screen in a
-   view of a UIKit program, on iOS and Mac Catalyst, and `inuit-android` on the
-   surface of an Android program. Each has a plain C interface, which
+   *Done for iOS and Android, and run on Mac Catalyst and on the Android
+   emulator, not on a phone.* `inuit-ios` draws a screen in a view of a UIKit
+   program, on iOS and Mac Catalyst, and `inuit-android` on the surface of an
+   Android program. Each has a plain C interface, which
    [`phones.md`](phones.md) describes. Rover's companion screen and pairing
-   screen were drawn in a host app for Mac Catalyst, in Geist, and a click and
-   real typing reached the app as event lines. Still to do: run on a phone and
-   in a simulator, exercise the keyboard of a phone and an input method, and
-   build and run the Android library.
+   screen were drawn in a host app for Mac Catalyst and in a host app on the
+   Android emulator, in Geist, and a click, the keys of the keyboard of the
+   emulator and real typing reached the app as event lines. Still to do: run on
+   a phone and in a simulator, and exercise an input method that composes text.
 5. **Serve Space.** A narrow C interface over the core, a payload and its
    manifest are written and built, and Space's packager applies the payload's
    base-relative fixups. Space ran the payload of 2026-12-21 in an x86_64
