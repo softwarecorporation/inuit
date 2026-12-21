@@ -465,7 +465,11 @@ it needs.
    it. It resolves every `if`, every `forEach` and every bound text, and refuses
    an expression that is not a plain path. A path is names joined by dots,
    and an item of a list may be named by its position, as in `items[1]` and
-   `items.1`. It draws stacks, text, buttons, spacers, dividers, scrolling
+   `items.1`. A step holds one position at most, and brackets that hold
+   anything but a whole number make a binding malformed: `query[bad]` is
+   refused in a text and in an input, and is never read as the bare name
+   `query`. Whoever keeps the state of a field writes nothing through such a
+   binding. It draws stacks, text, buttons, spacers, dividers, scrolling
    boxes, lists, and an input with its value or its
    placeholder, and a picture. It refuses any other kind of node by name.
    A binding that the data does not hold draws nothing for the node that
