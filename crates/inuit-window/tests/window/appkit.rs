@@ -238,14 +238,14 @@ pub(super) fn run() {
     // An input method is told what the program reported of its field at the
     // last frame: its selection and its text, counted in UTF-16 units.
     let asked = Rc::new(RefCell::new(Vec::new()));
-    let reported = Rc::new(RefCell::new(Field { text: "😀abc".into(), caret: 5, anchor: 2, marked: None }));
+    let reported = Rc::new(RefCell::new(Field { text: "😀abcde".into(), caret: 5, anchor: 2, marked: None }));
     let window = Window::open(Options { size: (200.0, 100.0), title: "Inuit field test".into() }, Box::new(WithField(Rc::clone(&asked), Rc::clone(&reported)))).unwrap();
     assert!(window.draw(), "the first draw draws");
     let client = window.text_input();
     let text = |range: NSRange| unsafe { client.attributedSubstringForProposedRange_actualRange(range, std::ptr::null_mut()) }.map(|text| text.string().to_string());
     let mut actual = NSRange::new(usize::MAX, 0);
     let part = unsafe { client.attributedSubstringForProposedRange_actualRange(NSRange::new(4, 10), &mut actual) }.map(|text| text.string().to_string());
-    assert_eq!((part, actual), (Some("c".into()), NSRange::new(4, 1)), "a range past the end of the text stops there");
+    assert_eq!((part, actual), (Some("cde".into()), NSRange::new(4, 3)), "a range past the end of the text stops there");
     assert_eq!(client.selectedRange(), NSRange::new(2, 3), "the selection is in UTF-16 units");
     assert_eq!(text(NSRange::new(0, 3)), Some("😀a".into()), "positions count UTF-16 units");
     assert_eq!(text(none), None, "no range is proposed");
@@ -260,15 +260,16 @@ pub(super) fn run() {
         assert_eq!(text(NSRange::new(2, 1)), Some("你".into()), "the composition is in the text at once");
         client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("你好"), NSRange::new(2, 0), none);
         assert!(client.markedRange() == NSRange::new(2, 2) && client.selectedRange() == NSRange::new(4, 0), "a new composition replaces the one before it");
-        assert_eq!(text(NSRange::new(0, 6)), Some("😀a你好c".into()));
+        assert_eq!(text(NSRange::new(0, 6)), Some("😀你好de".into()));
         client.insertText_replacementRange(&NSString::from_str("日本"), none);
         assert!(!client.hasMarkedText() && client.selectedRange() == NSRange::new(4, 0), "confirmed text ends the composition");
-        assert_eq!(text(NSRange::new(0, 5)), Some("😀a日本".into()));
+        assert_eq!(text(NSRange::new(0, 6)), Some("😀日本de".into()));
         client.insertText_replacementRange(&NSString::from_str("X"), NSRange::new(0, 2));
-        assert_eq!(text(NSRange::new(0, 5)), Some("Xa日本c".into()), "text goes where the system says");
+        assert_eq!(text(NSRange::new(0, 5)), Some("X日本de".into()), "text goes where the system says");
         assert_eq!(client.selectedRange(), NSRange::new(1, 0));
         client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("か"), NSRange::new(1, 0), NSRange::new(3, 2));
         assert!(client.markedRange() == NSRange::new(3, 1) && client.selectedRange() == NSRange::new(4, 0), "a composition goes where the system says");
+        assert_eq!(text(NSRange::new(0, 5)), Some("X日本か".into()));
         client.unmarkText();
         assert!(!client.hasMarkedText());
     }
