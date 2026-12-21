@@ -1,0 +1,533 @@
+package software.corporation.inuit
+
+import android.content.Context
+import android.graphics.Matrix
+import android.util.AttributeSet
+import android.view.KeyEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.CursorAnchorInfo
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import android.widget.OverScroller
+import kotlin.math.hypot
+
+/**
+ * A screen that Inuit draws with Vulkan on the surface of this view.
+ *
+ * The app gives the screen once, with [show], and its data with [setData]. Each
+ * event of the screen reaches [onEvent] as one JSON object on one line, on the
+ * main thread. The view forwards its touches and its keyboard to Inuit. The
+ * app forwards nothing.
+ *
+ * A finger that drags the screen scrolls it, as a wheel scrolls a box on a
+ * Mac, and a fling continues the scroll until it slows down or a new touch
+ * begins. A touch that moved is no tap.
+ *
+ * The view keeps the screen clear of the bars of the system, so that the screen
+ * starts below the status bar and ends above the bar of the gestures. An app
+ * that lays the view out inside a window that already keeps clear of them loses
+ * nothing: the view then gets no bars to keep clear of.
+ *
+ * The surface of the view goes away when its window is hidden and is made anew
+ * when the window returns. The view then gives the same screen to the new
+ * surface, so the screen keeps its data, the text of its fields and their focus.
+ * When the view leaves its window for good, as when its activity is made again
+ * as the phone turns, the screen ends: the app shows it again and gives the
+ * data again.
+ *
+ * The app adds this one file to its module and puts `libinuit_android.so` for
+ * each ABI into `jniLibs`. The name of this class decides the names of the
+ * native functions, so it keeps its package.
+ */
+open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceView(context, attrs), SurfaceHolder.Callback {
+    /** The screen Inuit draws, or 0 when no surface shows it. */
+    private var handle = 0L
+    /** The screen while the view has no surface, waiting for the next one. */
+    private var kept = 0L
+    private var shown: Shown? = null
+    private val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+
+    private class Shown(
+        val source: ByteArray,
+        val sans: ByteArray,
+        val bold: ByteArray,
+        val mono: ByteArray,
+        val scale: Float,
+    )
+
+    init {
+        holder.addCallback(this)
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    /** Gives Inuit the screen to draw: an `.inui` file or View IR as JSON.
+     *
+     * [sans] is the font every text is drawn with, [bold] draws the heavier
+     * weights when that font is not variable, and [mono] draws the monospace
+     * family. Each may be empty, and then Inuit takes the font of the phone.
+     * [scale] is the device pixels of the surface for each point of the
+     * screen, which is the density of the display.
+     *
+     * The screen has no data until [setData] gives it some. It is shown when
+     * the view has a surface. Calling this again ends the screen and shows a
+     * new one. */
+    fun show(source: ByteArray, sans: ByteArray, bold: ByteArray, mono: ByteArray) {
+        close()
+        shown = Shown(source, sans, bold, mono, resources.displayMetrics.density)
+        attachIfReady()
+    }
+
+    /** Gives the screen new data: one JSON object. Returns 0 when it was laid
+     * out again, 1 when the bytes were the same as before, and -1 when they are
+     * not a JSON object. */
+    fun setData(data: ByteArray): Int {
+        val screen = handle
+        if (screen == 0L) {
+            // No screen is made yet to read the data. It is kept for the screen that is made, and only a JSON object is kept.
+            if (pendingData?.contentEquals(data) == true) return 1
+            if (!isObject(data)) return -1
+            pendingData = data
+            return 0
+        }
+        return nativeSetData(screen, data).also { draw() }
+    }
+
+    private fun isObject(data: ByteArray): Boolean = try {
+        org.json.JSONObject(data.toString(Charsets.UTF_8))
+        true
+    } catch (_: org.json.JSONException) {
+        false
+    }
+
+    /** Ends the screen. The view shows nothing until [show] is called again. */
+    fun close() {
+        shown = null
+        pendingData = null
+        hadFocus = false
+        if (handle != 0L) {
+            nativeDetach(handle)
+            handle = 0L
+        }
+        if (kept != 0L) {
+            nativeRelease(kept)
+            kept = 0L
+        }
+    }
+
+    /** Receives one JSON object on one line for each event of the screen. The
+     * app overrides it, or passes a function to [setOnEvent]. */
+    open fun onEvent(line: String) {
+        onEvent?.invoke(line)
+    }
+
+    private var onEvent: ((String) -> Unit)? = null
+
+    /** Sets the function that receives each event of the screen. */
+    fun setOnEvent(handler: (String) -> Unit) {
+        onEvent = handler
+    }
+
+    private var pendingData: ByteArray? = null
+
+    private external fun nativeAttach(surface: android.view.Surface, scale: Float, source: ByteArray, sans: ByteArray, bold: ByteArray, mono: ByteArray): Long
+    private external fun nativePark(handle: Long): Long
+    private external fun nativeDetach(handle: Long)
+    private external fun nativeReattach(surface: android.view.Surface, kept: Long): Long
+    private external fun nativeRelease(kept: Long)
+    private external fun nativeSetFrame(handle: Long, width: Int, height: Int)
+    private external fun nativeSetData(handle: Long, data: ByteArray): Int
+    private external fun nativeFrame(handle: Long): Int
+    private external fun nativePending(handle: Long): Boolean
+    private external fun nativeTap(handle: Long, x: Float, y: Float)
+    private external fun nativeScroll(handle: Long, x: Float, y: Float, dx: Float, dy: Float)
+    private external fun nativeLeave(handle: Long)
+    private external fun nativeText(handle: Long, text: ByteArray)
+    private external fun nativeComposing(handle: Long, text: ByteArray, cursor: Int)
+    private external fun nativeUnmark(handle: Long)
+    private external fun nativeKey(handle: Long, key: Int)
+    private external fun nativeSelection(handle: Long, selection: IntArray, composing: IntArray): Boolean
+    private external fun nativeCaret(handle: Long, rect: FloatArray): Boolean
+
+    /** Shows the screen on the surface of this view: the screen that was kept
+     * when the last surface went away, or a new one. */
+    private fun attachIfReady() {
+        val screen = shown ?: return
+        val surface = holder.surface ?: return
+        if (!holder.surface.isValid || handle != 0L) return
+        val kept = kept
+        this.kept = 0L
+        handle = if (kept != 0L) {
+            nativeReattach(surface, kept)
+        } else {
+            nativeAttach(surface, screen.scale, screen.source, screen.sans, screen.bold, screen.mono)
+        }
+        pendingData?.let { setData(it) }
+        pendingData = null
+        draw()
+    }
+
+    /** Draws the screen on the next frame of the display if something changed.
+     * Inuit does not wait for the graphics processor, so this is repeated on
+     * each frame until the picture of the screen has reached the surface. */
+    private fun draw() {
+        val screen = handle
+        if (screen == 0L) return
+        postOnAnimation {
+            if (handle == screen) {
+                val drew = nativeFrame(screen)
+                tellKeyboard(drew != 0)
+                if (nativePending(screen)) draw()
+            }
+        }
+    }
+
+    /** Whether a field had the focus after the last frame, and whether a tap
+     * was forwarded that no frame has read yet. */
+    private var hadFocus = false
+    private var tapped = false
+
+    /** Tells the input method where the caret is after a frame. The keyboard
+     * comes up after a frame that read a tap and found a field with the focus,
+     * and goes away when the field loses it. The screen says a field has the
+     * focus by reporting a caret. */
+    private fun tellKeyboard(drew: Boolean) {
+        val screen = handle
+        val selection = IntArray(2)
+        val composing = IntArray(2)
+        val hasFocus = screen != 0L && nativeSelection(screen, selection, composing)
+        if (hasFocus) {
+            keyboard.updateSelection(this, minOf(selection[0], selection[1]), maxOf(selection[0], selection[1]), composing[0], composing[1])
+            val rect = FloatArray(4)
+            if (nativeCaret(screen, rect)) {
+                val at = IntArray(2)
+                getLocationOnScreen(at)
+                // The rectangle of the caret is in points and the origin of the view is in pixels of the screen.
+                val left = at[0] + rect[0] * density
+                val top = at[1] + rect[1] * density
+                // The coordinates are those of the screen, so the transform is the identity.
+                val info = CursorAnchorInfo.Builder()
+                    .setMatrix(Matrix())
+                    .setInsertionMarkerLocation(left + rect[2] * density, top, top, top + rect[3] * density, 0)
+                    .build()
+                keyboard.updateCursorAnchorInfo(this, info)
+            }
+        } else if (hadFocus && hasFocus()) {
+            keyboard.hideSoftInputFromWindow(windowToken, 0)
+        }
+        hadFocus = hasFocus
+        if (!drew) {
+            // The frame drew nothing, so it has not read the tap yet. The tap waits for the frame that reads it.
+            return
+        }
+        val show = tapped
+        tapped = false
+        if (hasFocus && show) keyboard.showSoftInput(this, 0)
+    }
+
+    /** The bars of the system that the view keeps clear of, in pixels: the
+     * status bar and the cutout of the display above, the bar of the gestures
+     * below. The keyboard is not among them, because the window itself grows
+     * smaller for it. */
+    private var left = 0
+    private var top = 0
+    private var right = 0
+    private var bottom = 0
+
+    override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
+        val given = super.onApplyWindowInsets(insets)
+        val bars = given.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        if (bars.left == left && bars.top == top && bars.right == right && bars.bottom == bottom) return given
+        left = bars.left
+        top = bars.top
+        right = bars.right
+        bottom = bars.bottom
+        // The view moves below what lies above it, and the next layout makes it that much smaller.
+        setTranslationX(left.toFloat())
+        setTranslationY(top.toFloat())
+        requestLayout()
+        return given
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // The surface is as large as the view, so the view itself is made smaller by the bars on each side.
+        val width = (android.view.View.MeasureSpec.getSize(widthMeasureSpec) - left - right).coerceAtLeast(0)
+        val height = (android.view.View.MeasureSpec.getSize(heightMeasureSpec) - top - bottom).coerceAtLeast(0)
+        super.onMeasure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY))
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        attachIfReady()
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        val screen = handle
+        if (screen != 0L) {
+            nativeSetFrame(screen, width, height)
+            draw()
+        }
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        // The surface must be let go at once. The screen is kept for the next one.
+        if (handle != 0L) {
+            kept = nativePark(handle)
+            handle = 0L
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        // The view leaves its window for good, as when its activity is finished:
+        // the screen kept for a new surface is ended with it.
+        close()
+        super.onDetachedFromWindow()
+    }
+
+    /** The drag of a touch that is under way, and the fling that continues it. */
+    private val configuration = ViewConfiguration.get(context)
+    private val fling = OverScroller(context)
+    private var tracker: VelocityTracker? = null
+    private var dragging = false
+    private var lastX = 0f
+    private var lastY = 0f
+    private var flungX = 0
+    private var flungY = 0
+
+    /** The density of the display: a point of the screen is that many pixels. */
+    private val density: Float
+        get() = resources.displayMetrics.density
+
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        val screen = handle
+        if (screen == 0L) return true
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                requestFocus()
+                // A new touch ends a fling at once.
+                fling.abortAnimation()
+                dragging = false
+                lastX = event.x
+                lastY = event.y
+                tracker = VelocityTracker.obtain().also { it.addMovement(event) }
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                tracker?.addMovement(event)
+                if (!dragging) {
+                    // A touch counts as a drag once it moved further than the system lets a finger waver.
+                    if (hypot(event.x - lastX, event.y - lastY) < configuration.scaledTouchSlop) return true
+                    dragging = true
+                    lastX = event.x
+                    lastY = event.y
+                }
+                scrollBy(screen, lastX, lastY, lastX - event.x, lastY - event.y)
+                lastX = event.x
+                lastY = event.y
+            }
+            android.view.MotionEvent.ACTION_UP -> {
+                tracker?.addMovement(event)
+                if (dragging) {
+                    flingWith(screen, tracker)
+                } else {
+                    tapped = true
+                    // A point of the screen is in points, as the density of the display counts them.
+                    nativeTap(screen, event.x / density, event.y / density)
+                }
+                tracker?.recycle()
+                tracker = null
+                draw()
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> {
+                tracker?.recycle()
+                tracker = null
+                fling.abortAnimation()
+                dragging = false
+            }
+        }
+        return true
+    }
+
+    /** Scrolls the box under a point of the screen by a drag. The content moves with the finger, so a drag up the screen gives a positive distance and shows what lies below. */
+    private fun scrollBy(screen: Long, x: Float, y: Float, dx: Float, dy: Float) {
+        nativeScroll(screen, x / density, y / density, dx / density, dy / density)
+        draw()
+    }
+
+    /** Continues a drag that ended with speed. The system's fling gives a smaller distance on each frame, and the fling ends when a new touch begins. */
+    private fun flingWith(screen: Long, tracker: VelocityTracker?) {
+        nativeLeave(screen)
+        if (tracker == null) return
+        tracker.computeCurrentVelocity(1000, configuration.scaledMaximumFlingVelocity.toFloat())
+        val x = -tracker.xVelocity
+        val y = -tracker.yVelocity
+        if (hypot(x, y) < configuration.scaledMinimumFlingVelocity) return
+        flungX = 0
+        flungY = 0
+        // The fling runs on the distance the content moved, in the direction opposite to the finger.
+        val limit = 1 shl 30
+        fling.fling(0, 0, x.toInt(), y.toInt(), -limit, limit, -limit, limit)
+        continueFling(screen, lastX, lastY)
+    }
+
+    private fun continueFling(screen: Long, x: Float, y: Float) {
+        postOnAnimation {
+            if (handle == screen && fling.computeScrollOffset()) {
+                val dx = (fling.currX - flungX).toFloat()
+                val dy = (fling.currY - flungY).toFloat()
+                flungX = fling.currX
+                flungY = fling.currY
+                if (dx != 0f || dy != 0f) scrollBy(screen, x, y, dx, dy)
+                continueFling(screen, x, y)
+            }
+        }
+    }
+
+    override fun onCheckIsTextEditor(): Boolean = true
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        outAttrs.inputType = android.text.InputType.TYPE_CLASS_TEXT
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        return Keyboard()
+    }
+
+    /** A key of a hardware keyboard. The input method has a key first, and the
+     * view has it when the input method handles none. A key that gives a
+     * character commits it as text when it is released. A key that gives no text
+     * of its own, such as an arrow, Tab and Enter, goes to Inuit when it is
+     * pressed. Returns whether the key was taken. */
+    private fun hardwareKey(event: KeyEvent): Boolean {
+        val screen = handle
+        if (screen == 0L) return false
+        if (event.isCtrlPressed) {
+            // Ctrl with a key selects all, as on a Mac. Other combinations are left to the system.
+            if (event.keyCode != KeyEvent.KEYCODE_A || event.action != KeyEvent.ACTION_DOWN) return false
+            nativeKey(screen, KEY_SELECT_ALL)
+            draw()
+            return true
+        }
+        // A key that gives no text of its own comes first: Enter and Tab also
+        // give a character, which must not be put into the field.
+        val key = plainKey(event)
+        if (key != 0) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                nativeKey(screen, key)
+                draw()
+            }
+            return true
+        }
+        val character = event.unicodeChar
+        if (character != 0) {
+            return event.action == KeyEvent.ACTION_UP && commit(String(Character.toChars(character)))
+        }
+        return false
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = hardwareKey(event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = hardwareKey(event)
+
+    override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean {
+        val text = event.characters ?: return super.onKeyMultiple(keyCode, repeatCount, event)
+        return commit(text)
+    }
+
+    /** Puts committed text into the field that has the focus. */
+    private fun commit(text: String): Boolean {
+        val screen = handle
+        if (screen == 0L) return false
+        nativeText(screen, text.toByteArray(Charsets.UTF_8))
+        draw()
+        return true
+    }
+
+    /** The connection of the keyboard to the field that has the focus. It keeps
+     * no text: each edit goes to Inuit, which keeps the text of the field. */
+    private inner class Keyboard : BaseInputConnection(this@InuitView, false) {
+        private fun send(text: CharSequence?, composing: Boolean, cursor: Int): Boolean {
+            val screen = handle
+            if (screen == 0L || text == null) return false
+            val bytes = text.toString().toByteArray(Charsets.UTF_8)
+            if (composing) nativeComposing(screen, bytes, cursor) else nativeText(screen, bytes)
+            draw()
+            return true
+        }
+
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = send(text, false, 0)
+
+        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean =
+            send(text, true, if (newCursorPosition > 0) text?.length ?: 0 else 0)
+
+        override fun finishComposingText(): Boolean {
+            val screen = handle
+            if (screen == 0L) return false
+            nativeUnmark(screen)
+            draw()
+            return true
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = remove(beforeLength, afterLength)
+
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean = remove(beforeLength, afterLength)
+
+        private fun remove(before: Int, after: Int): Boolean {
+            val screen = handle
+            if (screen == 0L) return false
+            repeat(before) { nativeKey(screen, KEY_BACKSPACE) }
+            repeat(after) { nativeKey(screen, KEY_DELETE) }
+            draw()
+            return true
+        }
+
+        /** A key of a hardware keyboard that the input method passes on to the view. */
+        override fun sendKeyEvent(event: KeyEvent): Boolean {
+            if (hardwareKey(event)) return true
+            return super.sendKeyEvent(event)
+        }
+
+        // The text of the field lives in Inuit, so the keyboard is told nothing about what surrounds the caret.
+        override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence = ""
+        override fun getTextAfterCursor(length: Int, flags: Int): CharSequence = ""
+        override fun getSelectedText(flags: Int): CharSequence? = null
+    }
+
+    private companion object {
+        init {
+            System.loadLibrary("inuit_android")
+        }
+
+        // The values of INUIT_KEY_ in inuit_android.h.
+        const val KEY_BACKSPACE = 1
+        const val KEY_DELETE = 2
+        const val KEY_LEFT = 3
+        const val KEY_RIGHT = 4
+        const val KEY_SELECT_ALL = 7
+        const val KEY_ENTER = 8
+        const val KEY_ESCAPE = 9
+        const val KEY_TAB = 10
+        const val KEY_UP = 11
+        const val KEY_DOWN = 12
+        const val KEY_EXTEND = 0x100
+
+        /** The INUIT_KEY_ of a key that gives no text of its own, with
+         * INUIT_KEY_EXTEND while Shift is held, or 0 when the key is none of them. */
+        fun plainKey(event: KeyEvent): Int {
+            val extend = if (event.isShiftPressed) KEY_EXTEND else 0
+            return when (event.keyCode) {
+                KeyEvent.KEYCODE_DEL -> KEY_BACKSPACE
+                KeyEvent.KEYCODE_FORWARD_DEL -> KEY_DELETE
+                KeyEvent.KEYCODE_DPAD_LEFT -> KEY_LEFT or extend
+                KeyEvent.KEYCODE_DPAD_RIGHT -> KEY_RIGHT or extend
+                KeyEvent.KEYCODE_DPAD_UP -> KEY_UP
+                KeyEvent.KEYCODE_DPAD_DOWN -> KEY_DOWN
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> KEY_ENTER
+                KeyEvent.KEYCODE_ESCAPE -> KEY_ESCAPE
+                KeyEvent.KEYCODE_TAB -> KEY_TAB or extend
+                else -> 0
+            }
+        }
+    }
+}

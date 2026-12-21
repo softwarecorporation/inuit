@@ -3,6 +3,7 @@
 
 use crate::{Picture, Source};
 use ash::{Entry, vk};
+use core::ffi::{c_char, CStr};
 use std::io::Cursor;
 
 type Result<T> = std::result::Result<T, String>;
@@ -10,7 +11,9 @@ const TOO_LARGE: &str = "frame exceeds the Vulkan storage buffer limit";
 
 // Header, unmodified records, page directory (width, height, word offset),
 // page contents. The shader writes its result immediately after this input.
-fn pack(source: &Source<'_>, width: u32, height: u32, limit: u32) -> Result<Vec<u32>> {
+/// Packs a frame for the shader: the header, the records, the directory of the
+/// pages and their bytes, with the pixels written after them.
+pub(crate) fn pack(source: &Source<'_>, width: u32, height: u32, limit: u32) -> Result<Vec<u32>> {
     let count = u64::from(width) * u64::from(height);
     let capacity = u64::from(limit / 4).checked_sub(count).ok_or(TOO_LARGE)? as usize;
     let table = 6 + source.records.len() * 16;
@@ -64,9 +67,11 @@ fn pack(source: &Source<'_>, width: u32, height: u32, limit: u32) -> Result<Vec<
     Ok(words)
 }
 
-struct Instance {
-    _entry: Entry,
-    raw: ash::Instance,
+pub(crate) struct Instance {
+    /// Read only on Android, where a surface is made on the instance.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) entry: Entry,
+    pub(crate) raw: ash::Instance,
 }
 
 impl Drop for Instance {
@@ -75,9 +80,49 @@ impl Drop for Instance {
     }
 }
 
-/// Owns one compute queue and its pipeline. Rendering waits for readback.
+impl Instance {
+    /// An instance that enables `extensions` on top of the extensions for
+    /// portability and for the properties of a device, where the loader has them.
+    pub(crate) fn with(extensions: &[&CStr]) -> Result<Self> {
+        // The entry outlives the instance and the instance outlives the device.
+        unsafe {
+            let entry = Entry::load();
+            #[cfg(target_os = "macos")]
+            let entry = entry.or_else(|_| Entry::load_from("libMoltenVK.dylib"));
+            let entry = entry.map_err(|e| format!("Vulkan loader unavailable: {e}"))?;
+            let mut info = vk::InstanceCreateInfo::default();
+            let portability = ash::khr::portability_enumeration::NAME;
+            let properties = ash::khr::get_physical_device_properties2::NAME;
+            let available = entry
+                .enumerate_instance_extension_properties(None)
+                .map_err(error)?;
+            let mut enabled = Vec::new();
+            for name in extensions.iter().copied().chain([portability, properties]) {
+                if available
+                    .iter()
+                    .any(|e| e.extension_name_as_c_str() == Ok(name))
+                {
+                    enabled.push(name.as_ptr());
+                }
+            }
+            if enabled.contains(&portability.as_ptr()) {
+                info = info.flags(vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR);
+            }
+            info = info.enabled_extension_names(&enabled);
+            let raw = entry.create_instance(&info, None).map_err(error)?;
+            Ok(Self { entry, raw })
+        }
+    }
+}
+
+/// Owns one compute queue and its pipeline. Rendering waits for the queue.
 pub struct Renderer {
-    _instance: Instance,
+    /// The instance is counted, so that a caller which made a surface on it
+    /// can destroy that surface after the device is gone.
+    _instance: std::sync::Arc<Instance>,
+    /// Named only on Android, where the surface of a window is asked about it.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    physical: vk::PhysicalDevice,
     device: ash::Device,
     family: u32,
     limits: vk::PhysicalDeviceLimits,
@@ -106,71 +151,226 @@ fn error(e: vk::Result) -> String {
 impl Renderer {
     /// Load the system driver at run time so software drawing needs no loader.
     pub fn new() -> Result<Self> {
-        // The entry outlives the instance and the instance outlives the device.
-        unsafe {
-            let entry = Entry::load();
-            #[cfg(target_os = "macos")]
-            let entry = entry.or_else(|_| Entry::load_from("libMoltenVK.dylib"));
-            let entry = entry.map_err(|e| format!("Vulkan loader unavailable: {e}"))?;
-            let mut info = vk::InstanceCreateInfo::default();
-            let portability = ash::khr::portability_enumeration::NAME;
-            let properties = ash::khr::get_physical_device_properties2::NAME;
-            let available = entry
-                .enumerate_instance_extension_properties(None)
-                .map_err(error)?;
-            let mut extensions = Vec::new();
-            for name in [portability, properties] {
-                if available
+        // SAFETY: the instance has only the extensions the renderer names
+        // itself, and no device is asked to present.
+        unsafe { Self::on(std::sync::Arc::new(Instance::with(&[])?), &|_, _| Ok(true), &[]) }
+    }
+
+    /// The renderer on the first device with a queue family that computes and
+    /// for which `presents` is true. Each extension of `device_extensions` is
+    /// enabled on the device when the device has it.
+    ///
+    /// # Safety
+    ///
+    /// Every extension that `presents` needs must have been enabled on the
+    /// instance, and every extension of `device_extensions` that is enabled
+    /// must be one the caller may use.
+    pub(crate) unsafe fn on(instance: std::sync::Arc<Instance>, presents: &dyn Fn(vk::PhysicalDevice, u32) -> Result<bool>, device_extensions: &[&CStr]) -> Result<Self> {
+        let api = &instance.raw;
+        // SAFETY: the instance is alive for the call, and each device is one it enumerated.
+        let (physical, family) = unsafe {
+            api.enumerate_physical_devices()
+            .map_err(error)?
+            .into_iter()
+            .find_map(|p| {
+                api.get_physical_device_queue_family_properties(p)
                     .iter()
-                    .any(|e| e.extension_name_as_c_str() == Ok(name))
-                {
-                    extensions.push(name.as_ptr());
-                }
+                    .enumerate()
+                    .find_map(|(i, q)| {
+                        if !q.queue_flags.contains(vk::QueueFlags::COMPUTE) {
+                            return None;
+                        }
+                        presents(p, i as u32).unwrap_or(false).then_some((p, i as u32))
+                    })
+            })
+            .ok_or("no Vulkan compute queue")?
+        };
+        let queues = [vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(family)
+            .queue_priorities(&[1.0])];
+        let mut info = vk::DeviceCreateInfo::default().queue_create_infos(&queues);
+        let subset = ash::khr::portability_subset::NAME;
+        // SAFETY: the device is one the instance enumerated.
+        let has = |name: &CStr| unsafe {
+            api.enumerate_device_extension_properties(physical)
+                .map(|found| found.iter().any(|e| e.extension_name_as_c_str() == Ok(name)))
+                .unwrap_or(false)
+        };
+        let mut names: Vec<*const c_char> = Vec::new();
+        if has(subset) {
+            names.push(subset.as_ptr());
+        }
+        for name in device_extensions {
+            if has(name) {
+                names.push(name.as_ptr());
             }
-            if extensions.contains(&portability.as_ptr()) {
-                info = info.flags(vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR);
-            }
-            info = info.enabled_extension_names(&extensions);
-            let raw = entry.create_instance(&info, None).map_err(error)?;
-            let instance = Instance { _entry: entry, raw };
-            let api = &instance.raw;
-            let (physical, family) = api
-                .enumerate_physical_devices()
-                .map_err(error)?
-                .into_iter()
-                .find_map(|p| {
-                    api.get_physical_device_queue_family_properties(p)
-                        .iter()
-                        .position(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE))
-                        .map(|i| (p, i as u32))
-                })
-                .ok_or("no Vulkan compute queue")?;
-            let queues = [vk::DeviceQueueCreateInfo::default()
-                .queue_family_index(family)
-                .queue_priorities(&[1.0])];
-            let mut info = vk::DeviceCreateInfo::default().queue_create_infos(&queues);
-            let subset = ash::khr::portability_subset::NAME;
-            let names = [subset.as_ptr()];
-            if api
-                .enumerate_device_extension_properties(physical)
-                .map_err(error)?
-                .iter()
-                .any(|e| e.extension_name_as_c_str() == Ok(subset))
-            {
-                info = info.enabled_extension_names(&names);
-            }
-            let mut renderer = Self {
-                device: api.create_device(physical, &info, None).map_err(error)?,
-                limits: api.get_physical_device_properties(physical).limits,
-                memory: api.get_physical_device_memory_properties(physical),
-                _instance: instance,
-                family,
-                set: vk::DescriptorSetLayout::null(),
-                layout: vk::PipelineLayout::null(),
-                pipeline: vk::Pipeline::null(),
+        }
+        if !names.is_empty() {
+            info = info.enabled_extension_names(&names);
+        }
+        let mut renderer = Self {
+            physical,
+            // SAFETY: the device is one the instance enumerated, and the
+            // extensions enabled are those it reported.
+            device: unsafe { api.create_device(physical, &info, None).map_err(error)? },
+            limits: unsafe { api.get_physical_device_properties(physical).limits },
+            memory: unsafe { api.get_physical_device_memory_properties(physical) },
+            _instance: instance,
+            family,
+            set: vk::DescriptorSetLayout::null(),
+            layout: vk::PipelineLayout::null(),
+            pipeline: vk::Pipeline::null(),
+        };
+        renderer.create_pipeline().map_err(error)?;
+        Ok(renderer)
+    }
+
+    #[cfg(target_os = "android")]
+    /// The Vulkan instance, for the functions that are loaded from it.
+    pub(crate) fn instance(&self) -> &ash::Instance {
+        &self._instance.raw
+    }
+
+    #[cfg(target_os = "android")]
+    /// The device the renderer draws with, in Vulkan and as the driver sees it.
+    pub(crate) fn device(&self) -> &ash::Device {
+        &self.device
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn physical(&self) -> vk::PhysicalDevice {
+        self.physical
+    }
+
+    /// The queue this renderer submits to.
+    pub(crate) fn queue(&self) -> vk::Queue {
+        // SAFETY: the family is one of the device and the device has one queue of it.
+        unsafe { self.device.get_device_queue(self.family, 0) }
+    }
+
+    #[cfg(target_os = "android")]
+    /// The limits of the device this renderer draws with.
+    pub(crate) fn limits(&self) -> &vk::PhysicalDeviceLimits {
+        &self.limits
+    }
+
+    /// The storage buffer of one submission, which holds `bytes` bytes, with
+    /// the descriptor set that names it and a command buffer that is begun.
+    ///
+    /// Every resource belongs to one submission: the buffer, its memory, the
+    /// descriptor pool and the command pool are released together. The storage
+    /// outlives the call that made it, because a caller keeps it until the queue
+    /// has finished with it.
+    pub(crate) fn storage(&self, bytes: u64) -> Result<Storage> {
+        let d = &self.device;
+        let info = vk::BufferCreateInfo::default()
+            .size(bytes)
+            .usage(vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST);
+        // SAFETY: every call checks what the device gives back, and the
+        // storage releases what was made even when a later call fails.
+        unsafe {
+            let mut storage = Storage {
+                device: d.clone(),
+                buffer: d.create_buffer(&info, None).map_err(error)?,
+                memory: vk::DeviceMemory::null(),
+                size: bytes,
+                pool: vk::DescriptorPool::null(),
+                set: vk::DescriptorSet::null(),
+                commands: vk::CommandPool::null(),
+                command: vk::CommandBuffer::null(),
+                another: vk::CommandBuffer::null(),
             };
-            renderer.create_pipeline().map_err(error)?;
-            Ok(renderer)
+            let req = d.get_buffer_memory_requirements(storage.buffer);
+            let flags = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+            let index = self
+                .memory
+                .memory_types_as_slice()
+                .iter()
+                .enumerate()
+                .find(|(i, ty)| {
+                    req.memory_type_bits & (1 << i) != 0 && ty.property_flags.contains(flags)
+                })
+                .map(|(i, _)| i as u32)
+                .ok_or("the device has no memory that the processor can write")?;
+            let alloc = vk::MemoryAllocateInfo::default()
+                .allocation_size(req.size)
+                .memory_type_index(index);
+            storage.memory = d.allocate_memory(&alloc, None).map_err(error)?;
+            d.bind_buffer_memory(storage.buffer, storage.memory, 0).map_err(error)?;
+
+            let storage_kind = vk::DescriptorType::STORAGE_BUFFER;
+            let sizes = [vk::DescriptorPoolSize {
+                ty: storage_kind,
+                descriptor_count: 1,
+            }];
+            storage.pool = d.create_descriptor_pool(
+                &vk::DescriptorPoolCreateInfo::default()
+                    .pool_sizes(&sizes)
+                    .max_sets(1),
+                None,
+            ).map_err(error)?;
+            storage.set = d.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(storage.pool)
+                    .set_layouts(&[self.set]),
+            ).map_err(error)?[0];
+            let buffers = [vk::DescriptorBufferInfo::default()
+                .buffer(storage.buffer)
+                .range(bytes)];
+            d.update_descriptor_sets(
+                &[vk::WriteDescriptorSet::default()
+                    .dst_set(storage.set)
+                    .descriptor_type(storage_kind)
+                    .buffer_info(&buffers)],
+                &[],
+            );
+
+            storage.commands = d.create_command_pool(
+                &vk::CommandPoolCreateInfo::default().queue_family_index(self.family),
+                None,
+            ).map_err(error)?;
+            let buffers = d.allocate_command_buffers(
+                &vk::CommandBufferAllocateInfo::default()
+                    .command_pool(storage.commands)
+                    .command_buffer_count(2),
+            ).map_err(error)?;
+            storage.command = buffers[0];
+            storage.another = buffers[1];
+            d.begin_command_buffer(storage.command, &vk::CommandBufferBeginInfo::default()).map_err(error)?;
+            Ok(storage)
+        }
+    }
+
+    /// Records the pass that draws a frame: the shader is bound to the storage
+    /// buffer and invoked once for each block of 8 by 8 pixels, and a barrier
+    /// follows it that makes its writes available to `then`.
+    pub(crate) fn compute(&self, storage: &Storage, x: u32, y: u32, then: (vk::AccessFlags, vk::PipelineStageFlags)) {
+        let d = &self.device;
+        // SAFETY: the storage is made, its descriptor set names its whole
+        // buffer, and its command buffer is begun.
+        unsafe {
+            d.cmd_bind_pipeline(storage.command, vk::PipelineBindPoint::COMPUTE, self.pipeline);
+            d.cmd_bind_descriptor_sets(
+                storage.command,
+                vk::PipelineBindPoint::COMPUTE,
+                self.layout,
+                0,
+                &[storage.set],
+                &[],
+            );
+            d.cmd_dispatch(storage.command, x, y, 1);
+            let barrier = vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_access_mask(then.0);
+            d.cmd_pipeline_barrier(
+                storage.command,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                then.1,
+                vk::DependencyFlags::empty(),
+                &[barrier],
+                &[],
+                &[],
+            );
         }
     }
 
@@ -215,6 +415,7 @@ impl Renderer {
         Ok(())
     }
 
+
     /// Return tightly packed BGRX rows. Exclusive access serializes queue submissions.
     pub fn render(&mut self, source: &Source<'_>, width: u32, height: u32) -> Result<Picture> {
         let (x, y) = (width.div_ceil(8), height.div_ceil(8));
@@ -225,7 +426,12 @@ impl Renderer {
         let words = pack(source, width, height, self.limits.max_storage_buffer_range)?;
         let mut pixels = vec![0; width as usize * height as usize * 4];
         if !pixels.is_empty() && !source.records.is_empty() {
-            self.dispatch(&words, &mut pixels, x, y).map_err(error)?;
+            let storage = self.storage(size_of_val(words.as_slice()) as u64 + pixels.len() as u64)?;
+            storage.write(&words)?;
+            // The pixels can be read when the shader has written them.
+            self.compute(&storage, x, y, (vk::AccessFlags::HOST_READ, vk::PipelineStageFlags::HOST));
+            storage.finish(self.queue())?;
+            storage.read(words.len() * 4, &mut pixels)?;
         }
         Ok(Picture {
             width,
@@ -233,144 +439,171 @@ impl Renderer {
             pixels,
         })
     }
-
-    fn dispatch(
-        &self,
-        words: &[u32],
-        pixels: &mut [u8],
-        x: u32,
-        y: u32,
-    ) -> std::result::Result<(), vk::Result> {
-        let d = &self.device;
-        let size = (std::mem::size_of_val(words) + pixels.len()) as u64;
-        let info = vk::BufferCreateInfo::default()
-            .size(size)
-            .usage(vk::BufferUsageFlags::STORAGE_BUFFER);
-        // Every resource belongs to this submission. Drop releases even a
-        // partially allocated frame; no work is in flight after queue_wait_idle.
-        unsafe {
-            let mut frame = Frame {
-                device: d,
-                buffer: d.create_buffer(&info, None)?,
-                memory: vk::DeviceMemory::null(),
-                pool: vk::DescriptorPool::null(),
-                commands: vk::CommandPool::null(),
-            };
-            let req = d.get_buffer_memory_requirements(frame.buffer);
-            let flags =
-                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-            let index = self
-                .memory
-                .memory_types_as_slice()
-                .iter()
-                .enumerate()
-                .find(|(i, ty)| {
-                    req.memory_type_bits & (1 << i) != 0 && ty.property_flags.contains(flags)
-                })
-                .ok_or(vk::Result::ERROR_FEATURE_NOT_PRESENT)?
-                .0;
-            let alloc = vk::MemoryAllocateInfo::default()
-                .allocation_size(req.size)
-                .memory_type_index(index as u32);
-            frame.memory = d.allocate_memory(&alloc, None)?;
-            d.bind_buffer_memory(frame.buffer, frame.memory, 0)?;
-            let mapped = d
-                .map_memory(frame.memory, 0, size, vk::MemoryMapFlags::empty())?
-                .cast::<u32>();
-            mapped.copy_from_nonoverlapping(words.as_ptr(), words.len());
-
-            let storage = vk::DescriptorType::STORAGE_BUFFER;
-            let sizes = [vk::DescriptorPoolSize {
-                ty: storage,
-                descriptor_count: 1,
-            }];
-            frame.pool = d.create_descriptor_pool(
-                &vk::DescriptorPoolCreateInfo::default()
-                    .pool_sizes(&sizes)
-                    .max_sets(1),
-                None,
-            )?;
-            let set = d.allocate_descriptor_sets(
-                &vk::DescriptorSetAllocateInfo::default()
-                    .descriptor_pool(frame.pool)
-                    .set_layouts(&[self.set]),
-            )?[0];
-            let buffers = [vk::DescriptorBufferInfo::default()
-                .buffer(frame.buffer)
-                .range(size)];
-            d.update_descriptor_sets(
-                &[vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .descriptor_type(storage)
-                    .buffer_info(&buffers)],
-                &[],
-            );
-
-            frame.commands = d.create_command_pool(
-                &vk::CommandPoolCreateInfo::default().queue_family_index(self.family),
-                None,
-            )?;
-            let cmd = d.allocate_command_buffers(
-                &vk::CommandBufferAllocateInfo::default()
-                    .command_pool(frame.commands)
-                    .command_buffer_count(1),
-            )?[0];
-            d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default())?;
-            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipeline);
-            d.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::COMPUTE,
-                self.layout,
-                0,
-                &[set],
-                &[],
-            );
-            d.cmd_dispatch(cmd, x, y, 1);
-            let barrier = vk::MemoryBarrier::default()
-                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
-                .dst_access_mask(vk::AccessFlags::HOST_READ);
-            d.cmd_pipeline_barrier(
-                cmd,
-                vk::PipelineStageFlags::COMPUTE_SHADER,
-                vk::PipelineStageFlags::HOST,
-                vk::DependencyFlags::empty(),
-                &[barrier],
-                &[],
-                &[],
-            );
-            d.end_command_buffer(cmd)?;
-            let queue = d.get_device_queue(self.family, 0);
-            d.queue_submit(
-                queue,
-                &[vk::SubmitInfo::default().command_buffers(&[cmd])],
-                vk::Fence::null(),
-            )?;
-            d.queue_wait_idle(queue)?;
-            pixels
-                .as_mut_ptr()
-                .copy_from_nonoverlapping(mapped.add(words.len()).cast(), pixels.len());
-            d.unmap_memory(frame.memory);
-        }
-        Ok(())
-    }
 }
 
-struct Frame<'a> {
-    device: &'a ash::Device,
-    buffer: vk::Buffer,
+/// The resources of one submission: the storage buffer that holds a frame and
+/// the pixels the shader writes after it, the descriptor set that names the
+/// buffer and the command buffer that drives it.
+pub(crate) struct Storage {
+    device: ash::Device,
+    /// The storage buffer, which the shader reads and writes.
+    pub(crate) buffer: vk::Buffer,
     memory: vk::DeviceMemory,
+    /// The bytes the buffer holds.
+    pub(crate) size: u64,
     pool: vk::DescriptorPool,
+    set: vk::DescriptorSet,
     commands: vk::CommandPool,
+    /// The command buffer of the submission, begun and not yet ended.
+    pub(crate) command: vk::CommandBuffer,
+    /// A second command buffer of the same pool, for commands that follow a
+    /// pause between two submissions. Android uses it where the picture is
+    /// changed on the processor between drawing it and presenting it.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    another: vk::CommandBuffer,
 }
 
-impl Drop for Frame<'_> {
+impl Drop for Storage {
     fn drop(&mut self) {
+        // SAFETY: each handle is destroyed once, and a null handle is accepted.
         unsafe {
             self.device.destroy_command_pool(self.commands, None);
             self.device.destroy_descriptor_pool(self.pool, None);
             self.device.destroy_buffer(self.buffer, None);
             self.device.free_memory(self.memory, None);
         }
+    }
+}
+
+impl Storage {
+    /// Writes the input of a frame to the start of the buffer.
+    pub(crate) fn write(&self, words: &[u32]) -> Result<()> {
+        // SAFETY: the memory is mapped for the size of the buffer, its storage
+        // is visible to the processor, and nothing reads it before the commands
+        // are submitted.
+        unsafe {
+            let mapped = self.device
+                .map_memory(self.memory, 0, self.size, vk::MemoryMapFlags::empty())
+                .map_err(error)?
+                .cast::<u32>();
+            mapped.copy_from_nonoverlapping(words.as_ptr(), words.len());
+            self.device.unmap_memory(self.memory);
+        }
+        Ok(())
+    }
+
+    /// Fills the whole buffer with zero bytes, which is the picture of a screen
+    /// with no records.
+    #[cfg(target_os = "android")]
+    pub(crate) fn clear(&self) {
+        // SAFETY: the buffer holds `size` bytes and its command buffer is begun.
+        unsafe {
+            self.device.cmd_fill_buffer(self.command, self.buffer, 0, self.size, 0);
+        }
+    }
+
+    /// Reads `out.len()` bytes at `offset` of the buffer, after its commands
+    /// have finished.
+    pub(crate) fn read(&self, offset: usize, out: &mut [u8]) -> Result<()> {
+        // SAFETY: the memory is mapped for the size of the buffer and the
+        // commands that wrote it have finished.
+        unsafe {
+            let mapped = self.device
+                .map_memory(self.memory, 0, self.size, vk::MemoryMapFlags::empty())
+                .map_err(error)?
+                .cast::<u8>();
+            out.copy_from_slice(core::slice::from_raw_parts(mapped.add(offset), out.len()));
+            self.device.unmap_memory(self.memory);
+        }
+        Ok(())
+    }
+
+    /// Ends the command buffer, submits it to the queue and waits until the
+    /// queue has finished. Used where the caller reads the pixels back.
+    pub(crate) fn finish(&self, queue: vk::Queue) -> Result<()> {
+        self.submit(self.command, queue, vk::Semaphore::null(), vk::Semaphore::null(), vk::Fence::null())?;
+        // SAFETY: the queue is one of the device.
+        unsafe { self.device.queue_wait_idle(queue).map_err(error) }
+    }
+
+    /// Begins the second command buffer of the storage. It is used after the
+    /// first was submitted and the queue has finished.
+    #[cfg(target_os = "android")]
+    pub(crate) fn begin_again(&self) -> Result<vk::CommandBuffer> {
+        // SAFETY: the command buffer belongs to a pool of the queue family, and it is begun once.
+        unsafe {
+            self.device.begin_command_buffer(self.another, &vk::CommandBufferBeginInfo::default()).map_err(error)?;
+        }
+        Ok(self.another)
+    }
+
+    /// Changes `pixels` pixels of the buffer on the processor after its commands
+    /// have finished, starting `offset` bytes into the buffer: each gives up the
+    /// byte of its red channel to the place of its blue and the other way round,
+    /// and its fourth byte is set to 255.
+    #[cfg(target_os = "android")]
+    pub(crate) fn swap_red_and_blue(&self, offset: usize, pixels: usize) -> Result<()> {
+        // SAFETY: the memory is mapped for the size of the buffer, its storage
+        // is visible to the processor, and the queue that wrote it is idle.
+        unsafe {
+            let mapped = self.device
+                .map_memory(self.memory, 0, self.size, vk::MemoryMapFlags::empty())
+                .map_err(error)?
+                .cast::<u8>();
+            for pixel in core::slice::from_raw_parts_mut(mapped.add(offset), pixels * 4).chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+                pixel[3] = 255;
+            }
+            self.device.unmap_memory(self.memory);
+        }
+        Ok(())
+    }
+
+    /// The device the storage was made on, which outlives it.
+    #[cfg(target_os = "android")]
+    pub(crate) fn device(&self) -> &ash::Device {
+        &self.device
+    }
+
+    /// A storage that holds nothing. Releasing it destroys nothing.
+    #[cfg(target_os = "android")]
+    pub(crate) fn none(device: ash::Device) -> Self {
+        Self {
+            device,
+            buffer: vk::Buffer::null(),
+            memory: vk::DeviceMemory::null(),
+            size: 0,
+            pool: vk::DescriptorPool::null(),
+            set: vk::DescriptorSet::null(),
+            commands: vk::CommandPool::null(),
+            command: vk::CommandBuffer::null(),
+            another: vk::CommandBuffer::null(),
+        }
+    }
+
+    /// Ends a command buffer of the storage and submits it to the queue. When
+    /// `wait` is a semaphore, the commands wait for it to be signalled before
+    /// they begin. When `signal` is a semaphore, it is signalled when the
+    /// commands have finished, and `fence` is signalled then as well.
+    pub(crate) fn submit(&self, command: vk::CommandBuffer, queue: vk::Queue, wait: vk::Semaphore, signal: vk::Semaphore, fence: vk::Fence) -> Result<()> {
+        // SAFETY: the command buffer is begun and ended once, the queue is one
+        // of the device, and a semaphore it names is signalled by the queue.
+        unsafe {
+            self.device.end_command_buffer(command).map_err(error)?;
+            let commands = [command];
+            let waits = [wait];
+            let stages = [vk::PipelineStageFlags::ALL_COMMANDS];
+            let signals = [signal];
+            let mut info = vk::SubmitInfo::default().command_buffers(&commands);
+            if wait != vk::Semaphore::null() {
+                info = info.wait_semaphores(&waits).wait_dst_stage_mask(&stages);
+            }
+            if signal != vk::Semaphore::null() {
+                info = info.signal_semaphores(&signals);
+            }
+            self.device.queue_submit(queue, &[info], fence).map_err(error)?;
+        }
+        Ok(())
     }
 }
 
