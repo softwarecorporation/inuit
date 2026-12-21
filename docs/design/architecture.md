@@ -134,6 +134,9 @@ Tab and Shift+Tab walk the enabled buttons and inputs, wrapping at either
 end. `ScreenHandle::focus_next` queues the same steps against the last drawn
 screen. The field keeps its text when focus leaves it, but loses its caret.
 Keyboard focus follows the full node path because rows can reuse local keys.
+The editor of a field is matched by the path of its input in the same way, so
+two inputs that share a key, each under another group, keep their own text and
+binding, and new data gives the focus back to the input at the same path.
 The host reveals the target and its outline by index. `inuit.focus` maps
 the keyboard target's full path to its resolved `focus:` style, or `{}`.
 The reader applies that style after hover and before press. The scene draws
