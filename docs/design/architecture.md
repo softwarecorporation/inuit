@@ -145,6 +145,17 @@ No pointer into scratch survives a frame. `Host::frame` still does a full
 layout, as does the guest on a changed frame. The guest's separate cache
 retains measurements and masks as described in [guest-cache.md](guest-cache.md).
 
+### What Metal redraws
+
+Metal keeps the last completed picture in a texture and compares its records
+with the next scene. It rounds the old and new clipped bounds out to pixels,
+including the half-pixel edge of a rectangle. For each damaged rectangle a
+scissor confines both the clear to transparent black and the replay of all
+intersecting records in scene order. A fresh or resized texture, an uncertain
+previous frame, changed pages or more than 16 regions require a full draw.
+Even when nothing changes, one unblended image quad copies the picture to the
+new drawable. The layer's framebuffer-only textures cannot take a blit.
+
 ### Keyboard focus
 
 Tab and Shift+Tab walk the enabled buttons and inputs, wrapping at either
@@ -559,7 +570,7 @@ with sorted keys and a new `id` for each change.
 7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.
    The guest reuses an unchanged frame, keeps the layout and the records of
    unchanged subtrees when its data changes, and repaints only the damaged
-   region. A window drawn with Metal still draws every record of every frame.
+   region. Metal windows replay records in damaged rectangles.
    [Springs](animation.md) keep time across missed frames, but no node uses one yet.
 
 ## Decisions and open questions

@@ -23,14 +23,27 @@ use objc2_metal::*;
 
 pub use crate::{Picture, Source, TOLERANCE};
 
+#[path = "damage.rs"]
+mod damage;
+use damage::Region;
+
+type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+type Commands = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
+
+struct Screen {
+    texture: Texture,
+    records: Vec<DrawRecord>,
+    commands: Commands,
+}
+
 /// Draws records with Metal.
 pub struct Renderer {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
-    /// The size of the screen, for the vertex function.
-    viewport: Retained<ProtocolObject<dyn MTLBuffer>>,
+    replace: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    screen: RefCell<Option<Screen>>,
     /// Room for the records of a frame. Three buffers go around, so that the
     /// records of one frame are not written while the graphics processor still
     /// reads them.
@@ -111,24 +124,31 @@ impl Renderer {
         let pipeline = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the drawing pipeline could not be made: {}", message(&error)))?;
+        attachment.setBlendingEnabled(false);
+        let replace = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|error| format!("the copy pipeline could not be made: {}", message(&error)))?;
         let sampler = MTLSamplerDescriptor::new();
         sampler.setMinFilter(MTLSamplerMinMagFilter::Nearest);
         sampler.setMagFilter(MTLSamplerMinMagFilter::Nearest);
         sampler.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
         sampler.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
         let sampler = device.newSamplerStateWithDescriptor(&sampler).ok_or("Metal made no sampler")?;
-        let viewport = device.newBufferWithLength_options(8, MTLResourceOptions::StorageModeShared).ok_or("Metal made no buffer")?;
-        Ok(Self { device, queue, pipeline, sampler, viewport, records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
+        Ok(Self { device, queue, pipeline, sampler, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
     }
 
     /// Draws a screen and gives its picture.
     pub fn render(&self, source: &Source<'_>, width: u32, height: u32) -> Result<Picture, String> {
+        self.readback(source, width, height, true)
+    }
+
+    fn readback(&self, source: &Source<'_>, width: u32, height: u32, retain: bool) -> Result<Picture, String> {
         let length = width as usize * height as usize * 4;
-        if source.records.is_empty() {
+        if width == 0 || height == 0 {
+            self.screen.take();
             return Ok(Picture { width, height, pixels: vec![0u8; length] });
         }
         let texture = self.texture(width, height)?;
-        let commands = self.encode(source, &texture, width, height)?;
+        let commands = self.encode(source, &texture, width, height, retain)?;
         let stride = row_stride(width);
         let copied = stride * height as usize;
         let buffer = self.device.newBufferWithLength_options(copied as NSUInteger, MTLResourceOptions::StorageModeShared).ok_or("Metal made no buffer")?;
@@ -197,7 +217,7 @@ impl Renderer {
     /// `drawable` must stay alive until its commands finish, which Metal
     /// arranges for a drawable that was presented by a command buffer.
     pub fn present(&self, source: &Source<'_>, target: &ProtocolObject<dyn MTLTexture>, drawable: &ProtocolObject<dyn MTLDrawable>, width: u32, height: u32) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
-        let commands = self.encode(source, target, width, height)?;
+        let commands = self.encode(source, target, width, height, true)?;
         commands.presentDrawable(drawable);
         commands.commit();
         Ok(commands)
@@ -207,7 +227,7 @@ impl Renderer {
     /// Returns the commands, which a caller can wait for when it needs to know
     /// that the screen is drawn.
     pub fn commit(&self, source: &Source<'_>, target: &ProtocolObject<dyn MTLTexture>, width: u32, height: u32) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
-        let commands = self.encode(source, target, width, height)?;
+        let commands = self.encode(source, target, width, height, false)?;
         commands.commit();
         Ok(commands)
     }
@@ -217,59 +237,122 @@ impl Renderer {
         &self.device
     }
 
-    /// The command buffer that draws a screen into a texture, not yet
-    /// committed. A screen with no records is cleared and nothing more.
-    fn encode(&self, source: &Source<'_>, target: &ProtocolObject<dyn MTLTexture>, width: u32, height: u32) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
+    fn encode(&self, source: &Source<'_>, target: &ProtocolObject<dyn MTLTexture>, width: u32, height: u32, retain: bool) -> Result<Commands, String> {
         let commands = self.queue.commandBuffer().ok_or("Metal made no command buffer")?;
-        let pass = MTLRenderPassDescriptor::new();
-        let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
-        attachment.setTexture(Some(target));
-        attachment.setLoadAction(MTLLoadAction::Clear);
-        attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
-        attachment.setStoreAction(MTLStoreAction::Store);
-        let encoder = commands.renderCommandEncoderWithDescriptor(&pass).ok_or("Metal made no render encoder")?;
-        let outcome = if source.records.is_empty() { Ok(()) } else { self.encode_records(source, &encoder, width, height, &commands) };
-        // A frame that failed ends its encoding too, so no encoder is left
-        // open on the commands that are dropped.
-        encoder.endEncoding();
-        outcome?;
+        let mut previous = self.screen.take().filter(|s| retain && s.texture.width() == width as usize
+            && s.texture.height() == height as usize && s.commands.status() == MTLCommandBufferStatus::Completed);
+        let (masks, masks_changed) = self.textures(&self.masks, source.masks, source.marks, MTLPixelFormat::R8Unorm)?;
+        let (pictures, pictures_changed) = self.textures(&self.pictures, source.pictures, &[], MTLPixelFormat::RGBA8Unorm)?;
+        let screen = Region::screen(width, height);
+        let damage = previous.as_ref().filter(|_| !masks_changed && !pictures_changed)
+            .and_then(|s| damage::changes(&s.records, source.records, screen));
+        let backing = if let Some(s) = previous.as_ref() {
+            Some(s.texture.clone())
+        } else if retain {
+            // Low memory can leave room only for the drawable. Draw directly
+            // into it this time and start again without a previous picture.
+            self.texture(width, height).ok()
+        } else {
+            None
+        };
+        let viewport = [width as f32, height as f32];
+        if damage.as_ref().is_none_or(|regions| !regions.is_empty()) {
+            let load = if damage.is_some() { MTLLoadAction::Load } else { MTLLoadAction::Clear };
+            let encoder = Self::pass(&commands, backing.as_deref().unwrap_or(target), load)?;
+            self.bind(&encoder, &viewport);
+            let outcome = self.encode_records(source.records, &encoder, &commands, &masks, &pictures, damage.as_deref(), viewport);
+            encoder.endEncoding();
+            outcome?;
+        }
+        if let Some(texture) = backing {
+            // CAMetalLayer drawables are framebuffer-only. A blit to one is
+            // illegal; one unblended image quad copies all four channels.
+            let encoder = Self::pass(&commands, target, MTLLoadAction::DontCare)?;
+            self.bind(&encoder, &viewport);
+            self.replace_screen(&encoder, viewport, Some(&texture));
+            encoder.endEncoding();
+            let mut records = previous.take().map(|s| s.records).unwrap_or_default();
+            records.clear();
+            records.extend_from_slice(source.records);
+            self.screen.replace(Some(Screen { texture, records, commands: commands.clone() }));
+        }
         Ok(commands)
     }
 
-    /// Puts the records, the pages and the size of the screen on the graphics
-    /// processor, and draws the records in order.
-    fn encode_records(&self, source: &Source<'_>, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, width: u32, height: u32, commands: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<(), String> {
-        // SAFETY: a record is plain data with no pointer in it.
-        let bytes = unsafe { core::slice::from_raw_parts(source.records.as_ptr() as *const u8, source.records.len() * core::mem::size_of::<DrawRecord>()) };
-        // The pages get their textures before the frame is put in the ring: a
-        // page that cannot have one fails the frame while its commands are
-        // still nothing the next frame would wait for.
-        let masks = self.textures(&self.masks, source.masks, source.marks, MTLPixelFormat::R8Unorm)?;
-        let pictures = self.textures(&self.pictures, source.pictures, &[], MTLPixelFormat::RGBA8Unorm)?;
-        let records = self.put_records(bytes, commands)?;
-        // SAFETY: the buffer was made with 8 bytes, the room of two floats. A
-        // caller does not write it while a frame that reads it is in flight.
+    fn pass(commands: &ProtocolObject<dyn MTLCommandBuffer>, target: &ProtocolObject<dyn MTLTexture>, load: MTLLoadAction) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>, String> {
+        let pass = MTLRenderPassDescriptor::new();
+        let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+        attachment.setTexture(Some(target));
+        attachment.setLoadAction(load);
+        attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
+        attachment.setStoreAction(MTLStoreAction::Store);
+        commands.renderCommandEncoderWithDescriptor(&pass).ok_or_else(|| "Metal made no render encoder".into())
+    }
+
+    fn bind(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, viewport: &[f32; 2]) {
+        // SAFETY: Metal copies both floats before returning.
         unsafe {
-            let viewport = core::slice::from_raw_parts_mut(self.viewport.contents().as_ptr() as *mut f32, 2);
-            viewport[0] = width as f32;
-            viewport[1] = height as f32;
-        }
-        encoder.setRenderPipelineState(&self.pipeline);
-        // SAFETY: the buffer is alive for the call and the index is in range.
-        unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&records), 0, 0) };
-        // SAFETY: both buffers are alive for the call and the indices are in range.
-        unsafe {
-            encoder.setVertexBuffer_offset_atIndex(Some(&self.viewport), 0, 1);
+            encoder.setVertexBytes_length_atIndex(NonNull::from(viewport).cast(), 8, 1);
             encoder.setFragmentSamplerState_atIndex(Some(&self.sampler), 0);
         }
         encoder.setCullMode(MTLCullMode::None);
+    }
+
+    fn replace_screen(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, [w, h]: [f32; 2], image: Option<&ProtocolObject<dyn MTLTexture>>) {
+        let rect = [0., 0., w, h];
+        let mut quad = DrawRecord::fill(rect, rect, 0);
+        if image.is_some() {
+            quad.op = op::IMAGE;
+            quad.detail = rect;
+        }
+        encoder.setRenderPipelineState(&self.replace);
+        // SAFETY: Metal copies one complete record for the single instance.
+        unsafe {
+            encoder.setVertexBytes_length_atIndex(NonNull::from(&quad).cast(), size_of::<DrawRecord>(), 0);
+            encoder.setFragmentTexture_atIndex(None, 0);
+            encoder.setFragmentTexture_atIndex(image, 1);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
+        }
+    }
+
+    fn encode_records(&self, scene: &[DrawRecord], encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, commands: &ProtocolObject<dyn MTLCommandBuffer>, masks: &[Texture], pictures: &[Texture], damage: Option<&[Region]>, viewport: [f32; 2]) -> Result<(), String> {
+        let mut selected = Vec::new();
+        let mut ends = Vec::new();
+        let records = if let Some(regions) = damage {
+            for region in regions {
+                selected.extend(scene.iter().filter(|r| region.meets(r)).copied());
+                ends.push(selected.len());
+            }
+            &selected[..]
+        } else {
+            ends.push(scene.len());
+            scene
+        };
+        // SAFETY: a record is plain data with no pointer in it.
+        let bytes = unsafe { core::slice::from_raw_parts(records.as_ptr().cast(), core::mem::size_of_val(records)) };
+        let buffer = self.put_records(bytes, commands)?;
+        let mut first = 0;
+        for (i, end) in ends.into_iter().enumerate() {
+            if let Some(regions) = damage {
+                encoder.setScissorRect(regions[i].scissor());
+                self.replace_screen(encoder, viewport, None);
+            }
+            encoder.setRenderPipelineState(&self.pipeline);
+            // SAFETY: this buffer contains every run of the pass.
+            unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0) };
+            Self::runs(encoder, &records[..end], first, masks, pictures);
+            first = end;
+        }
+        Ok(())
+    }
+
+    fn runs(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, records: &[DrawRecord], mut first: usize, masks: &[Texture], pictures: &[Texture]) {
         // Records are drawn in order. A run of neighbouring records that use
         // the same page is drawn with one call.
-        let mut first = 0usize;
-        while first < source.records.len() {
-            let head = &source.records[first];
+        while first < records.len() {
+            let head = &records[first];
             let same = |record: &DrawRecord| record.op == head.op && (record.op == op::RECT || record.extra == head.extra);
-            let count = source.records[first..].iter().take_while(|record| same(record)).count();
+            let count = records[first..].iter().take_while(|record| same(record)).count();
             match head.op {
                 op::BLIT => {
                     if let Some(page) = masks.get(head.extra as usize) {
@@ -302,7 +385,6 @@ impl Renderer {
             }
             first += count;
         }
-        Ok(())
     }
 
     /// Puts the records of a frame into the next buffer of the three, after
@@ -320,7 +402,7 @@ impl Renderer {
         let (buffer, length) = match slot {
             Some((buffer, shown)) => {
                 // The frame before may still be reading this buffer.
-                if let Some(shown) = shown.take() {
+                if let Some(shown) = shown.take().filter(|c| c.status() != MTLCommandBufferStatus::NotEnqueued) {
                     shown.waitUntilCompleted();
                 }
                 let length = buffer.length() as usize;
@@ -356,13 +438,15 @@ impl Renderer {
 
     /// The texture of each page of a kind. A page whose bytes did not change
     /// keeps the texture it had.
-    fn textures(&self, kept: &RefCell<Vec<Option<Kept>>>, pages: &[impl Page], marks: &[u64], format: MTLPixelFormat) -> Result<Vec<Retained<ProtocolObject<dyn MTLTexture>>>, String> {
+    fn textures(&self, kept: &RefCell<Vec<Option<Kept>>>, pages: &[impl Page], marks: &[u64], format: MTLPixelFormat) -> Result<(Vec<Texture>, bool), String> {
         let mut kept = kept.borrow_mut();
+        let mut changed = kept.len() != pages.len();
         kept.resize_with(pages.len(), || None);
         let mut textures = Vec::with_capacity(pages.len());
         for (at, (page, slot)) in pages.iter().zip(kept.iter_mut()).enumerate() {
             let mark = marks.get(at).copied().filter(|mark| *mark != 0).unwrap_or_else(|| mark(page.bytes()));
             if slot.as_ref().is_none_or(|kept| kept.mark != mark || kept.width != page.width() || kept.height != page.height()) {
+                changed = true;
                 let descriptor = MTLTextureDescriptor::new();
                 descriptor.setTextureType(MTLTextureType::Type2D);
                 descriptor.setPixelFormat(format);
@@ -391,7 +475,7 @@ impl Renderer {
             };
             textures.push(Retained::clone(&kept.texture));
         }
-        Ok(textures)
+        Ok((textures, changed))
     }
 }
 
@@ -461,6 +545,58 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "release measurement on a Mac with Metal"]
+    fn companion_caret() {
+        let _device = DEVICE.lock().unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        host.set_folder(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/companion"));
+        let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/companion/CompanionScreen.inui")).unwrap();
+        let context = include_bytes!("../../../examples/companion/context.json");
+        let frame = host.frame(ir.as_bytes(), context, 390., 844., 2.).unwrap();
+        let mut visible = frame.records.to_vec();
+        visible.push(DrawRecord::fill([96., 320., 2., 36.], [0., 0., 780., 1688.], 0xffffffff));
+        let regions = damage::changes(frame.records, &visible, Region::screen(780, 1688)).unwrap();
+        let count = visible.iter().filter(|r| regions[0].meets(r)).count();
+        eprintln!("caret on: {count}/{} scene records", visible.len());
+        assert!(count > 0 && count < visible.len());
+        let direct = Renderer::new().unwrap();
+        let retained = Renderer::new().unwrap();
+        let target = direct.texture(780, 1688).unwrap();
+        for records in [frame.records, &visible, frame.records] {
+            let source = Source { records, masks: &frame.pages, marks: &frame.marks, pictures: &frame.images };
+            let full = direct.readback(&source, 780, 1688, false).unwrap();
+            let partial = retained.render(&source, 780, 1688).unwrap();
+            assert!(full.pixels == partial.pixels, "caret differed from direct full render");
+        }
+        // Alternate full and partial batches. Include submission and GPU
+        // completion, but neither display pacing nor a CPU readback.
+        for _ in 0..5 {
+            for (renderer, retain) in [(&direct, false), (&retained, true)] {
+                let mut times = Vec::new();
+                let mut gpu = Vec::new();
+                for i in 0..110 {
+                    let records = if i % 2 == 0 { frame.records } else { &visible };
+                    let source = Source { records, masks: &frame.pages, marks: &frame.marks, pictures: &frame.images };
+                    let start = std::time::Instant::now();
+                    let commands = renderer.encode(&source, &target, 780, 1688, retain).unwrap();
+                    commands.commit();
+                    commands.waitUntilCompleted();
+                    let elapsed = start.elapsed();
+                    assert!(commands.error().is_none());
+                    if i >= 10 {
+                        times.push(elapsed);
+                        gpu.push(std::time::Duration::from_secs_f64(commands.GPUEndTime() - commands.GPUStartTime()));
+                    }
+                }
+                times.sort_unstable();
+                gpu.sort_unstable();
+                eprintln!("retain={retain} median {:?}, GPU {:?}", times[50], gpu[50]);
+            }
+        }
+    }
+
+    #[test]
     fn a_frame_whose_page_has_no_texture_leaves_no_commands_to_wait_for() {
         static PAGELESS: [DrawRecord; 1] = [DrawRecord {
             op: op::BLIT,
@@ -507,8 +643,8 @@ mod tests {
         let _device = DEVICE.lock().unwrap();
         let marks = [7u64];
         let kept = RefCell::default();
-        let first = renderer.textures(&kept, &ACROSS, &marks, MTLPixelFormat::RGBA8Unorm).unwrap();
-        let second = renderer.textures(&kept, &DOWN, &marks, MTLPixelFormat::RGBA8Unorm).unwrap();
+        let (first, _) = renderer.textures(&kept, &ACROSS, &marks, MTLPixelFormat::RGBA8Unorm).unwrap();
+        let (second, _) = renderer.textures(&kept, &DOWN, &marks, MTLPixelFormat::RGBA8Unorm).unwrap();
         assert_eq!(first[0].width(), 2);
         assert_eq!(first[0].height(), 1);
         assert_eq!(second[0].width(), 1, "a texture of a new shape is made again, not kept by its mark");
