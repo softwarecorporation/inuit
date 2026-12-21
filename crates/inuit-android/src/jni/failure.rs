@@ -16,7 +16,7 @@ pub(super) fn clear(env: &mut Env, view: &JObject) -> Result<()> {
         covers.retain(|(owner, _)| !owner.is_garbage_collected(env).unwrap_or(false));
         let at = covers
             .iter()
-            .position(|(owner, _)| owner.is_same_object(env, view).unwrap_or(false))?;
+            .position(|(owner, _)| env.is_same_object(owner, view).unwrap_or(false))?;
         Some(covers.swap_remove(at).1)
     });
     if let Some(cover) = cover
