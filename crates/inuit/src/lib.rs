@@ -1454,6 +1454,22 @@ mod live {
         }
 
         #[test]
+        fn the_focus_utilities_of_a_control_are_resolved_once() {
+            let template = include_str!("../../../examples/settings/general.inui")
+                .replace("button #launch-at-login", "button #launch-at-login focus:bg-[#123456]");
+            let mut settings = screen(&template, include_bytes!("../../../examples/settings/default.json"));
+            pointer::RESOLVED.with(|count| count.set(0));
+            // The ring leaves the control on a Tab and comes back on a BackTab,
+            // however many controls stand between.
+            for (outlined, key) in [(true, Key::Tab), (false, Key::Tab), (true, Key::BackTab), (false, Key::Tab)] {
+                settings.frame(460., 420., 1., &[Input::Key(key)], &mut |source| {
+                    assert!(source.records.iter().any(|r| r.color == 0x123456ff) == outlined, "the control with the utility is outlined while the ring is on it");
+                }).unwrap();
+            }
+            assert_eq!(pointer::RESOLVED.get(), 1, "the focus utilities are resolved once, not on every Tab");
+        }
+
+        #[test]
         fn failed_frame_does_not_publish_partial_layout() {
             let template = "div\n  span h-1\n    \"{label}\"\n  span\n    \"{other}\"\n";
             let data = br#"{"label":"tiny","other":"before"}"#;
