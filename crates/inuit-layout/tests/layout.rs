@@ -62,6 +62,20 @@ fn a_wrapping_row_whose_loop_has_no_rows_draws_nothing() {
 }
 
 #[test]
+fn a_sole_view_that_grows_takes_the_screen_once() {
+    // A screen gives its one view the whole screen when the view does not
+    // name its own size. The view also grows, which must not give it the
+    // room a second time.
+    let ir = r#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"flexGrow":1},"children":[
+            {"kind":"stack","axis":"column","style":{"height":20}}
+        ]}
+    ]}"#;
+    let (_, layout) = laid(ir, "{}", 120.0, 100.0);
+    assert_eq!(layout.nodes[1].rect.h, 100.0);
+}
+
+#[test]
 fn a_column_stacks_stretched_children_with_a_gap() {
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column","spacing":8.0,"style":{"padding":20.0},"children":[{"kind":"text","content":"One"},{"kind":"text","content":"Two"}]}]}"##;
     let (_, layout) = laid(ir, "{}", 390.0, 200.0);
