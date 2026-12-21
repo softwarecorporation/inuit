@@ -401,9 +401,9 @@ input method is composing in it, in these units. A view answers it with
 `Input::Replace { range, text }`, which puts `text` in place of `range` of the
 field's text and leaves the caret after what it wrote, and with
 `Input::Select { caret, anchor }`, which moves the selection and changes no
-text. A position inside a character or past the end is the start of the
-character before it, or the end of the text. Each change of the text prints
-the line that typing prints.
+text. A position inside a character is the start of that character, and one
+past the end is the end of the text. Each change of the text prints the line
+that typing prints.
 
 A screen applies the inputs it is given when it draws a frame, so a view that
 must answer the keyboard before then calls `screen.apply(&input)` and reads
