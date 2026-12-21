@@ -336,8 +336,9 @@ with that fill still draws its outline, text and caret.
 Before handing the list to a painter, `inuit-scene` removes a draw when a
 later opaque rectangle and its clip both contain the whole draw. Only square,
 borderless fills on whole pixels qualify: a rounded or fractional edge can
-let the earlier colour through. The pass walks backwards and compacts the
-caller's buffer in place. A cached frame can omit a whole node or individual
+let the earlier colour through. A fill starting below all earlier top edges
+cannot hide a draw, so successive rows skip the search. The pass compacts
+the caller's buffer in place. A cached frame can omit a whole node or individual
 glyph masks. It rebuilds empty runs and runs with fewer masks than laid-out
 glyphs next time, so moving a cover reveals the text again.
 
