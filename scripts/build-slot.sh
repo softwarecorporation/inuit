@@ -41,16 +41,19 @@ busy_below() {
 max=${INUIT_SLOT_MAX:-720}
 
 watch() {
-    idle=0
-    held=0
+    # The clock is read at every turn. On a loaded Mac one turn takes much
+    # longer than its sleep, so counting turns let a command hold its slot for
+    # several times the limit.
+    started=$(date +%s)
+    building=$started
     while kill -0 "$1" 2>/dev/null; do
         sleep 5
-        held=$((held + 5))
+        at=$(date +%s)
         if busy_below "$1"; then
-            idle=0
-        else
-            idle=$((idle + 5))
+            building=$at
         fi
+        idle=$((at - building))
+        held=$((at - started))
         if [ "$idle" -ge 60 ]; then
             echo "inuit: a build slot was held for a minute without a build running in it. Its command was stopped." >&2
             kill -TERM "$1" 2>/dev/null
