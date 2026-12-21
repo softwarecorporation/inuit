@@ -12,8 +12,8 @@ Each renderer study describes how a renderer draws, handles text and layout, str
 | Skia | https://github.com/google/skia | `skia.md` |
 | Fabric | `ReactCommon/react/renderer` in https://github.com/facebook/react-native | `fabric.md` |
 | Halcyon | https://github.com/halcyon-framework/halcyon | `halcyon.md` |
-| Native SDK from Vercel Labs | https://github.com/vercel-labs/native | `vercel-native.md` |
-| UI SDK from Vercel Labs | https://github.com/vercel-labs/ui | `vercel-ui.md` |
+| Native UI and the Native SDK from Vercel Labs, a toolkit in Zig | https://github.com/vercel-labs/native | `vercel-native.md` |
+| The `ui` library of Vercel Labs, a library in TypeScript for agents that drive a page, which is another repository | https://github.com/vercel-labs/ui | `vercel-ui.md` |
 | Core Animation | Apple's documentation and session transcripts | `core-animation.md` |
 | Fuchsia's Scenic and Flatland | https://fuchsia.googlesource.com and https://fuchsia.dev | `fuchsia-flatland.md` |
 | Chromium's compositor | `viz` and `cc` in https://chromium.googlesource.com/chromium/src | `chromium-viz.md` |

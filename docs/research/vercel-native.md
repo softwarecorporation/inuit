@@ -1,4 +1,4 @@
-# Native SDK from Vercel Labs: a renderer study
+# Native UI and the Native SDK from Vercel Labs: a renderer study
 
 `vercel-labs/native` is the Native SDK, a toolkit from Vercel Labs for building
 desktop applications with TypeScript and a markup language it calls Native
