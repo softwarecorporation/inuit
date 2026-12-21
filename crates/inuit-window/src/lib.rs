@@ -19,7 +19,7 @@
 use inuit_core::edit::Move;
 
 /// A key that gives no text of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
     Enter,
     Escape,
@@ -38,6 +38,10 @@ pub enum Key {
     Move { to: Move, extend: bool },
     /// Select all the text.
     SelectAll,
+    /// A key held with Command that names no command of its own, such as
+    /// Command-K. It changes no text; a program decides what it does. The name
+    /// is `cmd` and the key, joined by a plus.
+    Command(String),
 }
 
 /// What a person did to a window since the last frame.
