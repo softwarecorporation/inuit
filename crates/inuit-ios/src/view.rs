@@ -34,6 +34,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSArray, NSComparisonResult, NSInteger, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSRange, NSSet, NSString,
 };
+use objc2_ui_kit::{UIGestureRecognizerState, UIPanGestureRecognizer, UIScrollTypeMask};
 use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
 use objc2_quartz_core::{CADisplayLink, CAMetalDrawable, CAMetalLayer};
 use objc2_ui_kit::{
@@ -104,6 +105,46 @@ pub struct Shared {
     /// The software keyboard comes up after such a frame and not when a screen
     /// opens with a field already focused.
     tapped: bool,
+    /// A touch that began and did not end: where it began, in points of the
+    /// view, and the scale of the view then. It is a tap if it ends without
+    /// having moved.
+    touch: Option<(f32, f32, f32)>,
+    /// A drag that ended with speed and goes on slowing down.
+    fling: Option<Fling>,
+}
+
+/// A drag that ended with speed: how fast the content moves, in points a
+/// second, and the point it moves from, in device pixels.
+struct Fling {
+    velocity: (f32, f32),
+    at: (f32, f32),
+    last: std::time::Instant,
+}
+
+impl Shared {
+    /// Moves the screen on by a fling for the time that passed since the last
+    /// frame, a little slower each time. Returns whether the fling goes on.
+    fn flown(&mut self) -> bool {
+        let Some(fling) = &mut self.fling else { return false };
+        let now = std::time::Instant::now();
+        let dt = now.saturating_duration_since(fling.last).as_secs_f32().min(0.1);
+        fling.last = now;
+        let (vx, vy) = fling.velocity;
+        let (dx, dy) = (vx * dt, vy * dt);
+        // As a scroll view of the system slows a fling: a little slower on every millisecond.
+        let decay = 0.998_f32.powf(dt * 1000.0);
+        fling.velocity = (vx * decay, vy * decay);
+        let (x, y) = fling.at;
+        self.dirty = true;
+        if fling.velocity.0.hypot(fling.velocity.1) > 30.0 {
+            self.input.push(Input::Scroll { x, y, dx, dy });
+            return true;
+        }
+        // The fling is over, and nothing is hovered any more.
+        self.fling = None;
+        self.input.push(Input::Hover(None));
+        false
+    }
 }
 
 // The view that draws a screen. Its layer is the one Metal draws into, and it
@@ -149,15 +190,64 @@ define_class!(
 
         #[unsafe(method(touchesBegan:withEvent:))]
         fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            // A point of the view has its origin at the top left corner, with y
-            // going down, as a point of the screen does. It is in points here
-            // and in device pixels on the screen.
+            // A new touch ends a fling at once. A point of the view has its origin
+            // at the top left corner, with y going down, as a point of the screen
+            // does. It is in points here and in device pixels on the screen.
             let scale = self.contentScaleFactor() as f32;
-            for touch in touches.iter() {
-                let point = touch.locationInView(Some(self));
-                self.push(Input::Tap(point.x as f32 * scale, point.y as f32 * scale));
+            let mut shared = self.ivars().borrow_mut();
+            shared.fling = None;
+            if let Some(touch) = touches.iter().next() {
+                if shared.touch.is_none() {
+                    let point = touch.locationInView(Some(self));
+                    shared.touch = Some((point.x as f32, point.y as f32, scale));
+                }
             }
-            self.ivars().borrow_mut().tapped = true;
+        }
+
+        #[unsafe(method(touchesEnded:withEvent:))]
+        fn touches_ended(&self, _touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
+            // A touch that ended without having moved is a tap. A touch that
+            // moved was taken by the drag and cancelled.
+            let mut shared = self.ivars().borrow_mut();
+            if let Some((x, y, scale)) = shared.touch.take() {
+                shared.input.push(Input::Tap(x * scale, y * scale));
+                shared.tapped = true;
+                shared.dirty = true;
+            }
+            drop(shared);
+            wake(&self.ivars());
+        }
+
+        #[unsafe(method(touchesCancelled:withEvent:))]
+        fn touches_cancelled(&self, _touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
+            // The drag took the touch, or the system took it away. It is no tap.
+            self.ivars().borrow_mut().touch = None;
+        }
+
+        #[unsafe(method(inuitPan:))]
+        fn pan(&self, gesture: &UIPanGestureRecognizer) {
+            // A finger that drags, a mouse that drags and a wheel or a trackpad
+            // that scrolls all move the content with them: a movement up the
+            // screen shows what lies below.
+            let scale = self.contentScaleFactor() as f32;
+            let at = gesture.locationInView(Some(self));
+            let moved = gesture.translationInView(Some(self));
+            gesture.setTranslation_inView(CGPoint::ZERO, Some(self));
+            self.push(Input::Scroll { x: at.x as f32 * scale, y: at.y as f32 * scale, dx: -(moved.x as f32), dy: -(moved.y as f32) });
+            let mut shared = self.ivars().borrow_mut();
+            shared.fling = None;
+            match gesture.state() {
+                UIGestureRecognizerState::Ended => {
+                    // The drag ended with speed, so it goes on slowing down.
+                    let speed = gesture.velocityInView(Some(self));
+                    shared.fling = Some(Fling { velocity: (-(speed.x as f32), -(speed.y as f32)), at: (at.x as f32 * scale, at.y as f32 * scale), last: std::time::Instant::now() });
+                }
+                UIGestureRecognizerState::Cancelled | UIGestureRecognizerState::Failed => {}
+                _ => return,
+            }
+            // The finger left: nothing is hovered.
+            shared.input.push(Input::Hover(None));
+            shared.dirty = true;
         }
 
         #[unsafe(method(pressesBegan:withEvent:))]
@@ -748,6 +838,11 @@ impl App {
             link
         };
         link.setPaused(true);
+        // A finger that drags the view, and a wheel or a trackpad that scrolls,
+        // move the screen as a wheel does on a Mac.
+        let drag = unsafe { UIPanGestureRecognizer::initWithTarget_action(UIPanGestureRecognizer::alloc(view.mtm()), Some(&*view), Some(sel!(inuitPan:))) };
+        drag.setAllowedScrollTypesMask(UIScrollTypeMask::All);
+        view.addGestureRecognizer(&drag);
         let state = Rc::new(RefCell::new(Self {
             view,
             layer,
@@ -869,6 +964,8 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
             delegate.textDidChange(Some(view));
         }
     }
+    // A fling goes on until it slows down or a new touch begins.
+    app.shared.borrow_mut().flown();
     // The display link sleeps until something changes.
     if !app.shared.borrow().dirty {
         app.link.setPaused(true);
