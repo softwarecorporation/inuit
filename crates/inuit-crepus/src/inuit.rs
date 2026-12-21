@@ -176,17 +176,10 @@ impl Lower {
                 let mut value = json!({ "kind": "image", "style": known["style"].clone() });
                 // The source is written as `src="…"`, `bind:src="{…}"`, or as
                 // `:src="{…}"`, which this parser keeps among the classes.
-                let bound = element
-                    .bindings
-                    .iter()
-                    .find(|binding| binding.prop == "src")
-                    .map(|binding| unquote(&binding.value))
-                    .or_else(|| element.classes.iter().find_map(|class| class.strip_prefix(":src=").map(|value| unquote(value))));
-                let inner = |text: &str| text.trim().trim_start_matches('{').trim_end_matches('}').trim().to_string();
-                match bound {
-                    Some(source) if source.trim_start().starts_with('{') => value["srcBind"] = json!(inner(&source)),
-                    Some(source) => value["src"] = json!(source),
-                    None => value["src"] = json!(""),
+                let source = raw_attribute(element, "src").unwrap_or("\"\"");
+                match expression(source) {
+                    Some(path) => value["srcBind"] = json!(path),
+                    None => value["src"] = json!(unquote(source)),
                 }
                 if let Some(id) = &element.id {
                     value["style"]["id"] = json!(id);
@@ -237,17 +230,14 @@ impl Lower {
                 if let Some(id) = &element.id {
                     value["style"]["id"] = json!(id);
                 }
-                if tag == "section" {
-                    let header = element.bindings.iter().find(|binding| binding.prop == "header");
-                    if let Some(header) = header {
-                        let text = unquote(&header.value);
-                        if !text.is_empty() {
-                            children.insert(0, json!({
-                                "kind": "text",
-                                "content": text,
-                                "style": { "fontSize": 12.0, "fontWeight": 600, "foregroundColor": HEADER_COLOR },
-                            }));
-                        }
+                if tag == "section" && let Some(header) = raw_attribute(element, "header") {
+                    let part = match expression(header) {
+                        Some(path) => TextPart::Expr(path.to_string()),
+                        None => TextPart::Literal(unquote(header)),
+                    };
+                    if !matches!(&part, TextPart::Literal(text) if text.is_empty()) {
+                        let known = json!({ "style": { "fontSize": 12.0, "fontWeight": 600, "foregroundColor": HEADER_COLOR } });
+                        children.insert(0, text_node(&[part], &known));
                     }
                 }
                 value["children"] = json!(children);
@@ -342,7 +332,7 @@ impl Lower {
         }
         let nodes = crepuscularity_core::parser::parse_template(&source)
             .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
-        let nodes = bind_props(&read_props(props), nodes)?;
+        let nodes = bind_props(&read_props(props), nodes, &source)?;
         let saved = self
             .dir
             .replace(file.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")));
@@ -360,8 +350,8 @@ impl Lower {
         let binding = |name: &str| element.bindings.iter().find(|binding| binding.matches_prop(name));
         let mut value = json!({ "kind": "input", "style": known["style"].clone() });
         self.control_state(element, &mut value);
-        value["bind"] = json!(binding("bind").map(|binding| unquote(&binding.value)).unwrap_or_default());
-        value["placeholder"] = json!(binding("placeholder").map(|binding| unquote(&binding.value)).unwrap_or_default());
+        value["bind"] = json!(raw_attribute(element, "bind").map(binding_path).unwrap_or_default());
+        value["placeholder"] = json!(binding("placeholder").map(|b| display_attribute(&b.value)).unwrap_or_default());
         // The parser can keep :placeholder among the classes. Keep its spoken
         // fallback without changing what the field paints.
         if value.get("label").is_none() && value["placeholder"] == ""
@@ -420,9 +410,9 @@ impl Lower {
         if let Some(label) = attribute(element, "label").filter(|label| !label.trim().is_empty()) {
             node["label"] = json!(label);
         }
-        let Some(binding) = element.bindings.iter().find(|b| b.matches_prop("disabled")) else { return };
-        node["disabled"] = match binding.value.as_str() {
-            "\"\"" | "true" => json!(true),
+        let Some(disabled) = raw_attribute(element, "disabled") else { return };
+        node["disabled"] = match binding_path(disabled) {
+            "" | "true" => json!(true),
             "false" => json!(false),
             path => json!(path),
         };
@@ -487,13 +477,42 @@ fn text_node(parts: &[TextPart], known: &Value) -> Value {
     node
 }
 
-/// A quoted attribute value without its quotes.
-fn attribute(element: &Element, name: &str) -> Option<String> {
-    element.bindings.iter().find(|b| b.matches_prop(name)).map(|b| unquote(&b.value))
+fn raw_attribute<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
+    element.bindings.iter().find(|b| b.matches_prop(name) || b.prop.strip_prefix(':') == Some(name)).map(|b| b.value.as_str())
         .or_else(|| element.classes.iter().find_map(|class| {
             let (key, value) = class.split_once('=')?;
-            (key.trim_start_matches(':') == name).then(|| unquote(value))
+            (key.trim_start_matches(':') == name).then_some(value)
         }))
+}
+
+// Crepus removes braces from expressions but keeps quotes around strings.
+// In a string only a single, whole braced value denotes a binding.
+fn expression(value: &str) -> Option<&str> {
+    let value = value.trim();
+    let quoted = value.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+        .or_else(|| value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')));
+    let inner = quoted.unwrap_or(value).trim();
+    if let Some(path) = inner.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        if !path.contains(['{', '}']) {
+            return Some(path.trim());
+        }
+    }
+    quoted.is_none().then_some(value)
+}
+
+fn binding_path(value: &str) -> &str {
+    expression(value).unwrap_or_else(|| value.trim_matches('"'))
+}
+
+fn display_attribute(value: &str) -> String {
+    match expression(value) {
+        Some(path) => format!("{{{path}}}"),
+        None => unquote(value),
+    }
+}
+
+fn attribute(element: &Element, name: &str) -> Option<String> {
+    raw_attribute(element, name).map(display_attribute)
 }
 
 fn unquote(value: &str) -> String {
@@ -502,6 +521,7 @@ fn unquote(value: &str) -> String {
 
 /// What an attribute of an include gives to a binding of the component it
 /// names.
+#[derive(Clone)]
 enum Prop {
     /// A literal text, as `title="About"`.
     Literal(String),
@@ -510,17 +530,15 @@ enum Prop {
     Path(String),
 }
 
-/// Reads the props of an include as its parser keeps them: a value in quotes
-/// is a literal, and anything else is a path the drawing resolves.
+/// Reads the props of an include as its parser keeps them.
 fn read_props(pairs: &[(String, String)]) -> Vec<(String, Prop)> {
     pairs
         .iter()
         .map(|(name, value)| {
             let value = value.trim();
-            let prop = if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
-                Prop::Literal(unescape(&value[1..value.len() - 1]))
-            } else {
-                Prop::Path(value.to_string())
+            let prop = match expression(value) {
+                Some(path) => Prop::Path(path.to_string()),
+                None => Prop::Literal(unescape(&value[1..value.len() - 1])),
             };
             (name.clone(), prop)
         })
@@ -576,11 +594,11 @@ fn over<'a>(props: &'a [(String, Prop)], expression: &str) -> Result<Option<(&'a
 /// of its bindings reads what the include gave it. A prop that is a literal
 /// becomes the text itself; anywhere else a prop must be a path, and a
 /// literal is refused by name.
-fn bind_props(props: &[(String, Prop)], nodes: Vec<Node>) -> Result<Vec<Node>, LowerError> {
-    nodes.into_iter().map(|node| bind_node(props, node)).collect()
+fn bind_props(props: &[(String, Prop)], nodes: Vec<Node>, source: &str) -> Result<Vec<Node>, LowerError> {
+    nodes.into_iter().map(|node| bind_node(props, node, source)).collect()
 }
 
-fn bind_node(props: &[(String, Prop)], node: Node) -> Result<Node, LowerError> {
+fn bind_node(props: &[(String, Prop)], node: Node, source: &str) -> Result<Node, LowerError> {
     match node {
         Node::Text(parts) => Ok(Node::Text(
             parts
@@ -593,22 +611,67 @@ fn bind_node(props: &[(String, Prop)], node: Node) -> Result<Node, LowerError> {
         )),
         Node::Element(mut element) => {
             for binding in &mut element.bindings {
-                rewrite(props, &mut binding.value, "attribute")?;
+                if let Some(path) = expression(&binding.value) {
+                    binding.value = path.to_string();
+                    rewrite(props, &mut binding.value, "attribute")?;
+                }
             }
-            element.children = bind_props(props, std::mem::take(&mut element.children))?;
+            for class in &mut element.classes {
+                if let Some((key, value)) = class.split_once('=')
+                    && key.starts_with(':') && let Some(path) = expression(value)
+                {
+                    let mut path = path.to_string();
+                    rewrite(props, &mut path, "attribute")?;
+                    *class = format!("{key}=\"{{{path}}}\"");
+                }
+            }
+            for handler in &mut element.event_handlers {
+                let mut rest = handler.handler.as_str();
+                let mut out = String::new();
+                while let Some((prefix, after)) = rest.split_once('{') {
+                    let Some((path, tail)) = after.split_once('}') else { break };
+                    let mut path = path.to_string();
+                    rewrite(props, &mut path, "handler")?;
+                    out.push_str(prefix);
+                    out.push('{');
+                    out.push_str(&path);
+                    out.push('}');
+                    rest = tail;
+                }
+                out.push_str(rest);
+                handler.handler = out;
+            }
+            element.children = bind_props(props, element.children, source)?;
             Ok(Node::Element(element))
         }
         Node::If(mut block) => {
             rewrite(props, &mut block.condition, "condition of an if")?;
-            block.then_children = bind_props(props, std::mem::take(&mut block.then_children))?;
+            block.then_children = bind_props(props, block.then_children, source)?;
             if let Some(otherwise) = &mut block.else_children {
-                *otherwise = bind_props(props, std::mem::take(otherwise))?;
+                *otherwise = bind_props(props, std::mem::take(otherwise), source)?;
             }
             Ok(Node::If(block))
         }
         Node::For(mut block) => {
             rewrite(props, &mut block.iterator, "list of a for")?;
-            block.body = bind_props(props, std::mem::take(&mut block.body))?;
+            // The iterator sees the enclosing scope. The body shadows a prop
+            // of the same name, but must not capture paths supplied by the caller.
+            let item = block.pattern.trim();
+            let mut local = props.to_vec();
+            local.retain(|(name, _)| name != item);
+            let uses = |name: &str| local.iter().any(|(_, prop)| match prop {
+                Prop::Path(path) => path.trim_start_matches('!').trim().split(['.', '[']).next() == Some(name),
+                Prop::Literal(_) => false,
+            });
+            if uses(item) {
+                let mut fresh = format!("__inuit_{item}");
+                while source.contains(&fresh) || uses(&fresh) {
+                    fresh.push('_');
+                }
+                local.push((item.to_string(), Prop::Path(fresh.clone())));
+                block.pattern = fresh;
+            }
+            block.body = bind_props(&local, block.body, source)?;
             Ok(Node::For(block))
         }
         // An include inside a component reads its own props from the bindings
@@ -616,7 +679,8 @@ fn bind_node(props: &[(String, Prop)], node: Node) -> Result<Node, LowerError> {
         // it includes. A literal is written back in quotes.
         Node::Include(mut include) => {
             for (_, value) in &mut include.props {
-                let Some((_, over)) = over(props, value)? else { continue };
+                let Some(path) = expression(value) else { continue };
+                let Some((_, over)) = over(props, path)? else { continue };
                 match over {
                     Over::Path(path) => *value = path,
                     Over::Literal(text) => *value = quote(&text),
@@ -769,7 +833,7 @@ mod tests {
     fn a_construct_inuit_cannot_lower_is_refused_by_name() {
         // An include needs the file it is lowered from, so that the component
         // it names can be found beside it.
-        let error = lower_for_inuit("include other.crepus\n  div\n").unwrap_err();
+        let error = lower_for_inuit("include other.crepus\n").unwrap_err();
         assert!(matches!(error, LowerError::Template(_)), "{error}");
         assert!(error.to_string().contains("other.crepus"), "{error}");
     }
@@ -804,14 +868,68 @@ mod tests {
     }
 
     #[test]
+    fn quoted_bindings_read_like_unquoted_expressions() {
+        let pairing = lower_for_inuit_at(&example("phone/shared/PairingScreen.inui")).unwrap();
+        let tree: Value = serde_json::from_str(&pairing).unwrap();
+        assert_eq!(tree["root"][0]["children"][0]["children"][7]["disabled"], "pairing");
+        for source in [
+            r#"input bind="{query}" disabled="{busy}" label="{name}" placeholder="{hint}""#,
+            r#"<input bind="{query}" disabled="{busy}" label="{name}" placeholder="{hint}" />"#,
+        ] {
+            let ir: Value = serde_json::from_str(&lower_for_inuit(source).unwrap()).unwrap();
+            let input = &ir["root"][0];
+            assert_eq!(input["bind"], "query");
+            assert_eq!(input["disabled"], "busy");
+            assert_eq!(input["label"], "{name}");
+            assert_eq!(input["placeholder"], "{hint}");
+        }
+    }
+
+    fn items() -> Value {
+        let ir = lower_for_inuit_at(&example("includes/components/items.crepus")).unwrap();
+        let mut tree: Value = serde_json::from_str(&ir).unwrap();
+        tree["root"][0]["itemBody"].take()
+    }
+
+    #[test]
+    fn component_loop_keeps_caller_paths_and_shadows_its_own_prop() {
+        let body = items();
+        let inner = &body[0];
+        let name = inner["itemName"].as_str().unwrap();
+        assert_ne!(name, "row");
+        assert_eq!(inner["bind"], "row.details");
+        assert_eq!(inner["itemBody"][0]["bind"], "row.title");
+        assert_eq!(inner["itemBody"][1]["bind"], format!("{name}.title"));
+        assert_eq!(body[1]["bind"], "other.title");
+    }
+
+    #[test]
+    fn component_handlers_use_the_same_row_as_the_control() {
+        let body = items();
+        assert_eq!(body[2]["children"][0]["bind"], "row.title");
+        assert_eq!(body[2]["onClick"], "choose:{row.id}:{row.title}:{suffix}");
+        assert_eq!(body[2]["disabled"], "row.locked");
+        assert_eq!(body[3]["bind"], "row.title");
+        assert_eq!(body[3]["label"], "{row.name}");
+        assert_eq!(body[3]["onInput"], "edit:{row.id}");
+        assert_eq!(body[3]["onChange"], "save:{row.id}");
+    }
+
+    #[test]
+    fn component_images_read_the_source_from_the_caller() {
+        let body = items();
+        for index in 4..7 {
+            assert_eq!(body[index]["srcBind"], "row.avatar");
+        }
+    }
+
+    #[test]
     fn an_include_names_a_component_beside_the_template_and_fills_its_bindings() {
         let tree: Value =
             serde_json::from_str(&lower_for_inuit_at(&example("includes/sections/garden.crepus")).unwrap()).unwrap();
-        // The header comes from components/plot-sign.crepus, beside the
-        // sections folder, and the include gives its `title` as a literal.
-        let header = &tree["root"][0]["children"][0];
-        assert_eq!(header["kind"], "stack");
-        assert_eq!(header["children"][0]["content"], "About");
+        let sign = &tree["root"][0]["children"][0];
+        assert_eq!(sign["kind"], "stack");
+        assert_eq!(sign["children"][0]["children"][0]["content"], "Seedlings");
     }
 
     #[test]

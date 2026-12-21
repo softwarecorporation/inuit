@@ -1,0 +1,4 @@
+for row in {rows}
+  include details.crepus title={row.title} row={other} details={row.details}
+  include action.crepus item="{row}"
+  include portrait.crepus photo={row.avatar}

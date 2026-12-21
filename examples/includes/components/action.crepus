@@ -1,0 +1,3 @@
+button @click="choose:{item.id}:{item.title}:{suffix}" disabled="{item.locked}"
+  "{item.title}"
+input bind="{item.title}" label="{item.name}" @input="edit:{item.id}" @change="save:{item.id}"
