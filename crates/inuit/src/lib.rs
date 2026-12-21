@@ -401,6 +401,17 @@ fn boxed(screen: &Screen<'_>, mut above: u32) -> bool {
     }
 }
 
+/// A node of the screen as the last layout placed it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    /// The key of the node with the keys of the nodes above it, joined with `/`.
+    pub path: String,
+    /// The key of the node alone.
+    pub key: String,
+    /// Where the node is, in points from the top left of the screen.
+    pub rect: [f32; 4],
+}
+
 /// What a tap at a point reports, as the line a program prints.
 ///
 /// `x` and `y` are in device pixels. A tap on a node that reports an event
@@ -978,6 +989,7 @@ mod live {
         fields: Fields,
         controls: Vec<inuit_window::Control>,
         caret: Option<(f32, f32, f32, f32)>,
+        layout: Option<Box<dyn FnMut(&[Placed])>>,
     }
     impl ScreenFrames {
         /// Lower a template once and focus its first bound input when it opens.
@@ -995,6 +1007,16 @@ mod live {
         /// Replace stdout with a callback receiving one JSON object per call.
         pub fn on_event(mut self, event: impl FnMut(&str) + 'static) -> Self {
             self.event = Box::new(event);
+            self
+        }
+
+        /// Gives the host every node of the screen with the place the layout
+        /// gave it, after each layout and before the screen is drawn. The
+        /// rectangles are in points from the top left of the screen, as
+        /// [`inuit_window::Frames::accessibility`] gives them. A host that sets
+        /// no callback pays nothing for it.
+        pub fn on_layout(mut self, placed: impl FnMut(&[Placed]) + 'static) -> Self {
+            self.layout = Some(Box::new(placed));
             self
         }
 
@@ -1024,6 +1046,7 @@ mod live {
                 fields: Fields::new(),
                 controls: Vec::new(),
                 caret: None,
+                layout: None,
                 handle,
                 event: Box::new(|line| println!("{line}")),
                 autofocus: false,
@@ -1306,6 +1329,19 @@ mod live {
                         activate: if node.role == Role::Text { Rc::new(|| {}) } else { Rc::new(move || handle.activate(&path)) },
                     });
                 });
+                if let Some(placed) = self.layout.as_mut() {
+                    // Every node is given, in the order a reader meets them.
+                    let mut nodes = Vec::with_capacity(frame.screen.nodes.len());
+                    visit(&frame.screen, 0, &mut |index, node| {
+                        let rect = frame.layout.nodes[index].rect;
+                        nodes.push(Placed {
+                            path: node.path.to_owned(),
+                            key: node.key.to_owned(),
+                            rect: [rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale],
+                        });
+                    });
+                    placed(&nodes);
+                }
                 draw(&frame);
                 return Ok(());
             }

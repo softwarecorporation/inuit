@@ -243,9 +243,10 @@ workspace tests on Linux, macOS and Windows. Linux also builds `inuit-abi`
 and `inuit-soft` for `x86_64-unknown-none`. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
-Six parts are written in Inauguration: the editing of a field, the colours,
-the working memory, the strings of the JSON reader, the entry by which a guest
-edits a field and the names of the keys, in `inaug/`. A test compares each with the Rust when its
+Eight parts are written in Inauguration: the editing of a field, the colours,
+the working memory, the strings of the JSON reader, the steps of a binding and
+the addresses of the items of a list, the entry by which a guest edits a field
+and the names of the keys, in `inaug/`. A test compares each with the Rust when its
 library is built. On a Mac with Inauguration's compiler installed, run
 `sh scripts/inaugurate.sh` and then
 `cargo test -p inuit-core --test inauguration -- --nocapture`.
@@ -381,6 +382,13 @@ sibling is named from the conditional's place and its own, as `#1.#0` is. A
 loop inside the body of another loop names its items from where its list lies,
 as `groups[1].tags[0]` is, because every turn of the outer loop would repeat
 `group.tags[0]`.
+
+A host that draws into the boxes Inuit places can be told where each one lies.
+`screen.on_layout(callback)` calls the callback after every layout of a frame,
+before the screen is drawn, with every node of the screen: its path, its key
+and its rectangle in points from the top left. A host that sets no callback
+pays nothing for it. A frame drawn without a change lays the screen out again
+and calls the callback again with the same places.
 Wrappers around `ScreenFrames` should forward `Frames::accessibility`.
 
 Enter, Escape and the four arrows give lines like

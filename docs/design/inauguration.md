@@ -134,7 +134,9 @@ linked on its own,
 because its functions are then in the library of the file that imports it and
 linking both would define them twice. The configuration of such a file is set
 when a library that holds it is linked, so its binding gives the functions from
-that library.
+that library. Two libraries cannot both import one file, because the tests link
+them into one program and the linker would find each function of that file
+twice.
 
 The build script also sets the configuration `inauguration_bytes` when a linked
 library calls `load8` or `store8`. The crate then lends it the two functions,
@@ -360,6 +362,143 @@ code, so the harness loads it as it loads the others.
 ```sh
 cargo test -p inuit-abi --test inauguration-key-names -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-key-names-guest -j 2 -- --nocapture
+```
+
+### The steps of a binding moved the same way
+
+A binding is a path such as `item.rows[0].label`. It is read in steps split by
+dots, and a step is a name, a name with a position in brackets, or a position on
+its own after a dot, as in `items.0`. `parse_step` and `is_path` of
+[`lower.rs`](../../crates/inuit-core/src/lower.rs), with the two functions they
+are made of, `numeric_step` and `is_name`, are written again in
+[`inaug/binding.in`](../../inaug/binding.in), bound by
+[`binding.rs`](../../crates/inuit-inaug/src/binding.rs) and compared with the
+Rust by [`inauguration-binding.rs`](../../crates/inuit-core/tests/inauguration-binding.rs).
+The rest of the lowering waits for 32-bit floats.
+
+| Function in `inaug/binding.in` | Arguments | Returns |
+| --- | --- | --- |
+| `inuit-binding-parse-step` | `text`, `len`, `name-len`, `position` | 0 when the step is not an address, 1 for a name, 2 for a name with a position in brackets, 3 for a position on its own. |
+| `inuit-binding-is-path` | `text`, `len` | 1 when the text is a plain path, and 0 otherwise. |
+
+Each function takes the text as a pointer and a length in bytes, and the text
+must be UTF-8. For the three kinds of address, `inuit-binding-parse-step` writes
+the length of the name through `name-len`: the name starts at the first byte of
+the step and is empty for a position on its own. For a name with a position, and
+for a position on its own, it writes the position through `position`. When the
+step is not an address it writes nothing. `inuit-binding-is-path` leaves
+whitespace at either end of the text out, as `trim` does in the Rust, and says
+yes only when every step is an address. The file names the 25 characters that are
+whitespace in Unicode, and a position must fit a word of 64 bits, as `usize` does.
+
+**How it is checked.** Both functions take any text, so the test draws every
+text it can from small alphabets. It compares 374,140 cases and finds no
+difference:
+
+- every text of up to five pieces from ten, and of up to four pieces from
+  eighteen: letters, digits, an underscore, a dot, both brackets, whitespace of
+  one, two and three bytes, characters of two, three and four bytes, and a byte
+  that is zero;
+- every character of ASCII on its own, before and after a letter, inside a
+  name, inside brackets and around a dot;
+- every character that the Rust treats as whitespace, which the test asks the
+  Rust for, on its own, around a name and a path, inside a step and inside
+  brackets;
+- every position around the largest word of 64 bits, alone and in the thirteen
+  other places a step can hold one;
+- names and paths from one byte to a thousand, and a path of a thousand steps;
+- 150,000 texts from a fixed seed.
+
+Each case demands the same kind of address, the same length of name, the same
+position and the same answer about the path. It also demands that a word stays
+as the caller left it when the Rust gives no position, as for a step that is not
+an address. The comparison found two faults in the first writing of the port: a
+step such as `[0]` left a position written although it is no address, and a
+position of twenty-one digits passed as one that fits a word. Without the
+library the test prints one line and passes.
+
+**In the code of the guest.** The same two functions are compared again as the
+compiler writes them for `x86_64-unknown-none`, in
+[`inauguration-binding-guest.rs`](../../crates/inuit-abi/tests/inauguration-binding-guest.rs).
+It uses the harness under
+[The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
+reads a case of this piece in its kind 9: the text, the kind of its step, the
+length of its name, its position and whether it is a plain path. All 374,140
+cases run with no difference. The object has no data and no relocation, so the
+harness loads it as it loads the others.
+
+```sh
+cargo test -p inuit-core --test inauguration-binding -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-binding-guest -j 2 -- --nocapture
+```
+
+### The addresses of the items of a list moved the same way
+
+A binding such as `rows.1` names an item of a list, and a node that has no
+name of its own takes one from the loop that reads it, as `rows[1].#0` does.
+Four functions of [`lower.rs`](../../crates/inuit-core/src/lower.rs) write these
+addresses: `decimal`, `concat`, `item_address` and `unnamed`. They are written
+again in [`inaug/address.in`](../../inaug/address.in), bound by
+[`address.rs`](../../crates/inuit-inaug/src/address.rs) and compared with the
+Rust by [`inauguration-address.rs`](../../crates/inuit-core/tests/inauguration-address.rs).
+
+| Function in `inaug/address.in` | Arguments | What it writes |
+| --- | --- | --- |
+| `inuit-address-decimal` | `arena`, `value`, `out` | The value as text. |
+| `inuit-address-concat` | `arena`, `parts`, `count`, `out` | The `count` pieces of text at `parts`, each given by its address and its length, joined into one. |
+| `inuit-address-item` | `arena`, `list`, `len`, `position`, `out` | Where the item at a position of a list lies: the list and the position in brackets, or after a dot when the last step of the list holds brackets or is a position, as `rows[0].1` is. |
+| `inuit-address-unnamed` | `arena`, `index`, `turned`, `list`, `len`, `position`, `alone`, `out` | The name of a node without one: a hash and its index outside a loop; in a loop the item of the loop, and unless the node is the only child of the body, a dot, a hash and its index in the body. |
+
+Each function writes its text to an arena and returns 0 with the address of the
+text in `out[0]` and its length in `out[1]`. When the arena has not the room it
+returns 3, with 0 in `out[0]` and the size the arena needed in `out[1]`. The
+arena then holds the same bytes as it holds after the Rust, on every path: what
+the Rust wrote before it found the arena too small is written too.
+
+The file takes bytes from the arena with a function of its own and does not
+import `inaug/scratch.in`. Two libraries cannot both hold the functions of one
+file: the tests link them into one program, and when this file imported the
+arena the linker found each of its functions twice, once in the library of the
+strings of JSON and once here. A number of 64 bits without a sign is also
+divided by ten in two halves of 32 bits, because a word with a sign cannot
+divide the half of them that has its top bit set.
+
+**How it is checked.** The test compares 334,656 cases and finds no difference:
+
+- every number up to 20,000, and the edges of the word: around every power of
+  ten, on both sides of the top bit of 32 bits and of 64 bits, around the
+  largest word, and 20,000 numbers from a fixed seed over the whole range;
+- every list of up to three pieces from eight that are empty, of one byte, of
+  two bytes, not ASCII and long, for `concat`;
+- every name of a list of up to three pieces from eight, with positions at the
+  edges, for `item_address`;
+- nodes outside a loop by every index at the edges of 32 bits, and nodes in a
+  loop by the list, the position of the item, whether the node is alone in the
+  body and its index there.
+
+Each call is made in an arena that starts empty and in one where bytes were
+handed out first, and with one byte too little room for its text, with exactly
+enough and with two bytes to spare. Each case demands the same code, the same
+place and length for the text or the same size needed, the same bytes handed
+out and the same bytes in the whole arena afterwards. Without the library the
+test prints one line and passes. The cases and what the Rust gives for each are
+in [`addresses.rs`](../../crates/inuit-core/tests/common/addresses.rs), which
+the test of the guest reads too.
+
+**In the code of the guest.** The same four functions are compared again as
+the compiler writes them for `x86_64-unknown-none`, in
+[`inauguration-address-guest.rs`](../../crates/inuit-abi/tests/inauguration-address-guest.rs).
+It uses the harness under
+[The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
+reads a case of this piece in its kind 10: the call, the bytes handed out before
+it, the size of the arena, what the text must be and what the arena must hold
+afterwards. Since this library imports nothing, the harness sets the three words
+of the arena up itself. All 334,656 cases run with no difference. The object has
+no data and no relocation.
+
+```sh
+cargo test -p inuit-core --test inauguration-address -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-address-guest -j 2 -- --nocapture
 ```
 
 ### The entry of the guest moved too
@@ -643,12 +782,13 @@ Space in a guest with no operating system.
 | 6 | `inuit-abi`, `inuit-payload` | 1,380 / 2,742 and 22 / 22 | Last among the crates a guest uses. The seven functions, their offsets and the ownership of memory do not change. | The binary for a target with no operating system, its relocations, its stack, the keycap fixture, the cache and the start of Space's guest. |
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | The pictures of a graphics processor beside the pictures of the processor, with the tolerance of today, on real devices, and what Rover types, focuses and composes. |
 
-The editing of a field, the colours, the working memory and the strings of the
-JSON reader in step 3 are written in Inauguration. In step 6, so are the entry
-of the guest for the editing and the names of the keys, which are the first
-part of `inuit_key`. They pass the check of numbers on the Mac. The editing,
-its entry, the strings of the JSON reader and the names of the keys pass it in
-the code of the guest too. Their Rust stays until the check has passed in the
+The editing of a field, the colours, the working memory, the strings of the
+JSON reader and the steps of a binding in step 3 are written in Inauguration.
+In step 6, so are the entry of the guest for the editing and the names of the
+keys, which are the first part of `inuit_key`. They pass the check of numbers
+on the Mac. The editing, its entry, the strings of the JSON reader, the steps of
+a binding, the addresses of the items of a list and the names of the keys pass it
+in the code of the guest too. Their Rust stays until the check has passed in the
 guest itself.
 
 ## How a step is checked
