@@ -65,7 +65,7 @@ def flatten(program, data):
     blob = bytearray(end - start)
     for header in loads:
         at = header[3] - start
-        blob[at : at + header[5]] = data[header[4] : header[4] + header[5]]
+        blob[at : at + header[5]] = data[header[2] : header[2] + header[5]]
     return start, blob
 
 
@@ -165,7 +165,9 @@ def main(image, flat, manifest, compiler):
     end = start + len(blob)
     # The entry must be the first byte of the function: what lies at the entry's
     # address in the image is what lies at the entry's offset in the payload.
-    image_at = lambda address: next((data[h[4] + address - h[3] : h[4] + address - h[3] + 16] for h in program if h[0] == PT_LOAD and h[3] <= address < h[3] + h[5]), b"")
+    # A program header of ELF64 holds, in order: type, flags, offset in the
+    # file, address in memory, address for the physical memory, then the sizes.
+    image_at = lambda address: next((data[h[2] + address - h[3] : h[2] + address - h[3] + 16] for h in program if h[0] == PT_LOAD and h[3] <= address < h[3] + h[5]), b"")
     if image_at(entry) != bytes(blob[entry - start : entry - start + 16]):
         fail("the entry is not laid out as it is in the image")
     open(flat, "wb").write(blob)
@@ -209,7 +211,9 @@ def test_flatten_keeps_each_part_at_its_own_address():
     # memory: the first at 0x1000 from file offset 0, the second at 0x4000 from
     # file offset 0x2000, with room of 16 bytes beyond its bytes.
     data = bytes(range(256)) + b"\0" * (0x2000 - 256) + b"SECOND" + b"\0" * 16
-    program = [(1, 5, 0, 0x1000, 0, 256, 256, 4096), (1, 5, 0, 0x4000, 0x2000, 6, 22, 4096)]
+    # A program header holds type, flags, file offset, address, physical
+    # address, bytes in the file, bytes in memory, and alignment.
+    program = [(1, 5, 0, 0x1000, 0x1000, 256, 256, 4096), (1, 5, 0x2000, 0x4000, 0x4000, 6, 22, 4096)]
     start, blob = flatten(program, data)
     assert start == 0x1000 and len(blob) == 0x4000 + 22 - 0x1000
     assert blob[:256] == bytes(range(256))
