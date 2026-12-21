@@ -51,7 +51,26 @@ def fail(message):
     sys.exit(1)
 
 
+def flatten(program, data):
+    """Lays the parts of an image out as they will be in memory.
+
+    Each loadable part is copied to its own virtual address, counted from the
+    first of them. The gaps between parts in the file do not exist in memory,
+    so a part is never taken from where it sits in the file. Room a part asks
+    for beyond its bytes is left zero.
+    """
+    loads = [header for header in program if header[0] == PT_LOAD]
+    start = min(header[3] for header in loads)
+    end = max(header[3] + header[6] for header in loads)
+    blob = bytearray(end - start)
+    for header in loads:
+        at = header[3] - start
+        blob[at : at + header[5]] = data[header[4] : header[4] + header[5]]
+    return start, blob
+
+
 def main(image, flat, manifest, compiler):
+    test_flatten_keeps_each_part_at_its_own_address()
     data = open(image, "rb").read()
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         fail("the image is not a little-endian 64-bit ELF file")
@@ -142,11 +161,13 @@ def main(image, flat, manifest, compiler):
     if entry is None:
         fail("inuit_render is not exported")
 
-    start = min(header[3] for header in loads)
-    end = max(header[3] + header[6] for header in loads)
-    file_start = min(header[4] for header in loads)
-    stored = max(header[4] + header[5] for header in loads)
-    blob = data[file_start:stored] + bytes(end - start - (stored - file_start))
+    start, blob = flatten(program, data)
+    end = start + len(blob)
+    # The entry must be the first byte of the function: what lies at the entry's
+    # address in the image is what lies at the entry's offset in the payload.
+    image_at = lambda address: next((data[h[4] + address - h[3] : h[4] + address - h[3] + 16] for h in program if h[0] == PT_LOAD and h[3] <= address < h[3] + h[5]), b"")
+    if image_at(entry) != bytes(blob[entry - start : entry - start + 16]):
+        fail("the entry is not laid out as it is in the image")
     open(flat, "wb").write(blob)
     # The fixups as plain pairs: the offset in the payload, and the value the
     # packager adds the base to.
@@ -181,6 +202,22 @@ def main(image, flat, manifest, compiler):
     }
     open(manifest, "w").write(json.dumps(description, indent=2) + "\n")
     print(json.dumps(description, indent=2))
+
+
+def test_flatten_keeps_each_part_at_its_own_address():
+    # Two loadable parts whose places in the file are not their places in
+    # memory: the first at 0x1000 from file offset 0, the second at 0x4000 from
+    # file offset 0x2000, with room of 16 bytes beyond its bytes.
+    data = bytes(range(256)) + b"\0" * (0x2000 - 256) + b"SECOND" + b"\0" * 16
+    program = [(1, 5, 0, 0x1000, 0, 256, 256, 4096), (1, 5, 0, 0x4000, 0x2000, 6, 22, 4096)]
+    start, blob = flatten(program, data)
+    assert start == 0x1000 and len(blob) == 0x4000 + 22 - 0x1000
+    assert blob[:256] == bytes(range(256))
+    # A slice of the file would have put the second part at 0x2000, where it
+    # is not in memory.
+    assert blob[0x2000:0x2006] != b"SECOND"
+    assert blob[0x3000:0x3006] == b"SECOND", blob[0x3000:0x3010]
+    assert blob[0x3006:] == bytes(16), "room beyond the bytes is left zero"
 
 
 if __name__ == "__main__":
