@@ -308,7 +308,8 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     measuring: bool,
 }
 
-fn fixed(size: Size) -> Option<f32> {
+/// The size of a node that the caller fixed, and `None` for any other size.
+pub fn fixed(size: Size) -> Option<f32> {
     match size {
         Size::Points(value) => Some(value),
         _ => None,
@@ -331,7 +332,7 @@ fn inset(style: &Style) -> Edges {
 /// that asks for all the room takes it: the size the caller fixed, or else the
 /// most it may take. Any other node takes the size the caller fixed, or else
 /// its content, and never more than the caller lets it take.
-fn sized(own: Size, fixed: Option<f32>, limit: Option<f32>, content: f32) -> f32 {
+pub fn sized(own: Size, fixed: Option<f32>, limit: Option<f32>, content: f32) -> f32 {
     match own {
         Size::Fit => content,
         Size::Fill => fixed.or(limit).unwrap_or(content),
@@ -339,28 +340,32 @@ fn sized(own: Size, fixed: Option<f32>, limit: Option<f32>, content: f32) -> f32
     }
 }
 
-fn along(size: (f32, f32), axis: Axis) -> f32 {
+/// The first of two sizes in a row and the second in a column.
+pub fn along(size: (f32, f32), axis: Axis) -> f32 {
     match axis {
         Axis::Row => size.0,
         Axis::Column => size.1,
     }
 }
 
-fn across(size: (f32, f32), axis: Axis) -> f32 {
+/// The second of two sizes in a row and the first in a column.
+pub fn across(size: (f32, f32), axis: Axis) -> f32 {
     match axis {
         Axis::Row => size.1,
         Axis::Column => size.0,
     }
 }
 
-fn width_of(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
+/// The constraint on the width from those on the main axis and on the other.
+pub fn width_of(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
     match axis {
         Axis::Row => main,
         Axis::Column => cross,
     }
 }
 
-fn height_of(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
+/// The constraint on the height from those on the main axis and on the other.
+pub fn height_of(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
     match axis {
         Axis::Row => cross,
         Axis::Column => main,
@@ -368,7 +373,8 @@ fn height_of(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
 }
 
 /// The limit of a constraint, for a node that is not fixed to a size.
-fn limit_of(value: Constraint) -> Option<f32> {
+/// The limit of a constraint, for a node that is not fixed to a size.
+pub fn limit_of(value: Constraint) -> Option<f32> {
     match value {
         Constraint::Fixed(value) | Constraint::AtMost(value) => Some(value.max(0.0)),
         Constraint::Content => None,
@@ -382,11 +388,14 @@ fn fixed_main_of(node: &Node<'_>, axis: Axis) -> Option<f32> {
     }
 }
 
-fn gaps(count: usize) -> f32 {
+/// How many gaps lie between `count` children.
+pub fn gaps(count: usize) -> f32 {
     if count > 1 { count as f32 - 1.0 } else { 0.0 }
 }
 
-fn gap_points(token: &str) -> Option<f32> {
+/// Reads the token of a class that names a gap, as `4`, `px`, `[1.5rem]` or
+/// `[2px]`, and gives the gap in points.
+pub fn gap_points(token: &str) -> Option<f32> {
     if token == "px" {
         return Some(1.0);
     }
@@ -401,7 +410,9 @@ fn gap_points(token: &str) -> Option<f32> {
 
 // View IR has one spacing in device pixels. Directional and arbitrary gaps
 // survive lowering only in the ordered classes, still in points.
-fn stack_gaps(node: &Node<'_>, scale: f32) -> (f32, f32) {
+/// The gaps across and along the main axis of a stack, from its spacing and
+/// from the classes that name a gap.
+pub fn stack_gaps(node: &Node<'_>, scale: f32) -> (f32, f32) {
     let mut gaps = (node.spacing, node.spacing);
     for class in node.classes {
         let Some(value) = class.str().and_then(|s| s.strip_prefix("gap-")) else { continue };
@@ -1164,7 +1175,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 /// it that lies inside the node's rectangle. A clip that does not meet the
 /// rectangle is empty and not absent, so nothing of the content is drawn.
 /// An absent clip means that nothing confines the node.
-fn clipped(clip: Option<inuit_core::math::Rect>, rect: inuit_core::math::Rect) -> Option<inuit_core::math::Rect> {
+pub fn clipped(clip: Option<inuit_core::math::Rect>, rect: inuit_core::math::Rect) -> Option<inuit_core::math::Rect> {
     Some(clip.map_or(rect, |outer| {
         outer.intersect(rect).unwrap_or(inuit_core::math::Rect { x: outer.x, y: outer.y, w: 0.0, h: 0.0 })
     }))

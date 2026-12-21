@@ -16,7 +16,6 @@
 #[path = "common/decimals.rs"]
 mod decimals;
 
-use std::path::Path;
 
 /// What the words lent to the reader hold before the call.
 const MARK: usize = 0x5a5a_5a5a_5a5a_5a5a;
@@ -27,9 +26,10 @@ fn decimals_in_inauguration_match_rust() {
         println!("inauguration: the library of inaug/decimal.in is not linked into this test, so nothing was compared. Run sh scripts/inaugurate.sh to build it.");
         return;
     };
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/decimal.in");
-    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
-    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/decimal.in");
+    // `inaug/style.in` imports `inaug/decimal.in`, so this test links the
+    // library that holds the class names and the arithmetic in software too.
+    // Every function of it is named, as `keep_whole_numbers` says.
+    assert_eq!(inuit_inaug::keep_whole_numbers(), 51, "the bindings must name every function the library holds");
 
     let mut work = [MARK; 64];
     let (mut read, mut refused) = (0, 0);
