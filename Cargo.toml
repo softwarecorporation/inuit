@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+# The payload is a static library for a target with no operating system, and it
+# cannot link on a host. scripts/inuit-payload.sh builds it on its own.
+exclude = ["crates/inuit-payload"]
 
 [workspace.package]
 version = "0.1.0"

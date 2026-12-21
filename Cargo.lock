@@ -224,13 +224,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "inuit-payload"
-version = "0.1.0"
-dependencies = [
- "inuit-abi",
-]
-
-[[package]]
 name = "inuit-scene"
 version = "0.1.0"
 dependencies = [
