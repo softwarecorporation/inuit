@@ -99,7 +99,8 @@ typedef void (*inuit_event_fn)(void *user, const uint8_t *line, size_t length);
  *
  * `event` is called for each event of the screen, with `user`. It may be NULL.
  *
- * The screen has no data until inuit_ios_set_data gives it some.
+ * The screen starts with an empty JSON object as its data. The first data that
+ * inuit_ios_set_data gives it is laid out, unless it is that same object.
  *
  * Returns the view, or NULL when the screen or a font could not be read. On
  * failure the reason is written to `error` as UTF-8 ending with a zero byte,
