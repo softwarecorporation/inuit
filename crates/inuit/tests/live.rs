@@ -270,3 +270,36 @@ fn a_control_inside_a_disabled_box_says_so_and_is_pressed_by_no_path() {
     bar.frame(300., 100., 1., &[], &mut |_| {}).unwrap();
     assert!(lines.borrow().is_empty(), "a press by its path reaches no control inside a disabled box: {:?}", lines.borrow());
 }
+
+#[test]
+fn a_host_is_told_where_the_layout_put_every_node() {
+    let source = r#"div flex flex-col p-4 gap-2
+  div #picture w-full h-[40px]
+  span #title text-sm
+    "A title"
+"#;
+    let mut bar = screen(source, b"{}");
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    bar = bar.on_layout(move |nodes| log.borrow_mut().push(nodes.to_vec()));
+    bar.frame(300., 100., 2., &[], &mut |_| {}).unwrap();
+    let nodes = seen.borrow()[0].clone();
+    // Every node is given, the root among them, and each rectangle is where the
+    // layout put the node, in points: the padding of 16, the room that is left
+    // of a width of 300, and the line of Geist at 14 points, which is 18.2 tall.
+    assert_eq!(nodes.len(), 4, "{nodes:?}");
+    for (path, rect) in [
+        ("screen", [0.0, 0.0, 300.0, 100.0]),
+        ("screen/#0/picture", [16.0, 16.0, 268.0, 40.0]),
+        ("screen/#0/title", [16.0, 64.0, 268.0, 18.2]),
+    ] {
+        let node = nodes.iter().find(|node| node.path == path).unwrap();
+        assert!((node.rect[3] - rect[3]).abs() < 0.01 && node.rect[..3] == rect[..3], "{path}: {:?} against {rect:?}", node.rect);
+    }
+    assert_eq!(nodes.iter().find(|node| node.path == "screen/#0/title").unwrap().key, "title");
+    // Every frame that is drawn lays the screen out again and tells the host
+    // again, with the same places when nothing moved.
+    bar.frame(300., 100., 2., &[], &mut |_| {}).unwrap();
+    assert_eq!(seen.borrow().len(), 2);
+    assert_eq!(seen.borrow()[1], nodes, "nothing moved between the two frames");
+}

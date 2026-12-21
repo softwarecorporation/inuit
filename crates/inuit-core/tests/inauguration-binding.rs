@@ -1,0 +1,50 @@
+//! Compares the steps of a binding as Rust reads them and as Inauguration does.
+//!
+//! `inaug/binding.in` holds `parse_step` and `is_path` of `inuit_core::lower`
+//! written in Inauguration. When `scripts/inaugurate.sh` has built its library
+//! for this machine, it is linked here and both functions are called through C
+//! with the same texts as the Rust functions, over the cases of
+//! `common/binding_steps.rs`: every text of up to five pieces from ten and of
+//! up to four pieces from eighteen, every character of ASCII in the places that
+//! matter, every character of whitespace, every position around the largest
+//! word, long names and paths, and 150,000 texts from a fixed seed. The kind of
+//! the step, the length of its name, its position and whether the text is a
+//! plain path must be the same, and a word that the Rust leaves without a value
+//! must not be written. Without the library the test prints one line and
+//! passes.
+
+#[path = "common/binding_steps.rs"]
+mod binding_steps;
+
+use binding_steps::UNWRITTEN;
+use std::path::Path;
+
+#[test]
+fn steps_of_a_binding_in_inauguration_match_rust() {
+    let Some(inaug) = inuit_inaug::binding() else {
+        println!("inauguration: the library of inaug/binding.in is not linked into this test, so nothing was compared. sh scripts/inaugurate.sh builds it.");
+        return;
+    };
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/binding.in");
+    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
+    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/binding.in");
+
+    let mut name = UNWRITTEN as usize;
+    let mut position = UNWRITTEN as usize;
+    let cases = binding_steps::for_each(|case| {
+        name = UNWRITTEN as usize;
+        position = UNWRITTEN as usize;
+        // SAFETY: the text is readable for its length, and the two words are
+        // writable and separate from it.
+        let (kind, path) = unsafe {
+            let kind = (inaug.parse_step)(case.text.as_ptr(), case.text.len(), &mut name, &mut position);
+            (kind, (inaug.is_path)(case.text.as_ptr(), case.text.len()))
+        };
+        let context = case.describe();
+        assert_eq!(kind as u64, case.kind, "the kind of the step: {context}");
+        assert_eq!(name as u64, case.name, "the length of the name: {context}");
+        assert_eq!(position as u64, case.position, "the position: {context}");
+        assert_eq!(path as u64, case.path, "whether it is a plain path: {:?}", case.text);
+    });
+    println!("{cases} cases of the steps of a binding compared: the kind of the step, the length of its name, its position and whether the text is a plain path.");
+}
