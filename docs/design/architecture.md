@@ -288,7 +288,10 @@ it needs.
    padding until the template asks for more. Text wraps at the
    width offered to it, wherever it lies, and breaks inside a word only when
    the word is longer than a whole line. A row that is told to wrap continues
-   on a second line when it has no room, and so does any row for a text whose
+   on a second line when it has no room. Each child of such a row is measured
+   against a whole line, so one that does not fit on its line moves whole to
+   the next line, with its own width, its own height and its text. And so does
+   any row for a text whose
    longest word does not fit in the room left on the line: the text moves to
    the next line whole.
    The caret of an input is placed after the character it follows, where the

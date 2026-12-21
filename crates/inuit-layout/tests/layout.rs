@@ -155,6 +155,39 @@ fn a_row_that_wraps_continues_on_a_second_line() {
 }
 
 #[test]
+fn a_pill_that_does_not_fit_moves_whole_to_the_next_line_with_its_text() {
+    let pill = |label: &str| {
+        format!(
+            r##"{{"kind":"stack","axis":"column","alignItems":"center","style":{{"paddingHorizontal":12.0,"paddingVertical":4.0,"backgroundColor":"#e4e4e7","cornerRadius":13.0}},"children":[{{"kind":"text","content":"{label}","style":{{"fontSize":14.0}}}}]}}"##
+        )
+    };
+    let pills = ["Alpha", "Beta", "Gamma", "A longer label", "Delta"].map(pill).join(",");
+    let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"row","spacing":8.0,"alignItems":"center","style":{{"flexWrap":true}},"children":[{pills}]}}]}}"#);
+    let (_, layout) = laid(&ir, "{}", 204.0, 400.0);
+    // The nodes, in order: the screen, the row, the five pills and the text of each.
+    let pill = |at: usize| layout.nodes[2 + at].rect;
+    let text = |at: usize| layout.nodes[7 + at].text.unwrap();
+    assert_eq!((pill(0).x, pill(0).y), (0.0, 0.0), "the first pill starts the first line");
+    assert_eq!(pill(1).y, 0.0, "the second pill is on the first line");
+    assert_eq!(pill(1).x, pill(0).w + 8.0);
+    // The third pill does not fit on the first line: it starts the second one
+    // with its own width and height, and its text on one line inside it.
+    assert_eq!(pill(2).x, 0.0, "the third pill starts the second line");
+    assert!(pill(2).y >= pill(0).h, "below the first line: {:?}", pill(2));
+    assert_eq!(text(2).lines, 1, "its text is on one line: {:?}", text(2));
+    assert!((pill(2).w - text(2).width - 24.0).abs() < 0.01, "the pill is as wide as its text and its padding: {:?} {:?}", pill(2), text(2));
+    assert!((pill(2).h - text(2).height - 8.0).abs() < 0.01, "and as tall: {:?} {:?}", pill(2), text(2));
+    // The fourth pill fits beside the third.
+    assert_eq!(pill(3).y, pill(2).y, "the fourth pill is on the second line");
+    assert_eq!(pill(3).x, pill(2).w + 8.0);
+    assert_eq!(text(3).lines, 1, "{:?}", text(3));
+    // The fifth does not, and starts a third line whole.
+    assert!(pill(4).y >= pill(2).y + pill(2).h, "{:?}", pill(4));
+    assert_eq!(text(4).lines, 1, "{:?}", text(4));
+    assert!(layout.warnings.iter().all(|warning| warning.kind != WarningKind::Overflows && warning.kind != WarningKind::TextWiderThanBox), "{:?}", layout.warnings);
+}
+
+#[test]
 fn a_button_beside_another_is_as_wide_as_its_label_and_fills_only_when_it_is_told_to() {
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"start","spacing":8.0,"children":[{"kind":"button","label":"One","style":{"padding":8.0}},{"kind":"button","label":"Two","style":{"padding":8.0}},{"kind":"button","label":"Three","style":{"padding":8.0,"width":-1.0}}]}]}"##;
     let (_, layout) = laid(ir, "{}", 300.0, 100.0);
