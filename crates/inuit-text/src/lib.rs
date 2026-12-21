@@ -1,18 +1,24 @@
 //! Text for Inuit, without a standard library.
 //!
 //! Text is laid out in two stages. Shaping turns each character into a glyph
-//! and an advance, taken from the font's character map and horizontal metrics.
-//! Line breaking then decides where each line ends: at a space when the next
-//! word does not fit, and inside a word that is longer than a line.
+//! and an advance, taken from the font's character map and horizontal
+//! metrics, and moves each glyph by the pair kerning the font holds for it
+//! and the glyph before it. The kerning is read from `GPOS` or from the `kern`
+//! table, as the font holds it at its default position. Line breaking then
+//! decides where each line ends: at a space when the next word does not fit,
+//! and inside a word that is longer than a line.
 //!
 //! A glyph is drawn from a mask: one byte of coverage for each device pixel.
 //! [`rasterize`] makes masks from the font's outlines, on a host or in a
 //! guest, so the same font gives the same masks everywhere. An [`Atlas`] can
 //! keep them for a host that has `alloc`.
 //!
-//! Shaping here is plain: it applies no ligatures, no pair kerning and no
-//! marks. Text in Latin scripts reads correctly; scripts that need OpenType
-//! shaping do not get it yet.
+//! Shaping here is plain: it applies no ligatures and no marks. Text in Latin
+//! scripts reads correctly; scripts that need OpenType shaping do not get it
+//! yet.
+//!
+//! A variable font is set to the weight it is asked for. A font with CFF
+//! outlines and a font with TrueType outlines are drawn the same way.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -21,7 +27,11 @@
 #[cfg(feature = "atlas")]
 extern crate alloc;
 
+use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
+use inuit_core::tree::Family;
+use ttf_parser::gpos::{PairAdjustment, PositioningSubtable, ValueRecord};
+use ttf_parser::opentype_layout::LayoutTable;
 use ttf_parser::GlyphId;
 
 /// The font could not be read.
@@ -33,6 +43,173 @@ pub enum FontError {
 
 /// The weight axis of a variable font.
 const WEIGHT: ttf_parser::Tag = ttf_parser::Tag(u32::from_be_bytes(*b"wght"));
+
+/// The feature of `GPOS` that holds pair kerning.
+const KERN: ttf_parser::Tag = ttf_parser::Tag(u32::from_be_bytes(*b"kern"));
+
+/// The scripts whose kerning is read, in order of preference.
+const SCRIPTS: [ttf_parser::Tag; 2] = [
+    ttf_parser::Tag(u32::from_be_bytes(*b"DFLT")),
+    ttf_parser::Tag(u32::from_be_bytes(*b"latn")),
+];
+
+/// The least weight drawn with the bold font of a family, when the regular
+/// font is not variable and a bold file was given.
+pub const BOLD_FROM: u16 = 600;
+
+/// How many pair adjustments a face remembers. A screen measures each of its
+/// texts again on every frame, and the same pairs come back each time.
+const REMEMBERED_PAIRS: usize = 512;
+
+/// How many remembered pairs share a set. A pair that finds every slot of
+/// its set taken replaces the first of them.
+const WAYS: usize = 4;
+
+/// [`Remembered::set`] shifts by 25 bits to choose one of the 128 sets that
+/// [`REMEMBERED_PAIRS`] slots make, [`WAYS`] to a set.
+const _: () = assert!(REMEMBERED_PAIRS / WAYS == 1 << 7);
+
+/// Pair adjustments read from a face's tables. Each pair is kept in one of
+/// the [`WAYS`] slots of the set its number hashes to. The slots are atomic,
+/// so a face can be read from several threads, as it could be before it
+/// remembered pairs.
+struct Remembered {
+    /// Each pair as its two glyph numbers. Zero is an empty slot, which no
+    /// pair that is looked up has: a pair with glyph 0 is never kerned.
+    pairs: [AtomicU32; REMEMBERED_PAIRS],
+    /// Each pair's adjustment in font units.
+    adjustments: [AtomicI32; REMEMBERED_PAIRS],
+}
+
+impl Remembered {
+    /// Nothing remembered.
+    const fn new() -> Self {
+        Self { pairs: [const { AtomicU32::new(0) }; REMEMBERED_PAIRS], adjustments: [const { AtomicI32::new(0) }; REMEMBERED_PAIRS] }
+    }
+
+    /// The first slot of the set a pair belongs to. The top seven bits of the
+    /// pair's number, multiplied by an odd constant, mix its two glyph numbers.
+    fn set(key: u32) -> usize {
+        (key.wrapping_mul(0x9E37_79B9) as usize >> 25) * WAYS
+    }
+
+    /// The adjustment remembered for a pair, when it is in its set.
+    fn get(&self, key: u32) -> Option<i32> {
+        let set = Self::set(key);
+        (0..WAYS).find_map(|way| {
+            let slot = set + way;
+            self.pairs.get(slot).filter(|pair| pair.load(Ordering::Acquire) == key).map(|_| self.adjustments.get(slot).map_or(0, |held| held.load(Ordering::Relaxed)))
+        })
+    }
+
+    /// Keeps the adjustment of a pair in its set, in an empty slot or else in
+    /// the first of the set.
+    fn keep(&self, key: u32, adjustment: i32) {
+        let set = Self::set(key);
+        let free = (0..WAYS).find(|way| self.pairs.get(set + way).is_none_or(|pair| pair.load(Ordering::Relaxed) == 0)).unwrap_or(0);
+        let slot = set + free;
+        // The adjustment is stored before the pair that names it, and read
+        // after, so a face shared between threads never pairs a key with
+        // another pair's adjustment.
+        if let Some(held) = self.adjustments.get(slot) {
+            held.store(adjustment, Ordering::Relaxed);
+        }
+        if let Some(pair) = self.pairs.get(slot) {
+            pair.store(key, Ordering::Release);
+        }
+    }
+}
+
+/// The pair kerning of a face, in font units.
+///
+/// A font states each pair once. `GPOS` is read through the pair subtables
+/// that the `kern` feature names for the default language of the first of
+/// [`SCRIPTS`] that the font has, or of its first script. The `kern` table is
+/// read only when `GPOS` names no pair subtable, as a font with both tables
+/// keeps the same pairs in each. The kerning is read as the font holds it at
+/// its default position: it does not change with the weight of a variable font.
+#[derive(Clone, Copy)]
+struct Kerning<'a> {
+    /// The `kern` table.
+    table: Option<ttf_parser::kern::Table<'a>>,
+    /// The `GPOS` table.
+    gpos: Option<LayoutTable<'a>>,
+}
+
+impl<'a> Kerning<'a> {
+    /// Reads the kerning of a face.
+    fn new(face: &ttf_parser::Face<'a>) -> Self {
+        let tables = face.tables();
+        Self { table: tables.kern, gpos: tables.gpos }
+    }
+
+    /// How far the pen moves after `left` before `right` is drawn, beyond
+    /// the advance of `left`. A positive value moves the glyphs apart.
+    fn adjustment(&self, left: GlyphId, right: GlyphId) -> i32 {
+        if let Some(gpos) = self.gpos && let Some(total) = gpos_adjustment(&gpos, left, right) {
+            return total;
+        }
+        let mut total = 0i32;
+        if let Some(table) = self.table {
+            for subtable in table.subtables {
+                // A vertical subtable is for text written downwards, and a
+                // cross-stream value moves a glyph up or down.
+                if subtable.horizontal && !subtable.has_cross_stream && let Some(value) = subtable.glyphs_kerning(left, right) {
+                    total += i32::from(value);
+                }
+            }
+        }
+        total
+    }
+}
+
+/// The pair adjustments that the `kern` feature of `GPOS` holds for a pair,
+/// added together over its pair subtables. The result is None when the feature
+/// names no pair subtable, so that the `kern` table is read instead.
+fn gpos_adjustment(gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Option<i32> {
+    let script = SCRIPTS.iter().find_map(|tag| gpos.scripts.find(*tag)).or_else(|| gpos.scripts.get(0))?;
+    let langsys = script.default_language.or_else(|| script.languages.get(0))?;
+    let mut total = 0i32;
+    let mut found = false;
+    for feature_index in langsys.feature_indices {
+        let Some(feature) = gpos.features.get(feature_index) else { continue };
+        if feature.tag != KERN {
+            continue;
+        }
+        for lookup_index in feature.lookup_indices {
+            let Some(lookup) = gpos.lookups.get(lookup_index) else { continue };
+            for at in 0..lookup.subtables.len() {
+                let Some(PositioningSubtable::Pair(pair)) = lookup.subtables.get::<PositioningSubtable>(at) else {
+                    continue;
+                };
+                found = true;
+                // The advance of the first glyph is the one that moves the
+                // second glyph.
+                if let Some((first, _)) = pair_adjustment(&pair, left, right) {
+                    total += i32::from(first.x_advance);
+                }
+            }
+        }
+    }
+    found.then_some(total)
+}
+
+/// The value records that a pair adjustment subtable holds for two glyphs.
+fn pair_adjustment<'a>(
+    pair: &PairAdjustment<'a>,
+    left: GlyphId,
+    right: GlyphId,
+) -> Option<(ValueRecord<'a>, ValueRecord<'a>)> {
+    match pair {
+        PairAdjustment::Format1 { coverage, sets } => sets.get(coverage.get(left)?).and_then(|set| set.get(right)),
+        PairAdjustment::Format2 { coverage, classes, matrix } => {
+            if !coverage.contains(left) {
+                return None;
+            }
+            matrix.get((classes.0.get(left), classes.1.get(right)))
+        }
+    }
+}
 
 /// One face of a font file, read for its metrics.
 ///
@@ -46,6 +223,10 @@ pub struct Face<'a> {
     ascent: f32,
     descent: f32,
     line_gap: f32,
+    kerning: Kerning<'a>,
+    /// The pair adjustments read so far, so that a text measured again does
+    /// not read the tables again.
+    remembered: Remembered,
 }
 
 impl<'a> Face<'a> {
@@ -59,7 +240,16 @@ impl<'a> Face<'a> {
         let ascent = f32::from(face.ascender()) * per_unit;
         let descent = f32::from(face.descender()) * per_unit;
         let line_gap = f32::from(face.line_gap()) * per_unit;
-        Ok(Self { face, per_unit, ascent, descent, line_gap })
+        let kerning = Kerning::new(&face);
+        Ok(Self {
+            face,
+            per_unit,
+            ascent,
+            descent,
+            line_gap,
+            kerning,
+            remembered: Remembered::new(),
+        })
     }
 
     /// The glyph for a character. Glyph 0 means the font has none.
@@ -70,6 +260,22 @@ impl<'a> Face<'a> {
     /// How far the pen moves after a glyph, in ems.
     pub fn advance(&self, glyph: u16) -> f32 {
         self.face.glyph_hor_advance(GlyphId(glyph)).map_or(0.0, |advance| f32::from(advance) * self.per_unit)
+    }
+
+    /// How far a glyph moves from where the advance of the glyph before it
+    /// ends, in ems. A positive value moves the glyphs apart and a negative
+    /// one brings them closer, as the kerning of `To` does.
+    pub fn kerning(&self, left: u16, right: u16) -> f32 {
+        let key = u32::from(left) << 16 | u32::from(right);
+        let adjustment = match self.remembered.get(key) {
+            Some(adjustment) => adjustment,
+            None => {
+                let adjustment = self.kerning.adjustment(GlyphId(left), GlyphId(right));
+                self.remembered.keep(key, adjustment);
+                adjustment
+            }
+        };
+        adjustment as f32 * self.per_unit
     }
 
     /// How far a glyph's ink starts from the pen, in ems.
@@ -193,6 +399,13 @@ pub fn layout<'a>(
         } else {
             face.advance(glyph) * px
         };
+        // Pair kerning moves a glyph from where the advance of the glyph
+        // before it ends. Glyph 0 draws nothing and a control character moves
+        // nothing.
+        if let Some(before) = shaped.as_mut_slice().last_mut() && before.glyph != 0 && glyph != 0 {
+            let kerning = face.kerning(before.glyph, glyph) * px;
+            before.advance += kerning;
+        }
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
@@ -294,12 +507,14 @@ pub fn layout<'a>(
 
 /// Something that measures text for the layout engine.
 pub trait TextMeasurer {
-    /// Lays out text of `px` device pixels per em in the weight `weight`.
+    /// Lays out text of `px` device pixels per em in the weight `weight` and
+    /// the family `family`.
     fn measure<'a>(
         &mut self,
         text: &str,
         px: f32,
         weight: u16,
+        family: Family,
         max_width: f32,
         scratch: &mut Scratch<'a>,
     ) -> Result<TextLayout<'a>, Full>;
@@ -310,7 +525,7 @@ pub trait TextMeasurer {
     }
 }
 
-/// Measures every text with one face.
+/// Measures every text with one face, whatever its weight or family.
 pub struct SingleFace<'a, 'f>(pub &'f Face<'a>);
 
 impl TextMeasurer for SingleFace<'_, '_> {
@@ -319,6 +534,7 @@ impl TextMeasurer for SingleFace<'_, '_> {
         text: &str,
         px: f32,
         _weight: u16,
+        _family: Family,
         max_width: f32,
         scratch: &mut Scratch<'a>,
     ) -> Result<TextLayout<'a>, Full> {
@@ -374,9 +590,9 @@ impl GlyphMask {
 
 /// Something that gives the mask of a glyph.
 pub trait MaskSource<'a> {
-    /// The mask of a glyph in a font of `px` device pixels per em and a weight.
-    /// Masks are kept in the arena for as long as it lives.
-    fn mask(&mut self, glyph: u16, px: f32, weight: u16, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full>;
+    /// The mask of a glyph in a font of `px` device pixels per em, a weight
+    /// and a family. Masks are kept in the arena for as long as it lives.
+    fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full>;
 }
 
 #[derive(Clone, Copy)]
@@ -510,9 +726,41 @@ mod tests {
         let mut buffer = [0u8; 16 * 1024];
         let mut scratch = Scratch::new(&mut buffer);
         let mut atlas = atlas::Atlas::new(&data, 0, 128);
-        let first = atlas.mask(face.glyph('A'), 20.0, 400, &mut scratch).unwrap();
-        let again = atlas.mask(face.glyph('A'), 20.0, 400, &mut scratch).unwrap();
+        let first = atlas.mask(face.glyph('A'), 20.0, 400, Family::Sans, &mut scratch).unwrap();
+        let again = atlas.mask(face.glyph('A'), 20.0, 400, Family::Sans, &mut scratch).unwrap();
         assert_eq!(first, again);
+    }
+
+    #[test]
+    fn a_remembered_pair_keeps_its_place_until_its_set_is_full() {
+        let remembered = Remembered::new();
+        // Five pairs whose numbers fall in one set, and one in another set.
+        let set = Remembered::set(1);
+        let keys: Vec<u32> = (1u32..).filter(|key| Remembered::set(*key) == set).take(WAYS + 1).collect();
+        let elsewhere = (1u32..).find(|key| Remembered::set(*key) != set).unwrap();
+        for (at, key) in keys.iter().enumerate() {
+            remembered.keep(*key, at as i32);
+        }
+        remembered.keep(elsewhere, 99);
+        // The set holds four pairs. The fifth took the place of the first.
+        assert_eq!(remembered.get(keys[0]), None);
+        for (at, key) in keys[1..].iter().enumerate() {
+            assert_eq!(remembered.get(*key), Some(at as i32 + 1));
+        }
+        // A pair in another set is left alone, and a pair never kept is not found.
+        assert_eq!(remembered.get(elsewhere), Some(99));
+        let absent = (1u32..).find(|key| !keys.contains(key) && *key != elsewhere).unwrap();
+        assert_eq!(remembered.get(absent), None);
+    }
+
+    #[test]
+    fn a_face_can_be_read_from_several_threads() {
+        // A host may keep a face and lend it to another thread, as it could
+        // before a face remembered the pairs it had read.
+        fn shared<T: Sync>() {}
+        shared::<Face<'_>>();
+        fn moved<T: Send>() {}
+        moved::<Face<'_>>();
     }
 }
 
@@ -542,7 +790,7 @@ impl<'a, 'f> ScratchMasks<'a, 'f> {
 }
 
 impl<'a, 'f> MaskSource<'a> for ScratchMasks<'a, 'f> {
-    fn mask(&mut self, glyph: u16, px: f32, _weight: u16, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+    fn mask(&mut self, glyph: u16, px: f32, _weight: u16, _family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         // The size is kept to a sixteenth of a pixel, so a glyph drawn twice
         // gives one mask.
         let key = (glyph, (px * 16.0 + 0.5) as u16);

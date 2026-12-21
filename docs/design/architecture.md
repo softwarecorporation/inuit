@@ -13,7 +13,7 @@ allocator. They are the parts Space runs inside its guest.
 | Crate | What it holds | Without a standard library |
 | --- | --- | --- |
 | `inuit-core` | The arena, a JSON reader, and the reader that turns View IR into a flat list of nodes with every binding resolved | Yes |
-| `inuit-text` | Font metrics, line breaking, and glyph masks made from font outlines | Yes |
+| `inuit-text` | Font metrics with pair kerning, line breaking, and glyph masks made from TrueType and CFF outlines | Yes |
 | `inuit-layout` | A rectangle and a clip for every node | Yes |
 | `inuit-scene` | The drawing records, 64 bytes each with no pointer in them | Yes |
 | `inuit-soft` | The painter that fills pixels with the processor alone | Yes |
@@ -157,9 +157,14 @@ it needs.
    longer than a line. A row that is told to wrap continues on a second line
    when it has no room.
 5. **Text.** `inuit-text` works in two stages. Shaping turns each character into
-   a glyph and an advance. Line breaking decides where each line ends. A mask is
-   then made from the glyph's outline: four scans inside every pixel row give an
-   exact coverage along each scan.
+   a glyph and an advance, and moves it by the pair kerning the font holds for
+   it and the glyph before it, read from `GPOS` or from the `kern` table. Line
+   breaking decides where each line ends. A mask is then made from the glyph's
+   outline, from TrueType or CFF outlines alike: four scans inside every pixel
+   row give an exact coverage along each scan. A variable font is set to the
+   weight a text asks for. A host gives a sans font, a bold file for a sans font
+   that is not variable and a monospace font; the family of a text says which of
+   them draws it.
 6. **Pictures.** A picture comes from a file beside the screen, from a data
    address that holds it as base64 text, or from pixels the context holds. A PNG
    or a JPEG file is read by `inuit-image` without an operating system. The
@@ -218,9 +223,12 @@ nearest node above it that reports an event gives its event string.
   elements inside it becomes a label alone, and the inset of a list is not
   written. Inuit's own lowering keeps them. Crepuscularity could write them
   too, and then one lowering would be enough.
-- **Text is shaped plainly.** Ligatures, pair kerning and marks are not applied.
-  The variable form of the macOS system font has outlines that the font reader
-  does not open, so the host takes the next font with readable outlines.
+- **Text is shaped plainly.** Ligatures and marks are not applied. Pair
+  kerning is applied as the font holds it at its default position, so the
+  kerning of a variable font does not change with its weight. The variable form
+  of the macOS system font has outlines that the font reader does not open, so
+  the host takes the next font with readable outlines. A host that brings no
+  serif font draws a serif family with its sans font.
 - **The work is committed in steps and pushed to `main` as it lands.** The
   owner's words on record ask for work to be committed and pushed logically;
   the repository was created at the owner's request.

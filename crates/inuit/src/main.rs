@@ -3,9 +3,17 @@
 //! ```text
 //! inuit ir <file.inui> [--context <json>]
 //! inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]
-//!             [--font <file>] [--snap <png>] [--tree <json>] [--script <json>]
-//! inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>]
+//!             [--font <file>] [--font-bold <file>] [--mono <file>]
+//!             [--snap <png>] [--tree <json>] [--script <json>]
+//! inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>] [--font-bold <file>] [--mono <file>]
 //! ```
+//!
+//! A screen is drawn with the font of `--font`, a TrueType or OpenType file,
+//! and with the system font when none is named. A variable font gives every
+//! weight itself; a font that is not variable draws its bold weights from
+//! `--font-bold` when one is named. Text of the monospace family is drawn
+//! with the font of `--mono`, when one is named, and with the other font
+//! otherwise.
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,7 +50,15 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("ir") => ir(&args[1..]),
         Some("render") => render(&args[1..]),
         Some("window") => window(&args[1..]),
-        _ => Err("usage: inuit ir <file.inui> [--context <json>]\n       inuit render <file> [--context <json>] [--snap <png>] [--tree <json>] [--script <json>]\n       inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>]".into()),
+        _ => Err(
+            "usage: inuit ir <file.inui> [--context <json>] [--for-inuit]\n\
+             inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]\n\
+             \x20            [--font <file>] [--font-bold <file>] [--mono <file>]\n\
+             \x20            [--snap <png>] [--tree <json>] [--script <json>]\n\
+             inuit window <file> [--context <json>] [--width <pt>] [--height <pt>]\n\
+             \x20            [--font <file>] [--font-bold <file>] [--mono <file>]"
+                .into(),
+        ),
     }
 }
 
@@ -119,15 +135,25 @@ fn render(args: &[String]) -> Result<(), String> {
     let (tree, args) = flag(&args, "--tree")?;
     let (script, args) = flag(&args, "--script")?;
     let (font, args) = flag(&args, "--font")?;
+    let (bold, args) = flag(&args, "--font-bold")?;
+    let (mono, args) = flag(&args, "--mono")?;
     let (width, args) = number(&args, "--width", 390.0)?;
     let (height, args) = number(&args, "--height", 844.0)?;
     let (scale, args) = number(&args, "--scale", 2.0)?;
     let Some(file) = args.first() else {
-        return Err("usage: inuit render <file> [--context <json>] [--snap <png>] [--tree <json>] [--script <json>]".into());
+        return Err("usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--snap <png>] [--tree <json>] [--script <json>]".into());
     };
     let ir = read_ir(file)?;
     let (font, index) = load_font(font)?;
     let mut host = inuit::Host::new(font, index)?;
+    if let Some(path) = &bold {
+        let font = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+        host.set_bold_font(font, 0).map_err(|error| format!("{path}: {error}"))?;
+    }
+    if let Some(path) = &mono {
+        let font = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+        host.set_mono_font(font, 0).map_err(|error| format!("{path}: {error}"))?;
+    }
     host.set_folder(std::path::Path::new(file).parent().unwrap_or(std::path::Path::new(".")));
     let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
     eprintln!(

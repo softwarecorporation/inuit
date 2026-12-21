@@ -91,6 +91,19 @@ pub enum Justify {
     Between,
 }
 
+/// The family of font a text is drawn with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Family {
+    /// The sans font of the host.
+    #[default]
+    Sans,
+    /// A serif font. A host that brings none draws the text with its sans font.
+    Serif,
+    /// The monospace font of the host. A host that brings none draws the text
+    /// with its sans font.
+    Mono,
+}
+
 /// How a picture is placed in its box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fit {
@@ -172,6 +185,8 @@ pub struct Style {
     pub max_height: f32,
     pub font_size: f32,
     pub font_weight: u16,
+    /// The family of font the text is drawn with.
+    pub family: Family,
     /// How a picture is placed in its box.
     pub fit: Fit,
     /// True when a row that has no room continues on a second line.
@@ -207,6 +222,7 @@ impl Style {
             max_height: f32::INFINITY,
             font_size: theme::FONT_SIZE * scale,
             font_weight: 400,
+            family: Family::Sans,
             line_height: None,
             fit: Fit::Fill,
             wrap: false,

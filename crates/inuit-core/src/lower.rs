@@ -12,8 +12,8 @@ use crate::json::{self, Json, JsonError};
 use crate::scratch::{Full, Scratch, ScratchVec};
 use crate::theme;
 use crate::tree::{
-    unknown_kind, unsupported_expression, Align, Axis, Edges, Fit, Justify, Kind, Node, ReadError,
-    Role, Screen, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
+    unknown_kind, unsupported_expression, Align, Axis, Edges, Family, Fit, Justify, Kind, Node, ReadError, Role,
+    Screen, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
 };
 
 /// Reads View IR version 7 with the context that binds it.
@@ -459,6 +459,7 @@ impl<'a> Lower<'a> {
                     style: Style {
                         font_size: style.font_size,
                         font_weight: style.font_weight,
+                        family: style.family,
                         color: style.color,
                         text_align: if style.text_align == Align::Start {
                             Align::Center
@@ -796,6 +797,15 @@ impl<'a> Lower<'a> {
                 b"maxHeight" => style.max_height = self.limit(value, at)?,
                 b"fontSize" => style.font_size = length(self, value)?,
                 b"fontWeight" => style.font_weight = weight(value),
+                // A family names which font a text is drawn with: the host's
+                // monospace font, or its sans font for a sans or a serif family.
+                // A family Inuit does not know is said so.
+                b"fontFamily" => match value.str() {
+                    Some("sans") => style.family = Family::Sans,
+                    Some("serif") => style.family = Family::Serif,
+                    Some("mono") => style.family = Family::Mono,
+                    _ => self.undrawn(at, name, scratch)?,
+                },
                 b"lineHeight" => style.line_height = Some(factor(self, value)?),
                 b"textAlign" => style.text_align = self.align_of(node, "textAlign", at, Align::Start)?,
                 b"objectFit" => {
@@ -1217,5 +1227,19 @@ mod tests {
         assert_eq!((screen.node(3).unwrap().text, screen.node(4).unwrap().text), ("a", "b"), "and a loop may run over an item that way");
         let refused = read_view_ir(br#"{"version":7,"root":[{"kind":"text","content":"","bind":"actions.-1.label"}]}"#, Some(owned(context)), 1.0, &mut Scratch::new(arena(4096)));
         assert!(matches!(refused, Err(ReadError::UnsupportedExpression { .. })), "a step that is neither a name nor a position is still refused: {refused:?}");
+    }
+
+    #[test]
+    fn a_family_names_the_font_a_text_is_drawn_with() {
+        let ir = r#"{"version":7,"root":[{"kind":"text","content":"x","style":{"fontFamily":"mono"}},{"kind":"text","content":"y","style":{"fontFamily":"serif"}},{"kind":"text","content":"w","style":{"fontFamily":"sans"}},{"kind":"text","content":"z"}]}"#;
+        let screen = read(ir, "{}", 1.0);
+        let families = [1, 2, 3, 4].map(|at| screen.node(at).unwrap().style.family);
+        assert_eq!(families, [Family::Mono, Family::Serif, Family::Sans, Family::Sans]);
+        assert!(screen.warnings.is_empty(), "{:?}", screen.warnings);
+        // A family Inuit does not know is named in a warning.
+        let ir = r#"{"version":7,"root":[{"kind":"text","content":"x","style":{"fontFamily":"cursive"}}]}"#;
+        let screen = read(ir, "{}", 1.0);
+        assert_eq!(screen.warnings.len(), 1, "{:?}", screen.warnings);
+        assert!(screen.warnings[0].text.contains("fontFamily"), "{}", screen.warnings[0].text);
     }
 }

@@ -153,7 +153,7 @@ cargo run -p inuit-companion -- --snap companion.png --tree companion.json
 cargo run -p inuit-companion -- --script examples/companion/tap-items-1.json \
   --after companion-after.png --after-tree companion-after.json
 
-# Any View IR file, with the context that binds it
+# Any View IR file or .inui file, with the context that binds it
 cargo run -p inuit -- render screen.json --context context.json --snap screen.png
 
 # The companion screen in a window on macOS, drawn with Metal. A click in the
@@ -163,7 +163,19 @@ cargo run -p inuit -- window examples/companion/CompanionScreen.inui \
 
 # Measure each stage of a frame
 cargo run --release -p inuit --example bench
+
+# An .inui file drawn with Geist at every weight, and Geist Mono for its monospace text
+cargo run -p inuit -- render screen.inui --font "examples/fonts/Geist[wght].ttf" \
+  --mono "examples/fonts/GeistMono[wght].ttf" --snap screen.png
 ```
+
+A screen is drawn with the font of `--font`, a TrueType or OpenType file, and
+with the system font when none is named. A variable font gives every weight
+itself, as `examples/fonts/Geist[wght].ttf` does. A font that is not variable
+draws its weights of 600 and above from `--font-bold`, when one is named, and
+the other weights from `--font`. Text of the monospace family is drawn with
+`--mono`. The fonts under `examples/fonts` are under the SIL Open Font
+License, and `examples/fonts/README.md` says where each came from.
 
 The core also builds for a target with no operating system:
 

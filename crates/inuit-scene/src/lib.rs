@@ -173,7 +173,7 @@ pub fn build<'a>(
         }
         let Some(text) = laid.text else { continue };
         for glyph in text.glyphs {
-            let mask = masks.mask(glyph.glyph, style.font_size, style.font_weight, scratch)?;
+            let mask = masks.mask(glyph.glyph, style.font_size, style.font_weight, style.family, scratch)?;
             if mask.is_empty() {
                 continue;
             }
