@@ -26,7 +26,11 @@ fn compile_metal(sdk: &str) -> bool {
     let air = out.join("paint.air");
     let library = out.join("paint.metallib");
     Command::new("xcrun")
-        .args(["--sdk", sdk, "metal", "-c", "src/paint.metal", "-o"])
+        // The version of the language of Metal is named, so that the library
+        // does not follow the default of the compiler that builds it. Xcode
+        // 27.3 chooses 4.1, which the system of iOS refuses to load; 3.1 is the
+        // lowest version that compiler can write.
+        .args(["--sdk", sdk, "metal", "-c", "-std=metal3.1", "src/paint.metal", "-o"])
         .arg(&air)
         .status()
         .is_ok_and(|status| status.success())

@@ -11,6 +11,59 @@ set -eu
 slots=${INUIT_BUILD_SLOTS:-/tmp/inuit-build-slots}
 mkdir -p "$slots"
 
+# True when a process below the one numbered `$1` is building or compiling.
+# The commands are listed by their names, so that a cargo of rustup is counted
+# as well as a cargo on the path.
+busy_below() {
+    all="$1"
+    frontier="$1"
+    while [ -n "$frontier" ]; do
+        next=""
+        for at in $frontier; do
+            for kid in $(pgrep -P "$at" 2>/dev/null); do
+                all="$all $kid"
+                next="$next $kid"
+            done
+        done
+        frontier="$next"
+    done
+    for at in $all; do
+        ps -o command= -p "$at" 2>/dev/null
+    done | grep -qiE '(^|[ /])(cargo|rustc|rust-lld|ld|cc|clang|zig|sccache|xcodebuild|gradle|emulator)( |$)'
+}
+
+# A slot is held only while a build runs in it. When nothing below the command
+# has compiled anything for a minute, the command is stopped and the slot is
+# released for the builds that wait.
+# The longest one command may hold a slot, in seconds. A command that needs
+# longer is run again in smaller steps, so that the builds that wait get their
+# turn. `INUIT_SLOT_MAX` changes it.
+max=${INUIT_SLOT_MAX:-720}
+
+watch() {
+    idle=0
+    held=0
+    while kill -0 "$1" 2>/dev/null; do
+        sleep 5
+        held=$((held + 5))
+        if busy_below "$1"; then
+            idle=0
+        else
+            idle=$((idle + 5))
+        fi
+        if [ "$idle" -ge 60 ]; then
+            echo "inuit: a build slot was held for a minute without a build running in it. Its command was stopped." >&2
+            kill -TERM "$1" 2>/dev/null
+            return
+        fi
+        if [ "$held" -ge "$max" ]; then
+            echo "inuit: a command held a build slot for $((max / 60)) minutes and was stopped. Run it again in smaller steps." >&2
+            kill -TERM "$1" 2>/dev/null
+            return
+        fi
+    done
+}
+
 # The time a folder was last changed: the form of BSD's stat on macOS and of
 # GNU's stat on Linux, so that the script runs on both.
 modified() {
@@ -34,11 +87,15 @@ while :; do
         slot="$slots/$name"
         if mkdir "$slot" 2>/dev/null; then
             echo $$ > "$slot/pid"
+            child=""
             trap 'release' EXIT
-            trap 'release; exit 130' INT
-            trap 'release; exit 143' TERM
+            trap 'kill "$child" 2>/dev/null; release; exit 130' INT
+            trap 'kill "$child" 2>/dev/null; release; exit 143' TERM
             status=0
-            "$@" || status=$?
+            "$@" &
+            child=$!
+            watch "$child" &
+            wait "$child" || status=$?
             release
             trap - EXIT INT TERM
             exit "$status"
