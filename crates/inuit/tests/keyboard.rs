@@ -1,0 +1,140 @@
+use inuit::{Host, ScreenFrames};
+use inuit_window::{Frames, Input, Key};
+use serde_json::{Value, json};
+use std::{cell::RefCell, process::Command, rc::Rc};
+
+fn screen(template: &str, data: &[u8]) -> ScreenFrames {
+    let font = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+    ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), template, data).unwrap()
+}
+
+fn script(screen: &str, fixture: &str, steps: Value) -> Vec<Value> {
+    let path = std::env::temp_dir().join(format!(
+        "inuit-{}-{}.json",
+        std::process::id(),
+        std::thread::current().name().unwrap()
+    ));
+    std::fs::write(&path, steps.to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_inuit"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"))
+        .args([
+            "render",
+            screen,
+            "--context",
+            fixture,
+            "--font",
+            "fonts/Geist[wght].ttf",
+            "--script",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn scripts_walk_controls_in_both_directions() {
+    let steps = json!([{"press":"tab"}, {"focus":"next"}, {"focus":"back"}]);
+    let focus = |name: &str| json!({"focus":name,"type":"focus"});
+    assert_eq!(
+        script(
+            "settings/general.inui",
+            "settings/default.json",
+            steps.clone()
+        ),
+        [
+            focus("#launch-at-login"),
+            focus("#show-recent-apps"),
+            focus("#launch-at-login")
+        ]
+    );
+    assert_eq!(
+        script("bar/bar.inui", "bar/results.json", steps),
+        [
+            focus("#search"),
+            focus("screen/#0/body/rows[1]/#0"),
+            focus("#search")
+        ]
+    );
+}
+
+#[test]
+fn keyboard_focus_reveals_rows_and_restores_the_field() {
+    let mut bar = screen(
+        include_str!("../../../examples/bar/bar.inui"),
+        include_bytes!("../../../examples/bar/results.json"),
+    );
+    let handle = bar.handle();
+    let draw = |bar: &mut ScreenFrames, input: &[Input]| {
+        let mut ring = None;
+        bar.frame(620., 520., 2., input, &mut |source| {
+            for r in source.records.iter().filter(|r| r.extra == 0x3b82f6ff) {
+                assert_eq!(r.border, 4.);
+                assert!(r.detail[0] > 0.);
+                assert!(
+                    r.rect[1] >= r.clip[1] - 0.001
+                        && r.rect[1] + r.rect[3] <= r.clip[1] + r.clip[3] + 0.001,
+                    "row {:?} outside {:?}",
+                    r.rect,
+                    r.clip
+                );
+                assert!(ring.replace(r.rect).is_none());
+            }
+        })
+        .unwrap();
+        ring
+    };
+    draw(&mut bar, &[Input::Text("x".into())]);
+    let text = bar.field().unwrap().text;
+    assert!(handle.focus_next(false) && bar.needs_frame());
+    let first = draw(&mut bar, &[]).unwrap();
+    assert!(bar.field().is_none() && bar.caret_rect().is_none());
+    let second = draw(&mut bar, &[Input::Key(Key::Tab)]).unwrap();
+    assert!(second[1] > first[1]);
+    assert!(handle.focus_next(true));
+    assert_eq!(draw(&mut bar, &[]), Some(first));
+    draw(&mut bar, &[Input::Key(Key::BackTab)]);
+    assert_eq!(bar.field().unwrap().text, text);
+    assert!(bar.caret_rect().is_some());
+    // Eleven rows do not fit in the 358-point scroll box. Each ring must
+    // still fit inside the clip, including the last one.
+    for _ in 0..11 {
+        assert!(draw(&mut bar, &[Input::Key(Key::Tab)]).is_some());
+    }
+}
+
+#[test]
+fn focus_utilities_replace_the_ring_and_tab_falls_through_without_controls() {
+    let mut settings = screen(
+        &include_str!("../../../examples/settings/general.inui").replace(
+            "button #launch-at-login",
+            "button #launch-at-login focus:bg-[#123456]",
+        ),
+        include_bytes!("../../../examples/settings/default.json"),
+    );
+    settings
+        .frame(460., 420., 1., &[Input::Key(Key::Tab)], &mut |source| {
+            assert!(source.records.iter().any(|r| r.color == 0x123456ff));
+            assert!(!source.records.iter().any(|r| r.extra == 0x3b82f6ff));
+        })
+        .unwrap();
+    let lines = Rc::new(RefCell::new(Vec::new()));
+    let sink = lines.clone();
+    let mut plain = screen("div\n  spacer\n", b"{}")
+        .on_event(move |line| sink.borrow_mut().push(line.to_owned()));
+    plain
+        .frame(100., 100., 1., &[Input::Key(Key::Tab)], &mut |_| {})
+        .unwrap();
+    assert!(!plain.handle().focus_next(false));
+    assert_eq!(lines.take(), [r#"{"key":"tab","type":"key"}"#]);
+}

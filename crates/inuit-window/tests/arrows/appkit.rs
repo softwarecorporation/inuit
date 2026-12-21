@@ -1,4 +1,5 @@
-//! Arrow keys in a view attached to a panel of another program. Each arrow
+//! Keyboard input in a view attached to a panel of another program. Tab and
+//! Shift+Tab move focus without reporting a key to the program. Each arrow
 //! is a key event for the program and never text, whether the system gives the
 //! key to the view or the program hands the key over. A standalone main keeps
 //! AppKit on the main thread and lets the test drive each draw without running
@@ -18,11 +19,16 @@ use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 /// A key pressed in the window, as the keyboard makes it. An arrow key carries
 /// the function flag and one of the function-key characters, U+F700 to U+F703.
 fn key(window: &NSWindow, code: u16, characters: &str, flags: NSEventModifierFlags) -> Retained<NSEvent> {
+    let flags = if ARROWS.iter().any(|arrow| arrow.0 == code) {
+        flags.union(NSEventModifierFlags::Function)
+    } else {
+        flags
+    };
     let characters = NSString::from_str(characters);
     NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown,
         NSPoint::new(0.0, 0.0),
-        NSEventModifierFlags::Function.union(flags),
+        flags,
         0.0,
         window.windowNumber(),
         None,
@@ -46,30 +52,30 @@ pub(super) fn run() {
     let _app = NSApplication::sharedApplication(main);
     let window = NSPanel::initWithContentRect_styleMask_backing_defer(
         NSPanel::alloc(main),
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 216.0)),
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(644.0, 544.0)),
         NSWindowStyleMask::Titled,
         NSBackingStoreType::Buffered,
         false,
     );
     let parent = window.contentView().expect("the host has a content view");
-    let (font, index) = inuit::system_font().expect("a system font");
-    let screen = inuit::ScreenFrames::new(
-        inuit::Host::new(font, index).expect("a host"),
+    let attach = |template: &str, data: &[u8], size: NSSize| {
+        let (font, index) = inuit::system_font().expect("a system font");
+        let screen = inuit::ScreenFrames::new(inuit::Host::new(font, index).expect("a host"), template, data)
+            .expect("the screen of the panel");
+        let lines = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&lines);
+        let screen = screen.on_event(move |line| sink.borrow_mut().push(line.to_owned()));
+        let attached = inuit_window::attach(&parent, NSRect::new(NSPoint::new(12.0, 12.0), size), Box::new(screen))
+            .expect("Inuit attaches to the panel");
+        assert!(attached.draw(), "the panel is drawn once");
+        lines.borrow_mut().clear();
+        (attached, lines)
+    };
+    let (attached, lines) = attach(
         include_str!("../../../../examples/panel/Panel.inui"),
         include_bytes!("../../../../examples/panel/data.json"),
-    )
-    .expect("the screen of the panel");
-    let lines = Rc::new(RefCell::new(Vec::new()));
-    let sink = Rc::clone(&lines);
-    let screen = screen.on_event(move |line| sink.borrow_mut().push(line.to_owned()));
-    let attached = inuit_window::attach(
-        &parent,
-        NSRect::new(NSPoint::new(12.0, 12.0), NSSize::new(376.0, 192.0)),
-        Box::new(screen),
-    )
-    .expect("Inuit attaches to the panel");
-    assert!(attached.draw(), "the panel is drawn once");
-    lines.borrow_mut().clear();
+        NSSize::new(376.0, 192.0),
+    );
 
     let arrows: Vec<String> = ARROWS.iter().map(|(_, _, name)| key_line(name)).collect();
     // The system gives each key to the view, as the first responder of the
@@ -117,4 +123,36 @@ pub(super) fn run() {
     assert!(says(5, r##""change":"xacb""##), "Command with an arrow moves the caret and is no key event: {typed:?}");
 
     attached.detach();
+
+    for handed in [false, true] {
+        let check_tabs = |template: &str, data: &[u8], size, steps: &[(bool, &str)]| {
+            let (attached, lines) = attach(template, data, size);
+            for &(backward, target) in steps {
+                let (characters, flags) = if backward { ("\u{19}", NSEventModifierFlags::Shift) } else { ("\t", plain) };
+                let event = key(&window, 48, characters, flags);
+                if handed {
+                    attached.handle(&event);
+                } else {
+                    window.sendEvent(&event);
+                }
+                assert!(attached.draw(), "Tab draws a frame");
+                let focus = format!(r##"{{"focus":"{target}","type":"focus"}}"##);
+                assert_eq!(lines.take(), [focus], "only focus is reported: handed={handed}, backward={backward}");
+            }
+            attached.detach();
+        };
+        check_tabs(
+            include_str!("../../../../examples/settings/general.inui"),
+            include_bytes!("../../../../examples/settings/default.json"),
+            NSSize::new(460.0, 420.0),
+            &[(false, "#launch-at-login"), (false, "#show-recent-apps"), (true, "#launch-at-login")],
+        );
+        // Search already has focus when the bar opens.
+        check_tabs(
+            include_str!("../../../../examples/bar/bar.inui"),
+            include_bytes!("../../../../examples/bar/results.json"),
+            NSSize::new(620.0, 520.0),
+            &[(false, "screen/#0/body/rows[1]/#0"), (true, "#search")],
+        );
+    }
 }

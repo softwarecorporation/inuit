@@ -92,6 +92,17 @@ No pointer into scratch survives a frame. `Host::frame` still does a full
 layout, as does the guest on a changed frame. The guest's separate cache
 retains measurements and masks as described in [guest-cache.md](guest-cache.md).
 
+### Keyboard focus
+
+Tab and Shift+Tab walk the resolved buttons and inputs, wrapping at either
+end. `ScreenHandle::focus_next` queues the same steps against the last drawn
+screen. The field keeps its text when focus leaves it, but loses its caret.
+Keyboard focus follows the full node path because rows can reuse local keys.
+The host reveals the target by index and merges its `focus:` utilities over
+the hover style before layout. Without those utilities the control keeps its
+radius and gets a two-point `#3b82f6` border. A click clears that keyboard
+style and follows the usual field hit test.
+
 ### Pointer input
 
 The view tracks its visible rectangle and passes pointer locations in device

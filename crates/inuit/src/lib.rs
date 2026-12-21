@@ -740,6 +740,8 @@ mod live {
         bytes: Vec<u8>,
         data: Option<Value>,
         reveal: Option<String>,
+        has_controls: bool,
+        focus: Vec<Input>,
     }
 
     /// Retain this before attaching the screen. Updates are picked up on the
@@ -748,6 +750,15 @@ mod live {
     pub struct ScreenHandle(Rc<RefCell<Updates>>);
 
     impl ScreenHandle {
+        /// Queue a Tab step if the last frame contained a button or input.
+        pub fn focus_next(&self, backward: bool) -> bool {
+            let mut updates = self.0.borrow_mut();
+            if updates.has_controls {
+                updates.focus.push(Input::Key(if backward { Key::BackTab } else { Key::Tab }));
+            }
+            updates.has_controls
+        }
+
         /// Reveal a row by its element key after applying any pending data.
         pub fn scroll_into_view(&self, key: &str) {
             self.0.borrow_mut().reveal = Some(key.to_owned());
@@ -819,6 +830,8 @@ mod live {
                 bytes: data.to_vec(),
                 data: None,
                 reveal: None,
+                has_controls: false,
+                focus: Vec::new(),
             })));
             Ok(Self {
                 retained: Some(Retained::default()),
@@ -857,7 +870,8 @@ mod live {
                 refocus = self.fields.focused_key().map(str::to_owned);
             }
             let mut reveal = self.handle.0.borrow_mut().reveal.take();
-            let mut events = input.iter().peekable();
+            let focus = std::mem::take(&mut self.handle.0.borrow_mut().focus);
+            let mut events = focus.iter().chain(input).peekable();
             let mut hovered = false;
             loop {
                 let mut context = self.context.clone();
@@ -865,6 +879,7 @@ mod live {
                     self.fields.bind(&mut context);
                 }
                 self.pointer.bind(&mut context);
+                self.fields.bind_focus(&mut context);
                 let context = serde_json::to_vec(&context).map_err(|e| e.to_string())?;
                 let frame = self
                     .host
@@ -875,6 +890,8 @@ mod live {
                         error.to_string()
                     })?;
                 self.pointer.clamp(&frame, scale);
+                self.handle.0.borrow_mut().has_controls = frame.screen.nodes.iter()
+                    .any(|node| matches!(node.kind, Kind::Button | Kind::Input));
                 let mut changed = false;
                 if self.autofocus || refocus.is_some() {
                     let field = frame.screen.nodes.iter().find(|node| {
@@ -903,15 +920,27 @@ mod live {
                             self.fields.bind(&mut self.context);
                             changed |= self.fields.focus(&frame, *x, *y);
                         }
+                        Input::Key(key @ (Key::Tab | Key::BackTab)) => {
+                            self.fields.bind(&mut self.context);
+                            if let Some((index, line)) = self.fields.advance(&frame, *key == Key::BackTab)? {
+                                self.pointer.reveal_index(&frame, scale, index);
+                                (self.event)(&line.to_string());
+                                changed = true;
+                                break;
+                            }
+                            if let Some(line) = fields::key_line(key) {
+                                (self.event)(&line.to_string());
+                            }
+                        }
                         input @ Input::Key(key) => {
                             // An arrow key is a key event for the program and never text.
                             if let Some(line) = fields::key_line(key) {
                                 (self.event)(&line.to_string());
                             }
-                            // Enter, Escape, Tab, up, down and a key held with Command are the
+                            // Enter, Escape, up, down and a key held with Command are the
                             // host's alone. Left and right also move the caret of the field
                             // that has the focus, as Backspace, Delete and SelectAll do their work.
-                            let hosts = matches!(key, Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down | Key::Command(_));
+                            let hosts = matches!(key, Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Command(_));
                             let caret = matches!(key, Key::Move { .. }) && self.fields.focused_key().is_some();
                             if hosts || (matches!(key, Key::Move { .. }) && !caret) {
                                 continue;
@@ -950,7 +979,7 @@ mod live {
     impl Frames for ScreenFrames {
         fn needs_frame(&self) -> bool {
             let updates = self.handle.0.borrow();
-            updates.data.is_some() || updates.reveal.is_some()
+            updates.data.is_some() || updates.reveal.is_some() || !updates.focus.is_empty()
         }
 
         fn field(&self) -> Option<inuit_window::Field> {

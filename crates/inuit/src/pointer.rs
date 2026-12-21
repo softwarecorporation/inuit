@@ -19,6 +19,13 @@ fn ancestors(frame: &Frame<'_>, start: u32) -> impl Iterator<Item = usize> {
     })
 }
 
+pub(super) fn resolve(classes: &str) -> Result<Value, String> {
+    let ir = inuit_crepus::lower(&format!("div {classes}\n  spacer\n"), &json!({}))
+        .map_err(|e| e.to_string())?;
+    let mut ir: Value = serde_json::from_str(&ir).map_err(|e| e.to_string())?;
+    Ok(ir["root"][0]["style"].take())
+}
+
 impl Pointer {
     pub fn bind(&self, context: &mut Value) {
         if !context["inuit"].is_object() {
@@ -60,11 +67,7 @@ impl Pointer {
             // Native preserves pseudo-classes but skips their effects. Resolve
             // the underlying utilities with its normal style rules once.
             if !self.styles.contains_key(classes) {
-                let ir = inuit_crepus::lower(&format!("div {classes}\n  spacer\n"), &json!({}))
-                    .map_err(|e| e.to_string())?;
-                let mut ir: Value = serde_json::from_str(&ir).map_err(|e| e.to_string())?;
-                self.styles
-                    .insert(classes.clone(), ir["root"][0]["style"].take());
+                self.styles.insert(classes.clone(), resolve(classes)?);
             }
         }
         self.hover = next;
@@ -115,6 +118,10 @@ impl Pointer {
         let Some(index) = frame.screen.find(key) else {
             return false;
         };
+        self.reveal_index(frame, scale, index)
+    }
+
+    pub fn reveal_index(&mut self, frame: &Frame<'_>, scale: f32, index: u32) -> bool {
         let mut target = frame.layout.nodes[index as usize].rect;
         let mut changed = false;
         for i in ancestors(frame, index).skip(1) {

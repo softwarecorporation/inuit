@@ -273,7 +273,15 @@ keyboard focus and the first bound field accepts typing immediately.
 Before attaching, keep `let handle = screen.handle();` and pass
 `Box::new(screen.on_event(callback))` to `attach`. Each call receives one
 JSON object as `&str`, without a trailing newline. Changes and taps use the
-headless lines. Enter, Escape, Tab and the four arrows give lines like
+headless lines. Tab and Shift+Tab cycle through buttons and inputs in screen
+order, scroll the target into view and send `{"focus":"#launch-at-login","type":"focus"}`
+instead of a key line. An unnamed button reports its full path, such as
+`screen/#0/body/rows[1]/#0`. Without controls, Tab remains a key. After the first
+frame, `handle.focus_next(backward)` queues the same move and returns whether
+the frame has controls. Replay `{"focus":"next"}` or `{"focus":"back"}`.
+Use `focus:bg-[#354d77]` to replace the default two-point blue inside border.
+
+Enter, Escape and the four arrows give lines like
 `{"key":"enter","type":"key"}`. An arrow key is always a key event and never
 text, in a panel of another program as well as in a window of Inuit's own.
 Left and right also move the caret of the field that has the focus. Replay
