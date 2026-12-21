@@ -21,25 +21,83 @@ On x86_64 the third argument points to this 48-byte C layout:
 
 Keep the cache bytes untouched at the same address and length. Zero them when
 resizing, replacing the renderer, or reusing the pixel address for a different
-surface. Scratch is independent and disposable. The cache stores the input
-documents, font bytes in revision-zero mode, measured runs and glyph masks.
-Entries accumulate until reset or font change. On `NO_ROOM`, grow and zero
-the cache if `cache.needed` is nonzero, otherwise grow scratch to at least
-`report.needed`. Retry; a later allocation can request more space.
+surface. Scratch is independent and disposable. The public structure has not
+changed. The private bytes hold both documents, the font in revision-zero
+mode, measured runs, glyph masks and the last successful frame.
 
-A hash covers both documents, dimensions, scale, font and face index. A hit
-also requires matching input bytes, target address and stride. A changed frame
-reuses text but rebuilds its scene. Mask indices stay stable for one font.
-The painter clears the union bounding box of old and new changed records to
-zero, then replays all intersecting layers in order. It includes pictures
-even when only their pixels changed. A new target, font or geometry, or a
-previous record list too large to retain, forces full painting. Row padding
-is untouched.
+## What survives an edit
+
+A match on the documents, viewport, scale, font, face index, target address
+and stride leaves the frame in place without using scratch. For a change to
+one nonempty, unescaped string bound directly to text, Inuit checks every
+byte outside that string and validates its replacement. It can then rebind
+all uses of that string by byte offset, including when its length changes.
+Inputs, pictures, composite labels, `inuit` state and reader warnings rule
+out this shortcut. Other edits read both documents again.
+
+Either way, each node keeps the inputs used for drawing, layout probes,
+placement, clip, warnings, positioned glyphs and its range of drawing
+records. The cache copies text and glyphs, never pointers into scratch.
+Changing a node invalidates its measurements and its ancestors'. A caret
+move can keep the field's measurements. The layout engine checks the room,
+position and clip before restoring a subtree, so a taller row moves the
+rows below it. Only restored placements can reuse records. Pictures are
+always reconsidered. If distinct font sizes share a sixteenth-pixel mask
+bucket in either frame, the scene visits the glyphs in order again so the
+first size wins as it does in `inuit_render`.
+
+A different node count, viewport or scale starts layout and record building
+over. A changed font, face index or revision also discards the text and mask
+tables. An interrupted rebuild cannot supply a partial snapshot to a retry.
+A new target or stride needs a full paint, as do a new font or viewport.
+Otherwise the painter clears the bounding box of the old and new changed
+records to zero and replays intersecting layers in order. When the count
+changes, Inuit pairs the identical trailing records first so inserting a
+glyph does not dirty every row after it. Row padding is untouched.
+
+## Sizing the cache
+
+After the header and optional font copy, every 512 bytes buy one 64-byte
+record. The index gets one slot per 256 remaining bytes. A third of what
+remains holds the node snapshot, the rest the documents and text and mask
+payloads. Only measured runs and masks accumulate across frames. On
+`NO_ROOM`, grow and zero the cache if `cache.needed` is nonzero, otherwise
+grow scratch to at least `report.needed`. Retry; a later allocation can
+request more space.
+
+For the companion at 390 × 844 points, scale 2, the original screen and
+the `Remind me!` edit fit in **130,128 bytes** with a nonzero revision,
+or **903,364 bytes** including the 773,236-byte Arial file. These are
+working capacities measured on a 64-bit Mac, not limits for other data.
+
+## Measuring a changed frame
 
 The `inuit-abi` example `frame` takes the output path of `inuit ir
 examples/companion/CompanionScreen.inui --for-inuit` as its argument. Run in
 release mode from the workspace root on macOS. It uses Arial, discards five
 warmups and reports medians of 31 samples. `warm` switches targets to force a
-full paint with retained text. `hit` repeats that request on the same target.
+full paint. `hit` repeats that request on the same target. `change` times
+the cached call for `Remind me` → `Remind me!`, the host benchmark edit.
+`replacement` changes `Next track` to `Last track` without adding a glyph.
+Both check the pixels against a fresh render outside the timer. `flat-repaint`
+times the painter alone without aligning the tail. The example also searches
+for a cache capacity that holds the original frame and the edit.
 Pass `--immutable-font` to test a nonzero revision. Timed mask requests include
 lookup and outline work; the other record work excludes those requests.
+
+With that example on the shared Mac, five alternating runs of `c597ee8`
+and the retained renderer gave these medians of the 31-sample medians.
+The insertion repainted 125 pixels instead of 92,418. The replacement
+repainted the same 3,926 pixels in both versions.
+
+| Arial, time in µs | Before | Retained |
+| --- | ---: | ---: |
+| Insert `!`, check font bytes | 260.4 | 55.2 |
+| Insert `!`, immutable font | 216.0 | 29.5 |
+| Replace a word, check font bytes | 153.6 | 68.1 |
+| Replace a word, immutable font | 113.5 | 39.5 |
+| Unchanged, check font bytes | 27.6 | 26.6 |
+| Unchanged, immutable font | 1.5 | 0.9 |
+
+Checking the font accounts for about 26 µs even when no pixels change.
+Use a nonzero revision only if the guest can keep that promise.

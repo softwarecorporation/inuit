@@ -104,3 +104,132 @@ fn changed_context_reuses_text_without_retaining_scratch() {
     assert_eq!(draw(&req, &mut report, &mut cache), OK);
     assert_eq!(cache.reused, 0);
 }
+
+const ROWS: &[u8] = br##"{"version":7,"root":[{
+    "kind":"stack","axis":"column","alignItems":"start",
+    "style":{"width":32,"height":32,"padding":4,"backgroundColor":"#ffffff"},
+    "children":[
+        {"kind":"if","condition":"tall",
+         "thenChildren":[{"kind":"stack","axis":"row","style":{"width":16,"height":12,"backgroundColor":"#ff0000"}}],
+         "elseChildren":[{"kind":"stack","axis":"row","style":{"width":16,"height":6,"backgroundColor":"#ff0000"}}]},
+        {"kind":"if","condition":"middle",
+         "thenChildren":[{"kind":"stack","axis":"row","style":{"width":16,"height":6,"backgroundColor":"#00ff00"}}]},
+        {"kind":"stack","axis":"row","style":{"width":16,"height":6,"backgroundColor":"#0000ff"}}
+    ]
+}]}"##;
+
+const BEFORE: &[u8] = br#"{"middle":true}"#;
+
+fn check_rows(ir: &[u8], contexts: &[&[u8]], sentinels: bool) -> Vec<u64> {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut scratch = vec![0; 1 << 20];
+    let mut bytes = vec![0; font.len() + 64 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+    let mut pixels = vec![0; 32 * 32 * 4];
+    let mut expected = vec![0; pixels.len()];
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    let mut areas = Vec::new();
+    for (i, &context) in contexts.iter().enumerate() {
+        scratch.fill(0xa5);
+        let mut req = RenderRequest {
+            view_ir: ir.as_ptr(),
+            view_ir_len: ir.len() as u32,
+            context: context.as_ptr(),
+            context_len: context.len() as u32,
+            font: font.as_ptr(),
+            font_len: font.len() as u32,
+            font_index: 0,
+            width: 32.,
+            height: 32.,
+            scale: 1.,
+            pixels: pixels.as_mut_ptr(),
+            stride: 32 * 4,
+            scratch: scratch.as_mut_ptr(),
+            scratch_len: scratch.len() as u32,
+        };
+        // SAFETY: all buffers are live, initialized and disjoint for both calls.
+        if i == 0 {
+            cache.len = font.len() as u32 + 4096;
+            assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, NO_ROOM);
+            assert!(cache.needed > cache.len && cache.needed == report.needed);
+            bytes.fill(0);
+            cache.len = bytes.len() as u32;
+        }
+        assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+        areas.push(cache.repainted);
+        let summary = (report.records, report.warnings);
+        expected.fill(0);
+        req.pixels = expected.as_mut_ptr();
+        assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+        assert_eq!(summary, (report.records, report.warnings));
+        if sentinels {
+            // Removing the middle row moves the last from y=16 to y=10.
+            // The painter rounds the half-pixel rectangle margin outwards.
+            let outside = if i == 0 { &mut pixels } else { &mut expected };
+            for (i, pixel) in outside.chunks_exact_mut(4).enumerate() {
+                if !(3..21).contains(&(i % 32)) || !(9..23).contains(&(i / 32)) {
+                    pixel.fill(0xa5);
+                }
+            }
+            if i == 0 { continue; }
+            assert_eq!(cache.repainted, 18 * 14);
+        }
+        assert!(pixels == expected, "{}", String::from_utf8_lossy(context));
+    }
+    areas
+}
+
+#[test]
+fn taller_first_row_moves_both_following_rows() {
+    let areas = check_rows(ROWS, &[BEFORE, br#"{"middle":true,"tall":true}"#], false);
+    assert_eq!(areas[1], 18 * 26);
+}
+
+#[test]
+fn removing_a_row_clears_the_old_tail() {
+    check_rows(ROWS, &[BEFORE, br#"{}"#], false);
+}
+
+#[test]
+fn removing_a_row_leaves_pixels_outside_damage_untouched() {
+    check_rows(ROWS, &[BEFORE, br#"{}"#], true);
+}
+
+#[test]
+fn changing_a_binding_moves_later_offsets_without_damaging_later_rows() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"text","bind":"a","style":{"fontSize":8}},
+        {"kind":"text","bind":"b","style":{"fontSize":8}},
+        {"kind":"text","bind":"b","style":{"fontSize":8}}
+    ]}"#;
+    let areas = check_rows(ir, &[
+        br#"{"a":"A","b":"B"}"#,
+        br#"{"a":"A!","b":"B"}"#,
+        br#"{"a":"A","b":"B"}"#,
+        br#"{"a":"ABC","b":"B"}"#,
+        br#"{"a":"ABC","b":"CC"}"#,
+        br#"{"a":"ABC","b":"C\""}"#,
+        br#"{"a":"","b":"C"}"#,
+    ], false);
+    assert!((1..50).contains(&areas[1]), "{areas:?}");
+    assert_eq!(areas[1], areas[2]);
+}
+
+#[test]
+fn changed_picture_pixels_repaint_even_when_the_record_is_identical() {
+    let ir = br#"{"version":7,"root":[{"kind":"image","srcBind":"dot","style":{"width":8,"height":8}}]}"#;
+    let areas = check_rows(ir, &[
+        br#"{"dot":{"width":1,"height":1,"rgba":[255,0,0,255]}}"#,
+        br#"{"dot":{"width":1,"height":1,"rgba":[0,255,0,255]}}"#,
+    ], false);
+    assert_eq!(areas[1], 64);
+}
+
+#[test]
+fn changing_the_first_glyph_in_a_size_bucket_updates_later_masks() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"text","bind":"a","style":{"fontSize":12.02}},
+        {"kind":"text","content":"B","style":{"fontSize":12}}
+    ]}"#;
+    check_rows(ir, &[br#"{"a":"B"}"#, br#"{"a":"A"}"#, br#"{"a":"B"}"#], false);
+}

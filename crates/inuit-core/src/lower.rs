@@ -28,6 +28,18 @@ pub fn read_view_ir<'a>(
     scale: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<Screen<'a>, ReadError> {
+    read_for_cache(ir, context, scale, scratch).map(|(screen, _)| screen)
+}
+
+/// Also report whether replacing a nonempty string with another nonempty
+/// string can affect drawing only through directly bound text. Conditions
+/// see the same truth value and events do not participate in drawing.
+pub fn read_for_cache<'a>(
+    ir: &'a [u8],
+    context: Option<&'a [u8]>,
+    scale: f32,
+    scratch: &mut Scratch<'a>,
+) -> Result<(Screen<'a>, bool), ReadError> {
     if !(scale > 0.0 && scale <= MAX_SCALE) {
         return Err(ReadError::BadScale(scale));
     }
@@ -58,7 +70,8 @@ pub fn read_view_ir<'a>(
         pictures: ScratchVec::new(scratch)?,
         context,
         scale,
-    inherited: Inherited::default(),
+        inherited: Inherited::default(),
+        direct: context.field("inuit").is_none(),
     };
     lower.nodes.push(scratch, root_node(scale))?;
     for (index, node) in root.iter().enumerate() {
@@ -67,7 +80,8 @@ pub fn read_view_ir<'a>(
     // A node lowered inside another is appended after it, so the root's own
     // children are found by their parent rather than counted.
     let source = lower.nodes.into_slice();
-    Ok(Screen { nodes: group_children(source, scratch)?, images: lower.pictures.into_slice(), warnings: lower.warnings.into_slice(), scale })
+    let screen = Screen { nodes: group_children(source, scratch)?, images: lower.pictures.into_slice(), warnings: lower.warnings.into_slice(), scale };
+    Ok((screen, lower.direct))
 }
 
 /// Puts the children of every node next to each other.
@@ -162,6 +176,7 @@ struct Lower<'a> {
     /// What the nodes around this one have said about text, which reaches the
     /// text inside them as a stylesheet's do.
     inherited: Inherited,
+    direct: bool,
 }
 
 /// What a node's style names about text. A child that names nothing about one
@@ -401,6 +416,7 @@ impl<'a> Lower<'a> {
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Input => {
+                self.direct = false;
                 // An input shows what it is bound to, or its placeholder when
                 // that is empty. Whoever draws the screen may also say, in the
                 // context, where the caret of the field that has the focus is.
@@ -438,6 +454,7 @@ impl<'a> Lower<'a> {
                 self.button_content(node, scope, at, depth, scratch)
             }
             Kind::Image => {
+                self.direct = false;
                 // A picture comes from a file, or from pixels the context holds.
                 let name = node.field("srcBind").and_then(Json::str).unwrap_or("");
                 // A picture the data does not hold is not drawn.
@@ -735,6 +752,7 @@ impl<'a> Lower<'a> {
         if parts.is_empty() {
             return Ok(scratch.put_str(node.field("label").and_then(Json::str).unwrap_or(""))?);
         }
+        self.direct = false;
         let mut out = ScratchVec::<u8>::new(scratch)?;
         for part in parts {
             let value = part.field("value").and_then(Json::str).unwrap_or("");
@@ -754,7 +772,7 @@ impl<'a> Lower<'a> {
     /// A value as the text that stands in its place.
     fn value_text(&mut self, value: Json<'a>, scratch: &mut Scratch<'a>) -> Result<&'a str, ReadError> {
         match value {
-            Json::Str(text) => Ok(scratch.put_str(text)?),
+            Json::Str(text) => Ok(text),
             Json::Bool(true) => Ok("true"),
             Json::Bool(false) => Ok("false"),
             Json::Num(number) => {

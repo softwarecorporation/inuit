@@ -119,7 +119,10 @@ for the companion screen, and from 367 to 14 for the keycap.
 frames, as [`guest-cache.md`](docs/design/guest-cache.md) describes, does not
 read or lay out a screen again when its data has not changed: 33 microseconds
 for the companion screen, against 1.6 milliseconds for a frame built from empty
-memory. The program `crates/inuit-abi/examples/frame.rs` measures these.
+memory. A changed frame keeps the layout and the drawing records of every
+subtree that did not change: one changed row of the companion screen takes 55
+microseconds where it took 260, and 125 pixels are painted again where 92,418
+were. The program `crates/inuit-abi/examples/frame.rs` measures these.
 
 **A live screen keeps unchanged rows.** The `changed` benchmark alternates
 “Remind me” and “Remind me!” in the companion's second row, and an empty query
@@ -174,11 +177,9 @@ The best parts not taken yet are these, in the order they matter:
    keeps tiles and Core Animation keeps a rasterized layer. The
    [WebRender study](docs/research/webrender.md) shows how tiles are reused
    while a list scrolls.
-3. **Keep subtree layout inside a guest** as well as the masks and text
-   measurements its [cache](docs/design/guest-cache.md) already keeps.
-4. **Take the target value apart from the value on screen**, as Core Animation
+3. **Take the target value apart from the value on screen**, as Core Animation
    does, so that an animation keeps time when the program stalls.
-5. **Present through a test, a commit and the event of a page flip**, as the
+4. **Present through a test, a commit and the event of a page flip**, as the
    [study of the kernel's display calls](docs/research/linux-drm-compositors.md)
    describes, where Inuit meets a screen without a compositor.
 
