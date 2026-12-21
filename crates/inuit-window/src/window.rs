@@ -88,6 +88,12 @@ struct Editing {
     marked: Option<(usize, usize)>,
 }
 
+/// The range of the field's text, in UTF-16 units, that the system's text
+/// input named when it named one. It names none with `NSNotFound`.
+fn range_of(replacement: NSRange) -> Option<std::ops::Range<usize>> {
+    (replacement.location != NOT_FOUND).then(|| replacement.location..replacement.location.saturating_add(replacement.length))
+}
+
 impl Editing {
     /// The field as the program reported it, with every position kept inside
     /// the text.
@@ -276,7 +282,12 @@ define_class!(
                     let range = shared.editing.replaced(replacement);
                     shared.editing.replace(&text, range, None);
                     drop(shared);
-                    self.push(Input::Text(text));
+                    // A range the system names goes to the program as well.
+                    let input = match range_of(replacement) {
+                        Some(range) => Input::Replace { range, text },
+                        None => Input::Text(text),
+                    };
+                    self.push(input);
                 }
             }
         }
@@ -301,6 +312,11 @@ define_class!(
                 let range = shared.editing.replaced(replacement);
                 shared.editing.replace(&text, range, Some(selected));
                 drop(shared);
+                // A range the system names goes to the program as well: the
+                // selection moves there and the composition takes its place.
+                if let Some(range) = range_of(replacement) {
+                    self.push(Input::Select { caret: range.end, anchor: range.start });
+                }
                 let end = selected.location.saturating_add(selected.length);
                 self.push(Input::Marked { text, selected: selected.location..end });
             }
