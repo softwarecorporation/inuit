@@ -129,11 +129,16 @@ typedef uint8_t *ScratchAlloc(Word *, Word, Word, Word *);
 typedef size_t KeyName(size_t, uint8_t *, size_t);
 typedef size_t ParseStep(Bytes, size_t, size_t *, size_t *);
 typedef size_t IsPath(Bytes, size_t);
+typedef size_t AddressDecimal(size_t *, size_t, size_t *);
+typedef size_t AddressConcat(size_t *, const size_t *, size_t, size_t *);
+typedef size_t AddressItem(size_t *, const uint8_t *, size_t, size_t, size_t *);
+typedef size_t AddressUnnamed(size_t *, size_t, size_t, const uint8_t *, size_t, size_t, size_t,
+                              size_t *);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
-    "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step"
+    "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -152,6 +157,15 @@ static const char *key_functions[] = {"inuit-key-place", "inuit-key-modifier"};
 // that the kind passes the check.
 enum { BINDING = 9 };
 static const char *binding_functions[] = {"inuit-binding-parse-step", "inuit-binding-is-path"};
+
+// Kind 10 writes the address of an item of a list into an arena that the harness
+// lends, with one of four functions, which the case names. Its case has a loop
+// of its own too, and `functions` holds only the first of its names, so that
+// the kind passes the check.
+enum { ADDRESS = 10 };
+static const char *address_functions[] = {
+    "inuit-address-decimal", "inuit-address-concat", "inuit-address-item", "inuit-address-unnamed"
+};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -387,6 +401,101 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// A case of kind 10. The header names the call and what it takes: `a` and `b`
+// are its two numbers, bit 0 of `flags` says whether an unnamed node is in a
+// loop and bit 1 whether it is the only child of the body. Then come `pieces`
+// pieces of text, each as its length and its bytes.
+typedef struct {
+    Word call, before, room, pieces, a, b, flags;
+} AddressCase;
+_Static_assert(sizeof(AddressCase) == 56, "guest address case layout");
+
+// What the call must give: 0 for a text or 3 when the arena has not the room,
+// where the text lies in the arena, its length or the size needed, and the
+// bytes handed out when it has returned.
+typedef struct {
+    int64_t status;
+    Word place, length, used;
+} AddressResult;
+_Static_assert(sizeof(AddressResult) == 32, "guest address result layout");
+
+// Runs the cases of kind 10 and returns 1 when any of them differs. The arena is
+// a block of `room` bytes, as malloc aligns it, filled with 0xa5, under three
+// words that the harness sets up itself: its first byte, the byte after its
+// last, and the first byte not handed out yet, `before` bytes into the block.
+static int address_cases(Span object, Span cases, uint32_t count) {
+    AddressDecimal *decimal = (AddressDecimal *)load(object, address_functions[0]);
+    AddressConcat *concat = (AddressConcat *)load(object, address_functions[1]);
+    AddressItem *item = (AddressItem *)load(object, address_functions[2]);
+    AddressUnnamed *unnamed = (AddressUnnamed *)load(object, address_functions[3]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        AddressCase c;
+        AddressResult expected;
+        memcpy(&c, take(&cases, sizeof c), sizeof c);
+        if (c.call > 3) fail("a case of kind 10 names a call that is above 3");
+        // Each piece is two words: its address and its length. A piece that
+        // would reach past the end of the file fails in `take`.
+        size_t pairs_size = (c.pieces ? 2 * c.pieces : 1) * sizeof(size_t);
+        size_t *pairs = malloc(pairs_size);
+        if (!pairs) fail("cannot allocate the pieces");
+        Bytes list = NULL;
+        size_t list_len = 0;
+        for (Word p = 0; p < c.pieces; ++p) {
+            size_t len;
+            memcpy(&len, take(&cases, sizeof len), sizeof len);
+            Bytes text = take(&cases, len);
+            pairs[2 * p] = (size_t)text;
+            pairs[2 * p + 1] = len;
+            if (p == 0) {
+                list = text;
+                list_len = len;
+            }
+        }
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        Bytes after = take(&cases, c.room);
+        uint8_t *block = malloc(c.room ? c.room : 1);
+        if (!block) fail("cannot allocate the arena");
+        memset(block, 0xa5, c.room ? c.room : 1);
+        size_t arena[3] = {(size_t)block, (size_t)block + c.room, (size_t)block + c.before};
+        size_t out[2] = {UINT64_MAX, UINT64_MAX};
+        size_t status;
+        switch (c.call) {
+        case 0: status = decimal(arena, c.a, out); break;
+        case 1: status = concat(arena, pairs, c.pieces, out); break;
+        case 2: status = item(arena, list, list_len, c.a, out); break;
+        default: {
+            // Outside a loop an unnamed node has no list.
+            int turned = c.flags & 1, alone = (c.flags >> 1) & 1;
+            status = unnamed(arena, c.a, turned, turned ? list : NULL, turned ? list_len : 0, c.b,
+                             alone, out);
+        }
+        }
+        size_t used = arena[2] - arena[0];
+        size_t place = expected.status == 0 ? (size_t)block + expected.place : 0;
+        size_t at = 0;
+        while (at < c.room && block[at] == after[at]) ++at;
+        if (status != (size_t)expected.status || out[0] != place || out[1] != expected.length ||
+            used != expected.used || at < c.room) {
+            if (++differed == 1) {
+                fprintf(stderr, "%s case %u (call %" PRIu64 ", before %" PRIu64 ", room %" PRIu64
+                        ", pieces %" PRIu64 ", a %" PRIu64 ", b %" PRIu64 ", flags %" PRIu64 "): "
+                        "got (%zu, out %zu and %zu, used %zu), "
+                        "expected (%" PRId64 ", place %" PRIu64 ", length %" PRIu64 ", used %" PRIu64 ")\n",
+                        address_functions[c.call], i + 1, c.call, c.before, c.room, c.pieces, c.a,
+                        c.b, c.flags, status, out[0], out[1], used, expected.status, expected.place,
+                        expected.length, expected.used);
+                if (at < c.room) fprintf(stderr, "arena[%zu] was %02x, expected %02x\n", at, block[at], after[at]);
+            }
+        }
+        free(pairs);
+        free(block);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, ADDRESS, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -398,6 +507,7 @@ int main(int argc, char **argv) {
     if (kind == JSON) return json_cases(read_file(argv[1]), cases, count);
     if (kind == KEYS) return key_cases(read_file(argv[1]), cases, count);
     if (kind == BINDING) return binding_cases(read_file(argv[1]), cases, count);
+    if (kind == ADDRESS) return address_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

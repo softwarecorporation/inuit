@@ -485,6 +485,22 @@ test prints one line and passes. The cases and what the Rust gives for each are
 in [`addresses.rs`](../../crates/inuit-core/tests/common/addresses.rs), which
 the test of the guest reads too.
 
+**In the code of the guest.** The same four functions are compared again as
+the compiler writes them for `x86_64-unknown-none`, in
+[`inauguration-address-guest.rs`](../../crates/inuit-abi/tests/inauguration-address-guest.rs).
+It uses the harness under
+[The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
+reads a case of this piece in its kind 10: the call, the bytes handed out before
+it, the size of the arena, what the text must be and what the arena must hold
+afterwards. Since this library imports nothing, the harness sets the three words
+of the arena up itself. All 334,656 cases run with no difference. The object has
+no data and no relocation.
+
+```sh
+cargo test -p inuit-core --test inauguration-address -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-address-guest -j 2 -- --nocapture
+```
+
 ### The entry of the guest moved too
 
 A guest edits a field through `inuit_edit`, which
@@ -771,8 +787,9 @@ JSON reader and the steps of a binding in step 3 are written in Inauguration.
 In step 6, so are the entry of the guest for the editing and the names of the
 keys, which are the first part of `inuit_key`. They pass the check of numbers
 on the Mac. The editing, its entry, the strings of the JSON reader, the steps of
-a binding and the names of the keys pass it in the code of the guest too. Their
-Rust stays until the check has passed in the guest itself.
+a binding, the addresses of the items of a list and the names of the keys pass it
+in the code of the guest too. Their Rust stays until the check has passed in the
+guest itself.
 
 ## How a step is checked
 
