@@ -1,0 +1,132 @@
+// Companion subset: stretched columns, single-child buttons and rows with
+// one growing spacer. Parents precede their children in the bound screen.
+const ROW = 1
+const TEXT = 2
+const SPACER = 4
+const STRETCH = 8
+const CENTER = 16
+
+fn layout_px(p: Int) -> f32 {
+  return f32_from_bits(load32(p));
+}
+
+fn layout_widths(nodes: Int, count: Int, ctx: Int, callback: Int, out: Int) -> void {
+  let i = 0;
+  while i < count {
+    let parent = nodes + i * 32;
+    let first = load32(parent);
+    let end = load32(parent + 4);
+    let flags = load32(parent + 8);
+    let padding: f32 = layout_px(parent + 16) + layout_px(parent + 24);
+    let room: f32 = (layout_px(out + i * 16 + 8) - padding).max(0.0);
+    let used: f32 = 0.0;
+    let spacer = 0;
+    let j = first;
+    while j < end {
+      let child = load32(nodes + j * 32 + 8);
+      let rect = out + j * 16;
+      let width: f32 = room;
+      if (child & TEXT) != 0 {
+        let size = invoke_native2(callback, ctx, (j << 32) | room.to_bits());
+        if (flags & STRETCH) == 0 {
+          width = f32_from_bits(size & 4294967295).min(room);
+        }
+        // Row labels are measured again at their final fixed width.
+        if (flags & ROW) != 0 {
+          if width != room {
+            size = invoke_native2(callback, ctx, (j << 32) | width.to_bits());
+          }
+        }
+        store32(rect + 12, size >> 32);
+      }
+      if (child & SPACER) != 0 {
+        spacer = rect;
+        width = 0.0;
+        store32(rect + 12, 0);
+      }
+      store32(rect + 8, width.to_bits());
+      used = used + width;
+      j = j + 1;
+    }
+    if spacer != 0 {
+      let gaps: f32 = end - first - 1;
+      let left: f32 = (room - used - layout_px(parent + 12) * gaps).max(0.0);
+      store32(spacer + 8, left.to_bits());
+    }
+    i = i + 1;
+  }
+}
+
+fn layout_heights(nodes: Int, count: Int, out: Int) -> void {
+  let i = count;
+  while i > 1 {
+    i = i - 1;
+    let parent = nodes + i * 32;
+    let first = load32(parent);
+    let end = load32(parent + 4);
+    if first < end {
+      let row = load32(parent + 8) & ROW;
+      let height: f32 = 0.0;
+      let j = first;
+      while j < end {
+        let h: f32 = layout_px(out + j * 16 + 12);
+        if row != 0 { height = height.max(h); } else { height = height + h; }
+        j = j + 1;
+      }
+      if row == 0 {
+        let gaps: f32 = end - first - 1;
+        height = height + layout_px(parent + 12) * gaps;
+      }
+      let padding: f32 = layout_px(parent + 20) + layout_px(parent + 28);
+      height = height + padding;
+      store32(out + i * 16 + 12, height.to_bits());
+    }
+  }
+  // The screen's only child takes the full viewport, even for a short list.
+  store32(out + load32(nodes) * 16 + 12, load32(out + 12));
+}
+
+fn in_layout(nodes: Int, count: Int, ctx: Int, callback: Int, out: Int) -> void {
+  let width: f32 = 780.0;
+  let height: f32 = 1688.0;
+  store32(out, 0);
+  store32(out + 4, 0);
+  store32(out + 8, width.to_bits());
+  store32(out + 12, height.to_bits());
+  layout_widths(nodes, count, ctx, callback, out);
+  layout_heights(nodes, count, out);
+  let i = 0;
+  while i < count {
+    let parent = nodes + i * 32;
+    let rect = out + i * 16;
+    let j = load32(parent);
+    let end = load32(parent + 4);
+    let flags = load32(parent + 8);
+    let gap: f32 = layout_px(parent + 12);
+    let x: f32 = layout_px(rect) + layout_px(parent + 16);
+    let y: f32 = layout_px(rect + 4) + layout_px(parent + 20);
+    let cursor: f32 = 0.0;
+    while j < end {
+      let child = out + j * 16;
+      let dx: f32 = 0.0;
+      let dy: f32 = cursor;
+      let main: f32 = layout_px(child + 12);
+      if (flags & ROW) != 0 {
+        dx = cursor;
+        dy = 0.0;
+        if (flags & CENTER) != 0 {
+          let padding: f32 = layout_px(parent + 20) + layout_px(parent + 28);
+          dy = (layout_px(rect + 12) - padding - main) * 0.5;
+        }
+        main = layout_px(child + 8);
+      }
+      let left: f32 = x + dx;
+      let top: f32 = y + dy;
+      store32(child, left.to_bits());
+      store32(child + 4, top.to_bits());
+      cursor = cursor + (main + gap);
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}

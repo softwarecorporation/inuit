@@ -1,0 +1,59 @@
+fn read_float(p: Int) -> f32 {
+  let bits = load32(p);
+  return f32_from_bits(bits);
+}
+
+fn point_sqrt(v: f32) -> f32 {
+  if v <= 0.0 { return 0.0; }
+  let bits = v.to_bits();
+  let g: f32 = f32_from_bits((bits >> 1) + 532487669);
+  g = (g + v / g) * 0.5;
+  g = (g + v / g) * 0.5;
+  return (g + v / g) * 0.5;
+}
+
+fn point_distance(px: f32, py: f32, rect: Int, radii: Int) -> f32 {
+  let hw: f32 = read_float(rect + 8) * 0.5;
+  let hh: f32 = read_float(rect + 12) * 0.5;
+  let mx: f32 = read_float(rect) + hw;
+  let my: f32 = read_float(rect + 4) + hh;
+  let i: Int = 0;
+  if px < mx {
+    if py >= my { i = 3; }
+  } else {
+    i = 1;
+    if py >= my { i = 2; }
+  }
+  let corner: f32 = read_float(radii + i * 4);
+  let r: f32 = corner.min(hw).min(hh).max(0.0);
+  let a: f32 = (px - mx).abs() - (hw - r);
+  let b: f32 = (py - my).abs() - (hh - r);
+  let x: f32 = a.max(0.0);
+  let y: f32 = b.max(0.0);
+  let length: f32 = point_sqrt(x * x + y * y);
+  return length + a.max(b).min(0.0) - r;
+}
+
+fn point_coverage(d: f32) -> Int {
+  let v: f32 = (0.5 - d) * 255.0 + 0.5;
+  if v <= 0.0 { return 0; }
+  if v >= 255.0 { return 255; }
+  return v.to_int();
+}
+
+fn in_points(points: Int, count: Int, shapes: Int, dst: Int) -> void {
+  let i: Int = 0;
+  while i < count {
+    let p = points + i * 12;
+    let px: f32 = read_float(p);
+    let py: f32 = read_float(p + 4);
+    let index = load32(p + 8);
+    let rect = shapes + index * 32;
+    let d: f32 = point_distance(px, py, rect, rect + 16);
+    let coverage = point_coverage(d);
+    let packed = (d.to_bits() << 32) | coverage;
+    store64(dst + i * 8, packed);
+    i = i + 1;
+  }
+  return;
+}

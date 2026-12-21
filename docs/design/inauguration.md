@@ -37,19 +37,23 @@ and return 32-bit floats.
   a C interface. The test passes. It says nothing about a distance or a
   coverage, because no float reached Inauguration.
 
-That rules out the painter at this revision. The [language benchmark](../benchmarks/languages.md)
-compares Inauguration with Rust and Zig on reading the companion data,
-editing a UTF-8 field and sampling springs. The springs use 64-bit arithmetic
-already. All 100 million pairs of position and velocity matched Rust bit for bit.
+## The benchmark with 32-bit floats
+
+Inauguration `0ed6b598` adds `f32`. The [language benchmark](../benchmarks/languages.md)
+uses it for distance and coverage, both CPU paints and the companion layout.
+Rust and Inauguration exchange the bits through memory, so these checks
+do not require the C calling convention for floating-point arguments or
+results. The benchmark also compares the companion data, a UTF-8 edit and
+64-bit springs. At `b77db352` all 100 million pairs of spring positions
+and velocities matched Rust bit for bit.
 
 The benchmark passes pointers across C, not floating-point arguments. This
 depends on details of `b77db352` that need checking when the compiler changes:
 
 - `springs.in` reinterprets `Float` bits through two declarations the Mach-O
   backend emits as identity functions in the integer register `x0`.
-- The host supplies the four loads and stores. A nested load in the second
-  argument of `store8` overwrote the destination register, so the ports
-  finish the load before calling the store.
+- At `b77db352` the host supplied loads and stores. The native compiler at
+  `0ed6b598` emits them directly, so the driver no longer supplies them.
 - Calls within the object use fixed branch offsets. `run.sh` keeps helper
   functions in place because stripping one invalidated the branch to `data_parse`.
 
@@ -960,7 +964,7 @@ In the order in which each blocks the work:
    the bits of a float and a whole number, rounding to a whole number, and
    comparison, with the result of each step the same to the last bit as Rust
    gives. Inuit's pictures are compared pixel by pixel, so an approximation
-   is not enough.
+   is not enough. The benchmark tests this on the compiler branch at `0ed6b598`.
 2. **The calling convention of C for floats**, so that a library written in
    Inauguration can be called from Rust, and a Rust library from Inauguration,
    with a float as an argument and as a result.
