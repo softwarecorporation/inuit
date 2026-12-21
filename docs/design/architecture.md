@@ -430,8 +430,11 @@ nearest node above it that reports an event gives its event string. A step may
 also type into a field: `{"key":"search","type":"files"}` puts text in the field
 a key names, `"press"` presses a key such as `backspace`, `left`, `shift+left`
 or `cmd+a`, and `"paste"` puts text in as the clipboard would. The step gives
-the field the focus first, as a click on it does, and the screen is read again
-with the state of the field in the context. Each change of a field's text
+the field the focus first, as a click on it does. After a step changes the
+screen, the screen is read again with the state of the fields, the focus and
+the pointer in the context, so the next step meets the screen as it was drawn,
+and the edit of one field is kept when the next step moves to another. Each
+change of a field's text
 prints one line,
 `{"change":"files","id":"…","key":"search","path":"screen/#0/search","type":"change"}`,
 in the shape of the line a tap prints and of the message the companion of
