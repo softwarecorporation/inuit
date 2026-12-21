@@ -1085,8 +1085,10 @@ mod live {
                 }
                 self.caret = caret_rect(&frame);
                 self.controls.clear();
+                // Text is listed with the controls, so that a screen reader can
+                // read it. It has no action.
                 visit(&frame.screen, 0, &mut |index, node| {
-                    if !matches!(node.role, Role::Button | Role::Input) {
+                    if !matches!(node.role, Role::Button | Role::Input | Role::Text) {
                         return;
                     }
                     let rect = frame.layout.nodes[index].rect;
@@ -1101,7 +1103,7 @@ mod live {
                         disabled: node.disabled,
                         pressed: node.pressed,
                         value: (node.role == Role::Input).then(|| if node.muted { String::new() } else { node.text.to_owned() }),
-                        activate: Rc::new(move || handle.activate(&path)),
+                        activate: if node.role == Role::Text { Rc::new(|| {}) } else { Rc::new(move || handle.activate(&path)) },
                     });
                 });
                 draw(&frame);
