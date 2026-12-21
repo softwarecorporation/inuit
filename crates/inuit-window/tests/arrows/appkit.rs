@@ -19,6 +19,10 @@ use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 /// A key pressed in the window, as the keyboard makes it. An arrow key carries
 /// the function flag and one of the function-key characters, U+F700 to U+F703.
 fn key(window: &NSWindow, code: u16, characters: &str, flags: NSEventModifierFlags) -> Retained<NSEvent> {
+    modified_key(window, code, characters, characters, flags)
+}
+
+fn modified_key(window: &NSWindow, code: u16, characters: &str, ignoring_modifiers: &str, flags: NSEventModifierFlags) -> Retained<NSEvent> {
     let flags = if ARROWS.iter().any(|arrow| arrow.0 == code) {
         flags.union(NSEventModifierFlags::Function)
     } else {
@@ -33,7 +37,7 @@ fn key(window: &NSWindow, code: u16, characters: &str, flags: NSEventModifierFla
         window.windowNumber(),
         None,
         &characters,
-        &characters,
+        &NSString::from_str(ignoring_modifiers),
         false,
         code,
     )
@@ -106,22 +110,44 @@ pub(super) fn run() {
     // Shift with an arrow is still that arrow.
     attached.handle(&key(&window, 125, "\u{f701}", NSEventModifierFlags::Shift));
     assert!(attached.draw());
-    // Command with an arrow is left to the system's text input, which moves
-    // the caret to the start of the text without a key event: an "x" typed
-    // then goes in front.
+    // Command-Left reports the chord and still moves the caret to the start.
     attached.handle(&key(&window, 123, "\u{f702}", NSEventModifierFlags::Command));
     assert!(attached.draw());
     attached.handle(&key(&window, 0, "x", plain));
     assert!(attached.draw());
     let typed = lines.borrow()[arrows.len() * 2..].to_vec();
     let says = |at: usize, part: &str| typed.get(at).is_some_and(|line| line.contains(part));
-    assert_eq!(typed.len(), 6, "{typed:?}");
+    assert_eq!(typed.len(), 7, "{typed:?}");
     assert!(says(0, r#""change":"a""#) && says(1, r#""change":"ab""#), "{typed:?}");
     assert_eq!(typed[2], key_line("left"), "the left arrow is a key event and moves the caret");
     assert!(says(3, r#""change":"acb""#), "the caret moved left before c was typed: {typed:?}");
     assert_eq!(typed[4], key_line("down"), "Shift with an arrow is still that arrow");
-    assert!(says(5, r##""change":"xacb""##), "Command with an arrow moves the caret and is no key event: {typed:?}");
+    assert_eq!(typed[5], key_line("cmd+left"));
+    assert!(says(6, r#""change":"xacb""#), "Command-Left moved the caret before x was typed: {typed:?}");
+    lines.borrow_mut().clear();
 
+    attached.handle(&modified_key(&window, 49, "\0", " ", NSEventModifierFlags::Control));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [key_line("ctrl+space")]);
+
+    let shift_command = NSEventModifierFlags::Shift | NSEventModifierFlags::Command;
+    assert!(attached.key_equivalent(&key(&window, 40, "K", shift_command)));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [key_line("shift+cmd+k")]);
+
+    // Option-K names the unmodified key, but AppKit inserts the typed character.
+    attached.handle(&modified_key(&window, 40, "˚", "k", NSEventModifierFlags::Option));
+    assert!(attached.draw());
+    let option = lines.take();
+    assert_eq!(option.len(), 2, "{option:?}");
+    assert_eq!(option[0], key_line("alt+k"));
+    assert!(option[1].contains(r#""change":"x˚acb""#), "{option:?}");
+    attached.detach();
+
+    let (attached, lines) = attach("div bg-[#1b1b1f] h-10\n", b"{}", NSSize::new(376.0, 192.0));
+    attached.handle(&key(&window, 40, "k", NSEventModifierFlags::Command));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [key_line("cmd+k")], "a chord needs no text field");
     attached.detach();
 
     for handed in [false, true] {

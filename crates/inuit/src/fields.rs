@@ -410,11 +410,24 @@ const COMMANDS: [(&str, Key); 8] = [
     ("right", Key::Move { to: Move::Forward, extend: false }),
 ];
 
-pub fn command_line(name: &str) -> Option<Value> {
-    for held in ["cmd+", "command+"] {
-        if let Some(key) = name.strip_prefix(held) {
-            return key_line(&Key::Command(format!("cmd+{key}")));
+fn shortcut(mut name: &str) -> Option<String> {
+    let (mut ctrl, mut alt, mut shift, mut cmd) = (false, false, false, false);
+    while name != "+" && let Some((part, rest)) = name.split_once('+') {
+        match part {
+            "ctrl" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "cmd" | "command" => cmd = true,
+            _ => return None,
         }
+        name = rest;
+    }
+    (!name.is_empty() && (ctrl || alt || cmd)).then(|| Key::chord(name, ctrl, alt, shift, cmd))
+}
+
+pub fn command_line(name: &str) -> Option<Value> {
+    if let Some(chord) = shortcut(name) {
+        return key_line(&Key::Command(chord));
     }
     let (_, key) = COMMANDS.iter().find(|(command, _)| *command == name)?;
     key_line(key)
@@ -438,7 +451,7 @@ pub(crate) fn key_line(key: &Key) -> Option<Value> {
 ///
 /// A step names the input by its key and does one of three things: `"type"`
 /// puts its text in the field, `"press"` presses a key, written as `backspace`,
-/// `delete`, `up`, `down`, `left`, `right` or `a` with `shift` and `cmd` or
+/// `delete`, `up`, `down`, `left`, `right` or `a` with `ctrl`, `alt`, `shift`, `cmd` or
 /// `command` joined by `+`, such as `shift+left`, and `"paste"` puts its text in the field from
 /// the clipboard. The step gives the field the focus first, as a click on it
 /// would.
@@ -455,26 +468,19 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
     let Some(press) = step.get("press").and_then(Value::as_str) else {
         return Err(format!("a step that types says `type`, `press` or `paste`: {step}"));
     };
-    let mut parts = press.split('+').collect::<Vec<&str>>();
-    let Some(name) = parts.pop() else { return Err(format!("`press` names a key: {step}")) };
-    let extend = parts.contains(&"shift");
-    let command = parts.contains(&"cmd") || parts.contains(&"command");
-    if parts.iter().any(|part| !matches!(*part, "shift" | "cmd" | "command")) {
-        return Err(format!("`{press}` is not a key a script can press: modifiers are `shift`, `cmd` and `command`"));
-    }
-    // A left or right arrow moves by a character, or to an end of the text
-    // with Command, and Shift keeps the anchor so that the selection grows.
-    // Up and down are keys of the host and move no caret.
-    let key = match (name, parts.is_empty()) {
-        ("backspace", true) => Key::Backspace,
-        ("delete", true) => Key::Delete,
-        ("up", true) => Key::Up,
-        ("down", true) => Key::Down,
-        ("a" | "select-all", false) if command && !extend => Key::SelectAll,
-        ("left", false) => Key::Move { to: if command { Move::Start } else { Move::Backward }, extend },
-        ("right", false) => Key::Move { to: if command { Move::End } else { Move::Forward }, extend },
-        ("left", true) => Key::Move { to: Move::Backward, extend },
-        ("right", true) => Key::Move { to: Move::Forward, extend },
+    let chord = shortcut(press);
+    let name = chord.as_deref().unwrap_or(press);
+    let extend = name.starts_with("shift+");
+    let key = match name.strip_prefix("shift+").unwrap_or(name) {
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "up" | "down" | "enter" | "escape" => return Ok(None),
+        "cmd+a" | "cmd+select-all" if !extend => Key::SelectAll,
+        "cmd+left" | "cmd+up" => Key::Move { to: Move::Start, extend },
+        "cmd+right" | "cmd+down" => Key::Move { to: Move::End, extend },
+        "left" => Key::Move { to: Move::Backward, extend },
+        "right" => Key::Move { to: Move::Forward, extend },
+        _ if chord.is_some() => return Ok(None),
         _ => return Err(format!("`{press}` is not a key a script can press")),
     };
     fields.apply(&Input::Key(key))

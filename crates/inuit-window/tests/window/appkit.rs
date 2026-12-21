@@ -145,8 +145,11 @@ pub(super) fn run() {
             Input::Key(Key::Delete),
             Input::Key(Key::Move { to: Move::Backward, extend: false }),
             Input::Key(Key::Move { to: Move::Backward, extend: true }),
+            Input::Key(Key::Command("cmd+left".into())),
             Input::Key(Key::Move { to: Move::Start, extend: false }),
+            Input::Key(Key::Command("shift+cmd+right".into())),
             Input::Key(Key::Move { to: Move::End, extend: true }),
+            Input::Key(Key::Command("cmd+a".into())),
             Input::Key(Key::SelectAll),
         ],
     ));
@@ -154,7 +157,10 @@ pub(super) fn run() {
     check("keys reach the program as text and as moves of the caret", &asked.borrow(), &shown);
     assert!(!window.draw(), "a key that gives nothing draws nothing");
     window.handle(&key(123, &function(0xf702), NSEventModifierFlags::Command.union(NSEventModifierFlags::Shift)));
-    shown.push((300.0, 50.0, scale, vec![Input::Key(Key::Move { to: Move::Start, extend: true })]));
+    shown.push((300.0, 50.0, scale, vec![
+        Input::Key(Key::Command("shift+cmd+left".into())),
+        Input::Key(Key::Move { to: Move::Start, extend: true }),
+    ]));
     assert!(window.draw(), "Command-Shift-Left draws");
     check("Command with an arrow moves the caret to an end of the text, and Shift extends the selection", &asked.borrow(), &shown);
 

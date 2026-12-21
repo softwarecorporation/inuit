@@ -43,6 +43,28 @@ fn script(screen: &str, fixture: &str, steps: Value) -> Vec<Value> {
 }
 
 #[test]
+fn scripts_report_shortcuts_with_or_without_a_field() {
+    let steps = json!([
+        {"press":"ctrl+space"}, {"press":"shift+cmd+K"}, {"press":"alt+k"},
+        {"press":"command+shift+alt+ctrl+F12"}, {"press":"cmd+page-down"},
+        {"press":"ctrl+space", "key":"search"}, {"press":"enter"}
+    ]);
+    let names = [
+        "ctrl+space",
+        "shift+cmd+k",
+        "alt+k",
+        "ctrl+alt+shift+cmd+f12",
+        "cmd+page-down",
+        "ctrl+space",
+        "enter",
+    ];
+    assert_eq!(
+        script("bar/bar.inui", "bar/empty.json", steps),
+        names.map(|key| json!({"key": key, "type":"key"}))
+    );
+}
+
+#[test]
 fn scripts_walk_controls_in_both_directions() {
     let steps = json!([{"press":"tab"}, {"focus":"next"}, {"focus":"back"}]);
     let focus = |name: &str| json!({"focus":name,"type":"focus"});
