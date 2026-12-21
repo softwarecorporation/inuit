@@ -317,6 +317,15 @@ Each record also names the rectangle it is confined to. Nothing is drawn outside
 it, so a box that cuts off its content is honoured by every backend in the same
 way.
 
+### Draws hidden by a solid fill
+
+Before handing the list to a painter, `inuit-scene` removes a draw when a
+later opaque rectangle and its clip both contain the whole draw. Only square,
+borderless fills on whole pixels qualify: a rounded or fractional edge can
+let the earlier colour through. The pass walks backwards and compacts the
+caller's buffer in place. For cached frames it removes only complete node
+runs and rebuilds empty runs next time, so moving a cover reveals the node.
+
 The same list feeds three backends.
 
 | Backend | Where it runs | State |
