@@ -21,26 +21,39 @@
 //! program as an [`Input`], and the program keeps the state of the field. The
 //! keyboard asks a text input about its text, and the view answers with what
 //! the screen said about the focused field after the last frame.
+//!
+//! A plain view around it is an accessibility container with one element for
+//! each control of the screen, with the name, the value, the state and the
+//! place of the control. After each frame the elements are given what the frame
+//! says about the controls, and VoiceOver presses a control through the action
+//! of the last frame.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use inuit_core::edit::Move;
-use inuit_window::{Field, Frames, Input, Key};
+use inuit_core::tree::Role;
+use inuit_window::{Control, Field, Frames, Input, Key};
 use objc2::rc::{Retained, Weak as ObjcWeak};
-use objc2::runtime::{AnyClass, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSArray, NSComparisonResult, NSInteger, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSRange, NSSet, NSString,
 };
 use objc2_ui_kit::{UIGestureRecognizerState, UIPanGestureRecognizer, UIScrollTypeMask};
+use objc2_ui_kit::{
+    NSObjectUIAccessibilityContainer, UIAccessibilityElement, UIAccessibilityIdentification, UIAccessibilityLayoutChangedNotification,
+    UIAccessibilityPostNotification, UIAccessibilityScreenChangedNotification, UIAccessibilityTraitButton, UIAccessibilityTraitNone,
+    UIAccessibilityTraitNotEnabled, UIAccessibilityTraitStaticText,
+};
 use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
 use objc2_quartz_core::{CADisplayLink, CAMetalDrawable, CAMetalLayer};
 use objc2_ui_kit::{
     UIEvent, UIKey, UIKeyInput, UIKeyModifierFlags, UIKeyboardHIDUsage, UIPasteboard, UIPressesEvent, UIPress, UITextInput, UITextInputDelegate, UITextInputTraits,
     NSWritingDirection, UIKeyCommand, UITextInputStringTokenizer, UITextInputTokenizer, UITextLayoutDirection, UITextPosition, UITextRange,
-    UITextSelectionRect, UITextStorageDirection, UITouch, UIView,
+    UITextSelectionRect, UITextStorageDirection, UITouch, UIView, UIViewAutoresizing,
 };
 
 // A place in the text of a field, as the keyboard asks for it. Inuit keeps no
@@ -83,6 +96,25 @@ define_class!(
     }
 );
 
+/// Presses a control from its element. The screen presses the control in its
+/// next frame, so that frame is started now. An input also takes the keyboard
+/// as one that was tapped does, so that a screen reader can type into it.
+fn press(control: &Rc<dyn Fn()>, shared: &Weak<RefCell<Shared>>, input: bool) {
+    control();
+    if let Some(shared) = shared.upgrade() {
+        shared.borrow_mut().tapped |= input;
+        wake(&shared);
+    }
+}
+
+/// Whether the rectangle `outer` holds the rectangle `inner`, with a point to
+/// spare for the rounding of either.
+fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
+    let [x, y, w, h] = outer;
+    let [ix, iy, iw, ih] = inner;
+    ix >= x - 1.0 && iy >= y - 1.0 && ix + iw <= x + w + 1.0 && iy + ih <= y + h + 1.0
+}
+
 /// What the view shares with what draws it.
 #[derive(Default)]
 pub struct Shared {
@@ -101,6 +133,14 @@ pub struct Shared {
     /// The field that has the focus after the last frame, with its text and
     /// its selection, as the screen reported it.
     field: Option<Field>,
+    /// The path of the control that has the focus after the last frame that
+    /// was drawn, or none. VoiceOver is told when the focus moves to another
+    /// control.
+    focused: Option<String>,
+    /// One element for each control of the last frame that was drawn, in
+    /// reading order with the path of its control. An element stays while the
+    /// screen draws a control with the same path.
+    elements: Vec<(String, Retained<Element>)>,
     /// Whether a touch landed on the view since the last frame that was drawn.
     /// The software keyboard comes up after such a frame and not when a screen
     /// opens with a field already focused.
@@ -146,6 +186,38 @@ impl Shared {
         false
     }
 }
+
+// One control of the screen, as VoiceOver reads and presses it. The element is
+// the same object while the screen draws a control with the same path, so it
+// keeps what the last frame said in cells that a later frame changes: the
+// action of the control and whether it is disabled. A control that is gone
+// takes its action with it, so an element that VoiceOver still holds presses
+// nothing.
+define_class!(
+    #[unsafe(super = UIAccessibilityElement)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "InuitControl"]
+    #[ivars = (RefCell<Option<Rc<dyn Fn()>>>, Cell<bool>)]
+    struct Element;
+
+    impl Element {
+        #[unsafe(method(accessibilityActivate))]
+        fn activate(&self) -> bool {
+            // A disabled control does nothing when it is activated, nor does a
+            // control that is gone.
+            let (activate, disabled) = self.ivars();
+            // The action is taken out before it runs: it can lead to a frame
+            // that gives the element another action.
+            let action = activate.borrow().clone();
+            if !disabled.get() && let Some(action) = action {
+                action();
+                true
+            } else {
+                false
+            }
+        }
+    }
+);
 
 // The view that draws a screen. Its layer is the one Metal draws into, and it
 // takes touches and keys: it is a text input of UIKit, so the system's own text
@@ -621,6 +693,110 @@ impl InuitView {
         }
     }
 
+    /// Gives the view one element for each control of the frame that was
+    /// drawn, and tells VoiceOver what changed.
+    ///
+    /// An element stays the same object while the screen draws a control with
+    /// the same path, and it is given what the last frame says about the
+    /// control: its name, its value, its state, its place and its action. So
+    /// VoiceOver keeps its place on a control while the screen is drawn again,
+    /// and an element presses the control as the screen has it now. A control
+    /// that is gone takes its action with it, so an element that VoiceOver still
+    /// holds presses nothing. VoiceOver is told that the layout changed when a
+    /// control appeared or went away, and it is told to move to a control that
+    /// the focus came to. It is told nothing after a frame that changed neither.
+    ///
+    /// A text inside a button or an input gets no element: the name of the
+    /// control joins the text inside it, and an element of its own would take
+    /// the touch from the control, and pressing it would do nothing.
+    fn publish_controls(&self, controls: &[Control]) {
+        // UIKit takes the drawing view, which is a text input, for an element
+        // of its own, and an element holds no elements: the elements belong to
+        // the plain view around it, which fills the same rectangle.
+        let Some(holder) = self.superview() else { return };
+        let mut shared = self.ivars().borrow_mut();
+        let mut kept: HashMap<String, Retained<Element>> = std::mem::take(&mut shared.elements).into_iter().collect();
+        let mut children: Vec<(String, Retained<Element>)> = Vec::with_capacity(controls.len());
+        let mut focused = None;
+        let mut changed = false;
+        for control in controls.iter().filter(|control| control.role != Role::Text || !controls.iter().any(|other| other.path != control.path && holds(other.rect, control.rect))) {
+            let element = match kept.remove(&control.path) {
+                Some(element) => element,
+                None => {
+                    changed = true;
+                    let allocated = Element::alloc(self.mtm()).set_ivars((RefCell::new(None), Cell::new(false)));
+                    // UIKit makes an element only with its container, and refuses the plain initializer.
+                    let container: &AnyObject = &holder;
+                    // SAFETY: the signature is that of the initializer of UIKit, and this is the main thread.
+                    let element: Retained<Element> = unsafe { msg_send![super(allocated), initWithAccessibilityContainer: container] };
+                    element.setIsAccessibilityElement(true);
+                    element
+                }
+            };
+            {
+                let (action, disabled) = element.ivars();
+                // A text is read and cannot be pressed.
+                let own = Rc::clone(&control.activate);
+                let shared = Rc::downgrade(self.ivars());
+                *action.borrow_mut() = match control.role {
+                    Role::Text => None,
+                    Role::Input => Some(Rc::new(move || press(&own, &shared, true))),
+                    _ => Some(Rc::new(move || press(&own, &shared, false))),
+                };
+                disabled.set(control.disabled);
+            }
+            element.setAccessibilityIdentifier(Some(&NSString::from_str(&control.path)));
+            element.setAccessibilityLabel(Some(&NSString::from_str(&control.name)));
+            let value = control.value.as_deref().map(NSString::from_str);
+            element.setAccessibilityValue(value.as_deref());
+            // The rectangle of a control is in points from the top left of the
+            // view, as a frame in the space of the container is.
+            let [x, y, w, h] = control.rect.map(f64::from);
+            element.setAccessibilityFrameInContainerSpace(CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } });
+            // A button says that it is one, and a text that it is one. UIKit has
+            // no trait for a text field that an element can carry, so an input
+            // carries none and VoiceOver reads its value instead. A disabled
+            // control is not enabled.
+            // SAFETY: the traits of UIKit are constants that nothing changes.
+            let traits = unsafe {
+                let mut traits = match control.role {
+                    Role::Button => UIAccessibilityTraitButton,
+                    Role::Text => UIAccessibilityTraitStaticText,
+                    _ => UIAccessibilityTraitNone,
+                };
+                if control.disabled {
+                    traits |= UIAccessibilityTraitNotEnabled;
+                }
+                traits
+            };
+            element.setAccessibilityTraits(traits);
+            if control.focused {
+                focused = Some(element.clone());
+            }
+            children.push((control.path.clone(), element));
+        }
+        // The elements that are left stand for controls that are gone.
+        changed |= !kept.is_empty();
+        for (_, element) in kept {
+            element.ivars().0.borrow_mut().take();
+        }
+        let path = controls.iter().find(|control| control.focused).map(|control| control.path.as_str());
+        let moved = focused.is_some() && shared.focused.as_deref() != path;
+        shared.focused = path.map(str::to_owned);
+        shared.elements = children;
+        let children: Vec<&AnyObject> = shared.elements.iter().map(|(_, element)| -> &AnyObject { element }).collect();
+        // SAFETY: every element was made for this view, and the argument of a
+        // notification is one of them or none.
+        unsafe {
+            holder.setAccessibilityElements(Some(&NSArray::from_slice(&children)), holder.mtm());
+            if moved && let Some(focused) = &focused {
+                UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, Some(focused));
+            } else if changed {
+                UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, None);
+            }
+        }
+    }
+
     /// Puts one thing a person did on the list the next frame is given.
     fn push(&self, input: Input) {
         self.ivars().borrow_mut().input.push(input);
@@ -739,6 +915,11 @@ fn bounds(range: &UITextRange) -> (usize, usize) {
 /// What the view keeps to draw the next frame.
 struct App {
     view: Retained<InuitView>,
+    /// A plain view around the drawing view, with the same frame in the view
+    /// of the program. It holds the elements a screen reader reads: UIKit
+    /// takes the drawing view, which is a text input, for an element of its
+    /// own, and an element holds no elements.
+    holder: Retained<UIView>,
     /// The layer Metal draws into. Its pixels are blue, green, red and an
     /// unused byte, the same as a picture of the processor's painter.
     layer: Retained<CAMetalLayer>,
@@ -762,7 +943,9 @@ struct App {
 /// also detaches it.
 pub struct Attached {
     state: Rc<RefCell<App>>,
-    view: Retained<InuitView>,
+    /// The view that was added to the view of the program. It holds the view
+    /// that draws, and the elements a screen reader reads.
+    holder: Retained<UIView>,
     /// The display link of the screen, to end it when the screen is detached:
     /// a program may detach from inside an event, while a frame is drawn and
     /// the state is borrowed.
@@ -775,26 +958,26 @@ pub struct Attached {
 /// The view keeps the `frames` object until it is detached.
 pub fn attach(parent: &UIView, frame: CGRect, frames: Box<dyn Frames>) -> Result<Attached, String> {
     let state = App::new(parent.mtm(), frame, frames)?;
-    let view = state.borrow().view.clone();
-    parent.addSubview(&view);
+    let holder = state.borrow().holder.clone();
+    parent.addSubview(&holder);
     // The first frame is drawn as soon as the view is in a window.
     wake(&state.borrow().shared);
     let link = state.borrow().link.clone();
-    Ok(Attached { state, view, link })
+    Ok(Attached { state, holder, link })
 }
 
 impl Attached {
     /// Says that the screen has to be drawn again. A program calls it after it
     /// has given the screen new data.
     pub fn wake(&self) {
-        wake(&self.view.ivars());
+        wake(&self.state.borrow().shared);
     }
 
     /// Moves the view to another rectangle of its parent, in points. The screen
     /// is laid out again at the new size by the next draw.
     pub fn set_frame(&self, frame: CGRect) {
-        self.view.setFrame(frame);
-        wake(&self.view.ivars());
+        self.holder.setFrame(frame);
+        wake(&self.state.borrow().shared);
     }
 
     /// Draws the screen if something changed since the last draw, and says
@@ -812,7 +995,7 @@ impl Attached {
 impl Drop for Attached {
     fn drop(&mut self) {
         self.link.invalidate();
-        self.view.removeFromSuperview();
+        self.holder.removeFromSuperview();
     }
 }
 
@@ -821,10 +1004,14 @@ impl App {
     fn new(main: MainThreadMarker, frame: CGRect, frames: Box<dyn Frames>) -> Result<Rc<RefCell<Self>>, String> {
         let renderer = inuit_gpu::Renderer::new()?;
         let shared: Rc<RefCell<Shared>> = Rc::new(RefCell::new(Shared { dirty: true, ..Shared::default() }));
+        let holder = UIView::initWithFrame(UIView::alloc(main), frame);
         let allocated = InuitView::alloc(main).set_ivars(Rc::clone(&shared));
         // SAFETY: the rectangle is finite, this is the main thread, and the
         // signature is that of NSView's initializer.
-        let view: Retained<InuitView> = unsafe { msg_send![super(allocated), initWithFrame: frame] };
+        let view: Retained<InuitView> = unsafe { msg_send![super(allocated), initWithFrame: CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: frame.size }] };
+        holder.addSubview(&view);
+        // The drawing view follows the view around it when that is moved or given another size.
+        view.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
         // The layer of the view is of the class the view names, which is the
         // layer Metal draws into.
         let layer: Retained<CAMetalLayer> = view.layer().downcast().map_err(|_| "the layer of the view is not a Metal layer".to_string())?;
@@ -845,6 +1032,7 @@ impl App {
         view.addGestureRecognizer(&drag);
         let state = Rc::new(RefCell::new(Self {
             view,
+            holder,
             layer,
             renderer,
             frames,
@@ -944,6 +1132,9 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     if let Some(error) = failure.or(drawn.err()) {
         // The screen belongs to the program, which goes on showing it.
         eprintln!("inuit: {error}");
+    } else {
+        // The controls are those of the frame that was just drawn.
+        app.view.publish_controls(app.frames.accessibility());
     }
     // The caret is told to the view in points of the view, where the keyboard
     // places the candidates of an input method.

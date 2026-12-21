@@ -5,13 +5,13 @@
 //! that class and of its method. They call the same code as the C interface of
 //! `include/inuit_android.h` and add what a Kotlin program needs: the surface
 //! of its view is turned into the window that Vulkan presents to, each event is
-//! passed back as a string of Java, and a screen is kept while its view has no
-//! surface.
+//! passed back as a string of Java, a screen is kept while its view has no
+//! surface, and the screen reader is told what the last frame drew.
 
 use core::cell::Cell;
 
 use jni::{
-    objects::{JByteArray, JFloatArray, JIntArray, JObject},
+    objects::{JByteArray, JFloatArray, JIntArray, JObject, JString},
     sys::{jboolean, jfloat, jint, jlong},
     jni_sig, jni_str, Env, EnvUnowned,
 };
@@ -38,15 +38,16 @@ thread_local! {
 
 /// Runs `work` with the environment of the call, and records that environment
 /// for the event callback while it runs. An error is thrown to the program as a
-/// `RuntimeException`, and the default value is returned in its place.
-fn run<R: Default>(unowned: EnvUnowned<'_>, work: impl FnOnce(&mut Env<'_>) -> jni::errors::Result<R>) -> R {
+/// `RuntimeException`, and the default value is returned in its place. What is
+/// returned may refer to Java for as long as the call lasts.
+fn run<'call, R: Default>(unowned: EnvUnowned<'call>, work: impl FnOnce(&mut Env<'call>) -> jni::errors::Result<R>) -> R {
     let mut unowned = unowned;
     unowned
         .with_env(|env| {
             // A program may call into this layer again from an event, as an
             // input method does. The environment of the outer call is put back
             // when the inner one returns, for the events that follow it.
-            let outer = ENV.replace(env as *mut Env as *mut Env<'static>);
+            let outer = ENV.replace(std::ptr::from_mut(env).cast::<Env<'static>>());
             let result = work(env);
             ENV.set(outer);
             result
@@ -293,6 +294,23 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeCaret(unowned
         let Some(rect_of) = screen(handle).and_then(|screen| screen.caret()) else { return Ok(false) };
         rect.set_region(env, 0, &rect_of)?;
         Ok(true)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeControls<'call>(unowned: EnvUnowned<'call>, _view: JObject<'call>, handle: jlong) -> JString<'call> {
+    run(unowned, |env| {
+        // With no screen there is nothing to tell the screen reader about.
+        let controls = screen(handle).map_or_else(|| "[]".to_owned(), |screen| screen.controls());
+        env.new_string(controls)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeActivate(unowned: EnvUnowned, _view: JObject, handle: jlong, path: JString) -> jboolean {
+    run(unowned, |env| {
+        let Some(screen) = screen(handle) else { return Ok(false) };
+        Ok(screen.activate(&path.try_to_string(env)?) as jboolean)
     })
 }
 
