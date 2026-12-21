@@ -364,6 +364,16 @@ shortcuts always send a key line, even without a field. Modifiers appear in
 Replay `{"press":"ctrl+space"}` for Control-Space. Option can also type the
 text AppKit supplies. Command arrows still move the caret.
 
+The keyboard of a phone counts positions in UTF-16 units. `Frames::field`
+gives the text of the field that has the focus, its selection and what an
+input method is composing in it, in these units. A view answers it with
+`Input::Replace { range, text }`, which puts `text` in place of `range` of the
+field's text and leaves the caret after what it wrote, and with
+`Input::Select { caret, anchor }`, which moves the selection and changes no
+text. A position inside a character or past the end is the start of the
+character before it, or the end of the text. Each change of the text prints
+the line that typing prints.
+
 To record a shortcut, call `handle.capture_next_key()` when recording starts.
 The next press sends just its key line, for example `{"key":"x","type":"key"}`.
 It neither types nor runs a command. A modifier alone keeps recording armed.

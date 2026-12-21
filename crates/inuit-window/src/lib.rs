@@ -83,6 +83,16 @@ pub enum Input {
     /// An input method's composition ended without new text, and what it was
     /// composing stays in the field as it is.
     Unmarked,
+    /// Text to put in place of a range of the text of the field that has the
+    /// focus, as the keyboard of a phone gives it. `range` is in UTF-16 units
+    /// of that text, counted from its start, as the keyboard counts them. What
+    /// the field has selected does not matter. The caret stands after the new
+    /// text.
+    Replace { range: std::ops::Range<usize>, text: String },
+    /// Put the selection of the field that has the focus from `anchor` to
+    /// `caret`, in UTF-16 units of its text, as the keyboard of a phone asks.
+    /// The text does not change.
+    Select { caret: usize, anchor: usize },
     /// A key that gives no text of its own.
     Key(Key),
     /// Text to put in place of the selection, read from the clipboard.

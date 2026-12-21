@@ -68,6 +68,15 @@ interpretation, focus traversal, clipboard commands or Escape handling.
 The view queues only a named key. Without a native keyboard, the screen
 consumes a direct key or single typed character at frame time instead.
 
+The keyboard of iOS and of Android counts positions in UTF-16 units.
+`Frames::field` reports the field that has the focus in these units, and a
+view sends `Input::Replace { range, text }` and `Input::Select { caret, anchor }`
+with positions in the same units. The first puts its text in place of a range
+and leaves the caret after it; the second moves the selection and changes no
+text. `Fields` turns each position into a byte offset of the UTF-8 text before
+the pure functions of `inuit_core::edit` run, as it does the other way round
+for `Frames::field`.
+
 A rectangle with a border keeps its fill on every backend: the shader fills
 the inside of the border with the fill colour and the border itself with the
 border colour, and the parity test draws a bordered box.

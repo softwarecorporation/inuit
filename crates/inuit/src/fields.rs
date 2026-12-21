@@ -212,6 +212,12 @@ impl Fields {
     /// character. Marked text stands in the place of the selection until the
     /// input method confirms it or drops it, and a change is reported when the
     /// text it leaves is confirmed, not while it is being composed.
+    ///
+    /// The keyboard of a phone counts in UTF-16 units of the text: a
+    /// [`Input::Replace`] puts its text in place of the range it names, and a
+    /// [`Input::Select`] moves the selection and changes no text. A position
+    /// inside a character or past the end is the start of the character before
+    /// it, or the end of the text.
     pub fn apply(&mut self, input: &Input) -> Result<Option<Change>, String> {
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
         let marked = focused.marked;
@@ -251,6 +257,18 @@ impl Fields {
             }
             Input::Unmarked => {
                 focused.marked = None;
+            }
+            Input::Replace { range, text } => {
+                // The keyboard counts the range in UTF-16 units of the text as
+                // it stands, and says which characters go, whatever is selected.
+                let (start, end) = (utf8_offset(&focused.text, range.start), utf8_offset(&focused.text, range.end));
+                self.edit(move |field, scratch| {
+                    edit::insert(&Field { text: field.text, selection: Selection { caret: start, anchor: end } }, text, scratch)
+                })?;
+            }
+            Input::Select { caret, anchor } => {
+                let text = &focused.text;
+                focused.selection = Selection { caret: utf8_offset(text, *caret), anchor: utf8_offset(text, *anchor) };
             }
             Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_))
             | Input::PressDown(..) | Input::PressUp(..)
