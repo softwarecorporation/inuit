@@ -94,12 +94,12 @@ fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
     let bound: Vec<(String, String)> = frame.screen.nodes.iter().filter(|node| node.kind == inuit_core::tree::Kind::Input)
         .map(|node| (node.key.to_owned(), node.bind.to_owned())).collect();
     assert_eq!(bound, [
-        ("group.tags[0]".to_owned(), "groups[0].tags[0].name".to_owned()),
-        ("group.tags[0]".to_owned(), "groups[1].tags[0].name".to_owned()),
-        ("group.tags[1]".to_owned(), "groups[1].tags[1].name".to_owned()),
+        ("groups[0].tags[0]".to_owned(), "groups[0].tags[0].name".to_owned()),
+        ("groups[1].tags[0]".to_owned(), "groups[1].tags[0].name".to_owned()),
+        ("groups[1].tags[1]".to_owned(), "groups[1].tags[1].name".to_owned()),
     ]);
     let mut fields = Fields::new();
-    assert!(fields.focus_key(&frame, "group.tags[1]").unwrap());
+    assert!(fields.focus_key(&frame, "groups[1].tags[1]").unwrap());
     fields.apply(&Input::Text("!".into())).unwrap();
     fields.bind(&mut context);
     assert_eq!(context["groups"], json!([{ "tags": [{ "name": "a" }] }, { "tags": [{ "name": "b" }, { "name": "c!" }] }]));

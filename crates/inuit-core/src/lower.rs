@@ -403,11 +403,27 @@ impl<'a> Lower<'a> {
             // its position in it, so that a binding inside the loop can be
             // written to: `rows[1]` for the second item of `rows`.
             let list = self.address(bind.strip_suffix(".iter()").unwrap_or(bind), scope, scratch)?;
+            // The keys of the body name the list as the template writes it,
+            // as `rows[1]` does, and that name is unique under the parent while
+            // no other loop stands over this one. A loop read in the body of
+            // another loop lands under a parent that every turn of that loop
+            // shares, so `group.tags[0]` would come back for every group. Its
+            // keys then name the list by where it lies in the context, as
+            // `groups[1].tags[0]` does, or by the item of the outer loop when
+            // the list is the context's own.
+            let named = match turn {
+                None => bind,
+                Some(_) if list != bind => list,
+                Some(_) => match scope.map(|scope| scope.path) {
+                    Some(outer) => concat(scratch, &[outer, ".", bind])?,
+                    None => bind,
+                },
+            };
             for (position, item) in items.iter().enumerate() {
                 let at = decimal(scratch, position)?;
                 let path = concat(scratch, &[list, "[", at, "]"])?;
                 let scope = Scope { name: item_name, value: *item, path, parent: scope };
-                let turn = Turn { list: bind, position, alone: body.len() == 1 };
+                let turn = Turn { list: named, position, alone: body.len() == 1 };
                 for (index, child) in body.iter().enumerate() {
                     self.node(*child, Some(&scope), parent, depth + 1, index as u32, Some(turn), None, body, scratch)?;
                 }

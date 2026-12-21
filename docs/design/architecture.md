@@ -200,8 +200,11 @@ conditional leaves its children where it stood, and each takes the name of a
 direct child at its place in the branch. When a sibling has that name, or the
 child of an earlier conditional took it, the child takes the name of the
 conditional's own place, a dot and its own: `#1.#0` is the first child of a
-conditional that is the second child of its parent. A path joins the keys from
-the root with `/`.
+conditional that is the second child of its parent. A loop that is read in the
+body of another loop lands under a parent that every turn of the outer loop
+shares, so its items are named from where its list lies in the context, as
+`groups[1].tags[0]` is, or from the item of the outer loop when the list is the
+context's own. A path joins the keys from the root with `/`.
 
 ### Pointer input
 
