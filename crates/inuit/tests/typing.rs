@@ -1,0 +1,151 @@
+//! A script types into a field, and the screen drawn afterwards shows it: the
+//! text in the tree, a caret in the picture, and a line for each change.
+
+use inuit::{change_line, replay, Change, Fields};
+use serde_json::{json, Value};
+
+const BAR: &str = include_str!("../../../examples/field/Search.inui");
+
+fn host() -> (inuit::Host, Vec<u8>) {
+    let (font, index) = inuit::system_font().unwrap();
+    let ir = inuit_crepus::lower_for_inuit(BAR).unwrap().into_bytes();
+    (inuit::Host::new(font, index).unwrap(), ir)
+}
+
+/// The context as the reader takes it.
+fn bytes(context: &Value) -> Vec<u8> {
+    context.to_string().into_bytes()
+}
+
+/// The element of the tree that is the input.
+fn input_of(tree: &Value) -> &Value {
+    tree["elements"].as_array().unwrap().iter().find(|element| element["kind"] == "input").expect("the bar has an input")
+}
+
+#[test]
+fn a_script_types_into_a_field_and_the_screen_shows_it() {
+    let (mut host, ir) = host();
+    let mut context = json!({ "query": "", "results": ["files", "filed"] });
+    let bound = bytes(&context);
+    let frame = host.frame(&ir, &bound, 400.0, 100.0, 2.0).unwrap();
+    let before = inuit::tree_json(&frame);
+    assert_eq!(input_of(&before)["text"], "Search", "the empty field shows its placeholder");
+    assert_eq!(input_of(&before)["caret"], Value::Null);
+
+    let mut fields = Fields::new();
+    let mut lines = Vec::new();
+    for step in [
+        json!({ "key": "search", "type": "files" }),
+        json!({ "key": "search", "press": "shift+left" }),
+        json!({ "key": "search", "press": "backspace" }),
+        json!({ "key": "search", "paste": "d" }),
+        json!({ "key": "search", "press": "cmd+a" }),
+        json!({ "key": "search", "type": "file" }),
+        json!({ "key": "search", "press": "shift+cmd+left" }),
+    ] {
+        if let Some(change) = replay(&frame, &mut fields, &step).unwrap() {
+            lines.push(change_line(&change, "id-1").to_string());
+        }
+    }
+    assert_eq!(
+        lines,
+        [
+            r##"{"change":"files","id":"id-1","key":"search","path":"screen/#0/search","type":"change"}"##,
+            r##"{"change":"file","id":"id-1","key":"search","path":"screen/#0/search","type":"change"}"##,
+            r##"{"change":"filed","id":"id-1","key":"search","path":"screen/#0/search","type":"change"}"##,
+            r##"{"change":"file","id":"id-1","key":"search","path":"screen/#0/search","type":"change"}"##,
+        ],
+        "each change of the text prints one line; a move, a selection or a key that changes nothing prints none"
+    );
+    assert_eq!(fields.focused_key(), Some("search"));
+
+    fields.bind(&mut context);
+    assert_eq!(context["query"], "file", "the text is written where the field is bound");
+    assert_eq!(context["inuit"]["fields"]["search"], json!({ "caret": 0, "anchor": 4 }), "and the caret and the anchor are written where the reader looks for them");
+    drop(frame);
+    let bound = bytes(&context);
+    let frame = host.frame(&ir, &bound, 400.0, 100.0, 2.0).unwrap();
+    let after = inuit::tree_json(&frame);
+    let input = input_of(&after);
+    assert_eq!(input["text"], "file", "the field shows what was typed");
+    assert_eq!((input["key"].as_str(), input["path"].as_str()), (Some("search"), Some("screen/#0/search")));
+    let caret = input["caret"]["rect"].as_array().unwrap();
+    assert_eq!(caret[0], json!(input["rect"][0].as_f64().unwrap() + 12.0), "the caret is at the padding of the field, where Command-Left put it");
+    assert!(caret[3].as_f64().unwrap() > 10.0, "and as tall as the line: {caret:?}");
+    let selection = input["caret"]["selection"].as_array().unwrap();
+    assert!((selection[0].as_f64().unwrap() - caret[0].as_f64().unwrap()).abs() < 0.01, "the selection starts at the caret: {selection:?}");
+    assert!(selection[2].as_f64().unwrap() > 5.0, "and runs to the end of the text, as Shift-Command-Left extends it");
+
+    // The picture shows the caret: the pixel at it is the colour of the text,
+    // and the pixel above it is the field.
+    let laid = frame.layout.nodes.iter().find(|laid| laid.caret.is_some()).unwrap().caret.unwrap();
+    let pixels = inuit::software(&frame);
+    let (x, y) = (laid.x as usize, ((laid.top + laid.bottom) / 2.0) as usize);
+    let at = (y * frame.layout.width as usize + x) * 4;
+    assert_eq!(&pixels[at..at + 3], &[0xf5u8, 0xf4, 0xf4], "the caret is drawn in the colour of the text, over the dark field");
+    let above = ((laid.top as usize - 2) * frame.layout.width as usize + x) * 4;
+    assert_eq!(&pixels[above..above + 3], &[0x2au8, 0x27, 0x27], "and the pixel above it is the field");
+}
+
+#[test]
+fn a_tap_on_an_input_gives_it_the_focus_and_one_elsewhere_takes_it() {
+    let (mut host, ir) = host();
+    let context = json!({ "query": "files", "results": [] });
+    let bound = bytes(&context);
+    let frame = host.frame(&ir, &bound, 400.0, 100.0, 2.0).unwrap();
+    let mut fields = Fields::new();
+    let index = frame.screen.nodes.iter().position(|node| node.kind == inuit_core::tree::Kind::Input).unwrap() as u32;
+    let rect = frame.layout.nodes[index as usize].rect;
+    assert!(fields.focus(&frame, rect.x + 10.0, rect.y + rect.h / 2.0), "a tap on the field gives it the focus");
+    assert_eq!(fields.focused_key(), Some("search"));
+    let mut bound = context.clone();
+    fields.bind(&mut bound);
+    assert_eq!(bound["inuit"]["fields"]["search"], json!({ "caret": 5, "anchor": 5 }), "the caret starts at the end of the text");
+    assert!(!fields.focus(&frame, rect.x + 10.0, rect.y + rect.h / 2.0), "a second tap on the same field changes nothing");
+    assert!(fields.focus(&frame, 1.0, 99.0), "a tap outside every field takes the focus away");
+    assert_eq!(fields.focused_key(), None);
+    let mut bound = context.clone();
+    fields.bind(&mut bound);
+    assert_eq!(bound["inuit"]["fields"], json!({}), "and nothing is left of its state");
+    assert_eq!(bound["query"], "files");
+    assert!(replay(&frame, &mut fields, &json!({ "key": "screen", "type": "x" })).is_err(), "a node that is not an input cannot be typed into");
+}
+
+#[test]
+fn marked_text_is_shown_underlined_until_it_is_confirmed() {
+    use inuit_window::{Input, Key};
+    let (mut host, ir) = host();
+    let context = json!({ "query": "", "results": [] });
+    let bound = bytes(&context);
+    let frame = host.frame(&ir, &bound, 400.0, 100.0, 2.0).unwrap();
+    let mut fields = Fields::new();
+    replay(&frame, &mut fields, &json!({ "key": "search", "type": "n" })).unwrap();
+    // An input method composes `ni`, then `nin`, and confirms `你`. Each
+    // composed text takes the place of the one before it, after the `n` that
+    // was typed.
+    assert_eq!(fields.apply(&Input::Marked { text: "ni".into(), selected: 2..2 }), Ok(None), "composed text is not a change yet");
+    let mut bound = context.clone();
+    fields.bind(&mut bound);
+    assert_eq!(bound["query"], "nni", "the composed text stands in the field");
+    assert_eq!(bound["inuit"]["fields"]["search"], json!({ "caret": 3, "anchor": 3, "marked": [1, 3] }), "and the reader is told to underline it");
+    fields.apply(&Input::Marked { text: "nin".into(), selected: 3..3 }).unwrap();
+    let mut bound = context.clone();
+    fields.bind(&mut bound);
+    assert_eq!(bound["query"], "nnin", "a second composed text takes the place of the first");
+    assert_eq!(bound["inuit"]["fields"]["search"]["marked"], json!([1, 4]));
+    fields.apply(&Input::Marked { text: "ni".into(), selected: 2..2 }).unwrap();
+    let change = fields.apply(&Input::Text("你".into())).unwrap().unwrap();
+    assert_eq!(change, Change { key: "search".into(), path: "screen/#0/search".into(), value: "n你".into() }, "the confirmed text replaces what was being composed");
+    let mut bound = context.clone();
+    fields.bind(&mut bound);
+    assert_eq!(bound["inuit"]["fields"]["search"], json!({ "caret": 4, "anchor": 4 }), "nothing is composed any more");
+    // A composition that is dropped keeps its text, as the system's own text
+    // views do, and that counts as one change.
+    assert_eq!(fields.apply(&Input::Marked { text: "hao".into(), selected: 3..3 }), Ok(None));
+    assert_eq!(fields.apply(&Input::Unmarked).unwrap().map(|change| change.value), Some("n你hao".into()));
+    // A key during a composition ends it, and an edit is reported only when
+    // the text differs from what was last reported.
+    fields.apply(&Input::Marked { text: "x".into(), selected: 1..1 }).unwrap();
+    assert_eq!(fields.apply(&Input::Key(Key::Backspace)).unwrap(), None, "the composed `x` goes with the backspace, leaving the reported text");
+    assert_eq!(fields.apply(&Input::Key(Key::Backspace)).unwrap().map(|change| change.value), Some("n你ha".into()));
+}

@@ -4,6 +4,12 @@
 //! [`Host`] reads a screen, lays it out, turns it into drawing records and
 //! paints it with the processor. It keeps the font and the glyph masks from one
 //! frame to the next. The commands of the `inuit` program and the window use it.
+//!
+//! [`Fields`] keeps the state of the fields of a screen for the window and for
+//! the script of the headless command, and [`change_line`] is the line a change
+//! of a field's text prints.
+
+mod fields;
 
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Family, Kind, Role, Screen};
@@ -14,6 +20,8 @@ use inuit_scene::{build, DrawRecord, ImageSource};
 use inuit_text::RgbaPage;
 use inuit_soft::{paint, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
+pub use fields::{change_line, new_id, replay, Change, Fields};
+use inuit_window::{Frames, Input};
 use serde_json::{json, Value};
 
 /// Why a frame could not be made.
@@ -233,7 +241,7 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         .enumerate()
         .filter_map(|(index, node)| {
             let laid = frame.layout.nodes.get(index)?;
-            Some(json!({
+            let mut element = json!({
                 "path": node.path,
                 "key": node.key,
                 "kind": kind_name(node.kind),
@@ -241,7 +249,17 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
                 "rect": points(laid),
                 "text": node.text,
                 "event": if node.event.is_empty() { Value::Null } else { json!(node.event) },
-            }))
+            });
+            if let Some(caret) = laid.caret {
+                // An input that has the focus says where its caret and its
+                // selection are, in points, so a test can find them.
+                let (from, to) = (caret.anchor_x.min(caret.x), caret.anchor_x.max(caret.x));
+                element["caret"] = json!({
+                    "rect": [caret.x / scale, caret.top / scale, 1.0 / scale, (caret.bottom - caret.top) / scale],
+                    "selection": [from / scale, caret.top / scale, (to - from) / scale, (caret.bottom - caret.top) / scale],
+                });
+            }
+            Some(element)
         })
         .collect();
     let accessibility: Vec<Value> = frame
@@ -544,30 +562,96 @@ impl TextMeasurer for Measurer<'_> {
     }
 }
 
+/// Where the caret of the field that has the focus is in a frame, as a
+/// rectangle in device pixels from the top left of the screen. `None` when no
+/// field has the focus.
+pub fn caret_rect(frame: &Frame<'_>) -> Option<(f32, f32, f32, f32)> {
+    frame
+        .layout
+        .nodes
+        .iter()
+        .find(|laid| laid.caret.is_some())
+        .and_then(|laid| laid.caret)
+        .map(|caret| (caret.x, caret.top, 1.0, caret.bottom - caret.top))
+}
+
 /// Shows a screen in a window with Metal, and returns when the window is
 /// closed. It must be called on the main thread.
 ///
 /// `size` is the size of the window's content in points. A click prints the
-/// same line that a tap of a script prints.
+/// same line that a tap of a script prints. A click on an input gives it the
+/// focus, and what is typed into it changes its text, which is drawn with its
+/// caret; each change prints the line [`change_line`] describes.
 #[cfg(target_os = "macos")]
 pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32), title: String) -> Result<(), String> {
-    /// The screen of the window.
+    /// The screen of the window: its host, its documents and the state of its
+    /// fields, which the screen keeps.
     struct Screen {
         host: Host,
         ir: Vec<u8>,
-        context: Vec<u8>,
+        context: Value,
+        fields: Fields,
+        caret: Option<(f32, f32, f32, f32)>,
     }
-    impl inuit_window::Frames for Screen {
-        fn frame(&mut self, width: f32, height: f32, scale: f32, tap: Option<(f32, f32)>, draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
-            let frame = self.host.frame(&self.ir, &self.context, width, height, scale).map_err(|error| error.to_string())?;
-            if let Some((x, y)) = tap {
-                println!("{}", tap_line(&frame, x, y, Value::Null));
+    impl Screen {
+        /// Draws the screen with what came in taken, and draws it again when a
+        /// field changed.
+        fn show(&mut self, input: &[Input], width: f32, height: f32, scale: f32, draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
+            let context = bound(&self.context, &self.fields);
+            let frame = self.host.frame(&self.ir, &context, width, height, scale).map_err(|error| error.to_string())?;
+            let mut changed = false;
+            for input in input {
+                match input {
+                    Input::Tap(x, y) => {
+                        println!("{}", tap_line(&frame, *x, *y, Value::Null));
+                        changed |= self.fields.focus(&frame, *x, *y);
+                    }
+                    other => {
+                        // A key, typed text or a paste changes the field. The
+                        // line is printed for a change of its text, and the
+                        // screen is read again below to show it.
+                        let Some(change) = self.fields.apply(other)? else {
+                            changed = true;
+                            continue;
+                        };
+                        changed = true;
+                        println!("{}", change_line(&change, &new_id()?));
+                    }
+                }
             }
+            self.caret = caret_rect(&frame);
+            if !changed {
+                draw(inuit_gpu::Source { records: frame.records, masks: &frame.pages, pictures: &frame.images, marks: &frame.marks });
+                return Ok(());
+            }
+            drop(frame);
+            // The fields changed, so the screen is read again to show it.
+            let context = bound(&self.context, &self.fields);
+            let frame = self.host.frame(&self.ir, &context, width, height, scale).map_err(|error| error.to_string())?;
+            self.caret = caret_rect(&frame);
             draw(inuit_gpu::Source { records: frame.records, masks: &frame.pages, pictures: &frame.images, marks: &frame.marks });
             Ok(())
         }
     }
-    let screen = Box::new(Screen { host, ir, context });
+
+    /// The context as the reader takes it, with the state of the fields in it.
+    fn bound(context: &Value, fields: &Fields) -> Vec<u8> {
+        let mut context = context.clone();
+        fields.bind(&mut context);
+        serde_json::to_vec(&context).expect("a JSON value serializes")
+    }
+
+    impl Frames for Screen {
+        fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
+            self.show(input, width, height, scale, draw)
+        }
+
+        fn caret_rect(&self) -> Option<(f32, f32, f32, f32)> {
+            self.caret
+        }
+    }
+    let context = serde_json::from_slice(&context).map_err(|error| format!("the context is not valid JSON: {error}"))?;
+    let screen = Box::new(Screen { host, ir, context, fields: Fields::new(), caret: None });
     inuit_window::show(inuit_window::Options { size, title }, screen)
 }
 

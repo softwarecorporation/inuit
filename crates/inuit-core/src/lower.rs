@@ -10,10 +10,11 @@ use core::fmt::Write as _;
 use crate::color;
 use crate::json::{self, Json, JsonError};
 use crate::scratch::{Full, Scratch, ScratchVec};
+use crate::edit;
 use crate::theme;
 use crate::tree::{
-    unknown_kind, unsupported_expression, Align, Axis, Edges, Family, Fit, Justify, Kind, Node, ReadError, Role,
-    Screen, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
+    unknown_kind, unsupported_expression, Align, Axis, Caret, Edges, Family, Fit, Justify, Kind, Node, ReadError,
+    Role, Screen, Selection, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
 };
 
 /// Reads View IR version 7 with the context that binds it.
@@ -134,9 +135,11 @@ fn root_node(scale: f32) -> Node<'static> {
         text: "",
         muted: false,
         src: "",
+        bind: "",
         event: "",
         key: "screen",
         path: "screen",
+        caret: None,
         parent: ROOT,
         first_child: 1,
         child_count: 0,
@@ -344,9 +347,11 @@ impl<'a> Lower<'a> {
             text: "",
             muted: false,
             src: "",
+            bind: "",
             event: "",
             key,
             path,
+            caret: None,
             parent,
             first_child: 0,
             child_count: 0,
@@ -389,16 +394,18 @@ impl<'a> Lower<'a> {
             }
             Kind::Input => {
                 // An input shows what it is bound to, or its placeholder when
-                // that is empty. Typing into it needs a keyboard, which the
-                // window layer has not brought yet.
+                // that is empty. Whoever draws the screen may also say, in the
+                // context, where the caret of the field that has the focus is.
                 let bind = node.field("bind").and_then(Json::str).unwrap_or("");
                 // A binding with no value yet leaves the field empty.
                 let value = self.lookup(bind, scope).unwrap_or(Json::Null);
                 out.text = self.value_text(value, scratch)?;
+                out.bind = bind;
                 out.muted = out.text.is_empty();
                 if out.muted {
                     out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
                 }
+                out.caret = self.caret(out.key, out.text);
                 out.style.clip = true;
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
@@ -514,8 +521,10 @@ impl<'a> Lower<'a> {
                     justify: Justify::Start,
                     muted: false,
                     src: "",
+                    bind: "",
                     event: "",
                     key: "",
+                    caret: None,
                     first_child: 0,
                     child_count: 0,
                 };
@@ -555,6 +564,35 @@ impl<'a> Lower<'a> {
             Json::Obj(_) => true,
         };
         Ok(truth != negated)
+    }
+
+    /// Where the caret of an input is, from the state the context holds for it.
+    ///
+    /// Whoever draws the screen keeps the state of the field that has the focus,
+    /// and puts it into the context under `inuit.fields`, by the key of its
+    /// input:
+    ///
+    /// ```json
+    /// {"query":"files","inuit":{"fields":{"#0":{"caret":5,"anchor":0,"marked":[0,2]}}}}
+    /// ```
+    ///
+    /// Every position is a byte offset in the text of the input. `caret` is
+    /// needed for a caret to be drawn. `anchor` is the other end of the
+    /// selection, and is the caret when it is left out. `marked` is the text an
+    /// input method is composing, as its first byte and the byte after its last.
+    /// A position that does not start a character, or that lies beyond the text,
+    /// is taken as the nearest one before it.
+    fn caret(&self, key: &str, text: &str) -> Option<Caret> {
+        let state = self.context.field("inuit").and_then(|inuit| inuit.field("fields")).and_then(|fields| fields.field(key))?;
+        let position = |value: Json<'a>| value.num().map(|at| edit::boundary(text, at.max(0.0) as usize));
+        let caret = position(state.field("caret")?)?;
+        let anchor = state.field("anchor").and_then(position).unwrap_or(caret);
+        let marked = state.field("marked").map(Json::arr).and_then(|range| {
+            let start = position(*range.first()?)?;
+            let end = position(*range.get(1)?)?;
+            (start < end).then_some((start, end))
+        });
+        Some(Caret { selection: Selection { caret, anchor }, marked })
     }
 
     /// The value that a binding names.
@@ -1164,6 +1202,24 @@ mod tests {
         let input = empty.node(1).unwrap();
         assert_eq!((input.text, input.muted), ("Search", true));
         assert!(empty.warnings.is_empty(), "{:?}", empty.warnings);
+    }
+
+    #[test]
+    fn an_input_takes_its_caret_and_its_selection_from_the_context() {
+        let ir = r#"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search"}]}"#;
+        let screen = read(ir, r##"{"query":"文件","inuit":{"fields":{"#0":{"caret":9}}}}"##, 1.0);
+        let input = screen.node(1).unwrap();
+        assert_eq!(input.bind, "query", "the binding is kept for whoever keeps the field's state");
+        assert_eq!(input.caret, Some(Caret { selection: Selection::at(6), marked: None }), "a position inside a character or past the end is the start before it");
+        let screen = read(ir, r##"{"query":"文件","inuit":{"fields":{"#0":{"caret":6,"anchor":0,"marked":[0,3]}}}}"##, 1.0);
+        assert_eq!(
+            screen.node(1).unwrap().caret,
+            Some(Caret { selection: Selection { caret: 6, anchor: 0 }, marked: Some((0, 3)) })
+        );
+        let screen = read(ir, r##"{"query":"files","inuit":{"fields":{"#1":{"caret":2}}}}"##, 1.0);
+        assert_eq!(screen.node(1).unwrap().caret, None, "the state of another field is not this one's");
+        assert_eq!(read(ir, r#"{"query":"files"}"#, 1.0).node(1).unwrap().caret, None, "a context that says nothing draws no caret");
+        assert!(screen.warnings.is_empty(), "{:?}", screen.warnings);
     }
 
     #[test]

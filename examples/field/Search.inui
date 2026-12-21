@@ -1,0 +1,4 @@
+vstack px-5 py-4 gap-2 bg-[#16231f]
+  input #search bind=query w-80 h-10 shrink-0 placeholder="Search" text-zinc-100 text-[15px] bg-[#27272a]
+  for word in {results}
+    span text-[15px] text-[#a4dabb] "{word}"

@@ -24,8 +24,13 @@ ran that payload in such a guest and drew all of its templates with it. A
 guest can also have the scene of a screen described for a device of its own,
 and can paint any list of records with the processor. The same screen shows in
 a window on macOS, drawn with Metal, and a test compares that picture with the
-picture of the processor, pixel by pixel. [The architecture](docs/design/architecture.md)
-lists the milestones in order and says what is built.
+picture of the processor, pixel by pixel. A field takes typing: in the window
+a click on an input gives it the focus and what is typed shows with a caret,
+through the system's own text input, so the input methods of Chinese and
+Japanese work. A script can type into a field headlessly, and each change
+prints a line.
+[The architecture](docs/design/architecture.md) lists the milestones in order
+and says what is built.
 
 ## Design
 
@@ -156,8 +161,13 @@ cargo run -p inuit-companion -- --script examples/companion/tap-items-1.json \
 # Any View IR file or .inui file, with the context that binds it
 cargo run -p inuit -- render screen.json --context context.json --snap screen.png
 
+# A screen with a field, with typing replayed and the result drawn
+cargo run -p inuit -- render examples/field/Search.inui --context examples/field/context.json \
+  --script examples/field/type-files.json --after field-after.png --after-tree field-after.json
+
 # The companion screen in a window on macOS, drawn with Metal. A click in the
-# window prints the line a tap prints. Escape closes the window.
+# window prints the line a tap prints. A click on an input gives it the focus,
+# and each change of its text prints a line. Escape closes the window.
 cargo run -p inuit -- window examples/companion/CompanionScreen.inui \
   --context examples/companion/context.json
 

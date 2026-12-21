@@ -143,6 +143,7 @@ impl Lower {
                 }
                 Ok(vec![value])
             }
+            "input" | "textfield" | "textinput" | "textarea" => Ok(vec![self.field(tag, element, &classes, &known)?]),
             "spacer" => Ok(vec![json!({ "kind": "spacer" })]),
             "divider" => Ok(vec![json!({ "kind": "divider", "axis": "column" })]),
             "div" | "view" | "group" | "hstack" | "vstack" | "section" | "list" | "scroll" => {
@@ -215,6 +216,27 @@ impl Lower {
         }
     }
 
+    /// A field the reader can type into: what it is bound to, its placeholder,
+    /// and whether it hides its text or takes several lines, as Crepuscularity
+    /// reads them. The handlers of a change are kept as written.
+    fn field(&mut self, tag: &str, element: &Element, classes: &str, known: &Value) -> Result<Value, LowerError> {
+        let binding = |name: &str| element.bindings.iter().find(|binding| binding.matches_prop(name));
+        let mut value = json!({ "kind": "input", "style": known["style"].clone() });
+        value["bind"] = json!(binding("bind").map(|binding| unquote(&binding.value)).unwrap_or_default());
+        value["placeholder"] = json!(binding("placeholder").map(|binding| unquote(&binding.value)).unwrap_or_default());
+        value["multiline"] = json!(tag == "textarea" || classes.split_whitespace().any(|class| class == "multiline"));
+        value["secure"] = json!(binding("type").is_some_and(|binding| binding.value.trim_matches('"') == "password") || classes.split_whitespace().any(|class| class == "secure"));
+        for (event, name) in [("change", "onChange"), ("input", "onInput")] {
+            if let Some(handler) = element.event_handlers.iter().find(|handler| handler.event == event) {
+                value[name] = json!(handler.handler);
+            }
+        }
+        if let Some(id) = &element.id {
+            value["style"]["id"] = json!(id);
+        }
+        Ok(value)
+    }
+
     /// A button: its content is kept as its children, and its click handler is
     /// kept as written.
     ///
@@ -257,8 +279,10 @@ impl Lower {
             return known.clone();
         }
         let picture = matches!(tag, "img" | "image");
+        // A field and a picture have no content, so they are asked about alone.
+        let empty = picture || matches!(tag, "input" | "textfield" | "textinput" | "textarea");
         let child = if TEXT_TAGS.contains(&tag) || tag == "button" { "\"x\"" } else { "spacer" };
-        let template = if picture {
+        let template = if empty {
             if classes.is_empty() { format!("{tag} src=\"x\"\n") } else { format!("{tag} src=\"x\" {classes}\n") }
         } else if classes.is_empty() {
             format!("{tag}\n  {child}\n")
@@ -367,6 +391,20 @@ mod tests {
         assert_eq!(tree["root"][0]["src"], "logo.png");
         assert_eq!(tree["root"][0]["style"]["objectFit"], "cover");
         assert_eq!(tree["root"][1]["srcBind"], "logo");
+    }
+
+    #[test]
+    fn a_field_keeps_its_binding_its_placeholder_and_its_handlers() {
+        let tree: Value = serde_json::from_str(&lower_for_inuit("div\n  input bind=query placeholder=\"Search\" @change=\"search\" @input=\"live\"\n  input type=password bind=secret secure\n  textarea bind=notes multiline\n").unwrap()).unwrap();
+        let query = &tree["root"][0]["children"][0];
+        assert_eq!(query["kind"], "input");
+        assert_eq!((query["bind"].as_str(), query["placeholder"].as_str()), (Some("query"), Some("Search")));
+        assert_eq!((query["onChange"].as_str(), query["onInput"].as_str()), (Some("search"), Some("live")));
+        assert_eq!((query["multiline"].as_bool(), query["secure"].as_bool()), (Some(false), Some(false)));
+        let secret = &tree["root"][0]["children"][1];
+        assert_eq!((secret["bind"].as_str(), secret["secure"].as_bool()), (Some("secret"), Some(true)));
+        let notes = &tree["root"][0]["children"][2];
+        assert_eq!((notes["bind"].as_str(), notes["multiline"].as_bool()), (Some("notes"), Some(true)));
     }
 
     #[test]

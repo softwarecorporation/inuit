@@ -1,0 +1,8 @@
+[
+  { "key": "search", "type": "files" },
+  { "key": "search", "press": "shift+left" },
+  { "key": "search", "press": "backspace" },
+  { "key": "search", "paste": "d" },
+  { "key": "search", "press": "cmd+a" },
+  { "key": "search", "type": "find" }
+]

@@ -42,7 +42,7 @@ pub enum Kind {
     /// One row of a list.
     ListItem,
     /// A field the reader can type into. It is drawn with its text or with its
-    /// placeholder, and typing into it is not handled yet.
+    /// placeholder, and with its caret and selection when it has the focus.
     Input,
     /// A picture, drawn in its box.
     Image,
@@ -241,6 +241,47 @@ impl Style {
     }
 }
 
+/// Where the caret of an input is and what it selects.
+///
+/// Each position is a byte offset in the text of the input that starts a
+/// character, or the end of the text. The selection runs from the anchor to the
+/// caret, in either direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    /// The caret: where the next character goes.
+    pub caret: usize,
+    /// The end of the selection that stays put while the caret moves. It equals
+    /// `caret` when nothing is selected.
+    pub anchor: usize,
+}
+
+impl Selection {
+    /// A caret at `at`, with nothing selected.
+    pub const fn at(at: usize) -> Self {
+        Self { caret: at, anchor: at }
+    }
+
+    /// The selection, from its first byte to the byte after its last.
+    pub fn range(self) -> core::ops::Range<usize> {
+        self.caret.min(self.anchor)..self.caret.max(self.anchor)
+    }
+
+    /// True when nothing is selected.
+    pub fn is_empty(self) -> bool {
+        self.caret == self.anchor
+    }
+}
+
+/// The caret of an input that has the focus, and what is selected in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caret {
+    /// Where the caret is and what it selects.
+    pub selection: Selection,
+    /// The text an input method is composing, as the first byte of it and the
+    /// byte after the last one. It is `None` when nothing is being composed.
+    pub marked: Option<(usize, usize)>,
+}
+
 /// One node of a screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Node<'a> {
@@ -257,6 +298,9 @@ pub struct Node<'a> {
     pub muted: bool,
     /// Where a picture comes from: a file, or the binding that named it.
     pub src: &'a str,
+    /// The binding an input is bound to, such as `query`. It is empty for a
+    /// node that is not bound.
+    pub bind: &'a str,
     /// What the node reports when it is pressed, such as `choose:1`. It is
     /// empty for a node that reports nothing.
     pub event: &'a str,
@@ -264,6 +308,9 @@ pub struct Node<'a> {
     pub key: &'a str,
     /// The key of this node and of every node above it, joined with `/`.
     pub path: &'a str,
+    /// The caret of an input that has the focus, when the context says where
+    /// it is. It is `None` for every other node.
+    pub caret: Option<Caret>,
     /// The position of the parent in the screen. The root is its own parent.
     pub parent: u32,
     /// The position of the first child, when the node has children.

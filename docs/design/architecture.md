@@ -12,7 +12,7 @@ allocator. They are the parts Space runs inside its guest.
 
 | Crate | What it holds | Without a standard library |
 | --- | --- | --- |
-| `inuit-core` | The arena, a JSON reader, and the reader that turns View IR into a flat list of nodes with every binding resolved | Yes |
+| `inuit-core` | The arena, a JSON reader, the reader that turns View IR into a flat list of nodes with every binding resolved, and the pure functions that edit the text of a field | Yes |
 | `inuit-text` | Font metrics with pair kerning, line breaking, and glyph masks made from TrueType and CFF outlines | Yes |
 | `inuit-layout` | A rectangle and a clip for every node | Yes |
 | `inuit-scene` | The drawing records, 64 bytes each with no pointer in them | Yes |
@@ -20,9 +20,9 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-crepus` | The lowering of an `.inui` file on a host, through Crepuscularity's parser | No: it needs Crepuscularity |
 | `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
-| `inuit-abi` | Three C functions over the five crates above, for a guest that is not written in Rust: draw a screen, describe its scene, and paint a list of records | Yes |
+| `inuit-abi` | Four C functions over the five crates above, for a guest that is not written in Rust: draw a screen, describe its scene, paint a list of records, and edit the text of a field | Yes |
 | `inuit-gpu` | The Metal backend, which draws the same records with a graphics processor | No: it needs Metal |
-| `inuit-window` | A window on macOS, made with AppKit, that shows a screen and gives clicks to it | No |
+| `inuit-window` | A window on macOS, made with AppKit, that shows a screen and gives clicks and typing to it | No |
 
 On macOS, `inuit-gpu` draws the records with Metal and `inuit-window` shows them
 in a window. The system is called through bindings to Metal and to AppKit, and
@@ -44,6 +44,15 @@ with, the working memory, and the pixels with their stride. It reads the screen,
 lays it out, draws it with the processor and fills the pixels. It returns a code
 and a report that names the node it refused, or how much working memory it
 needed. Glyph masks are kept in the working memory, one page for each.
+
+A second function, `inuit_edit`, changes the text of one field as the keyboard
+would: it puts text in place of a selection, removes a character, moves the caret
+or selects everything. It takes the text, the caret and the anchor of the
+selection, and writes the new text into a buffer the caller owns, which is also
+the working memory of the edit. A buffer too small is reported with the room
+needed, as a full arena is. A guest keeps the state of its fields itself, edits
+them with this function, and puts the state into the context before it calls
+`inuit_render` again. The request of `inuit_render` did not change.
 
 ## The rules of the core
 
@@ -147,7 +156,14 @@ it needs.
    A size, a weight, a family or a colour named on a box reaches the text
    inside it, as `font-semibold` or `text-red-500` on a box does in a
    stylesheet, unless the text names its own.
-   Typing into an input is not handled yet.
+   An input that has the focus also shows its caret, its selection and the
+   text an input method is composing. Whoever draws the screen keeps that state,
+   and says where the caret is through the context, which the reader already
+   resolves: under `inuit.fields`, by the key of the input, as in
+   `{"query":"files","inuit":{"fields":{"search":{"caret":5,"anchor":0}}}}`.
+   `caret` and `anchor` are byte offsets in the text of the field, and `marked`,
+   when present, is the range of the text being composed. The format gains no
+   field for this, and a context that says nothing draws no caret.
 4. **Layout.** `inuit-layout` gives every node a rectangle. A stack lays its
    children along one axis with a gap. A child keeps a size it names, grows to
    share the room left over, or takes the size of its content. A size the
@@ -161,6 +177,10 @@ it needs.
    on a second line when it has no room, and so does any row for a text whose
    longest word does not fit in the room left on the line: the text moves to
    the next line whole.
+ The caret of an input is placed after the
+   character it follows, and the selection and the composed text run between
+   the characters they cover. An input whose text is wider than the field is
+   shifted so that the caret stays inside it.
 5. **Text.** `inuit-text` works in two stages. Shaping turns each character into
    a glyph and an advance, and moves it by the pair kerning the font holds for
    it and the glyph before it, read from `GPOS` or from the `kern` table. Line
@@ -177,13 +197,24 @@ it needs.
    enlarged to cover the box with its middle kept, or shrunk to fit inside the
    box and centred. Its corners are rounded when the node names a radius.
 7. **The scene.** `inuit-scene` writes the drawing records, a box before
-   everything inside it.
+   everything inside it. For an input that has the focus it writes a
+   translucent highlight under the selected characters before their glyphs, and
+   after them an underline under the text being composed and the caret as a bar
+   one device pixel wide.
 8. **Drawing.** A backend draws the records: the processor with `inuit-soft`,
    or a graphics processor with its own backend.
 
 A script replays input on the laid-out screen. A tap is taken at the centre of
 the node a key names. The topmost node under the point is found, and the
-nearest node above it that reports an event gives its event string.
+nearest node above it that reports an event gives its event string. A step may
+also type into a field: `{"key":"search","type":"files"}` puts text in the field
+a key names, `"press"` presses a key such as `backspace`, `left`, `shift+left`
+or `cmd+a`, and `"paste"` puts text in as the clipboard would. The step gives
+the field the focus first, as a click on it does, and the screen is read again
+with the state of the field in the context. Each change of a field's text
+prints one line,
+`{"change":"files","id":"…","key":"search","path":"screen/#0/search","type":"change"}`,
+with sorted keys and a new `id` for each change.
 
 ## The milestones
 
@@ -194,7 +225,10 @@ nearest node above it that reports an event gives its event string.
    shows the screen, and a test compares the picture of Metal with the picture
    of the processor. *Done.* The companion screen shows in a window, a click
    in the window reaches the screen as a tap, and the two pictures agree on
-   the keycap and on the companion screen.
+   the keycap and on the companion screen. A click on an input gives it the
+   focus, and typing into it shows in the window: the view is a text input
+   client of AppKit, so an input method that composes text from several strokes
+   shows what it is composing underlined until it is confirmed.
 3. **Draw on Linux and Windows with Vulkan**, and on a screen without a
    compositor through DRM and KMS.
 4. **Reach phones.** The same screen on iOS and Android, with the platform's
@@ -206,9 +240,10 @@ nearest node above it that reports an event gives its event string.
    states each. A scene can now be described for a device of the guest (see
    "One interface over Metal, Vulkan and the processor"). Still to do: the
    same inside Space's own compositor, and a device there that reads a scene.
-6. **Draw everything a template can describe.** Scrolling, fields, shadows and
-   full shaping of text with OpenType. Pictures are drawn; a PNG that is
-   interlaced or has 16-bit samples is refused by name.
+6. **Draw everything a template can describe.** Scrolling, shadows and full
+   shaping of text with OpenType. Pictures are drawn, and a field takes typing
+   on macOS and headlessly; a PNG that is interlaced or has 16-bit samples is
+   refused by name.
 7. **Keep a steady frame.** Reuse the previous frame's layout and records when
    a hash of the inputs shows that nothing changed, and cache stable parts of a
    picture the way WebRender does.
@@ -227,6 +262,19 @@ nearest node above it that reports an event gives its event string.
   elements inside it becomes a label alone, and the inset of a list is not
   written. Inuit's own lowering keeps them. Crepuscularity could write them
   too, and then one lowering would be enough.
+- **The state of a field belongs to whoever draws the screen.** A window keeps
+  the text, the caret and the selection of the field that has the focus, and so
+  does a guest; the core only edits them with pure functions. The state reaches
+  the reader through the context, under `inuit.fields` by the key of the input,
+  because the format has no field for a caret and `inuit_render` takes nothing
+  beyond the View IR and its context. Positions are byte offsets in UTF-8, and
+  a character is one Unicode scalar value: a grapheme cluster made of several
+  of them is deleted one at a time.
+- **A window without menus reads Command-A and Command-V itself.** AppKit finds
+  those two in the Edit menu, which a window of Inuit has not, so the view takes
+  them before it hands a key to the system's text input. Every other key goes
+  through that text input, which is what makes the input methods of other
+  scripts work.
 - **Text is shaped plainly.** Ligatures and marks are not applied. Pair
   kerning is applied as the font holds it at its default position, so the
   kerning of a variable font does not change with its weight. The variable form
