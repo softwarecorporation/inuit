@@ -1,0 +1,187 @@
+// The arithmetic of rectangles and of rounding, written in Inauguration.
+//
+// These are the functions of crates/inuit-core/src/math.rs, written again in
+// Inauguration so that Rust can call them through C and compare every result:
+// `clamp`, `floor`, `ceil`, `round` and `sqrt`, and what a rectangle does with
+// its edges, with a point and with another rectangle. A rectangle is four
+// numbers of 32 bits: the top left corner and the size.
+//
+// This file needs a compiler that has the type `f32`. Inauguration 0.9.322 has
+// it not: the first that has it is on the branch `inuit-compiler-f32-c-abi` of
+// Inauguration. There a number of 32 bits is computed and rounded as the `f32`
+// of the Rust is, to the last bit.
+//
+// The functions are written as the Rust writes them, with numbers of the type
+// `f32` going in and coming out. That compiler does not yet pass such a number
+// to and from C in a float register. So each function has a second one beside
+// it, whose name ends in `-bits`: it takes the 32 bits of each number as an
+// integer and gives the 32 bits of each result as an integer. Those are the
+// functions a test calls through C. Everything else is an integer of 64 bits,
+// and nothing is allocated or written except through a pointer the caller
+// lends.
+
+// Clamps `value` between `low` and `high`. A number that is not a number
+// compares with nothing, so it comes back as it is.
+fn inuit-math-clamp(value: f32, low: f32, high: f32) -> f32 {
+  if value < low {
+    return low;
+  }
+  if value > high {
+    return high;
+  }
+  return value;
+}
+
+fn inuit-math-clamp-bits(value: Int, low: Int, high: Int) -> Int {
+  return inuit-math-clamp(f32_from_bits(value), f32_from_bits(low), f32_from_bits(high)).to_bits();
+}
+
+// The largest whole number that is not greater than `value`. The core calls no
+// mathematics library for it, since a target with no C library has none.
+fn inuit-math-floor(value: f32) -> f32 {
+  // A number that is not a number, or one too large for an integer of 32 bits,
+  // gives the limit of that integer, which is then not below the value.
+  let whole: f32 = value.to_i32();
+  if whole > value {
+    return whole - 1.0;
+  }
+  return whole;
+}
+
+fn inuit-math-floor-bits(value: Int) -> Int {
+  return inuit-math-floor(f32_from_bits(value)).to_bits();
+}
+
+// The number with the other sign, as the `-` of the Rust is: its sign bit is
+// turned over. Taking the number from zero would not do, since that gives a
+// positive zero for a zero of either sign and keeps the sign of a number that
+// is not a number.
+fn math-negate(value: f32) -> f32 {
+  return f32_from_bits(value.to_bits() ^ 2147483648);
+}
+
+// The smallest whole number that is not less than `value`.
+fn inuit-math-ceil(value: f32) -> f32 {
+  return math-negate(inuit-math-floor(math-negate(value)));
+}
+
+fn inuit-math-ceil-bits(value: Int) -> Int {
+  return inuit-math-ceil(f32_from_bits(value)).to_bits();
+}
+
+// The nearest whole number to `value`. Halfway cases go away from zero.
+fn inuit-math-round(value: f32) -> f32 {
+  if value < 0.0 {
+    return math-negate(inuit-math-floor(math-negate(value) + 0.5));
+  }
+  return inuit-math-floor(value + 0.5);
+}
+
+fn inuit-math-round-bits(value: Int) -> Int {
+  return inuit-math-round(f32_from_bits(value)).to_bits();
+}
+
+// The square root of `value`, for `value` of zero or more. This is three steps
+// of Newton's method after a first estimate taken from the bits of the float.
+fn inuit-math-sqrt(value: f32) -> f32 {
+  if value > 0.0 {
+    let first = f32_from_bits((value.to_bits() >> 1) + 0x1fbd1df5);
+    let one = (first + value / first) * 0.5;
+    let two = (one + value / one) * 0.5;
+    return (two + value / two) * 0.5;
+  }
+  return 0.0;
+}
+
+fn inuit-math-sqrt-bits(value: Int) -> Int {
+  return inuit-math-sqrt(f32_from_bits(value)).to_bits();
+}
+
+// The edge on the right of a rectangle.
+fn inuit-math-right(x: f32, w: f32) -> f32 {
+  return x + w;
+}
+
+fn inuit-math-right-bits(x: Int, w: Int) -> Int {
+  return inuit-math-right(f32_from_bits(x), f32_from_bits(w)).to_bits();
+}
+
+// The edge at the bottom of a rectangle.
+fn inuit-math-bottom(y: f32, h: f32) -> f32 {
+  return y + h;
+}
+
+fn inuit-math-bottom-bits(y: Int, h: Int) -> Int {
+  return inuit-math-bottom(f32_from_bits(y), f32_from_bits(h)).to_bits();
+}
+
+// True when a rectangle has no area: 1 when it has none and 0 when it has one.
+fn inuit-math-is-empty(w: f32, h: f32) -> Int {
+  if w > 0.0 {
+    if h > 0.0 {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+fn inuit-math-is-empty-bits(w: Int, h: Int) -> Int {
+  return inuit-math-is-empty(f32_from_bits(w), f32_from_bits(h));
+}
+
+// True when the point (`px`, `py`) is inside the rectangle: 1 when it is and 0
+// when it is not. The edges on the right and at the bottom are outside.
+fn inuit-math-contains(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> Int {
+  if px >= x {
+    if px < inuit-math-right(x, w) {
+      if py >= y {
+        if py < inuit-math-bottom(y, h) {
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+fn inuit-math-contains-bits(x: Int, y: Int, w: Int, h: Int, px: Int, py: Int) -> Int {
+  return inuit-math-contains(f32_from_bits(x), f32_from_bits(y), f32_from_bits(w), f32_from_bits(h), f32_from_bits(px), f32_from_bits(py));
+}
+
+// The part two rectangles share. Returns 1 and writes the 32 bits of its
+// corner and size, in that order, to the four words at `out` when they meet,
+// and 0 when they do not.
+fn inuit-math-intersect(x: f32, y: f32, w: f32, h: f32, other-x: f32, other-y: f32, other-w: f32, other-h: f32, out: Int) -> Int {
+  let left = x.max(other-x);
+  let top = y.max(other-y);
+  let right = inuit-math-right(x, w).min(inuit-math-right(other-x, other-w));
+  let bottom = inuit-math-bottom(y, h).min(inuit-math-bottom(other-y, other-h));
+  if right > left {
+    if bottom > top {
+      out[0] = left.to_bits();
+      out[1] = top.to_bits();
+      out[2] = (right - left).to_bits();
+      out[3] = (bottom - top).to_bits();
+      return 1;
+    }
+  }
+  return 0;
+}
+
+fn inuit-math-intersect-bits(x: Int, y: Int, w: Int, h: Int, other-x: Int, other-y: Int, other-w: Int, other-h: Int, out: Int) -> Int {
+  return inuit-math-intersect(f32_from_bits(x), f32_from_bits(y), f32_from_bits(w), f32_from_bits(h), f32_from_bits(other-x), f32_from_bits(other-y), f32_from_bits(other-w), f32_from_bits(other-h), out);
+}
+
+// The rectangle grown by `dx` and `dy` on every side. Writes the 32 bits of its
+// corner and size, in that order, to the four words at `out`.
+fn inuit-math-inflated(x: f32, y: f32, w: f32, h: f32, dx: f32, dy: f32, out: Int) -> Int {
+  out[0] = (x - dx).to_bits();
+  out[1] = (y - dy).to_bits();
+  out[2] = (w + 2.0 * dx).to_bits();
+  out[3] = (h + 2.0 * dy).to_bits();
+  return 0;
+}
+
+fn inuit-math-inflated-bits(x: Int, y: Int, w: Int, h: Int, dx: Int, dy: Int, out: Int) -> Int {
+  return inuit-math-inflated(f32_from_bits(x), f32_from_bits(y), f32_from_bits(w), f32_from_bits(h), f32_from_bits(dx), f32_from_bits(dy), out);
+}

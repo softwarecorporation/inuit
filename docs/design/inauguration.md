@@ -738,6 +738,81 @@ cargo test -p inuit-core --test inauguration-float -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-float-guest -j 2 -- --nocapture
 ```
 
+### The arithmetic of rectangles and of rounding moved too, on a newer compiler
+
+A rectangle in [`math.rs`](../../crates/inuit-core/src/math.rs) is four numbers
+of 32 bits: the top left corner and the size. The functions of that file,
+`clamp`, `floor`, `ceil`, `round` and `sqrt`, and what a rectangle does with
+its edges, with a point and with another rectangle, are written again in
+[`inaug/math.in`](../../inaug/math.in), bound by
+[`math.rs`](../../crates/inuit-inaug/src/math.rs) and compared with the Rust by
+[`inauguration-math.rs`](../../crates/inuit-core/tests/inauguration-math.rs).
+
+This is the first piece that needs a compiler newer than the one installed on
+this Mac. Inauguration `0.9.322` has no type for a number of 32 bits and refuses
+the file. The revision `0ed6b598`, on the branch `inuit-compiler-f32-c-abi` of
+Inauguration, has the type `f32` and computes with it as the `f32` of the Rust
+does, to the last bit. [`scripts/inaugurate.sh`](../../scripts/inaugurate.sh)
+compiles each file with the compiler it finds. When that compiler cannot read
+the type, it passes this file over with a message and compiles the others, so
+the pieces written before still build with `0.9.322`.
+
+The functions are written as the Rust writes them, with numbers of the type
+`f32` going in and coming out. That revision does not yet pass such a number to
+and from C in a float register. So each function has a second one beside it,
+whose name ends in `-bits`: it takes the 32 bits of each number as an integer
+and gives the 32 bits of each result as an integer. These are the functions a
+test calls through C. A rectangle comes out in four words of eight bytes.
+
+| Function in `inaug/math.in` | Takes the bits of | Gives the bits of |
+| --- | --- | --- |
+| `inuit-math-clamp-bits` | a value, a lower and a higher bound | The value between the two bounds. A NaN comes back as it is. |
+| `inuit-math-floor-bits` | a value | The largest whole number not greater than it. |
+| `inuit-math-ceil-bits` | a value | The smallest whole number not less than it. |
+| `inuit-math-round-bits` | a value | The nearest whole number. Halfway cases go away from zero. |
+| `inuit-math-sqrt-bits` | a value | The square root, and zero for a value that is not above zero. |
+| `inuit-math-right-bits`, `inuit-math-bottom-bits` | a corner and a size | The edge on the right, and the edge at the bottom. |
+| `inuit-math-is-empty-bits` | a size | 1 when the rectangle has no area, and 0. |
+| `inuit-math-contains-bits` | a corner, a size and a point | 1 when the point is inside the rectangle, and 0. |
+| `inuit-math-intersect-bits` | two rectangles | 1 and the part they share in four words, or 0 and nothing written. |
+| `inuit-math-inflated-bits` | a rectangle and two amounts | The rectangle grown by the amounts on every side, in four words. |
+
+**How it is checked.** The Rust's own arithmetic on numbers of 32 bits is the
+measure: each function is called on the same bits and every bit of each result
+must be the same. The test compares 15,719,382 calls and finds no difference:
+
+- twenty-eight numbers at the edges: zero of both signs, one, a half, a tenth,
+  the numbers around which rounding to a whole number or to 32 bits changes
+  its mind, the smallest and the largest numbers, the two infinities and
+  numbers that are not numbers. Every function is asked with each of them, and
+  with each pair of them and each triple where it takes more than one;
+- every pair of places in a call that takes six or eight numbers, with the
+  other places as they are in a rectangle the size of a unit;
+- about fifteen million patterns of bits from a fixed seed, alone and mixed
+  with the numbers at the edges.
+
+One kind of case is left out. The Rust does not promise which of a positive
+and a negative zero `max` and `min` give, so two rectangles are not compared
+when a zero of one sign meets a zero of the other sign at an edge.
+
+Another kind of case is compared on this Mac alone. The sign and the payload
+of a NaN that an operation makes, or that it carries through itself, are not
+fixed by IEEE 754, and the Rust gives different bits for them on Arm and on
+x86_64: an infinity divided by an infinity gives `0x7fc00000` on the one and
+`0xffc00000` on the other. So a case whose result is a NaN that was made, as
+when an infinity meets the opposite infinity in a sum or in the steps of the
+square root, is compared only where the Rust and the port run on the same kind of
+machine. A NaN that `clamp` hands back as it is is compared everywhere.
+
+The comparison found two faults in the first writing of the port. One was a
+change of sign written as a subtraction from zero, which gives a positive zero
+where the Rust gives a negative one; the sign bit is now turned over. The other
+was a constant written in the wrong decimal. Without the library the test prints
+one line and passes. The cases are in
+[`rects.rs`](../../crates/inuit-core/tests/common/rects.rs), which the test of
+the guest reads too.
+
+
 ### The entry of the guest moved too
 
 A guest edits a field through `inuit_edit`, which
@@ -963,6 +1038,51 @@ position-independent`. The code has not run in the guest. The payload of today
 is all Rust, and the object would have to be linked into it behind the guest's
 interface.
 
+### What a newer compiler gives
+
+The revision `0ed6b598` of Inauguration, on the branch
+`inuit-compiler-f32-c-abi`, was built under a folder of its own on this Mac,
+from the committed revision, and put first on the PATH for a build of Inuit. The
+compiler installed on this Mac stayed `0.9.322`. The new build says `in 0.9.322`
+as well, so the two are told apart by where they are, not by their number. What
+follows was tried on Inuit's own files with that build.
+
+- **A byte is loaded and stored by an instruction on the Mac.** `inaug/edit.in`
+  builds with no symbol undefined, where `0.9.322` leaves `load8` and `store8`
+  to be lent. The object holds instructions that load and store one byte.
+- **A call between two functions of a library is a relocation.** The object of
+  `inaug/binding.in` records a relocation at each call. A program in Rust that
+  names only its two public functions, and lets the linker remove the code
+  that nothing names, keeps the five helpers and gives the right answers. With
+  `0.9.322` the same program ends in other code.
+- **A call keeps its first argument when its second is a call.**
+  `store8(out + at, load8(from))` writes the byte it read.
+- **A number of 32 bits is computed as the Rust computes it.** Fifteen
+  operations on `f32` were compared with the Rust on 200,000 pairs of bits,
+  3,000,000 results in all, on both sides of zero and with the numbers at the
+  edges: addition, subtraction, multiplication, division, the rounding to a
+  whole number, `abs`, `min`, `max`, the conversions to whole numbers and the
+  comparisons. No result differs, except in 18 cases where `min` or `max` takes
+  two numbers that are not numbers: there the Rust does not promise which of the
+  two it gives, and two programs in the Rust gave different answers.
+- **Every piece builds with it and passes.** With the libraries of all eleven
+  files built by that compiler, the eleven comparisons on this Mac give the
+  same counts as before and no difference. In the code of the guest, with the
+  objects it writes for `x86_64-unknown-none`, the ten comparisons give the same
+  counts and no difference.
+
+Three things are still open in that revision, and none of them is new:
+
+- `aarch64-unknown-none` refuses `load8` and `store8`.
+- A library cannot hold read-only data, as above.
+- The object for `x86_64-unknown-none` uses the vector registers. Space's guest
+  has none, so the arithmetic of a number of JSON, which is written with whole
+  numbers, is what a guest can run for a number.
+
+Until that compiler, or a later one, is installed in place of `0.9.322`, the
+bindings keep what they lend and name for `0.9.322`, and the libraries of
+Inuit's repository are built with `0.9.322`, except `inaug/math.in`.
+
 ## What Inauguration needs before a drawing of Inuit can move
 
 In the order in which each blocks the work:
@@ -971,7 +1091,9 @@ In the order in which each blocks the work:
    the bits of a float and a whole number, rounding to a whole number, and
    comparison, with the result of each step the same to the last bit as Rust
    gives. Inuit's pictures are compared pixel by pixel, so an approximation
-   is not enough. The benchmark tests this on the compiler branch at `0ed6b598`.
+   is not enough. The revision `0ed6b598` gives this for `aarch64-apple-darwin`
+   and for `x86_64-unknown-none`, as [above](#what-a-newer-compiler-gives).
+   The compiler installed on this Mac is still `0.9.322`, which has it not.
 2. **The calling convention of C for floats**, so that a library written in
    Inauguration can be called from Rust, and a Rust library from Inauguration,
    with a float as an argument and as a result.
@@ -988,23 +1110,24 @@ In the order in which each blocks the work:
    show that this works on the Mac when the block is given as a pointer and a
    length and the function returns the room it needed. It has not been tried
    for the guest.
-5. **A load and a store of one byte on the targets of Arm**: in `0.9.322`, on
-   `aarch64-apple-darwin`, `load8` and `store8` must load and store a byte, and
-   not call two functions that do not exist. On `aarch64-unknown-none` the
-   compiler must accept them at all. `x86_64-unknown-none` has them. Until
-   then, the binding of the editing lends it both from Rust on the Mac, and the
+5. **A load and a store of one byte on the targets of Arm**: in `0.9.322`,
+   on `aarch64-apple-darwin`, `load8` and `store8` must load and store a byte,
+   and not call two functions that do not exist. On `aarch64-unknown-none` the
+   compiler must accept them at all. `x86_64-unknown-none` has them. The
+   revision `0ed6b598` has them on `aarch64-apple-darwin`; `aarch64-unknown-none`
+   still refuses them. Until a compiler with them is installed here, the
+   binding of the editing lends them both from Rust on the Mac, and the
    functions that write a new text count the room in words of eight bytes.
 6. **A relocation for every call between two functions**, so that a linker can
-   remove the code nothing uses and still link the library. The calls are fixed
-   distances on every target tried. Until the compiler writes them otherwise, a
-   program that links the library must name every function of it.
+   remove the code nothing uses and still link the library. In `0.9.322` the
+   calls are fixed distances on every target tried. The revision `0ed6b598`
+   writes a relocation for each call on the Mac. Until a compiler that does is
+   installed here, a program that links the library must name every function of
+   it.
 7. **The first argument of a call kept while the second is evaluated**, when
    the second argument is itself a call. In `0.9.322` on the Mac it is lost.
-8. **Read-only data in a library**: a table that a library holds as data and
-   reads without writing, on `aarch64-apple-darwin` as on `x86_64-unknown-none`,
-   in a form the guest can load anywhere and use without a table of addresses to
-   repair. In `0.9.322` the Mac refuses it, and for the guest it brings a
-   relocation. Until then the names of the keys are constants of the code.
+   The revision `0ed6b598` keeps it. Until a compiler that does is installed
+   here, a byte is read into a named place before it is stored.
 
 ## The order in which the parts move
 
@@ -1024,16 +1147,18 @@ Space in a guest with no operating system.
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | The pictures of a graphics processor beside the pictures of the processor, with the tolerance of today, on real devices, and what Rover types, focuses and composes. |
 
 The editing of a field, the colours, the working memory, the list that grows in
-an arena, the strings of the JSON reader, the arithmetic of a number of JSON,
-the steps of a binding, the addresses of the items of a list and the hidden
-text of a field in step 3 are written in Inauguration. In step 6, so are the
-entry of the guest for the editing and the names of the keys, which are the
-first part of `inuit_key`. They pass the check of numbers on the Mac. The
-editing, its entry, the list that grows in an arena, the strings and the
-arithmetic of a number of the JSON reader, the steps of a binding, the addresses
-of the items of a list and the hidden text of a field pass it in the code of the
-guest too. Their Rust stays
-until the check has passed in the guest itself.
+an arena, the strings and the arithmetic of a number of the JSON reader, the
+steps of a binding, the addresses of the items of a list and the hidden text of
+a field in step 3 are written in Inauguration, and so is the arithmetic of
+rectangles and of rounding, which needs a newer compiler than the one installed
+here. In step 6, so are the entry of the guest for the editing and the names of
+the keys, which are the first part of `inuit_key`. They pass the check of
+numbers on the Mac. With the compiler installed on this Mac, the editing, its
+entry, the list that grows in an arena, the strings and the arithmetic of a
+number of the JSON reader, the steps of a binding, the addresses of the items of
+a list and the hidden text of a field pass it in the code of the guest too. With
+the newer compiler all of them pass in both, as [above](#what-a-newer-compiler-gives).
+Their Rust stays until the check has passed in the guest itself.
 
 ## How a step is checked
 
