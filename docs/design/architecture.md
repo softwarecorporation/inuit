@@ -645,9 +645,11 @@ Rover sends: one object, keys sorted, and a new `id` for each.
   beyond the View IR and its context. An input inside a loop is bound to the
   item of its turn, as `item.label` is. The reader resolves that to where the
   value lies in the context, `rows[1].label`, and keeps the result as the
-  binding of the node, while its key stays `rows[1]`. Whoever keeps the state
-  of the field writes its text back through that binding, so the edit reaches
-  the row the input belongs to. Positions are byte offsets in UTF-8, and
+  binding of the node, while its key stays `rows[1]`. A list that is itself an
+  item of a list names its items after a dot, as `rows[0].1` does, because a
+  step of an address holds one position. Whoever keeps the state of the field
+  writes its text back through that binding, so the edit reaches the row the
+  input belongs to. Positions are byte offsets in UTF-8, and
   a character is one Unicode scalar value: a grapheme cluster made of several
   of them is deleted one at a time.
 - **A window without menus reads Command-A and Command-V itself.** AppKit finds

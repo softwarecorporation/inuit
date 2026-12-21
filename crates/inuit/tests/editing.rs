@@ -66,7 +66,7 @@ fn tab_between_two_inputs_that_share_a_key_edits_the_second() {
 
 #[test]
 fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
-    let mut host = host();
+    let mut frame_host = host();
     // An input in a loop is bound to the item of its turn, as `item.label` is.
     // Its binding says where that item lies in the context, so that its text is
     // written there and not to a field called `item` of the context.
@@ -74,7 +74,7 @@ fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
     let mut context = json!({ "rows": [{ "label": "One" }, { "label": "Two" }] });
     let ir = inuit_crepus::lower_for_inuit(rows).unwrap().into_bytes();
     let bound = context.to_string();
-    let frame = host.frame(&ir, bound.as_bytes(), 300.0, 120.0, 1.0).unwrap();
+    let frame = frame_host.frame(&ir, bound.as_bytes(), 300.0, 120.0, 1.0).unwrap();
     let bound: Vec<(String, String)> = frame.screen.nodes.iter().filter(|node| node.kind == inuit_core::tree::Kind::Input)
         .map(|node| (node.key.to_owned(), node.bind.to_owned())).collect();
     assert_eq!(bound, [("rows[0]".to_owned(), "rows[0].label".to_owned()), ("rows[1]".to_owned(), "rows[1].label".to_owned())]);
@@ -90,7 +90,7 @@ fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
     drop(frame);
     let ir = inuit_crepus::lower_for_inuit(groups).unwrap().into_bytes();
     let bound = context.to_string();
-    let frame = host.frame(&ir, bound.as_bytes(), 300.0, 160.0, 1.0).unwrap();
+    let frame = frame_host.frame(&ir, bound.as_bytes(), 300.0, 160.0, 1.0).unwrap();
     let bound: Vec<(String, String)> = frame.screen.nodes.iter().filter(|node| node.kind == inuit_core::tree::Kind::Input)
         .map(|node| (node.key.to_owned(), node.bind.to_owned())).collect();
     assert_eq!(bound, [
@@ -103,4 +103,27 @@ fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
     fields.apply(&Input::Text("!".into())).unwrap();
     fields.bind(&mut context);
     assert_eq!(context["groups"], json!([{ "tags": [{ "name": "a" }] }, { "tags": [{ "name": "b" }, { "name": "c!" }] }]));
+
+    // An item of a list that is itself an item of a list is named after a dot,
+    // because a step of an address holds one position. An address such as
+    // `rows[0][1]` would be read as the list `rows` alone, and the edit would
+    // replace the whole list.
+    let mut host = host();
+    for template in [
+        "div\n  for row in {rows}\n    for cell in {row}\n      input bind=cell\n",
+        "div\n  for row in {rows}\n    input bind=row[1]\n",
+    ] {
+        let mut context = json!({ "rows": [["a", "b"]] });
+        let ir = inuit_crepus::lower_for_inuit(template).unwrap().into_bytes();
+        let bound = context.to_string();
+        let frame = host.frame(&ir, bound.as_bytes(), 300.0, 160.0, 1.0).unwrap();
+        let index = frame.screen.nodes.iter().position(|node| node.kind == inuit_core::tree::Kind::Input && node.bind.ends_with("[0].1"))
+            .expect("an input is bound to the second item of the first row");
+        let rect = frame.layout.nodes[index].rect;
+        let mut fields = Fields::new();
+        assert!(fields.focus(&frame, rect.x + 5.0, rect.y + rect.h / 2.0));
+        fields.apply(&Input::Text("!".into())).unwrap();
+        fields.bind(&mut context);
+        assert_eq!(context["rows"], json!([["a", "b!"]]), "the edit goes to that item, and the list stays a list");
+    }
 }

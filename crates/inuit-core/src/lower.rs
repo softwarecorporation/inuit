@@ -431,8 +431,7 @@ impl<'a> Lower<'a> {
                 },
             };
             for (position, item) in items.iter().enumerate() {
-                let at = decimal(scratch, position)?;
-                let path = concat(scratch, &[list, "[", at, "]"])?;
+                let path = item_address(scratch, list, position)?;
                 let scope = Scope { name: item_name, value: *item, path, parent: scope };
                 let turn = Turn { list: named, position, alone: body.len() == 1 };
                 for (index, child) in body.iter().enumerate() {
@@ -928,10 +927,7 @@ impl<'a> Lower<'a> {
         let (name, index) = split_index(first);
         let Some(item) = scope.holding(name) else { return Ok(binding) };
         let path = match index {
-            Some(position) => {
-                let position = decimal(scratch, position)?;
-                concat(scratch, &[item.path, "[", position, "]"])?
-            }
+            Some(position) => item_address(scratch, item.path, position)?,
             None => item.path,
         };
         match rest {
@@ -1513,6 +1509,21 @@ fn decimal<'a>(scratch: &mut Scratch<'a>, value: usize) -> Result<&'a str, Full>
     }
     let out = scratch.put_slice(&digits[20 - len..])?;
     core::str::from_utf8(out).map_err(|_| Full { needed: len })
+}
+
+/// Where the item at a position of a list lies in the context. A step of an
+/// address holds one position, in brackets or after a dot, so a list that is
+/// itself an item of a list names its items after a dot: `rows[0].1`, and not
+/// `rows[0][1]`.
+fn item_address<'a>(scratch: &mut Scratch<'a>, list: &'a str, position: usize) -> Result<&'a str, Full> {
+    let position = decimal(scratch, position)?;
+    let last = list.rsplit('.').next().unwrap_or("");
+    let plain = !last.contains('[') && !last.bytes().all(|byte| byte.is_ascii_digit());
+    if plain {
+        concat(scratch, &[list, "[", position, "]"])
+    } else {
+        concat(scratch, &[list, ".", position])
+    }
 }
 
 /// The name a node takes when it has none of its own: `#` and its index among
