@@ -144,6 +144,7 @@ test prints one line and passes.
 sh scripts/inaugurate.sh
 cargo test -p inuit-core --test inauguration -j 2 -- --nocapture
 cargo test -p inuit-core --test inauguration-color -j 2 -- --nocapture
+cargo test -p inuit-core --test inauguration-scratch -j 2 -- --nocapture
 ```
 
 ### The colours moved the same way
@@ -170,6 +171,41 @@ from fifteen, every text made from a well-formed notation by replacing, removing
 or inserting one character, `transparent` in every combination of capital and
 small letters, and 100,000 texts from a fixed seed. Without the library the test
 prints one line and passes.
+
+### The working memory moved the same way
+
+The arena of [`scratch.rs`](../../crates/inuit-core/src/scratch.rs) is written
+again in [`inaug/scratch.in`](../../inaug/scratch.in), bound by
+[`scratch.rs`](../../crates/inuit-inaug/src/scratch.rs) and compared with the
+Rust by
+[`inauguration-scratch.rs`](../../crates/inuit-core/tests/inauguration-scratch.rs).
+The list that grows in an arena, `ScratchVec`, is not part of this piece.
+
+An arena is three words in memory the caller lends: the address of the first
+byte of the block, the address after its last byte, and the address of the
+first byte not handed out yet.
+
+| Function in `inaug/scratch.in` | Arguments | Returns |
+| --- | --- | --- |
+| `inuit-scratch-start` | `arena`, `base`, `len` | 0, after it has made the arena over the `len` bytes at `base`. |
+| `inuit-scratch-used` | `arena` | The bytes handed out so far. |
+| `inuit-scratch-remaining` | `arena` | The bytes still free. |
+| `inuit-scratch-mark` | `arena` | A place to return to later, as the bytes handed out. |
+| `inuit-scratch-reset-to` | `arena`, `mark` | 0, after it has freed what was handed out since `mark`, when `mark` is not ahead of what was handed out. |
+| `inuit-scratch-alloc` | `arena`, `len`, `align`, `needed` | The address of `len` bytes aligned to `align`, or 0 when the arena has not the room. |
+
+`inuit-scratch-alloc` follows `Scratch::alloc` on every path. An `align` that
+is not a power of two, zero included, is refused with the largest number a word
+can hold written through `needed`, which is `usize::MAX` on the side of Rust.
+When the arena lacks the room, it writes through `needed` the bytes handed out,
+the bytes skipped for the alignment and `len`, with each addition stopping at
+the largest number a word can hold.
+
+The test compares 212,406 cases and finds no difference: blocks of 0 to 64
+bytes, every length from 0 to 6 and the two largest lengths a word can hold,
+every alignment in 0, 1, 2, 3, 4, 8, 16 and 32, every order of marks, and
+100,000 operations from a fixed seed. Without the library the test prints one
+line and passes.
 
 ### What Inauguration could not do
 
@@ -309,9 +345,10 @@ In the order in which each blocks the work:
    run without a table of addresses to repair.
 4. **Memory the caller lends**: a way to work in a block of memory that the
    caller gives, with no allocator of the language's own, and to say how much
-   was needed when it runs out. The editing of a field shows that this works on
-   the Mac when the block is given as a pointer and a length and the function
-   returns the room it needed. It has not been tried for the guest.
+   was needed when it runs out. The editing of a field and the working memory
+   show that this works on the Mac when the block is given as a pointer and a
+   length and the function returns the room it needed. It has not been tried
+   for the guest.
 5. **A load and a store of one byte on the targets of Arm**: in `0.9.322`, on
    `aarch64-apple-darwin`, `load8` and `store8` must load and store a byte, and
    not call two functions that do not exist. On `aarch64-unknown-none` the
@@ -340,9 +377,9 @@ Space in a guest with no operating system.
 | 6 | `inuit-abi`, `inuit-payload` | 1,380 / 2,742 and 22 / 22 | Last among the crates a guest uses. The seven functions, their offsets and the ownership of memory do not change. | The binary for a target with no operating system, its relocations, its stack, the keycap fixture, the cache and the start of Space's guest. |
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | The pictures of a graphics processor beside the pictures of the processor, with the tolerance of today, on real devices, and what Rover types, focuses and composes. |
 
-The editing of a field and the colours in step 3 are written in Inauguration.
-They pass the check of numbers on the Mac. Their Rust stays until the check
-has passed in the guest too.
+The editing of a field, the colours and the working memory in step 3 are written
+in Inauguration. They pass the check of numbers on the Mac. Their Rust stays
+until the check has passed in the guest too.
 
 ## How a step is checked
 

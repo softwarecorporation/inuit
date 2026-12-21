@@ -238,10 +238,11 @@ workspace tests on Linux, macOS and Windows. Linux also builds `inuit-abi`
 and `inuit-soft` for `x86_64-unknown-none`. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
-Two parts are written in Inauguration: the editing of a field and the colours,
-in `inaug/`. A test compares each with the Rust when its library is built. On a
-Mac with Inauguration's compiler installed, run `sh scripts/inaugurate.sh` and
-then `cargo test -p inuit-core --test inauguration -- --nocapture`.
+Three parts are written in Inauguration: the editing of a field, the colours
+and the working memory, in `inaug/`. A test compares each with the Rust when
+its library is built. On a Mac with Inauguration's compiler installed, run
+`sh scripts/inaugurate.sh` and then `cargo test -p inuit-core --test
+inauguration -- --nocapture`.
 [Inuit in Inauguration](docs/design/inauguration.md) says what moved and what
 Inauguration could not do.
 
