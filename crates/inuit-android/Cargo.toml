@@ -1,0 +1,24 @@
+[package]
+name = "inuit-android"
+description = "Shows an Inuit screen on the surface of an Android program, drawn with Vulkan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "inuit_android"
+# An Android program loads the shared library and reaches it through JNI.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+inuit = { path = "../inuit" }
+inuit-core = { path = "../inuit-core" }
+inuit-window = { path = "../inuit-window" }
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "forbid"
+
+[target.'cfg(target_os = "android")'.dependencies]
+inuit-gpu = { path = "../inuit-gpu", features = ["vulkan"] }
+jni = "0.22"
