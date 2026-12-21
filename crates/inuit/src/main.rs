@@ -3,10 +3,11 @@
 //! ```text
 //! inuit ir <file.inui> [--context <json>]
 //! inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]
-//!             [--font <file>] [--font-bold <file>] [--mono <file>]
+//!             [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...
 //!             [--snap <png>] [--tree <json>] [--script <json>]
 //!             [--after <png>] [--after-tree <json>]
-//! inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>] [--font-bold <file>] [--mono <file>]
+//! inuit window <file> [--context <json>] [--width <pt>] [--height <pt>]
+//!             [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...
 //! ```
 //!
 //! A screen is drawn with the font of `--font`, a TrueType or OpenType file,
@@ -14,7 +15,8 @@
 //! weight itself; a font that is not variable draws its bold weights from
 //! `--font-bold` when one is named. Text of the monospace family is drawn
 //! with the font of `--mono`, when one is named, and with the other font
-//! otherwise.
+//! otherwise. For missing glyphs, Inuit tries only the files named by
+//! `--fallback`, in the order given.
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -54,10 +56,10 @@ fn run(args: &[String]) -> Result<(), String> {
         _ => Err(
             "usage: inuit ir <file.inui> [--context <json>] [--for-inuit]\n\
              inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]\n\
-             \x20            [--font <file>] [--font-bold <file>] [--mono <file>]\n\
+             \x20            [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...\n\
              \x20            [--snap <png>] [--tree <json>] [--script <json>]\n\
              inuit window <file> [--context <json>] [--width <pt>] [--height <pt>]\n\
-             \x20            [--font <file>] [--font-bold <file>] [--mono <file>]"
+             \x20            [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]..."
                 .into(),
         ),
     }
@@ -128,26 +130,17 @@ fn number(args: &[String], name: &str, fallback: f32) -> Result<(f32, Vec<String
     }
 }
 
-/// Draws a screen headlessly: to a picture, an element tree, or both, and
-/// replays a script of taps and of typing. The screen as it stands after the
-/// script is drawn to `--after` and to `--after-tree`.
-fn render(args: &[String]) -> Result<(), String> {
-    let (context, args) = context(args)?;
-    let (snap, args) = flag(&args, "--snap")?;
-    let (tree, args) = flag(&args, "--tree")?;
-    let (after, args) = flag(&args, "--after")?;
-    let (after_tree, args) = flag(&args, "--after-tree")?;
-    let (script, args) = flag(&args, "--script")?;
-    let (font, args) = flag(&args, "--font")?;
+fn read_screen(args: &[String], usage: &str) -> Result<(String, Vec<u8>, inuit::Host), String> {
+    let (font, args) = flag(args, "--font")?;
     let (bold, args) = flag(&args, "--font-bold")?;
-    let (mono, args) = flag(&args, "--mono")?;
-    let (width, args) = number(&args, "--width", 390.0)?;
-    let (height, args) = number(&args, "--height", 844.0)?;
-    let (scale, args) = number(&args, "--scale", 2.0)?;
-    let Some(file) = args.first() else {
-        return Err("usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--snap <png>] [--tree <json>] [--script <json>] [--after <png>] [--after-tree <json>]".into());
-    };
-    let ir = read_ir(file)?;
+    let (mono, mut args) = flag(&args, "--mono")?;
+    let mut fallbacks = Vec::new();
+    while let Some(options) = take(&args, "--fallback")? {
+        fallbacks.push(options.value);
+        args = options.rest;
+    }
+    let file = args.into_iter().next().ok_or_else(|| usage.to_string())?;
+    let ir = read_ir(&file)?;
     let (font, index) = load_font(font)?;
     let mut host = inuit::Host::new(font, index)?;
     if let Some(path) = &bold {
@@ -158,7 +151,28 @@ fn render(args: &[String]) -> Result<(), String> {
         let font = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
         host.set_mono_font(font, 0).map_err(|error| format!("{path}: {error}"))?;
     }
-    host.set_folder(std::path::Path::new(file).parent().unwrap_or(std::path::Path::new(".")));
+    for path in fallbacks {
+        let font = std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?;
+        host.add_fallback(font, 0).map_err(|error| format!("{path}: {error}"))?;
+    }
+    host.set_folder(std::path::Path::new(&file).parent().unwrap_or(std::path::Path::new(".")));
+    Ok((file, ir, host))
+}
+
+/// Draws a screen headlessly: to a picture, an element tree, or both, and
+/// replays a script of taps and of typing. The screen as it stands after the
+/// script is drawn to `--after` and to `--after-tree`.
+fn render(args: &[String]) -> Result<(), String> {
+    let (context, args) = context(args)?;
+    let (snap, args) = flag(&args, "--snap")?;
+    let (tree, args) = flag(&args, "--tree")?;
+    let (after, args) = flag(&args, "--after")?;
+    let (after_tree, args) = flag(&args, "--after-tree")?;
+    let (script, args) = flag(&args, "--script")?;
+    let (width, args) = number(&args, "--width", 390.0)?;
+    let (height, args) = number(&args, "--height", 844.0)?;
+    let (scale, args) = number(&args, "--scale", 2.0)?;
+    let (file, ir, mut host) = read_screen(&args, "usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]... [--snap <png>] [--tree <json>] [--script <json>] [--after <png>] [--after-tree <json>]")?;
     let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
     eprintln!(
         "inuit: {} nodes, {} drawing records, {} warnings",
@@ -229,17 +243,10 @@ fn save_tree(frame: &inuit::Frame<'_>, path: &str) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 fn window(args: &[String]) -> Result<(), String> {
     let (context, args) = context(args)?;
-    let (font, args) = flag(&args, "--font")?;
     let (width, args) = number(&args, "--width", 390.0)?;
     let (height, args) = number(&args, "--height", 844.0)?;
-    let Some(file) = args.first() else {
-        return Err("usage: inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>]".into());
-    };
-    let path = std::path::Path::new(file);
-    let ir = read_ir(file)?;
-    let (font, index) = load_font(font)?;
-    let mut host = inuit::Host::new(font, index)?;
-    host.set_folder(path.parent().unwrap_or(std::path::Path::new(".")));
+    let (file, ir, host) = read_screen(&args, "usage: inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...")?;
+    let path = std::path::Path::new(&file);
     let title = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| file.to_string());
     inuit::show_in_window(host, ir, context, (width, height), title)
 }

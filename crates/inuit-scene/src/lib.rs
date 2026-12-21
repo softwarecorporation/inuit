@@ -210,7 +210,7 @@ pub fn build_cached<'a>(
         }
         if let Some(text) = laid.text {
             for glyph in text.glyphs {
-                let mask = masks.mask(glyph.glyph, style.font_size, style.font_weight, style.family, scratch)?;
+                let mask = masks.placed_mask(glyph, style.font_size, style.font_weight, style.family, scratch)?;
                 if mask.is_empty() {
                     continue;
                 }

@@ -1,7 +1,7 @@
 //! An atlas that keeps glyph masks for a host with `alloc`.
 
 use crate::raster::{self, Mask};
-use crate::{Face, FontError, GlyphMask, MaskSource, BOLD_FROM};
+use crate::{Face, FontError, GlyphMask, MaskSource, Placed, BOLD_FROM};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -22,7 +22,7 @@ pub struct AtlasPage {
 
 /// Glyph masks packed into square pages.
 ///
-/// Each mask is kept once for a glyph, a size, a weight and a family. Masks
+/// Each mask is kept once for a font, glyph, size, weight and family. Masks
 /// go into pages from left to right in rows, in the order they are first
 /// drawn. The sans font draws every text, and the monospace font draws the
 /// text of the monospace family when one was given.
@@ -32,7 +32,7 @@ pub struct Atlas<'f> {
     cursor_x: u32,
     cursor_y: u32,
     row_height: u32,
-    cache: BTreeMap<(Family, u16, u16, u16), GlyphMask>,
+    cache: BTreeMap<(Family, u16, u16, u16, u16), GlyphMask>,
     /// The sans font and the face of it that is drawn. A variable font gives
     /// every weight from here.
     sans: (&'f [u8], u32),
@@ -45,6 +45,8 @@ pub struct Atlas<'f> {
     mono: Option<(&'f [u8], u32)>,
     /// A face for each family and weight asked for so far.
     faces: Vec<(Family, u16, Face<'f>)>,
+    fallbacks: Vec<(&'f [u8], u32)>,
+    fallback_faces: BTreeMap<u16, Vec<Face<'f>>>,
 }
 
 impl<'f> Atlas<'f> {
@@ -82,7 +84,39 @@ impl<'f> Atlas<'f> {
             sans_variable: Face::new(data, index, 400).is_ok_and(|face| face.is_variable()),
             mono,
             faces: Vec::new(),
+            fallbacks: Vec::new(),
+            fallback_faces: BTreeMap::new(),
         }
+    }
+
+    /// Replaces the family fonts without changing fallback order.
+    pub fn set_family_fonts(&mut self, bold: Option<(&'f [u8], u32)>, mono: Option<(&'f [u8], u32)>) {
+        let mut next = Self::with_fonts(self.sans.0, self.sans.1, bold, mono, self.size);
+        next.fallbacks = core::mem::take(&mut self.fallbacks);
+        *self = next;
+    }
+
+    /// Appends a font without changing the numbers of already packed masks.
+    pub fn add_fallback(&mut self, data: &'f [u8], index: u32) -> Result<(), FontError> {
+        Face::new(data, index, 400)?;
+        if self.fallbacks.len() == usize::from(u16::MAX) {
+            return Err(FontError::BadFont);
+        }
+        self.fallbacks.push((data, index));
+        self.fallback_faces.clear();
+        Ok(())
+    }
+
+    /// The same faces serve both shaping and rasterization.
+    pub fn fallback_faces(&mut self, weight: u16) -> &[Face<'f>] {
+        if self.fallbacks.is_empty() {
+            return &[];
+        }
+        self.fallback_faces.entry(weight).or_insert_with(|| {
+            self.fallbacks.iter().map(|&(data, index)| {
+                Face::new(data, index, weight).expect("validated fallback font")
+            }).collect()
+        })
     }
 
     /// The pages drawn so far.
@@ -159,17 +193,19 @@ impl<'f> Atlas<'f> {
             top: mask.top,
         })
     }
-}
 
-impl<'a> MaskSource<'a> for Atlas<'_> {
-    fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+    fn mask_in(&mut self, fallback: u16, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
         // A size is kept to a sixteenth of a pixel, which is finer than any
         // mask differs by.
-        let key = (family, glyph, (px * 16.0 + 0.5) as u16, weight);
+        let key = (family, fallback, glyph, (px * 16.0 + 0.5) as u16, weight);
         if let Some(found) = self.cache.get(&key) {
             return Ok(*found);
         }
-        let face = self.face(family, weight).map_err(|_| Full { needed: 0 })?;
+        let face = if fallback == 0 {
+            self.face(family, weight).map_err(|_| Full { needed: 0 })?
+        } else {
+            self.fallback_faces(weight).get(usize::from(fallback - 1)).ok_or(Full { needed: 0 })?
+        };
         let outline = raster::outline(face, glyph, px, scratch)?;
         if outline.width == 0 || outline.height == 0 {
             self.cache.insert(key, GlyphMask::EMPTY);
@@ -179,5 +215,15 @@ impl<'a> MaskSource<'a> for Atlas<'_> {
         let packed = self.pack(&mask)?;
         self.cache.insert(key, packed);
         Ok(packed)
+    }
+}
+
+impl<'a> MaskSource<'a> for Atlas<'_> {
+    fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.mask_in(0, glyph, px, weight, family, scratch)
+    }
+
+    fn placed_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.mask_in(placed.fallback, placed.glyph, px, weight, family, scratch)
     }
 }

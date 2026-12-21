@@ -150,16 +150,31 @@ impl Frame<'_> {
 /// not open here and the next font is taken instead. A font named with
 /// `--font` is drawn as it is, Geist and Instrument Sans among others.
 pub fn system_font() -> Result<(Vec<u8>, u32), String> {
-    for path in ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"] {
-        let Ok(bytes) = std::fs::read(path) else { continue };
-        for index in 0..8 {
-            let Ok(face) = Face::new(&bytes, index, 400) else { break };
-            if !face.is_italic() && face.has_outlines() {
-                return Ok((bytes, index));
-            }
+    ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"]
+        .into_iter().find_map(read_system_face)
+        .ok_or_else(|| "no system font with readable outlines was found; pass --font with a TrueType or OpenType file".into())
+}
+
+/// Readable macOS fallback faces, in preference order. Try keyboard symbols
+/// first, then broad Unicode coverage, dingbats and finally ordinary text.
+pub fn system_fallbacks() -> Vec<(Vec<u8>, u32)> {
+    [
+        "/System/Library/Fonts/Apple Symbols.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/System/Library/Fonts/ZapfDingbats.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+    ].into_iter().filter_map(read_system_face).collect()
+}
+
+fn read_system_face(path: &str) -> Option<(Vec<u8>, u32)> {
+    let bytes = std::fs::read(path).ok()?;
+    for index in 0..8 {
+        let face = Face::new(&bytes, index, 400).ok()?;
+        if !face.is_italic() && face.has_outlines() {
+            return Some((bytes, index));
         }
     }
-    Err("no system font with readable outlines was found; pass --font with a TrueType or OpenType file".into())
+    None
 }
 
 /// Paints a frame with the processor and gives the picture, a row at a time.
@@ -467,12 +482,21 @@ impl Host {
         Ok(())
     }
 
+    /// Tries this face after the text's own font and all earlier fallbacks.
+    pub fn add_fallback(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
+        if !Face::new(&font, index, 400).is_ok_and(|face| face.has_outlines()) {
+            return Err("the fallback font has no readable outlines".into());
+        }
+        self.atlas.add_fallback(Box::leak(font.into_boxed_slice()), index)
+            .map_err(|_| "too many fallback fonts".into())
+    }
+
     /// Makes the atlas anew with the fonts the host has. The masks drawn so
     /// far are made again on the next frame.
     fn renew_atlas(&mut self) {
         let bold = self.bold.as_ref().map(|font| (font.data, font.index));
         let mono = self.mono.as_ref().map(|font| (font.data, font.index));
-        self.atlas = Atlas::with_fonts(self.sans.data, self.sans.index, bold, mono, 1024);
+        self.atlas.set_family_fonts(bold, mono);
     }
 
     /// Reads View IR with its context, lays it out and writes its records.
@@ -505,6 +529,7 @@ impl Host {
             sans: &mut self.sans,
             bold: self.bold.as_mut(),
             mono: self.mono.as_mut(),
+            atlas: &mut self.atlas,
             pictures: &mut self.pictures,
             held: screen.images,
             folder: &self.folder,
@@ -642,6 +667,7 @@ struct Measurer<'h> {
     sans: &'h mut Font,
     bold: Option<&'h mut Font>,
     mono: Option<&'h mut Font>,
+    atlas: &'h mut Atlas<'static>,
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
     held: &'h [ScreenImage<'h>],
     folder: &'h std::path::Path,
@@ -664,10 +690,10 @@ impl TextMeasurer for Measurer<'_> {
     ) -> Result<TextLayout<'a>, Full> {
         #[cfg(test)]
         MEASURED.with_borrow_mut(|calls| calls.push(text.to_owned()));
-        let bucket = weight.max(100).min(900);
-        let font = self.font(family, bucket);
+        let bucket = weight.clamp(100, 900);
+        let (font, atlas) = self.font_and_atlas(family, bucket);
         let face = font.face(bucket);
-        inuit_text::layout(face, text, px, max_width, scratch)
+        inuit_text::layout_with_fallbacks(face, atlas.fallback_faces(weight), text, px, max_width, scratch)
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
@@ -1045,13 +1071,14 @@ impl Measurer<'_> {
     /// [`inuit_text::BOLD_FROM`] or more and a bold font was given for a sans
     /// font that is not variable. A font the host has not been given gives way
     /// to the sans font, which draws a serif family too.
-    fn font(&mut self, family: Family, bucket: u16) -> &mut Font {
-        match family {
+    fn font_and_atlas(&mut self, family: Family, bucket: u16) -> (&mut Font, &mut Atlas<'static>) {
+        let font = match family {
             Family::Mono => self.mono.as_deref_mut().unwrap_or(&mut *self.sans),
             Family::Sans | Family::Serif if bucket >= inuit_text::BOLD_FROM && !self.sans.variable => {
                 self.bold.as_deref_mut().unwrap_or(&mut *self.sans)
             }
             Family::Sans | Family::Serif => &mut *self.sans,
-        }
+        };
+        (font, self.atlas)
     }
 }

@@ -297,7 +297,15 @@ it needs.
    row give an exact coverage along each scan. A variable font is set to the
    weight a text asks for. A host gives a sans font, a bold file for a sans font
    that is not variable and a monospace font; the family of a text says which of
-   them draws it.
+   them draws it. The host can append fallback faces with `Host::add_fallback`
+   or repeated `--fallback <file>` options to `render` and `window`. The list
+   starts empty. On macOS `system_fallbacks()` tries Apple Symbols for keyboard
+   signs, Arial Unicode for wider coverage, Zapf Dingbats for ornaments and
+   Helvetica for ordinary text, skipping files without readable outlines.
+   `inuit-text` borrows the faces. A placed glyph carries its fallback number
+   (zero for the main face) into the atlas key, since two faces can assign the
+   same number to different glyphs. The single-font guest keeps zero and its
+   cache format stays the same.
 6. **Pictures.** A picture comes from a file beside the screen, from a data
    address that holds it as base64 text, or from pixels the context holds. A PNG
    or a JPEG file is read by `inuit-image` without an operating system. The
@@ -388,8 +396,12 @@ with sorted keys and a new `id` for each change.
   them before it hands a key to the system's text input. Every other key goes
   through that text input, which is what makes the input methods of other
   scripts work.
-- **Text is shaped plainly.** Ligatures and marks are not applied. Pair
-  kerning is applied as the font holds it at its default position, so the
+- **Text is shaped plainly.** Ligatures and marks are not applied. For a
+  missing non-space character, the first fallback that maps it supplies the
+  glyph and advance before line breaking. Otherwise the main font supplies
+  them, including glyph zero when no face has the character. Spaces, the
+  baseline and line height stay with the main font. Only neighbours in the
+  same face kern. Kerning uses the font's default position, so the
   kerning of a variable font does not change with its weight. The variable form
   of the macOS system font has outlines that the font reader does not open, so
   the host takes the next font with readable outlines. A host that brings no

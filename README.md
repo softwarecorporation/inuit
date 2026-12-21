@@ -223,6 +223,23 @@ the other weights from `--font`. Text of the monospace family is drawn with
 `--mono`. The fonts under `examples/fonts` are under the SIL Open Font
 License, and `examples/fonts/README.md` says where each came from.
 
+Both `inuit render` and `inuit window` accept `--fallback <file>` more than
+once. For example, add `--fallback "/System/Library/Fonts/Apple Symbols.ttf"`
+on macOS to draw ⌘⌥⌃⎋⏎ with Geist. The text's own font comes first. For a
+missing non-space character the first fallback that has it supplies both the
+outline and the advance, so line breaks account for its width. If none has it,
+Inuit keeps the main font's missing glyph. Shaping is plain: pair kerning
+within a face, no ligatures or mark positioning.
+
+A program calls `host.add_fallback(bytes, index)?` in preference order. To
+use the readable fonts Inuit finds on macOS, opt in at host setup:
+
+```rust
+for (bytes, index) in inuit::system_fallbacks() {
+    host.add_fallback(bytes, index)?;
+}
+```
+
 The core also builds for a target with no operating system:
 
 ```sh
