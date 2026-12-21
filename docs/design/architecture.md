@@ -153,9 +153,11 @@ it needs.
    child fills the stack only where the stack's own size is fixed. A button
    lays its content out in a row, so a button is as wide as its label and its
    padding until the template asks for more. Text wraps at the
-   width offered to it, wherever it lies, and breaks inside a word that is
-   longer than a line. A row that is told to wrap continues on a second line
-   when it has no room.
+   width offered to it, wherever it lies, and breaks inside a word only when
+   the word is longer than a whole line. A row that is told to wrap continues
+   on a second line when it has no room, and so does any row for a text whose
+   longest word does not fit in the room left on the line: the text moves to
+   the next line whole.
 5. **Text.** `inuit-text` works in two stages. Shaping turns each character into
    a glyph and an advance, and moves it by the pair kerning the font holds for
    it and the glyph before it, read from `GPOS` or from the `kern` table. Line

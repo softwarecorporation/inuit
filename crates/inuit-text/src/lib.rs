@@ -349,6 +349,10 @@ pub struct Placed {
 pub struct TextLayout<'a> {
     /// The width of the widest line, in device pixels.
     pub width: f32,
+    /// The width of the widest run the text cannot break inside: its longest
+    /// word, or the longest piece of a word between two of its marks. A line
+    /// is narrower than this only when the run itself is longer than a line.
+    pub min_width: f32,
     /// The height of the text, in device pixels.
     pub height: f32,
     /// The number of lines.
@@ -356,6 +360,12 @@ pub struct TextLayout<'a> {
     /// The glyphs in reading order.
     pub glyphs: &'a [Placed],
 }
+
+/// A line that is wider than its room by less than this many device pixels
+/// fits. The layout engine often gives a text the width it measured for it a
+/// moment before, and that width comes back a rounding step smaller than the
+/// text: the last letter must not move to a new line for that.
+const FITS: f32 = 0.01;
 
 /// One character after shaping.
 #[derive(Clone, Copy, Debug, Default)]
@@ -373,8 +383,10 @@ struct Shaped {
 
 /// Lays out `text` in a font of `px` device pixels per em.
 ///
-/// A line is at most `max_width` device pixels wide. [`f32::INFINITY`] lets
-/// every line grow. The height of a line is the height the font gives it.
+/// A line is at most `max_width` device pixels wide, give or take a rounding
+/// step. [`f32::INFINITY`] lets every line grow. The height of a line is the
+/// height the font gives it. A word is broken only when it is longer than a
+/// line; [`TextLayout::min_width`] is the widest run that is kept whole.
 pub fn layout<'a>(
     face: &Face<'_>,
     text: &str,
@@ -412,6 +424,24 @@ pub fn layout<'a>(
         shaped.push(scratch, Shaped { glyph, advance, space, soft, newline, ..Shaped::default() })?;
     }
 
+    // The widest run the text cannot break inside, measured before any line
+    // is broken: a word, or a piece of a word between two of its marks.
+    let mut min_width = 0.0f32;
+    let mut piece = 0.0f32;
+    for item in shaped.as_slice() {
+        if item.newline || item.space {
+            min_width = min_width.max(piece);
+            piece = 0.0;
+            continue;
+        }
+        piece += item.advance;
+        if item.soft {
+            min_width = min_width.max(piece);
+            piece = 0.0;
+        }
+    }
+    let min_width = min_width.max(piece);
+
     let mut line = 0u32;
     let mut line_start = 0usize;
     let mut word_start = 0usize;
@@ -434,7 +464,10 @@ pub fn layout<'a>(
             cut = None;
             continue;
         }
-        if pen + item.advance > max_width && index > line_start {
+        // A line that exceeds its room by less than [`FITS`] still fits: the
+        // room is often the text's own width come back through the layout
+        // engine, a rounding step smaller.
+        if pen + item.advance > max_width + FITS && index > line_start {
             if word_start > line_start {
                 // The word moves to the next line whole, and the space before
                 // it stays behind on the line above.
@@ -502,7 +535,7 @@ pub fn layout<'a>(
             Placed { glyph: item.glyph, x: item.x, baseline: item.line as f32 * line_height + ascent },
         )?;
     }
-    Ok(TextLayout { width: widest, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice() })
+    Ok(TextLayout { width: widest, min_width, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice() })
 }
 
 /// Something that measures text for the layout engine.
@@ -761,6 +794,44 @@ mod tests {
         shared::<Face<'_>>();
         fn moved<T: Send>() {}
         moved::<Face<'_>>();
+    }
+
+    #[test]
+    fn a_text_measured_again_at_its_own_width_keeps_its_line() {
+        let Some(data) = font() else { return };
+        let face = Face::new(&data, 0, 400).unwrap();
+        let mut buffer = [0u8; 8192];
+        let mut scratch = Scratch::new(&mut buffer);
+        // The layout engine sizes a text to its width and measures it again at
+        // that width. With padding around the text, the room comes back a
+        // rounding step smaller than the text, and the last letter must not
+        // move to a new line for that.
+        let whole = layout(&face, "Open the box", 20.0, f32::INFINITY, &mut scratch).unwrap();
+        let a_step_smaller = f32::from_bits(whole.width.to_bits() - 1);
+        let again = layout(&face, "Open the box", 20.0, a_step_smaller, &mut scratch).unwrap();
+        assert_eq!(again.lines, 1, "{}", again.width);
+        // A line that is really too narrow still breaks, at its last space.
+        let narrow = layout(&face, "Open the box", 20.0, whole.width - 2.0, &mut scratch).unwrap();
+        assert_eq!(narrow.lines, 2);
+    }
+
+    #[test]
+    fn the_widest_word_is_named_and_a_word_breaks_only_when_longer_than_a_line() {
+        let Some(data) = font() else { return };
+        let face = Face::new(&data, 0, 400).unwrap();
+        let mut buffer = [0u8; 8192];
+        let mut scratch = Scratch::new(&mut buffer);
+        let text = layout(&face, "aaa bbbbb", 20.0, f32::INFINITY, &mut scratch).unwrap();
+        let word = layout(&face, "bbbbb", 20.0, f32::INFINITY, &mut scratch).unwrap();
+        assert!((text.min_width - word.width).abs() < 0.001, "{}", text.min_width);
+        // A word that fits in a line is kept whole, however little room is
+        // left for it beside the word before: it moves to the next line.
+        let moved = layout(&face, "aaa bbbbb", 20.0, text.min_width + 1.0, &mut scratch).unwrap();
+        assert_eq!(moved.lines, 2);
+        assert!((moved.width - text.min_width).abs() < 0.001, "{}", moved.width);
+        // A word longer than a line is broken, and is the one run not kept.
+        let broken = layout(&face, "aaaaaaaaaaaaaaaaaaaa", 20.0, 60.0, &mut scratch).unwrap();
+        assert!(broken.lines > 1 && broken.min_width > 60.0, "{} {}", broken.lines, broken.min_width);
     }
 }
 
