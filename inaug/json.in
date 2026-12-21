@@ -1,0 +1,332 @@
+import "./scratch.in";
+
+// The strings of the reader for JSON, written in Inauguration.
+//
+// This is `Reader::string` and `hex4` of crates/inuit-core/src/json.rs, written
+// again in Inauguration so that Rust can call them through C and compare every
+// result. A string with escapes is written to an arena, so this file imports
+// inaug/scratch.in: the compiler puts the functions of both files into one
+// library, and a library cannot call another.
+//
+// A string is read from the byte at `at` of the source. A string with no escape
+// is borrowed from the source. A string with an escape is written to the arena
+// as the Rust writes it: to a block of four bytes that doubles when it is full,
+// the bytes written so far being copied into the new block. The arena holds the
+// same bytes afterwards, also when the string turns out to be malformed.
+//
+// The caller lends the arena, two words at `out` and one word at `after`.
+// Nothing else is written and nothing is allocated.
+//
+// The function returns 0 when it has read a string: `out[0]` holds its address
+// and `out[1]` its length in bytes, and `after[0]` is the position after the
+// closing quote. It returns 1 when the source is not JSON at the byte that
+// `after[0]` names, and 2 when the string is malformed at the byte that
+// `after[0]` names, as `JsonError::Syntax` and `JsonError::BadString` do in the
+// Rust. It returns 3 when the arena has not the room: `out[0]` is 0, `out[1]`
+// is the size the arena needed, and `after[0]` is the position after the closing
+// quote.
+
+// The byte at `p`, which must lie inside memory the caller lent.
+fn json-byte-at(p: Int) -> Int {
+  return load8(p);
+}
+
+// True when the `len` bytes at `text` are UTF-8, and false when they are not
+// or when there is no text at all.
+//
+// The first continuation has tighter bounds for overlong encodings, surrogates
+// and values above U+10FFFF. Later ones always span 0x80..0xBF.
+fn json-utf8(text: Int, len: Int) -> Int {
+  if text == 0 && len != 0 {
+    return 0;
+  }
+  let at = 0;
+  while at < len {
+    let lead = load8(text + at);
+    at = at + 1;
+    if lead >= 128 {
+      if lead < 194 || lead > 244 {
+        return 0;
+      }
+      let count = 1;
+      let low = 128;
+      let high = 191;
+      if lead >= 240 {
+        count = 3;
+        if lead == 240 {
+          low = 144;
+        } else if lead == 244 {
+          high = 143;
+        }
+      } else if lead >= 224 {
+        count = 2;
+        if lead == 224 {
+          low = 160;
+        } else if lead == 237 {
+          high = 159;
+        }
+      }
+      if at + count > len {
+        return 0;
+      }
+      while count > 0 {
+        let byte = load8(text + at);
+        if byte < low || byte > high {
+          return 0;
+        }
+        low = 128;
+        high = 191;
+        at = at + 1;
+        count = count - 1;
+      }
+    }
+  }
+  return 1;
+}
+
+// The value of four hexadecimal digits at `pos` of the `len` bytes at `raw`,
+// or -1 when there are not four bytes there or one of them is not such a digit.
+fn json-hex4(raw: Int, len: Int, pos: Int) -> Int {
+  if pos + 4 > len {
+    return 0 - 1;
+  }
+  let value = 0;
+  let at = pos;
+  while at < pos + 4 {
+    let byte = json-byte-at(raw + at);
+    let digit = 0 - 1;
+    if byte >= 48 && byte <= 57 {
+      digit = byte - 48;
+    } else {
+      // A letter matches in either case.
+      let letter = byte | 32;
+      if letter < 97 || letter > 102 {
+        return 0 - 1;
+      }
+      digit = letter - 97 + 10;
+    }
+    value = value * 16 + digit;
+    at = at + 1;
+  }
+  return value;
+}
+
+// Gives the list of `count` bytes whose block is `block` a block twice the
+// size, and copies the bytes into it, as `ScratchVec` does in the Rust. Returns
+// the new block, or 0 when the arena has not the room, with the size it needed
+// through `needed`.
+fn json-grow(arena: Int, block: Int, count: Int, needed: Int) -> Int {
+  let next = inuit-scratch-alloc(arena, count + count, 1, needed);
+  if next == 0 {
+    return 0;
+  }
+  let at = 0;
+  while at < count {
+    // The byte is read into its own place before the store: on the Mac
+    // Inauguration `0.9.322` loses the first argument of a call when the second
+    // is a call.
+    let byte = json-byte-at(block + at);
+    store8(next + at, byte);
+    at = at + 1;
+  }
+  return next;
+}
+
+fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out: Int) -> Int {
+  if at >= len {
+    after[0] = at;
+    return 1;
+  }
+  if json-byte-at(source + at) != 34 {
+    after[0] = at;
+    return 1;
+  }
+
+  // The string runs from the byte after its opening quote to its closing
+  // quote. A backslash takes the byte after it, whatever that byte is.
+  let start = at + 1;
+  let pos = start;
+  let escaped = 0;
+  let closed = 0;
+  while closed == 0 {
+    if pos >= len {
+      after[0] = pos;
+      return 1;
+    }
+    let byte = json-byte-at(source + pos);
+    if byte == 34 {
+      closed = 1;
+    } else if byte == 92 {
+      escaped = 1;
+      if pos + 1 >= len {
+        after[0] = pos + 1;
+        return 1;
+      }
+      pos = pos + 2;
+    } else if byte < 32 {
+      // A control byte may not be in a string as it is.
+      after[0] = pos;
+      return 2;
+    } else {
+      pos = pos + 1;
+    }
+  }
+  let raw = source + start;
+  let raw-len = pos - start;
+  let stop = pos + 1;
+
+  // A string with no escape is borrowed from the source, when it is UTF-8.
+  if escaped == 0 {
+    if json-utf8(raw, raw-len) == 0 {
+      after[0] = start;
+      return 2;
+    }
+    out[0] = raw;
+    out[1] = raw-len;
+    after[0] = stop;
+    return 0;
+  }
+
+  // The Rust keeps the bytes of the string in a list that starts with room
+  // for four bytes.
+  let block = inuit-scratch-alloc(arena, 4, 1, out + 8);
+  if block == 0 {
+    out[0] = 0;
+    after[0] = stop;
+    return 3;
+  }
+  let room = 4;
+  let count = 0;
+  pos = 0;
+  while pos < raw-len {
+    let byte = json-byte-at(raw + pos);
+    if byte != 92 {
+      if count == room {
+        block = json-grow(arena, block, count, out + 8);
+        if block == 0 {
+          out[0] = 0;
+          after[0] = stop;
+          return 3;
+        }
+        room = room + room;
+      }
+      store8(block + count, byte);
+      count = count + 1;
+      pos = pos + 1;
+    } else {
+      let escaped = json-byte-at(raw + pos + 1);
+      pos = pos + 2;
+      // Seven escapes stand for one byte each.
+      let plain = 0 - 1;
+      if escaped == 34 || escaped == 92 || escaped == 47 {
+        plain = escaped;
+      } else if escaped == 98 {
+        plain = 8;
+      } else if escaped == 102 {
+        plain = 12;
+      } else if escaped == 110 {
+        plain = 10;
+      } else if escaped == 114 {
+        plain = 13;
+      } else if escaped == 116 {
+        plain = 9;
+      }
+      if plain >= 0 {
+        if count == room {
+          block = json-grow(arena, block, count, out + 8);
+          if block == 0 {
+            out[0] = 0;
+            after[0] = stop;
+            return 3;
+          }
+          room = room + room;
+        }
+        store8(block + count, plain);
+        count = count + 1;
+      } else {
+        // Every other escape is \u, which names a character by four
+        // hexadecimal digits.
+        if escaped != 117 {
+          after[0] = start + pos - 1;
+          return 2;
+        }
+        let point = json-hex4(raw, raw-len, pos);
+        if point < 0 {
+          after[0] = start + pos;
+          return 2;
+        }
+        pos = pos + 4;
+        if point >= 0xd800 && point < 0xdc00 {
+          // A high surrogate is half of a character and must be followed by
+          // a low one.
+          if pos + 2 > raw-len || json-byte-at(raw + pos) != 92 || json-byte-at(raw + pos + 1) != 117 {
+            after[0] = start + pos;
+            return 2;
+          }
+          let low = json-hex4(raw, raw-len, pos + 2);
+          if low < 0 {
+            after[0] = start + pos + 2;
+            return 2;
+          }
+          pos = pos + 6;
+          if low < 0xdc00 || low >= 0xe000 {
+            after[0] = start + pos;
+            return 2;
+          }
+          point = 0x10000 + ((point - 0xd800) << 10) + (low - 0xdc00);
+        } else if point >= 0xdc00 && point < 0xe000 {
+          // A low surrogate alone names no character.
+          after[0] = start + pos;
+          return 2;
+        }
+        // A character takes one byte to four: one below U+0080, two below
+        // U+0800, three below U+10000 and four above.
+        let size = 1;
+        if point >= 0x80 {
+          size = 2;
+        }
+        if point >= 0x800 {
+          size = 3;
+        }
+        if point >= 0x10000 {
+          size = 4;
+        }
+        let step = 0;
+        while step < size {
+          let shift = (size - 1 - step) * 6;
+          let byte = 128 | ((point >> shift) & 63);
+          if step == 0 {
+            byte = point >> shift;
+            if size == 2 {
+              byte = byte | 192;
+            } else if size == 3 {
+              byte = byte | 224;
+            } else if size == 4 {
+              byte = byte | 240;
+            }
+          }
+          if count == room {
+            block = json-grow(arena, block, count, out + 8);
+            if block == 0 {
+              out[0] = 0;
+              after[0] = stop;
+              return 3;
+            }
+            room = room + room;
+          }
+          store8(block + count, byte);
+          count = count + 1;
+          step = step + 1;
+        }
+      }
+    }
+  }
+  if json-utf8(block, count) == 0 {
+    after[0] = start;
+    return 2;
+  }
+  out[0] = block;
+  out[1] = count;
+  after[0] = stop;
+  return 0;
+}
