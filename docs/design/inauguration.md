@@ -1079,8 +1079,27 @@ does not count a digit left out below the kept ones fails the test on its first
 midpoint with a digit far beyond it. Without the library the test prints one
 line and passes.
 
+**In the code of the guest.** The same cases are compared as the compiler
+writes them for `x86_64-unknown-none`, in
+[`inauguration-decimal-guest.rs`](../../crates/inuit-abi/tests/inauguration-decimal-guest.rs).
+It uses the harness under [The entry of the guest moved
+too](#the-entry-of-the-guest-moved-too), which reads a case of this piece in its
+kind 16: it lends the port the text and 40 words of work and compares the bits
+the port gives. One case in ten is read. All 99,170 cases run with no
+difference, with the installed compiler and with the newer one.
+
+The first choice of one case in ten took every tenth string. A midpoint gives
+its five strings one after another, so the four around each midpoint were
+passed over together, and a port which does not count a digit left out below
+the kept ones passed the comparison in the guest while it failed on this Mac.
+The choice is now left to a second generator, so that each string has the same
+chance. With that fault in the port, 441 of the 99,170 cases differ. Without
+the compiler `in`, without `clang` or without an x86_64 runtime the test prints
+one line and passes.
+
 ```sh
 cargo test -p inuit-core --test inauguration-decimal -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-decimal-guest -j 2 -- --nocapture
 ```
 
 ### What Inauguration could not do

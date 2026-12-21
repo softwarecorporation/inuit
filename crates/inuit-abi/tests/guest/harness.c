@@ -146,13 +146,14 @@ typedef Word Math6(Word, Word, Word, Word, Word, Word);
 typedef Word MathMeet(Word, Word, Word, Word, Word, Word, Word, Word, Word *);
 typedef Word MathInflate(Word, Word, Word, Word, Word, Word, Word *);
 typedef size_t Hidden(uint32_t *records, size_t count, size_t *starts, size_t runs);
+typedef int64_t Decimal(const uint8_t *text, size_t len, Word *work, size_t room);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
-    "inuit-scene-hidden"
+    "inuit-scene-hidden", "inuit-decimal-read"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -220,6 +221,12 @@ static const char *math_functions[] = {
 // a later solid rectangle hides, and rewrites the starts of the runs of
 // records. Its case has a loop of its own too.
 enum { HIDDEN = 15 };
+
+// Kind 16 reads a decimal as the Rust does and gives the 32 bits of the nearest
+// number, or -1 when the Rust refuses the text. The harness lends it the text
+// in a block that begins at a multiple of eight bytes and 40 words of work. Its
+// case has a loop of its own too.
+enum { DECIMAL = 16 };
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -886,6 +893,41 @@ static int hidden_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Runs the cases of kind 16 and returns 1 when any of them differs. A case
+// gives the length of the text, the text in a block whose size is a multiple of
+// eight bytes, and what the Rust gives: the 32 bits of the number or -1. The
+// words of work beyond the 40 lent hold a mark before the call and must still
+// hold it after.
+static int decimal_cases(Span object, Span cases, uint32_t count) {
+    Decimal *read = load(object, functions[DECIMAL]);
+    const Word MARK = UINT64_C(0x5a5a5a5a5a5a5a5a);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word len, expected;
+        memcpy(&len, take(&cases, sizeof len), sizeof len);
+        size_t block = ((size_t)len + 7) & ~(size_t)7;
+        Bytes text = take(&cases, block);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        uint8_t *copy = malloc(block ? block : 8);
+        static Word work[64];
+        if (!copy) fail("cannot allocate the text");
+        memset(copy, 0, block ? block : 8);
+        memcpy(copy, text, len);
+        for (int w = 0; w < 64; ++w) work[w] = MARK;
+        int64_t got = read(copy, len, work, 40);
+        int same = got == (int64_t)expected;
+        for (int w = 40; same && w < 64; ++w) same = work[w] == MARK;
+        if (!same && ++differed == 1) {
+            fprintf(stderr, "inuit-decimal-read case %u (%zu bytes): got %" PRId64 ", expected %" PRId64 "\n",
+                    i + 1, (size_t)len, got, (int64_t)expected);
+        }
+        free(copy);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, DECIMAL, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -903,6 +945,7 @@ int main(int argc, char **argv) {
     if (kind == FLOAT) return float_cases(read_file(argv[1]), cases, count);
     if (kind == MATH) return math_cases(read_file(argv[1]), cases, count);
     if (kind == HIDDEN) return hidden_cases(read_file(argv[1]), cases, count);
+    if (kind == DECIMAL) return decimal_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
