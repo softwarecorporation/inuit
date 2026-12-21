@@ -1,0 +1,8 @@
+if {selected}
+  div flex flex-row items-center justify-center rounded-[4px] bg-[#e4e4e7]
+    span text-[12px] text-[#18181b]
+      "{title}"
+else
+  div flex flex-row items-center justify-center rounded-[4px] bg-[#414147]
+    span text-[12px] text-[#ededf0]
+      "{title}"

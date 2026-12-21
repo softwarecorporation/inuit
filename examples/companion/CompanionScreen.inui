@@ -1,0 +1,26 @@
+# Atlas: select a trail or guide and inspect the resulting event.
+list inset
+  section
+    span text-xl font-semibold
+      "{title}"
+    span text-zinc-600
+      "{subtitle}"
+    span text-xs text-#17685a
+      "{linkStatus}"
+    span font-semibold text-xs text-#18463d
+      "{itemsTitle}"
+    for item in {items}
+      button @click="choose:{item.id}"
+        hstack gap-3
+          span text-#123a32 font-medium
+            "{item.label}"
+          spacer
+          span text-sm text-#51655e
+            "{item.tag}"
+  section header="Activity log"
+    for entry in {log}
+      vstack gap-2
+        span text-xs text-#17685a
+          "{entry.caption}"
+        span text-sm
+          "{entry.json}"

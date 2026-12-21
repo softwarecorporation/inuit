@@ -1,0 +1,10 @@
+[package]
+name = "inuit-crepus"
+description = "Lowers an .inui file in the Crepus format to View IR, on a host with a standard library"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+crepuscularity-core.workspace = true
+crepuscularity-native.workspace = true
+serde_json.workspace = true
