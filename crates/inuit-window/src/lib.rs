@@ -41,7 +41,7 @@ pub enum Key {
     SelectAll,
     /// A named shortcut, such as `shift+cmd+k`. This event changes no text.
     /// The view sends any resulting edit separately.
-    Command(String),
+    Command(Chord),
 }
 
 impl Key {
@@ -55,6 +55,29 @@ impl Key {
         }
         chord.push_str(&name.to_lowercase());
         chord
+    }
+}
+
+/// A shortcut by two names, so that it survives a change of keyboard layout.
+///
+/// `name` is what the key gives in the keyboard layout that is active, so it
+/// changes with the layout: on a Russian layout it is `shift+к` where the
+/// layout of the United States gives `shift+k`. `physical` is the same key by
+/// its place on the keyboard, with the same modifiers, and it is the name a
+/// program keeps, as a hotkey does. It is `None` for a key whose place the
+/// layout of the United States has no name for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chord {
+    pub name: String,
+    pub physical: Option<String>,
+}
+
+impl Chord {
+    /// A shortcut that a script names. A script writes a name that needs no
+    /// keyboard layout, so the key has that name by its place as well.
+    pub fn named(name: impl Into<String>) -> Self {
+        let name = name.into();
+        Self { physical: Some(name.clone()), name }
     }
 }
 

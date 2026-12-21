@@ -51,7 +51,12 @@ composition. The four arrow keys are key events for the program, `up`, `down`,
 program. Left and right also move the caret of the field that has the focus.
 The view reports shortcuts before editing. It uses the lowercase character
 from `charactersIgnoringModifiers` or a physical key name such as `space`,
-`page-up` or `f12`. Scripts and the view put held modifiers in the order
+`page-up` or `f12`. Every line of a key also carries `physical`, the same key
+by its place on the keyboard with the same modifiers, as `shift+k` for the key
+that a Russian layout names `к`: the places are the key codes of Apple, read as
+the layout of the United States names them, and a program that keeps a shortcut
+keeps that name. A key with no such name has no `physical`.
+Scripts and the view put held modifiers in the order
 `ctrl`, `alt`, `shift`, `cmd`. Command and Control do not insert characters.
 Command arrows move to an end of the field. Option still passes printable
 keys to AppKit for text entry. With `INUIT_TRACE_KEYS` set, the view says each key it

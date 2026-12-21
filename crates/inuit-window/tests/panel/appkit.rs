@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use inuit_gpu::Source;
 use inuit_scene::DrawRecord;
-use inuit_window::{Frames, Input, Key, attach};
+use inuit_window::{Chord, Frames, Input, Key, attach};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, define_class, msg_send};
@@ -197,7 +197,7 @@ pub(super) fn run() {
     assert!(attached.draw());
     assert!(!attached.draw(), "a control character drew nothing");
     let last = asked.borrow().last().cloned().expect("a frame was asked for");
-    assert_eq!(last.3, vec![Input::Key(Key::Down), Input::Key(Key::Command("cmd+k".into()))]);
+    assert_eq!(last.3, vec![Input::Key(Key::Down), Input::Key(Key::Command(Chord::named("cmd+k")))]);
 
     attached.detach();
     assert_eq!(parent.subviews().count(), 0);

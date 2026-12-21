@@ -14,7 +14,7 @@
 use inuit_core::edit::{self, Field, Move};
 use inuit_core::scratch::Scratch;
 use inuit_core::tree::{Kind, Selection};
-use inuit_window::{Input, Key};
+use inuit_window::{Chord, Input, Key};
 use serde_json::{json, Value};
 
 use crate::Frame;
@@ -471,7 +471,7 @@ fn shortcut(mut name: &str) -> Option<String> {
 
 pub fn command_line(name: &str) -> Option<Value> {
     if let Some(chord) = shortcut(name) {
-        return key_line(&Key::Command(chord));
+        return key_line(&Key::Command(Chord::named(chord)));
     }
     let (_, key) = COMMANDS.iter().find(|(command, _)| *command == name)?;
     key_line(key)
@@ -494,20 +494,35 @@ pub(crate) fn captured_line(input: &Input) -> Option<Value> {
         Input::Key(key) => return key_line(key),
         _ => return None,
     };
-    key_line(&Key::Command(name))
+    key_line(&Key::Command(Chord::named(name)))
 }
 
 /// The line for a key that is not text. An arrow is named the same whether
 /// Shift extends the selection or not.
+///
+/// The line names the key by its place on the keyboard as well, when it has
+/// such a name, so that a program keeps a shortcut through a change of
+/// keyboard layout. A key that a script names, or that has no other name than
+/// its place, has the same name by its place.
 pub(crate) fn key_line(key: &Key) -> Option<Value> {
-    if let Key::Command(name) = key {
-        return Some(json!({ "type": "key", "key": name }));
+    if let Key::Command(chord) = key {
+        return Some(key_line_of(&chord.name, chord.physical.as_deref()));
     }
     let (name, _) = COMMANDS.iter().find(|(_, command)| match (command, key) {
         (Key::Move { to, .. }, Key::Move { to: other, .. }) => to == other,
         _ => *command == *key,
     })?;
-    Some(json!({ "type": "key", "key": name }))
+    Some(key_line_of(name, Some(name)))
+}
+
+/// The line of a key: its name, and the name of its place on the keyboard
+/// when the key has one.
+fn key_line_of(name: &str, physical: Option<&str>) -> Value {
+    let mut line = json!({ "type": "key", "key": name });
+    if let Some(physical) = physical {
+        line["physical"] = json!(physical);
+    }
+    line
 }
 
 /// Replays one step of a script that types into a field, and gives the change
