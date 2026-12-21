@@ -62,6 +62,25 @@ fn keycap() -> Request {
 }
 
 #[test]
+fn a_long_label_draws_through_the_host_interface() {
+    let mut r = keycap();
+    r.screen = input(br#"{"version":7,"root":[{"kind":"text","bind":"title"}]}"#);
+    let title = "x".repeat(10_000);
+    let context = format!(r#"{{"title":"{title}"}}"#);
+    r.context = Bytes { data: context.as_ptr(), len: context.len() };
+    let mut out = Report::default();
+    // The context and both output buffers stay live until the final call.
+    assert_eq!(unsafe { inuit_host_render(&r, &mut out) }, NO_ROOM);
+    let mut png = vec![0; out.png_len];
+    let mut tree = vec![0; out.tree_len];
+    r.png = Buffer { data: png.as_mut_ptr(), capacity: png.len() };
+    r.tree = Buffer { data: tree.as_mut_ptr(), capacity: tree.len() };
+    assert_eq!(unsafe { inuit_host_render(&r, &mut out) }, 0);
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(std::str::from_utf8(&tree).unwrap().contains(&title));
+}
+
+#[test]
 fn one_byte_short_writes_neither_output_and_exact_retry_fits() {
     let mut r = keycap();
     let mut out = Report::default();
