@@ -9,31 +9,65 @@ struct InuitHostApp: App {
     }
 
     var body: some Scene {
-        // A phone screen is 844 points tall. The window holds two of them side
-        // by side, with the log of events to their right.
+        // The window opens wide enough for both screens side by side, and a
+        // narrower window, as a phone in portrait is, shows one screen at a time.
         WindowGroup {
             HostScreen()
                 .environment(\.colorScheme, .light)
-                .frame(minWidth: 1180, minHeight: 940)
         }
         .defaultSize(width: 1180, height: 940)
     }
 }
 
-/// The screens and the log of their events.
+/// The bundled template and initial data for each example.
+enum ExampleScreen: String, CaseIterable {
+    case companion = "CompanionScreen"
+    case pairing = "PairingScreen"
+
+    /// How the control of the narrow layout names it.
+    var title: String {
+        self == .pairing ? "Pairing" : "Companion"
+    }
+
+    /// The name of the JSON file that holds the data the screen starts with.
+    var data: String {
+        self == .pairing ? "pairing" : "context"
+    }
+}
+
+/// The screens and the log of their events: side by side where the window is
+/// wide enough, and one at a time above the log where it is not.
 struct HostScreen: View {
     @StateObject private var log = Log()
+    @State private var shown: ExampleScreen = .companion
 
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            InuitScreen(screen: "CompanionScreen", data: Log.data("context"), onEvent: log.receive)
-                .frame(width: 390, height: 844)
-            InuitScreen(screen: "PairingScreen", data: Log.data("pairing"), onEvent: log.receive)
-                .frame(width: 390, height: 844)
-            EventLog(lines: log.lines)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(ExampleScreen.allCases, id: \.self) { screen in
+                    InuitScreen(screen: screen.rawValue, data: Log.data(screen.data), onEvent: log.receive)
+                        .frame(width: 390, height: 844)
+                }
+                EventLog(lines: log.lines)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .padding(16)
+            ScrollView {
+                VStack(spacing: 16) {
+                    Picker("Screen", selection: $shown) {
+                        ForEach(ExampleScreen.allCases, id: \.self) { screen in
+                            Text(screen.title).tag(screen)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    InuitScreen(screen: shown.rawValue, data: Log.data(shown.data), onEvent: log.receive)
+                        .frame(height: 844)
+                    EventLog(lines: log.lines)
+                        .frame(minHeight: 240)
+                }
+                .padding(16)
+            }
         }
-        .padding(16)
         .background(Color(white: 0.93))
     }
 }

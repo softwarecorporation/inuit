@@ -13,18 +13,26 @@
 
 use core::ffi::c_char;
 use core::ffi::c_void;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use inuit::{Host, ScreenFrames, ScreenHandle};
+use inuit_core::scratch::Scratch;
+use inuit_core::read_view_ir;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 
 use crate::view::{self, Attached};
 
-use crate::interface::{BAD_DATA, DRAWN, UNCHANGED, Event, Fonts};
+use crate::interface::{BAD_DATA, DRAWN, UNCHANGED, Event, Fonts, Rect};
 
 /// A screen shown in a view of a program, as the header's `inuit_view`.
 pub struct View {
     shown: Attached,
     handle: ScreenHandle,
+    /// Set when the view is detached. A frame that was being drawn at that
+    /// moment may still go through the rest of its input, and the program must
+    /// not hear of it.
+    ended: Rc<Cell<bool>>,
 }
 
 /// The bytes a pointer and a length name, or none when the pointer is null or
@@ -110,17 +118,27 @@ pub unsafe extern "C" fn inuit_ios_attach(
         )
     };
     let rect = CGRect { origin: CGPoint { x: frame.x as f64, y: frame.y as f64 }, size: CGSize { width: frame.width as f64, height: frame.height as f64 } };
+    let ended = Rc::new(Cell::new(false));
     let made: Result<ScreenFrames, String> = screen.ok_or_else(|| "the screen is missing: give Inuit an .inui file".to_string()).and_then(|screen| {
         let host = host(fonts)?;
         // An `.inui` file is lowered here. Anything else is View IR as JSON.
         let screen = match std::str::from_utf8(screen) {
             Ok(template) if !template.trim_start().starts_with('{') => ScreenFrames::new(host, template, b"{}"),
-            // View IR was lowered already, so it is read as it is. It takes the
-            // focus when it opens, as a template does.
-            _ => Ok(ScreenFrames::from_ir(host, screen.to_vec(), b"{}")?.autofocus()),
+            // View IR was lowered already, so it is read as it is, and it is
+            // read once here: a document Inuit cannot draw is refused now, and
+            // not by its first frame. It takes the focus when it opens, as a
+            // template does.
+            _ => {
+                readable(screen)?;
+                Ok(ScreenFrames::from_ir(host, screen.to_vec(), b"{}")?.autofocus())
+            }
         }?;
+        let ended = Rc::clone(&ended);
         Ok(screen
             .on_event(move |line| {
+                if ended.get() {
+                    return;
+                }
                 if let Some(event) = event {
                     // SAFETY: the program gave the callback to be called with its own `user`.
                     unsafe { event(user, line.as_ptr(), line.len()) };
@@ -137,11 +155,24 @@ pub unsafe extern "C" fn inuit_ios_attach(
     };
     let handle = screen.handle();
     match view::attach(parent, rect, Box::new(screen)) {
-        Ok(shown) => Box::into_raw(Box::new(View { shown, handle })),
+        Ok(shown) => Box::into_raw(Box::new(View { shown, handle, ended })),
         Err(reason) => {
             fail(error, error_capacity, &reason);
             core::ptr::null_mut()
         }
+    }
+}
+
+/// Reads View IR as a frame does, so that a screen Inuit cannot draw is
+/// refused when it is attached and not at its first frame. A binding that
+/// names data the program has not given yet is no fault of the screen: every
+/// frame reads the screen again with the data.
+fn readable(ir: &[u8]) -> Result<(), String> {
+    // As much memory as a host draws a frame in.
+    let mut arena = vec![0u8; 4 * 1024 * 1024];
+    match read_view_ir(ir, Some(b"{}"), 1.0, &mut Scratch::new(&mut arena)) {
+        Ok(_) | Err(inuit_core::ReadError::UnsupportedExpression { .. }) => Ok(()),
+        Err(error) => Err(format!("the screen is not View IR that Inuit can read: {error}")),
     }
 }
 
@@ -168,7 +199,10 @@ pub unsafe extern "C" fn inuit_ios_set_data(view: *mut View, data: *const u8, le
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_ios_detach(view: *mut View) {
-    if !view.is_null() {
-        drop(unsafe { Box::from_raw(view) });
+    if view.is_null() {
+        return;
     }
+    let view = unsafe { Box::from_raw(view) };
+    view.ended.set(true);
+    drop(view);
 }
