@@ -1,0 +1,546 @@
+//! Gives every node of a screen its rectangle.
+//!
+//! A stack lays its children out along its main axis with a gap between them.
+//! A child with a fixed size keeps it. A child that grows shares out the room
+//! that is left. Every other child is as large as its content. Across the main
+//! axis a child sits at the start, in the middle, at the end, or it stretches
+//! to the full width or height.
+//!
+//! For each stack the engine runs in three passes. It finds how large each
+//! child wants to be along the main axis, it finds each child's size across the
+//! axis, and it lays each child out at its final size and position. A size
+//! that was measured for a node is remembered for the constraints it was
+//! measured with, so a node is measured once for each size it is offered.
+//!
+//! Every rectangle is in device pixels, measured from the top left of the
+//! screen. Nothing here calls a global allocator: all memory comes from the
+//! caller's [`Scratch`], and running out of it is reported as [`Full`].
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+#![deny(clippy::indexing_slicing, clippy::unwrap_used)]
+
+use inuit_core::math::clamp;
+use inuit_core::scratch::{Full, Scratch, ScratchVec};
+use inuit_core::tree::{Align, Axis, Justify, Kind, Node, Role, Screen, Size};
+use inuit_core::math::Rect;
+use inuit_text::{TextLayout, TextMeasurer};
+
+/// A size the caller has fixed, or one the content decides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Constraint {
+    /// This many device pixels.
+    Fixed(f32),
+    /// As large as the content makes the node, but no larger than this many
+    /// device pixels.
+    AtMost(f32),
+    /// As large as the content makes the node.
+    Content,
+}
+
+/// One node after layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayoutNode<'a> {
+    /// Where the node is, in device pixels from the top left of the screen.
+    pub rect: Rect,
+    /// The part of the screen the node and its children are confined to, from
+    /// the nearest box that cuts its content off. `None` means the whole screen.
+    pub clip: Option<Rect>,
+    /// The text of a text node and where each of its glyphs goes.
+    pub text: Option<TextLayout<'a>>,
+    /// The top left of the text's own box, in device pixels from the top left
+    /// of the screen.
+    pub text_origin: (f32, f32),
+}
+
+impl LayoutNode<'_> {
+    /// True when a point of the screen is on this node and not cut off.
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        let inside_clip = self.clip.is_none_or(|clip| clip.contains(x, y));
+        self.rect.contains(x, y) && inside_clip
+    }
+}
+
+/// What a node does that a person may not expect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WarningKind {
+    /// A child is larger than the room inside the node, and the node does not
+    /// cut its content off, so the child shows outside the node.
+    Overflows,
+    /// A text has a line that is wider than its box.
+    TextWiderThanBox,
+    /// A text has more lines than its box is tall.
+    TextTallerThanBox,
+}
+
+impl WarningKind {
+    /// The warning in words.
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::Overflows => "a child is larger than the room inside this node",
+            Self::TextWiderThanBox => "a line of text is wider than its box",
+            Self::TextTallerThanBox => "the text has more lines than its box is tall",
+        }
+    }
+}
+
+/// A warning about one node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Warning {
+    /// The position of the node in the screen.
+    pub node: u32,
+    pub kind: WarningKind,
+}
+
+/// A screen after layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout<'a> {
+    /// One entry for each node of the screen, in the same order.
+    pub nodes: &'a [LayoutNode<'a>],
+    pub warnings: &'a [Warning],
+    /// The size of the screen, in device pixels.
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Layout<'_> {
+    /// The topmost node under a point of the screen.
+    pub fn hit(&self, x: f32, y: f32) -> Option<u32> {
+        // A parent is listed before its children and an earlier sibling before
+        // a later one, so the last node under a point is the one on top.
+        let index = self.nodes.iter().rposition(|node| node.contains(x, y))?;
+        Some(index as u32)
+    }
+
+    /// The node under a point that reports an event when it is pressed.
+    pub fn hit_pressable(&self, screen: &Screen<'_>, x: f32, y: f32) -> Option<u32> {
+        screen.pressable(self.hit(x, y)?)
+    }
+}
+
+/// Lays a screen out in a rectangle of `width` by `height` device pixels.
+pub fn layout<'a>(
+    screen: &Screen<'_>,
+    width: f32,
+    height: f32,
+    text: &mut impl TextMeasurer,
+    scratch: &mut Scratch<'a>,
+) -> Result<Layout<'a>, Full> {
+    let count = screen.nodes.len();
+    let nodes = scratch.alloc_slice::<LayoutNode<'_>>(count)?;
+    for node in nodes.iter_mut() {
+        *node = LayoutNode { rect: Rect::ZERO, clip: None, text: None, text_origin: (0.0, 0.0) };
+    }
+    let cache = scratch.alloc_slice::<Option<Cached>>(count)?;
+    cache.fill(None);
+    let mut warnings = ScratchVec::<Warning>::new(scratch)?;
+    let mut placer = Placer { screen, nodes: &mut *nodes, cache, warnings: &mut warnings, text };
+    placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
+    drop(placer);
+    Ok(Layout { nodes, warnings: warnings.into_slice(), width, height })
+}
+
+/// A size that was measured for one node under one set of constraints.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cached {
+    width: Constraint,
+    height: Constraint,
+    size: (f32, f32),
+}
+
+/// The size along the main axis decided for one child of a stack.
+#[derive(Clone, Copy, Debug)]
+struct Child {
+    index: u32,
+    main: f32,
+    /// The share of the room left over this child takes. Zero for a child
+    /// that keeps the size of its content.
+    grow: f32,
+}
+
+struct Placer<'p, 'a, T: TextMeasurer> {
+    screen: &'p Screen<'p>,
+    nodes: &'p mut [LayoutNode<'a>],
+    cache: &'p mut [Option<Cached>],
+    warnings: &'p mut ScratchVec<'a, Warning>,
+    text: &'p mut T,
+}
+
+fn fixed(size: Size) -> Option<f32> {
+    match size {
+        Size::Points(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn along(size: (f32, f32), axis: Axis) -> f32 {
+    match axis {
+        Axis::Row => size.0,
+        Axis::Column => size.1,
+    }
+}
+
+fn across(size: (f32, f32), axis: Axis) -> f32 {
+    match axis {
+        Axis::Row => size.1,
+        Axis::Column => size.0,
+    }
+}
+
+fn width_of(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
+    match axis {
+        Axis::Row => main,
+        Axis::Column => cross,
+    }
+}
+
+fn height_of(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
+    match axis {
+        Axis::Row => cross,
+        Axis::Column => main,
+    }
+}
+
+/// The limit of a constraint, for a node that is not fixed to a size.
+fn limit_of(value: Constraint) -> Option<f32> {
+    match value {
+        Constraint::Fixed(value) | Constraint::AtMost(value) => Some(value.max(0.0)),
+        Constraint::Content => None,
+    }
+}
+
+fn fixed_main_of(node: &Node<'_>, axis: Axis) -> Option<f32> {
+    match axis {
+        Axis::Row => fixed(node.style.width),
+        Axis::Column => fixed(node.style.height),
+    }
+}
+
+fn gaps(count: usize) -> f32 {
+    if count > 1 { count as f32 - 1.0 } else { 0.0 }
+}
+
+impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
+    fn node(&self, index: u32) -> Option<Node<'p>> {
+        self.screen.node(index).copied()
+    }
+
+    fn warn(&mut self, node: u32, kind: WarningKind, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+        let known = self.warnings.as_slice().iter().any(|warning| warning.node == node && warning.kind == kind);
+        if !known {
+            self.warnings.push(scratch, Warning { node, kind })?;
+        }
+        Ok(())
+    }
+
+    /// Measures a node under constraints and remembers its size. The node is
+    /// placed at the origin, and that placing is thrown away.
+    fn measure(
+        &mut self,
+        index: u32,
+        width: Constraint,
+        height: Constraint,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<(f32, f32), Full> {
+        if let Some(Some(cached)) = self.cache.get(index as usize) {
+            if cached.width == width && cached.height == height {
+                return Ok(cached.size);
+            }
+        }
+        let size = self.place(index, width, height, 0.0, 0.0, None, scratch)?;
+        if let Some(slot) = self.cache.get_mut(index as usize) {
+            *slot = Some(Cached { width, height, size });
+        }
+        Ok(size)
+    }
+
+    /// Lays a node out in a box with its top left at (`x`, `y`), and gives the
+    /// node's size.
+    fn place(
+        &mut self,
+        index: u32,
+        width: Constraint,
+        height: Constraint,
+        x: f32,
+        y: f32,
+        clip: Option<Rect>,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<(f32, f32), Full> {
+        let Some(node) = self.node(index) else { return Ok((0.0, 0.0)) };
+        let style = node.style;
+        let fixed_width = match width {
+            Constraint::Fixed(value) => Some(value),
+            _ => None,
+        };
+        let fixed_height = match height {
+            Constraint::Fixed(value) => Some(value),
+            _ => None,
+        };
+        let (limit_width, limit_height) = (limit_of(width), limit_of(height));
+        let size = match node.kind {
+            Kind::Text => self.text(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, scratch)?,
+            Kind::Spacer => (
+                fixed_width.or(fixed(style.width)).unwrap_or(0.0),
+                fixed_height.or(fixed(style.height)).unwrap_or(0.0),
+            ),
+            Kind::Divider => {
+                let thickness = if style.border_width > 0.0 { style.border_width } else { 1.0 };
+                if node.axis == Axis::Row {
+                    (fixed_width.unwrap_or(0.0), thickness)
+                } else {
+                    (thickness, fixed_height.unwrap_or(0.0))
+                }
+            }
+            Kind::Stack | Kind::Button | Kind::Scroll | Kind::List | Kind::ListItem => {
+                self.stack(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, clip, scratch)?
+            }
+        };
+        let w = clamp(size.0, style.min_width, style.max_width);
+        let h = clamp(size.1, style.min_height, style.max_height);
+        let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
+        let clip = if style.clip { clip.map_or(Some(rect), |outer| outer.intersect(rect)) } else { clip };
+        if let Some(entry) = self.nodes.get_mut(index as usize) {
+            entry.rect = rect;
+            entry.clip = clip;
+        }
+        Ok((rect.w, rect.h))
+    }
+
+    /// Lays out a text node.
+    fn text(
+        &mut self,
+        node: Node<'p>,
+        index: u32,
+        width: Option<f32>,
+        height: Option<f32>,
+        limit_width: Option<f32>,
+        limit_height: Option<f32>,
+        x: f32,
+        y: f32,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<(f32, f32), Full> {
+        let style = node.style;
+        let padding = style.padding;
+        // Text wraps at the room the stack has, even when the text is not
+        // stretched to fill it.
+        let room = limit_width.map_or(f32::INFINITY, |value| (value - padding.horizontal()).max(0.0));
+        let laid = self.text.measure(node.text, style.font_size, style.font_weight, room, scratch)?;
+        let w = width.or(limit_width.map(|limit| (laid.width + padding.horizontal()).min(limit))).unwrap_or(laid.width + padding.horizontal());
+        let h = height.or(limit_height.map(|limit| (laid.height + padding.vertical()).min(limit))).unwrap_or(laid.height + padding.vertical());
+        let inner_w = w - padding.horizontal();
+        let inner_h = h - padding.vertical();
+        if laid.width > inner_w + 0.5 {
+            self.warn(index, WarningKind::TextWiderThanBox, scratch)?;
+        }
+        if laid.height > inner_h + 0.5 {
+            self.warn(index, WarningKind::TextTallerThanBox, scratch)?;
+        }
+        // Text is centred in its box when the box was made taller than the text
+        // by a fixed height. Otherwise it starts at the top.
+        let extra_x = (inner_w - laid.width).max(0.0);
+        let extra_y = (inner_h - laid.height).max(0.0);
+        let offset_x = match style.text_align {
+            Align::Start | Align::Stretch => 0.0,
+            Align::Center => extra_x / 2.0,
+            Align::End => extra_x,
+        };
+        let offset_y = match style.text_align {
+            Align::Center => extra_y / 2.0,
+            _ => 0.0,
+        };
+        if let Some(entry) = self.nodes.get_mut(index as usize) {
+            entry.text = Some(laid);
+            entry.text_origin = (x + padding.left + offset_x, y + padding.top + offset_y);
+        }
+        Ok((w, h))
+    }
+
+    /// What a child is offered across the main axis of its stack.
+    ///
+    /// A child that names its own size gets it. A child that is stretched gets
+    /// the full width or height of the stack. Any other child gets as much room
+    /// as the stack has, and may take less: its text still wraps at that width.
+    fn cross(&self, child: Node<'p>, stack: Node<'p>, inner_cross: Option<f32>) -> Constraint {
+        let own = match stack.axis {
+            Axis::Row => fixed(child.style.height),
+            Axis::Column => fixed(child.style.width),
+        };
+        let margins = match stack.axis {
+            Axis::Row => child.style.margin.vertical(),
+            Axis::Column => child.style.margin.horizontal(),
+        };
+        let align = child.style.align_self.unwrap_or(stack.align);
+        match (own, inner_cross) {
+            (Some(size), _) => Constraint::Fixed(size),
+            (None, Some(room)) if align == Align::Stretch => Constraint::Fixed((room - margins).max(0.0)),
+            (None, Some(room)) => Constraint::AtMost((room - margins).max(0.0)),
+            (None, None) => Constraint::Content,
+        }
+    }
+
+    /// Lays out a stack and everything inside it.
+    fn stack(
+        &mut self,
+        node: Node<'p>,
+        index: u32,
+        width: Option<f32>,
+        height: Option<f32>,
+        limit_width: Option<f32>,
+        limit_height: Option<f32>,
+        x: f32,
+        y: f32,
+        clip: Option<Rect>,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<(f32, f32), Full> {
+        let style = node.style;
+        let padding = style.padding;
+        let axis = node.axis;
+        let row = axis == Axis::Row;
+        let inner_w = limit_width.map(|value| (value - padding.horizontal()).max(0.0));
+        let inner_h = limit_height.map(|value| (value - padding.vertical()).max(0.0));
+        let (inner_main, inner_cross) = if row { (inner_w, inner_h) } else { (inner_h, inner_w) };
+        let children = node.children();
+        let count = children.len();
+        let plan = scratch.alloc_slice::<Child>(count)?;
+        let sizes = scratch.alloc_slice::<(f32, f32)>(count)?;
+
+        // First pass: the size each child starts with along the main axis.
+        let mut used = 0.0f32;
+        let mut growing = 0.0f32;
+        for (position, child_index) in children.clone().enumerate() {
+            let Some(child) = self.node(child_index) else { continue };
+            let margins = child.style.margin;
+            let around = if row { margins.horizontal() } else { margins.vertical() };
+            let fixed_main = match axis {
+                Axis::Row => fixed(child.style.width),
+                Axis::Column => fixed(child.style.height),
+            };
+            let main = match fixed_main {
+                Some(size) => size,
+                None => {
+                    let cross = self.cross(child, node, inner_cross);
+                    let size = self.measure(child_index, width_of(axis, Constraint::Content, cross), height_of(axis, Constraint::Content, cross), scratch)?;
+                    along(size, axis)
+                }
+            };
+            let grow = if child.style.flex_grow > 0.0 { child.style.flex_grow } else { 0.0 };
+            plan[position] = Child { index: child_index, main, grow };
+            used += main + around;
+            growing += grow;
+        }
+        // A screen with one view in it gives the view the whole screen, unless
+        // the view names its own size.
+        if node.role == Role::Screen && count == 1 {
+            if let Some(only) = plan.first_mut() {
+                if self.node(only.index).is_some_and(|child| fixed_main_of(&child, axis).is_none()) {
+                    if let Some(room) = inner_main {
+                        only.main = room;
+                    }
+                }
+            }
+        }
+        // A child that grows shares out the room that is left.
+        if let Some(room) = inner_main {
+            let left = room - used - node.spacing * gaps(count);
+            if left > 0.0 && growing > 0.0 {
+                for child in plan.iter_mut() {
+                    if child.grow > 0.0 {
+                        child.main += left * child.grow / growing;
+                    }
+                }
+            }
+        }
+
+        // Second pass: each child's full size under its final constraints.
+        let mut used = 0.0f32;
+        let mut cross_content = 0.0f32;
+        for (position, child) in plan.iter().enumerate() {
+            let Some(child_node) = self.node(child.index) else { continue };
+            let cross = self.cross(child_node, node, inner_cross);
+            let main = Constraint::Fixed(child.main);
+            let size = match cross {
+                Constraint::Fixed(across) => match axis {
+                    Axis::Row => (child.main, across),
+                    Axis::Column => (across, child.main),
+                },
+                _ => self.measure(child.index, width_of(axis, main, cross), height_of(axis, main, cross), scratch)?,
+            };
+            sizes[position] = size;
+            let margins = child_node.style.margin;
+            used += along(size, axis) + if row { margins.horizontal() } else { margins.vertical() };
+            cross_content = cross_content.max(across(size, axis) + if row { margins.vertical() } else { margins.horizontal() });
+        }
+        let content_main = used + node.spacing * gaps(count);
+        let main = inner_main.unwrap_or(content_main);
+        let cross = inner_cross.unwrap_or(cross_content);
+        let (w, h) = if row {
+            (main + padding.horizontal(), cross + padding.vertical())
+        } else {
+            (cross + padding.horizontal(), main + padding.vertical())
+        };
+        // A size the caller fixed is kept, even when the content needs more.
+        let (w, h) = (width.unwrap_or(w), height.unwrap_or(h));
+        let _ = (limit_width, limit_height);
+        let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
+        let children_clip =
+            if style.clip { clip.map_or(Some(rect), |outer| outer.intersect(rect)) } else { clip };
+        if !style.clip
+            && (inner_main.is_some_and(|room| content_main > room + 0.5)
+                || inner_cross.is_some_and(|room| cross_content > room + 0.5))
+        {
+            self.warn(index, WarningKind::Overflows, scratch)?;
+        }
+
+        // Third pass: each child is laid out at its final size and position.
+        let gap = match node.justify {
+            Justify::Between if count > 1 => ((main - used) / gaps(count)).max(node.spacing),
+            _ => node.spacing,
+        };
+        let leftover = (main - used - gap * gaps(count)).max(0.0);
+        let mut cursor = match node.justify {
+            Justify::Start | Justify::Between => 0.0,
+            Justify::Center => leftover / 2.0,
+            Justify::End => leftover,
+        };
+        for (position, child) in plan.iter().enumerate() {
+            let Some(child_node) = self.node(child.index) else { continue };
+            let size = sizes[position];
+            let margins = child_node.style.margin;
+            let (before, after) = if row { (margins.left, margins.right) } else { (margins.top, margins.bottom) };
+            let (above, below) = if row { (margins.top, margins.bottom) } else { (margins.left, margins.right) };
+            let align = child_node.style.align_self.unwrap_or(node.align);
+            let offered = self.cross(child_node, node, inner_cross);
+            let across_size = across(size, axis);
+            let cross_offset = match align {
+                Align::Stretch | Align::Start => above,
+                Align::Center => (cross - across_size - above - below) / 2.0 + above,
+                Align::End => cross - across_size - below,
+            };
+            let main_offset = cursor + before;
+            let (dx, dy) = if row { (main_offset, cross_offset) } else { (cross_offset, main_offset) };
+            self.place(
+                child.index,
+                width_of(axis, Constraint::Fixed(child.main), offered),
+                height_of(axis, Constraint::Fixed(child.main), offered),
+                rect.x + padding.left + dx,
+                rect.y + padding.top + dy,
+                children_clip,
+                scratch,
+            )?;
+            cursor += along(size, axis) + before + after + gap;
+        }
+        Ok((rect.w, rect.h))
+    }
+}
+
+/// The name of the role of a node, for a tree printout.
+pub fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Screen => "screen",
+        Role::Group => "group",
+        Role::Text => "text",
+        Role::Button => "button",
+        Role::List => "list",
+        Role::ListItem => "listItem",
+    }
+}
