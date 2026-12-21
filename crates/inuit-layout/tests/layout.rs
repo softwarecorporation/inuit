@@ -175,7 +175,9 @@ fn text_in_a_row_wraps_to_the_room_left_in_the_row() {
     let first = layout.nodes[2].rect;
     let second = layout.nodes[3].rect;
     assert!((first.w - 59.5).abs() < 3.0, "the first text keeps its own width: {first:?}");
-    assert!(second.w > 200.0 && second.w <= 280.0 - first.w - 8.0 + 0.01, "{second:?}");
+    // The widest line is the one before the word that moved to its own line.
+    assert!((second.w - 193.46).abs() < 0.01, "the widest line excludes the word that moved: {second:?}");
+    assert!(second.w <= 280.0 - first.w - 8.0 + 0.01, "{second:?}");
     let lines = layout.nodes[3].text.map_or(0, |text| text.lines);
     assert!(lines > 1, "the second text wraps inside the row: {lines} lines");
 }
