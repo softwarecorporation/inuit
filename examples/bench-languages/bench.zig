@@ -1,6 +1,9 @@
 const m = @import("math.zig");
 const painter = @import("paint.zig");
 comptime {
+    _ = @import("edit.zig");
+    _ = @import("data.zig");
+    _ = @import("springs.zig");
     if (@sizeOf(painter.Record) != 64) @compileError("record layout");
 }
 const Point = extern struct { x: f32, y: f32, shape: u32 };

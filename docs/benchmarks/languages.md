@@ -1,60 +1,86 @@
-# Benchmarks of languages on Inuit's work
+# Benchmarks of languages on Inuit’s work
 
-Inuit is to be written in Inauguration. To know what that costs, the same
-small pieces of Inuit's painter were written in more than one language and
-measured on the same work. The program is `examples/bench-languages/run.sh`.
+**Short run, provisional timings: 3 rounds at 1% of the full workload.** Machine load: ` 1:41  up 12 days,  2:08, 2 users, load averages: 40.14 51.02 53.95`.
+Every comparison with Rust gave **zero differences**. Each cell gives the
+shortest elapsed time and that time divided by Rust’s
+shortest time. A ratio below 1 means less time. A dash means no measurement.
 
-## The work
-
-- **Ten million points.** The distance of each point from a rounded rectangle
-  and the coverage of its pixel, as [`inuit-soft`](../../crates/inuit-soft/src/lib.rs)
-  computes them: rectangles at fractional places, a different radius for each
-  corner, from none to wider than the rectangle, and points inside, outside
-  and on the edge.
-- **Six rectangles.** The six rectangles of Atlas's companion screen, in the
-  order the screen draws them, filled into a picture of 780 by 1688 pixels, a
-  hundred times over.
-
-## The result of 2026-12-21
-
-Measured on the Mac that also builds other projects, with a load average of
-about 60. Twelve rounds ran in turn: one of Rust, then one of Zig. The table
-gives the shortest time, which is the steadiest figure on a loaded machine.
-
-| Work | Rust, release | Zig 0.17, `ReleaseFast` | Zig against Rust |
+| Work | Rust | Zig | Inauguration |
 | --- | ---: | ---: | ---: |
-| Ten million points | 348.4 ms | 301.7 ms | 0.87 |
-| Six rectangles, a hundred times | 34.1 ms | 34.4 ms | 1.01 |
+| Companion data × 100 | 0.11 ms (1.00×) | 0.04 ms (0.39×) | 0.35 ms (3.11×) |
+| Field edit × 1000 | 0.05 ms (1.00×) | 0.02 ms (0.40×) | 0.07 ms (1.53×) |
+| 1,000 springs × 1000 moments | 32.07 ms (1.00×) | 29.56 ms (0.92×) | 384.59 ms (11.99×) |
+| 100000 points | 3.52 ms (1.00×) | 3.01 ms (0.85×) | — `in: .in: unknown type in fn half_width parameter w` |
+| Six rectangles × 1 | 0.32 ms (1.00×) | 0.29 ms (0.93×) | — `in: .in: unknown type in fn half_width parameter w` |
+| Whole companion × 1 | 0.49 ms (1.00×) | 0.50 ms (1.02×) | — `in: .in: unknown type in fn half_width parameter w` |
+| 37-node layout × 1 | 0.20 ms (1.00×) | — No layout port | — `in: .in: unknown type in fn half_width parameter w` |
 
-Both languages gave the same answer for every point and the same pixel for
-every pixel: no distance differs in its bits, no coverage differs, and no
-pixel of the two pictures differs.
+## What ran and what matched
 
-| Compiler | Version |
-| --- | --- |
-| Rust | 1.98.1, with `target-cpu=native`, fat LTO and one unit of code generation |
-| Zig | 0.17.0, with `-O ReleaseFast -fllvm -mcpu=native` |
+- **Points.** `inuit-soft` computes distance and coverage for up to ten million
+  points near or inside 1,024 rounded rectangles. The check compares the
+  32 bits of each distance and the integer coverage together.
+- **Painting.** Both CPU painters replay the six rectangles alone, then
+  all 253 records in drawing order with a 256 × 256 byte mask atlas
+  (pages: 1). Each pass starts with the opaque background. The check compares
+  all 780 × 1688 pixels after each batch. Glyphs change 35270 pixels.
+  These companion measurements used a previous fixture with Geist Regular
+  at scale 2. No font work runs inside the paint timer.
+- **Data.** Each call parsed that fixture's JSON and read the bindings for
+  headings, repeated rows and text.
+  The recorded run compared 309 output bytes per call. The current fixture compares 300. Rust uses `inuit-core`’s
+  general JSON parser and field lookup. The ports read the compact fixture’s
+  unescaped strings and unsigned decimal IDs, copying the digits directly.
+  This measures those lookups and substitutions, not View IR parsing.
+- **Editing.** Replace the selection `文` in `A文Z` with `é界`, move left
+  twice and right once, then delete backward and forward. The check compares
+  all three UTF-8 text snapshots and six caret byte offsets per trace against
+  `inuit-core::edit`. The ports assume valid input and these field lengths.
+- **Springs.** `inuit-anim` samples 1,000 retargeted springs with critical,
+  under- and overdamping at up to 100,000 increasing times up to one second.
+  A separate pass compares both 64-bit words of every position and velocity
+  pair in chunks of 250 moments. The timer excludes setup and comparison.
+  Inauguration’s `Float` is 64-bit. The port passes pointers rather than
+  floats through C and converts counts using the binary64 representation.
+  All inputs are finite and in flight.
+- **Layout.** Rust calls `inuit-layout` with the bound 37-node screen and
+  measures text with Geist Regular. The check compares every coordinate and
+  dimension bit against a repeat run. Zig has no port of Inuit’s three-pass
+  layout and font measurement here. Replaying fixed widths would skip work.
 
-## What the numbers show and do not show
+## Why Inauguration has gaps
 
-- **On this work, Rust and Zig are close.** Zig took 13 percent less on the
-  points and the same time on the rectangles. The medians over the twelve
-  rounds were further apart and in both directions, because of the load.
-- **Inauguration could not take part.** It has no 32-bit float arithmetic that
-  a machine performs, and its built-in `Float` is a 64-bit float passed in
-  integer registers. [Inuit in Inauguration](../design/inauguration.md) says
-  what it needs before it can.
-- **Two functions are not a renderer.** They say how two languages compute a
-  distance and fill a rectangle. They say nothing about a layout engine, the
-  shaping of text, or a graphics processor.
+At `b77db352`, a parameter of type `f32` fails with
+`in: .in: unknown type in fn half_width parameter w`. The points, both
+paint cases and layout require rounding after each 32-bit operation.
+Substituting `Float` changes that contract. See [Inuit in Inauguration](../design/inauguration.md).
 
-## Run it again
+## How to repeat it
 
 ```sh
 sh examples/bench-languages/run.sh
 ```
 
-It builds the Zig object and the Rust program in turn, through the build slot
-of the repository, and prints the counts that differ and one line for each
-round. The six rectangles are kept in `records.rs`. `extract.rs` writes that
-file again from the companion screen.
+Below a one-minute load average of 10 the default is 12 rounds at 100%:
+10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
+100 frames per paint or layout. Under load the script limits the run to
+three rounds at 1%. To repeat this size append `3 1` (rounds and percent).
+
+On an Apple Silicon Mac with the Cargo dependencies cached, set `IN` and
+`ZIG` to the compiler paths if they differ from the script’s defaults.
+Use `--extract` to regenerate the frozen inputs before a run. The driver
+rotates which language starts each round for each workload. It prints
+every time, the median and range, and writes this report only after all
+checks pass. The build uses `rustc 1.98.1 (48a229cea 2026-09-01)` (release, native CPU, fat LTO, one
+codegen unit), Zig `0.17.0` (`ReleaseFast`, LLVM, native CPU) and `in 0.9.322`
+(`native`, `aarch64-apple-darwin`, `static-lib`, `lean`).
+
+The native archives call the host for `load8`, `store8`, `load64` and
+`store64`. Rust supplies these four memory operations. The times include
+those calls.
+
+These are single-threaded batches on a shared Mac. The minima can come
+from different rounds. Small gaps may reflect scheduling. The results
+include output writes and foreign calls, and the ports do less validation
+than Inuit. They do not rank languages in general, predict frame latency,
+or measure GPU work, compilation or the freestanding guest.
