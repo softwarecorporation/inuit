@@ -35,10 +35,17 @@ busy_below() {
 # A slot is held only while a build runs in it. When nothing below the command
 # has compiled anything for a minute, the command is stopped and the slot is
 # released for the builds that wait.
+# The longest one command may hold a slot, in seconds. A command that needs
+# longer is run again in smaller steps, so that the builds that wait get their
+# turn. `INUIT_SLOT_MAX` changes it.
+max=${INUIT_SLOT_MAX:-720}
+
 watch() {
     idle=0
+    held=0
     while kill -0 "$1" 2>/dev/null; do
         sleep 5
+        held=$((held + 5))
         if busy_below "$1"; then
             idle=0
         else
@@ -46,6 +53,11 @@ watch() {
         fi
         if [ "$idle" -ge 60 ]; then
             echo "inuit: a build slot was held for a minute without a build running in it. Its command was stopped." >&2
+            kill -TERM "$1" 2>/dev/null
+            return
+        fi
+        if [ "$held" -ge "$max" ]; then
+            echo "inuit: a command held a build slot for $((max / 60)) minutes and was stopped. Run it again in smaller steps." >&2
             kill -TERM "$1" 2>/dev/null
             return
         fi
