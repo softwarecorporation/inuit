@@ -127,7 +127,9 @@ its dimensions and page can change under the same name. A change in node
 count, viewport or scale, or an error building a frame, clears the cache.
 
 A `Host` owns the arena its frames lay out in and the bytes of the fonts it is
-given, and gives both back when it is dropped. The faces of its fonts borrow
+given, and gives both back when it is dropped. Its arena is four megabytes,
+which holds a little more than 300 rows of the companion's list;
+`Host::with_room` makes one with more. The faces of its fonts borrow
 those bytes for as long as the host lives. A host made with
 `BorrowedHost::from_font` borrows its fonts instead, as the hosted C interface
 does for one call.

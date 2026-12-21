@@ -97,6 +97,9 @@ impl Drop for FontBytes {
     }
 }
 
+/// The working memory of a host that names no other size.
+const HOST_ROOM: usize = 4 * 1024 * 1024;
+
 /// A host whose fonts need only live as long as the host itself.
 pub struct BorrowedHost<'f> {
     /// The sans font. Every text is drawn with it that no other font of the
@@ -574,10 +577,20 @@ impl<'f> BorrowedHost<'f> {
     /// The host owns the bytes of the font and gives them back when it is
     /// dropped.
     pub fn new(font: Vec<u8>, index: u32) -> Result<Self, String> {
+        Self::with_room(font, index, HOST_ROOM)
+    }
+
+    /// A host like [`Self::new`], with `room` bytes of working memory.
+    ///
+    /// A host has four megabytes, which holds a frame of a little more than 300
+    /// rows of the companion's list. A longer screen needs a host with more
+    /// room; otherwise each of its frames fails with an error that says how
+    /// many bytes it needed.
+    pub fn with_room(font: Vec<u8>, index: u32, room: usize) -> Result<Self, String> {
         let owned = FontBytes::new(font);
         // SAFETY: the bytes are lent to the host alone, which keeps them in
         // its last field.
-        let mut host = Self::from_font(unsafe { owned.lend() }, index)?;
+        let mut host = Self::make(unsafe { owned.lend() }, index, room)?;
         host.owned.push(owned);
         Ok(host)
     }
@@ -585,6 +598,10 @@ impl<'f> BorrowedHost<'f> {
     /// A host that draws with face number `index` of a font file it borrows
     /// for as long as the host lives.
     pub fn from_font(font: &'f [u8], index: u32) -> Result<Self, String> {
+        Self::make(font, index, HOST_ROOM)
+    }
+
+    fn make(font: &'f [u8], index: u32, room: usize) -> Result<Self, String> {
         let sans = Font::new(font, index)?;
         Ok(Self {
             atlas: Atlas::new(font, index, 1024),
@@ -593,7 +610,7 @@ impl<'f> BorrowedHost<'f> {
             mono: None,
             pictures: Vec::new(),
             folder: std::path::PathBuf::from("."),
-            arena: vec![0u8; 4 * 1024 * 1024].into_boxed_slice(),
+            arena: vec![0u8; room].into_boxed_slice(),
             owned: Vec::new(),
         })
     }
@@ -1562,6 +1579,33 @@ mod live {
             // Each stack around a text asks for it at its own width and again at
             // the room the stack has. No stack around those asks must ask again.
             assert!(calls.len() <= 2 * texts, "each of {texts} texts was measured {:1.1} times: {calls:?}", calls.len() as f32 / texts as f32);
+        }
+
+        #[test]
+        fn a_long_list_needs_a_host_with_more_room() {
+            let template = include_str!("../../../examples/companion/CompanionScreen.inui");
+            let mut context: Value = serde_json::from_slice(include_bytes!("../../../examples/companion/context.json")).unwrap();
+            context["items"] = json!((0..400).map(|at| json!({"id": at, "label": "Ridge map", "tag": "day_hike"})).collect::<Vec<_>>());
+            let data = serde_json::to_vec(&context).unwrap();
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            // The frame after the first keeps the layout and the records of the
+            // frame before it, which no longer fits the four megabytes of a host.
+            let small = Host::new(font.to_vec(), 0).unwrap();
+            let mut screen = ScreenFrames::new(small, template, &data).unwrap();
+            let mut errors = Vec::new();
+            for _ in 0..5 {
+                if let Err(error) = screen.frame(390., 844., 2., &[], &mut |_| {}) {
+                    errors.push(error.to_string());
+                }
+            }
+            assert!(errors.iter().any(|error| error.contains("arena is full")), "{errors:?}");
+            let large = Host::with_room(font.to_vec(), 0, 12 * 1024 * 1024).unwrap();
+            let mut screen = ScreenFrames::new(large, template, &data).unwrap();
+            let mut records = 0;
+            for _ in 0..5 {
+                screen.frame(390., 844., 2., &[], &mut |frame| records = frame.records.len()).unwrap();
+            }
+            assert!(records < 253 + 6 * 12, "{records} records");
         }
 
         #[test]
