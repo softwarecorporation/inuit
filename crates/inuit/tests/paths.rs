@@ -42,11 +42,11 @@ fn every_child_of_a_loop_whose_body_has_several_children_has_a_key_of_its_own() 
         keys,
         [
             ("groups[0].#0".to_owned(), "screen/#0/groups[0].#0".to_owned()),
-            ("group.items[0]".to_owned(), "screen/#0/group.items[0]".to_owned()),
-            ("group.items[1]".to_owned(), "screen/#0/group.items[1]".to_owned()),
+            ("groups[0].items[0]".to_owned(), "screen/#0/groups[0].items[0]".to_owned()),
+            ("groups[0].items[1]".to_owned(), "screen/#0/groups[0].items[1]".to_owned()),
             ("groups[0].#2".to_owned(), "screen/#0/groups[0].#2".to_owned()),
         ],
-        "the only child of a loop's body keeps the name of its item, as before"
+        "the only child of the body of a loop inside a loop is named from where its list lies, as its item was"
     );
 }
 
@@ -76,6 +76,39 @@ fn a_conditional_leaves_each_child_a_name_that_no_sibling_has() {
     assert_eq!(
         own(template, br#"{"items":[{"on":true,"name":"a"},{"on":false,"name":"b"},{"on":true,"name":"c"}]}"#),
         [("items[0]".to_owned(), "screen/#0/items[0]".to_owned()), ("items[2]".to_owned(), "screen/#0/items[2]".to_owned())]
+    );
+}
+
+#[test]
+fn a_loop_in_the_body_of_another_loop_names_its_items_from_where_its_list_lies() {
+    // Every group would give its first tag the key `group.tags[0]`.
+    let template = "div\n  for group in {groups}\n    for tag in {group.tags}\n      input bind=tag.name\n";
+    assert_eq!(
+        own(template, br#"{"groups":[{"tags":[{"name":"a"}]},{"tags":[{"name":"b"},{"name":"c"}]}]}"#),
+        [
+            ("groups[0].tags[0]".to_owned(), "screen/#0/groups[0].tags[0]".to_owned()),
+            ("groups[1].tags[0]".to_owned(), "screen/#0/groups[1].tags[0]".to_owned()),
+            ("groups[1].tags[1]".to_owned(), "screen/#0/groups[1].tags[1]".to_owned()),
+        ]
+    );
+    // A list of the context itself, inside a loop, is named from the item of
+    // the outer loop.
+    let template = "div\n  for group in {groups}\n    for word in {words}\n      span\n        \"{word}\"\n";
+    assert_eq!(
+        own(template, br#"{"groups":[{},{}],"words":["x","y"]}"#),
+        [
+            ("groups[0].words[0]".to_owned(), "screen/#0/groups[0].words[0]".to_owned()),
+            ("groups[0].words[1]".to_owned(), "screen/#0/groups[0].words[1]".to_owned()),
+            ("groups[1].words[0]".to_owned(), "screen/#0/groups[1].words[0]".to_owned()),
+            ("groups[1].words[1]".to_owned(), "screen/#0/groups[1].words[1]".to_owned()),
+        ]
+    );
+    // A loop inside a node that each turn of the outer loop has to itself
+    // keeps the name of its list, because no other turn can repeat it.
+    let template = "div\n  for group in {groups}\n    button\n      for tag in {group.tags}\n        span\n          \"{tag.name}\"\n";
+    assert_eq!(
+        own(template, br#"{"groups":[{"tags":[{"name":"a"}]},{"tags":[{"name":"b"}]}]}"#),
+        [("groups[0]".to_owned(), "screen/#0/groups[0]".to_owned()), ("groups[1]".to_owned(), "screen/#0/groups[1]".to_owned())]
     );
 }
 

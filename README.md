@@ -353,7 +353,10 @@ queues a tap for the next frame. Pass the full path when keys repeat.
 Every node has a key and a path of its own. A child of a loop whose body has
 several children is named from the item of its turn and its place in the body,
 as `rows[1].#0` is. A child of a conditional that would share a name with a
-sibling is named from the conditional's place and its own, as `#1.#0` is.
+sibling is named from the conditional's place and its own, as `#1.#0` is. A
+loop inside the body of another loop names its items from where its list lies,
+as `groups[1].tags[0]` is, because every turn of the outer loop would repeat
+`group.tags[0]`.
 Wrappers around `ScreenFrames` should forward `Frames::accessibility`.
 
 Enter, Escape and the four arrows give lines like
