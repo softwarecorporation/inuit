@@ -4,7 +4,7 @@ use inuit_core::read_view_ir;
 use inuit_core::scratch::Scratch;
 use inuit_core::theme::SCREEN_BACKGROUND;
 use inuit_layout::layout;
-use inuit_scene::{DrawRecord, ImageSource, build, build_cached};
+use inuit_scene::{DrawRecord, ImageSource, build, build_cached, op};
 use inuit_text::{Face, ScratchMasks, SingleFace};
 
 const SCREEN: [f32; 4] = [0.0, 0.0, 64.0, 48.0];
@@ -46,6 +46,57 @@ fn background() -> DrawRecord {
 
 fn cover() -> DrawRecord {
     DrawRecord::fill(SCREEN, SCREEN, 0x123456ff)
+}
+
+#[test]
+fn a_sheet_hides_only_whole_glyphs_and_moving_it_restores_them() {
+    use inuit_core::math::Rect;
+    let ir = br##"{"version":7,"root":[{"kind":"text","content":"HH"},
+        {"kind":"stack","axis":"column","style":{"height":10,"backgroundColor":"#123456ff"}}]}"##;
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, None, 1.0, &mut scratch).unwrap();
+    let face = Face::new(
+        include_bytes!("../../../examples/fonts/Geist-Regular.ttf"),
+        0,
+        400,
+    )
+    .unwrap();
+    let laid = layout(&screen, 64.0, 48.0, &mut SingleFace(&face), &mut scratch).unwrap();
+    let mut masks = ScratchMasks::new(&face, &mut scratch).unwrap();
+    let mut draw = |clip, previous: Option<&[DrawRecord]>| {
+        let mut nodes = laid.nodes.to_vec();
+        nodes[2].rect = Rect::new(0., 0., 64., 48.);
+        nodes[2].clip = Some(clip);
+        let mut records = [background(); 4];
+        let mut starts = [0; 3];
+        let n = build_cached(
+            &screen,
+            &inuit_layout::Layout {
+                nodes: &nodes,
+                ..laid
+            },
+            &mut masks,
+            &mut NoPictures,
+            &mut scratch,
+            &mut records,
+            &[None, previous, None],
+            &mut starts,
+        )
+        .unwrap();
+        assert_eq!(records[n - 1].color, cover().color);
+        records[starts[1]..starts[2]].to_vec()
+    };
+    let aside = Rect::new(60., 0., 4., 48.);
+    let both = draw(aside, None);
+    assert_eq!(both.len(), 2);
+    assert!(both.iter().all(|r| r.op == op::BLIT));
+    let [x, y, w, h] = both[0].rect;
+    assert_eq!(draw(Rect::new(x, y, w - 1., h), None), both);
+    let one = draw(Rect::new(x, y, w, h), None);
+    assert_eq!(one, [both[1]]);
+    assert_eq!(draw(aside, Some(&one)), both);
+    assert!(draw(Rect::new(0., 0., 64., 48.), None).is_empty());
 }
 
 #[test]

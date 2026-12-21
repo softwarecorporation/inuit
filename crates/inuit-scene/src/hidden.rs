@@ -43,8 +43,8 @@ pub(super) fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize
         return records.len();
     }
 
-    // A cached run must be complete or empty. Otherwise reusing it after a
-    // sheet moves could leave some of a node's glyphs missing forever.
+    // The layout gives the glyph count, so the cache can recognise missing
+    // blits. Keep other records together unless the whole run disappears.
     let mut starts = starts.iter_mut().peekable();
     let mut kept = 0;
     let mut from = 0;
@@ -55,15 +55,17 @@ pub(super) fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize
         } else {
             from + 1
         };
-        let run = records.get_mut(from..end).expect("runs are in draw order");
+        let run = records.get(from..end).expect("runs are in draw order");
         if run.iter().any(|r| r.op & HIDDEN == 0) {
-            for draw in run {
+            for i in from..end {
+                let mut draw = *records.get(i).expect("record in run");
+                if draw.op == (HIDDEN | op::BLIT) {
+                    continue;
+                }
                 draw.op &= !HIDDEN;
+                *records.get_mut(kept).expect("compaction only moves left") = draw;
+                kept += 1;
             }
-            if kept != from {
-                records.copy_within(from..end, kept);
-            }
-            kept += end - from;
         }
         from = end;
     }

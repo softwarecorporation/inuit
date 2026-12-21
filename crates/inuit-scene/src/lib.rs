@@ -161,8 +161,11 @@ pub fn build_cached<'a>(
         if let Some(start) = starts.get_mut(index) {
             *start = written;
         }
-        // An empty run may have been hidden by a cover that has since moved.
-        if let Some(Some(run)) = previous.get(index) && !run.is_empty() {
+        let Some(laid) = layout.nodes.get(index) else { continue };
+        // A cover that moved may reveal a whole node or just a few glyphs.
+        if let Some(Some(run)) = previous.get(index) && !run.is_empty()
+            && laid.text.is_none_or(|text| run.iter().filter(|r| r.op == op::BLIT).count() == text.glyphs.len())
+        {
             let end = written + run.len();
             let dest = out.get_mut(written..end).ok_or(Full { needed: end * core::mem::size_of::<DrawRecord>() })?;
             dest.copy_from_slice(run);
@@ -175,7 +178,6 @@ pub fn build_cached<'a>(
             written += 1;
             Ok(())
         };
-        let Some(laid) = layout.nodes.get(index) else { continue };
         let clip = laid.clip.map_or(whole, |clip| [clip.x, clip.y, clip.w, clip.h]);
         let rect = laid.rect;
         let style = node.style;
