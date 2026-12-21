@@ -122,13 +122,26 @@ impl Lower {
             "button" => self.button(element, &classes, &known),
             "spacer" => Ok(vec![json!({ "kind": "spacer" })]),
             "divider" => Ok(vec![json!({ "kind": "divider", "axis": "column" })]),
-            "hstack" | "vstack" | "section" | "list" | "scroll" => {
+            "div" | "view" | "group" | "hstack" | "vstack" | "section" | "list" | "scroll" => {
                 let mut children = self.nodes(&element.children)?;
-                let axis = if tag == "hstack" { "row" } else { "column" };
+                // A plain container takes the direction and the alignment its
+                // classes name, and is a column that stretches its children
+                // when they name none. The other containers have a direction of
+                // their own and keep each child at its own width.
+                let plain = matches!(tag, "div" | "view" | "group");
+                let axis = match known.get("axis").and_then(Value::as_str) {
+                    Some("row") if plain => "row",
+                    Some("column") if plain => "column",
+                    _ if tag == "hstack" => "row",
+                    _ => "column",
+                };
                 let mut value = json!({ "kind": if tag == "list" { "list" } else if tag == "scroll" { "scroll" } else { "stack" }, "axis": axis });
-                // A section is a column of rows that each take its full width. A
-                // plain stack keeps each child at its own width.
-                value["alignItems"] = json!(if tag == "section" { "stretch" } else { "start" });
+                // A section is a column of rows that each take its full width.
+                value["alignItems"] = json!(match tag {
+                    "section" => "stretch",
+                    "div" | "view" | "group" => "stretch",
+                    _ => "start",
+                });
                 value["style"] = known["style"].clone();
                 if tag == "scroll" {
                     value["style"]["overflowHidden"] = json!(true);
@@ -252,6 +265,7 @@ mod tests {
     use super::*;
 
     const COMPANION: &str = include_str!("../../../examples/companion/CompanionScreen.inui");
+    const KEYCAP: &str = include_str!("../../../examples/keycap/keycap.inui");
 
     fn tree() -> Value {
         serde_json::from_str(&lower_for_inuit(COMPANION).unwrap()).unwrap()
@@ -289,6 +303,18 @@ mod tests {
         assert_eq!(title["style"]["fontWeight"], 600);
         let subtitle = &tree["root"][0]["children"][0]["children"][1];
         assert_eq!(subtitle["style"]["foregroundColor"], "#52525c");
+    }
+
+    #[test]
+    fn a_plain_container_takes_its_direction_from_its_classes() {
+        let tree: Value = serde_json::from_str(&lower_for_inuit(KEYCAP).unwrap()).unwrap();
+        let chosen = &tree["root"][0]["thenChildren"][0];
+        assert_eq!(chosen["kind"], "stack");
+        assert_eq!((chosen["axis"].as_str(), chosen["alignItems"].as_str(), chosen["justifyContent"].as_str()), (Some("row"), Some("center"), Some("center")));
+        assert_eq!(chosen["style"]["backgroundColor"], "#e4e4e7");
+        assert_eq!(chosen["children"][0]["bind"], "title");
+        let column: Value = serde_json::from_str(&lower_for_inuit("div\n  span\n    \"x\"\n").unwrap()).unwrap();
+        assert_eq!(column["root"][0]["axis"], "column");
     }
 
     #[test]
