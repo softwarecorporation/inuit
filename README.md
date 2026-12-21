@@ -110,10 +110,11 @@ Inuit is a line of small crates, and one shape passes through all of them.
 
 ## Benchmarks
 
-Each stage of a frame was timed in a release build on the Mac of 2026-12-21.
-The number is the shortest of at least 20 frames, which is the steadiest figure
-on a machine that other projects were building on. The companion screen is
-780 by 1688 pixels.
+Each stage of a frame was timed in a release build on the Mac of 2026-12-22,
+after the changes described below. The number is the shortest of at least 20
+frames, which is the steadiest figure on a machine that other projects were
+building on. The companion screen is 780 by 1688 pixels. In the history of the
+charts this run is named `keeps-layout`.
 
 ![Time of each stage of drawing the companion screen](docs/benchmarks/companion.svg)
 
@@ -123,16 +124,16 @@ on a machine that other projects were building on. The companion screen is
 
 | Stage of the companion screen | Time | What it does |
 | --- | --- | --- |
-| lower | 94 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
-| read | 15 µs | Reads View IR with its context and resolves every binding. |
-| layout | 220 µs | Gives every node a rectangle. |
-| records | 710 µs | Writes the drawing records and makes glyph masks from empty working memory. |
-| paint | 500 µs | Fills the pixels with the processor alone. |
-| render | 1.59 ms | A whole frame of a guest: read, layout, records and paint. |
-| frame | 230 µs | `Host::frame` lays out the whole screen and writes records with a warm glyph atlas. |
-| changed | 23 µs | `set_data` through delivery of the new records for one changed row in a live screen. |
-| metal | 19 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
-| gpu | 409 µs | The wait for the graphics processor to finish. A window does not wait, because it makes the next frame meanwhile. |
+| lower | 109 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
+| read | 24 µs | Reads View IR with its context and resolves every binding. |
+| layout | 38 µs | Gives every node a rectangle. |
+| records | 827 µs | Writes the drawing records and makes glyph masks from empty working memory. |
+| paint | 451 µs | Fills the pixels with the processor alone. |
+| render | 1.38 ms | A whole frame of a guest: read, layout, records and paint. |
+| frame | 51 µs | `Host::frame` lays out the whole screen and writes records with a warm glyph atlas. |
+| changed | 28 µs | `set_data` through delivery of the new records for one changed row in a live screen. |
+| metal | 58 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
+| gpu | 205 µs | The wait for the graphics processor to finish. A window does not wait, because it makes the next frame meanwhile. |
 
 ![How drawing the companion screen changed from one revision to the next](docs/benchmarks/improvement.svg)
 
@@ -148,6 +149,23 @@ new texture for every page of glyph masks and every picture on each frame, and
 to upload it again. A page now keeps its texture while its content does not
 change. The processor's part of a Metal frame fell from 410 to 22 microseconds
 for the companion screen, and from 367 to 14 for the keycap.
+
+**A layout keeps what it measured.** `Host::frame` lays a screen out again on
+every frame, and every stack around a text asked for its size again: a text in
+a row of the companion screen was measured 24 times in one frame. Each node
+now keeps the last four sizes measured for it under different constraints, and
+the last four layouts of its text for different rooms, so a text is measured
+twice. The stage `layout` fell from 220 to 38 microseconds and `frame` from
+230 to 51. A whole frame of a host, read to records, fell from 248 to 64.
+
+**Metal clears to the colour of the page.** The first record of a screen is
+usually a plain rectangle over the whole target. The target is now cleared to
+its colour and the record is not drawn. The graphics processor's time for a
+frame of the companion screen fell from 307 to 139 microseconds.
+
+**Rows beyond the screen write no record.** A node that lies outside the
+screen writes nothing, and its glyphs are not looked for in the atlas. A list
+of 320 rows of the companion's kind writes the same 378 records as one of 20.
 
 **An unchanged frame costs almost nothing.** A guest that keeps a cache between
 frames, as [`guest-cache.md`](docs/design/guest-cache.md) describes, does not
@@ -168,10 +186,13 @@ history). Reading the documents still costs time on every changed frame.
 
 **Inuit against two other renderers.** The same screen was drawn by GPUI 0.2.2
 and by Rune on the same Mac. At its shortest, a steady frame cost the processor
-420 µs in Inuit, 267 µs in GPUI and 81 µs in Rune; after one row changed, 81 µs
-in Inuit, 364 µs in GPUI and 230 µs in Rune. [Benchmarks of Inuit against GPUI
-and Rune](docs/benchmarks/renderers.md) gives every measure, says how each
-number was taken and under what load, and how the three pictures differ.
+96 µs in Inuit, 244 µs in GPUI and 96 µs in Rune; after one row changed, 66 µs
+in Inuit, 347 µs in GPUI and 158 µs in Rune; and the graphics processor took
+139 µs for Inuit, 244 µs for GPUI and 333 µs for Rune. Inuit had the changes
+above when it was measured. [Benchmarks of Inuit against GPUI and
+Rune](docs/benchmarks/renderers.md) gives every measure, says how each number
+was taken and under what load, shows the same screen made heavier, and says how
+the three pictures differ.
 
 ![Time of a frame of the companion screen in Inuit, GPUI and Rune](docs/benchmarks/renderers.svg)
 
