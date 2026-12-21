@@ -52,6 +52,7 @@ struct Focused {
 #[derive(Debug, Default)]
 pub struct Fields {
     focused: Option<Focused>,
+    keyboard: Option<(String, Value)>,
     /// The memory the edits of the core write into.
     scratch: Vec<u8>,
 }
@@ -65,6 +66,70 @@ impl Fields {
     /// The key of the input that has the focus, when one does.
     pub fn focused_key(&self) -> Option<&str> {
         self.focused.as_ref().map(|focused| focused.key.as_str())
+    }
+
+    // Siblings are contiguous in storage, but Tab visits their subtrees in order.
+    fn controls(frame: &Frame<'_>, index: u32, order: &mut Vec<u32>) {
+        let node = &frame.screen.nodes[index as usize];
+        if matches!(node.kind, Kind::Button | Kind::Input) {
+            order.push(index);
+        }
+        for child in node.children() {
+            Self::controls(frame, child, order);
+        }
+    }
+
+    pub(crate) fn advance(&mut self, frame: &Frame<'_>, backward: bool) -> Result<Option<(u32, Value)>, String> {
+        let mut controls = Vec::new();
+        Self::controls(frame, 0, &mut controls);
+        if backward {
+            controls.reverse();
+        }
+        let path = self.keyboard.as_ref().map(|(path, _)| path.as_str())
+            .or_else(|| self.focused.as_ref().map(|field| field.path.as_str()));
+        let current = controls.iter().position(|&i| Some(frame.screen.nodes[i as usize].path) == path);
+        let next = current.and_then(|at| controls.get(at + 1)).or_else(|| controls.first());
+        let Some(&i) = next else { return Ok(None) };
+        let node = &frame.screen.nodes[i as usize];
+        let classes = node.classes.iter().filter_map(|c| c.str()?.strip_prefix("focus:"))
+            .collect::<Vec<_>>().join(" ");
+        let style = if classes.is_empty() {
+            json!({"borderWidth": 2, "borderColor": "#3b82f6"})
+        } else {
+            crate::pointer::resolve(&classes)?
+        };
+        self.focus_node(Some(node));
+        self.keyboard = Some((node.path.to_owned(), style));
+        let focus = if node.key.starts_with('#') { node.path.to_owned() } else { format!("#{}", node.key) };
+        Ok(Some((i, json!({"focus": focus, "type": "focus"}))))
+    }
+
+    pub(crate) fn bind_focus(&self, context: &mut Value) {
+        if let Some((path, style)) = &self.keyboard {
+            let target = &mut context["inuit"]["hover"][path];
+            if let (Some(base), Some(style)) = (target.as_object_mut(), style.as_object()) {
+                base.extend(style.clone());
+            } else {
+                *target = style.clone();
+            }
+        }
+    }
+
+    /// Move focus in a script and prepare the context for its next frame.
+    pub fn focus_step(&mut self, frame: &Frame<'_>, context: &mut Value, backward: bool) -> Result<Option<Value>, String> {
+        self.bind(context);
+        let Some((index, line)) = self.advance(frame, backward)? else { return Ok(None) };
+        let mut scroll = crate::pointer::Pointer::default();
+        scroll.reveal_index(frame, frame.screen.scale, index);
+        scroll.bind(context);
+        Ok(Some(line))
+    }
+
+    pub fn drawing_context(&self, context: &Value) -> Value {
+        let mut context = context.clone();
+        self.bind(&mut context);
+        self.bind_focus(&mut context);
+        context
     }
 
     /// A host may echo a change while updating the results. Keep the caret
@@ -85,7 +150,8 @@ impl Fields {
     /// nothing. Says whether the focus changed, so the caller knows to draw.
     pub fn focus(&mut self, frame: &Frame<'_>, x: f32, y: f32) -> bool {
         let hit = frame.layout.hit(x, y).and_then(|index| frame.screen.node(index));
-        self.focus_node(hit)
+        let had_ring = self.keyboard.take().is_some();
+        self.focus_node(hit) || had_ring
     }
 
     /// Gives the focus to the input a key names, as a script does. The node
@@ -96,6 +162,7 @@ impl Fields {
         if node.kind != Kind::Input {
             return Err(format!("the node `{key}` is a {}, not an input", crate::kind_name(node.kind)));
         }
+        self.keyboard = None;
         Ok(self.focus_node(Some(node)))
     }
 
@@ -176,7 +243,7 @@ impl Fields {
             Input::Unmarked => {
                 focused.marked = None;
             }
-            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down | Key::Command(_))
+            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_))
             | Input::Tap(..) | Input::Drag(..) | Input::Hover(_) | Input::Scroll { .. } => return Ok(None),
         }
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
@@ -336,8 +403,9 @@ pub fn change_line(change: &Change, id: &str) -> Value {
 
 /// The keys a program is told about by name: the keys that give no text of
 /// their own, which belong to the host rather than to the text editor.
-const COMMANDS: [(&str, Key); 7] = [
+const COMMANDS: [(&str, Key); 8] = [
     ("enter", Key::Enter), ("escape", Key::Escape), ("tab", Key::Tab),
+    ("shift+tab", Key::BackTab),
     ("up", Key::Up), ("down", Key::Down),
     ("left", Key::Move { to: Move::Backward, extend: false }),
     ("right", Key::Move { to: Move::Forward, extend: false }),

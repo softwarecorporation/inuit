@@ -173,7 +173,8 @@ fn render(args: &[String]) -> Result<(), String> {
     let (height, args) = number(&args, "--height", 844.0)?;
     let (scale, args) = number(&args, "--scale", 2.0)?;
     let (file, ir, mut host) = read_screen(&args, "usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]... [--snap <png>] [--tree <json>] [--script <json>] [--after <png>] [--after-tree <json>]")?;
-    let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
+    let mut bound;
+    let mut frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
     eprintln!(
         "inuit: {} nodes, {} drawing records, {} warnings",
         frame.screen.nodes.len(),
@@ -197,6 +198,23 @@ fn render(args: &[String]) -> Result<(), String> {
             // names a field or not.
             let presses = step["press"].as_str();
             let names_field = step.get("key").is_some();
+            let backward = match (step["focus"].as_str(), presses) {
+                (Some("next"), _) | (None, Some("tab")) => Some(false),
+                (Some("back"), _) | (None, Some("shift+tab")) => Some(true),
+                _ => None,
+            };
+            if let Some(backward) = backward {
+                if let Some(line) = fields.focus_step(&frame, &mut context, backward)? {
+                    println!("{line}");
+                    changed = true;
+                    drop(frame);
+                    bound = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|e| e.to_string())?;
+                    frame = host.frame(&ir, &bound, width, height, scale).map_err(|e| e.to_string())?;
+                } else if let Some(line) = presses.and_then(inuit::command_line) {
+                    println!("{line}");
+                }
+                continue;
+            }
             if let Some(line) = presses.and_then(inuit::command_line) {
                 println!("{line}");
                 if !names_field {
@@ -217,8 +235,7 @@ fn render(args: &[String]) -> Result<(), String> {
     }
     if changed {
         // The screen is read again with the state of the fields in the context.
-        fields.bind(&mut context);
-        let context = serde_json::to_vec(&context).map_err(|error| error.to_string())?;
+        let context = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|error| error.to_string())?;
         drop(frame);
         let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
         if let Some(path) = after {

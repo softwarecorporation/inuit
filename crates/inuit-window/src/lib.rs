@@ -24,6 +24,7 @@ pub enum Key {
     Enter,
     Escape,
     Tab,
+    BackTab,
     Up,
     Down,
     /// Remove the selection, or when nothing is selected the character
