@@ -428,6 +428,13 @@ with sorted keys and a new `id` for each change.
 
 ## Decisions and open questions
 
+- **Inuit's own code moves to Inauguration.** The owner asked for Inuit to be
+  written completely in Inauguration, using crates and libraries from other
+  languages as needed. The crates above are written in Rust, because Inuit
+  began there. A part moves when it has been written again in Inauguration and
+  linked beside the Rust it replaces through a plain C interface, and the
+  tests and the pictures show no difference. Until then the Rust stays, and
+  the two consumers keep what they have.
 - **Inuit's own code is under the ISC licence**, whose text is in `LICENSE`.
   Every dependency is recorded in `THIRD_PARTY.md`, and each is under MIT,
   Apache-2.0, ISC or BSD.

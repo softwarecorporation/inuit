@@ -14,6 +14,10 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   backend draws offscreen.
 - **Separate from Crepuscularity.** Crepuscularity lowers a template; Inuit
   renders the result.
+- **Written in Inauguration.** Inuit's own code is being moved from Rust to
+  Inauguration, in steps that keep every test passing and every picture the
+  same, with crates and libraries from other languages where they are needed.
+  The code is Rust today.
 
 ## Status
 
