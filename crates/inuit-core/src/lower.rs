@@ -1662,7 +1662,7 @@ fn item_at(value: Json<'_>, position: usize) -> Result<Json<'_>, ()> {
 /// True when a binding is a plain path: names joined by dots, where a name may
 /// be followed by a position in square brackets, and a step may be a position
 /// on its own, as in `items.0`.
-fn is_path(path: &str) -> bool {
+pub fn is_path(path: &str) -> bool {
     path.trim().split('.').all(|step| parse_step(step).is_some())
 }
 

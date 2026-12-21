@@ -362,6 +362,59 @@ cargo test -p inuit-abi --test inauguration-key-names -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-key-names-guest -j 2 -- --nocapture
 ```
 
+### The steps of a binding moved the same way
+
+A binding is a path such as `item.rows[0].label`. It is read in steps split by
+dots, and a step is a name, a name with a position in brackets, or a position on
+its own after a dot, as in `items.0`. `parse_step` and `is_path` of
+[`lower.rs`](../../crates/inuit-core/src/lower.rs), with the two functions they
+are made of, `numeric_step` and `is_name`, are written again in
+[`inaug/binding.in`](../../inaug/binding.in), bound by
+[`binding.rs`](../../crates/inuit-inaug/src/binding.rs) and compared with the
+Rust by [`inauguration-binding.rs`](../../crates/inuit-core/tests/inauguration-binding.rs).
+The rest of the lowering waits for 32-bit floats.
+
+| Function in `inaug/binding.in` | Arguments | Returns |
+| --- | --- | --- |
+| `inuit-binding-parse-step` | `text`, `len`, `name-len`, `position` | 0 when the step is not an address, 1 for a name, 2 for a name with a position in brackets, 3 for a position on its own. |
+| `inuit-binding-is-path` | `text`, `len` | 1 when the text is a plain path, and 0 otherwise. |
+
+Each function takes the text as a pointer and a length in bytes, and the text
+must be UTF-8. For the three kinds of address, `inuit-binding-parse-step` writes
+the length of the name through `name-len`: the name starts at the first byte of
+the step and is empty for a position on its own. For a name with a position, and
+for a position on its own, it writes the position through `position`. When the
+step is not an address it writes nothing. `inuit-binding-is-path` leaves
+whitespace at either end of the text out, as `trim` does in the Rust, and says
+yes only when every step is an address. The file names the 25 characters that are
+whitespace in Unicode, and a position must fit a word of 64 bits, as `usize` does.
+
+**How it is checked.** Both functions take any text, so the test draws every
+text it can from small alphabets. It compares 374,140 cases and finds no
+difference:
+
+- every text of up to five pieces from ten, and of up to four pieces from
+  eighteen: letters, digits, an underscore, a dot, both brackets, whitespace of
+  one, two and three bytes, characters of two, three and four bytes, and a byte
+  that is zero;
+- every character of ASCII on its own, before and after a letter, inside a
+  name, inside brackets and around a dot;
+- every character that the Rust treats as whitespace, which the test asks the
+  Rust for, on its own, around a name and a path, inside a step and inside
+  brackets;
+- every position around the largest word of 64 bits, alone and in the thirteen
+  other places a step can hold one;
+- names and paths from one byte to a thousand, and a path of a thousand steps;
+- 150,000 texts from a fixed seed.
+
+Each case demands the same kind of address, the same length of name, the same
+position and the same answer about the path. It also demands that a word stays
+as the caller left it when the Rust gives no position, as for a step that is not
+an address. The comparison found two faults in the first writing of the port: a
+step such as `[0]` left a position written although it is no address, and a
+position of twenty-one digits passed as one that fits a word. Without the
+library the test prints one line and passes.
+
 ### The entry of the guest moved too
 
 A guest edits a field through `inuit_edit`, which
@@ -643,13 +696,13 @@ Space in a guest with no operating system.
 | 6 | `inuit-abi`, `inuit-payload` | 1,380 / 2,742 and 22 / 22 | Last among the crates a guest uses. The seven functions, their offsets and the ownership of memory do not change. | The binary for a target with no operating system, its relocations, its stack, the keycap fixture, the cache and the start of Space's guest. |
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | Compare GPU and software pictures on real devices with the current tolerance. Check typing, focus and composition. |
 
-The editing of a field, the colours, the working memory and the strings of the
-JSON reader in step 3 are written in Inauguration. In step 6, so are the entry
-of the guest for the editing and the names of the keys, which are the first
-part of `inuit_key`. They pass the check of numbers on the Mac. The editing,
-its entry, the strings of the JSON reader and the names of the keys pass it in
-the code of the guest too. Their Rust stays until the check has passed in the
-guest itself.
+The editing of a field, the colours, the working memory, the strings of the
+JSON reader and the steps of a binding in step 3 are written in Inauguration.
+In step 6, so are the entry of the guest for the editing and the names of the
+keys, which are the first part of `inuit_key`. They pass the check of numbers
+on the Mac. The editing, its entry, the strings of the JSON reader and the names
+of the keys pass it in the code of the guest too. Their Rust stays until the
+check has passed in the guest itself.
 
 ## How a step is checked
 

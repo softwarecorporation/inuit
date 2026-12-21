@@ -1,0 +1,283 @@
+// The steps of a binding, written in Inauguration.
+//
+// These are `parse_step`, `is_path`, `numeric_step` and `is_name` of
+// crates/inuit-core/src/lower.rs, written again in Inauguration so that Rust can
+// call them through C and compare every result.
+//
+// A binding is a path such as `item.rows[0].label`. It is read in steps split by
+// dots. A step is a name, a name with a position in brackets, or a position on
+// its own after a dot, as in `items.0`.
+//
+// Each function takes the text as a pointer and a length in bytes, and the text
+// must be UTF-8. Every argument and every result is a 64-bit integer. Nothing
+// is allocated.
+//
+// `inuit-binding-parse-step` writes through the two words the caller lends and
+// nothing when the step is not an address.
+
+// True when a byte is a digit, a letter of ASCII or an underscore.
+fn binding-word(byte: Int) -> Int {
+  let yes = 1;
+  if byte >= 48 && byte <= 57 {
+    return 1;
+  }
+  if byte < 65 || byte > 122 {
+    yes = 0;
+  } else if byte > 90 && byte < 97 {
+    yes = 0;
+  }
+  return yes;
+}
+
+// True when the `len` bytes at `text` can be a name in a binding: the first
+// byte is a letter or an underscore and the rest are letters, digits or
+// underscores.
+fn binding-name(text: Int, len: Int) -> Int {
+  if len == 0 {
+    return 0;
+  }
+  let first = load8(text);
+  if binding-word(first) == 0 && first != 95 {
+    return 0;
+  }
+  if first >= 48 && first <= 57 {
+    return 0;
+  }
+  let at = 1;
+  while at < len {
+    let byte = load8(text + at);
+    if binding-word(byte) == 0 && byte != 95 {
+      return 0;
+    }
+    at = at + 1;
+  }
+  return 1;
+}
+
+// True when the `len` bytes at `text` are a position: digits only, and not too
+// large for a word. A word of 64 bits holds at most 18446744073709551615, so
+// with that many digits still to come a last digit above 5 does not fit.
+// The position is written through `position` unless no word is lent there.
+fn binding-number(text: Int, len: Int, position: Int) -> Int {
+  if len == 0 {
+    return 0;
+  }
+  let value = 0;
+  let at = 0;
+  while at < len {
+    let digit = load8(text + at) - 48;
+    if digit < 0 || digit > 9 {
+      return 0;
+    }
+    // The comparison is of numbers without a sign. After twenty digits the
+    // value has its top bit set, which a word with a sign reads as less than
+    // nothing, so the top bit is flipped on both sides.
+    let high = 1 << 63;
+    if (value ^ high) > (1844674407370955161 ^ high) {
+      return 0;
+    }
+    if value == 1844674407370955161 {
+      if digit > 5 {
+        return 0;
+      }
+    }
+    value = value * 10 + digit;
+    at = at + 1;
+  }
+  if position != 0 {
+    position[0] = value;
+  }
+  return 1;
+}
+
+// Reads the `len` bytes at `text` as one step of a binding. Returns 0 when the
+// step is not an address, 1 for a name, 2 for a name with a position in
+// brackets and 3 for a position on its own. The name always starts at the
+// first byte: its length is written through `name-len`, and a position through
+// `position`. When no word is lent at an address, nothing is written there.
+fn binding-step(text: Int, len: Int, name-len: Int, position: Int) -> Int {
+  // The first opening bracket, if there is one, ends the name.
+  let bracket = 0 - 1;
+  let at = 0;
+  let seeking = 1;
+  while seeking == 1 {
+    if at >= len {
+      seeking = 0;
+    } else if load8(text + at) == 91 {
+      bracket = at;
+      seeking = 0;
+    } else {
+      at = at + 1;
+    }
+  }
+
+  if bracket >= 0 {
+    // What follows the bracket is the position and the closing bracket.
+    let rest = len - bracket - 1;
+    if rest < 1 {
+      return 0;
+    }
+    if load8(text + len - 1) != 93 {
+      return 0;
+    }
+    // The name is checked before the position is read, so that a step which is
+    // not an address leaves the words of the caller as they were.
+    if binding-name(text, bracket) == 0 {
+      return 0;
+    }
+    if binding-number(text + bracket + 1, rest - 1, position) == 0 {
+      return 0;
+    }
+    if name-len != 0 {
+      name-len[0] = bracket;
+    }
+    return 2;
+  }
+
+  if binding-name(text, len) == 1 {
+    if name-len != 0 {
+      name-len[0] = len;
+    }
+    return 1;
+  }
+  if binding-number(text, len, position) == 0 {
+    return 0;
+  }
+  if name-len != 0 {
+    name-len[0] = 0;
+  }
+  return 3;
+}
+
+// The length in bytes of the character of whitespace that starts at `at`, or
+// 0 when the character there is not one. These are the 25 characters that are
+// whitespace in Unicode: U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680,
+// U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000. The text is
+// UTF-8, so the bytes of a character are all inside it.
+fn binding-space(text: Int, at: Int) -> Int {
+  let lead = load8(text + at);
+  if (lead >= 9 && lead <= 13) || lead == 32 {
+    return 1;
+  }
+  if lead == 194 {
+    let second = load8(text + at + 1);
+    if second == 133 || second == 160 {
+      return 2;
+    }
+    return 0;
+  }
+  if lead == 225 {
+    if load8(text + at + 1) == 154 && load8(text + at + 2) == 128 {
+      return 3;
+    }
+    return 0;
+  }
+  if lead == 226 {
+    let second = load8(text + at + 1);
+    let third = load8(text + at + 2);
+    if second == 128 {
+      if third >= 128 && third <= 138 {
+        return 3;
+      }
+      if third == 168 || third == 169 || third == 175 {
+        return 3;
+      }
+    }
+    if second == 129 && third == 159 {
+      return 3;
+    }
+    return 0;
+  }
+  if lead == 227 {
+    if load8(text + at + 1) == 128 && load8(text + at + 2) == 128 {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// True when the `len` bytes at `text` are a plain path: names joined by dots,
+// where a name may be followed by a position in brackets, and a step may be a
+// position on its own, as in `items.0`. Whitespace at either end is ignored.
+fn inuit-binding-is-path(text: Int, len: Int) -> Int {
+  // Whitespace at the start is left out.
+  let start = 0;
+  let trimming = 1;
+  while trimming == 1 {
+    let size = 0;
+    if start < len {
+      size = binding-space(text, start);
+    }
+    if size == 0 {
+      trimming = 0;
+    } else {
+      start = start + size;
+    }
+  }
+
+  // Whitespace at the end is left out, character by character.
+  let end = len;
+  let trimming = 1;
+  while trimming == 1 {
+    let size = 0;
+    if end > start {
+      // The first byte of the last character lies before its continuation
+      // bytes, which run from 0x80 to 0xBF.
+      let last = end - 1;
+      let seeking = 1;
+      while seeking == 1 {
+        if (load8(text + last) & 192) == 128 {
+          last = last - 1;
+        } else {
+          seeking = 0;
+        }
+      }
+      size = binding-space(text, last);
+      if size != 0 {
+        end = last;
+      }
+    }
+    if size == 0 {
+      trimming = 0;
+    }
+  }
+
+  // Every step between two dots must be an address.
+  let all = 1;
+  let at = start;
+  let more = 1;
+  while more == 1 {
+    // The step runs from `at` to the next dot or to the end.
+    let stop = at;
+    let seeking = 1;
+    while seeking == 1 {
+      if stop >= end {
+        seeking = 0;
+      } else if load8(text + stop) == 46 {
+        seeking = 0;
+      } else {
+        stop = stop + 1;
+      }
+    }
+    // No word is lent for a name or a position: only the answer is wanted.
+    if binding-step(text + at, stop - at, 0, 0) == 0 {
+      all = 0;
+    }
+    if stop >= end {
+      more = 0;
+    } else {
+      at = stop + 1;
+    }
+  }
+  return all;
+}
+
+// Reads the `len` bytes at `text` as one step of a binding, as `parse_step` does
+// in the Rust. Returns 0 when the step is not an address. Returns 1 for a name,
+// 2 for a name with a position in brackets and 3 for a position on its own.
+// The name starts at the first byte of the step: its length in bytes is written
+// through `name-len`, and for 2 and 3 the position is written through
+// `position`. Nothing is written for 0.
+fn inuit-binding-parse-step(text: Int, len: Int, name-len: Int, position: Int) -> Int {
+  return binding-step(text, len, name-len, position);
+}
