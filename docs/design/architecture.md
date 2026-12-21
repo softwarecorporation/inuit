@@ -650,18 +650,11 @@ with sorted keys and a new `id` for each change.
    its own language, directly with Objective-C, Objective-C++ or Kotlin, or
    through the library of Inauguration for any language, so the view layer of
    each phone has a plain C interface.
-   *Done for iOS and Android, and run on Mac Catalyst and on the Android
-   emulator, not on a phone.* `inuit-ios` draws a screen in a view of a UIKit
-   program, on iOS and Mac Catalyst, and `inuit-android` on the surface of an
-   Android program. Each has a plain C interface, which
-   [`phones.md`](phones.md) describes. Atlas's companion screen and pairing
-   screen were drawn in a host app for Mac Catalyst and in a host app on the
-   Android emulator, in Geist, and a click, the keys of the keyboard of the
-   emulator and real typing reached the app as event lines. The UI tests of
-   Atlas's iPhone companion passed on a simulator with the library built at
-   `496b65a`: they find each field by its label, type into it and press a
-   button. Still to do: run on a phone, and exercise an input method that
-   composes text.
+   `inuit-ios` draws in a UIKit view on iOS and Mac Catalyst. `inuit-android`
+   draws on an Android surface. See [phone interfaces and checks](phones.md)
+   for the host examples and the limits of device testing. On the Android
+   emulator a test keyboard displayed `ni` while composing and then confirmed
+   `你好` in the field. Composition on iOS still needs verification.
 5. **Serve Space.** A narrow C interface over the core, a payload and its
    manifest are written and built, and Space's packager applies the payload's
    base-relative fixups. Space ran the payload of 2026-12-21 in an x86_64
