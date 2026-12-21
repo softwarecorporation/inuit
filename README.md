@@ -88,17 +88,20 @@ on a machine that other projects were building on. The companion screen is
 
 ![Time of each stage of drawing the keycap screen](docs/benchmarks/keycap.svg)
 
+![Time of each stage of drawing the panel](docs/benchmarks/panel.svg)
+
 | Stage of the companion screen | Time | What it does |
 | --- | --- | --- |
-| lower | 130 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
-| read | 17 µs | Reads View IR with its context and resolves every binding. |
-| layout | 259 µs | Gives every node a rectangle. |
-| records | 970 µs | Writes the drawing records, and makes a mask for every glyph because the frame starts from empty working memory. |
-| paint | 556 µs | Fills the pixels with the processor alone. |
-| render | 1.90 ms | A whole frame of a guest: read, layout, records and paint. |
-| frame | 263 µs | A whole frame on a host, where the glyph masks of the last frame are kept. |
+| lower | 109 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
+| read | 19 µs | Reads View IR with its context and resolves every binding. |
+| layout | 253 µs | Gives every node a rectangle. |
+| records | 816 µs | Writes the drawing records and makes glyph masks from empty working memory. |
+| paint | 599 µs | Fills the pixels with the processor alone. |
+| render | 1.72 ms | A whole frame of a guest: read, layout, records and paint. |
+| frame | 260 µs | `Host::frame` lays out the whole screen and writes records with a warm glyph atlas. |
+| changed | 24.6 µs | `set_data` through delivery of the new records for one changed row in a live screen. |
 | metal | 22 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
-| gpu | 0.3 ms | The wait for the graphics processor to finish, at most in these runs. A window does not wait, because it makes the next frame meanwhile. |
+| gpu | 446 µs | The wait for the graphics processor to finish. A window does not wait, because it makes the next frame meanwhile. |
 
 ![How drawing the companion screen changed from one revision to the next](docs/benchmarks/improvement.svg)
 
@@ -121,14 +124,18 @@ read or lay out a screen again when its data has not changed: 33 microseconds
 for the companion screen, against 1.9 milliseconds for a frame built from empty
 memory. The program `crates/inuit-abi/examples/frame.rs` measures these.
 
-**What is slow now.** Making a mask for every glyph is the largest part of a
-frame built from empty memory, at 1.0 of its 1.9 milliseconds. The cache removes
-it on later frames, and the next step is to lay out only the nodes that changed.
+**A live screen keeps unchanged rows.** The `changed` benchmark alternates
+“Remind me” and “Remind me!” in the companion's second row, and an empty query
+and “f” in the focused panel. It warms both states, then times `set_data` and
+`ScreenFrames::frame` together, including field synchronization and excluding
+paint and presentation. The shortest time fell from **264.0 to 24.6 µs** on
+the companion and **48.4 to 17.1 µs** on the panel (`5c5061f` and `incremental`
+in the history). Reading the documents still costs time on every changed frame.
 
 To measure again and add a revision to the history:
 
 ```sh
-cargo run --release -p inuit --example bench --write docs/benchmarks
+cargo run --release -p inuit --example bench -- --write docs/benchmarks
 ```
 
 The program is `crates/inuit/examples/bench.rs`. It writes its numbers to
@@ -163,8 +170,8 @@ The best parts not taken yet are these, in the order they matter:
 
 1. **Draw again only what changed**, as Chromium's compositor does with its
    damage rectangles.
-2. **Keep glyph masks and measured text from one frame to the next** inside a
-   guest, as Rune, Taffy and Clay do.
+2. **Keep subtree layout inside a guest** as well as the masks and text
+   measurements its [cache](docs/design/guest-cache.md) already keeps.
 3. **Compile shaders when Inuit is built**, as Impeller does, so that no frame
    waits for a shader compiler.
 4. **Fill solid spans without computing a coverage for each pixel**, as Vello's
@@ -243,6 +250,11 @@ headless lines. Enter, Escape, Tab and the up and down arrows give lines like
 `{"key":"enter","type":"key"}`. Replay one with `{"press":"enter"}`.
 Call `handle.set_data(bytes)` with a replacement JSON object. Identical
 bytes return `Ok(false)` without parsing the data or requesting a frame.
+For new data or typing, `ScreenFrames` resolves bindings again, then reuses
+rectangles, text and records where the subtree and its placement still match.
+A wider label can move its neighbours. A new node count, size or scale starts
+a full layout. [The architecture](docs/design/architecture.md) describes what
+the screen owns and when it reuses a measurement.
 
 A key that gives no text of its own is read from its place on the keyboard,
 so an arrow key is always a key event and never text, in a panel of another
