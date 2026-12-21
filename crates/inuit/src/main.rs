@@ -335,8 +335,7 @@ fn activate(frame: &inuit::Frame<'_>, fields: &inuit::Fields, presses: Option<&s
     if !matches!(presses, Some("enter" | "space")) {
         return false;
     }
-    let Some(path) = fields.keyboard_focus() else { return false };
-    let Some(index) = frame.screen.nodes.iter().position(|node| node.path == path && node.role == inuit_core::tree::Role::Button) else {
+    let Some(index) = inuit::focused_button(frame, fields) else {
         return false;
     };
     let rect = frame.layout.nodes[index].rect;

@@ -153,7 +153,7 @@ impl Pointer {
             return;
         }
         let mut kept = HashMap::with_capacity(self.offsets.len());
-        for (node, laid) in frame.screen.nodes.iter().zip(&frame.layout.nodes) {
+        for (node, laid) in frame.screen.nodes.iter().zip(frame.layout.nodes.iter()) {
             #[cfg(test)]
             CLAMPED.with(|visited| visited.set(visited.get() + 1));
             if let Some(offset) = self.offsets.get(node.path) {
