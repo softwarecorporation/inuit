@@ -18,6 +18,8 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   is being moved from Rust to Inauguration, in steps that keep every test
   passing and every picture the same. A crate or library in another language is
   used only as Inauguration handles it. The code is Rust today.
+  [Inuit in Inauguration](docs/design/inauguration.md) says what Inauguration
+  still lacks, 32-bit floats among it, and the order in which the parts move.
 
 ## Status
 
@@ -147,7 +149,7 @@ The program is `crates/inuit/examples/bench.rs`. It writes its numbers to
 
 ## What Inuit takes from other renderers
 
-Inuit was designed after a study of twenty renderers and of five questions that
+Inuit was designed after a study of twenty-four renderers and of five questions that
 cross them: clipping to rounded corners, text input on every platform, putting a
 frame on a screen, animation and memory in a guest. All of it is kept under
 [`docs/research/`](docs/research/). The table names what each renderer gave to Inuit.
@@ -187,6 +189,11 @@ The best parts not taken yet are these, in the order they matter:
 4. **Present through a test, a commit and the event of a page flip**, as the
    [study of the kernel's display calls](docs/research/linux-drm-compositors.md)
    describes, where Inuit meets a screen without a compositor.
+
+The same two pieces of the painter were also written in Zig and measured
+against Rust on the same work: [Benchmarks of languages](docs/benchmarks/languages.md).
+Inauguration could not take part yet, for the reason that
+[Inuit in Inauguration](docs/design/inauguration.md) gives.
 
 ## Build and run
 

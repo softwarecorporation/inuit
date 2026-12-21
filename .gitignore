@@ -1,3 +1,7 @@
 /target
 /tools/
 /crates/inuit-payload/target/
+/examples/bench-languages/target/
+/examples/bench-languages/zig-cache/
+/examples/bench-languages/.zig-cache/
+/examples/bench-languages/bench.o

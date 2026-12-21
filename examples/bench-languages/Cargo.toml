@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "inuit-bench-languages"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "bench-languages"
+path = "bench.rs"
+
+[dependencies]
+inuit-soft = { path = "../../crates/inuit-soft" }
+inuit-scene = { path = "../../crates/inuit-scene" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
