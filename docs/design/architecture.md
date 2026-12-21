@@ -560,7 +560,12 @@ with sorted keys and a new `id` for each change.
   does a guest; the core only edits them with pure functions. The state reaches
   the reader through the context, under `inuit.fields` by the key of the input,
   because the format has no field for a caret and `inuit_render` takes nothing
-  beyond the View IR and its context. Positions are byte offsets in UTF-8, and
+  beyond the View IR and its context. An input inside a loop is bound to the
+  item of its turn, as `item.label` is. The reader resolves that to where the
+  value lies in the context, `rows[1].label`, and keeps the result as the
+  binding of the node, while its key stays `rows[1]`. Whoever keeps the state
+  of the field writes its text back through that binding, so the edit reaches
+  the row the input belongs to. Positions are byte offsets in UTF-8, and
   a character is one Unicode scalar value: a grapheme cluster made of several
   of them is deleted one at a time.
 - **A window without menus reads Command-A and Command-V itself.** AppKit finds

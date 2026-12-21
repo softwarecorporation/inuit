@@ -209,21 +209,28 @@ struct Inherited {
     line_height: Option<f32>,
 }
 
-/// One turn of a `forEach` loop: the name the loop gives its item and the item
-/// itself. Scopes nest, and an inner name hides an outer one of the same name.
+/// One turn of a `forEach` loop: the name the loop gives its item, the item
+/// itself, and where the item lies in the context, as `rows[1]` does. Scopes
+/// nest, and an inner name hides an outer one of the same name.
 struct Scope<'a, 'p> {
     name: &'a str,
     value: Json<'a>,
+    path: &'a str,
     parent: Option<&'p Scope<'a, 'p>>,
 }
 
 impl<'a, 'p> Scope<'a, 'p> {
-    fn find(&self, name: &str) -> Option<Json<'a>> {
+    /// The scope that gives `name` its meaning: the nearest one that has it.
+    fn holding(&self, name: &str) -> Option<&Scope<'a, 'p>> {
         if self.name == name {
-            Some(self.value)
+            Some(self)
         } else {
-            self.parent.and_then(|parent| parent.find(name))
+            self.parent.and_then(|parent| parent.holding(name))
         }
+    }
+
+    fn find(&self, name: &str) -> Option<Json<'a>> {
+        self.holding(name).map(|scope| scope.value)
     }
 }
 
@@ -307,8 +314,14 @@ impl<'a> Lower<'a> {
                 None => &[],
             };
             let body = node.field("itemBody").map(Json::arr).unwrap_or(&[]);
+            // Each item is named by where its list lies in the context and by
+            // its position in it, so that a binding inside the loop can be
+            // written to: `rows[1]` for the second item of `rows`.
+            let list = self.address(bind, scope, scratch)?;
             for (position, item) in items.iter().enumerate() {
-                let scope = Scope { name: item_name, value: *item, parent: scope };
+                let at = decimal(scratch, position)?;
+                let path = concat(scratch, &[list, "[", at, "]"])?;
+                let scope = Scope { name: item_name, value: *item, path, parent: scope };
                 for (index, child) in body.iter().enumerate() {
                     let instance = if body.len() == 1 { Some((bind, position)) } else { None };
                     self.node(*child, Some(&scope), parent, depth + 1, index as u32, instance, scratch)?;
@@ -482,7 +495,10 @@ impl<'a> Lower<'a> {
                     out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
                 }
                 if !disabled {
-                    out.bind = bind;
+                    // Whoever keeps the state of the field writes its text back
+                    // through the binding, so an input inside a loop keeps the
+                    // path of its value, as `rows[1].label`, and not `item.label`.
+                    out.bind = self.address(bind, scope, scratch)?;
                     // The caret stands in the text itself, and is placed among
                     // the marks that a field which hides it draws for it.
                     out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| if hidden { Self::in_mask(caret, text) } else { caret });
@@ -680,6 +696,37 @@ impl<'a> Lower<'a> {
         match text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
             Some(path) => self.lookup(path.trim(), scope).ok().and_then(Json::str).unwrap_or(""),
             None => text,
+        }
+    }
+
+    /// Where a binding names its value in the context, as whoever keeps the
+    /// state of a field can write to it.
+    ///
+    /// The first name of the binding is looked up in the open scopes, as
+    /// [`Self::lookup`] does. When a scope holds it, the value is an item of a
+    /// loop, and is named by where that item lies in the context, as
+    /// `groups[0].rows[1]` is; the rest of the binding follows it. A binding
+    /// that no scope holds is already such a path.
+    fn address(
+        &self,
+        binding: &'a str,
+        scope: Option<&Scope<'a, '_>>,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<&'a str, ReadError> {
+        let Some(scope) = scope else { return Ok(binding) };
+        let (first, rest) = binding.split_once('.').map_or((binding, None), |(first, rest)| (first, Some(rest)));
+        let (name, index) = split_index(first);
+        let Some(item) = scope.holding(name) else { return Ok(binding) };
+        let path = match index {
+            Some(position) => {
+                let position = decimal(scratch, position)?;
+                concat(scratch, &[item.path, "[", position, "]"])?
+            }
+            None => item.path,
+        };
+        match rest {
+            Some(rest) => Ok(concat(scratch, &[path, ".", rest])?),
+            None => Ok(path),
         }
     }
 
