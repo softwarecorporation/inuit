@@ -1136,8 +1136,13 @@ impl<'a> Lower<'a> {
             Json::Bool(false) => Ok("false"),
             Json::Num(number) => {
                 let mut out = ScratchVec::<u8>::new(scratch)?;
-                let mut sink = Sink { out: &mut out, scratch };
-                core::write!(sink, "{number}").map_err(|_| ReadError::NoRoot)?;
+                let mut sink = Sink { out: &mut out, scratch, full: None };
+                // The write fails only when the arena has no room left, and the
+                // sink keeps how much room that was.
+                let _ = core::write!(sink, "{number}");
+                if let Some(full) = sink.full {
+                    return Err(ReadError::Scratch(full));
+                }
                 Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
             }
             _ => Ok(""),
@@ -1646,11 +1651,17 @@ fn push<'a>(out: &mut ScratchVec<'a, u8>, text: &str, scratch: &mut Scratch<'a>)
 struct Sink<'x, 'a> {
     out: &'x mut ScratchVec<'a, u8>,
     scratch: &'x mut Scratch<'a>,
+    /// How much room the text needed when the arena first had none.
+    full: Option<Full>,
 }
 
 impl core::fmt::Write for Sink<'_, '_> {
     fn write_str(&mut self, text: &str) -> core::fmt::Result {
-        push(self.out, text, self.scratch).map_err(|_| core::fmt::Error)
+        push(self.out, text, self.scratch)
+            .map_err(|full| {
+                self.full.get_or_insert(full);
+                core::fmt::Error
+            })
     }
 }
 
@@ -1822,6 +1833,25 @@ mod tests {
         let input = empty.node(1).unwrap();
         assert_eq!((input.text, input.muted), ("Search", true));
         assert!(empty.warnings.is_empty(), "{:?}", empty.warnings);
+    }
+
+    #[test]
+    fn a_number_that_does_not_fit_reports_the_room_it_needed() {
+        let mut storage = Scratch::new(arena(4096));
+        let mut lower = Lower {
+            nodes: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
+            warnings: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
+            pictures: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
+            context: Json::Null,
+            scale: 1.0,
+            inherited: Inherited::default(),
+            direct: true,
+        };
+        // The text of the number starts with room for four bytes. Its fifth
+        // needs a block of eight, after the four already taken.
+        let mut scratch = Scratch::new(arena(4));
+        let text = lower.value_text(Json::Num(12345.0), &mut scratch);
+        assert_eq!(text, Err(ReadError::Scratch(Full { needed: 12 })));
     }
 
     #[test]
