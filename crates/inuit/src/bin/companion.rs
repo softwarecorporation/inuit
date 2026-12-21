@@ -95,6 +95,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let ir = inuit_crepus::lower_for_inuit(screen).map_err(|error| error.to_string())?;
     let (font, index) = inuit::system_font()?;
     let mut host = inuit::Host::new(font, index)?;
+    host.set_folder("examples/companion");
 
     let mut context = context(&blocks);
     let before = context.to_string();

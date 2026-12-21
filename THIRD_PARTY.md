@@ -2,7 +2,7 @@
 
 Every crate that Cargo builds with Inuit is listed here with the licence its
 manifest declares, as read from `cargo metadata` on 2026-12-21. `scripts/third_party.py`
-rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-core`, `inuit-crepus`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`)
+rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-abi`, `inuit-core`, `inuit-crepus`, `inuit-image`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`)
 declare no licence yet: that is the owner's decision.
 
 The project rules allow four licences: MIT, Apache-2.0, ISC and BSD. Every
@@ -35,7 +35,7 @@ whose licence is none of the four would be listed at the end.
 | `libc` | 0.2.192 | MIT OR Apache-2.0 | through stacker |
 | `libm` | 0.2.16 | MIT | through core_maths |
 | `memchr` | 2.8.4 | Unlicense OR MIT | through serde_json |
-| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | inuit |
+| `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | inuit |
 | `object` | 0.39.1 | Apache-2.0 OR MIT | through ar_archive_writer |
 | `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT | through tracing |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | through serde_derive |
@@ -68,6 +68,8 @@ whose licence is none of the four would be listed at the end.
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | through stacker |
 | `winnow` | 1.0.5 | MIT | through toml |
 | `zmij` | 1.0.23 | MIT | through serde_json |
+| `zune-core` | 0.5.5 | MIT OR Apache-2.0 OR Zlib | through zune-jpeg |
+| `zune-jpeg` | 0.5.17 | MIT OR Apache-2.0 OR Zlib | inuit-image |
 
 ## Outside the four named licences
 

@@ -111,8 +111,8 @@ impl<'f> Atlas<'f> {
     }
 }
 
-impl MaskSource for Atlas<'_> {
-    fn mask(&mut self, glyph: u16, px: f32, weight: u16, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
+impl<'a> MaskSource<'a> for Atlas<'_> {
+    fn mask(&mut self, glyph: u16, px: f32, weight: u16, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         // A size is kept to a sixteenth of a pixel, which is finer than any
         // mask differs by.
         let key = (glyph, (px * 16.0 + 0.5) as u16, weight);

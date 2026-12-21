@@ -93,3 +93,26 @@ fn a_box_that_cuts_its_content_off_confines_what_is_inside() {
     assert_eq!(third.clip, Some(scroll.rect));
     assert!(!layout.warnings.iter().any(|w| w.kind == WarningKind::Overflows), "{:?}", layout.warnings);
 }
+
+#[test]
+fn text_in_a_row_wraps_to_the_room_left_in_the_row() {
+    let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","spacing":8.0,"style":{"padding":10.0},"children":[{"kind":"text","content":"Favicon"},{"kind":"text","content":"A long line of text that cannot fit beside the first text and must wrap."}]}]}"##;
+    let Some((_, layout)) = laid(ir, "{}", 300.0, 200.0) else { return };
+    let first = layout.nodes[2].rect;
+    let second = layout.nodes[3].rect;
+    assert!((first.w - 59.5).abs() < 3.0, "the first text keeps its own width: {first:?}");
+    assert!(second.w > 200.0 && second.w <= 280.0 - first.w - 8.0 + 0.01, "{second:?}");
+    let lines = layout.nodes[3].text.map_or(0, |text| text.lines);
+    assert!(lines > 1, "the second text wraps inside the row: {lines} lines");
+}
+
+#[test]
+fn a_row_that_wraps_continues_on_a_second_line() {
+    let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","spacing":4.0,"style":{"flexWrap":true,"padding":0.0},"children":[{"kind":"stack","axis":"column","style":{"width":120.0,"height":20.0},"children":[]},{"kind":"stack","axis":"column","style":{"width":120.0,"height":30.0},"children":[]},{"kind":"stack","axis":"column","style":{"width":100.0,"height":10.0},"children":[]}]}]}"##;
+    let Some((_, layout)) = laid(ir, "{}", 260.0, 200.0) else { return };
+    assert_eq!(layout.nodes[0].rect.h, 200.0, "the screen keeps its own height");
+    assert_eq!((layout.nodes[2].rect.x, layout.nodes[2].rect.y), (0.0, 0.0));
+    assert_eq!((layout.nodes[3].rect.x, layout.nodes[3].rect.y), (124.0, 0.0));
+    assert_eq!((layout.nodes[4].rect.x, layout.nodes[4].rect.y), (0.0, 34.0), "the third child starts the second line");
+    assert!(layout.warnings.iter().all(|w| w.kind != WarningKind::Overflows), "{:?}", layout.warnings);
+}

@@ -9,7 +9,9 @@ use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Kind, Role, Screen};
 use inuit_core::{read_view_ir, ReadError};
 use inuit_layout::{layout, Layout};
-use inuit_scene::{build, DrawRecord};
+use inuit_core::tree::Image as ScreenImage;
+use inuit_scene::{build, DrawRecord, ImageSource};
+use inuit_text::RgbaPage;
 use inuit_soft::{paint, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
 use serde_json::{json, Value};
@@ -53,6 +55,10 @@ pub struct Host {
     upright: Vec<(u32, bool)>,
     faces: Vec<(u16, Face<'static>)>,
     atlas: Atlas<'static>,
+    /// Pictures read from files, each with the name it was asked for by.
+    pictures: Vec<(String, inuit_image::Image)>,
+    /// The folder a screen's picture names are read beside.
+    folder: std::path::PathBuf,
     arena: &'static mut [u8],
 }
 
@@ -62,6 +68,8 @@ pub struct Frame<'a> {
     pub layout: Layout<'a>,
     pub records: &'a [DrawRecord],
     pub pages: Vec<MaskPage<'a>>,
+    /// The pages of the pictures the frame draws.
+    pub images: Vec<RgbaPage<'a>>,
 }
 
 impl Frame<'_> {
@@ -101,6 +109,7 @@ pub fn software(frame: &Frame<'_>) -> Vec<u8> {
     paint(
         frame.records,
         &frame.pages,
+        &frame.images,
         &mut Target { pixels: &mut pixels, stride: width * 4, width: width as u32, height: height as u32 },
     );
     pixels
@@ -220,6 +229,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::List => "list",
         Kind::ListItem => "listItem",
         Kind::Input => "input",
+        Kind::Image => "image",
     }
 }
 
@@ -242,6 +252,12 @@ fn label_of(frame: &Frame<'_>, index: usize) -> String {
 }
 
 impl Host {
+    /// The folder that a screen's pictures are read beside, when their names
+    /// are relative. It is the folder of the screen's file.
+    pub fn set_folder(&mut self, folder: impl Into<std::path::PathBuf>) {
+        self.folder = folder.into();
+    }
+
     /// A host that draws with face number `index` of a font file.
     pub fn new(font: Vec<u8>, index: u32) -> Result<Self, String> {
         let font: &'static [u8] = Box::leak(font.into_boxed_slice());
@@ -258,6 +274,8 @@ impl Host {
             upright,
             faces: Vec::new(),
             atlas: Atlas::new(font, index, 1024),
+            pictures: Vec::new(),
+            folder: std::path::PathBuf::from("."),
             arena: Box::leak(vec![0u8; 4 * 1024 * 1024].into_boxed_slice()),
         })
     }
@@ -276,9 +294,21 @@ impl Host {
     ) -> Result<Frame<'a>, FrameError> {
         let scratch = &mut Scratch::new(&mut *self.arena);
         let screen = read_view_ir(ir, Some(context), scale, scratch)?;
-        let layout = layout(&screen, width * scale, height * scale, &mut Measurer { font: self.font, upright: &self.upright, faces: &mut self.faces }, scratch)?;
+        let layout = layout(&screen, width * scale, height * scale, &mut Measurer {
+            font: self.font,
+            upright: &self.upright,
+            faces: &mut self.faces,
+            pictures: &mut self.pictures,
+            held: screen.images,
+            folder: &self.folder,
+        },
+        scratch,
+    )?;
         let records = scratch.alloc_slice::<DrawRecord>(MAX_RECORDS)?;
-        let count = build(&screen, &layout, &mut self.atlas, scratch, records)?;
+        // Layout has read every picture a node names, so the pages can be made now.
+        let images = pages(screen.images, &self.pictures);
+        let mut pictures = Pictures { held: screen.images, read: &self.pictures };
+        let count = build(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records)?;
         let records = &records[..count];
         let pages = self
             .atlas
@@ -286,8 +316,100 @@ impl Host {
             .iter()
             .map(|page| MaskPage { width: page.width, height: page.height, pixels: page.data.as_slice() })
             .collect();
-        Ok(Frame { screen, layout, records, pages })
+        Ok(Frame { screen, layout, records, pages, images })
     }
+}
+
+/// The pictures a frame draws: the pixels the context holds, then the files
+/// read beside the screen. Every picture is a page, numbered in this order.
+struct Pictures<'p, 'a> {
+    held: &'a [ScreenImage<'a>],
+    read: &'p [(String, inuit_image::Image)],
+}
+
+impl ImageSource for Pictures<'_, '_> {
+    fn image(&mut self, name: &str) -> Option<(u32, u32, u32)> {
+        if let Some((position, held)) = self.held.iter().enumerate().find(|(_, held)| held.name == name) {
+            return Some((position as u32, held.width, held.height));
+        }
+        let (position, (_, read)) = self.read.iter().enumerate().find(|(_, (held, _))| held == name)?;
+        Some((self.held.len() as u32 + position as u32, read.width, read.height))
+    }
+}
+
+/// One page for every picture the frame can draw, in the order `Pictures`
+/// numbers them.
+fn pages<'a>(held: &'a [ScreenImage<'a>], read: &'a [(String, inuit_image::Image)]) -> Vec<RgbaPage<'a>> {
+    held.iter()
+        .map(|held| RgbaPage { width: held.width, height: held.height, pixels: held.pixels })
+        .chain(read.iter().map(|(_, read)| RgbaPage { width: read.width, height: read.height, pixels: &read.pixels }))
+        .collect()
+}
+
+/// A picture the measurer can size: one the context holds, or one read from a
+/// file. A file is read once and kept for the next frame.
+fn picture<'p>(
+    read: &'p mut Vec<(String, inuit_image::Image)>,
+    held: &'p [ScreenImage<'p>],
+    folder: &std::path::Path,
+    name: &str,
+) -> Option<(u32, u32)> {
+    if let Some(held) = held.iter().find(|held| held.name == name) {
+        return Some((held.width, held.height));
+    }
+    if read.iter().all(|(held, _)| held != name) {
+        let bytes = read_picture(name, folder)?;
+        let decoded = inuit_image::decode(&bytes).ok()?;
+        read.push((name.to_string(), decoded));
+    }
+    let (_, decoded) = read.iter().find(|(held, _)| held == name)?;
+    Some((decoded.width, decoded.height))
+}
+
+/// The bytes of a picture: a file beside the screen, or a data address that
+/// holds the picture as base64 text.
+fn read_picture(name: &str, folder: &std::path::Path) -> Option<Vec<u8>> {
+    if let Some(rest) = name.strip_prefix("data:") {
+        let encoded = rest.split_once("base64,")?.1;
+        return Some(unbase64(encoded));
+    }
+    let path = std::path::Path::new(name);
+    let path = if path.is_absolute() { path.to_path_buf() } else { folder.join(path) };
+    std::fs::read(path).ok()
+}
+
+/// Decodes base64 text, ignoring characters that are not part of it.
+fn unbase64(text: &str) -> Vec<u8> {
+    let value = |byte: u8| match byte {
+        b'A'..=b'Z' => byte - b'A',
+        b'a'..=b'z' => byte - b'a' + 26,
+        b'0'..=b'9' => byte - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => 255,
+    };
+    let mut out = Vec::new();
+    let mut group = [255u8; 4];
+    let mut count = 0;
+    for byte in text.bytes() {
+        let digit = value(byte);
+        if digit == 255 {
+            continue;
+        }
+        group[count] = digit;
+        count += 1;
+        if count == 4 {
+            out.extend_from_slice(&[(group[0] << 2) | (group[1] >> 4), ((group[1] & 15) << 4) | (group[2] >> 2), ((group[2] & 3) << 6) | group[3]]);
+            count = 0;
+        }
+    }
+    if count > 1 {
+        out.push((group[0] << 2) | (group[1] >> 4));
+    }
+    if count > 2 {
+        out.push(((group[1] & 15) << 4) | (group[2] >> 2));
+    }
+    out
 }
 
 /// The part of a host that measures text. It is separate so that it can be
@@ -296,6 +418,9 @@ struct Measurer<'h> {
     font: &'static [u8],
     upright: &'h [(u32, bool)],
     faces: &'h mut Vec<(u16, Face<'static>)>,
+    pictures: &'h mut Vec<(String, inuit_image::Image)>,
+    held: &'h [ScreenImage<'h>],
+    folder: &'h std::path::Path,
 }
 
 impl TextMeasurer for Measurer<'_> {
@@ -322,5 +447,10 @@ impl TextMeasurer for Measurer<'_> {
             }
         };
         inuit_text::layout(&self.faces[position].1, text, px, max_width, scratch)
+    }
+
+    fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
+        let (width, height) = picture(self.pictures, self.held, self.folder, name)?;
+        Some((width as f32, height as f32))
     }
 }

@@ -17,7 +17,7 @@
 
 use inuit_core::math::round;
 use inuit_core::scratch::{Full, Scratch};
-use inuit_core::tree::{Kind, Screen};
+use inuit_core::tree::{Fit, Kind, Screen};
 use inuit_layout::Layout;
 use inuit_text::MaskSource;
 
@@ -27,6 +27,8 @@ pub mod op {
     pub const RECT: u32 = 1;
     /// A glyph's mask, copied from a page and coloured.
     pub const BLIT: u32 = 2;
+    /// A picture, copied from a page into a rectangle.
+    pub const IMAGE: u32 = 3;
 }
 
 /// One thing to draw. All lengths are in device pixels.
@@ -51,11 +53,45 @@ pub struct DrawRecord {
     /// For a rectangle, the colour of its border as `0xRRGGBBAA`. For a blit,
     /// the page the mask is in.
     pub extra: u32,
-    /// For a rectangle, the width of its border. For a blit, zero.
+    /// For a rectangle, the width of its border. For a blit, zero. For a picture,
+    /// its corner radius.
     pub border: f32,
 }
 
 const _: () = assert!(core::mem::size_of::<DrawRecord>() == 64);
+
+/// Puts a picture of `width` by `height` pixels into a box, the way `fit` says.
+fn place(
+    fit: Fit,
+    rect: inuit_core::math::Rect,
+    width: f32,
+    height: f32,
+    clip: [f32; 4],
+    page: u32,
+    radius: f32,
+) -> DrawRecord {
+    let (box_width, box_height) = (rect.w, rect.h);
+    let across = box_width / width;
+    let down = box_height / height;
+    let mut into = [rect.x, rect.y, box_width, box_height];
+    let mut from = [0.0, 0.0, width, height];
+    match fit {
+        // Stretched: the whole picture fills the box.
+        Fit::Fill => {}
+        // Enlarged until the box is covered; the middle of the picture is kept.
+        Fit::Cover => {
+            let by = across.max(down);
+            from = [(width - box_width / by) / 2.0, (height - box_height / by) / 2.0, box_width / by, box_height / by];
+        }
+        // Shrunk until it fits, and centred in the box.
+        Fit::Contain => {
+            let by = across.min(down);
+            into = [rect.x + (box_width - width * by) / 2.0, rect.y + (box_height - height * by) / 2.0, width * by, height * by];
+        }
+    }
+    let radius = radius.min(into[2].min(into[3]) / 2.0).max(0.0);
+    DrawRecord { op: op::IMAGE, color: 0, rect: into, clip, detail: from, extra: page, border: radius }
+}
 
 impl DrawRecord {
     /// A rectangle that fills `rect` with `color`.
@@ -72,16 +108,24 @@ impl DrawRecord {
     }
 }
 
+/// Something that has the pictures a screen draws.
+pub trait ImageSource {
+    /// Gives the page of a picture and its size in pixels. `None` when the
+    /// picture is not there.
+    fn image(&mut self, name: &str) -> Option<(u32, u32, u32)>;
+}
+
 /// Turns a laid-out screen into drawing records.
 ///
 /// The records go into `out`, in the order they are drawn: a box before what
 /// is inside it. `masks` gives the mask of each glyph and may add pages as it
 /// goes. The result is how many records were written.
-pub fn build(
+pub fn build<'a>(
     screen: &Screen<'_>,
     layout: &Layout<'_>,
-    masks: &mut impl MaskSource,
-    scratch: &mut Scratch<'_>,
+    masks: &mut impl MaskSource<'a>,
+    images: &mut impl ImageSource,
+    scratch: &mut Scratch<'a>,
     out: &mut [DrawRecord],
 ) -> Result<usize, Full> {
     let whole = [0.0, 0.0, layout.width, layout.height];
@@ -120,6 +164,11 @@ pub fn build(
                 extra: if visible_border { style.border_color } else { 0 },
                 border: if visible_border { border } else { 0.0 },
             })?;
+        }
+        if node.kind == Kind::Image && !node.src.is_empty() {
+            if let Some((page, width, height)) = images.image(node.src) {
+                push(place(node.style.fit, rect, width.max(1) as f32, height.max(1) as f32, clip, page, node.style.corner_radius))?;
+            }
         }
         let Some(text) = laid.text else { continue };
         for glyph in text.glyphs {

@@ -44,6 +44,8 @@ pub enum Kind {
     /// A field the reader can type into. It is drawn with its text or with its
     /// placeholder, and typing into it is not handled yet.
     Input,
+    /// A picture, drawn in its box.
+    Image,
 }
 
 /// What a node means to a person who cannot see the screen.
@@ -56,6 +58,7 @@ pub enum Role {
     List,
     ListItem,
     Input,
+    Image,
 }
 
 /// The direction a stack lays its children in.
@@ -86,6 +89,30 @@ pub enum Justify {
     End,
     /// Equal gaps between the children and none at the ends.
     Between,
+}
+
+/// How a picture is placed in its box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fit {
+    /// The picture is stretched to the box.
+    #[default]
+    Fill,
+    /// The picture is enlarged until the box is covered and the rest is cut off.
+    Cover,
+    /// The picture is shrunk until it fits inside the box, and the rest of the
+    /// box is left as it is.
+    Contain,
+}
+
+/// A picture that comes with the context, pixel by pixel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Image<'a> {
+    /// The binding that named it.
+    pub name: &'a str,
+    pub width: u32,
+    pub height: u32,
+    /// Red, green, blue and alpha for each pixel, a row at a time.
+    pub pixels: &'a [u8],
 }
 
 /// A size along one axis.
@@ -145,6 +172,10 @@ pub struct Style {
     pub max_height: f32,
     pub font_size: f32,
     pub font_weight: u16,
+    /// How a picture is placed in its box.
+    pub fit: Fit,
+    /// True when a row that has no room continues on a second line.
+    pub wrap: bool,
     /// The height of a line as a multiple of the font size. `None` is the
     /// height the font gives a line.
     pub line_height: Option<f32>,
@@ -177,6 +208,8 @@ impl Style {
             font_size: theme::FONT_SIZE * scale,
             font_weight: 400,
             line_height: None,
+            fit: Fit::Fill,
+            wrap: false,
             text_align: Align::Start,
             color: theme::TEXT,
             background: None,
@@ -206,6 +239,8 @@ pub struct Node<'a> {
     pub text: &'a str,
     /// True when the text is an input's placeholder, which is drawn fainter.
     pub muted: bool,
+    /// Where a picture comes from: a file, or the binding that named it.
+    pub src: &'a str,
     /// What the node reports when it is pressed, such as `choose:1`. It is
     /// empty for a node that reports nothing.
     pub event: &'a str,
@@ -245,6 +280,8 @@ pub struct Warning<'a> {
 #[derive(Debug, PartialEq)]
 pub struct Screen<'a> {
     pub nodes: &'a [Node<'a>],
+    /// The pictures the context holds, pixel by pixel.
+    pub images: &'a [Image<'a>],
     pub warnings: &'a [Warning<'a>],
     /// Device pixels per point.
     pub scale: f32,

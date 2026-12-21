@@ -119,6 +119,7 @@ fn render(args: &[String]) -> Result<(), String> {
         None => inuit::system_font()?,
     };
     let mut host = inuit::Host::new(font, index)?;
+    host.set_folder(std::path::Path::new(file).parent().unwrap_or(std::path::Path::new(".")));
     let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
     eprintln!(
         "inuit: {} nodes, {} drawing records, {} warnings",

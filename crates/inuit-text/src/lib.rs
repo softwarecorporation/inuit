@@ -159,6 +159,8 @@ struct Shaped {
     x: f32,
     line: u32,
     space: bool,
+    /// A line may end after this character when a word is too long for a line.
+    soft: bool,
     /// A line always ends after this character.
     newline: bool,
 }
@@ -174,20 +176,27 @@ pub fn layout<'a>(
     max_width: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
+    // A space moves the pen by the width of the space glyph, as every other
+    // character does.
+    let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.len())?;
     for ch in text.chars() {
         let newline = ch == '\n';
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
-        let glyph = if newline || space || ch.is_control() { 0 } else { face.glyph(ch) };
-        let advance = if newline {
+        let control = ch.is_control() && !newline && !space;
+        let glyph = if newline || control { 0 } else if space { space_glyph } else { face.glyph(ch) };
+        let advance = if newline || control {
             0.0
         } else if tab {
-            face.advance(face.glyph(' ')) * 4.0 * px
+            face.advance(space_glyph) * 4.0 * px
         } else {
             face.advance(glyph) * px
         };
-        shaped.push(scratch, Shaped { glyph, advance, space, newline, ..Shaped::default() })?;
+        // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
+        // word, so a line may break there.
+        let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
+        shaped.push(scratch, Shaped { glyph, advance, space, soft, newline, ..Shaped::default() })?;
     }
 
     let mut line = 0u32;
@@ -197,6 +206,8 @@ pub fn layout<'a>(
     // The width of the current line up to its last character that is not a space.
     let mut ink = 0.0f32;
     let mut after_space = 0.0f32;
+    // Where a long word may be cut: after its last mark, and the pen there.
+    let mut cut: Option<(usize, f32)> = None;
     let mut widest = 0.0f32;
     for index in 0..shaped.len() {
         let item = shaped.as_slice()[index];
@@ -207,6 +218,7 @@ pub fn layout<'a>(
             pen = 0.0;
             line_start = index + 1;
             word_start = index + 1;
+            cut = None;
             continue;
         }
         if pen + item.advance > max_width && index > line_start {
@@ -222,6 +234,21 @@ pub fn layout<'a>(
                 pen -= after_space;
                 ink = pen;
                 line_start = word_start;
+                cut = None;
+            } else if let Some((at, width)) = cut.filter(|(at, _)| *at > line_start && *at < index) {
+                // The word is longer than a line, so it breaks after its last
+                // mark, which keeps a quoted identifier whole where that fits.
+                for moved in shaped.as_mut_slice()[at..index].iter_mut() {
+                    moved.line += 1;
+                    moved.x -= width;
+                }
+                widest = widest.max(width);
+                line += 1;
+                pen -= width;
+                ink = pen;
+                line_start = at;
+                word_start = at;
+                cut = None;
             } else {
                 // The word is longer than a line, so it breaks here.
                 widest = widest.max(ink);
@@ -230,6 +257,7 @@ pub fn layout<'a>(
                 ink = 0.0;
                 line_start = index;
                 word_start = index;
+                cut = None;
             }
         }
         let item = &mut shaped.as_mut_slice()[index];
@@ -239,8 +267,12 @@ pub fn layout<'a>(
         if item.space {
             word_start = index + 1;
             after_space = pen;
+            cut = None;
         } else {
             ink = pen;
+            if item.soft {
+                cut = Some((index + 1, pen));
+            }
         }
     }
     widest = widest.max(ink);
@@ -271,6 +303,11 @@ pub trait TextMeasurer {
         max_width: f32,
         scratch: &mut Scratch<'a>,
     ) -> Result<TextLayout<'a>, Full>;
+
+    /// The size of a picture in pixels, when the measurer knows it.
+    fn image_size(&mut self, _name: &str) -> Option<(f32, f32)> {
+        None
+    }
 }
 
 /// Measures every text with one face.
@@ -336,19 +373,39 @@ impl GlyphMask {
 }
 
 /// Something that gives the mask of a glyph.
-pub trait MaskSource {
+pub trait MaskSource<'a> {
     /// The mask of a glyph in a font of `px` device pixels per em and a weight.
-    /// The source gives the mask of a glyph in a font of `px` device pixels
-    /// per em and a weight.
-    fn mask(&mut self, glyph: u16, px: f32, weight: u16, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full>;
+    /// Masks are kept in the arena for as long as it lives.
+    fn mask(&mut self, glyph: u16, px: f32, weight: u16, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full>;
 }
 
+#[derive(Clone, Copy)]
 /// One page of glyph masks.
 pub struct MaskPage<'a> {
     pub width: u32,
     pub height: u32,
     /// One byte of coverage for each pixel, a row at a time.
     pub pixels: &'a [u8],
+}
+
+#[derive(Clone, Copy)]
+/// One page of a picture: red, green, blue and alpha for each pixel.
+pub struct RgbaPage<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: &'a [u8],
+}
+
+/// Reads a pixel of a page of a picture. Pixels outside the page are clear.
+pub fn rgba(page: &RgbaPage<'_>, x: i32, y: i32) -> [u8; 4] {
+    if x < 0 || y < 0 || x >= page.width as i32 || y >= page.height as i32 {
+        return [0; 4];
+    }
+    let at = (y as usize * page.width as usize + x as usize) * 4;
+    match page.pixels.get(at..at + 4) {
+        Some(pixel) => [pixel[0], pixel[1], pixel[2], pixel[3]],
+        None => [0; 4],
+    }
 }
 
 /// Reads a pixel of a page. Pixels outside the page are clear.
@@ -404,6 +461,33 @@ mod tests {
     }
 
     #[test]
+    fn a_space_moves_the_pen_by_the_width_of_the_space_glyph() {
+        let Some(data) = font() else { return };
+        let face = Face::new(&data, 0, 400).unwrap();
+        let mut buffer = [0u8; 8192];
+        let mut scratch = Scratch::new(&mut buffer);
+        // In Arial a space is 278 units of a thousand, an `n` is 556.
+        let space = layout(&face, "n n", 100.0, f32::INFINITY, &mut scratch).unwrap().width
+            - 2.0 * layout(&face, "n", 100.0, f32::INFINITY, &mut scratch).unwrap().width;
+        assert!((space - 27.8).abs() < 0.3, "a space moves {space}");
+    }
+
+    #[test]
+    fn a_long_word_breaks_after_its_marks() {
+        let Some(data) = font() else { return };
+        let face = Face::new(&data, 0, 400).unwrap();
+        let mut buffer = [0u8; 8192];
+        let mut scratch = Scratch::new(&mut buffer);
+        // The line is 700 wide. The text is broken after its second quote, so
+        // the identifier, with the quote that closes it, starts a line of its own.
+        let laid = layout(&face, "\"id\":\"abcdefghij\"", 100.0, 700.0, &mut scratch).unwrap();
+        let second: Vec<f32> = laid.glyphs.iter().filter(|g| g.baseline > 100.0).map(|g| g.x).collect();
+        assert_eq!(laid.lines, 2, "{:?}", laid.glyphs);
+        assert_eq!(second.first(), Some(&0.0));
+        assert_eq!(second.len(), 11, "{second:?}");
+    }
+
+    #[test]
     fn a_glyph_has_ink_inside_its_box_and_none_outside() {
         let Some(data) = font() else { return };
         let face = Face::new(&data, 0, 400).unwrap();
@@ -429,5 +513,59 @@ mod tests {
         let first = atlas.mask(face.glyph('A'), 20.0, 400, &mut scratch).unwrap();
         let again = atlas.mask(face.glyph('A'), 20.0, 400, &mut scratch).unwrap();
         assert_eq!(first, again);
+    }
+}
+
+/// Glyph masks kept in the caller's arena, one page for each mask.
+///
+/// An [`Atlas`] needs `alloc`. This source needs none, so a guest with no
+/// allocator uses it. A glyph is drawn once for each size it is asked for. The
+/// masks are found by a linear search, which suits a screen's few hundred
+/// glyphs. The face is one face: a font that is not variable gives every weight
+/// the same glyphs.
+pub struct ScratchMasks<'a, 'f> {
+    face: &'f Face<'f>,
+    pages: ScratchVec<'a, MaskPage<'a>>,
+    keys: ScratchVec<'a, ((u16, u16), GlyphMask)>,
+}
+
+impl<'a, 'f> ScratchMasks<'a, 'f> {
+    /// An empty source for one face. Its lists live in the arena.
+    pub fn new(face: &'f Face<'f>, scratch: &mut Scratch<'a>) -> Result<Self, Full> {
+        Ok(Self { face, pages: ScratchVec::new(scratch)?, keys: ScratchVec::new(scratch)? })
+    }
+
+    /// The pages drawn so far. Each mask has a page of its own.
+    pub fn pages(&self) -> &[MaskPage<'_>] {
+        self.pages.as_slice()
+    }
+}
+
+impl<'a, 'f> MaskSource<'a> for ScratchMasks<'a, 'f> {
+    fn mask(&mut self, glyph: u16, px: f32, _weight: u16, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        // The size is kept to a sixteenth of a pixel, so a glyph drawn twice
+        // gives one mask.
+        let key = (glyph, (px * 16.0 + 0.5) as u16);
+        if let Some((_, held)) = self.keys.as_slice().iter().find(|(held, _)| *held == key) {
+            return Ok(*held);
+        }
+        let outline = raster::outline(self.face, glyph, px, scratch)?;
+        if outline.width == 0 || outline.height == 0 {
+            return Ok(GlyphMask::EMPTY);
+        }
+        let mask = raster::rasterize(&outline, scratch)?;
+        let page = self.pages.len() as u32;
+        self.pages.push(scratch, MaskPage { width: mask.width, height: mask.height, pixels: mask.pixels })?;
+        let packed = GlyphMask {
+            page,
+            x: 0,
+            y: 0,
+            width: mask.width,
+            height: mask.height,
+            left: mask.left,
+            top: mask.top,
+        };
+        self.keys.push(scratch, (key, packed))?;
+        Ok(packed)
     }
 }

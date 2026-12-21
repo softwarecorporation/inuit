@@ -34,14 +34,29 @@ fn keycap(font: &'static [u8], selected: bool) -> (Screen<'static>, Layout<'stat
     let layout: Layout<'static> = layout(&screen, 64.0, 24.0, &mut SingleFace(face), scratch).unwrap();
     let mut atlas = Atlas::new(font, 0, 256);
     let mut records = vec![DrawRecord::fill([0.0; 4], [0.0; 4], 0); 256];
-    let count = build(&screen, &layout, &mut atlas, scratch, &mut records).unwrap();
+    let mut no_pictures = NoPictures;
+    let count = build(&screen, &layout, &mut atlas, &mut no_pictures, scratch, &mut records).unwrap();
     let pages: Vec<MaskPage> = atlas.pages().iter().map(|page| MaskPage { width: page.width, height: page.height, pixels: &page.data }).collect();
     let mut pixels = vec![9u8; 64 * 24 * 4];
-    paint(&records[..count], &pages, &mut Target { pixels: &mut pixels, stride: 64 * 4, width: 64, height: 24 });
+    paint(&records[..count], &pages, &[], &mut Target { pixels: &mut pixels, stride: 64 * 4, width: 64, height: 24 });
     (screen, layout, count, pixels)
 }
 
 use inuit_text::Face as Font;
+
+struct NoPictures;
+
+impl inuit_scene::ImageSource for NoPictures {
+    fn image(&mut self, _name: &str) -> Option<(u32, u32, u32)> {
+        None
+    }
+}
+
+/// A picture of two pixels: red and blue.
+fn two_pixels() -> inuit_text::RgbaPage<'static> {
+    static PIXELS: [u8; 8] = [255, 0, 0, 255, 0, 0, 255, 255];
+    inuit_text::RgbaPage { width: 2, height: 1, pixels: &PIXELS }
+}
 
 fn pixel(pixels: &[u8], x: usize, y: usize) -> [u8; 4] {
     let at = (y * 64 + x) * 4;
@@ -77,7 +92,7 @@ fn the_keycap_is_drawn_in_both_states() {
 fn a_record_is_confined_to_its_clip() {
     let mut pixels = vec![0u8; 4 * 4 * 4];
     let record = DrawRecord::fill([0.0, 0.0, 4.0, 4.0], [0.0, 0.0, 2.0, 4.0], 0xff0000ff);
-    paint(&[record], &[], &mut Target { pixels: &mut pixels, stride: 16, width: 4, height: 4 });
+    paint(&[record], &[], &[], &mut Target { pixels: &mut pixels, stride: 16, width: 4, height: 4 });
     // The first two columns are inside the clip and the next two are not.
     assert_eq!(&pixels[..8], &[0, 0, 255, 255, 0, 0, 255, 255]);
     assert_eq!(&pixels[8..16], &[0; 8]);
@@ -95,3 +110,69 @@ fn distance_and_coverage_agree_with_the_shape() {
     assert!(corner > 0.0, "{corner}");
 }
 
+
+fn draw(record: DrawRecord, width: usize, height: usize) -> Vec<u8> {
+    let mut pixels = vec![0u8; width * height * 4];
+    let images = [two_pixels()];
+    paint(&[record], &[], &images, &mut Target { pixels: &mut pixels, stride: width * 4, width: width as u32, height: height as u32 });
+    pixels
+}
+
+fn at(pixels: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
+    let start = (y * width + x) * 4;
+    [pixels[start], pixels[start + 1], pixels[start + 2], pixels[start + 3]]
+}
+
+fn image_record(fit: inuit_core::tree::Fit, rect: [f32; 4]) -> DrawRecord {
+    let (width, height) = (rect[2], rect[3]);
+    let (across, down) = (width / 2.0, height);
+    let (into, from) = match fit {
+        inuit_core::tree::Fit::Fill => (rect, [0.0, 0.0, 2.0, 1.0]),
+        inuit_core::tree::Fit::Cover => {
+            let by = across.max(down);
+            (rect, [(2.0 - width / by) / 2.0, (1.0 - height / by) / 2.0, width / by, height / by])
+        }
+        inuit_core::tree::Fit::Contain => {
+            let by = across.min(down);
+            ([rect[0] + (width - 2.0 * by) / 2.0, rect[1] + (height - by) / 2.0, 2.0 * by, by], [0.0, 0.0, 2.0, 1.0])
+        }
+    };
+    DrawRecord { op: inuit_scene::op::IMAGE, color: 0, rect: into, clip: [0.0, 0.0, 4096.0, 4096.0], detail: from, extra: 0, border: 0.0 }
+}
+
+#[test]
+fn a_picture_is_stretched_to_fill_its_box() {
+    let pixels = draw(image_record(inuit_core::tree::Fit::Fill, [0.0, 0.0, 4.0, 2.0]), 4, 2);
+    // A pixel in memory is blue, green, red, unused.
+    assert_eq!(at(&pixels, 4, 0, 1), [0, 0, 255, 255], "the red pixel fills the left half");
+    assert_eq!(at(&pixels, 4, 1, 1), [0, 0, 255, 255], "the red pixel fills the left half");
+    assert_eq!(at(&pixels, 4, 3, 1), [255, 0, 0, 255], "the blue pixel fills the right half");
+}
+
+#[test]
+fn a_picture_fits_inside_its_box_and_is_centred() {
+    let pixels = draw(image_record(inuit_core::tree::Fit::Contain, [0.0, 0.0, 4.0, 4.0]), 4, 4);
+    assert_eq!(at(&pixels, 4, 0, 0), [0, 0, 0, 0], "the top row is left as it was");
+    assert_eq!(at(&pixels, 4, 0, 2), [0, 0, 255, 255], "the picture sits in the middle");
+    assert_eq!(at(&pixels, 4, 3, 2), [255, 0, 0, 255]);
+    assert_eq!(at(&pixels, 4, 0, 3), [0, 0, 0, 0], "the bottom row is left as it was");
+}
+
+#[test]
+fn a_picture_covers_a_tall_box_and_keeps_its_middle() {
+    let pixels = draw(image_record(inuit_core::tree::Fit::Cover, [0.0, 0.0, 1.0, 4.0]), 1, 4);
+    for row in 0..4 {
+        assert_eq!(at(&pixels, 1, 0, row), [255, 0, 0, 255], "only the middle of the picture shows, row {row}");
+    }
+}
+
+#[test]
+fn a_picture_with_round_corners_leaves_its_corners_as_they_were() {
+    let mut record = image_record(inuit_core::tree::Fit::Fill, [0.0, 0.0, 8.0, 8.0]);
+    record.border = 4.0;
+    let mut pixels = vec![9u8; 8 * 8 * 4];
+    let images = [two_pixels()];
+    paint(&[record], &[], &images, &mut Target { pixels: &mut pixels, stride: 8 * 4, width: 8, height: 8 });
+    assert_eq!(at(&pixels, 8, 0, 0), [9, 9, 9, 9], "the corner is outside the round picture");
+    assert_eq!(at(&pixels, 8, 4, 4)[..3], [255, 0, 0], "the middle is drawn");
+}
