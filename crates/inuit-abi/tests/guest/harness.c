@@ -127,11 +127,13 @@ typedef Word JsonString(Bytes, Word, Word, Word *, Word *, Word *);
 typedef Word ScratchStart(Word *, uint8_t *, Word);
 typedef uint8_t *ScratchAlloc(Word *, Word, Word, Word *);
 typedef size_t KeyName(size_t, uint8_t *, size_t);
+typedef size_t ParseStep(Bytes, size_t, size_t *, size_t *);
+typedef size_t IsPath(Bytes, size_t);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
-    "inuit-json-string", "inuit-key-place"
+    "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -143,6 +145,13 @@ enum { JSON = 7 };
 // first of its names, so that the kind passes the check.
 enum { KEYS = 8 };
 static const char *key_functions[] = {"inuit-key-place", "inuit-key-modifier"};
+
+// Kind 9 reads one step of a binding and says whether the text is a path, with
+// two functions that the harness calls one after the other. Its case has a
+// loop of its own too, and `functions` holds only the first of its names, so
+// that the kind passes the check.
+enum { BINDING = 9 };
+static const char *binding_functions[] = {"inuit-binding-parse-step", "inuit-binding-is-path"};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -306,6 +315,78 @@ static int key_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// A case of kind 9. The `len` bytes of text are read as one step of a binding
+// and then checked as a path. The last three words of the header are 0.
+typedef struct {
+    uint32_t len, reserved, reserved2, reserved3;
+} BindingCase;
+_Static_assert(sizeof(BindingCase) == 16, "guest binding case layout");
+
+// What the two calls must give: the kind of the step, the length of its name,
+// its position and whether the text is a plain path. A word of UINT64_MAX is
+// one that nothing was written to.
+typedef struct {
+    int64_t kind;
+    Word name, position, path;
+} BindingResult;
+_Static_assert(sizeof(BindingResult) == 32, "guest binding result layout");
+
+// Prints a text in a readable form: between quotes, with a backslash before a
+// quote, a backslash and the three controls of whitespace, as \xNN for the other
+// controls and as the bytes they are otherwise. The first 128 bytes are shown.
+static void show_text(Bytes text, size_t len) {
+    fputc('"', stderr);
+    for (size_t at = 0; at < len && at < 128; ++at) {
+        uint8_t byte = text[at];
+        switch (byte) {
+        case '"': fputs("\\\"", stderr); break;
+        case '\\': fputs("\\\\", stderr); break;
+        case '\n': fputs("\\n", stderr); break;
+        case '\r': fputs("\\r", stderr); break;
+        case '\t': fputs("\\t", stderr); break;
+        default:
+            if (byte < 0x20) fprintf(stderr, "\\x%02x", byte);
+            else fputc(byte, stderr);
+        }
+    }
+    if (len > 128) fputs("...", stderr);
+    fputc('"', stderr);
+}
+
+// Runs the cases of kind 9 and returns 1 when any of them differs. The two
+// words lent to the reading of a step hold SIZE_MAX before the call, which
+// is what the file gives for a word that nothing was written to.
+static int binding_cases(Span object, Span cases, uint32_t count) {
+    ParseStep *step = (ParseStep *)load(object, binding_functions[0]);
+    IsPath *path = (IsPath *)load(object, binding_functions[1]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        BindingCase c;
+        BindingResult expected;
+        memcpy(&c, take(&cases, sizeof c), sizeof c);
+        Bytes text = take(&cases, c.len);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        size_t name = SIZE_MAX, position = SIZE_MAX;
+        size_t kind = step(text, c.len, &name, &position);
+        size_t plain = path(text, c.len);
+        if ((int64_t)kind != expected.kind || name != expected.name ||
+            position != expected.position || plain != expected.path) {
+            if (++differed == 1) {
+                fprintf(stderr, "%s and %s case %u (len %u, text ", binding_functions[0], binding_functions[1],
+                        i + 1, c.len);
+                show_text(text, c.len);
+                fprintf(stderr, "): got (kind %zu, name %zu, position %zu, path %zu), "
+                        "expected (kind %" PRId64 ", name %" PRIu64 ", position %" PRIu64 ", path %" PRIu64 ")\n",
+                        kind, name, position, plain, expected.kind, expected.name, expected.position,
+                        expected.path);
+            }
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, BINDING, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -316,6 +397,7 @@ int main(int argc, char **argv) {
     if (kind >= sizeof functions / sizeof *functions) fail("unknown kind");
     if (kind == JSON) return json_cases(read_file(argv[1]), cases, count);
     if (kind == KEYS) return key_cases(read_file(argv[1]), cases, count);
+    if (kind == BINDING) return binding_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

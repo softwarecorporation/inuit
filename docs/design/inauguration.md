@@ -415,6 +415,21 @@ step such as `[0]` left a position written although it is no address, and a
 position of twenty-one digits passed as one that fits a word. Without the
 library the test prints one line and passes.
 
+**In the code of the guest.** The same two functions are compared again as the
+compiler writes them for `x86_64-unknown-none`, in
+[`inauguration-binding-guest.rs`](../../crates/inuit-abi/tests/inauguration-binding-guest.rs).
+It uses the harness under
+[The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
+reads a case of this piece in its kind 9: the text, the kind of its step, the
+length of its name, its position and whether it is a plain path. All 374,140
+cases run with no difference. The object has no data and no relocation, so the
+harness loads it as it loads the others.
+
+```sh
+cargo test -p inuit-core --test inauguration-binding -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-binding-guest -j 2 -- --nocapture
+```
+
 ### The entry of the guest moved too
 
 A guest edits a field through `inuit_edit`, which
@@ -700,9 +715,9 @@ The editing of a field, the colours, the working memory, the strings of the
 JSON reader and the steps of a binding in step 3 are written in Inauguration.
 In step 6, so are the entry of the guest for the editing and the names of the
 keys, which are the first part of `inuit_key`. They pass the check of numbers
-on the Mac. The editing, its entry, the strings of the JSON reader and the names
-of the keys pass it in the code of the guest too. Their Rust stays until the
-check has passed in the guest itself.
+on the Mac. The editing, its entry, the strings of the JSON reader, the steps of a
+binding and the names of the keys pass it in the code of the guest too. Their
+Rust stays until the check has passed in the guest itself.
 
 ## How a step is checked
 
