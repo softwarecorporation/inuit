@@ -1229,8 +1229,25 @@ result just above the smallest number with a leading one came out on the grid
 of the numbers below it; a very wide shift took a value at the half for one
 below it; and a NaN that is not quiet did not win over one that is.
 
+**In the code of the guest.** The same cases are given to
+[`inauguration-soft-guest.rs`](../../crates/inuit-abi/tests/inauguration-soft-guest.rs)
+in `inuit-abi`, which compares them as the compiler writes them for
+`x86_64-unknown-none`. The harness reads a case of this piece in its kind 18:
+an operation, two numbers and the bits the Rust gives. A result that is a NaN
+is left out there, because the two kinds of machine give it different bits, and
+so is the larger or the smaller of two zeros of different signs. One pair in
+fifty of those drawn from the seed is read: 517,467 cases.
+
+**This comparison has not run in the code of the guest**, for the reason given
+under the class names of a style: Rosetta on this Mac hangs on every freshly
+built program for x86_64. The object builds for the guest with the installed
+compiler and with the newer one. The loop of the harness was run on this Mac
+with the library it builds for this machine and the same file of 517,467 cases,
+and finds no difference.
+
 ```sh
 cargo test -p inuit-core --test inauguration-soft -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-soft-guest -j 2 -- --nocapture
 ```
 
 ### What Inauguration could not do

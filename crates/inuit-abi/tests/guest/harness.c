@@ -148,13 +148,14 @@ typedef Word MathInflate(Word, Word, Word, Word, Word, Word, Word *);
 typedef size_t Hidden(uint32_t *records, size_t count, size_t *starts, size_t runs);
 typedef int64_t Decimal(const uint8_t *text, size_t len, Word *work, size_t room);
 typedef int64_t Style(const uint8_t *text, size_t len, Word *out, Word *work, size_t room);
+typedef Word Soft(Word left, Word right);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
-    "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading"
+    "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -237,6 +238,15 @@ enum { DECIMAL = 16 };
 enum { STYLE = 17 };
 static const char *style_functions[] = {
     "inuit-style-leading", "inuit-style-border-width", "inuit-style-border", "inuit-style-rounding"
+};
+
+// Kind 18 works on the bits of two numbers of 32 bits with one of five
+// functions, which the case names. Its case has a loop of its own too, and
+// `functions` holds only the first of its names, so that the kind passes the
+// check.
+enum { SOFT = 18 };
+static const char *soft_functions[] = {
+    "inuit-soft-add", "inuit-soft-take", "inuit-soft-times", "inuit-soft-larger", "inuit-soft-smaller"
 };
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
@@ -988,6 +998,31 @@ static int style_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Runs the cases of kind 18 and returns 1 when any of them differs. A case
+// gives the operation asked, the bits of two numbers and the bits of the result
+// the Rust gives.
+static int soft_cases(Span object, Span cases, uint32_t count) {
+    Soft *asked[5];
+    for (int ask = 0; ask < 5; ++ask) asked[ask] = load(object, soft_functions[ask]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word operation, left, right, expected;
+        memcpy(&operation, take(&cases, sizeof operation), sizeof operation);
+        memcpy(&left, take(&cases, sizeof left), sizeof left);
+        memcpy(&right, take(&cases, sizeof right), sizeof right);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        if (operation > 4) fail("a case of kind 18 names an operation that is above 4");
+        Word got = asked[operation](left, right);
+        if (got != expected && ++differed == 1) {
+            fprintf(stderr, "%s case %u (%" PRIx64 " and %" PRIx64 "): got %" PRIx64 ", expected %" PRIx64 "\n",
+                    soft_functions[operation], i + 1, left, right, got, expected);
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SOFT, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1007,6 +1042,7 @@ int main(int argc, char **argv) {
     if (kind == HIDDEN) return hidden_cases(read_file(argv[1]), cases, count);
     if (kind == DECIMAL) return decimal_cases(read_file(argv[1]), cases, count);
     if (kind == STYLE) return style_cases(read_file(argv[1]), cases, count);
+    if (kind == SOFT) return soft_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
