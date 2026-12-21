@@ -19,7 +19,6 @@ import software.corporation.inuit.InuitView
 class HostActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val density = resources.displayMetrics.density
         val log = StringBuilder()
         val pairing = intent.getStringExtra("screen") == "pairing"
         val (screen, data) = if (pairing) "PairingScreen" to "pairing.json" else "CompanionScreen" to "context.json"
@@ -49,6 +48,8 @@ class HostActivity : AppCompatActivity() {
         view.setOnEvent { line ->
             log.insert(0, line + '\n')
             events.text = log
+            // The same line is written to the log of the system, where `adb logcat -s inuit-host` shows it.
+            android.util.Log.i("inuit-host", line)
         }
         view.show(
             assets.open("$screen.inui").readBytes(),
@@ -61,8 +62,8 @@ class HostActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val row = LinearLayout(this).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            // The width of a phone screen, in points, centred in the width of the device.
-            addView(view, LinearLayout.LayoutParams((390 * density).toInt(), LinearLayout.LayoutParams.MATCH_PARENT))
+            // The whole width of the window: the screen is laid out at the width of the phone.
+            addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
         }
         // The events are above the screen, where the keyboard of the emulator does not cover them.
         root.addView(ScrollView(this).apply { addView(events); setBackgroundColor(0xffffffff.toInt()) }, LinearLayout.LayoutParams(-1, 0, 0.2f))

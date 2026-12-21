@@ -28,6 +28,11 @@ import kotlin.math.hypot
  * Mac, and a fling continues the scroll until it slows down or a new touch
  * begins. A touch that moved is no tap.
  *
+ * The view keeps the screen clear of the bars of the system, so that the screen
+ * starts below the status bar and ends above the bar of the gestures. An app
+ * that lays the view out inside a window that already keeps clear of them loses
+ * nothing: the view then gets no bars to keep clear of.
+ *
  * The surface of the view goes away when its window is hidden and is made anew
  * when the window returns. The view then gives the same screen to the new
  * surface, so the screen keeps its data, the text of its fields and their focus.
@@ -84,10 +89,20 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     fun setData(data: ByteArray): Int {
         val screen = handle
         if (screen == 0L) {
+            // No screen is made yet to read the data. It is kept for the screen that is made, and only a JSON object is kept.
+            if (pendingData?.contentEquals(data) == true) return 1
+            if (!isObject(data)) return -1
             pendingData = data
             return 0
         }
         return nativeSetData(screen, data).also { draw() }
+    }
+
+    private fun isObject(data: ByteArray): Boolean = try {
+        org.json.JSONObject(data.toString(Charsets.UTF_8))
+        true
+    } catch (_: org.json.JSONException) {
+        false
     }
 
     /** Ends the screen. The view shows nothing until [show] is called again. */
@@ -165,49 +180,85 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         if (screen == 0L) return
         postOnAnimation {
             if (handle == screen) {
-                nativeFrame(screen)
-                tellKeyboard()
+                val drew = nativeFrame(screen)
+                tellKeyboard(drew != 0)
                 if (nativePending(screen)) draw()
             }
         }
     }
 
     /** Whether a field had the focus after the last frame, and whether a tap
-     * was forwarded since then. */
+     * was forwarded that no frame has read yet. */
     private var hadFocus = false
     private var tapped = false
 
     /** Tells the input method where the caret is after a frame. The keyboard
-     * comes up when a tap gives a field the focus, and goes away when the field
-     * loses it. The screen says a field has the focus by reporting a caret. */
-    private fun tellKeyboard() {
+     * comes up after a frame that read a tap and found a field with the focus,
+     * and goes away when the field loses it. The screen says a field has the
+     * focus by reporting a caret. */
+    private fun tellKeyboard(drew: Boolean) {
         val screen = handle
         val selection = IntArray(2)
         val composing = IntArray(2)
         val hasFocus = screen != 0L && nativeSelection(screen, selection, composing)
         if (hasFocus) {
             keyboard.updateSelection(this, minOf(selection[0], selection[1]), maxOf(selection[0], selection[1]), composing[0], composing[1])
+            val rect = FloatArray(4)
+            if (nativeCaret(screen, rect)) {
+                val at = IntArray(2)
+                getLocationOnScreen(at)
+                // The rectangle of the caret is in points and the origin of the view is in pixels of the screen.
+                val left = at[0] + rect[0] * density
+                val top = at[1] + rect[1] * density
+                // The coordinates are those of the screen, so the transform is the identity.
+                val info = CursorAnchorInfo.Builder()
+                    .setMatrix(Matrix())
+                    .setInsertionMarkerLocation(left + rect[2] * density, top, top, top + rect[3] * density, 0)
+                    .build()
+                keyboard.updateCursorAnchorInfo(this, info)
+            }
         } else if (hadFocus && hasFocus()) {
             keyboard.hideSoftInputFromWindow(windowToken, 0)
         }
         hadFocus = hasFocus
-        if (!tapped) return
-        tapped = false
-        if (!hasFocus) return
-        val rect = FloatArray(4)
-        if (nativeCaret(screen, rect)) {
-            val at = IntArray(2)
-            getLocationOnScreen(at)
-            val left = at[0] + rect[0]
-            val top = at[1] + rect[1]
-            // The coordinates are those of the screen, so the transform is the identity.
-            val info = CursorAnchorInfo.Builder()
-                .setMatrix(Matrix())
-                .setInsertionMarkerLocation(left + rect[2], top, top, top + rect[3], 0)
-                .build()
-            keyboard.updateCursorAnchorInfo(this, info)
+        if (!drew) {
+            // The frame drew nothing, so it has not read the tap yet. The tap waits for the frame that reads it.
+            return
         }
-        keyboard.showSoftInput(this, 0)
+        val show = tapped
+        tapped = false
+        if (hasFocus && show) keyboard.showSoftInput(this, 0)
+    }
+
+    /** The bars of the system that the view keeps clear of, in pixels: the
+     * status bar and the cutout of the display above, the bar of the gestures
+     * below. The keyboard is not among them, because the window itself grows
+     * smaller for it. */
+    private var left = 0
+    private var top = 0
+    private var right = 0
+    private var bottom = 0
+
+    override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
+        val given = super.onApplyWindowInsets(insets)
+        val bars = given.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        if (bars.left == left && bars.top == top && bars.right == right && bars.bottom == bottom) return given
+        left = bars.left
+        top = bars.top
+        right = bars.right
+        bottom = bars.bottom
+        // The view moves below what lies above it, and the next layout makes it that much smaller.
+        setTranslationX(left.toFloat())
+        setTranslationY(top.toFloat())
+        requestLayout()
+        return given
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // The surface is as large as the view, so the view itself is made smaller by the bars on each side.
+        val width = (android.view.View.MeasureSpec.getSize(widthMeasureSpec) - left - right).coerceAtLeast(0)
+        val height = (android.view.View.MeasureSpec.getSize(heightMeasureSpec) - top - bottom).coerceAtLeast(0)
+        super.onMeasure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY))
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -358,17 +409,21 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             draw()
             return true
         }
+        // A key that gives no text of its own comes first: Enter and Tab also
+        // give a character, which must not be put into the field.
+        val key = plainKey(event)
+        if (key != 0) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                nativeKey(screen, key)
+                draw()
+            }
+            return true
+        }
         val character = event.unicodeChar
         if (character != 0) {
             return event.action == KeyEvent.ACTION_UP && commit(String(Character.toChars(character)))
         }
-        val key = plainKey(event)
-        if (key == 0) return false
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            nativeKey(screen, key)
-            draw()
-        }
-        return true
+        return false
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = hardwareKey(event)
