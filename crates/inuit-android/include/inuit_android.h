@@ -117,7 +117,8 @@ enum {
  *
  * `event` is called for each event of the screen, with `user`. It may be NULL.
  *
- * The screen has no data until inuit_android_set_data gives it some.
+ * The screen starts with an empty JSON object as its data. The first data that
+ * inuit_android_set_data gives it is laid out, unless it is that same object.
  *
  * Returns the screen, or NULL when the device has no Vulkan, when the
  * swapchain could not be made, or when the screen or a font could not be read.
