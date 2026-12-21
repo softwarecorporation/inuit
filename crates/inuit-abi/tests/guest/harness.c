@@ -145,12 +145,14 @@ typedef Word Math3(Word, Word, Word);
 typedef Word Math6(Word, Word, Word, Word, Word, Word);
 typedef Word MathMeet(Word, Word, Word, Word, Word, Word, Word, Word, Word *);
 typedef Word MathInflate(Word, Word, Word, Word, Word, Word, Word *);
+typedef size_t Hidden(uint32_t *records, size_t count, size_t *starts, size_t runs);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
-    "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits"
+    "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
+    "inuit-scene-hidden"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -213,6 +215,11 @@ static const char *math_functions[] = {
     "inuit-math-bottom-bits",  "inuit-math-is-empty-bits", "inuit-math-contains-bits",
     "inuit-math-intersect-bits", "inuit-math-inflated-bits"
 };
+
+// Kind 15 takes out of a list of records that the harness lends the draws that
+// a later solid rectangle hides, and rewrites the starts of the runs of
+// records. Its case has a loop of its own too.
+enum { HIDDEN = 15 };
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -840,6 +847,45 @@ static int math_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Runs the cases of kind 15 and returns 1 when any of them differs. A case gives
+// how many records and how many starts there are, the sixteen words of 32 bits
+// of every record and every start before the call, then how many records the
+// Rust leaves, the words of every record and every start after the call. The
+// records that are left are the first ones, and those beyond them keep the mark
+// of a hidden draw, so every record is compared and not only those left.
+static int hidden_cases(Span object, Span cases, uint32_t count) {
+    Hidden *hide = load(object, functions[HIDDEN]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word records, runs, kept;
+        memcpy(&records, take(&cases, sizeof records), sizeof records);
+        memcpy(&runs, take(&cases, sizeof runs), sizeof runs);
+        size_t words = records * 16;
+        Bytes before = take(&cases, words * sizeof(uint32_t));
+        Bytes starts_before = take(&cases, runs * sizeof(Word));
+        memcpy(&kept, take(&cases, sizeof kept), sizeof kept);
+        Bytes after = take(&cases, words * sizeof(uint32_t));
+        Bytes starts_after = take(&cases, runs * sizeof(Word));
+        uint32_t *out = malloc(words ? words * sizeof *out : sizeof *out);
+        size_t *at = malloc(runs ? runs * sizeof *at : sizeof *at);
+        if (!out || !at) fail("cannot allocate the records");
+        memcpy(out, before, words * sizeof *out);
+        memcpy(at, starts_before, runs * sizeof *at);
+        size_t left = hide(out, records, at, runs);
+        int same = left == kept && !memcmp(out, after, words * sizeof *out) &&
+                   !memcmp(at, starts_after, runs * sizeof *at);
+        if (!same && ++differed == 1) {
+            fprintf(stderr, "inuit-scene-hidden case %u (%zu records, %zu runs): left %zu, expected %zu\n",
+                    i + 1, (size_t)records, (size_t)runs, left, (size_t)kept);
+        }
+        free(out);
+        free(at);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, HIDDEN, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -856,6 +902,7 @@ int main(int argc, char **argv) {
     if (kind == LIST) return list_cases(read_file(argv[1]), cases, count);
     if (kind == FLOAT) return float_cases(read_file(argv[1]), cases, count);
     if (kind == MATH) return math_cases(read_file(argv[1]), cases, count);
+    if (kind == HIDDEN) return hidden_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
