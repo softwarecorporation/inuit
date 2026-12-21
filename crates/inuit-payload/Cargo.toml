@@ -1,0 +1,11 @@
+[package]
+name = "inuit-payload"
+description = "Packs Inuit's C interface as one static library for a target with no operating system"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+inuit-abi = { path = "../inuit-abi" }
