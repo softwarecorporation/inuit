@@ -1,0 +1,3 @@
+{"kind":"headline","text":"Atlas"}
+{"kind":"text","text":"Plan a walk in the national park."}
+{"kind":"widget","title":"Explore","controls":[{"label":"Lake trail","on":"day_hike"},{"label":"Ridge map","on":"day_hike"},{"label":"Read the trail guide","on":"open_url"},{"label":"Save the route marker","on":"copy"},{"label":"Where is the next hut?","on":"trail_tip"}]}
