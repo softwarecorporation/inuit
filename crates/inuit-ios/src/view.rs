@@ -1,0 +1,808 @@
+//! The view on iOS and Mac Catalyst: UIKit, Metal and the events a view
+//! receives.
+//!
+//! Inuit makes a view of its own and adds it to a view of the program over a
+//! rectangle. The layer of that view is the Metal layer, and the screen is drawn
+//! into it by Metal. No window is made, and no view library and no graphics
+//! library sits between Inuit and the system: the calls here are the ones a
+//! program written against UIKit and Metal makes.
+//!
+//! The view knows nothing about how a screen is made. When something changed,
+//! such as a resize, a touch or a key, it asks the program for the drawing
+//! records of the next frame and gives them to Metal. What a person did reaches
+//! the program as a list of [`Input`], in the words of `inuit-window`, which are
+//! the same on a desktop and on a phone.
+//!
+//! Typing goes through the system's own text input. The view is a text input of
+//! UIKit, so the keyboard of the phone works in it, and an input method that
+//! composes text from several strokes, as the Chinese and Japanese input methods
+//! do, shows what it is composing in the field until the text is confirmed. The
+//! view keeps no text of its own: it hands whatever the system gives it to the
+//! program as an [`Input`], and the program keeps the state of the field. The
+//! keyboard asks a text input about its text, and the view answers with what
+//! the screen said about the focused field after the last frame.
+
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use inuit_core::edit::Move;
+use inuit_window::{Field, Frames, Input, Key};
+use objc2::rc::{Retained, Weak as ObjcWeak};
+use objc2::runtime::{AnyClass, NSObjectProtocol, ProtocolObject};
+use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{
+    NSArray, NSComparisonResult, NSInteger, NSRunLoop, NSRunLoopCommonModes, NSRange, NSSet, NSString,
+};
+use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
+use objc2_quartz_core::{CADisplayLink, CAMetalDrawable, CAMetalLayer};
+use objc2_ui_kit::{
+    UIEvent, UIKey, UIKeyInput, UIKeyModifierFlags, UIKeyboardHIDUsage, UIPasteboard, UIPressesEvent, UIPress, UITextInput, UITextInputDelegate, UITextInputTraits,
+    NSWritingDirection, UIKeyCommand, UITextInputStringTokenizer, UITextInputTokenizer, UITextLayoutDirection, UITextPosition, UITextRange,
+    UITextSelectionRect, UITextStorageDirection, UITouch, UIView,
+};
+
+// A place in the text of a field, as the keyboard asks for it. Inuit keeps no
+// text of its own in the view: a place is a number of UTF-16 units into the text
+// of the field that has the focus, as the screen reported it.
+define_class!(
+    #[unsafe(super = UITextPosition)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "InuitPosition"]
+    #[ivars = usize]
+    struct Place;
+);
+
+// A range of the text of a field, as the keyboard asks for it: a start and an
+// end, each a place.
+define_class!(
+    #[unsafe(super = UITextRange)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "InuitRange"]
+    #[ivars = (Retained<Place>, Retained<Place>)]
+    struct Span;
+);
+
+/// What the view shares with what draws it.
+#[derive(Default)]
+pub struct Shared {
+    /// What came in through the view since the last frame.
+    input: Vec<Input>,
+    /// Whether the screen has to be drawn again.
+    dirty: bool,
+    /// Where the caret was at the last frame, in points of the view from its
+    /// top left corner.
+    caret: Option<CGRect>,
+    /// What draws the screen, for as long as it exists.
+    drawer: Weak<RefCell<App>>,
+    /// The delegate the keyboard sets on the view. The system keeps the view
+    /// weakly there, and the view keeps the delegate weakly here.
+    delegate: ObjcWeak<ProtocolObject<dyn UITextInputDelegate>>,
+    /// The field that has the focus after the last frame, with its text and
+    /// its selection, as the screen reported it.
+    field: Option<Field>,
+}
+
+// The view that draws a screen. Its layer is the one Metal draws into, and it
+// takes touches and keys: it is a text input of UIKit, so the system's own text
+// input works in it.
+//
+// The view keeps no text. Whatever the system hands it goes into the shared
+// list, and the program that keeps the state of the fields decides what it
+// means.
+define_class!(
+    #[unsafe(super = UIView)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "InuitView"]
+    #[ivars = Rc<RefCell<Shared>>]
+    pub struct InuitView;
+
+    impl InuitView {
+        #[unsafe(method(layerClass))]
+        fn layer_class() -> &'static AnyClass {
+            CAMetalLayer::class()
+        }
+
+        #[unsafe(method(canBecomeFirstResponder))]
+        fn can_become_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(didMoveToWindow))]
+        fn did_move_to_window(&self) {
+            unsafe { msg_send![super(self), didMoveToWindow] }
+            // A view that was attached before its parent was in a window draws
+            // when it arrives in one.
+            if self.window().is_some() {
+                wake(&self.ivars());
+            }
+        }
+
+        #[unsafe(method(layoutSubviews))]
+        fn layout_subviews(&self) {
+            unsafe { msg_send![super(self), layoutSubviews] }
+            wake(&self.ivars());
+        }
+
+        #[unsafe(method(touchesBegan:withEvent:))]
+        fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
+            // A point of the view has its origin at the top left corner, with y
+            // going down, as a point of the screen does. It is in points here
+            // and in device pixels on the screen.
+            let scale = self.contentScaleFactor() as f32;
+            for touch in touches.iter() {
+                let point = touch.locationInView(Some(self));
+                self.push(Input::Tap(point.x as f32 * scale, point.y as f32 * scale));
+            }
+        }
+
+        #[unsafe(method(pressesBegan:withEvent:))]
+        fn presses_began(&self, _presses: &NSSet<UIPress>, event: &UIPressesEvent) {
+            // Command-A and Command-V are read here. Every other key goes
+            // through the system's text input, which hands back text, or the
+            // composition of an input method.
+            if !self.keys(event) {
+                unsafe { msg_send![super(self), pressesBegan: event] }
+            }
+        }
+
+        // UIKit keeps Tab for moving between its controls, and a view that
+        // only reads presses never receives it. The screen of Inuit is one
+        // control to the system, and the program moves inside the screen, so
+        // the view claims Tab as a key command. With and without Shift, the
+        // screen hears the same key.
+        #[unsafe(method_id(keyCommands))]
+        #[allow(non_snake_case)]
+        fn keyCommands(&self) -> Retained<NSArray<UIKeyCommand>> {
+            // SAFETY: each selector is one the view answers, and each command
+            // takes the key it names.
+            unsafe {
+                let tab = NSString::from_str("\t");
+                NSArray::from_retained_slice(&[
+                    UIKeyCommand::commandWithTitle_image_action_input_modifierFlags_propertyList(
+                        &NSString::from_str("Next control"),
+                        None,
+                        sel!(inuitTab:),
+                        &tab,
+                        UIKeyModifierFlags::empty(),
+                        None,
+                        self.mtm(),
+                    ),
+                    UIKeyCommand::commandWithTitle_image_action_input_modifierFlags_propertyList(
+                        &NSString::from_str("Previous control"),
+                        None,
+                        sel!(inuitTab:),
+                        &tab,
+                        UIKeyModifierFlags::Shift,
+                        None,
+                        self.mtm(),
+                    ),
+                ])
+            }
+        }
+
+        #[unsafe(method(inuitTab:))]
+        fn key_tab(&self, _command: &UIKeyCommand) {
+            self.push(Input::Key(Key::Tab));
+        }
+
+        // The display link of the screen calls this once for each frame of the
+        // display while the screen has something to draw.
+        #[unsafe(method(inuitDisplayLink:))]
+        fn display_link(&self, _link: &CADisplayLink) {
+            // The shared state is not borrowed while the screen is drawn: a
+            // program may change the frame from inside an event.
+            let state = self.ivars().borrow().drawer.upgrade();
+            if let Some(state) = state {
+                draw(&state);
+            }
+            self.take_keyboard();
+        }
+    }
+
+    // SAFETY: `UIKeyInput` has no safety requirements beyond those of its
+    // methods.
+    unsafe impl UIKeyInput for InuitView {
+        #[unsafe(method(hasText))]
+        fn has_text(&self) -> bool {
+            // The keyboard offers its delete key to a text that has characters.
+            self.ivars().borrow().field.as_ref().is_some_and(|field| !field.text.is_empty())
+        }
+
+        #[unsafe(method(insertText:))]
+        fn insert_text(&self, text: &NSString) {
+            self.typed(text);
+        }
+
+        #[unsafe(method(deleteBackward))]
+        fn delete_backward(&self) {
+            self.push(Input::Key(Key::Backspace));
+        }
+    }
+
+    // SAFETY: The view inherits NSObject, which answers the protocol.
+    unsafe impl NSObjectProtocol for InuitView {}
+
+    // SAFETY: `UITextInputTraits` has no safety requirements. The view sets none
+    // of the traits, so UIKit uses its own defaults for the keyboard.
+    unsafe impl UITextInputTraits for InuitView {}
+
+    // SAFETY: `UITextInput` has no safety requirements beyond those of the
+    // methods, each of which checks what it is given.
+    unsafe impl UITextInput for InuitView {
+        #[unsafe(method_id(textInRange:))]
+        #[allow(non_snake_case)]
+        fn textInRange(&self, range: &UITextRange) -> Option<Retained<NSString>> {
+            self.text_in(range)
+        }
+
+        #[unsafe(method(replaceRange:withText:))]
+        fn replace_range(&self, _range: &UITextRange, text: &NSString) {
+            // The text replaces the selection of the field, which the program
+            // keeps, so the range the keyboard names is not needed.
+            self.typed(text);
+        }
+
+        #[unsafe(method_id(selectedTextRange))]
+        #[allow(non_snake_case)]
+        fn selectedTextRange(&self) -> Option<Retained<UITextRange>> {
+            // The program keeps the selection, and the screen reports its two ends.
+            let (start, end) = self.field().map_or((0, 0), |field| (field.anchor.min(field.caret), field.anchor.max(field.caret)));
+            Some(self.span(start, end))
+        }
+
+        #[unsafe(method(setSelectedTextRange:))]
+        fn set_selected_text_range(&self, _selected: Option<&UITextRange>) {
+            // The caret moves with the keys that the vocabulary of `inuit-window`
+            // names, and the program applies them. A range that the keyboard
+            // sets by itself is not one of them.
+        }
+
+        #[unsafe(method_id(markedTextRange))]
+        #[allow(non_snake_case)]
+        fn markedTextRange(&self) -> Option<Retained<UITextRange>> {
+            // The screen reports the range an input method is composing.
+            self.field().and_then(|field| field.marked).map(|(start, end)| self.span(start, end))
+        }
+
+        #[unsafe(method_id(markedTextStyle))]
+        #[allow(non_snake_case)]
+        fn markedTextStyle(&self) -> Option<Retained<objc2_foundation::NSDictionary<objc2_foundation::NSAttributedStringKey, objc2::runtime::AnyObject>>> {
+            None
+        }
+
+        #[unsafe(method(setMarkedTextStyle:))]
+        fn set_marked_text_style(&self, _style: Option<&objc2_foundation::NSDictionary<objc2_foundation::NSAttributedStringKey, objc2::runtime::AnyObject>>) {}
+
+        #[unsafe(method(setMarkedText:selectedRange:))]
+        fn set_marked_text(&self, marked_text: Option<&NSString>, selected: NSRange) {
+            let text = marked_text.map(|text| text.to_string()).unwrap_or_default();
+            if text.is_empty() {
+                // An input method that sets no text stops composing, and what
+                // it composed stays in the field as it is.
+                self.push(Input::Unmarked);
+                return;
+            }
+            let end = selected.location.saturating_add(selected.length);
+            self.push(Input::Marked { text, selected: selected.location..end });
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            self.push(Input::Unmarked);
+        }
+
+        #[unsafe(method_id(beginningOfDocument))]
+        #[allow(non_snake_case)]
+        fn beginningOfDocument(&self) -> Retained<UITextPosition> {
+            self.position(0)
+        }
+
+        #[unsafe(method_id(endOfDocument))]
+        #[allow(non_snake_case)]
+        fn endOfDocument(&self) -> Retained<UITextPosition> {
+            self.position(self.length())
+        }
+
+        #[unsafe(method_id(textRangeFromPosition:toPosition:))]
+        #[allow(non_snake_case)]
+        fn textRangeFromPosition_toPosition(&self, from: &UITextPosition, to: &UITextPosition) -> Option<Retained<UITextRange>> {
+            self.text_between(from, to)
+        }
+
+        #[unsafe(method_id(positionFromPosition:offset:))]
+        #[allow(non_snake_case)]
+        fn positionFromPosition_offset(&self, position: &UITextPosition, offset: NSInteger) -> Option<Retained<UITextPosition>> {
+            self.shifted(position, offset)
+        }
+
+        #[unsafe(method_id(positionFromPosition:inDirection:offset:))]
+        #[allow(non_snake_case)]
+        fn positionFromPosition_inDirection_offset(&self, position: &UITextPosition, direction: UITextLayoutDirection, offset: NSInteger) -> Option<Retained<UITextPosition>> {
+            let backward = direction == UITextLayoutDirection::Left || direction == UITextLayoutDirection::Up;
+            self.shifted(position, if backward { -offset } else { offset })
+        }
+
+        #[unsafe(method(comparePosition:toPosition:))]
+        fn compare(&self, position: &UITextPosition, other: &UITextPosition) -> NSComparisonResult {
+            match at(position).cmp(&at(other)) {
+                std::cmp::Ordering::Less => NSComparisonResult::Ascending,
+                std::cmp::Ordering::Equal => NSComparisonResult::Same,
+                std::cmp::Ordering::Greater => NSComparisonResult::Descending,
+            }
+        }
+
+        #[unsafe(method(offsetFromPosition:toPosition:))]
+        fn offset(&self, from: &UITextPosition, to: &UITextPosition) -> NSInteger {
+            at(to) as NSInteger - at(from) as NSInteger
+        }
+
+        #[unsafe(method_id(inputDelegate))]
+        #[allow(non_snake_case)]
+        fn inputDelegate(&self) -> Option<Retained<ProtocolObject<dyn UITextInputDelegate>>> {
+            self.ivars().borrow().delegate.load()
+        }
+
+        #[unsafe(method(setInputDelegate:))]
+        fn set_input_delegate(&self, delegate: Option<&ProtocolObject<dyn UITextInputDelegate>>) {
+            self.ivars().borrow_mut().delegate = delegate.map(ObjcWeak::from).unwrap_or_default();
+        }
+
+        #[unsafe(method_id(tokenizer))]
+        #[allow(non_snake_case)]
+        fn tokenizer(&self) -> Retained<ProtocolObject<dyn UITextInputTokenizer>> {
+            // The tokenizer UIKit provides breaks the text of the field that has
+            // the focus, which is what the view answers with.
+            ProtocolObject::from_retained(unsafe {
+                UITextInputStringTokenizer::initWithTextInput(UITextInputStringTokenizer::alloc(self.mtm()), AsRef::<UIView>::as_ref(self).as_ref())
+            })
+        }
+
+        #[unsafe(method_id(positionWithinRange:farthestInDirection:))]
+        #[allow(non_snake_case)]
+        fn positionWithinRange_farthestInDirection(&self, range: &UITextRange, direction: UITextLayoutDirection) -> Option<Retained<UITextPosition>> {
+            self.position_within(range, direction)
+        }
+
+        #[unsafe(method_id(characterRangeByExtendingPosition:inDirection:))]
+        #[allow(non_snake_case)]
+        fn characterRangeByExtendingPosition_inDirection(&self, position: &UITextPosition, direction: UITextLayoutDirection) -> Option<Retained<UITextRange>> {
+            self.character_range(position, direction)
+        }
+
+        #[unsafe(method(baseWritingDirectionForPosition:inDirection:))]
+        fn base_writing_direction(&self, _position: &UITextPosition, _direction: UITextStorageDirection) -> NSWritingDirection {
+            NSWritingDirection::Natural
+        }
+
+        #[unsafe(method(setBaseWritingDirection:forRange:))]
+        fn set_base_writing_direction(&self, _direction: NSWritingDirection, _range: &UITextRange) {}
+
+        #[unsafe(method(firstRectForRange:))]
+        fn first_rect(&self, _range: &UITextRange) -> CGRect {
+            // The candidates of an input method appear beside the caret, in the
+            // coordinates of the window. Where the program has said nothing,
+            // they appear over the view itself.
+            self.convertRect_toView(self.ivars().borrow().caret.unwrap_or(self.bounds()), None)
+        }
+
+        #[unsafe(method(caretRectForPosition:))]
+        fn caret_rect(&self, _position: &UITextPosition) -> CGRect {
+            self.ivars().borrow().caret.unwrap_or(CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(0.0, 0.0)))
+        }
+
+        #[unsafe(method_id(selectionRectsForRange:))]
+        #[allow(non_snake_case)]
+        fn selectionRectsForRange(&self, _range: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
+            NSArray::from_slice(&[])
+        }
+
+        #[unsafe(method_id(closestPositionToPoint:))]
+        #[allow(non_snake_case)]
+        fn closestPositionToPoint(&self, _point: CGPoint) -> Option<Retained<UITextPosition>> {
+            // A touch on the screen reaches the program as a tap, which gives
+            // the focus to the field it is on. The view has no place of its own
+            // to offer for the point.
+            Some(self.position(self.length()))
+        }
+
+        #[unsafe(method_id(closestPositionToPoint:withinRange:))]
+        #[allow(non_snake_case)]
+        fn closestPositionToPoint_withinRange(&self, point: CGPoint, _range: &UITextRange) -> Option<Retained<UITextPosition>> {
+            self.closest()
+        }
+
+        #[unsafe(method_id(characterRangeAtPoint:))]
+        #[allow(non_snake_case)]
+        fn characterRangeAtPoint(&self, _point: CGPoint) -> Option<Retained<UITextRange>> {
+            None
+        }
+    }
+);
+
+impl InuitView {
+    /// Text the keyboard or an input method confirmed, which goes into the field
+    /// that has the focus.
+    fn typed(&self, text: &NSString) {
+        // The return key of the keyboard arrives as a newline, which is a key
+        // that gives no text.
+        let text = text.to_string();
+        if text == "\n" {
+            self.push(Input::Key(Key::Enter));
+        } else {
+            self.push(Input::Text(text));
+        }
+    }
+
+    /// The text a range of the field that has the focus names, in UTF-16 units.
+    fn text_in(&self, range: &UITextRange) -> Option<Retained<NSString>> {
+        let text = self.field()?.text;
+        let (start, end) = bounds(range);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        if end > units.len() || start > end {
+            return None;
+        }
+        Some(NSString::from_str(&String::from_utf16_lossy(&units[start..end])))
+    }
+
+    /// The range between two places, when both are inside the text the view
+    /// answers with.
+    fn text_between(&self, from: &UITextPosition, to: &UITextPosition) -> Option<Retained<UITextRange>> {
+        let (start, end) = (at(from), at(to));
+        if start > self.length() || end > self.length() {
+            return None;
+        }
+        Some(self.span(start.min(end), start.max(end)))
+    }
+
+    /// The place of a range that lies farthest in a direction.
+    fn position_within(&self, range: &UITextRange, direction: UITextLayoutDirection) -> Option<Retained<UITextPosition>> {
+        let (start, end) = bounds(range);
+        let first = direction == UITextLayoutDirection::Left || direction == UITextLayoutDirection::Up;
+        Some(self.position(if first { start } else { end }))
+    }
+
+    /// The place the view answers a point with: the end of the text of the
+    /// field that has the focus. A tap reaches the program as itself, so the
+    /// view offers no nearer place for the point.
+    fn closest(&self) -> Option<Retained<UITextPosition>> {
+        // A touch on the screen reaches the program as a tap, which gives the
+        // focus to the field it is on. The view has no place of its own to
+        // offer for the point.
+        Some(self.position(self.length()))
+    }
+
+    /// A range of no length at a place.
+    fn character_range(&self, position: &UITextPosition, _direction: UITextLayoutDirection) -> Option<Retained<UITextRange>> {
+        let at = at(position);
+        Some(self.span(at, at))
+    }
+
+    /// Takes the keyboard while a field of the screen has the focus, and gives
+    /// it up when none does.
+    ///
+    /// The program keeps the focus, and the screen says whether a field has it
+    /// by showing a caret. So the keyboard of a phone comes up when a tap lands
+    /// in a field, and it goes away when the field loses the focus. A screen
+    /// with no field to type in never raises it.
+    fn take_keyboard(&self) {
+        let focused = self.ivars().borrow().field.is_some();
+        if focused && !self.isFirstResponder() {
+            self.becomeFirstResponder();
+        } else if !focused && self.isFirstResponder() {
+            self.resignFirstResponder();
+        }
+    }
+
+    /// Puts one thing a person did on the list the next frame is given.
+    fn push(&self, input: Input) {
+        self.ivars().borrow_mut().input.push(input);
+        wake(&self.ivars());
+    }
+
+    /// The field that has the focus as the screen reported it after the last
+    /// frame, with its text and its selection.
+    fn field(&self) -> Option<Field> {
+        self.ivars().borrow().field.clone()
+    }
+
+    /// How much text the field that has the focus holds, in UTF-16 units.
+    fn length(&self) -> usize {
+        self.field().map_or(0, |field| field.text.encode_utf16().count())
+    }
+
+    /// A place in the text at `at` UTF-16 units.
+    fn place(&self, at: usize) -> Retained<Place> {
+        let allocated = Place::alloc(self.mtm()).set_ivars(at);
+        // SAFETY: this is the main thread and the signature is that of NSObject's initializer.
+        let place: Retained<Place> = unsafe { msg_send![super(allocated), init] };
+        place
+    }
+
+    /// The same place, as the position object the keyboard takes.
+    fn position(&self, at: usize) -> Retained<UITextPosition> {
+        self.place(at).into_super()
+    }
+
+    /// A range of the text between two places.
+    fn span(&self, start: usize, end: usize) -> Retained<UITextRange> {
+        let allocated = Span::alloc(self.mtm()).set_ivars((self.place(start), self.place(end)));
+        // SAFETY: this is the main thread and the signature is that of NSObject's initializer.
+        let span: Retained<Span> = unsafe { msg_send![super(allocated), init] };
+        span.into_super()
+    }
+
+    /// The place `offset` UTF-16 units from a position, or none when that is
+    /// outside the text the view answers with.
+    fn shifted(&self, position: &UITextPosition, offset: NSInteger) -> Option<Retained<UITextPosition>> {
+        let from = at(position);
+        let to = from as isize + offset as isize;
+        if to < 0 || to > self.length() as isize {
+            return None;
+        }
+        Some(self.position(to as usize))
+    }
+
+    /// The keys of one key event that Inuit reads itself: a key that gives no
+    /// text, Command-A and Command-V. Returns false when a key is left to the
+    /// system's text input.
+    fn keys(&self, event: &UIPressesEvent) -> bool {
+        let mut read = true;
+        for press in event.allPresses().iter() {
+            match press.key(self.mtm()).as_deref().and_then(|key| self.key(key)) {
+                Some(input) => self.push(input),
+                None => read = false,
+            }
+        }
+        read
+    }
+
+    /// What a key of a hardware keyboard means to the screen, when Inuit reads
+    /// it itself.
+    fn key(&self, key: &UIKey) -> Option<Input> {
+        let flags = key.modifierFlags();
+        let command = flags.contains(UIKeyModifierFlags::Command);
+        let extend = flags.contains(UIKeyModifierFlags::Shift);
+        Some(match key.keyCode() {
+            UIKeyboardHIDUsage::KeyboardDeleteOrBackspace => Input::Key(Key::Backspace),
+            UIKeyboardHIDUsage::KeyboardDeleteForward => Input::Key(Key::Delete),
+            // An arrow moves by a character, or to an end of the text with
+            // Command, and Shift keeps the anchor so that the selection grows.
+            UIKeyboardHIDUsage::KeyboardLeftArrow => Input::Key(Key::Move { to: if command { Move::Start } else { Move::Backward }, extend }),
+            UIKeyboardHIDUsage::KeyboardRightArrow => Input::Key(Key::Move { to: if command { Move::End } else { Move::Forward }, extend }),
+            UIKeyboardHIDUsage::KeyboardUpArrow => Input::Key(Key::Up),
+            UIKeyboardHIDUsage::KeyboardDownArrow => Input::Key(Key::Down),
+            UIKeyboardHIDUsage::KeyboardReturn | UIKeyboardHIDUsage::KeypadEnter => Input::Key(Key::Enter),
+            UIKeyboardHIDUsage::KeyboardEscape => Input::Key(Key::Escape),
+            UIKeyboardHIDUsage::KeyboardTab => Input::Key(Key::Tab),
+            UIKeyboardHIDUsage::KeyboardA if command => Input::Key(Key::SelectAll),
+            UIKeyboardHIDUsage::KeyboardV if command => {
+                // SAFETY: the type is a static string UIKit defines.
+                return unsafe { UIPasteboard::generalPasteboard().string() }.map(|text| Input::Pasted(text.to_string()));
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// The place a position names. The keyboard hands back the positions the view
+/// made, and at times none at all or one of its own, so any other position is
+/// the start of the text the view answers with.
+fn at(position: &UITextPosition) -> usize {
+    let pointer = core::ptr::from_ref(position);
+    if pointer.is_null() {
+        return 0;
+    }
+    position.downcast_ref::<Place>().map_or(0, |place| *place.ivars())
+}
+
+/// The start and the end of a range, with the same rule for a range the view did
+/// not make.
+fn bounds(range: &UITextRange) -> (usize, usize) {
+    let pointer = core::ptr::from_ref(range);
+    if pointer.is_null() {
+        return (0, 0);
+    }
+    range.downcast_ref::<Span>().map_or((0, 0), |span| {
+        let (start, end) = span.ivars();
+        (at(start.as_ref()), at(end.as_ref()))
+    })
+}
+
+/// What the view keeps to draw the next frame.
+struct App {
+    view: Retained<InuitView>,
+    /// The layer Metal draws into. Its pixels are blue, green, red and an
+    /// unused byte, the same as a picture of the processor's painter.
+    layer: Retained<CAMetalLayer>,
+    renderer: inuit_gpu::Renderer,
+    frames: Box<dyn Frames>,
+    /// The size of the view in points and the scale of its screen, as they
+    /// were at the last frame.
+    size: (f32, f32, f32),
+    /// What came in through the view since the last frame: touches, typed text,
+    /// keys and the compositions of an input method.
+    shared: Rc<RefCell<Shared>>,
+    /// The commands of the last frame, which may still be running.
+    last: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    /// Calls the view once for each frame of the display while the screen has
+    /// something to draw. It is paused when nothing has to be drawn, so that a
+    /// screen that shows nothing new costs no wake-ups.
+    link: Retained<CADisplayLink>,
+}
+
+/// A screen shown in a view of a program on iOS or Mac Catalyst. Dropping it
+/// also detaches it.
+pub struct Attached {
+    state: Rc<RefCell<App>>,
+    view: Retained<InuitView>,
+}
+
+/// Adds a Metal view to a view of the program, over `frame`, in the coordinates
+/// of that view and in points. It must be done on the main thread.
+///
+/// The view keeps the `frames` object until it is detached.
+pub fn attach(parent: &UIView, frame: CGRect, frames: Box<dyn Frames>) -> Result<Attached, String> {
+    let state = App::new(parent.mtm(), frame, frames)?;
+    let view = state.borrow().view.clone();
+    parent.addSubview(&view);
+    // The view takes the keyboard when a field of the screen has the focus, so
+    // that the system's text input works through it where there is text to
+    // type.
+    wake(&state.borrow().shared);
+    Ok(Attached { state, view })
+}
+
+impl Attached {
+    /// Says that the screen has to be drawn again. A program calls it after it
+    /// has given the screen new data.
+    pub fn wake(&self) {
+        wake(&self.view.ivars());
+    }
+
+    /// Moves the view to another rectangle of its parent, in points. The screen
+    /// is laid out again at the new size by the next draw.
+    pub fn set_frame(&self, frame: CGRect) {
+        self.view.setFrame(frame);
+        wake(&self.view.ivars());
+    }
+
+    /// Draws the screen if something changed since the last draw, and says
+    /// whether it did.
+    pub fn draw(&self) -> bool {
+        draw(&self.state)
+    }
+
+    /// Removes the view of the screen from its parent and ends the screen.
+    pub fn detach(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        if let Ok(app) = self.state.try_borrow_mut() {
+            app.link.invalidate();
+        }
+        self.view.removeFromSuperview();
+    }
+}
+
+impl App {
+    /// Makes the view over `frame` and what draws into it.
+    fn new(main: MainThreadMarker, frame: CGRect, frames: Box<dyn Frames>) -> Result<Rc<RefCell<Self>>, String> {
+        let renderer = inuit_gpu::Renderer::new()?;
+        let shared: Rc<RefCell<Shared>> = Rc::new(RefCell::new(Shared { dirty: true, ..Shared::default() }));
+        let allocated = InuitView::alloc(main).set_ivars(Rc::clone(&shared));
+        // SAFETY: the rectangle is finite, this is the main thread, and the
+        // signature is that of NSView's initializer.
+        let view: Retained<InuitView> = unsafe { msg_send![super(allocated), initWithFrame: frame] };
+        // The layer of the view is of the class the view names, which is the
+        // layer Metal draws into.
+        let layer: Retained<CAMetalLayer> = view.layer().downcast().map_err(|_| "the layer of the view is not a Metal layer".to_string())?;
+        layer.setDevice(Some(renderer.device()));
+        layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        let link = unsafe {
+            // SAFETY: the view answers the selector, and the link keeps the
+            // view alive only until it is invalidated.
+            let link = CADisplayLink::displayLinkWithTarget_selector(&view, sel!(inuitDisplayLink:));
+            link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes);
+            link
+        };
+        link.setPaused(true);
+        let state = Rc::new(RefCell::new(Self {
+            view,
+            layer,
+            renderer,
+            frames,
+            size: (0.0, 0.0, 0.0),
+            shared: Rc::clone(&shared),
+            last: None,
+            link,
+        }));
+        shared.borrow_mut().drawer = Rc::downgrade(&state);
+        Ok(state)
+    }
+}
+
+/// Says that the screen has to be drawn again, and wakes the display link when
+/// it is asleep and nothing else is drawing.
+fn wake(shared: &Rc<RefCell<Shared>>) {
+    shared.borrow_mut().dirty = true;
+    let Some(state) = shared.borrow().drawer.upgrade() else { return };
+    if let Ok(app) = state.try_borrow_mut() {
+        if app.link.isPaused() {
+            app.link.setPaused(false);
+        }
+    }
+}
+
+/// Looks for a reason to draw the screen, and draws it into a drawable. The
+/// display link sleeps again when nothing is left to draw. Returns whether it
+/// drew.
+fn draw(state: &Rc<RefCell<App>>) -> bool {
+    let Ok(mut guard) = state.try_borrow_mut() else { return false };
+    let app = &mut *guard;
+    let bounds = app.view.bounds();
+    let (width, height) = (bounds.size.width as f32, bounds.size.height as f32);
+    let scale = app.view.contentScaleFactor() as f32;
+    let (pixels_w, pixels_h) = ((width * scale).round() as u32, (height * scale).round() as u32);
+    if pixels_w == 0 || pixels_h == 0 {
+        return false;
+    }
+    if app.size != (width, height, scale) {
+        // The last frame may still be reading the size of the screen on the
+        // graphics processor.
+        if let Some(last) = app.last.take() {
+            last.waitUntilCompleted();
+        }
+        app.layer.setDrawableSize(CGSize { width: pixels_w as f64, height: pixels_h as f64 });
+        app.size = (width, height, scale);
+        wake(&app.shared);
+    }
+    // A touch or a key is answered on a screen that was just made.
+    let input = std::mem::take(&mut app.shared.borrow_mut().input);
+    let dirty = app.shared.borrow_mut().dirty || app.frames.needs_frame();
+    if !dirty && input.is_empty() {
+        app.shared.borrow_mut().input = input;
+        return false;
+    }
+    app.shared.borrow_mut().dirty = false;
+    let Some(drawable) = app.layer.nextDrawable() else {
+        // Every drawable is still on the screen. The next frame draws.
+        app.shared.borrow_mut().input = input;
+        wake(&app.shared);
+        return false;
+    };
+    let mut failure = None;
+    let mut commands = None;
+    let drawn = app.frames.frame(width, height, scale, &input, &mut |source| {
+        match app.renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h) {
+            Ok(shown) => commands = Some(shown),
+            Err(error) => failure = Some(error),
+        }
+    });
+    // The commands may still be running when the next frame is made.
+    app.last = commands;
+    if let Some(error) = failure.or(drawn.err()) {
+        // The screen belongs to the program, which goes on showing it.
+        eprintln!("inuit: {error}");
+    }
+    // The caret is told to the view in points of the view, where the keyboard
+    // places the candidates of an input method.
+    app.shared.borrow_mut().caret = app.frames.caret_rect().map(|(x, y, w, h)| {
+        CGRect { origin: CGPoint { x: (x / scale) as f64, y: (y / scale) as f64 }, size: CGSize { width: (w / scale) as f64, height: (h / scale) as f64 } }
+    });
+    // A program may have queued new data from inside the event callback.
+    if app.frames.needs_frame() {
+        wake(&app.shared);
+    }
+    // The view answers the keyboard with the field the screen reported, and it
+    // takes the keyboard while a field has the focus.
+    app.shared.borrow_mut().field = app.frames.field();
+    // The display link sleeps until something changes.
+    if !app.shared.borrow().dirty {
+        app.link.setPaused(true);
+    }
+    true
+}
