@@ -6,7 +6,7 @@ lists the milestones in order.
 
 ## The parts
 
-Inuit is a set of small crates. The five in the first group build without the
+Inuit is a set of small crates. The six in the first group build without the
 Rust standard library, use only memory the caller owns, and never call a global
 allocator. They are the parts Space runs inside its guest.
 
@@ -17,6 +17,7 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-layout` | A rectangle and a clip for every node | Yes |
 | `inuit-scene` | The drawing records, 64 bytes each with no pointer in them | Yes |
 | `inuit-soft` | The painter that fills pixels with the processor alone | Yes |
+| `inuit-anim` | Springs that keep the target of a number apart from its value on screen, in slots the caller lends | Yes |
 | `inuit-crepus` | The lowering of an `.inui` file on a host, through Crepuscularity's parser | No: it needs Crepuscularity |
 | `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
@@ -38,12 +39,102 @@ size. A main-run-loop timer checks for input and size changes, and detaching
 invalidates the timer and removes only the child. Only the standalone window
 terminates the application on Escape.
 
+A key that gives no text of its own, such as an arrow key, Escape, Tab,
+Enter, Backspace and Delete, is read from its place on the keyboard and not
+from the key bindings of the program, because in a panel of another program
+the system's text input can hand an arrow key back as a control character. A
+control character is never taken as text. While an input method is composing,
+ordinary typing goes through the system's text input, and empty marked text ends a
+composition. The four arrow keys are key events for the program, `up`, `down`,
+`left` and `right`, in a window of Inuit's own as in a panel of another
+program. Left and right also move the caret of the field that has the focus.
+The view reports shortcuts before editing. It uses the lowercase character
+from `charactersIgnoringModifiers` or a physical key name such as `space`,
+`page-up` or `f12`. Scripts and the view put held modifiers in the order
+`ctrl`, `alt`, `shift`, `cmd`. Command and Control do not insert characters.
+Command arrows move to an end of the field. Option still passes printable
+keys to AppKit for text entry. With `INUIT_TRACE_KEYS` set, the view says each key it
+is given, so that a program that holds a panel can find where a key is lost.
+The view takes the release of every key and passes it
+to no view above it. A program that is given an event before Inuit's view is,
+because it holds the panel, hands it over with `handle`, or with
+`key_equivalent` for Command with another key.
+
+At attachment, `Frames::key_capture` connects the view to the screen's
+one-shot flag. Its default returns `None`. `ScreenHandle::capture_next_key`
+sets the flag, and the next non-modifier key down clears it before text
+interpretation, focus traversal, clipboard commands or Escape handling.
+The view queues only a named key. Without a native keyboard, the screen
+consumes a direct key or single typed character at frame time instead.
+
+A rectangle with a border keeps its fill on every backend: the shader fills
+the inside of the border with the fill colour and the border itself with the
+border colour, and the parity test draws a bordered box.
+
 `ScreenFrames` lowers the template once. Its `ScreenHandle` compares data
 bytes before parsing, and queues a changed object for the next frame. The
 view checks `Frames::needs_frame` even when no input arrived. Callbacks can
 therefore update data without borrowing the renderer during drawing. A host
 that echoes a field's confirmed text keeps its selection and composition.
 The callback and headless script share the change, tap and command lines.
+
+### What a live screen keeps
+
+`ScreenFrames` owns one previous frame's layout inputs, glyph positions and
+record runs. Each pass still reads View IR and resolves bindings, including
+events and paths. It compares the resolved nodes by position, including their
+child ranges, styles, scroll offsets and text. A changed node invalidates its
+ancestors so they can redistribute space. An image always takes this path:
+its dimensions and page can change under the same name. A change in node
+count, viewport or scale, or an error building a frame, clears the cache.
+
+`inuit_layout::layout_cached` borrows a `Memo` per node. A stack can ask for
+an unchanged child's size under several constraints. The memo keeps the last
+four distinct probes and the longest word needed to decide row breaks. A miss
+computes the size again. Final placement also checks the origin and inherited
+clip. When these match, the engine copies the subtree's layout and warnings
+in placement order. When a row moves, its text can still use the same glyphs
+at the same line width. Moving the caret keeps the field's measurements.
+
+`inuit_scene::build_cached` copies unchanged runs in screen order without
+asking the atlas for their masks. The screen has one font set and its atlas
+only appends masks. The backend still receives a complete scene. Comparing
+nodes and copying output therefore still cost time proportional to the screen.
+No pointer into scratch survives a frame. `Host::frame` still does a full
+layout, as does the guest on a changed frame. The guest's separate cache
+retains measurements and masks as described in [guest-cache.md](guest-cache.md).
+
+### Keyboard focus
+
+Tab and Shift+Tab walk the enabled buttons and inputs, wrapping at either
+end. `ScreenHandle::focus_next` queues the same steps against the last drawn
+screen. The field keeps its text when focus leaves it, but loses its caret.
+Keyboard focus follows the full node path because rows can reuse local keys.
+The host reveals the target by index and merges its `focus:` utilities over
+the hover style before layout. Without those utilities the control keeps its
+radius and gets a two-point `#3b82f6` border. A click clears that keyboard
+style and follows the usual field hit test.
+
+### Accessibility
+
+Inuit's lowering keeps `label` separate from a button's visible children.
+The core borrows a label or placeholder from the template or bound data.
+The host walks child ranges in reading order, joining nonempty text with a
+space for a button without a label. A control with no name uses its key.
+`inuit.focusPath` and `inuit.pressPath` identify controls independently of
+the style overrides. A placeholder never counts as an input's value.
+
+`tree_json` reports `path`, `key`, `role`, `name` (also `label` for existing
+readers), `rect`, `focused`, `disabled` and `pressed` in `accessibility`.
+Inputs also report `value`. Rectangles are `[x, y, width, height]` in points
+from the top left. `Frames::accessibility` gives a bridge the last frame's
+buttons and inputs. Its default is empty. A wrapper must forward this method.
+AppKit receives a new element per control with the frame in the parent's
+bottom-left coordinates. Its press action borrows the frame's action weakly.
+`ScreenHandle::activate` resolves the key or full path on the next frame,
+ignores disabled and missing controls and uses the pointer's event format.
+
+### Pointer input
 
 The view tracks its visible rectangle and passes pointer locations in device
 pixels and wheel motion in points. `ScreenFrames` owns offsets and hover state.
@@ -57,19 +148,32 @@ Crepuscularity Native 0.7 preserves `hover:` utilities in `style.classes`
 but skips their effects. The host walks from the hit node to the nearest
 ancestor with hover utilities, strips the prefix and asks Crepuscularity
 to resolve the remaining classes once per combination. The reader applies
-that style before text inheritance. Neither the template nor View IR changes.
+that style before text inheritance. A press captures the event and full path
+of the hit control. `active:` uses the same cache and `inuit.pressed` by
+path, after hover. A drag off the control, an exit or a different event at
+the same path cancels the press. Only a matching release emits a tap.
+
+Native 0.7 rejects `disabled` bindings. Inuit keeps `disabled` as a boolean
+or a condition evaluated in the current item scope. The reader uses
+`inuit.disabled` by path instead of hover and press for disabled controls.
+Without an override it uses `disabledStyle`, resolved from `disabled:` by
+the template's class cache so a single headless frame works too. The IR
+keeps the handler and binding. The resolved node exposes neither an event
+nor an editable binding while disabled, but still displays its value.
+
+### The guest interface
 
 A guest calls the core through `inuit-abi`. The crate `inuit-payload` packs it
 as one static library, and `scripts/inuit-payload.sh` turns that into a flat
 payload with a manifest. The payload needs nothing from outside: it has no
 undefined symbol. It is not free of relocations, though. Rust keeps tables of
-pointers in its data, so the payload built on 2026-12-21 holds 1,303 words that
+pointers in its data, so the payload built on 2026-12-21 holds 1,360 words that
 must be set to the payload's base address plus an addend. The manifest lists
 them in a file of pairs for the packager to apply where the payload is bound.
-After that 20,952 bytes can be read-only, and 8 bytes stay writable, which the
-core writes only if it panics, and it is written never to panic.
+After that every byte of the payload can be read-only: the manifest of the
+payload built on 2026-12-21 counts no byte that is written at run time.
 
-Four functions form the interface of a guest, and [`abi.md`](abi.md) publishes
+Five functions form the interface of a guest, and [`abi.md`](abi.md) publishes
 it: the version, the size and the place of every field, the stack a guest must
 lend, and the working memory the screens need. One of them, `inuit_render`, takes
 a structure in the layout of a C structure: the View IR and the JSON object that
@@ -125,6 +229,14 @@ Every visible thing becomes one `DrawRecord`. A record is one of three kinds.
 - A picture is copied out of a page of pixels into a rectangle, and its corners
   are rounded.
 
+Native 0.7 supplies one `cornerRadius` and keeps `rounded-t-lg` and other
+directional utilities in `style.classes`. The reader applies each style's
+classes in order, starting with the base and then the state overrides. A
+side or corner class leaves the other corners alone. On an otherwise unstyled
+button it leaves them square. Rectangle records store the radii clockwise
+from the top left, each capped at half the shorter side. A picture record
+uses its detail words for source coordinates and keeps one uniform radius.
+
 Each record also names the rectangle it is confined to. Nothing is drawn outside
 it, so a box that cuts off its content is honoured by every backend in the same
 way.
@@ -162,7 +274,10 @@ The processor's painter is the twin of the graphics-processor shader. The
 distance from a point to a rounded rectangle and the coverage of a pixel are
 one function each, written to agree with the same two functions in the shader. A
 test compares the two pictures on the keycap and on the companion screen, and
-allows a difference of four levels in a channel.
+allows a difference of four levels in a channel. [The rules of the
+painter](painter.md) say how it fills a row at once and decides most pixels
+beside an edge without a square root, and a test compares the result with the
+plain formula at every pixel.
 
 The owner asked for the lowest layer that exists on each system, with as few
 abstractions as possible. Inuit follows that rule in this order.
@@ -214,6 +329,11 @@ it needs.
    `items.1`. It draws stacks, text, buttons, spacers, dividers, scrolling
    boxes, lists, and an input with its value or its
    placeholder, and a picture. It refuses any other kind of node by name.
+   A binding that the data does not hold draws nothing for the node that
+   reads it: an empty text, no rows from a loop, no picture. A bar is shown
+   with data that changes shape, before its first search and after it. A
+   screen is refused only when its data is not one JSON object, or when a
+   binding is not a plain path.
    A size, a weight, a family or a colour named on a box reaches the text
    inside it, as `font-semibold` or `text-red-500` on a box does in a
    stylesheet, unless the text names its own.
@@ -235,12 +355,16 @@ it needs.
    padding until the template asks for more. Text wraps at the
    width offered to it, wherever it lies, and breaks inside a word only when
    the word is longer than a whole line. A row that is told to wrap continues
-   on a second line when it has no room, and so does any row for a text whose
+   on a second line when it has no room. Each child of such a row is measured
+   against a whole line, so one that does not fit on its line moves whole to
+   the next line, with its own width, its own height and its text. And so does
+   any row for a text whose
    longest word does not fit in the room left on the line: the text moves to
    the next line whole.
- The caret of an input is placed after the
-   character it follows, and the selection and the composed text run between
-   the characters they cover. An input whose text is wider than the field is
+   The caret of an input is placed after the character it follows, where the
+   glyph of the next character starts, so the kerning of a pair moves the caret
+   with the text. The selection and the composed text run between the
+   characters they cover. An input whose text is wider than the field is
    shifted so that the caret stays inside it.
 5. **Text.** `inuit-text` works in two stages. Shaping turns each character into
    a glyph and an advance, and moves it by the pair kerning the font holds for
@@ -250,7 +374,15 @@ it needs.
    row give an exact coverage along each scan. A variable font is set to the
    weight a text asks for. A host gives a sans font, a bold file for a sans font
    that is not variable and a monospace font; the family of a text says which of
-   them draws it.
+   them draws it. The host can append fallback faces with `Host::add_fallback`
+   or repeated `--fallback <file>` options to `render` and `window`. The list
+   starts empty. On macOS `system_fallbacks()` tries Apple Symbols for keyboard
+   signs, Arial Unicode for wider coverage, Zapf Dingbats for ornaments and
+   Helvetica for ordinary text, skipping files without readable outlines.
+   `inuit-text` borrows the faces. A placed glyph carries its fallback number
+   (zero for the main face) into the atlas key, since two faces can assign the
+   same number to different glyphs. The single-font guest keeps zero and its
+   cache format stays the same.
 6. **Pictures.** A picture comes from a file beside the screen, from a data
    address that holds it as base64 text, or from pixels the context holds. A PNG
    or a JPEG file is read by `inuit-image` without an operating system. The
@@ -317,18 +449,29 @@ Rover sends: one object, keys sorted, and a new `id` for each.
    states each. A scene can now be described for a device of the guest (see
    "One interface over Metal, Vulkan and the processor"). Still to do: the
    same inside Space's own compositor, and a device there that reads a scene.
-6. **Draw everything a template can describe.** Scrolling, shadows and full
-   shaping of text with OpenType. Pictures are drawn, and a field takes typing
-   on macOS and headlessly; a PNG that is interlaced or has 16-bit samples is
-   refused by name.
-7. **Keep a steady frame.** Reuse the previous frame's layout and records when
-   a hash of the inputs shows that nothing changed, and cache stable parts of a
-   picture the way WebRender does.
+6. **Draw everything a template can describe.** A list scrolls with the wheel
+   and a row is brought into view by its key, pictures are drawn, and a field
+   takes typing on macOS and headlessly. Still to draw: shadows, gradients and
+   the full shaping of text with OpenType, of which pair kerning is applied. A
+   PNG that is interlaced or has 16-bit samples is refused by name.
+7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.
+   The guest reuses an unchanged frame, keeps the layout and the records of
+   unchanged subtrees when its data changes, and repaints only the damaged
+   region. A window drawn with Metal still draws every record of every frame.
+   [Springs](animation.md) keep time across missed frames, but no node uses one yet.
 
 ## Decisions and open questions
 
-- **Inuit's own licence is not set.** Every dependency is recorded in
-  `THIRD_PARTY.md`, and each is under MIT, Apache-2.0, ISC or BSD.
+- **Inuit is written in Inauguration.** The owner asked for Inuit to be
+  written completely in Inauguration, as the point of `.inui`, and for a crate
+  or library in another language to be used only as Inauguration handles it.
+  The crates above are written in Rust, because Inuit began there. A part
+  moves when it has been written again in Inauguration, bound there to the
+  Rust it replaces, and the tests and the pictures show no difference. Until
+  then the Rust stays, and the two consumers keep what they have.
+- **Inuit's own code is under the ISC licence**, whose text is in `LICENSE`.
+  Every dependency is recorded in `THIRD_PARTY.md`, and each is under MIT,
+  Apache-2.0, ISC or BSD.
 - **The keycap fixture is pinned to the bytes Space wrote.** Space's CI pins
   `crepus` 0.16.5, whose View IR of `ui/shared/keycap.crepus` is kept as
   `examples/keycap/keycap.v7.json` with the hash Space quoted. The `crepus`
@@ -360,11 +503,13 @@ Rover sends: one object, keys sorted, and a new `id` for each.
   of them is deleted one at a time.
 - **A window without menus reads Command-A and Command-V itself.** AppKit finds
   those two in the Edit menu, which a window of Inuit has not, so the view takes
-  them before it hands a key to the system's text input. Every other key goes
-  through that text input, which is what makes the input methods of other
-  scripts work.
-- **Text is shaped plainly.** Ligatures and marks are not applied. Pair
-  kerning is applied as the font holds it at its default position, so the
+  them as select-all and paste after reporting their shortcut lines.
+- **Text is shaped plainly.** Ligatures and marks are not applied. For a
+  missing non-space character, the first fallback that maps it supplies the
+  glyph and advance before line breaking. Otherwise the main font supplies
+  them, including glyph zero when no face has the character. Spaces, the
+  baseline and line height stay with the main font. Only neighbours in the
+  same face kern. Kerning uses the font's default position, so the
   kerning of a variable font does not change with its weight. The variable form
   of the macOS system font has outlines that the font reader does not open, so
   the host takes the next font with readable outlines. A host that brings no

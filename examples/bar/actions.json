@@ -1,0 +1,82 @@
+{
+  "query": "sa",
+  "placeholder": "Search for apps and commands…",
+  "rows": [
+    {
+      "heading": "Results"
+    },
+    {
+      "title": "Safari",
+      "mark": "S",
+      "application": true,
+      "keys": [],
+      "kind": "Application",
+      "event": "row:0",
+      "selected": true
+    },
+    {
+      "title": "Siri AI",
+      "mark": "S",
+      "application": true,
+      "keys": [],
+      "kind": "Application",
+      "event": "row:1"
+    },
+    {
+      "title": "Sideloadly",
+      "mark": "S",
+      "application": true,
+      "keys": [],
+      "kind": "Application",
+      "event": "row:2"
+    }
+  ],
+  "actions": {
+    "items": [
+      {
+        "label": "Open",
+        "keys": [
+          {
+            "label": "↵",
+            "wide": false
+          }
+        ],
+        "event": "run:0",
+        "selected": true
+      },
+      {
+        "label": "Show in Finder",
+        "keys": [],
+        "event": "run:1",
+        "selected": false
+      },
+      {
+        "label": "Copy Name",
+        "keys": [],
+        "event": "run:2",
+        "selected": false
+      }
+    ]
+  },
+  "note": "3 results",
+  "hints": [
+    {
+      "keys": [
+        {
+          "label": "↵",
+          "wide": false
+        }
+      ],
+      "label": "Run"
+    },
+    {
+      "keys": [
+        {
+          "label": "Esc",
+          "wide": true
+        }
+      ],
+      "label": "Back"
+    }
+  ]
+}

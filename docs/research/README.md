@@ -18,6 +18,10 @@ Each renderer study describes how a renderer draws, handles text and layout, str
 | Fuchsia's Scenic and Flatland | https://fuchsia.googlesource.com and https://fuchsia.dev | `fuchsia-flatland.md` |
 | Chromium's compositor | `viz` and `cc` in https://chromium.googlesource.com/chromium/src | `chromium-viz.md` |
 | The kernel's graphics interface | DRM and KMS, read through https://github.com/Smithay/smithay and wlroots | `linux-drm-compositors.md` |
+| WebRender | `gfx/wr` in https://github.com/mozilla-firefox/firefox | [webrender.md](webrender.md) |
+| Android graphics | Android NDK, SurfaceFlinger and Vulkan | [android-graphics.md](android-graphics.md) |
+| Windows graphics | Vulkan, Direct3D 12, DXGI, composition and DirectWrite | [windows-graphics.md](windows-graphics.md) |
+| Embedded graphics processors | EGL, OpenGL ES, Vulkan display, DRM and LVGL | [embedded-gpus.md](embedded-gpus.md) |
 | Vello's sparse strips | `vello_cpu`, `vello_hybrid`, `vello_common` and `vello_encoding` in https://github.com/linebender/vello | `vello-sparse-strips.md` |
 | Impeller | `engine` in https://github.com/flutter/flutter | `impeller.md` |
 | Clay | https://github.com/nicbarker/clay | `clay.md` |

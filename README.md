@@ -14,6 +14,12 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   backend draws offscreen.
 - **Separate from Crepuscularity.** Crepuscularity lowers a template; Inuit
   renders the result.
+- **Written in Inauguration.** That is the point of `.inui`. Inuit's own code
+  is being moved from Rust to Inauguration, in steps that keep every test
+  passing and every picture the same. A crate or library in another language is
+  used only as Inauguration handles it. The code is Rust today.
+  [Inuit in Inauguration](docs/design/inauguration.md) says what Inauguration
+  still lacks, 32-bit floats among it, and the order in which the parts move.
 
 ## Status
 
@@ -46,8 +52,9 @@ Milestone 3 is in progress. `inuit-gpu` with `--features vulkan` takes the
 same records on Linux and Windows. Both targets have been cross-checked;
 the [pixel tests](crates/inuit-gpu/tests/parity.rs) ran on macOS through
 MoltenVK. Run `cargo test -p inuit-gpu --features vulkan --test parity`
-with a Vulkan driver and loader. Outside macOS set `INUIT_TEST_FONT` to a
-readable TrueType font. The command-line renderer still uses the processor
+with a Vulkan driver and loader. The test uses bundled Geist if no system
+font is available. Set `INUIT_TEST_FONT` to try another TrueType font.
+The command-line renderer still uses the processor
 for headless output. [Linux display](docs/design/linux-display.md) describes
 the remaining window and direct scanout work.
 [The architecture](docs/design/architecture.md) lists the milestones in order
@@ -75,7 +82,7 @@ Inuit is a line of small crates, and one shape passes through all of them.
   is made with AppKit directly, with no window library between. Vulkan is
   next, and on Linux a frame will also reach a screen through the kernel's
   own calls.
-- **Nothing is allocated behind the caller's back.** The five crates at the
+- **Nothing is allocated behind the caller's back.** The six crates at the
   core build without the Rust standard library and work only in memory the
   caller lends them. A call that runs out of room says how much it needed.
   This is what lets the same renderer run in a guest with no operating system.
@@ -95,17 +102,20 @@ on a machine that other projects were building on. The companion screen is
 
 ![Time of each stage of drawing the keycap screen](docs/benchmarks/keycap.svg)
 
+![Time of each stage of drawing the panel](docs/benchmarks/panel.svg)
+
 | Stage of the companion screen | Time | What it does |
 | --- | --- | --- |
-| lower | 130 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
-| read | 17 µs | Reads View IR with its context and resolves every binding. |
-| layout | 259 µs | Gives every node a rectangle. |
-| records | 970 µs | Writes the drawing records, and makes a mask for every glyph because the frame starts from empty working memory. |
-| paint | 556 µs | Fills the pixels with the processor alone. |
-| render | 1.90 ms | A whole frame of a guest: read, layout, records and paint. |
-| frame | 263 µs | A whole frame on a host, where the glyph masks of the last frame are kept. |
-| metal | 22 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
-| gpu | 0.3 ms | The wait for the graphics processor to finish, at most in these runs. A window does not wait, because it makes the next frame meanwhile. |
+| lower | 94 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
+| read | 15 µs | Reads View IR with its context and resolves every binding. |
+| layout | 220 µs | Gives every node a rectangle. |
+| records | 710 µs | Writes the drawing records and makes glyph masks from empty working memory. |
+| paint | 500 µs | Fills the pixels with the processor alone. |
+| render | 1.59 ms | A whole frame of a guest: read, layout, records and paint. |
+| frame | 230 µs | `Host::frame` lays out the whole screen and writes records with a warm glyph atlas. |
+| changed | 23 µs | `set_data` through delivery of the new records for one changed row in a live screen. |
+| metal | 19 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
+| gpu | 409 µs | The wait for the graphics processor to finish. A window does not wait, because it makes the next frame meanwhile. |
 
 ![How drawing the companion screen changed from one revision to the next](docs/benchmarks/improvement.svg)
 
@@ -114,7 +124,7 @@ on a machine that other projects were building on. The companion screen is
 screen, because it computed the coverage of every pixel of every rectangle,
 even the opaque middle of one. It now fills that middle in whole spans and
 leaves the per-pixel work to the edges. Painting fell from 11.0 milliseconds to
-0.56, and a whole frame of a guest from 11.9 to 1.9.
+0.5, and a whole frame of a guest from 11.9 to 1.6.
 
 **Keeping pages saved most of Metal's time.** The Metal backend used to make a
 new texture for every page of glyph masks and every picture on each frame, and
@@ -125,17 +135,24 @@ for the companion screen, and from 367 to 14 for the keycap.
 **An unchanged frame costs almost nothing.** A guest that keeps a cache between
 frames, as [`guest-cache.md`](docs/design/guest-cache.md) describes, does not
 read or lay out a screen again when its data has not changed: 33 microseconds
-for the companion screen, against 1.9 milliseconds for a frame built from empty
-memory. The program `crates/inuit-abi/examples/frame.rs` measures these.
+for the companion screen, against 1.6 milliseconds for a frame built from empty
+memory. A changed frame keeps the layout and the drawing records of every
+subtree that did not change: one changed row of the companion screen takes 55
+microseconds where it took 260, and 125 pixels are painted again where 92,418
+were. The program `crates/inuit-abi/examples/frame.rs` measures these.
 
-**What is slow now.** Making a mask for every glyph is the largest part of a
-frame built from empty memory, at 1.0 of its 1.9 milliseconds. The cache removes
-it on later frames, and the next step is to lay out only the nodes that changed.
+**A live screen keeps unchanged rows.** The `changed` benchmark alternates
+“Remind me” and “Remind me!” in the companion's second row, and an empty query
+and “f” in the focused panel. It warms both states, then times `set_data` and
+`ScreenFrames::frame` together, including field synchronization and excluding
+paint and presentation. The shortest time fell from **264 to 23 µs** on
+the companion and **48 to 17 µs** on the panel (`5c5061f` and `95f40c1` in the
+history). Reading the documents still costs time on every changed frame.
 
 To measure again and add a revision to the history:
 
 ```sh
-cargo run --release -p inuit --example bench --write docs/benchmarks
+cargo run --release -p inuit --example bench -- --write docs/benchmarks
 ```
 
 The program is `crates/inuit/examples/bench.rs`. It writes its numbers to
@@ -143,7 +160,7 @@ The program is `crates/inuit/examples/bench.rs`. It writes its numbers to
 
 ## What Inuit takes from other renderers
 
-Inuit was designed after a study of twenty renderers and of five questions that
+Inuit was designed after a study of twenty-four renderers and of five questions that
 cross them: clipping to rounded corners, text input on every platform, putting a
 frame on a screen, animation and memory in a guest. All of it is kept under
 [`docs/research/`](docs/research/). The table names what each renderer gave to Inuit.
@@ -151,6 +168,7 @@ frame on a screen, animation and memory in a guest. All of it is kept under
 
 | Renderer | What Inuit takes from it | Where it is in Inuit |
 | --- | --- | --- |
+| [Core Animation](docs/research/core-animation.md) and [Rune](docs/research/animation.md) | A spring keeps the target separate from the value on screen and carries speed through a change of target. | [`inuit-anim`](docs/design/animation.md), not yet connected to nodes |
 | [Rune](docs/research/rune.md) | Every visible thing is one plain record in a flat list. One shader draws the list, and a painter on the processor reads the same list. | `inuit-scene`, `inuit-soft`, `inuit-gpu` |
 | [GPUI](docs/research/gpui.md) | Each effect is a short formula evaluated for every pixel, the same on a graphics processor and on the processor. | `distance` and `coverage` in the painter, and the same two in the shader |
 | [Halcyon](docs/research/halcyon.md) | The renderer reads only a list built on the processor, and the list holds no handle to a graphics processor. | `inuit_scene::build` |
@@ -168,20 +186,36 @@ caller can lend more and ask again.
 
 The best parts not taken yet are these, in the order they matter:
 
-1. **Draw again only what changed**, as Chromium's compositor does with its
-   damage rectangles.
-2. **Keep glyph masks and measured text from one frame to the next** inside a
-   guest, as Rune, Taffy and Clay do.
-3. **Compile shaders when Inuit is built**, as Impeller does, so that no frame
-   waits for a shader compiler.
-4. **Fill solid spans without computing a coverage for each pixel**, as Vello's
-   processor painter does.
-5. **Take the target value apart from the value on screen**, as Core Animation
-   does, so that an animation keeps time when the program stalls.
+1. **Draw again only what changed in a window.** The guest repaints a damaged
+   region and a live screen keeps the records of what did not change. A window
+   drawn with Metal still draws every record of every frame, and no painter
+   yet skips a fill that a nearer opaque fill hides, as
+   [Chromium's compositor](docs/research/chromium-viz.md) and Vello do.
+2. **Keep a picture of a part of the screen that did not change**, as WebRender
+   keeps tiles and Core Animation keeps a rasterized layer. The
+   [WebRender study](docs/research/webrender.md) shows how tiles are reused
+   while a list scrolls.
+3. **Bind a motion to a property of a node**, as Core Animation does, so that
+   an animation keeps time when the program stalls. The springs exist in
+   [`inuit-anim`](docs/design/animation.md), and no property of a node uses
+   one yet.
+4. **Present through a test, a commit and the event of a page flip**, as the
+   [study of the kernel's display calls](docs/research/linux-drm-compositors.md)
+   describes, where Inuit meets a screen without a compositor.
+
+The same two pieces of the painter were also written in Zig and measured
+against Rust on the same work: [Benchmarks of languages](docs/benchmarks/languages.md).
+Inauguration could not take part yet, for the reason that
+[Inuit in Inauguration](docs/design/inauguration.md) gives.
 
 ## Build and run
 
 The build was made with Rust 1.98.1 and 1.100.1 and, on macOS, Xcode. The edition is 2024.
+
+[CI](.github/workflows/ci.yml) checks all features and runs the default
+workspace tests on Linux, macOS and Windows. Linux also builds `inuit-abi`
+and `inuit-soft` for `x86_64-unknown-none`. The AppKit and Metal tests need
+a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
 ```sh
 cargo build
@@ -223,6 +257,23 @@ the other weights from `--font`. Text of the monospace family is drawn with
 `--mono`. The fonts under `examples/fonts` are under the SIL Open Font
 License, and `examples/fonts/README.md` says where each came from.
 
+Both `inuit render` and `inuit window` accept `--fallback <file>` more than
+once. For example, add `--fallback "/System/Library/Fonts/Apple Symbols.ttf"`
+on macOS to draw ⌘⌥⌃⎋⏎ with Geist. The text's own font comes first. For a
+missing non-space character the first fallback that has it supplies both the
+outline and the advance, so line breaks account for its width. If none has it,
+Inuit keeps the main font's missing glyph. Shaping is plain: pair kerning
+within a face, no ligatures or mark positioning.
+
+A program calls `host.add_fallback(bytes, index)?` in preference order. To
+use the readable fonts Inuit finds on macOS, opt in at host setup:
+
+```rust
+for (bytes, index) in inuit::system_fallbacks() {
+    host.add_fallback(bytes, index)?;
+}
+```
+
 The core also builds for a target with no operating system:
 
 ```sh
@@ -259,15 +310,77 @@ keyboard focus and the first bound field accepts typing immediately.
 Before attaching, keep `let handle = screen.handle();` and pass
 `Box::new(screen.on_event(callback))` to `attach`. Each call receives one
 JSON object as `&str`, without a trailing newline. Changes and taps use the
-headless lines. Enter, Escape, Tab and the up and down arrows give lines like
-`{"key":"enter","type":"key"}`. Replay one with `{"press":"enter"}`.
+headless lines. Tab and Shift+Tab cycle through buttons and inputs in screen
+order, scroll the target into view and send `{"focus":"#launch-at-login","type":"focus"}`
+instead of a key line. An unnamed button reports its full path, such as
+`screen/#0/body/rows[1]/#0`. Without controls, Tab remains a key. After the first
+frame, `handle.focus_next(backward)` queues the same move and returns whether
+the frame has controls. Replay `{"focus":"next"}` or `{"focus":"back"}`.
+Use `focus:bg-[#354d77]` to replace the default two-point blue inside border.
+
+Give a button or input a spoken name with `label="Search files"`. Without a
+label, Inuit joins the text inside a button in reading order or uses an
+input's placeholder. The key is the last fallback. The `accessibility` list
+in `--tree` and `--after-tree` reports names, paths, rectangles in points,
+focus, disabled and pressed states, and each input's value. On macOS the
+view exposes the controls to AppKit. `handle.activate("launch-at-login")`
+queues a tap for the next frame. Pass the full path when keys repeat.
+Wrappers around `ScreenFrames` should forward `Frames::accessibility`.
+
+Enter, Escape and the four arrows give lines like
+`{"key":"enter","type":"key"}`. An arrow key is always a key event and never
+text, in a panel of another program as well as in a window of Inuit's own.
+Left and right also move the caret of the field that has the focus. Replay
+one with `{"press":"enter"}` or `{"press":"left"}`.
+To find where a key is lost on its way to Inuit's view, run the program with
+`INUIT_TRACE_KEYS` set: the view then writes each key it is given, with its
+key code and modifiers, to its error output.
 Call `handle.set_data(bytes)` with a replacement JSON object. Identical
 bytes return `Ok(false)` without parsing the data or requesting a frame.
+For new data or typing, `ScreenFrames` resolves bindings again, then reuses
+rectangles, text and records where the subtree and its placement still match.
+A wider label can move its neighbours. A new node count, size or scale starts
+a full layout. [The architecture](docs/design/architecture.md) describes what
+the screen owns and when it reuses a measurement.
+
+A key that gives no text of its own is read from its place on the keyboard,
+so an arrow key is always a key event and never text, in a panel of another
+program as well as in a window of Inuit's own. Control, Option and Command
+shortcuts always send a key line, even without a field. Modifiers appear in
+`ctrl+alt+shift+cmd` order, as in `{"key":"shift+cmd+k","type":"key"}`.
+Replay `{"press":"ctrl+space"}` for Control-Space. Option can also type the
+text AppKit supplies. Command arrows still move the caret.
+
+To record a shortcut, call `handle.capture_next_key()` when recording starts.
+The next press sends just its key line, for example `{"key":"x","type":"key"}`.
+It neither types nor runs a command. A modifier alone keeps recording armed.
+If you wrap `ScreenFrames`, forward `Frames::key_capture` to the screen along
+with `frame` so the view can intercept the key before AppKit interprets it.
+
+Inuit's view takes the release of every key and passes none to the view above
+it. Where the program that holds the panel is given an event first, it hands
+the event to Inuit: `attached.handle(event)` for a click, a drag or a key
+press, and `attached.key_equivalent(event)` for Command with another key, which
+returns whether Inuit took it.
 
 The [panel example](examples/panel/Panel.inui) shows three commands at a
 time. Move the pointer over a row to see `hover:bg-[#354d77]`, scroll with
 the wheel, or use the arrow keys. The host chooses the row and calls
 `handle.scroll_into_view("results[4]")` to reveal it by key.
+
+Use `active:bg-[#394665]` for the time between a mouse press and release
+on a button with `@click`. Leaving the button cancels the click. A button
+or input with `disabled` or `disabled={locked}` shows its `disabled:`
+classes instead, for example `disabled:bg-[#29293c]`. It takes no focus,
+typing or taps. A host can replay `{"press-down":"save"}` and
+`{"press-up":"save"}` with one `inuit::PressScript` per script.
+
+For a joined choice, use an `hstack gap-0` and give the three buttons
+`rounded-l-[5px]`, `rounded-none` and `rounded-r-[5px]`. `rounded-lg`
+sets all four corners of a box. Insert `t`, `r`, `b`, `l`, `tl`, `tr`, `br`
+or `bl` before the size to set one side or corner. The last class that
+names each corner wins, so `rounded-lg rounded-bl-none` squares only the
+bottom left.
 
 ## Consumers
 

@@ -19,11 +19,12 @@
 use inuit_core::edit::Move;
 
 /// A key that gives no text of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
     Enter,
     Escape,
     Tab,
+    BackTab,
     Up,
     Down,
     /// Remove the selection, or when nothing is selected the character
@@ -38,6 +39,23 @@ pub enum Key {
     Move { to: Move, extend: bool },
     /// Select all the text.
     SelectAll,
+    /// A named shortcut, such as `shift+cmd+k`. This event changes no text.
+    /// The view sends any resulting edit separately.
+    Command(String),
+}
+
+impl Key {
+    /// The spelling shared by native events and headless scripts.
+    pub fn chord(name: &str, ctrl: bool, alt: bool, shift: bool, cmd: bool) -> String {
+        let mut chord = String::new();
+        for (held, prefix) in [(ctrl, "ctrl+"), (alt, "alt+"), (shift, "shift+"), (cmd, "cmd+")] {
+            if held {
+                chord.push_str(prefix);
+            }
+        }
+        chord.push_str(&name.to_lowercase());
+        chord
+    }
 }
 
 /// What a person did to a window since the last frame.
@@ -45,6 +63,10 @@ pub enum Key {
 pub enum Input {
     /// A click at a point of the screen, in device pixels from its top left.
     Tap(f32, f32),
+    /// The left mouse button was pressed, in device pixels from the top left.
+    PressDown(f32, f32),
+    /// The left mouse button was released, in device pixels from the top left.
+    PressUp(f32, f32),
     /// The left mouse button is down and the pointer moved, in device pixels.
     Drag(f32, f32),
     /// Pointer position in device pixels, or None on exit.
@@ -67,8 +89,34 @@ pub enum Input {
     Pasted(String),
 }
 
+/// A control from the last drawing, in points from the top left of the view.
+pub struct Control {
+    pub path: String,
+    pub role: inuit_core::tree::Role,
+    pub name: String,
+    pub rect: [f32; 4],
+    pub focused: bool,
+    pub disabled: bool,
+    pub pressed: bool,
+    pub value: Option<String>,
+    pub activate: std::rc::Rc<dyn Fn()>,
+}
+
 /// What a program does when its window needs a frame.
 pub trait Frames {
+    /// Wrappers should forward this along with `frame`. A new frame replaces
+    /// the controls and their actions, even if their paths are unchanged.
+    fn accessibility(&self) -> &[Control] {
+        &[]
+    }
+
+    /// Connect a native keyboard before it starts delivering input. A wrapper
+    /// around another screen should forward this call along with `frame`.
+    /// The keyboard consumes the flag once, before interpreting a key down.
+    fn key_capture(&mut self) -> Option<std::rc::Rc<std::cell::Cell<bool>>> {
+        None
+    }
+
     /// True when the host queued a change without a resize or input event.
     fn needs_frame(&self) -> bool {
         false

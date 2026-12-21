@@ -3,10 +3,11 @@
 //! ```text
 //! inuit ir <file.inui> [--context <json>]
 //! inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]
-//!             [--font <file>] [--font-bold <file>] [--mono <file>]
+//!             [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...
 //!             [--snap <png>] [--tree <json>] [--script <json>]
 //!             [--after <png>] [--after-tree <json>]
-//! inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>] [--font-bold <file>] [--mono <file>]
+//! inuit window <file> [--context <json>] [--width <pt>] [--height <pt>]
+//!             [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...
 //! ```
 //!
 //! A screen is drawn with the font of `--font`, a TrueType or OpenType file,
@@ -14,7 +15,8 @@
 //! weight itself; a font that is not variable draws its bold weights from
 //! `--font-bold` when one is named. Text of the monospace family is drawn
 //! with the font of `--mono`, when one is named, and with the other font
-//! otherwise.
+//! otherwise. For missing glyphs, Inuit tries only the files named by
+//! `--fallback`, in the order given.
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -54,10 +56,10 @@ fn run(args: &[String]) -> Result<(), String> {
         _ => Err(
             "usage: inuit ir <file.inui> [--context <json>] [--for-inuit]\n\
              inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]\n\
-             \x20            [--font <file>] [--font-bold <file>] [--mono <file>]\n\
+             \x20            [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...\n\
              \x20            [--snap <png>] [--tree <json>] [--script <json>]\n\
              inuit window <file> [--context <json>] [--width <pt>] [--height <pt>]\n\
-             \x20            [--font <file>] [--font-bold <file>] [--mono <file>]"
+             \x20            [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]..."
                 .into(),
         ),
     }
@@ -128,26 +130,17 @@ fn number(args: &[String], name: &str, fallback: f32) -> Result<(f32, Vec<String
     }
 }
 
-/// Draws a screen headlessly: to a picture, an element tree, or both, and
-/// replays a script of taps and of typing. The screen as it stands after the
-/// script is drawn to `--after` and to `--after-tree`.
-fn render(args: &[String]) -> Result<(), String> {
-    let (context, args) = context(args)?;
-    let (snap, args) = flag(&args, "--snap")?;
-    let (tree, args) = flag(&args, "--tree")?;
-    let (after, args) = flag(&args, "--after")?;
-    let (after_tree, args) = flag(&args, "--after-tree")?;
-    let (script, args) = flag(&args, "--script")?;
-    let (font, args) = flag(&args, "--font")?;
+fn read_screen(args: &[String], usage: &str) -> Result<(String, Vec<u8>, inuit::Host), String> {
+    let (font, args) = flag(args, "--font")?;
     let (bold, args) = flag(&args, "--font-bold")?;
-    let (mono, args) = flag(&args, "--mono")?;
-    let (width, args) = number(&args, "--width", 390.0)?;
-    let (height, args) = number(&args, "--height", 844.0)?;
-    let (scale, args) = number(&args, "--scale", 2.0)?;
-    let Some(file) = args.first() else {
-        return Err("usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--snap <png>] [--tree <json>] [--script <json>] [--after <png>] [--after-tree <json>]".into());
-    };
-    let ir = read_ir(file)?;
+    let (mono, mut args) = flag(&args, "--mono")?;
+    let mut fallbacks = Vec::new();
+    while let Some(options) = take(&args, "--fallback")? {
+        fallbacks.push(options.value);
+        args = options.rest;
+    }
+    let file = args.into_iter().next().ok_or_else(|| usage.to_string())?;
+    let ir = read_ir(&file)?;
     let (font, index) = load_font(font)?;
     let mut host = inuit::Host::new(font, index)?;
     if let Some(path) = &bold {
@@ -158,8 +151,30 @@ fn render(args: &[String]) -> Result<(), String> {
         let font = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
         host.set_mono_font(font, 0).map_err(|error| format!("{path}: {error}"))?;
     }
-    host.set_folder(std::path::Path::new(file).parent().unwrap_or(std::path::Path::new(".")));
-    let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
+    for path in fallbacks {
+        let font = std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?;
+        host.add_fallback(font, 0).map_err(|error| format!("{path}: {error}"))?;
+    }
+    host.set_folder(std::path::Path::new(&file).parent().unwrap_or(std::path::Path::new(".")));
+    Ok((file, ir, host))
+}
+
+/// Draws a screen headlessly: to a picture, an element tree, or both, and
+/// replays a script of taps and of typing. The screen as it stands after the
+/// script is drawn to `--after` and to `--after-tree`.
+fn render(args: &[String]) -> Result<(), String> {
+    let (context, args) = context(args)?;
+    let (snap, args) = flag(&args, "--snap")?;
+    let (tree, args) = flag(&args, "--tree")?;
+    let (after, args) = flag(&args, "--after")?;
+    let (after_tree, args) = flag(&args, "--after-tree")?;
+    let (script, args) = flag(&args, "--script")?;
+    let (width, args) = number(&args, "--width", 390.0)?;
+    let (height, args) = number(&args, "--height", 844.0)?;
+    let (scale, args) = number(&args, "--scale", 2.0)?;
+    let (file, ir, mut host) = read_screen(&args, "usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]... [--snap <png>] [--tree <json>] [--script <json>] [--after <png>] [--after-tree <json>]")?;
+    let mut bound;
+    let mut frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
     eprintln!(
         "inuit: {} nodes, {} drawing records, {} warnings",
         frame.screen.nodes.len(),
@@ -178,12 +193,43 @@ fn render(args: &[String]) -> Result<(), String> {
     if let Some(path) = script {
         let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
         let steps: Vec<serde_json::Value> = serde_json::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
+        let mut pointer = inuit::PressScript::default();
         for step in steps {
-            if let Some(line) = step["press"].as_str().and_then(inuit::command_line) {
-                println!("{line}");
+            // A step that presses the pointer button on a control, or releases
+            // it, draws that control in its pressed style and gives the lines
+            // of what happened.
+            if pointer.replay(&frame, &step, &mut context, |line| println!("{line}")).map_err(|message| format!("{path}: {message}"))? {
+                changed = true;
                 continue;
             }
-            if step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some() {
+            // A key that gives no text prints its line, whether the step
+            // names a field or not.
+            let presses = step["press"].as_str();
+            let names_field = step.get("key").is_some();
+            let backward = match (step["focus"].as_str(), presses) {
+                (Some("next"), _) | (None, Some("tab")) => Some(false),
+                (Some("back"), _) | (None, Some("shift+tab")) => Some(true),
+                _ => None,
+            };
+            if let Some(backward) = backward {
+                if let Some(line) = fields.focus_step(&frame, &mut context, backward)? {
+                    println!("{line}");
+                    changed = true;
+                    drop(frame);
+                    bound = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|e| e.to_string())?;
+                    frame = host.frame(&ir, &bound, width, height, scale).map_err(|e| e.to_string())?;
+                } else if let Some(line) = presses.and_then(inuit::command_line) {
+                    println!("{line}");
+                }
+                continue;
+            }
+            if let Some(line) = presses.and_then(inuit::command_line) {
+                println!("{line}");
+                if !names_field {
+                    continue;
+                }
+            }
+            if names_field || step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some() {
                 // The step types into a field, presses a key or pastes text.
                 let change = inuit::replay(&frame, &mut fields, &step).map_err(|message| format!("{path}: {message}"))?;
                 changed = true;
@@ -197,8 +243,7 @@ fn render(args: &[String]) -> Result<(), String> {
     }
     if changed {
         // The screen is read again with the state of the fields in the context.
-        fields.bind(&mut context);
-        let context = serde_json::to_vec(&context).map_err(|error| error.to_string())?;
+        let context = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|error| error.to_string())?;
         drop(frame);
         let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
         if let Some(path) = after {
@@ -229,17 +274,10 @@ fn save_tree(frame: &inuit::Frame<'_>, path: &str) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 fn window(args: &[String]) -> Result<(), String> {
     let (context, args) = context(args)?;
-    let (font, args) = flag(&args, "--font")?;
     let (width, args) = number(&args, "--width", 390.0)?;
     let (height, args) = number(&args, "--height", 844.0)?;
-    let Some(file) = args.first() else {
-        return Err("usage: inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>]".into());
-    };
-    let path = std::path::Path::new(file);
-    let ir = read_ir(file)?;
-    let (font, index) = load_font(font)?;
-    let mut host = inuit::Host::new(font, index)?;
-    host.set_folder(path.parent().unwrap_or(std::path::Path::new(".")));
+    let (file, ir, host) = read_screen(&args, "usage: inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...")?;
+    let path = std::path::Path::new(&file);
     let title = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| file.to_string());
     inuit::show_in_window(host, ir, context, (width, height), title)
 }

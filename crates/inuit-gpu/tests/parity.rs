@@ -33,7 +33,9 @@ fn compare(gpu: &[u8], processor: &[u8], limit: u8) -> (u8, usize) {
 fn host() -> inuit::Host {
     let (font, index) = match std::env::var_os("INUIT_TEST_FONT") {
         Some(path) => (std::fs::read(path).unwrap(), 0),
-        None => inuit::system_font().unwrap(),
+        None => inuit::system_font().unwrap_or_else(|_| {
+            (include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0)
+        }),
     };
     inuit::Host::new(font, index).unwrap()
 }
@@ -45,18 +47,33 @@ static DEVICE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
 fn metal_parity() {
     let _guard = DEVICE.lock().unwrap();
+    if objc2_metal::MTLCreateSystemDefaultDevice().is_none() {
+        eprintln!("Skipping Metal parity: no Metal device");
+        return;
+    }
     let renderer = inuit_gpu::metal::Renderer::new().unwrap();
     screens(|source, w, h| renderer.render(source, w, h).unwrap());
+}
+
+#[cfg(feature = "vulkan")]
+fn vulkan_renderer() -> Option<inuit_gpu::vulkan::Renderer> {
+    match inuit_gpu::vulkan::Renderer::new() {
+        Ok(renderer) => Some(renderer),
+        Err(error) if error.starts_with("Vulkan loader unavailable:")
+            || error == "Vulkan: ERROR_INCOMPATIBLE_DRIVER"
+            || error == "no Vulkan compute queue" => {
+            eprintln!("Skipping Vulkan parity: {error}");
+            None
+        }
+        Err(error) => panic!("Vulkan initialization failed: {error}"),
+    }
 }
 
 #[cfg(feature = "vulkan")]
 #[test]
 fn vulkan_parity() {
     let _guard = DEVICE.lock().unwrap();
-    let Ok(mut renderer) = inuit_gpu::vulkan::Renderer::new() else {
-        eprintln!("inuit: no Vulkan loader was found, so this test does nothing");
-        return;
-    };
+    let Some(mut renderer) = vulkan_renderer() else { return };
     screens(|source, w, h| renderer.render(source, w, h).unwrap());
 }
 
@@ -117,10 +134,7 @@ fn vulkan_blends_clipped_pages_over_a_border() {
             pixels: &mut expected,
         },
     );
-    let Ok(mut renderer) = inuit_gpu::vulkan::Renderer::new() else {
-        eprintln!("inuit: no Vulkan loader was found, so this test does nothing");
-        return;
-    };
+    let Some(mut renderer) = vulkan_renderer() else { return };
     let picture = renderer.render(&source, 11, 7).unwrap();
     assert_eq!(compare(&picture.pixels, &expected, TOLERANCE).1, 0);
 }
@@ -152,6 +166,13 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
             .unwrap();
         check(&frame, 128, 48);
     }
+    // A box with a border, cut off by a clip, with text and a picture: the
+    // fixture under examples/scene. Its fill lies inside its border.
+    let bordered = std::fs::read_to_string(example("examples/scene/scene.v7.json")).unwrap();
+    let context = std::fs::read_to_string(example("examples/scene/context.json")).unwrap();
+    let context = context.as_str();
+    let frame = host.frame(bordered.as_bytes(), context.as_bytes(), 160.0, 140.0, 1.0).unwrap();
+    check(&frame, 160, 140);
     host.set_folder(example("examples/companion"));
     let screen =
         std::fs::read_to_string(example("examples/companion/CompanionScreen.inui")).unwrap();

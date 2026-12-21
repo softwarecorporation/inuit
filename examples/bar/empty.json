@@ -1,0 +1,15 @@
+{
+  "placeholder": "Search for apps and commands…",
+  "note": "",
+  "hints": [
+    {
+      "keys": [
+        {
+          "label": "Esc",
+          "wide": true
+        }
+      ],
+      "label": "Close"
+    }
+  ]
+}

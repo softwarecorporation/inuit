@@ -34,3 +34,7 @@ inuit = { path = "../inuit" }
 [[test]]
 name = "panel"
 harness = false
+
+[[test]]
+name = "arrows"
+harness = false

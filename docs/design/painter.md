@@ -1,0 +1,74 @@
+# The painter of the processor
+
+`inuit-soft` draws the same drawing records that the backends of Metal and
+Vulkan draw. It fills pixels with the processor alone, in memory the caller
+lends, and it allocates nothing. This document states the rules it follows.
+The test `crates/inuit-soft/tests/edges.rs` compares each rule with the plain
+formula at every pixel, and the pictures of the fixtures are compared with the
+pictures the rules gave before they came.
+
+## The rules
+
+1. **A record touches only what it can reach.** The rows and columns a record
+   can touch are found first, cut to the rectangle it is confined to. A pixel
+   whose centre is outside that rectangle is never drawn.
+2. **A rectangle fills each solid part of a row at once.** An opaque rectangle
+   fills the solid part of a row in one span, instead of deciding each pixel.
+   - On a row between the rounded corners of the rectangle, the edges are
+     straight. The row is solid from one edge to the other, and only a border
+     is decided pixel by pixel.
+   - On a row that meets a corner, the row is solid from where the arc of the
+     corner leaves it solid. The arc leaves a row solid a full radius in only
+     at the row of the corner's centre.
+   - The ends of each span are checked with the same arithmetic as the pixels
+     beside an edge, so a fractional border, a different radius on each corner
+     and a clip that cuts the rectangle are all honoured.
+3. **A pixel beside an edge is decided without a square root when it surely
+   lies inside or surely outside.** The square of its distance is compared
+   with a threshold. Only a pixel that the edge truly cuts is given its exact
+   distance. This pays because the core has no mathematics library: its square
+   root is computed in software.
+4. **A pixel that a colour covers whole is written, not blended.** The blend of
+   a colour over a pixel divides three times. A pixel that is covered whole by
+   an opaque colour is simply the colour.
+5. **A glyph and a picture are copied pixel by pixel.** A glyph takes its
+   coverage from a mask and its colour from the record. A pixel with an empty
+   mask is skipped. A picture takes its nearest pixel, and its corners are
+   rounded like the corners of a rectangle.
+6. **Only what changed is painted again.** [`repaint`](../crates/inuit-soft/src/lib.rs)
+   finds the records that differ from the list of the frame before, clears the
+   rectangle that holds them all, and draws every record that meets that
+   rectangle again, in order.
+7. **A record of a kind the painter does not know is skipped.**
+
+## What it costs
+
+Each number is the shortest of at least twenty frames of a release build, on
+the Mac of 2026-12-21, which was also building other projects. The companion
+screen is 780 by 1688 pixels and has 253 records: 6 rectangles and 247 glyphs.
+
+| To paint | Before these rules | With them |
+| --- | ---: | ---: |
+| The companion screen | 571 µs | 435 µs |
+| The rectangles of the companion screen | 367 µs | 261 µs |
+| The panel | 223 µs | 158 µs |
+
+Of what remains on the companion screen, the full-screen background takes about
+116 microseconds, which is the time of writing its five megabytes. The rest is
+the rounded cards and the glyphs.
+
+## What is not done
+
+- A record that a later opaque rectangle covers completely is still painted.
+  The panel draws two full-screen backgrounds in a row, and the first cannot be
+  seen.
+- The distance of a pixel that an edge cuts is still computed with a square
+  root in software.
+
+## The two painters agree
+
+The processor's painter is the twin of the shader of Metal in `inuit-gpu`:
+`distance` and `coverage` are written to agree, function by function. A test
+in `inuit-gpu` compares the two pictures and allows a difference of four levels
+in a channel. The difference comes from the square root, which a graphics
+processor computes in hardware and the core in software.

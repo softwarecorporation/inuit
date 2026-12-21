@@ -1,0 +1,52 @@
+{
+  "approvals": [
+    {
+      "tool": "run_shell",
+      "args": "{\"command\": \"echo stuffed-eggplants\"}",
+      "event": "approve:approval-1",
+      "deny": "deny:approval-1"
+    }
+  ],
+  "rows": [
+    {
+      "heading": "Results"
+    },
+    {
+      "title": "New seasons this year",
+      "mark": "*",
+      "subtitle": "Severance · The Bear · Slow Horses",
+      "kind": "Answer",
+      "keys": [],
+      "event": "row:1"
+    },
+    {
+      "title": "Two electric cars",
+      "mark": "*",
+      "subtitle": "Aster · Birch",
+      "kind": "Answer",
+      "keys": [],
+      "event": "row:2"
+    },
+    {
+      "title": "Stuffed eggplants with lentils",
+      "mark": "*",
+      "subtitle": "Roast the eggplants · Cook the lentils · Fill and bake",
+      "kind": "Answer",
+      "selected": true,
+      "keys": [],
+      "event": "row:3"
+    }
+  ],
+  "placeholder": "Search for apps and commands…",
+  "note": "Actions Cmd K also offers Deny",
+  "hints": [
+    {
+      "keys": [
+        {
+          "label": "↵"
+        }
+      ],
+      "label": "Approve"
+    }
+  ]
+}

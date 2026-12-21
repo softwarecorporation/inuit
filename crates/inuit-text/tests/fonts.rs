@@ -22,11 +22,20 @@ const GEIST_REGULAR: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regul
 #[cfg(feature = "atlas")]
 const GEIST_BOLD: &[u8] = include_bytes!("../../../examples/fonts/Geist-Bold.ttf");
 
-/// A font of the machine the tests run on that keeps its pair kerning in a
-/// `kern` table and has no `GPOS` pair positioning. The test is skipped where
-/// the machine has no such font.
-fn kern_table_font() -> Option<Vec<u8>> {
-    std::fs::read("/System/Library/Fonts/Supplemental/Arial Narrow.ttf").ok()
+// These two tests assert values specific to the tables in Arial and Arial Narrow.
+fn arial(name: &str, windows_name: &str) -> Option<Vec<u8>> {
+    let path = match std::env::var_os("WINDIR") {
+        Some(dir) if cfg!(windows) => std::path::PathBuf::from(dir).join("Fonts").join(windows_name),
+        _ => std::path::PathBuf::from("/System/Library/Fonts/Supplemental").join(name),
+    };
+    match std::fs::read(&path) {
+        Ok(data) => Some(data),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("Skipping kerning check: {name} is not installed");
+            None
+        }
+        Err(e) => panic!("Cannot read {}: {e}", path.display()),
+    }
 }
 
 /// The width of a line of text, in device pixels at `px` pixels per em.
@@ -120,7 +129,7 @@ fn pairs_are_kerned_from_gpos() {
 
 #[test]
 fn the_kern_table_is_read_when_gpos_positions_no_pairs() {
-    let Some(data) = kern_table_font() else { return };
+    let Some(data) = arial("Arial Narrow.ttf", "arialn.ttf") else { return };
     let face = Face::new(&data, 0, 400).unwrap();
     // In Arial Narrow, `A` and `V` each move the pen 1120 units of 2048, and
     // `A` moves back 123 before a `V`, in its `kern` table.
@@ -134,7 +143,7 @@ fn the_kern_table_is_read_when_gpos_positions_no_pairs() {
 
 #[test]
 fn a_font_with_both_tables_is_kerned_once() {
-    let Ok(data) = std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf") else { return };
+    let Some(data) = arial("Arial.ttf", "arial.ttf") else { return };
     let face = Face::new(&data, 0, 400).unwrap();
     // Arial keeps `AV` in its `kern` table at -152 and in `GPOS` at the same value.
     // The pair is moved once, not twice.

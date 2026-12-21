@@ -27,6 +27,8 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions as Tracking};
 use objc2_app_kit::{
+    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityTextFieldRole,
+    NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityPostNotification,
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard,
     NSPasteboardTypeString, NSTextInputClient, NSView, NSWindow, NSWindowStyleMask,
 };
@@ -50,12 +52,38 @@ const TICK: f64 = 1.0 / 60.0;
 #[derive(Default)]
 pub struct Shared {
     standalone: bool,
+    focused: Option<Retained<NSAccessibilityElement>>,
+    capture: Option<Rc<std::cell::Cell<bool>>>,
     /// What came in through the view since the last frame.
     input: Vec<Input>,
     /// Where the caret was at the last frame, in the coordinates of the
     /// screen as AppKit measures them: from the bottom left, with y going up.
     caret: Option<NSRect>,
+    /// An input method is composing text in the view: it was given marked
+    /// text and no confirmed text since.
+    composing: bool,
 }
+
+// AppKit can retain an element after a redraw. Only the current frame owns
+// its action, so an old element can never press a replacement row.
+define_class!(
+    #[unsafe(super = NSAccessibilityElement)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = std::rc::Weak<dyn Fn()>]
+    struct InuitControl;
+
+    impl InuitControl {
+        #[unsafe(method(accessibilityPerformPress))]
+        fn press(&self) -> bool {
+            if self.isAccessibilityEnabled() && let Some(activate) = self.ivars().upgrade() {
+                activate();
+                true
+            } else {
+                false
+            }
+        }
+    }
+);
 
 // The view that fills a window. It draws nothing itself, as its layer is the
 // one Metal draws into, and it takes the keyboard: it is the text input client
@@ -71,6 +99,11 @@ define_class!(
     pub struct InputView;
 
     impl InputView {
+        #[unsafe(method_id(accessibilityFocusedUIElement))]
+        fn focused_element(&self) -> Option<Retained<NSAccessibilityElement>> {
+            self.ivars().borrow().focused.clone()
+        }
+
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
             true
@@ -82,7 +115,13 @@ define_class!(
                 window.makeFirstResponder(Some(self));
             }
             let (x, y) = self.point(event);
-            self.push(Input::Tap(x, y));
+            self.push(Input::PressDown(x, y));
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            let (x, y) = self.point(event);
+            self.push(Input::PressUp(x, y));
         }
 
         #[unsafe(method(mouseDragged:))]
@@ -114,12 +153,22 @@ define_class!(
             self.push(Input::Scroll { x, y, dx: -event.scrollingDeltaX() as f32 * unit, dy: -event.scrollingDeltaY() as f32 * unit });
         }
 
+        /// The release of a key is taken here and passed to no view above this
+        /// one, so that the program that holds the panel does not act on a key
+        /// that was pressed in Inuit's view.
+        #[unsafe(method(keyUp:))]
+        fn key_up(&self, _event: &NSEvent) {}
+
+        /// Command with another key is a key equivalent. When the system
+        /// offers one to this view, the view takes it.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> objc2::runtime::Bool {
+            objc2::runtime::Bool::new(self.takes_key_equivalent(event))
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
-            if self.ivars().borrow().standalone && event.keyCode() == ESCAPE {
-                NSApplication::sharedApplication(self.mtm()).terminate(None);
-                return;
-            }
+            trace(event);
             self.key(event);
         }
     }
@@ -132,14 +181,21 @@ define_class!(
             // The text replaces the selection of the field, which the program
             // keeps, so the replacement range the system names is not needed.
             if let Some(text) = text_of(string) {
-                self.push(Input::Text(text));
+                self.ivars().borrow_mut().composing = false;
+                // The system's text input hands over a control character for
+                // a key that is not text where the key bindings of the program
+                // turn no command on it, as an arrow key in a panel of another
+                // program. Such a character is never text.
+                let text: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t')).collect();
+                if !text.is_empty() {
+                    self.push(Input::Text(text));
+                }
             }
         }
 
         #[unsafe(method(doCommandBySelector:))]
         unsafe fn do_command(&self, selector: Sel) {
-            let standalone = self.ivars().borrow().standalone;
-            if let Some(key) = key_of(selector, standalone) {
+            if let Some(key) = key_of(selector) {
                 self.push(Input::Key(key));
             }
         }
@@ -147,6 +203,9 @@ define_class!(
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
         unsafe fn set_marked(&self, string: &AnyObject, selected: NSRange, _replacement: NSRange) {
             if let Some(text) = text_of(string) {
+                // An input method clears what it composed with empty marked
+                // text, which is no composition.
+                self.ivars().borrow_mut().composing = !text.is_empty();
                 let end = selected.location.saturating_add(selected.length);
                 self.push(Input::Marked { text, selected: selected.location..end });
             }
@@ -154,6 +213,7 @@ define_class!(
 
         #[unsafe(method(unmarkText))]
         fn unmark_text(&self) {
+            self.ivars().borrow_mut().composing = false;
             self.push(Input::Unmarked);
         }
 
@@ -202,6 +262,54 @@ define_class!(
 );
 
 impl InputView {
+    fn publish_controls(&self, controls: &[crate::Control]) {
+        let mut children = Vec::with_capacity(controls.len());
+        let mut focused = None;
+        let height = self.bounds().size.height;
+        for control in controls {
+            let allocated = InuitControl::alloc(self.mtm()).set_ivars(Rc::downgrade(&control.activate));
+            // SAFETY: NSAccessibilityElement uses NSObject's plain initializer.
+            let element: Retained<InuitControl> = unsafe { msg_send![super(allocated), init] };
+            let element = element.into_super();
+            // SAFETY: AppKit's role constants are immutable. The parent is a
+            // live NSView and a text field's value is an NSString.
+            unsafe {
+                element.setAccessibilityParent(Some(self));
+                element.setAccessibilityRole(Some(if control.role == inuit_core::tree::Role::Input {
+                    NSAccessibilityTextFieldRole
+                } else {
+                    NSAccessibilityButtonRole
+                }));
+                if let Some(value) = &control.value {
+                    element.setAccessibilityValue(Some(&NSString::from_str(value)));
+                }
+            }
+            element.setAccessibilityElement(true);
+            element.setAccessibilityLabel(Some(&NSString::from_str(&control.name)));
+            element.setAccessibilityIdentifier(Some(&NSString::from_str(&control.path)));
+            element.setAccessibilityEnabled(!control.disabled);
+            element.setAccessibilityFocused(control.focused);
+            let [x, y, w, h] = control.rect.map(f64::from);
+            element.setAccessibilityFrameInParentSpace(NSRect::new(NSPoint::new(x, height - y - h), NSSize::new(w, h)));
+            if control.focused {
+                focused = Some(element.clone());
+            }
+            children.push(element);
+        }
+        let previous = self.ivars().borrow_mut().focused.take();
+        let changed = previous.as_ref().and_then(|c| c.accessibilityIdentifier())
+            != focused.as_ref().and_then(|c| c.accessibilityIdentifier());
+        self.ivars().borrow_mut().focused = focused.clone();
+        let children: Vec<&AnyObject> = children.iter().map(|c| -> &AnyObject { c }).collect();
+        // SAFETY: every child is an NSAccessibilityElement of this view.
+        unsafe {
+            self.setAccessibilityChildren(Some(&NSArray::from_slice(&children)));
+            if changed && let Some(element) = focused {
+                NSAccessibilityPostNotification(&element, NSAccessibilityFocusedUIElementChangedNotification);
+            }
+        }
+    }
+
     fn point(&self, event: &NSEvent) -> (f32, f32) {
         let point = self.convertPoint_fromView(event.locationInWindow(), None);
         let scale = self.window().map_or(1.0, |w| w.backingScaleFactor());
@@ -213,21 +321,43 @@ impl InputView {
         self.ivars().borrow_mut().input.push(input);
     }
 
+    /// Whether Inuit takes a key held with Command, and does what it names.
+    fn takes_key_equivalent(&self, event: &NSEvent) -> bool {
+        if event.modifierFlags().contains(NSEventModifierFlags::Command) {
+            self.key(event);
+            return true;
+        }
+        false
+    }
+
     /// Takes a key event as the first responder does.
     ///
-    /// Command-A and Command-V are read here, because a window without menus
-    /// gives them to nobody: AppKit finds them in the Edit menu, which this
-    /// window has not. Every other key goes through the system's text input,
-    /// which hands back text, a command, or the composition of an input method.
+    /// Command with another key is read here, because a window without menus
+    /// gives it to nobody. A key that gives no text of its own is read from
+    /// its place on the keyboard, so that it does not depend on the key
+    /// bindings of the program Inuit is embedded in: there an arrow key can
+    /// come back from the system's text input as a control character.
     fn key(&self, event: &NSEvent) {
-        if event.modifierFlags().contains(NSEventModifierFlags::Command) {
-            let letters = event.charactersIgnoringModifiers().map(|text| text.to_string()).unwrap_or_default();
-            match letters.as_str() {
-                "a" => {
-                    self.push(Input::Key(Key::SelectAll));
-                    return;
-                }
-                "v" => {
+        // Modifiers normally arrive as flagsChanged, but a host can also
+        // forward a synthetic key down for one of their physical keys.
+        if event.r#type() != NSEventType::KeyDown || matches!(event.keyCode(), 54..=63) {
+            return;
+        }
+        if self.ivars().borrow().capture.as_ref().is_some_and(|flag| flag.replace(false)) {
+            self.push(Input::Key(Key::Command(chord(event))));
+            return;
+        }
+        if self.ivars().borrow().standalone && event.keyCode() == ESCAPE && !modified(event) {
+            NSApplication::sharedApplication(self.mtm()).terminate(None);
+            return;
+        }
+        let flags = event.modifierFlags();
+        if modified(event) {
+            let name = chord(event);
+            self.push(Input::Key(Key::Command(name.clone())));
+            match name.as_str() {
+                "cmd+a" => self.push(Input::Key(Key::SelectAll)),
+                "cmd+v" => {
                     let text = unsafe {
                         // SAFETY: the type is a static string AppKit defines.
                         NSPasteboard::generalPasteboard().stringForType(NSPasteboardTypeString)
@@ -235,14 +365,97 @@ impl InputView {
                     if let Some(text) = text {
                         self.push(Input::Pasted(text.to_string()));
                     }
-                    return;
                 }
+                _ if flags.contains(NSEventModifierFlags::Command) && matches!(event.keyCode(), 123..=126) => {
+                    let to = if matches!(event.keyCode(), 123 | 126) { Move::Start } else { Move::End };
+                    self.push(Input::Key(Key::Move { to, extend: flags.contains(NSEventModifierFlags::Shift) }));
+                }
+                // Option can produce text, including a dead key. Let AppKit
+                // compose it, but never interpret a shortcut as a second Tab.
+                _ if !flags.intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Command)
+                    && matches!(special(event.keyCode()), None | Some("space")) => self.interpret_key(event),
                 _ => {}
             }
+            return;
         }
+        if !self.ivars().borrow().composing {
+            if let Some(key) = plain_key(event) {
+                self.push(Input::Key(key));
+                return;
+            }
+        }
+        self.interpret_key(event);
+    }
+
+    /// Hands a key to the system's text input, which gives back text, a
+    /// command for a key that is not text, or the composition of an input
+    /// method.
+    fn interpret_key(&self, event: &NSEvent) {
         let events = NSArray::from_slice(&[event]);
         self.interpretKeyEvents(&events);
     }
+}
+
+/// A key that gives no text of its own, read from its place on the
+/// keyboard. The places are the same on every keyboard layout, and the same
+/// in a window of Inuit's own and in a panel of another program.
+///
+/// An arrow key is a key event for the program and never text, in a window of
+/// Inuit's own as well as in a panel of another program. Left and right also
+/// move the caret of the field that has the focus.
+fn plain_key(event: &NSEvent) -> Option<Key> {
+    let shift = event.modifierFlags().contains(NSEventModifierFlags::Shift);
+    match event.keyCode() {
+        123 => Some(Key::Move { to: Move::Backward, extend: shift }),
+        124 => Some(Key::Move { to: Move::Forward, extend: shift }),
+        125 => Some(Key::Down),
+        126 => Some(Key::Up),
+        53 => Some(Key::Escape),
+        48 if shift => Some(Key::BackTab),
+        48 => Some(Key::Tab),
+        36 | 76 => Some(Key::Enter),
+        51 => Some(Key::Backspace),
+        117 => Some(Key::Delete),
+        _ => None,
+    }
+}
+
+/// Says each key the view is given when `INUIT_TRACE_KEYS` is set, so that a
+/// program that holds a panel can find where a key is lost on its way to
+/// Inuit.
+fn trace(event: &NSEvent) {
+    if std::env::var_os("INUIT_TRACE_KEYS").is_some() {
+        eprintln!("inuit: key down, code {}, modifiers {:#x}", event.keyCode(), event.modifierFlags().0);
+    }
+}
+
+fn modified(event: &NSEvent) -> bool {
+    use NSEventModifierFlags as Flags;
+    event.modifierFlags().intersects(Flags::Control | Flags::Option | Flags::Command)
+}
+
+fn chord(event: &NSEvent) -> String {
+    use NSEventModifierFlags as Flags;
+    let flags = event.modifierFlags();
+    let name = special(event.keyCode()).map(str::to_owned).unwrap_or_else(|| {
+        event.charactersIgnoringModifiers().map(|s| s.to_string()).filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("key-{}", event.keyCode()))
+    });
+    Key::chord(&name, flags.contains(Flags::Control), flags.contains(Flags::Option),
+        flags.contains(Flags::Shift), flags.contains(Flags::Command))
+}
+
+fn special(code: u16) -> Option<&'static str> {
+    Some(match code {
+        49 => "space", 48 => "tab", 36 | 76 => "enter", 53 => "escape",
+        51 => "backspace", 117 => "delete", 126 => "up", 125 => "down",
+        123 => "left", 124 => "right", 115 => "home", 119 => "end",
+        116 => "page-up", 121 => "page-down",
+        122 => "f1", 120 => "f2", 99 => "f3", 118 => "f4",
+        96 => "f5", 97 => "f6", 98 => "f7", 100 => "f8",
+        101 => "f9", 109 => "f10", 103 => "f11", 111 => "f12",
+        _ => return None,
+    })
 }
 
 /// The text of what the system's text input hands over: a string or an
@@ -257,7 +470,7 @@ fn text_of(string: &AnyObject) -> Option<String> {
 /// The key a command of the system names, when it is one Inuit knows. The
 /// commands come from the key bindings of the system, so they are the same on
 /// every keyboard layout.
-fn key_of(selector: Sel, standalone: bool) -> Option<Key> {
+fn key_of(selector: Sel) -> Option<Key> {
     let (to, extend) = match selector.name().to_bytes() {
         b"moveLeft:" => (Move::Backward, false),
         b"moveLeftAndModifySelection:" => (Move::Backward, true),
@@ -265,9 +478,8 @@ fn key_of(selector: Sel, standalone: bool) -> Option<Key> {
         b"moveRightAndModifySelection:" => (Move::Forward, true),
         b"insertNewline:" | b"insertLineBreak:" => return Some(Key::Enter),
         b"cancelOperation:" => return Some(Key::Escape),
-        b"insertTab:" | b"insertBacktab:" => return Some(Key::Tab),
-        b"moveUp:" if standalone => (Move::Start, false),
-        b"moveDown:" if standalone => (Move::End, false),
+        b"insertTab:" => return Some(Key::Tab),
+        b"insertBacktab:" => return Some(Key::BackTab),
         b"moveUp:" => return Some(Key::Up),
         b"moveDown:" => return Some(Key::Down),
         b"moveToLeftEndOfLine:" | b"moveToBeginningOfDocument:" => (Move::Start, false),
@@ -350,14 +562,14 @@ impl Window {
 }
 
 impl App {
-    fn new(main: MainThreadMarker, content: NSRect, frames: Box<dyn Frames>) -> Result<Rc<RefCell<Self>>, String> {
+    fn new(main: MainThreadMarker, content: NSRect, mut frames: Box<dyn Frames>) -> Result<Rc<RefCell<Self>>, String> {
         let renderer = inuit_gpu::Renderer::new()?;
         // The layer Metal draws into. Its pixels are blue, green, red and an
         // unused byte, the same as a picture of the processor's painter.
         let layer = CAMetalLayer::new();
         layer.setDevice(Some(renderer.device()));
         layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        let shared = Rc::new(RefCell::new(Shared::default()));
+        let shared = Rc::new(RefCell::new(Shared { capture: frames.key_capture(), ..Shared::default() }));
         let allocated = InputView::alloc(main).set_ivars(Rc::clone(&shared));
         // SAFETY: the rectangle is finite, this is the main thread, and the
         // signature is that of NSView's initializer.
@@ -417,6 +629,28 @@ impl Attached {
     pub fn set_frame(&self, rect: NSRect) {
         self.view.setFrame(rect);
     }
+
+    /// Gives Inuit an event that the system delivered to another view: a
+    /// mouse press, drag, release or key press. A key reaches the view as
+    /// if it were the first responder. Use it
+    /// where the program that holds the panel keeps events for itself.
+    pub fn handle(&self, event: &NSEvent) {
+        match event.r#type() {
+            NSEventType::LeftMouseDown => self.view.mouseDown(event),
+            NSEventType::LeftMouseUp => self.view.mouseUp(event),
+            NSEventType::LeftMouseDragged => self.view.mouseDragged(event),
+            NSEventType::KeyDown => self.view.keyDown(event),
+            _ => {}
+        }
+    }
+
+    /// Gives Inuit a key equivalent, which is Command with another key, that
+    /// the system delivered to another view. Returns whether Inuit took it:
+    /// it reports every key held with Command before applying any edit.
+    pub fn key_equivalent(&self, event: &NSEvent) -> bool {
+        self.view.performKeyEquivalent(event)
+    }
+
 
     pub fn draw(&self) -> bool {
         draw(&self.state)
@@ -482,13 +716,15 @@ impl Window {
         self.window.backingScaleFactor() as f32
     }
 
-    /// Gives an event to the window as a running window receives it: a mouse
-    /// click is taken as a tap on the screen, and a key reaches the view that
+    /// Gives an event to the window as a running window receives it: mouse
+    /// presses and releases arrive separately, and a key reaches the view that
     /// is the first responder, where the system's text input reads it.
     pub fn handle(&self, event: &NSEvent) {
         let view = self.text_input();
         match event.r#type() {
             NSEventType::LeftMouseDown => view.mouseDown(event),
+            NSEventType::LeftMouseUp => view.mouseUp(event),
+            NSEventType::LeftMouseDragged => view.mouseDragged(event),
             NSEventType::KeyDown => view.keyDown(event),
             _ => {}
         }
@@ -564,6 +800,8 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         if app.shared.borrow().standalone {
             NSApplication::sharedApplication(app.view.mtm()).terminate(None);
         }
+    } else {
+        app.view.publish_controls(app.frames.accessibility());
     }
     // The caret is told to the view in the coordinates of the screen, where
     // an input method places its candidates.

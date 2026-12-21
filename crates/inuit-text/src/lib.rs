@@ -324,7 +324,12 @@ impl<'a> Face<'a> {
     /// True when the font's outlines can be read: a font has outlines that
     /// this crate does not read, and then every glyph would be empty.
     pub fn has_outlines(&self) -> bool {
-        self.face.glyph_bounding_box(GlyphId(self.glyph('R'))).is_some()
+        let letter = self.glyph('R');
+        if letter != 0 {
+            return self.face.glyph_bounding_box(GlyphId(letter)).is_some();
+        }
+        // A symbol font can lack both Latin letters and a visible glyph zero.
+        (1..self.face.number_of_glyphs()).any(|id| self.face.glyph_bounding_box(GlyphId(id)).is_some())
     }
 
     /// True when the font changed with `weight`, as a variable font does.
@@ -338,6 +343,8 @@ impl<'a> Face<'a> {
 pub struct Placed {
     /// The glyph in the font.
     pub glyph: u16,
+    /// Zero for the text's own font, otherwise the one-based fallback number.
+    pub fallback: u16,
     /// Where the glyph's pen starts, in device pixels from the left of the text.
     pub x: f32,
     /// The baseline of the glyph's line, in device pixels from the top of the text.
@@ -361,6 +368,35 @@ pub struct TextLayout<'a> {
     pub glyphs: &'a [Placed],
 }
 
+impl<'a> TextLayout<'a> {
+    /// Where the pen stands before the character that starts at byte `at` of
+    /// `text`, in device pixels from the left of its line.
+    ///
+    /// Every character that is neither a space nor a newline has one glyph, in
+    /// the order of the characters. The glyph of a character starts where the
+    /// pen stands after the characters before it, with the kerning of the pair
+    /// before it applied. The answer is `None` where there is no such glyph:
+    /// before a space, a tab or a newline, and at the end of the text. `at`
+    /// must be the first byte of a character.
+    pub fn pen_before(&self, text: &str, at: usize) -> Option<f32> {
+        let mut glyphs = self.glyphs.iter();
+        let mut rest = at;
+        for ch in text.chars() {
+            if rest == 0 {
+                return match ch {
+                    ' ' | '\t' | '\n' => None,
+                    _ => glyphs.next().map(|glyph| glyph.x),
+                };
+            }
+            rest = rest.saturating_sub(ch.len_utf8());
+            if !matches!(ch, ' ' | '\t' | '\n') {
+                glyphs.next()?;
+            }
+        }
+        None
+    }
+}
+
 /// A line that is wider than its room by less than this many device pixels
 /// fits. The layout engine often gives a text the width it measured for it a
 /// moment before, and that width comes back a rounding step smaller than the
@@ -371,6 +407,7 @@ const FITS: f32 = 0.01;
 #[derive(Clone, Copy, Debug, Default)]
 struct Shaped {
     glyph: u16,
+    fallback: u16,
     advance: f32,
     x: f32,
     line: u32,
@@ -394,6 +431,19 @@ pub fn layout<'a>(
     max_width: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
+    layout_with_fallbacks(face, &[], text, px, max_width, scratch)
+}
+
+/// Like [`layout`], using the first fallback that maps a missing character.
+/// The main face still supplies the baseline and line height.
+pub fn layout_with_fallbacks<'a>(
+    face: &Face<'_>,
+    fallbacks: &[Face<'_>],
+    text: &str,
+    px: f32,
+    max_width: f32,
+    scratch: &mut Scratch<'a>,
+) -> Result<TextLayout<'a>, Full> {
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
@@ -403,25 +453,37 @@ pub fn layout<'a>(
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
         let control = ch.is_control() && !newline && !space;
-        let glyph = if newline || control { 0 } else if space { space_glyph } else { face.glyph(ch) };
+        let mut glyph = if newline || control { 0 } else if space { space_glyph } else { face.glyph(ch) };
+        let mut source = face;
+        let mut fallback = 0;
+        if glyph == 0 && !ch.is_whitespace() && !control {
+            for (slot, candidate) in (1..=u16::MAX).zip(fallbacks) {
+                glyph = candidate.glyph(ch);
+                if glyph != 0 {
+                    source = candidate;
+                    fallback = slot;
+                    break;
+                }
+            }
+        }
         let advance = if newline || control {
             0.0
         } else if tab {
             face.advance(space_glyph) * 4.0 * px
         } else {
-            face.advance(glyph) * px
+            source.advance(glyph) * px
         };
-        // Pair kerning moves a glyph from where the advance of the glyph
-        // before it ends. Glyph 0 draws nothing and a control character moves
-        // nothing.
-        if let Some(before) = shaped.as_mut_slice().last_mut() && before.glyph != 0 && glyph != 0 {
-            let kerning = face.kerning(before.glyph, glyph) * px;
+        // A pair adjustment names two glyphs in the same face.
+        if let Some(before) = shaped.as_mut_slice().last_mut()
+            && before.fallback == fallback && before.glyph != 0 && glyph != 0
+        {
+            let kerning = source.kerning(before.glyph, glyph) * px;
             before.advance += kerning;
         }
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
-        shaped.push(scratch, Shaped { glyph, advance, space, soft, newline, ..Shaped::default() })?;
+        shaped.push(scratch, Shaped { glyph, fallback, advance, space, soft, newline, ..Shaped::default() })?;
     }
 
     // The widest run the text cannot break inside, measured before any line
@@ -532,7 +594,7 @@ pub fn layout<'a>(
         }
         glyphs.push(
             scratch,
-            Placed { glyph: item.glyph, x: item.x, baseline: item.line as f32 * line_height + ascent },
+            Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline: item.line as f32 * line_height + ascent },
         )?;
     }
     Ok(TextLayout { width: widest, min_width, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice() })
@@ -626,6 +688,14 @@ pub trait MaskSource<'a> {
     /// The mask of a glyph in a font of `px` device pixels per em, a weight
     /// and a family. Masks are kept in the arena for as long as it lives.
     fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full>;
+
+    /// Single-font sources cannot interpret another font's glyph numbers.
+    fn placed_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        if placed.fallback != 0 {
+            return Ok(GlyphMask::EMPTY);
+        }
+        self.mask(placed.glyph, px, weight, family, scratch)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -674,28 +744,26 @@ mod tests {
     use super::*;
     use inuit_core::scratch::Scratch;
 
-    /// A font from the machine the tests run on. The tests are skipped where
-    /// it is not there.
-    fn font() -> Option<Vec<u8>> {
-        std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").ok()
+    const FONT: &[u8] = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+
+    fn font() -> Face<'static> {
+        Face::new(FONT, 0, 400).unwrap()
     }
 
     #[test]
     fn metrics_come_from_the_font() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         assert!(face.glyph('A') > 0 && face.glyph('\u{1}') == 0);
         let advance = face.advance(face.glyph('A'));
-        assert!(advance > 0.6 && advance < 0.8, "{advance}");
-        assert!(face.ascent() > 0.8 && face.ascent() < 1.0);
-        assert!(face.descent() < 0.0 && face.descent() > -0.3);
-        assert!(face.line_height() > 1.0 && face.line_height() < 1.2);
+        assert!((advance - 0.728).abs() < 0.001, "{advance}");
+        assert!((face.ascent() - 0.970).abs() < 0.001);
+        assert!((face.descent() + 0.250).abs() < 0.001);
+        assert!((face.line_height() - 1.220).abs() < 0.001);
     }
 
     #[test]
     fn text_keeps_to_its_width_and_breaks_inside_a_long_word() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
         let one = layout(&face, "aaa bbb", 20.0, f32::INFINITY, &mut scratch).unwrap();
@@ -711,20 +779,18 @@ mod tests {
 
     #[test]
     fn a_space_moves_the_pen_by_the_width_of_the_space_glyph() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
-        // In Arial a space is 278 units of a thousand, an `n` is 556.
+        // In Instrument Sans a space is 200 units of a thousand.
         let space = layout(&face, "n n", 100.0, f32::INFINITY, &mut scratch).unwrap().width
             - 2.0 * layout(&face, "n", 100.0, f32::INFINITY, &mut scratch).unwrap().width;
-        assert!((space - 27.8).abs() < 0.3, "a space moves {space}");
+        assert!((space - 20.0).abs() < 0.01, "a space moves {space}");
     }
 
     #[test]
     fn a_long_word_breaks_after_its_marks() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
         // The line is 700 wide. The text is broken after its second quote, so
@@ -738,8 +804,7 @@ mod tests {
 
     #[test]
     fn a_glyph_has_ink_inside_its_box_and_none_outside() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 16 * 1024];
         let mut scratch = Scratch::new(&mut buffer);
         let outline = raster::outline(&face, face.glyph('A'), 40.0, &mut scratch).unwrap();
@@ -754,11 +819,10 @@ mod tests {
     #[test]
     #[cfg(feature = "atlas")]
     fn an_atlas_keeps_each_mask_once() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 16 * 1024];
         let mut scratch = Scratch::new(&mut buffer);
-        let mut atlas = atlas::Atlas::new(&data, 0, 128);
+        let mut atlas = atlas::Atlas::new(FONT, 0, 128);
         let first = atlas.mask(face.glyph('A'), 20.0, 400, Family::Sans, &mut scratch).unwrap();
         let again = atlas.mask(face.glyph('A'), 20.0, 400, Family::Sans, &mut scratch).unwrap();
         assert_eq!(first, again);
@@ -797,9 +861,24 @@ mod tests {
     }
 
     #[test]
+    fn the_pen_before_a_glyph_is_where_that_glyph_starts() {
+        let face = font();
+        let mut buffer = [0u8; 8192];
+        let mut scratch = Scratch::new(&mut buffer);
+        let (a, v) = (layout(&face, "A", 100.0, f32::INFINITY, &mut scratch).unwrap().width, layout(&face, "AV", 100.0, f32::INFINITY, &mut scratch).unwrap());
+        // V is kerned towards A, so its glyph does not start one A after the left.
+        assert!(v.glyphs[1].x < a - 1.0, "V starts at {}, A alone is {a}", v.glyphs[1].x);
+        assert_eq!(v.pen_before("AV", 1), Some(v.glyphs[1].x));
+        assert_eq!(v.pen_before("AV", 0), Some(0.0));
+        assert_eq!(v.pen_before("AV", 2), None, "the end of the text has no glyph");
+        let spaced = layout(&face, "A V", 100.0, f32::INFINITY, &mut scratch).unwrap();
+        assert_eq!(spaced.pen_before("A V", 1), None, "a space has no glyph");
+        assert_eq!(spaced.pen_before("A V", 2), Some(spaced.glyphs[1].x), "the glyph after the space");
+    }
+
+    #[test]
     fn a_text_measured_again_at_its_own_width_keeps_its_line() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
         // The layout engine sizes a text to its width and measures it again at
@@ -817,8 +896,7 @@ mod tests {
 
     #[test]
     fn the_widest_word_is_named_and_a_word_breaks_only_when_longer_than_a_line() {
-        let Some(data) = font() else { return };
-        let face = Face::new(&data, 0, 400).unwrap();
+        let face = font();
         let mut buffer = [0u8; 8192];
         let mut scratch = Scratch::new(&mut buffer);
         let text = layout(&face, "aaa bbbbb", 20.0, f32::INFINITY, &mut scratch).unwrap();

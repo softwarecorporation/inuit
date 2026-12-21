@@ -11,18 +11,19 @@
 
 mod fields;
 mod pointer;
+pub use pointer::PressScript;
 
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Family, Kind, Role, Screen};
 use inuit_core::{read_view_ir, ReadError};
-use inuit_layout::{layout, Layout};
+use inuit_layout::{Layout, LayoutNode, Memo};
 use inuit_core::tree::Image as ScreenImage;
-use inuit_scene::{build, DrawRecord, ImageSource};
+use inuit_scene::{DrawRecord, ImageSource};
 use inuit_text::RgbaPage;
 use inuit_soft::{paint, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
 pub use fields::{change_line, command_line, new_id, replay, Change, Fields};
-use inuit_window::{Frames, Input};
+use inuit_window::{Frames, Input, Key};
 use serde_json::{json, Value};
 
 /// Why a frame could not be made.
@@ -150,16 +151,31 @@ impl Frame<'_> {
 /// not open here and the next font is taken instead. A font named with
 /// `--font` is drawn as it is, Geist and Instrument Sans among others.
 pub fn system_font() -> Result<(Vec<u8>, u32), String> {
-    for path in ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"] {
-        let Ok(bytes) = std::fs::read(path) else { continue };
-        for index in 0..8 {
-            let Ok(face) = Face::new(&bytes, index, 400) else { break };
-            if !face.is_italic() && face.has_outlines() {
-                return Ok((bytes, index));
-            }
+    ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"]
+        .into_iter().find_map(read_system_face)
+        .ok_or_else(|| "no system font with readable outlines was found; pass --font with a TrueType or OpenType file".into())
+}
+
+/// Readable macOS fallback faces, in preference order. Try keyboard symbols
+/// first, then broad Unicode coverage, dingbats and finally ordinary text.
+pub fn system_fallbacks() -> Vec<(Vec<u8>, u32)> {
+    [
+        "/System/Library/Fonts/Apple Symbols.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/System/Library/Fonts/ZapfDingbats.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+    ].into_iter().filter_map(read_system_face).collect()
+}
+
+fn read_system_face(path: &str) -> Option<(Vec<u8>, u32)> {
+    let bytes = std::fs::read(path).ok()?;
+    for index in 0..8 {
+        let face = Face::new(&bytes, index, 400).ok()?;
+        if !face.is_italic() && face.has_outlines() {
+            return Some((bytes, index));
         }
     }
-    Err("no system font with readable outlines was found; pass --font with a TrueType or OpenType file".into())
+    None
 }
 
 /// Paints a frame with the processor and gives the picture, a row at a time.
@@ -263,17 +279,22 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
             Some(element)
         })
         .collect();
-    let accessibility: Vec<Value> = frame
-        .screen
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| !matches!(node.role, Role::Group | Role::Screen))
-        .filter_map(|(index, node)| {
-            let laid = frame.layout.nodes.get(index)?;
-            Some(json!({ "role": role_name(node.role), "label": label_of(frame, index), "key": node.key, "rect": points(laid) }))
-        })
-        .collect();
+    let mut accessibility = Vec::new();
+    visit(&frame.screen, 0, &mut |index, node| {
+        if matches!(node.role, Role::Group | Role::Screen) {
+            return;
+        }
+        let name = label_of(&frame.screen, index);
+        let mut entry = json!({
+            "path": node.path, "key": node.key, "role": role_name(node.role),
+            "name": name, "label": name, "rect": points(&frame.layout.nodes[index]),
+            "focused": node.focused, "disabled": node.disabled, "pressed": node.pressed,
+        });
+        if node.role == Role::Input {
+            entry["value"] = json!(if node.muted { "" } else { node.text });
+        }
+        accessibility.push(entry);
+    });
     let warnings: Vec<Value> = frame
         .warnings()
         .into_iter()
@@ -301,7 +322,7 @@ pub fn tap_line(frame: &Frame<'_>, x: f32, y: f32, key: Value) -> Value {
             let Some(node) = frame.screen.node(index) else {
                 return json!({ "type": "tap", "key": key, "hit": false });
             };
-            json!({ "type": "event", "event": node.event, "key": node.key, "path": node.path })
+            event_line(node)
         }
         None => json!({ "type": "tap", "key": key, "hit": false }),
     }
@@ -328,17 +349,116 @@ pub fn role_name(role: Role) -> &'static str {
     inuit_layout::role_name(role)
 }
 
-/// The text that names a node: its own text, or else the text of its first
-/// child that has some.
-fn label_of(frame: &Frame<'_>, index: usize) -> String {
-    let Some(node) = frame.screen.nodes.get(index) else { return String::new() };
-    if !node.text.is_empty() {
-        return node.text.to_string();
+fn event_line(node: &inuit_core::Node<'_>) -> Value {
+    json!({ "type": "event", "event": node.event, "key": node.key, "path": node.path })
+}
+
+// Siblings share a run in storage. Follow child ranges for reading order.
+fn visit(screen: &Screen<'_>, index: usize, f: &mut impl FnMut(usize, &inuit_core::Node<'_>)) {
+    let node = &screen.nodes[index];
+    f(index, node);
+    for child in node.children() {
+        visit(screen, child as usize, f);
     }
-    node.children()
-        .filter_map(|child| frame.screen.nodes.get(child as usize))
-        .find(|child| !child.text.is_empty())
-        .map_or(String::new(), |child| child.text.to_string())
+}
+
+fn label_of(screen: &Screen<'_>, index: usize) -> String {
+    let node = &screen.nodes[index];
+    if !node.name.is_empty() {
+        return node.name.to_owned();
+    }
+    if node.role != Role::Button {
+        return node.text.to_owned();
+    }
+    let mut name = String::new();
+    visit(screen, index, &mut |_, child| {
+        if child.role == Role::Text && !child.text.trim().is_empty() {
+            if !name.is_empty() {
+                name.push(' ');
+            }
+            name.push_str(child.text.trim());
+        }
+    });
+    if name.is_empty() { node.key.to_owned() } else { name }
+}
+
+/// Only the live screen has a fixed template, font set and atlas. A plain
+/// Host can switch all three between calls and always lays out from scratch.
+#[derive(Default)]
+struct Retained {
+    viewport: (f32, f32, f32),
+    nodes: Vec<Saved>,
+    memo: Vec<Memo>,
+    starts: Vec<usize>,
+}
+
+struct Saved {
+    input: inuit_core::Node<'static>,
+    text: String,
+    layout: LayoutNode<'static>,
+    glyphs: Vec<inuit_text::Placed>,
+    records: Vec<DrawRecord>,
+}
+
+// Keep every value used by layout and paint. The text lives in an owned
+// string, and events, paths and classes are read from the new screen.
+fn inputs(node: inuit_core::Node<'_>) -> inuit_core::Node<'static> {
+    inuit_core::Node {
+        classes: &[], text: "", name: "", focused: false, pressed: false,
+        src: "", bind: "", event: "", key: "", path: "", ..node
+    }
+}
+
+impl Retained {
+    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32) {
+        let viewport = (width, height, screen.scale);
+        let count = screen.nodes.len();
+        if self.viewport != viewport || self.nodes.len() != count {
+            self.viewport = viewport;
+            self.nodes.clear();
+            self.memo.clear();
+            self.memo.resize_with(count, Memo::default);
+            self.starts.resize(count, 0);
+            return;
+        }
+        // Parents precede children. Invalidate the path, not sibling rows.
+        for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate() {
+            // A picture may change dimensions without changing its name.
+            let current = inputs(*node);
+            if node.kind != Kind::Image && node.text == old.text
+                && current == (inuit_core::Node { caret: node.caret, ..old.input })
+            {
+                if node.caret == old.input.caret { continue; }
+                self.memo[i].invalidate_caret();
+            } else {
+                self.memo[i] = Memo::default();
+            }
+            let mut at = i;
+            while at != 0 {
+                at = screen.nodes[at].parent as usize;
+                self.memo[at] = Memo::default();
+            }
+        }
+    }
+
+    fn save(&mut self, screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord]) {
+        for (i, (&node, &laid)) in screen.nodes.iter().zip(layout.nodes).enumerate() {
+            if self.memo[i].reused() { continue; }
+            let end = self.starts.get(i + 1).copied().unwrap_or(records.len());
+            let saved = Saved {
+                input: inputs(node),
+                text: node.text.to_owned(),
+                layout: LayoutNode { text: laid.text.map(|t| TextLayout { glyphs: &[], ..t }), ..laid },
+                glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
+                records: records[self.starts[i]..end].to_vec(),
+            };
+            if let Some(slot) = self.nodes.get_mut(i) {
+                *slot = saved;
+            } else {
+                self.nodes.push(saved);
+            }
+        }
+    }
 }
 
 impl Host {
@@ -389,12 +509,21 @@ impl Host {
         Ok(())
     }
 
+    /// Tries this face after the text's own font and all earlier fallbacks.
+    pub fn add_fallback(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
+        if !Face::new(&font, index, 400).is_ok_and(|face| face.has_outlines()) {
+            return Err("the fallback font has no readable outlines".into());
+        }
+        self.atlas.add_fallback(Box::leak(font.into_boxed_slice()), index)
+            .map_err(|_| "too many fallback fonts".into())
+    }
+
     /// Makes the atlas anew with the fonts the host has. The masks drawn so
     /// far are made again on the next frame.
     fn renew_atlas(&mut self) {
         let bold = self.bold.as_ref().map(|font| (font.data, font.index));
         let mono = self.mono.as_ref().map(|font| (font.data, font.index));
-        self.atlas = Atlas::with_fonts(self.sans.data, self.sans.index, bold, mono, 1024);
+        self.atlas.set_family_fonts(bold, mono);
     }
 
     /// Reads View IR with its context, lays it out and writes its records.
@@ -409,23 +538,52 @@ impl Host {
         height: f32,
         scale: f32,
     ) -> Result<Frame<'a>, FrameError> {
+        self.make_frame(ir, context, width, height, scale, None)
+    }
+
+    fn make_frame<'a>(
+        &'a mut self,
+        ir: &'a [u8],
+        context: &'a [u8],
+        width: f32,
+        height: f32,
+        scale: f32,
+        mut cache: Option<&mut Retained>,
+    ) -> Result<Frame<'a>, FrameError> {
         let scratch = &mut Scratch::new(&mut *self.arena);
         let screen = read_view_ir(ir, Some(context), scale, scratch)?;
-        let layout = layout(&screen, width * scale, height * scale, &mut Measurer {
+        let mut measurer = Measurer {
             sans: &mut self.sans,
             bold: self.bold.as_mut(),
             mono: self.mono.as_mut(),
+            atlas: &mut self.atlas,
             pictures: &mut self.pictures,
             held: screen.images,
             folder: &self.folder,
-        },
-        scratch,
-    )?;
+        };
+        let layout = if let Some(cache) = cache.as_deref_mut() {
+            cache.prepare(&screen, width, height);
+            let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
+                text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, ..t }),
+                ..old.layout
+            }).collect();
+            inuit_layout::layout_cached(&screen, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous)?
+        } else {
+            inuit_layout::layout(&screen, width * scale, height * scale, &mut measurer, scratch)?
+        };
         let records = scratch.alloc_slice::<DrawRecord>(MAX_RECORDS)?;
         // Layout has read every picture a node names, so the pages can be made now.
         let images = pages(screen.images, &self.pictures);
         let mut pictures = Pictures { held: screen.images, read: &self.pictures };
-        let count = build(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records)?;
+        let count = if let Some(cache) = cache {
+            let runs: Vec<_> = cache.nodes.iter().zip(&cache.memo)
+                .map(|(old, memo)| memo.reused().then_some(old.records.as_slice())).collect();
+            let count = inuit_scene::build_cached(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records, &runs, &mut cache.starts)?;
+            cache.save(&screen, &layout, &records[..count]);
+            count
+        } else {
+            inuit_scene::build(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records)?
+        };
         let records = &records[..count];
         let pages = self
             .atlas
@@ -536,9 +694,15 @@ struct Measurer<'h> {
     sans: &'h mut Font,
     bold: Option<&'h mut Font>,
     mono: Option<&'h mut Font>,
+    atlas: &'h mut Atlas<'static>,
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
     held: &'h [ScreenImage<'h>],
     folder: &'h std::path::Path,
+}
+
+#[cfg(test)]
+thread_local! {
+    static MEASURED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl TextMeasurer for Measurer<'_> {
@@ -551,10 +715,12 @@ impl TextMeasurer for Measurer<'_> {
         max_width: f32,
         scratch: &mut Scratch<'a>,
     ) -> Result<TextLayout<'a>, Full> {
-        let bucket = weight.max(100).min(900);
-        let font = self.font(family, bucket);
+        #[cfg(test)]
+        MEASURED.with_borrow_mut(|calls| calls.push(text.to_owned()));
+        let bucket = weight.clamp(100, 900);
+        let (font, atlas) = self.font_and_atlas(family, bucket);
         let face = font.face(bucket);
-        inuit_text::layout(face, text, px, max_width, scratch)
+        inuit_text::layout_with_fallbacks(face, atlas.fallback_faces(weight), text, px, max_width, scratch)
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
@@ -595,12 +761,16 @@ pub use live::{ScreenFrames, ScreenHandle};
 
 mod live {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::{Cell, RefCell}, rc::Rc};
 
     struct Updates {
         bytes: Vec<u8>,
         data: Option<Value>,
         reveal: Option<String>,
+        has_controls: bool,
+        focus: Vec<Input>,
+        activations: Vec<String>,
+        capture: Rc<Cell<bool>>,
     }
 
     /// Retain this before attaching the screen. Updates are picked up on the
@@ -609,6 +779,26 @@ mod live {
     pub struct ScreenHandle(Rc<RefCell<Updates>>);
 
     impl ScreenHandle {
+        /// Report the next key instead of typing it or running its command.
+        pub fn capture_next_key(&self) {
+            self.0.borrow().capture.set(true);
+        }
+
+        /// Tap a control on the next frame. Use its full path for repeated keys.
+        /// Disabled or absent controls do nothing.
+        pub fn activate(&self, key: &str) {
+            self.0.borrow_mut().activations.push(key.to_owned());
+        }
+
+        /// Queue a Tab step if the last frame contained a button or input.
+        pub fn focus_next(&self, backward: bool) -> bool {
+            let mut updates = self.0.borrow_mut();
+            if updates.has_controls {
+                updates.focus.push(Input::Key(if backward { Key::BackTab } else { Key::Tab }));
+            }
+            updates.has_controls
+        }
+
         /// Reveal a row by its element key after applying any pending data.
         pub fn scroll_into_view(&self, key: &str) {
             self.0.borrow_mut().reveal = Some(key.to_owned());
@@ -638,14 +828,17 @@ mod live {
     /// The screen of the window: its host, its documents and the state of its
     /// fields, which the screen keeps.
     pub struct ScreenFrames {
+        retained: Option<Retained>,
         pointer: pointer::Pointer,
         handle: ScreenHandle,
         event: Box<dyn FnMut(&str)>,
         autofocus: bool,
+        native_keyboard: bool,
         host: Host,
         ir: Vec<u8>,
         context: Value,
         fields: Fields,
+        controls: Vec<inuit_window::Control>,
         caret: Option<(f32, f32, f32, f32)>,
     }
     impl ScreenFrames {
@@ -679,16 +872,23 @@ mod live {
                 bytes: data.to_vec(),
                 data: None,
                 reveal: None,
+                has_controls: false,
+                focus: Vec::new(),
+                activations: Vec::new(),
+                capture: Rc::default(),
             })));
             Ok(Self {
+                retained: Some(Retained::default()),
                 host,
                 ir,
                 context: parse(data)?,
                 fields: Fields::new(),
+                controls: Vec::new(),
                 caret: None,
                 handle,
                 event: Box::new(|line| println!("{line}")),
                 autofocus: false,
+                native_keyboard: false,
                 pointer: pointer::Pointer::default(),
             })
         }
@@ -708,7 +908,7 @@ mod live {
             width: f32,
             height: f32,
             scale: f32,
-            draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
+            draw: &mut dyn FnMut(&Frame<'_>),
         ) -> Result<(), String> {
             let mut refocus = None;
             if let Some(data) = self.handle.0.borrow_mut().data.take() {
@@ -716,7 +916,11 @@ mod live {
                 refocus = self.fields.focused_key().map(str::to_owned);
             }
             let mut reveal = self.handle.0.borrow_mut().reveal.take();
-            let mut events = input.iter().peekable();
+            let focus = std::mem::take(&mut self.handle.0.borrow_mut().focus);
+            let activations = std::mem::take(&mut self.handle.0.borrow_mut().activations);
+            let mut activations = activations.iter();
+            let capture = self.handle.0.borrow().capture.clone();
+            let mut events = focus.iter().chain(input).enumerate().peekable();
             let mut hovered = false;
             loop {
                 let mut context = self.context.clone();
@@ -724,12 +928,19 @@ mod live {
                     self.fields.bind(&mut context);
                 }
                 self.pointer.bind(&mut context);
+                self.fields.bind_focus(&mut context);
                 let context = serde_json::to_vec(&context).map_err(|e| e.to_string())?;
                 let frame = self
                     .host
-                    .frame(&self.ir, &context, width, height, scale)
-                    .map_err(|error| error.to_string())?;
+                    .make_frame(&self.ir, &context, width, height, scale, self.retained.as_mut())
+                    .map_err(|error| {
+                        // A failed frame can have updated only part of the memo.
+                        self.retained = Some(Retained::default());
+                        error.to_string()
+                    })?;
                 self.pointer.clamp(&frame, scale);
+                self.handle.0.borrow_mut().has_controls = frame.screen.nodes.iter()
+                    .any(|node| !node.disabled && matches!(node.kind, Kind::Button | Kind::Input));
                 let mut changed = false;
                 if self.autofocus || refocus.is_some() {
                     let field = frame.screen.nodes.iter().find(|node| {
@@ -746,25 +957,84 @@ mod live {
                         continue;
                     }
                 }
-                while let Some(input) = events.next() {
+                for key in activations.by_ref() {
+                    let Some(node) = frame.screen.nodes.iter().find(|n| {
+                        matches!(n.role, Role::Button | Role::Input) && (n.path == key || n.key == key)
+                    }) else { continue };
+                    if node.disabled {
+                        continue;
+                    }
+                    if node.is_pressable() {
+                        (self.event)(&event_line(node).to_string());
+                    }
+                    self.fields.bind(&mut self.context);
+                    changed |= self.fields.tap(Some(node));
+                }
+                while let Some((position, input)) = events.next() {
+                    // Native views already consumed capture at key down. Do not
+                    // intercept earlier input still waiting for this frame.
+                    if !self.native_keyboard && position >= focus.len() && capture.get()
+                        && let Some(line) = fields::captured_line(input)
+                    {
+                        capture.set(false);
+                        (self.event)(&line.to_string());
+                        continue;
+                    }
                     match input {
-                        Input::Hover(point) => self.pointer.track(*point, scale),
-                        Input::Drag(x, y) => self.pointer.track(Some((*x, *y)), scale),
+                        Input::Hover(point) => self.pointer.track(&frame, *point, scale),
+                        Input::Drag(x, y) => self.pointer.track(&frame, Some((*x, *y)), scale),
                         Input::Scroll { x, y, dx, dy } => {
                             changed |= self.pointer.wheel(&frame, scale, *x, *y, *dx, *dy);
                         }
-                        Input::Tap(x, y) => {
-                            (self.event)(&tap_line(&frame, *x, *y, Value::Null).to_string());
+                        Input::PressUp(x, y) => {
+                            if let Some(line) = self.pointer.up(&frame, *x, *y, scale) {
+                                (self.event)(&line.to_string());
+                            }
+                        }
+                        Input::Tap(x, y) | Input::PressDown(x, y) => {
+                            if matches!(input, Input::PressDown(..)) {
+                                self.pointer.down(&frame, *x, *y, scale);
+                            }
+                            if pointer::disabled(&frame, *x, *y) {
+                                continue;
+                            }
+                            if matches!(input, Input::Tap(..)) {
+                                (self.event)(&tap_line(&frame, *x, *y, Value::Null).to_string());
+                            }
                             self.fields.bind(&mut self.context);
                             changed |= self.fields.focus(&frame, *x, *y);
                         }
-                        other => {
-                            if let Input::Key(key) = other {
-                                if let Some(line) = fields::key_line(*key) {
-                                    (self.event)(&line.to_string());
-                                    continue;
-                                }
+                        Input::Key(key @ (Key::Tab | Key::BackTab)) => {
+                            self.fields.bind(&mut self.context);
+                            if let Some((index, line)) = self.fields.advance(&frame, *key == Key::BackTab)? {
+                                self.pointer.reveal_index(&frame, scale, index);
+                                (self.event)(&line.to_string());
+                                changed = true;
+                                break;
                             }
+                            if let Some(line) = fields::key_line(key) {
+                                (self.event)(&line.to_string());
+                            }
+                        }
+                        input @ Input::Key(key) => {
+                            // An arrow key is a key event for the program and never text.
+                            if let Some(line) = fields::key_line(key) {
+                                (self.event)(&line.to_string());
+                            }
+                            // Enter, Escape, up, down and a key held with Command are the
+                            // host's alone. Left and right also move the caret of the field
+                            // that has the focus, as Backspace, Delete and SelectAll do their work.
+                            let hosts = matches!(key, Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Command(_));
+                            let caret = matches!(key, Key::Move { .. }) && self.fields.focused_key().is_some();
+                            if hosts || (matches!(key, Key::Move { .. }) && !caret) {
+                                continue;
+                            }
+                            changed = true;
+                            if let Some(change) = self.fields.apply(input)? {
+                                (self.event)(&change_line(&change, &new_id()?).to_string());
+                            }
+                        }
+                        other => {
                             changed = true;
                             if let Some(change) = self.fields.apply(other)? {
                                 (self.event)(&change_line(&change, &new_id()?).to_string());
@@ -772,7 +1042,7 @@ mod live {
                         }
                     }
                     // A click after a wheel event must hit the newly visible row.
-                    if changed && matches!(events.peek(), Some(Input::Tap(..))) {
+                    if changed && matches!(events.peek(), Some((_, Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..)))) {
                         break;
                     }
                 }
@@ -784,21 +1054,45 @@ mod live {
                     continue;
                 }
                 self.caret = caret_rect(&frame);
-                draw(inuit_gpu::Source {
-                    records: frame.records,
-                    masks: &frame.pages,
-                    pictures: &frame.images,
-                    marks: &frame.marks,
+                self.controls.clear();
+                visit(&frame.screen, 0, &mut |index, node| {
+                    if !matches!(node.role, Role::Button | Role::Input) {
+                        return;
+                    }
+                    let rect = frame.layout.nodes[index].rect;
+                    let path = node.path.to_owned();
+                    let handle = self.handle.clone();
+                    self.controls.push(inuit_window::Control {
+                        path: path.clone(),
+                        role: node.role,
+                        name: label_of(&frame.screen, index),
+                        rect: [rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale],
+                        focused: node.focused,
+                        disabled: node.disabled,
+                        pressed: node.pressed,
+                        value: (node.role == Role::Input).then(|| if node.muted { String::new() } else { node.text.to_owned() }),
+                        activate: Rc::new(move || handle.activate(&path)),
+                    });
                 });
+                draw(&frame);
                 return Ok(());
             }
         }
     }
 
     impl Frames for ScreenFrames {
+        fn accessibility(&self) -> &[inuit_window::Control] {
+            &self.controls
+        }
+
+        fn key_capture(&mut self) -> Option<Rc<Cell<bool>>> {
+            self.native_keyboard = true;
+            Some(self.handle.0.borrow().capture.clone())
+        }
+
         fn needs_frame(&self) -> bool {
             let updates = self.handle.0.borrow();
-            updates.data.is_some() || updates.reveal.is_some()
+            updates.data.is_some() || updates.reveal.is_some() || !updates.focus.is_empty() || !updates.activations.is_empty()
         }
 
         fn field(&self) -> Option<inuit_window::Field> {
@@ -813,11 +1107,195 @@ mod live {
             input: &[Input],
             draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
         ) -> Result<(), String> {
-            self.show(input, width, height, scale, draw)
+            self.show(input, width, height, scale, &mut |frame| draw(inuit_gpu::Source {
+                records: frame.records,
+                masks: &frame.pages,
+                pictures: &frame.images,
+                marks: &frame.marks,
+            }))
         }
 
         fn caret_rect(&self) -> Option<(f32, f32, f32, f32)> {
             self.caret
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use inuit_window::Key;
+
+        fn screen(template: &str, data: &[u8]) -> ScreenFrames {
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), template, data)
+                .unwrap().on_event(|_| {})
+        }
+
+        #[test]
+        fn bar_press_waits_for_release_and_cancels_on_exit() {
+            let template = include_str!("../../../examples/bar/bar.inui")
+                .replace(" hover:", " active:bg-[#394665] hover:");
+            for (data, event) in [
+                (&include_bytes!("../../../examples/bar/results.json")[..], "row:1"),
+                (&include_bytes!("../../../examples/bar/actions.json")[..], "run:0"),
+            ] {
+                let lines = Rc::new(RefCell::new(Vec::new()));
+                let output = lines.clone();
+                let mut bar = screen(&template, data).on_event(move |line| output.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+                let mut point = (0., 0.);
+                let mut draw = |input: &[Input], pressed: bool| {
+                    bar.show(input, 620., 520., 2., &mut |frame| {
+                        let i = frame.screen.nodes.iter().position(|n| n.event == event).unwrap();
+                        let rect = frame.layout.nodes[i].rect;
+                        point = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
+                        assert_eq!(frame.screen.nodes[i].style.background == Some(0x394665ff), pressed);
+                    }).unwrap();
+                    point
+                };
+                let (x, y) = draw(&[], false);
+                draw(&[Input::PressDown(x, y)], true);
+                assert!(lines.borrow().is_empty());
+                draw(&[Input::Drag(0., 0.), Input::PressUp(x, y)], false);
+                assert!(lines.borrow().is_empty());
+                draw(&[Input::PressDown(x, y), Input::PressUp(x, y)], false);
+                assert_eq!(lines.borrow().len(), 1);
+                assert_eq!(lines.borrow()[0]["event"], event);
+            }
+        }
+
+        #[test]
+        fn settings_script_skips_disabled_switch_and_releases_only_on_same_key() {
+            let template = include_str!("../../../examples/settings/general.inui")
+                .replace("#launch-at-login", "#launch-at-login disabled disabled:bg-[#29293c]")
+                .replace("#compact-mode", "#compact-mode active:bg-[#394665]");
+            let data = include_bytes!("../../../examples/settings/default.json");
+            let mut settings = screen(&template, data).on_event(|line| panic!("disabled tap: {line}"));
+            let mut script = PressScript::default();
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            let mut lines = Vec::new();
+            let mut click = Vec::new();
+            settings.show(&[], 460., 420., 2., &mut |frame| {
+                let i = frame.screen.find("launch-at-login").unwrap() as usize;
+                let node = &frame.screen.nodes[i];
+                assert!(node.disabled && node.event.is_empty());
+                assert_eq!(node.style.background, Some(0x29293cff));
+                let rect = frame.layout.nodes[i].rect;
+                let (x, y) = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
+                click.extend([Input::Tap(x, y), Input::PressDown(x, y), Input::PressUp(x, y)]);
+                for (op, key) in [("press-down", "launch-at-login"), ("press-up", "launch-at-login"),
+                                  ("press-down", "compact-mode"), ("press-up", "show-recent-apps"),
+                                  ("press-down", "compact-mode"), ("press-up", "compact-mode")] {
+                    assert!(script.replay(frame, &json!({(op): key}), &mut context, |line| lines.push(line)).unwrap());
+                    assert_eq!(context["inuit"]["pressed"].is_object(), op == "press-down" && key == "compact-mode");
+                }
+            }).unwrap();
+            settings.show(&click, 460., 420., 2., &mut |_| {}).unwrap();
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0]["event"], "toggle:compact_mode");
+        }
+
+        #[test]
+        fn disabling_the_bar_input_drops_focus_and_blocks_typing() {
+            let template = include_str!("../../../examples/bar/bar.inui").replace("#search", "#search disabled={locked}");
+            let data = include_bytes!("../../../examples/bar/actions.json");
+            let mut bar = screen(&template, data).on_event(|line| panic!("unexpected event: {line}"));
+            bar.show(&[], 620., 520., 1., &mut |_| {}).unwrap();
+            assert!(bar.field().is_some());
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            context["locked"] = json!(true);
+            bar.handle().set_data(&serde_json::to_vec(&context).unwrap()).unwrap();
+            bar.show(&[Input::Text("x".into())], 620., 520., 1., &mut |frame| {
+                let node = frame.screen.node(frame.screen.find("search").unwrap()).unwrap();
+                assert_eq!(node.text, "sa");
+                assert!(node.disabled && node.caret.is_none());
+            }).unwrap();
+            assert!(bar.field().is_none());
+        }
+
+        // Both atlases see the same sequence, including intermediate focus
+        // frames, so page numbers and mask coordinates must match exactly.
+        fn compare(live: &mut ScreenFrames, full: &mut ScreenFrames, input: &[Input], size: (f32, f32, f32)) -> Vec<String> {
+            full.retained = None;
+            let (w, h, scale) = size;
+            let mut calls = Vec::new();
+            full.show(input, w, h, scale, &mut |expected| {
+                MEASURED.with_borrow_mut(Vec::clear);
+                live.show(input, w, h, scale, &mut |actual| {
+                    assert_eq!(actual.layout, expected.layout);
+                    assert_eq!(tree_json(actual), tree_json(expected));
+                    assert_eq!(actual.records, expected.records);
+                    assert!(software(actual) == software(expected), "pixels differ");
+                }).unwrap();
+                calls = MEASURED.take();
+            }).unwrap();
+            calls
+        }
+
+        #[test]
+        fn companion_remeasures_only_the_changed_row() {
+            let template = include_str!("../../../examples/companion/CompanionScreen.inui");
+            let data = include_bytes!("../../../examples/companion/context.json");
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (390., 844., 2.);
+            compare(&mut live, &mut full, &[], size);
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            for label in ["Remind me!", "A long label that wraps over several lines and moves the following rows", "Short"] {
+                context["items"][1]["label"] = label.into();
+                let bytes = serde_json::to_vec(&context).unwrap();
+                for s in [&live, &full] { assert!(s.handle().set_data(&bytes).unwrap()); }
+                let calls = compare(&mut live, &mut full, &[], size);
+                assert!(calls.iter().any(|text| text == label));
+                assert!(calls.iter().all(|text| text == label || text == "run_tool"), "{calls:?}");
+            }
+            assert!(compare(&mut live, &mut full, &[], size).is_empty());
+        }
+
+        #[test]
+        fn failed_frame_does_not_publish_partial_layout() {
+            let template = "div\n  span h-1\n    \"{label}\"\n  span\n    \"{other}\"\n";
+            let data = br#"{"label":"tiny","other":"before"}"#;
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (120., 80., 1.);
+            compare(&mut live, &mut full, &[], size);
+            let too_many = json!({"label":"tiny", "other":"x".repeat(MAX_RECORDS + 1)});
+            for s in [&mut live, &mut full] {
+                s.handle().set_data(&serde_json::to_vec(&too_many).unwrap()).unwrap();
+                let error = s.frame(120., 80., 1., &[], &mut |_| panic!("partial draw")).unwrap_err();
+                assert!(error.contains("arena is full"), "{error}");
+                s.handle().set_data(data).unwrap();
+            }
+            compare(&mut live, &mut full, &[], size);
+            for s in [&live, &full] {
+                s.handle().set_data(br#"{"label":"tiny","other":"after"}"#).unwrap();
+            }
+            let calls = compare(&mut live, &mut full, &[], size);
+            assert!(!calls.iter().any(|s| s == "tiny"));
+        }
+
+        #[test]
+        fn panel_edits_match_full_layout_and_paint() {
+            let template = include_str!("../../../examples/panel/Panel.inui");
+            let data = include_bytes!("../../../examples/panel/data.json");
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (360., 192., 2.);
+            compare(&mut live, &mut full, &[], size);
+            for event in [Input::Text("f".into()), Input::Text("é".into()), Input::Key(Key::SelectAll),
+                Input::Marked { text: "ab".into(), selected: 1..2 }, Input::Text("files".into())] {
+                let calls = compare(&mut live, &mut full, &[event], size);
+                assert!(!calls.iter().any(|s| s == "Open file" || s == "Preferences"));
+            }
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            context["query"] = "files".into();
+            context["results"][1] = "Changed".into();
+            for s in [&live, &full] { s.handle().set_data(&serde_json::to_vec(&context).unwrap()).unwrap(); }
+            let calls = compare(&mut live, &mut full, &[], size);
+            assert!(calls.iter().any(|s| s == "Changed"));
+            assert!(calls.iter().all(|s| s == "Changed"), "{calls:?}");
+            compare(&mut live, &mut full, &[Input::Scroll { x: 50., y: 150., dx: 0., dy: 50. }], size);
+            compare(&mut live, &mut full, &[], (150., 180., 1.));
+            context["results"].as_array_mut().unwrap().remove(0);
+            for s in [&live, &full] { s.handle().set_data(&serde_json::to_vec(&context).unwrap()).unwrap(); }
+            compare(&mut live, &mut full, &[], (150., 180., 1.));
         }
     }
 }
@@ -828,13 +1306,14 @@ impl Measurer<'_> {
     /// [`inuit_text::BOLD_FROM`] or more and a bold font was given for a sans
     /// font that is not variable. A font the host has not been given gives way
     /// to the sans font, which draws a serif family too.
-    fn font(&mut self, family: Family, bucket: u16) -> &mut Font {
-        match family {
+    fn font_and_atlas(&mut self, family: Family, bucket: u16) -> (&mut Font, &mut Atlas<'static>) {
+        let font = match family {
             Family::Mono => self.mono.as_deref_mut().unwrap_or(&mut *self.sans),
             Family::Sans | Family::Serif if bucket >= inuit_text::BOLD_FROM && !self.sans.variable => {
                 self.bold.as_deref_mut().unwrap_or(&mut *self.sans)
             }
             Family::Sans | Family::Serif => &mut *self.sans,
-        }
+        };
+        (font, self.atlas)
     }
 }

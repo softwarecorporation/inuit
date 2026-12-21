@@ -197,7 +197,10 @@ pub struct Style {
     pub text_align: Align,
     pub color: Color,
     pub background: Option<Color>,
+    /// Uniform View IR radius, also used by the single-radius image record.
     pub corner_radius: f32,
+    /// Rectangle overrides in clockwise order from the top left.
+    pub corners: Option<[f32; 4]>,
     pub border_width: f32,
     pub border_color: Color,
     pub flex_grow: f32,
@@ -230,6 +233,7 @@ impl Style {
             color: theme::TEXT,
             background: None,
             corner_radius: 0.0,
+            corners: None,
             border_width: 0.0,
             border_color: 0,
             flex_grow: 0.0,
@@ -294,6 +298,13 @@ pub struct Node<'a> {
     pub style: Style,
     /// The original `style.classes` array from View IR, before host overrides.
     pub classes: &'a [Json<'a>],
+    /// The control displays its value but cannot receive input.
+    pub disabled: bool,
+    /// Explicit control label or input placeholder. The host joins descendant
+    /// text for an unnamed button, without storing a second copy in the arena.
+    pub name: &'a str,
+    pub focused: bool,
+    pub pressed: bool,
     /// Requested main-axis offset in device pixels, before layout clamps it.
     pub scroll: f32,
     /// The text of a text node or of an input, in the order a person reads it.
@@ -373,6 +384,9 @@ impl<'a> Screen<'a> {
         let mut at = index;
         loop {
             let node = self.node(at)?;
+            if node.disabled {
+                return None;
+            }
             if node.is_pressable() {
                 return Some(at);
             }
@@ -394,6 +408,8 @@ pub enum ReadError {
     OtherVersion(f64),
     /// The document has no `root` list.
     NoRoot,
+    /// The data of the screen is not one JSON object.
+    NotAnObject,
     /// The scale is not a number above zero and up to [`MAX_SCALE`].
     BadScale(f32),
     /// A node has no `kind`.
@@ -441,6 +457,7 @@ impl core::fmt::Display for ReadError {
                 write!(f, "the View IR is version {version}, and Inuit reads version {VIEW_IR_VERSION}")
             }
             Self::NoRoot => write!(f, "the View IR has no root list"),
+            Self::NotAnObject => write!(f, "the data of the screen is not one JSON object"),
             Self::BadScale(scale) => write!(f, "scale {scale} is not above zero and up to {MAX_SCALE}"),
             Self::NoKind { at } => write!(f, "node {at} has no kind"),
             Self::UnknownKind { at, .. } => {

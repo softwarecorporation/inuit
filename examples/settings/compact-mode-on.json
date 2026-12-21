@@ -1,0 +1,32 @@
+{
+  "theme": {
+    "page": "#1e1e2e",
+    "surface": "#181825",
+    "border": "#313244",
+    "rule": "#282839",
+    "text": "#cdd6f4",
+    "muted": "#a6adc8",
+    "accent": "#89b4fa",
+    "selected": "#585b70"
+  },
+  "launch_at_login": false,
+  "show_recent_apps": true,
+  "positions": [
+    {
+      "label": "Top",
+      "selected": false,
+      "event": "position:top"
+    },
+    {
+      "label": "Center",
+      "selected": true,
+      "event": "position:center"
+    },
+    {
+      "label": "Bottom",
+      "selected": false,
+      "event": "position:bottom"
+    }
+  ],
+  "compact_mode": true
+}

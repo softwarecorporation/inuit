@@ -8,9 +8,9 @@ use serde_json::{json, Value};
 const BAR: &str = "div bg-[#1b1b1f] px-5 py-4\n  input #search bind=query placeholder=\"Search\" w-80 bg-[#27272a] text-[15px] text-zinc-100\n  if {results}\n    for result in {results}\n      span text-zinc-100\n        \"{result}\"\n";
 
 fn host() -> (inuit::Host, Vec<u8>) {
-    let (font, index) = inuit::system_font().unwrap();
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let ir = inuit_crepus::lower_for_inuit(BAR).unwrap().into_bytes();
-    (inuit::Host::new(font, index).unwrap(), ir)
+    (inuit::Host::new(font.to_vec(), 0).unwrap(), ir)
 }
 
 /// The context as the reader takes it.

@@ -1,5 +1,4 @@
-//! Layout against a real font. The font is Arial from the machine the tests
-//! run on, and the tests do nothing where it is not installed.
+//! Layout against the bundled Instrument Sans font.
 
 use inuit_core::scratch::Scratch;
 use inuit_core::{read_view_ir, Screen};
@@ -12,26 +11,20 @@ fn leak(bytes: Vec<u8>) -> &'static mut [u8] {
     Box::leak(bytes.into_boxed_slice())
 }
 
-fn text() -> &'static [u8] {
-    leak(std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").unwrap())
-}
-
-fn laid(ir: &str, context: &str, width: f32, height: f32) -> Option<Laid> {
-    if std::fs::metadata("/System/Library/Fonts/Supplemental/Arial.ttf").is_err() {
-        return None;
-    }
-    let face = Box::leak(Box::new(Face::new(text(), 0, 400).unwrap()));
+fn laid(ir: &str, context: &str, width: f32, height: f32) -> Laid {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = Box::leak(Box::new(Face::new(font, 0, 400).unwrap()));
     let scratch = Box::leak(Box::new(Scratch::new(leak(vec![0u8; 256 * 1024]))));
     let screen = read_view_ir(leak(ir.as_bytes().to_vec()), Some(leak(context.as_bytes().to_vec())), 1.0, scratch).unwrap();
     let layout = layout(&screen, width, height, &mut SingleFace(face), scratch).unwrap();
-    Some((screen, layout))
+    (screen, layout)
 }
 
 const KEYCAP: &str = r##"{"version":7,"root":[{"kind":"if","condition":"selected","thenChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#e4e4e7","cornerRadius":4.0},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#18181b"}}]}],"elseChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#414147","cornerRadius":4.0},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#ededf0"}}]}]}]}"##;
 
 #[test]
 fn the_keycap_fills_its_viewport_and_its_text_is_centred() {
-    let Some((screen, layout)) = laid(KEYCAP, r#"{"selected":true,"title":"Ctrl"}"#, 64.0, 24.0) else { return };
+    let (screen, layout) = laid(KEYCAP, r#"{"selected":true,"title":"Ctrl"}"#, 64.0, 24.0);
     assert_eq!(layout.nodes[0].rect.w, 64.0);
     let stack = layout.nodes[1].rect;
     assert_eq!((stack.x, stack.y, stack.w, stack.h), (0.0, 0.0, 64.0, 24.0));
@@ -48,19 +41,20 @@ fn the_keycap_fills_its_viewport_and_its_text_is_centred() {
 #[test]
 fn a_column_stacks_stretched_children_with_a_gap() {
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column","spacing":8.0,"style":{"padding":20.0},"children":[{"kind":"text","content":"One"},{"kind":"text","content":"Two"}]}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 390.0, 200.0) else { return };
+    let (_, layout) = laid(ir, "{}", 390.0, 200.0);
     let first = layout.nodes[2].rect;
     let second = layout.nodes[3].rect;
     assert_eq!((first.x, first.w), (20.0, 350.0));
     assert_eq!((second.x, second.w), (20.0, 350.0));
     assert!((second.y - first.bottom() - 8.0).abs() < 0.01, "{first:?} {second:?}");
-    assert!((first.h - 19.6).abs() < 1.5, "{first:?}");
+    // Instrument Sans has 970 units above the baseline and 250 below per em.
+    assert!((first.h - 17.0 * 1.22).abs() < 0.01, "{first:?}");
 }
 
 #[test]
 fn a_spacer_pushes_the_tag_to_the_right_edge_of_a_row() {
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","spacing":12.0,"style":{"padding":16.0},"children":[{"kind":"text","content":"Next track"},{"kind":"spacer"},{"kind":"text","content":"run_tool"}]}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 350.0, 60.0) else { return };
+    let (_, layout) = laid(ir, "{}", 350.0, 60.0);
     let label = layout.nodes[2].rect;
     let spacer = layout.nodes[3].rect;
     let tag = layout.nodes[4].rect;
@@ -72,7 +66,7 @@ fn a_spacer_pushes_the_tag_to_the_right_edge_of_a_row() {
 #[test]
 fn text_that_cannot_fit_is_reported_and_a_press_finds_its_button() {
     let ir = r##"{"version":7,"root":[{"kind":"button","label":"Remind me","onClick":"choose:1","style":{"width":20.0,"height":20.0}}]}"##;
-    let Some((screen, layout)) = laid(ir, "{}", 100.0, 100.0) else { return };
+    let (screen, layout) = laid(ir, "{}", 100.0, 100.0);
     assert_eq!(layout.nodes[1].rect.w, 20.0);
     assert!(layout.warnings.iter().any(|w| w.node == 2 && w.kind == WarningKind::TextWiderThanBox), "{:?}", layout.warnings);
     let hit = layout.hit_pressable(&screen, 10.0, 10.0).unwrap();
@@ -84,7 +78,7 @@ fn text_that_cannot_fit_is_reported_and_a_press_finds_its_button() {
 #[test]
 fn a_box_that_cuts_its_content_off_confines_what_is_inside() {
     let ir = r##"{"version":7,"root":[{"kind":"scroll","axis":"column","style":{"height":30.0},"children":[{"kind":"text","content":"Line one"},{"kind":"text","content":"Line two"},{"kind":"text","content":"Line three"}]}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 200.0, 400.0) else { return };
+    let (_, layout) = laid(ir, "{}", 200.0, 400.0);
     let scroll = layout.nodes[1];
     assert_eq!(scroll.rect.h, 30.0);
     assert_eq!(scroll.clip, Some(scroll.rect));
@@ -140,7 +134,7 @@ fn scroll_offsets_scale_and_clamp_without_moving_the_hit_clip() {
 #[test]
 fn text_in_a_row_wraps_to_the_room_left_in_the_row() {
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","spacing":8.0,"style":{"padding":10.0},"children":[{"kind":"text","content":"Favicon"},{"kind":"text","content":"A long line of text that cannot fit beside the first text and must wrap."}]}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 300.0, 200.0) else { return };
+    let (_, layout) = laid(ir, "{}", 300.0, 200.0);
     let first = layout.nodes[2].rect;
     let second = layout.nodes[3].rect;
     assert!((first.w - 59.5).abs() < 3.0, "the first text keeps its own width: {first:?}");
@@ -152,7 +146,7 @@ fn text_in_a_row_wraps_to_the_room_left_in_the_row() {
 #[test]
 fn a_row_that_wraps_continues_on_a_second_line() {
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","spacing":4.0,"style":{"flexWrap":true,"padding":0.0},"children":[{"kind":"stack","axis":"column","style":{"width":120.0,"height":20.0},"children":[]},{"kind":"stack","axis":"column","style":{"width":120.0,"height":30.0},"children":[]},{"kind":"stack","axis":"column","style":{"width":100.0,"height":10.0},"children":[]}]}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 260.0, 200.0) else { return };
+    let (_, layout) = laid(ir, "{}", 260.0, 200.0);
     assert_eq!(layout.nodes[0].rect.h, 200.0, "the screen keeps its own height");
     assert_eq!((layout.nodes[2].rect.x, layout.nodes[2].rect.y), (0.0, 0.0));
     assert_eq!((layout.nodes[3].rect.x, layout.nodes[3].rect.y), (124.0, 0.0));
@@ -161,9 +155,42 @@ fn a_row_that_wraps_continues_on_a_second_line() {
 }
 
 #[test]
+fn a_pill_that_does_not_fit_moves_whole_to_the_next_line_with_its_text() {
+    let pill = |label: &str| {
+        format!(
+            r##"{{"kind":"stack","axis":"column","alignItems":"center","style":{{"paddingHorizontal":12.0,"paddingVertical":4.0,"backgroundColor":"#e4e4e7","cornerRadius":13.0}},"children":[{{"kind":"text","content":"{label}","style":{{"fontSize":14.0}}}}]}}"##
+        )
+    };
+    let pills = ["Alpha", "Beta", "Gamma", "A longer label", "Delta"].map(pill).join(",");
+    let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"row","spacing":8.0,"alignItems":"center","style":{{"flexWrap":true}},"children":[{pills}]}}]}}"#);
+    let (_, layout) = laid(&ir, "{}", 204.0, 400.0);
+    // The nodes, in order: the screen, the row, the five pills and the text of each.
+    let pill = |at: usize| layout.nodes[2 + at].rect;
+    let text = |at: usize| layout.nodes[7 + at].text.unwrap();
+    assert_eq!((pill(0).x, pill(0).y), (0.0, 0.0), "the first pill starts the first line");
+    assert_eq!(pill(1).y, 0.0, "the second pill is on the first line");
+    assert_eq!(pill(1).x, pill(0).w + 8.0);
+    // The third pill does not fit on the first line: it starts the second one
+    // with its own width and height, and its text on one line inside it.
+    assert_eq!(pill(2).x, 0.0, "the third pill starts the second line");
+    assert!(pill(2).y >= pill(0).h, "below the first line: {:?}", pill(2));
+    assert_eq!(text(2).lines, 1, "its text is on one line: {:?}", text(2));
+    assert!((pill(2).w - text(2).width - 24.0).abs() < 0.01, "the pill is as wide as its text and its padding: {:?} {:?}", pill(2), text(2));
+    assert!((pill(2).h - text(2).height - 8.0).abs() < 0.01, "and as tall: {:?} {:?}", pill(2), text(2));
+    // The fourth pill fits beside the third.
+    assert_eq!(pill(3).y, pill(2).y, "the fourth pill is on the second line");
+    assert_eq!(pill(3).x, pill(2).w + 8.0);
+    assert_eq!(text(3).lines, 1, "{:?}", text(3));
+    // The fifth does not, and starts a third line whole.
+    assert!(pill(4).y >= pill(2).y + pill(2).h, "{:?}", pill(4));
+    assert_eq!(text(4).lines, 1, "{:?}", text(4));
+    assert!(layout.warnings.iter().all(|warning| warning.kind != WarningKind::Overflows && warning.kind != WarningKind::TextWiderThanBox), "{:?}", layout.warnings);
+}
+
+#[test]
 fn a_button_beside_another_is_as_wide_as_its_label_and_fills_only_when_it_is_told_to() {
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"start","spacing":8.0,"children":[{"kind":"button","label":"One","style":{"padding":8.0}},{"kind":"button","label":"Two","style":{"padding":8.0}},{"kind":"button","label":"Three","style":{"padding":8.0,"width":-1.0}}]}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 300.0, 100.0) else { return };
+    let (_, layout) = laid(ir, "{}", 300.0, 100.0);
     // The buttons come first and the labels after them, each in its own order.
     let (one, two, three) = (layout.nodes[2].rect, layout.nodes[3].rect, layout.nodes[4].rect);
     let (label_one, label_two) = (layout.nodes[7].text.unwrap(), layout.nodes[6].text.unwrap());
@@ -178,34 +205,34 @@ fn a_button_beside_another_is_as_wide_as_its_label_and_fills_only_when_it_is_tol
 #[test]
 fn a_button_in_a_column_hugs_its_label_unless_the_column_stretches_it() {
     let hug = r##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start","children":[{"kind":"button","label":"Open","style":{"padding":8.0}}]}]}"##;
-    let Some((_, hugged)) = laid(hug, "{}", 300.0, 100.0) else { return };
+    let (_, hugged) = laid(hug, "{}", 300.0, 100.0);
     let label = hugged.nodes[3].text.unwrap().width;
     assert!((hugged.nodes[2].rect.w - (label + 16.0)).abs() < 0.5, "a column that keeps each child at its width leaves the button its label's width: {:?}", hugged.nodes[2].rect);
     let stretch = r##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"stretch","children":[{"kind":"button","label":"Open","style":{"padding":8.0}}]}]}"##;
-    let Some((_, stretched)) = laid(stretch, "{}", 300.0, 100.0) else { return };
+    let (_, stretched) = laid(stretch, "{}", 300.0, 100.0);
     assert_eq!(stretched.nodes[2].rect.w, 300.0, "a stretched button fills the column");
     let fill = r##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start","children":[{"kind":"button","label":"Open","style":{"padding":8.0,"width":-1.0}}]}]}"##;
-    let Some((_, filled)) = laid(fill, "{}", 300.0, 100.0) else { return };
+    let (_, filled) = laid(fill, "{}", 300.0, 100.0);
     assert_eq!(filled.nodes[2].rect.w, 300.0, "a button that asks for all the room fills the column");
 }
 
 #[test]
 fn a_button_centres_its_label_when_it_is_told_to() {
     let ir = r##"{"version":7,"root":[{"kind":"button","justifyContent":"center","style":{"width":200.0,"height":36.0,"padding":0.0},"children":[{"kind":"text","content":"Open"}]}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 200.0, 60.0) else { return };
+    let (_, layout) = laid(ir, "{}", 200.0, 60.0);
     let label = layout.nodes[2];
     let width = label.text.unwrap().width;
     assert!((label.rect.x - (200.0 - width) / 2.0).abs() < 0.01, "the label is centred across the button: {:?}", label.rect);
     assert!((label.rect.y - (36.0 - label.rect.h) / 2.0).abs() < 0.01, "and down it: {:?}", label.rect);
     let plain = r##"{"version":7,"root":[{"kind":"button","style":{"width":200.0,"height":36.0,"padding":0.0},"children":[{"kind":"text","content":"Open"}]}]}"##;
-    let Some((_, layout)) = laid(plain, "{}", 200.0, 60.0) else { return };
+    let (_, layout) = laid(plain, "{}", 200.0, 60.0);
     assert_eq!(layout.nodes[2].rect.x, 0.0, "a button that is told nothing starts its content at the left");
 }
 
 #[test]
 fn a_button_with_only_a_label_is_centred_as_a_native_control_centres_it() {
     let ir = r##"{"version":7,"root":[{"kind":"button","label":"Open","style":{"width":200.0,"height":36.0,"padding":0.0}}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 200.0, 60.0) else { return };
+    let (_, layout) = laid(ir, "{}", 200.0, 60.0);
     let label = layout.nodes[2];
     let width = label.text.unwrap().width;
     assert!((label.rect.x - (200.0 - width) / 2.0).abs() < 0.01, "{:?}", label.rect);
@@ -217,14 +244,15 @@ fn a_group_inside_a_row_keeps_its_own_width_and_the_tag_stays_at_the_right_edge(
     // The row of a command: a tile, a title, the keycaps as one group, a
     // spacer and a tag at the right end.
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"center","spacing":12.0,"style":{"padding":16.0},"children":[{"kind":"stack","axis":"column","style":{"width":24.0,"height":24.0},"children":[]},{"kind":"text","content":"Left Half"},{"kind":"stack","axis":"row","spacing":4.0,"alignItems":"center","children":[{"kind":"stack","axis":"column","style":{"width":48.0,"height":20.0},"children":[]},{"kind":"stack","axis":"column","style":{"width":48.0,"height":20.0},"children":[]},{"kind":"stack","axis":"column","style":{"width":20.0,"height":20.0},"children":[]}]},{"kind":"spacer"},{"kind":"text","content":"Window","style":{"fontSize":12.0}}]}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 360.0, 100.0) else { return };
+    let (_, layout) = laid(ir, "{}", 360.0, 100.0);
     // The row, its tile, its title and its group come first, then the spacer,
     // the tag and the three keycaps of the group.
     let group = layout.nodes[4].rect;
     let spacer = layout.nodes[5].rect;
     let tag = layout.nodes[6].rect;
     assert!((group.w - (48.0 + 4.0 + 48.0 + 4.0 + 20.0)).abs() < 0.01, "the group is as wide as its keycaps and no wider: {group:?}");
-    assert!((spacer.x - (group.right() + 12.0)).abs() < 0.01 && spacer.w > 20.0, "the spacer takes the room between the group and the tag: {spacer:?}");
+    assert!((spacer.x - (group.right() + 12.0)).abs() < 0.01 && spacer.w > 0.0, "the spacer follows the group: {spacer:?}");
+    assert!((tag.x - spacer.right() - 12.0).abs() < 0.01, "the spacer fills the room up to the tag: {spacer:?}");
     assert!((tag.right() - 344.0).abs() < 0.01, "the tag ends at the right edge of the row: {tag:?}");
     assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
 }
@@ -233,7 +261,7 @@ fn a_group_inside_a_row_keeps_its_own_width_and_the_tag_stays_at_the_right_edge(
 fn a_tag_with_no_room_in_a_row_moves_whole_to_its_own_line() {
     // The row of the companion screen: a label, a spacer and a tag.
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"center","spacing":12.0,"style":{"padding":16.0},"children":[{"kind":"text","content":"Open the Rover repository"},{"kind":"spacer"},{"kind":"text","content":"open_url","style":{"fontSize":14.0}}]}]}"##;
-    let Some((_, narrow)) = laid(ir, "{}", 300.0, 100.0) else { return };
+    let (_, narrow) = laid(ir, "{}", 300.0, 100.0);
     let (label, spacer, tag) = (narrow.nodes[2], narrow.nodes[3], narrow.nodes[4]);
     assert_eq!(tag.text.unwrap().lines, 1, "the tag stays whole: {:?}", tag.text);
     assert!((tag.rect.w - tag.text.unwrap().width).abs() < 0.01, "{:?}", tag.rect);
@@ -243,7 +271,7 @@ fn a_tag_with_no_room_in_a_row_moves_whole_to_its_own_line() {
     assert!(narrow.warnings.is_empty(), "{:?}", narrow.warnings);
     // Where the label leaves the tag room, the tag stays on the row, at its
     // right end.
-    let Some((_, wide)) = laid(ir, "{}", 350.0, 100.0) else { return };
+    let (_, wide) = laid(ir, "{}", 350.0, 100.0);
     let (label, spacer, tag) = (wide.nodes[2], wide.nodes[3], wide.nodes[4]);
     let middle = |node: inuit_layout::LayoutNode<'_>| node.rect.y + node.rect.h / 2.0;
     assert!((middle(tag) - middle(label)).abs() < 0.01, "on the label's line: {:?} {:?}", label.rect, tag.rect);
@@ -256,7 +284,7 @@ fn a_clip_that_does_not_meet_a_box_is_empty_and_not_absent() {
     // A box that cuts off its content lies outside the clip of the box that
     // cuts off its own content. Nothing of it can be drawn.
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"overflowHidden":true,"width":40.0,"height":40.0},"children":[{"kind":"stack","axis":"column","style":{"marginTop":100.0,"width":40.0,"height":40.0,"overflowHidden":true},"children":[{"kind":"text","content":"x"}]}]}]}"##;
-    let Some((_, layout)) = laid(ir, "{}", 100.0, 200.0) else { return };
+    let (_, layout) = laid(ir, "{}", 100.0, 200.0);
     let inner = layout.nodes[2];
     let clip = inner.clip.expect("the inner box is still confined");
     assert!(clip.w <= 0.0 || clip.h <= 0.0, "the clip is empty and does not open again: {clip:?}");
@@ -268,23 +296,23 @@ fn a_clip_that_does_not_meet_a_box_is_empty_and_not_absent() {
 #[test]
 fn an_input_places_its_caret_after_a_character_and_keeps_it_in_view() {
     let ir = r##"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search","style":{"width":80.0}}]}"##;
-    let Some((_, layout)) = laid(ir, r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2,"anchor":0,"marked":[0,2]}}}}"##, 200.0, 60.0) else { return };
+    let (_, layout) = laid(ir, r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2,"anchor":0,"marked":[0,2]}}}}"##, 200.0, 60.0);
     let input = layout.nodes[1];
     let caret = input.caret.expect("the context says where the caret is");
-    let width = |text: &str| laid(ir, &format!(r#"{{"query":"{text}"}}"#), 200.0, 60.0).unwrap().1.nodes[1].text.unwrap().width;
+    let width = |text: &str| laid(ir, &format!(r#"{{"query":"{text}"}}"#), 200.0, 60.0).1.nodes[1].text.unwrap().width;
     assert!((caret.anchor_x - 12.0).abs() < 0.01 && (caret.x - 12.0 - width("fi")).abs() < 0.5, "the selection starts at the padding and the caret follows the second character: {caret:?}");
     assert_eq!(caret.marked, Some((12.0, caret.x)), "the text being composed runs from the start to the caret");
     assert!((caret.top - 8.0).abs() < 0.01 && caret.bottom > caret.top, "the caret is as tall as the line: {caret:?}");
     assert!((input.text_origin.0 - 12.0).abs() < 0.01, "a text that fits is not shifted: {:?}", input.text_origin);
 
     // A text wider than the field is shifted so that the caret stays at its right edge.
-    let Some((_, layout)) = laid(ir, r##"{"query":"a query much longer than the field","inuit":{"fields":{"#0":{"caret":35}}}}"##, 200.0, 60.0) else { return };
+    let (_, layout) = laid(ir, r##"{"query":"a query much longer than the field","inuit":{"fields":{"#0":{"caret":35}}}}"##, 200.0, 60.0);
     let input = layout.nodes[1];
     let caret = input.caret.unwrap();
     assert!(input.text.unwrap().width > 56.0, "the text does not fit");
     assert!((caret.x - 68.0).abs() < 0.01, "the caret is at the right edge inside the padding: {caret:?}");
     assert!(input.text_origin.0 < 12.0, "the text is shifted left to bring the caret into view: {:?}", input.text_origin);
     assert_eq!(caret.marked, None);
-    let Some((_, layout)) = laid(ir, r#"{"query":"files"}"#, 200.0, 60.0) else { return };
+    let (_, layout) = laid(ir, r#"{"query":"files"}"#, 200.0, 60.0);
     assert_eq!(layout.nodes[1].caret, None, "an input without a state in the context has no caret");
 }

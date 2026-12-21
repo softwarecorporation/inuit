@@ -1,4 +1,4 @@
-//! A window hands a click to the screen as a tap, a key to the view that is the
+//! A window hands mouse presses and releases to the screen, a key to the view that is the
 //! first responder and what a person types to the program as input, draws again
 //! when its size changes, and draws nothing when nothing changed.
 //!
@@ -49,10 +49,10 @@ fn check(what: &str, asked: &[Asked], shown: &[(f32, f32, f32, Vec<Input>)]) {
     }
 }
 
-/// A mouse click at a point of the window.
-fn click(x: f64, y: f64) -> Retained<NSEvent> {
+/// A mouse event at a point of the window.
+fn mouse(kind: NSEventType, x: f64, y: f64) -> Retained<NSEvent> {
     NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-        NSEventType::LeftMouseDown,
+        kind,
         NSPoint { x, y },
         NSEventModifierFlags(0),
         0.0,
@@ -89,7 +89,7 @@ fn function(key: u32) -> String {
     char::from_u32(key).unwrap().to_string()
 }
 
-fn main() {
+pub(super) fn run() {
     let asked = Rc::new(RefCell::new(Vec::new()));
     let window = Window::open(Options { size: (200.0, 100.0), title: "Inuit window test".into() }, Box::new(OneRect(Rc::clone(&asked), None)));
     let window = match window {
@@ -111,12 +111,16 @@ fn main() {
     assert!(!window.draw(), "nothing changed, so nothing is drawn");
     check("nothing changed, so the screen is not asked for again", &asked.borrow(), &shown);
 
-    // A click at (20, 40) in the window is 40 points below the top of the
+    // A click at (20, 40) in the window is 60 points below the top of the
     // content, and reaches the screen in device pixels.
-    window.handle(&click(20.0, 40.0));
-    shown.push((200.0, 100.0, scale, vec![Input::Tap(20.0 * scale, 60.0 * scale)]));
+    window.handle(&mouse(NSEventType::LeftMouseDown, 20.0, 40.0));
+    window.handle(&mouse(NSEventType::LeftMouseUp, 20.0, 40.0));
+    shown.push((200.0, 100.0, scale, vec![
+        Input::PressDown(20.0 * scale, 60.0 * scale),
+        Input::PressUp(20.0 * scale, 60.0 * scale),
+    ]));
     assert!(window.draw(), "a click draws");
-    check("a click reaches the screen as a tap at the same place", &asked.borrow(), &shown);
+    check("a click reaches the screen as a press and release at the same place", &asked.borrow(), &shown);
 
     // A resize lays the screen out again at the new size.
     window.resize((300.0, 50.0));
@@ -145,8 +149,11 @@ fn main() {
             Input::Key(Key::Delete),
             Input::Key(Key::Move { to: Move::Backward, extend: false }),
             Input::Key(Key::Move { to: Move::Backward, extend: true }),
+            Input::Key(Key::Command("cmd+left".into())),
             Input::Key(Key::Move { to: Move::Start, extend: false }),
+            Input::Key(Key::Command("shift+cmd+right".into())),
             Input::Key(Key::Move { to: Move::End, extend: true }),
+            Input::Key(Key::Command("cmd+a".into())),
             Input::Key(Key::SelectAll),
         ],
     ));
@@ -154,9 +161,20 @@ fn main() {
     check("keys reach the program as text and as moves of the caret", &asked.borrow(), &shown);
     assert!(!window.draw(), "a key that gives nothing draws nothing");
     window.handle(&key(123, &function(0xf702), NSEventModifierFlags::Command.union(NSEventModifierFlags::Shift)));
-    shown.push((300.0, 50.0, scale, vec![Input::Key(Key::Move { to: Move::Start, extend: true })]));
+    shown.push((300.0, 50.0, scale, vec![
+        Input::Key(Key::Command("shift+cmd+left".into())),
+        Input::Key(Key::Move { to: Move::Start, extend: true }),
+    ]));
     assert!(window.draw(), "Command-Shift-Left draws");
     check("Command with an arrow moves the caret to an end of the text, and Shift extends the selection", &asked.borrow(), &shown);
+
+    // Up and down are key events in a window of Inuit's own, as in a panel of
+    // another program, and move no caret.
+    window.handle(&key(126, &function(0xf700), NSEventModifierFlags(0)));
+    window.handle(&key(125, &function(0xf701), NSEventModifierFlags(0)));
+    shown.push((300.0, 50.0, scale, vec![Input::Key(Key::Up), Input::Key(Key::Down)]));
+    assert!(window.draw(), "the arrow keys draw");
+    check("up and down are key events in a window of Inuit's own", &asked.borrow(), &shown);
 
     // An input method composes text through the methods the system calls: the
     // text being composed is marked, and the confirmed text replaces it.

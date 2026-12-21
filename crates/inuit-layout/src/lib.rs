@@ -37,7 +37,7 @@
 
 use inuit_core::math::clamp;
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
-use inuit_core::tree::{Family, Align, Axis, Edges, Justify, Kind, Node, Role, Screen, Size};
+use inuit_core::tree::{Align, Axis, Edges, Justify, Kind, Node, Role, Screen, Size};
 use inuit_core::edit::boundary;
 use inuit_core::math::Rect;
 use inuit_text::{TextLayout, TextMeasurer};
@@ -166,7 +166,53 @@ pub fn layout<'a>(
     text: &mut impl TextMeasurer,
     scratch: &mut Scratch<'a>,
 ) -> Result<Layout<'a>, Full> {
+    layout_cached(screen, width, height, text, scratch, &mut [], &[])
+}
+
+/// Measurements and the last placement of one subtree. The caller resets
+/// this entry and its ancestors when any input to the subtree changes.
+#[derive(Clone, Default)]
+pub struct Memo {
+    // Intrinsic size, remaining row, whole row and final cross-axis probe.
+    probes: [Option<Cached>; 4],
+    placement: Option<(Constraint, Constraint, f32, f32, Option<Rect>)>,
+    room: Option<f32>,
+    min_width: Option<f32>,
+    // Caret, anchor and the two ends of an input method's marked text.
+    pens: [Option<(usize, f32)>; 4],
+    warnings: [Option<WarningKind>; 2],
+    reused: bool,
+}
+
+impl Memo {
+    /// Moving a caret changes placement but not the field's measurements.
+    pub fn invalidate_caret(&mut self) {
+        self.placement = None;
+    }
+
+    /// The previous placement (including all glyphs) was taken unchanged.
+    pub fn reused(&self) -> bool {
+        self.reused
+    }
+}
+
+/// Like [`layout`], with caller-owned entries and the corresponding nodes
+/// of the last successful layout. Reset entries on a font change or error.
+/// The result borrows only scratch, never the previous frame.
+pub fn layout_cached<'a>(
+    screen: &Screen<'_>,
+    width: f32,
+    height: f32,
+    text: &mut impl TextMeasurer,
+    scratch: &mut Scratch<'a>,
+    memo: &mut [Memo],
+    previous: &[LayoutNode<'_>],
+) -> Result<Layout<'a>, Full> {
     let count = screen.nodes.len();
+    // A partial snapshot cannot supply all the children of a cache hit.
+    if previous.len() != count || memo.len() != count {
+        memo.fill(Memo::default());
+    }
     let nodes = scratch.alloc_slice::<LayoutNode<'_>>(count)?;
     for node in nodes.iter_mut() {
         *node = LayoutNode {
@@ -177,7 +223,7 @@ pub fn layout<'a>(
     let cache = scratch.alloc_slice::<Option<Cached>>(count)?;
     cache.fill(None);
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
-    let mut placer = Placer { screen, nodes: &mut *nodes, cache, warnings: &mut warnings, text, measuring: false };
+    let mut placer = Placer { screen, nodes: &mut *nodes, cache, warnings: &mut warnings, text, measuring: false, memo, previous };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
     Ok(Layout { nodes, warnings: warnings.into_slice(), width, height })
@@ -205,6 +251,8 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     screen: &'p Screen<'p>,
     nodes: &'p mut [LayoutNode<'a>],
     cache: &'p mut [Option<Cached>],
+    memo: &'p mut [Memo],
+    previous: &'p [LayoutNode<'p>],
     warnings: &'p mut ScratchVec<'a, Warning>,
     text: &'p mut T,
     /// True while a node is measured for its size. A warning found there may
@@ -294,6 +342,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let known = self.warnings.as_slice().iter().any(|warning| warning.node == node && warning.kind == kind);
         if !known {
             self.warnings.push(scratch, Warning { node, kind })?;
+            if let Some(entry) = self.memo.get_mut(node as usize) {
+                if let Some(slot) = entry.warnings.iter_mut().find(|slot| slot.is_none()) {
+                    *slot = Some(kind);
+                }
+            }
         }
         Ok(())
     }
@@ -307,6 +360,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             return false;
         }
         let padding = node.style.padding.horizontal();
+        if let Some(min_width) = self.memo.get(index as usize).and_then(|entry| entry.min_width) {
+            return min_width + padding > room + 0.01;
+        }
         self.nodes.get(index as usize).is_some_and(|entry| entry.text.is_some_and(|laid| laid.min_width + padding > room + 0.01))
     }
 
@@ -325,14 +381,51 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 return Ok(cached.size);
             }
         }
+        let at = index as usize;
+        if let Some(entry) = self.memo.get(at) {
+            if let Some(probe) = entry.probes.iter().flatten().find(|p| p.width == width && p.height == height) {
+                return Ok(probe.size);
+            }
+        }
         let measuring = core::mem::replace(&mut self.measuring, true);
         let size = self.place(index, width, height, 0.0, 0.0, None, scratch);
         self.measuring = measuring;
         let size = size?;
-        if let Some(slot) = self.cache.get_mut(index as usize) {
-            *slot = Some(Cached { width, height, size });
+        let probe = Some(Cached { width, height, size });
+        if let Some(slot) = self.cache.get_mut(at) {
+            *slot = probe;
+        }
+        if let Some(entry) = self.memo.get_mut(at) {
+            entry.probes.rotate_right(1);
+            entry.probes[0] = probe;
         }
         Ok(size)
+    }
+
+    // Children are grouped by parent, not contiguous by subtree. Visit them
+    // in placement order so warnings retain their order as well.
+    fn restore(&mut self, index: u32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+        let at = index as usize;
+        let Some(old) = self.previous.get(at) else { return Ok(()) };
+        let text = match old.text {
+            Some(t) => Some(TextLayout { glyphs: scratch.put_slice(t.glyphs)?, ..t }),
+            None => None,
+        };
+        if let Some(node) = self.nodes.get_mut(at) {
+            *node = LayoutNode { text, ..*old };
+        }
+        if let Some(entry) = self.memo.get_mut(at) {
+            entry.reused = true;
+            for kind in entry.warnings.into_iter().flatten() {
+                self.warnings.push(scratch, Warning { node: index, kind })?;
+            }
+        }
+        if let Some(node) = self.screen.node(index) {
+            for child in node.children() {
+                self.restore(child, scratch)?;
+            }
+        }
+        Ok(())
     }
 
     /// Lays a node out in a box with its top left at (`x`, `y`), and gives the
@@ -348,6 +441,17 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
         let Some(node) = self.node(index) else { return Ok((0.0, 0.0)) };
+        if !self.measuring && let Some(entry) = self.memo.get_mut(index as usize) {
+            let placement = Some((width, height, x, y, clip));
+            if entry.placement == placement && let Some(old) = self.previous.get(index as usize) {
+                let rect = old.rect;
+                self.restore(index, scratch)?;
+                return Ok((rect.w, rect.h));
+            }
+            entry.reused = false;
+            entry.placement = placement;
+            entry.warnings = [None; 2];
+        }
         let style = node.style;
         let fixed_width = match width {
             Constraint::Fixed(value) => Some(value),
@@ -410,7 +514,21 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // stretched to fill it.
         // An input keeps its text on one line and cuts off what does not fit.
         let room = if node.kind == Kind::Input { f32::INFINITY } else { limit_width.map_or(f32::INFINITY, |value| (value - padding.horizontal()).max(0.0)) };
-        let laid = self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?;
+        let old = self.memo.get_mut(index as usize).and_then(|entry| {
+            let same = entry.room == Some(room);
+            if !self.measuring {
+                entry.room = Some(room);
+            }
+            self.previous.get(index as usize).filter(|_| same)?.text
+        });
+        let laid = match old {
+            Some(t) => TextLayout { glyphs: scratch.put_slice(t.glyphs)?, ..t },
+            None => self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?,
+        };
+        // The longest word is independent of the width used to break lines.
+        if let Some(entry) = self.memo.get_mut(index as usize) {
+            entry.min_width = Some(laid.min_width);
+        }
         let w = sized(style.width, width, limit_width, laid.width + padding.horizontal());
         let h = sized(style.height, height, limit_height, laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();
@@ -440,14 +558,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let (mut caret, mut shift) = (None, 0.0f32);
         if node.kind == Kind::Input {
             if let Some(held) = node.caret {
-                let (px, weight) = (style.font_size, style.font_weight);
-                let caret_x = self.pen_after(node.text, held.selection.caret, px, weight, style.family, scratch)?;
+                let caret_x = self.pen_after(index, &node, &laid, held.selection.caret, scratch)?;
                 shift = (caret_x - inner_w).max(0.0);
-                let anchor_x = self.pen_after(node.text, held.selection.anchor, px, weight, style.family, scratch)? - shift;
+                let anchor_x = self.pen_after(index, &node, &laid, held.selection.anchor, scratch)? - shift;
                 let marked = match held.marked {
                     Some((start, end)) => {
-                        let from = self.pen_after(node.text, start, px, weight, style.family, scratch)? - shift;
-                        let to = self.pen_after(node.text, end, px, weight, style.family, scratch)? - shift;
+                        let from = self.pen_after(index, &node, &laid, start, scratch)? - shift;
+                        let to = self.pen_after(index, &node, &laid, end, scratch)? - shift;
                         Some((from, to))
                     }
                     None => None,
@@ -471,17 +588,35 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 
     /// Where the pen is after the first `at` bytes of `text`, in device pixels.
     ///
-    /// The width of a text leaves out the spaces at its end, so the text is
-    /// measured with a letter after it, whose own width is taken off again.
-    fn pen_after(&mut self, text: &str, at: usize, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<f32, Full> {
+    /// Where the character at `at` has a glyph, the pen stands where that glyph
+    /// starts, with the kerning of the pair before it applied. A space, a tab,
+    /// a newline or the end of the text has no glyph: there the text before is
+    /// measured once more with a control character after it, which has no
+    /// advance and no pair kerning, so the width measured is where the pen
+    /// stands. The width of a text alone would not do: it leaves out the
+    /// spaces at its end.
+    fn pen_after(&mut self, index: u32, node: &Node<'_>, laid: &TextLayout<'_>, at: usize, scratch: &mut Scratch<'a>) -> Result<f32, Full> {
+        let text = node.text;
         let at = boundary(text, at);
-        let probed = scratch.alloc(at + 1, 1)?;
-        probed[..at].copy_from_slice(text[..at].as_bytes());
-        probed[at] = b'x';
-        let probed = core::str::from_utf8(probed).map_err(|_| Full { needed: at + 1 })?;
-        let with = self.text.measure(probed, px, weight, family, f32::INFINITY, scratch)?.width;
-        let alone = self.text.measure("x", px, weight, family, f32::INFINITY, scratch)?.width;
-        Ok(with - alone)
+        let memo = self.memo.get_mut(index as usize);
+        if let Some((_, x)) = memo.as_ref().and_then(|m| m.pens.iter().flatten().find(|(pos, _)| *pos == at)) {
+            return Ok(*x);
+        }
+        let pen = if let Some(x) = laid.pen_before(text, at) {
+            x
+        } else {
+            let (px, weight, family) = (node.style.font_size, node.style.font_weight, node.style.family);
+            let probed = scratch.alloc(at + 1, 1)?;
+            probed[..at].copy_from_slice(text[..at].as_bytes());
+            probed[at] = 1;
+            let probed = core::str::from_utf8(probed).map_err(|_| Full { needed: at + 1 })?;
+            self.text.measure(probed, px, weight, family, f32::INFINITY, scratch)?.width
+        };
+        if let Some(entry) = memo {
+            entry.pens.rotate_right(1);
+            entry.pens[0] = Some((at, pen));
+        }
+        Ok(pen)
     }
 
     /// Lays out a row that wraps: its children go on one line until the room
@@ -535,6 +670,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + node.spacing * gaps(lines.len());
         let cross = inner_cross.unwrap_or(content);
         let rect = Rect::new(x, y, fixed.0.max(0.0), fixed.1.unwrap_or(cross + padding.vertical()).max(0.0));
+        if self.measuring && !self.memo.is_empty() {
+            return Ok((rect.w, rect.h));
+        }
         let children_clip = if style.clip { clipped(clip, rect) } else { clip };
         if !style.clip && inner_cross.is_some_and(|room| content > room + 0.5) {
             self.warn(index, WarningKind::Overflows, scratch)?;
@@ -668,9 +806,17 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 None => {
                     let cross = self.cross(child, node, stack_cross, inner_cross);
                     // A scrolling row measures full widths instead of wrapping
-                    // text to what remains of the viewport.
-                    let left = inner_main.filter(|_| !scrollable)
-                        .map(|room| (room - used - node.spacing * gaps(count)).max(0.0));
+                    // text to what remains of the viewport. So does a row that
+                    // wraps: a child that has no room on its line moves whole
+                    // to the next one, so it is measured against a whole line
+                    // and keeps its own width and height there.
+                    let left = inner_main.filter(|_| !scrollable).map(|room| {
+                        if row && node.style.wrap {
+                            room
+                        } else {
+                            (room - used - node.spacing * gaps(count)).max(0.0)
+                        }
+                    });
                     let main = match axis {
                         Axis::Row => left.map_or(Constraint::Content, Constraint::AtMost),
                         Axis::Column => Constraint::Content,
@@ -772,6 +918,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             (w, h, main)
         };
         let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
+        if self.measuring && !self.memo.is_empty() {
+            return Ok((rect.w, rect.h));
+        }
         let children_clip =
             if style.clip { clipped(clip, rect) } else { clip };
         if !style.clip
