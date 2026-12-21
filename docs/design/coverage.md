@@ -2,66 +2,66 @@
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 79 | 23 | 39 | 0 |
-| [Rune](../research/rune.md?plain=1#L1) | 19 | 4 | 4 | 114 |
-| [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 114 |
-| [GPUI](../research/gpui.md?plain=1#L3) | 18 | 10 | 3 | 110 |
-| [gpui-ce](../research/gpui.md?plain=1#L208) | 5 | 4 | 0 | 132 |
-| [Fabric](../research/fabric.md?plain=1#L3) | 8 | 6 | 5 | 122 |
-| [Halcyon](../research/halcyon.md?plain=1#L5) | 16 | 9 | 5 | 111 |
-| [Native UI](../research/vercel-native.md?plain=1#L3) | 18 | 27 | 3 | 93 |
-| [Vercel ui](../research/vercel-ui.md?plain=1#L3) | 1 | 4 | 9 | 127 |
-| [Clay](../research/clay.md?plain=1#L3) | 2 | 9 | 6 | 124 |
-| [Ghostty](../research/ghostty.md?plain=1#L3) | 7 | 1 | 3 | 130 |
-| [Slint](../research/supporting-crates-toolkits.md?plain=1#L280) | 14 | 7 | 0 | 120 |
-| [Iced](../research/supporting-crates-toolkits.md?plain=1#L357) | 8 | 1 | 1 | 131 |
-| [Makepad](../research/supporting-crates-toolkits.md?plain=1#L431) | 14 | 0 | 3 | 124 |
-| [Xilem](../research/supporting-crates-toolkits.md?plain=1#L5) | 0 | 2 | 0 | 139 |
-| [Skia](../research/skia.md?plain=1#L3) | 16 | 2 | 8 | 115 |
-| [Impeller](../research/impeller.md?plain=1#L4) | 9 | 6 | 10 | 116 |
-| [Rive Renderer](../research/rive-renderer.md?plain=1#L3) | 9 | 1 | 6 | 125 |
-| [WebRender](../research/webrender.md?plain=1#L3) | 15 | 1 | 4 | 121 |
-| [Vello compute](../research/supporting-crates-drawing.md?plain=1#L92) | 4 | 1 | 2 | 134 |
-| [Vello strips](../research/vello-sparse-strips.md?plain=1#L3) | 9 | 3 | 6 | 123 |
-| [tiny-skia](../research/supporting-crates-drawing.md?plain=1#L302) | 4 | 2 | 6 | 129 |
-| [Slug](../research/slug.md?plain=1#L3) | 7 | 1 | 4 | 129 |
-| [wgpu](../research/supporting-crates-drawing.md?plain=1#L7) | 4 | 0 | 3 | 134 |
-| [AccessKit](../research/supporting-crates-drawing.md?plain=1#L376) | 3 | 0 | 1 | 137 |
-| [Taffy](../research/supporting-crates-toolkits.md?plain=1#L64) | 3 | 1 | 3 | 134 |
-| [Parley](../research/supporting-crates-toolkits.md?plain=1#L146) | 4 | 1 | 1 | 135 |
-| [Fontique](../research/supporting-crates-toolkits.md?plain=1#L216) | 0 | 1 | 2 | 138 |
-| [HarfBuzz](../research/text-input.md?plain=1#L36) | 1 | 0 | 0 | 140 |
-| [HarfRust](../research/supporting-crates-toolkits.md?plain=1#L180) | 1 | 0 | 0 | 140 |
-| [Core Text](../research/text-input.md?plain=1#L58) | 3 | 0 | 0 | 138 |
-| [DirectWrite](../research/windows-graphics.md?plain=1#L176) | 2 | 1 | 0 | 138 |
-| [FreeType](../research/ghostty.md?plain=1#L21) | 1 | 0 | 0 | 140 |
-| [cosmic-text](../research/gpui.md?plain=1#L120) | 2 | 0 | 0 | 139 |
-| [Swash](../research/gpui.md?plain=1#L120) | 1 | 0 | 0 | 140 |
-| [rustybuzz](../research/halcyon.md?plain=1#L28) | 1 | 0 | 0 | 140 |
-| [Yoga](../research/fabric.md?plain=1#L48) | 1 | 1 | 0 | 139 |
-| [Core Animation](../research/core-animation.md?plain=1#L3) | 8 | 2 | 4 | 127 |
-| [Scenic / Flatland](../research/fuchsia-flatland.md?plain=1#L3) | 6 | 1 | 5 | 129 |
-| [Chromium cc / Viz](../research/chromium-viz.md?plain=1#L3) | 9 | 3 | 3 | 126 |
-| [Smithay](../research/linux-drm-compositors.md?plain=1#L5) | 2 | 0 | 3 | 136 |
-| [wlroots](../research/linux-drm-compositors.md?plain=1#L5) | 1 | 0 | 3 | 137 |
-| [DRM / KMS](../research/linux-drm-compositors.md?plain=1#L75) | 2 | 0 | 3 | 136 |
-| [Wayland](../research/presentation.md?plain=1#L49) | 3 | 0 | 0 | 138 |
-| [X11](../research/presentation.md?plain=1#L66) | 1 | 2 | 0 | 138 |
-| [Android / SurfaceFlinger](../research/android-graphics.md?plain=1#L12) | 5 | 4 | 0 | 132 |
-| [Windows / DXGI](../research/windows-graphics.md?plain=1#L16) | 9 | 1 | 0 | 131 |
-| [Embedded GPU stack](../research/embedded-gpus.md?plain=1#L17) | 2 | 2 | 0 | 137 |
-| [LVGL](../research/embedded-gpus.md?plain=1#L169) | 2 | 6 | 0 | 133 |
-| [embedded-graphics](../research/guest-memory.md?plain=1#L44) | 2 | 2 | 0 | 137 |
-| [U8g2](../research/guest-memory.md?plain=1#L50) | 1 | 1 | 0 | 139 |
-| [Crepuscularity](../research/rune.md?plain=1#L321) | 5 | 3 | 0 | 133 |
-| [FemtoVG](../research/supporting-crates-toolkits.md?plain=1#L310) | 4 | 0 | 0 | 137 |
-| [SWGL](../research/webrender.md?plain=1#L195) | 2 | 0 | 0 | 139 |
-| [TextKit](../research/fabric.md?plain=1#L68) | 1 | 0 | 0 | 140 |
-| [Android TextLayout](../research/fabric.md?plain=1#L69) | 1 | 0 | 0 | 140 |
-| [Fantom](../research/fabric.md?plain=1#L142) | 1 | 2 | 0 | 138 |
-| [DirectComposition](../research/windows-graphics.md?plain=1#L150) | 0 | 2 | 0 | 139 |
+| Inuit | 79 | 23 | 40 | 0 |
+| [Rune](../research/rune.md?plain=1#L1) | 19 | 4 | 4 | 115 |
+| [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 115 |
+| [GPUI](../research/gpui.md?plain=1#L3) | 18 | 11 | 3 | 110 |
+| [gpui-ce](../research/gpui.md?plain=1#L208) | 5 | 4 | 0 | 133 |
+| [Fabric](../research/fabric.md?plain=1#L3) | 8 | 6 | 5 | 123 |
+| [Halcyon](../research/halcyon.md?plain=1#L5) | 16 | 9 | 5 | 112 |
+| [Native UI](../research/vercel-native.md?plain=1#L3) | 18 | 27 | 3 | 94 |
+| [Vercel ui](../research/vercel-ui.md?plain=1#L3) | 1 | 4 | 9 | 128 |
+| [Clay](../research/clay.md?plain=1#L3) | 2 | 9 | 6 | 125 |
+| [Ghostty](../research/ghostty.md?plain=1#L3) | 7 | 2 | 3 | 130 |
+| [Slint](../research/supporting-crates-toolkits.md?plain=1#L280) | 14 | 7 | 0 | 121 |
+| [Iced](../research/supporting-crates-toolkits.md?plain=1#L357) | 8 | 1 | 1 | 132 |
+| [Makepad](../research/supporting-crates-toolkits.md?plain=1#L431) | 14 | 0 | 3 | 125 |
+| [Xilem](../research/supporting-crates-toolkits.md?plain=1#L5) | 0 | 2 | 0 | 140 |
+| [Skia](../research/skia.md?plain=1#L3) | 16 | 2 | 8 | 116 |
+| [Impeller](../research/impeller.md?plain=1#L4) | 9 | 7 | 10 | 116 |
+| [Rive Renderer](../research/rive-renderer.md?plain=1#L3) | 9 | 2 | 6 | 125 |
+| [WebRender](../research/webrender.md?plain=1#L3) | 15 | 1 | 4 | 122 |
+| [Vello compute](../research/supporting-crates-drawing.md?plain=1#L92) | 4 | 1 | 2 | 135 |
+| [Vello strips](../research/vello-sparse-strips.md?plain=1#L3) | 9 | 3 | 6 | 124 |
+| [tiny-skia](../research/supporting-crates-drawing.md?plain=1#L302) | 4 | 2 | 6 | 130 |
+| [Slug](../research/slug.md?plain=1#L3) | 7 | 1 | 4 | 130 |
+| [wgpu](../research/supporting-crates-drawing.md?plain=1#L7) | 4 | 0 | 3 | 135 |
+| [AccessKit](../research/supporting-crates-drawing.md?plain=1#L376) | 3 | 0 | 1 | 138 |
+| [Taffy](../research/supporting-crates-toolkits.md?plain=1#L64) | 3 | 1 | 3 | 135 |
+| [Parley](../research/supporting-crates-toolkits.md?plain=1#L146) | 4 | 1 | 1 | 136 |
+| [Fontique](../research/supporting-crates-toolkits.md?plain=1#L216) | 0 | 1 | 2 | 139 |
+| [HarfBuzz](../research/text-input.md?plain=1#L36) | 1 | 0 | 0 | 141 |
+| [HarfRust](../research/supporting-crates-toolkits.md?plain=1#L180) | 1 | 0 | 0 | 141 |
+| [Core Text](../research/text-input.md?plain=1#L58) | 3 | 0 | 0 | 139 |
+| [DirectWrite](../research/windows-graphics.md?plain=1#L176) | 2 | 1 | 0 | 139 |
+| [FreeType](../research/ghostty.md?plain=1#L21) | 1 | 0 | 0 | 141 |
+| [cosmic-text](../research/gpui.md?plain=1#L120) | 2 | 0 | 0 | 140 |
+| [Swash](../research/gpui.md?plain=1#L120) | 1 | 0 | 0 | 141 |
+| [rustybuzz](../research/halcyon.md?plain=1#L28) | 1 | 0 | 0 | 141 |
+| [Yoga](../research/fabric.md?plain=1#L48) | 1 | 1 | 0 | 140 |
+| [Core Animation](../research/core-animation.md?plain=1#L3) | 8 | 2 | 4 | 128 |
+| [Scenic / Flatland](../research/fuchsia-flatland.md?plain=1#L3) | 6 | 1 | 5 | 130 |
+| [Chromium cc / Viz](../research/chromium-viz.md?plain=1#L3) | 9 | 3 | 3 | 127 |
+| [Smithay](../research/linux-drm-compositors.md?plain=1#L5) | 2 | 0 | 3 | 137 |
+| [wlroots](../research/linux-drm-compositors.md?plain=1#L5) | 1 | 0 | 3 | 138 |
+| [DRM / KMS](../research/linux-drm-compositors.md?plain=1#L75) | 2 | 0 | 3 | 137 |
+| [Wayland](../research/presentation.md?plain=1#L49) | 3 | 0 | 0 | 139 |
+| [X11](../research/presentation.md?plain=1#L66) | 1 | 2 | 0 | 139 |
+| [Android / SurfaceFlinger](../research/android-graphics.md?plain=1#L12) | 5 | 4 | 0 | 133 |
+| [Windows / DXGI](../research/windows-graphics.md?plain=1#L16) | 9 | 1 | 0 | 132 |
+| [Embedded GPU stack](../research/embedded-gpus.md?plain=1#L17) | 2 | 2 | 0 | 138 |
+| [LVGL](../research/embedded-gpus.md?plain=1#L169) | 2 | 6 | 0 | 134 |
+| [embedded-graphics](../research/guest-memory.md?plain=1#L44) | 2 | 2 | 0 | 138 |
+| [U8g2](../research/guest-memory.md?plain=1#L50) | 1 | 1 | 0 | 140 |
+| [Crepuscularity](../research/rune.md?plain=1#L247) | 5 | 3 | 0 | 134 |
+| [FemtoVG](../research/supporting-crates-toolkits.md?plain=1#L310) | 4 | 0 | 0 | 138 |
+| [SWGL](../research/webrender.md?plain=1#L195) | 2 | 0 | 0 | 140 |
+| [TextKit](../research/fabric.md?plain=1#L68) | 1 | 0 | 0 | 141 |
+| [Android TextLayout](../research/fabric.md?plain=1#L69) | 1 | 0 | 0 | 141 |
+| [Fantom](../research/fabric.md?plain=1#L142) | 1 | 2 | 0 | 139 |
+| [DirectComposition](../research/windows-graphics.md?plain=1#L150) | 0 | 2 | 0 | 140 |
 
-Each column covers 141 capabilities. [Build order](#build-order) follows the tables.
+Each column covers 142 capabilities. [Build order](#build-order) follows the tables.
 
 **Read across one capability, not down the totals as a ranking.** The [studies](../research/README.md?plain=1#L7) ask different questions. A font library and a window system have little overlap. Each group starts with all its rows. Further tables repeat Inuit beside more references and omit rows where every other cell would be **?**. Count each row ID once per column.
 
@@ -101,6 +101,10 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 
 ## Drawing
 
+**Bitmap fonts at `695bb68` ([D21](#D21)).** Inuit [selects the first fallback that maps the character](../../crates/inuit-text/src/lib.rs#L475-L488). Apple Color Emoji supplies pictures without outlines, so [the outline produces an empty mask](../../crates/inuit-text/src/raster.rs#L72-L80) and [the scene skips it](../../crates/inuit-scene/src/lib.rs#L332-L335). When no face maps the character, Inuit keeps [the main font’s missing glyph](../../README.md?plain=1#L322-L327), a crossed box in Atlas’s example. Atlas now supplies Noto Emoji outlines, so the emoji appears in black and white.
+
+The colour path is written but has not landed. It decodes the PNGs in Apple’s `sbix` table and uses the existing [picture record](../../crates/inuit-scene/src/lib.rs#L104) on the [software painter](../../crates/inuit-soft/src/lib.rs#L140) and [Metal](../../crates/inuit-gpu/src/metal.rs#L394). The remaining change is to read the 192 MB font only when a screen needs an emoji. Partial reference marks below establish colour glyph drawing, not support for this specific font table.
+
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="D1"></a>D1 · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L170) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L41) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
@@ -113,6 +117,7 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 | <a id="D8"></a>D8 · Glyph rasterization | [S](../../crates/inuit-text/src/lib.rs#L806) | [S](../research/rune.md?plain=1#L112) | [S](../research/masonry.md?plain=1#L112) | [S](../research/gpui.md?plain=1#L119) | ? | ? | [S](../research/halcyon.md?plain=1#L28) | [S](../research/vercel-native.md?plain=1#L84) | ? |
 | <a id="D9"></a>D9 · Script shaping (character mapping and pair kerning only) | [P](../../crates/inuit-text/src/lib.rs#L16) | [S](../research/rune.md?plain=1#L112) | [S](../research/masonry.md?plain=1#L87) | [S](../research/gpui.md?plain=1#L119) | [S](../research/gpui.md?plain=1#L208) | ? | [S](../research/halcyon.md?plain=1#L28) | [M](../research/vercel-native.md?plain=1#L86) | [M](../research/vercel-ui.md?plain=1#L54) |
 | <a id="D10"></a>D10 · Fallback faces before wrapping on a host | [S](../../crates/inuit/tests/fonts.rs#L75) | ? | [P](../research/masonry.md?plain=1#L87) | [P](../research/gpui.md?plain=1#L121) | ? | ? | ? | ? | ? |
+| <a id="D21"></a>D21 · Colour emoji from a bitmap font without outlines | [M](../../crates/inuit-text/src/raster.rs#L72-L80) | ? | ? | [P](../research/gpui.md?plain=1#L87-L90) | ? | ? | ? | ? | ? |
 | <a id="D11"></a>D11 · Image filters such as blur | [M](../../crates/inuit-scene/src/lib.rs#L34) | [P](../research/rune.md?plain=1#L103) | ? | ? | [S](../research/gpui.md?plain=1#L210) | ? | ? | [S](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D12"></a>D12 · Group opacity | [M](../../crates/inuit-core/src/lower.rs#L1077) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D13"></a>D13 · Group transform beyond layout translation | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | [S](../research/masonry.md?plain=1#L31) | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L47) | ? |
@@ -132,6 +137,7 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 | [D5](#D5) · Shadows | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
 | [D6](#D6) · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | [P](../research/clay.md?plain=1#L40) | [S](../research/ghostty.md?plain=1#L56) | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | [S](../research/supporting-crates-toolkits.md?plain=1#L389) | ? | ? |
 | [D8](#D8) · Glyph rasterization | [S](../../crates/inuit-text/src/lib.rs#L806) | ? | [S](../research/ghostty.md?plain=1#L105) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | [S](../research/supporting-crates-toolkits.md?plain=1#L467) | ? |
+| [D21](#D21) · Colour emoji from a bitmap font without outlines | [M](../../crates/inuit-text/src/raster.rs#L72-L80) | ? | [P](../research/ghostty.md?plain=1#L112-L113) | ? | ? | ? | ? |
 | [D9](#D9) · Script shaping (character mapping and pair kerning only) | [P](../../crates/inuit-text/src/lib.rs#L16) | [M](../research/clay.md?plain=1#L33) | [S](../research/ghostty.md?plain=1#L136) | [S](../research/supporting-crates-toolkits.md?plain=1#L318) | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | [S](../research/supporting-crates-toolkits.md?plain=1#L467) | [P](../research/supporting-crates-toolkits.md?plain=1#L31) |
 | [D13](#D13) · Group transform beyond layout translation | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L389) | ? | ? |
 | [D14](#D14) · Custom drawable element type | [M](../../crates/inuit-core/src/lower.rs#L320) | [P](../research/clay.md?plain=1#L40) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L378) | [S](../research/supporting-crates-toolkits.md?plain=1#L448) | ? |
@@ -146,6 +152,7 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 | [D6](#D6) · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | [S](../research/skia.md?plain=1#L3) | ? | [S](../research/rive-renderer.md?plain=1#L129) | [S](../research/supporting-crates-drawing.md?plain=1#L209) | [S](../research/supporting-crates-drawing.md?plain=1#L114) | [S](../research/vello-sparse-strips.md?plain=1#L77) | [S](../research/supporting-crates-drawing.md?plain=1#L317) | ? |
 | [D7](#D7) · PNG and JPEG decoding (no interlaced or 16-bit PNG) | [P](../../crates/inuit-image/src/lib.rs#L96) | [S](../research/skia.md?plain=1#L52) | ? | ? | ? | ? | ? | ? | ? |
 | [D8](#D8) · Glyph rasterization | [S](../../crates/inuit-text/src/lib.rs#L806) | [S](../research/skia.md?plain=1#L164) | [S](../research/impeller.md?plain=1#L172) | [S](../research/rive-renderer.md?plain=1#L159) | [S](../research/supporting-crates-drawing.md?plain=1#L265) | [S](../research/supporting-crates-drawing.md?plain=1#L149) | [S](../research/vello-sparse-strips.md?plain=1#L105) | [M](../research/supporting-crates-drawing.md?plain=1#L339) | [S](../research/slug.md?plain=1#L38) |
+| [D21](#D21) · Colour emoji from a bitmap font without outlines | [M](../../crates/inuit-text/src/raster.rs#L72-L80) | ? | [P](../research/impeller.md?plain=1#L172-L175) | [P](../research/rive-renderer.md?plain=1#L161-L162) | ? | ? | ? | ? | ? |
 | [D9](#D9) · Script shaping (character mapping and pair kerning only) | [P](../../crates/inuit-text/src/lib.rs#L16) | [S](../research/skia.md?plain=1#L164) | [M](../research/impeller.md?plain=1#L165) | [M](../research/rive-renderer.md?plain=1#L165) | [M](../research/supporting-crates-drawing.md?plain=1#L261) | [M](../research/supporting-crates-drawing.md?plain=1#L157) | [M](../research/vello-sparse-strips.md?plain=1#L20) | [M](../research/supporting-crates-drawing.md?plain=1#L339) | [S](../research/slug.md?plain=1#L98) |
 | [D11](#D11) · Image filters such as blur | [M](../../crates/inuit-scene/src/lib.rs#L34) | [S](../research/skia.md?plain=1#L109) | [S](../research/impeller.md?plain=1#L126) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | [P](../research/supporting-crates-drawing.md?plain=1#L114) | [P](../research/vello-sparse-strips.md?plain=1#L152) | ? | ? |
 | [D12](#D12) · Group opacity | [M](../../crates/inuit-core/src/lower.rs#L1077) | [S](../research/skia.md?plain=1#L101) | [S](../research/impeller.md?plain=1#L126) | ? | ? | ? | [S](../research/vello-sparse-strips.md?plain=1#L77) | ? | ? |
@@ -650,6 +657,7 @@ Items 1–6 address the [desktop, phone and guest milestones](architecture.md#th
 | Priority and capability | Done when | Reference |
 |---|---|---|
 | 25. Shaping and reading order [D9](#D9) [L4](#L4) | Match joined Arabic, combining marks, ligatures and mixed-direction line breaks, including cluster offsets and fallback faces. | [HarfBuzz and Parley](../research/text-input.md?plain=1#L36) |
+| 25a. Bitmap emoji [D21](#D21) | A text-only screen never opens Apple Color Emoji. Add an emoji and compare its colours, baseline and advance on software and Metal. Keep the outline fallback when the bitmap font is absent. | [Rive glyph images](../research/rive-renderer.md?plain=1#L161-L162), [GPUI first use](../research/gpui.md?plain=1#L87-L93) |
 | 26. Grapheme editing [I8](#I8) | Caret, selection and deletion respect combining marks and joined emoji. Test both visual directions and guest byte offsets. | [Clusters and graphemes](../research/text-input.md?plain=1#L15) |
 | 27. Assistive technology [A3](#A3) [A4](#A4) [F21](#F21) | Expose image alternatives, control relationships, range, required state and edits on each host. Screen-reader activation targets the right row after reorder. | [AccessKit](../research/supporting-crates-drawing.md?plain=1#L394), [UI Automation](../research/windows-graphics.md?plain=1#L237) |
 | 28. Multiline fields [F11](#F11) | Wrap, insert a newline, move vertically and scroll the selection and composing range into view. | [Paragraph reflow](../research/text-input.md?plain=1#L48) |
