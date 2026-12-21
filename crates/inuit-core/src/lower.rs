@@ -231,9 +231,13 @@ struct Inherited {
     line_height: Option<Leading>,
 }
 
-#[derive(Clone, Copy)]
-enum Leading {
+/// What a class that names a leading gives: a number of points, or a multiple
+/// of the size of the font.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leading {
+    /// This many points.
     Points(f32),
+    /// This many times the size of the font.
     Multiple(f32),
 }
 
@@ -247,7 +251,8 @@ impl Leading {
 
 // Native writes both spacing values and font multiples to the same numeric
 // field. The retained class distinguishes even leading-px from leading-none.
-fn leading(class: &str) -> Option<Leading> {
+/// Reads a class that names a leading, as `leading-5` or `leading-[1.5]`.
+pub fn leading(class: &str) -> Option<Leading> {
     let value = class.strip_prefix("leading-")?;
     let height = match value {
         "none" => Leading::Multiple(1.0),
@@ -1530,7 +1535,9 @@ impl<'a> Lower<'a> {
 
 /// A border utility of a width: the sides it names, as a bit each, and its
 /// width in points. A colour or a style of border names no width.
-fn border(class: &str) -> Option<(u8, f32)> {
+/// Reads a class that names a border: the sides it names, as a bit each, and
+/// its width in points.
+pub fn border(class: &str) -> Option<(u8, f32)> {
     if class == "border" {
         return Some((0b1111, 1.0));
     }
@@ -1552,7 +1559,8 @@ fn border(class: &str) -> Option<(u8, f32)> {
 }
 
 /// The width a border utility names, in points.
-fn border_width(size: &str) -> Option<f32> {
+/// Reads the width a border utility names, in points.
+pub fn border_width(size: &str) -> Option<f32> {
     let points = match size {
         "" => 1.0,
         "0" => 0.0,
@@ -1568,7 +1576,9 @@ fn border_width(size: &str) -> Option<f32> {
 }
 
 /// Crepuscularity Native 0.7's radius scale. Bit zero is top left, then clockwise.
-fn rounding(class: &str) -> Option<(u8, f32)> {
+/// Reads a class that names a radius: the corners it names, as a bit each,
+/// and the radius in points.
+pub fn rounding(class: &str) -> Option<(u8, f32)> {
     if class == "rounded" {
         return Some((0b1111, 6.0));
     }

@@ -153,6 +153,13 @@ that library. Two libraries cannot both import one file, because the tests link
 them into one program and the linker would find each function of that file
 twice.
 
+With the compiler installed on this Mac a call is a branch to a fixed distance.
+So when the functions of a file call those of the file it imports, the binding
+of the first must name every function of both when no other binding names them:
+otherwise the linker removes the others and the calls end in other code. The
+binding of the class names of a style names all 23 functions that its library
+holds, for that reason.
+
 The build script also sets the configuration `inauguration_bytes` when a linked
 library calls `load8` or `store8`. The crate then lends it the two functions,
 for the first reason under [What Inauguration could not
@@ -1102,6 +1109,59 @@ cargo test -p inuit-core --test inauguration-decimal -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-decimal-guest -j 2 -- --nocapture
 ```
 
+### The class names of a style moved
+
+Three class names of a style in
+[`lower.rs`](../../crates/inuit-core/src/lower.rs) name a number: `leading`, as
+`leading-5` or `leading-[1.5]`, `border`, as `border-t-2` or `border-[3px]`, and
+`rounding`, as `rounded-lg` or `rounded-[4.5px]`. The functions `leading`,
+`border_width`, `border` and `rounding` read them. They are written again in
+[`inaug/style.in`](../../inaug/style.in), which imports
+[`inaug/decimal.in`](../../inaug/decimal.in) for the number in square brackets.
+They are bound by [`style.rs`](../../crates/inuit-inaug/src/style.rs) and
+compared with the Rust by
+[`inauguration-style.rs`](../../crates/inuit-core/tests/inauguration-style.rs).
+Every argument and every result is a whole number: a number of points or of
+pixels comes out as its 32 bits, and the one multiplication, by four, is done on
+the bits. So the file builds with the compiler installed on this Mac and a
+guest can run it. Inuit still reads its classes with the Rust.
+
+| Function in `inaug/style.in` | Gives 1, with | Gives 0 when |
+| --- | --- | --- |
+| `inuit-style-leading` | `out[0]` 1 for a number of points and 2 for a multiple of the size of the font, and `out[1]` the 32 bits of the number. | The class does not begin with `leading-`, or what follows names nothing and is not a decimal the Rust reads, or the number is not finite. |
+| `inuit-style-border-width` | `out[0]` the 32 bits of a width in points: nothing, `0`, `2`, `4` or `8`, or a decimal in square brackets, with `px` allowed, that is finite and not below zero. | For any other text. |
+| `inuit-style-border` | `out[0]` the sides as a bit each, and `out[1]` the 32 bits of the width. | The class is neither `border` nor one that begins with `border-`, or names a width that is not read. |
+| `inuit-style-rounding` | `out[0]` the corners as a bit each, and `out[1]` the 32 bits of the radius. | The class is neither `rounded` nor one that begins with `rounded-`, or names a size that is not read. |
+
+Each takes the class as a pointer and a length, two words at `out` and `room`
+words at `work`, which the reader of decimals uses. It gives -2 less than the
+room needed when fewer than 40 words are lent. It allocates nothing and writes
+nothing outside `out` and `work`.
+
+**How it is checked.** The Rust's own readers are the measure. The cases are in
+[`style_names.rs`](../../crates/inuit-core/tests/common/style_names.rs): every
+string of up to three characters over the letters, digits and signs that the
+names use, alone and after `leading-`, `border-` and `rounded-`; every side and
+corner with every size of the two scales and the forms near them; 400,000
+classes with a decimal in square brackets or plain; and longer names drawn from
+a fixed seed. Every class is asked of all four readers. The test compares
+2,784,984 calls, of which 302,212 read the class, and finds no difference in
+whether a class is read or in a word written. A port that takes a number of
+exactly two for points fails on `leading-[2]`, which the Rust reads as a
+multiple. The comparison passes with the installed compiler and with the newer
+one. Without the library the test prints one line and passes.
+
+With the installed compiler the port crashed on its second call, on a width of
+one digit. Only the binding of the class names named its own functions, so the
+linker removed the functions of the reader of decimals that they call, and a
+branch to a fixed distance ended in other code. The binding now names all 23
+functions that its library holds, and gives the reader of decimals from the
+same library.
+
+```sh
+cargo test -p inuit-core --test inauguration-style -j 2 -- --nocapture
+```
+
 ### What Inauguration could not do
 
 **For the Mac it cannot load or store one byte.** These two functions are the
@@ -1353,9 +1413,10 @@ of floats.
   makes a NaN quiet. In a function that takes the bits as integers the compiler
   builds the number of 64 bits from them itself, and such a number stays as it
   is. So 83,808 calls are left out on this Mac, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
-- **Every file builds with it and passes.** The thirteen files of `inaug/`
-  build, and their comparisons pass on this Mac and in the code of the guest
-  with the counts that their sections give.
+- **Every file builds with it and passes.** The fourteen files of `inaug/`
+  build, and their comparisons pass on this Mac with the counts that their
+  sections give. In the code of the guest they pass for every piece that has
+  run there.
 
 Three things are still open in both revisions, and none of them is new:
 
@@ -1449,8 +1510,9 @@ step 5, so are the draws that a later solid rectangle hides, which need the
 newer compiler too and pass on this Mac alone, because the object it writes for
 the guest uses the vector registers. The reader of a decimal, which the class
 names of a style in step 3 need before they can move, is written with whole
-numbers and passes in both. With the newer compiler all of them pass in both,
-as [above](#what-a-newer-compiler-gives). Their Rust stays until the check
+numbers and passes in both. So are the class names that name a leading, a
+border and a radius, which stand on that reader and pass on this Mac. With the
+newer compiler all of them pass in both, as [above](#what-a-newer-compiler-gives). Their Rust stays until the check
 has passed in the guest itself.
 
 ## How a step is checked
