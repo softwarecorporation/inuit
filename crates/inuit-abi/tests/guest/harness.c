@@ -123,11 +123,19 @@ typedef Word Move(Bytes, Word, Word, Word, Word, Word, Word *, Word *);
 typedef Word Select(Bytes, Word, Word, Word, Word *, Word *);
 typedef Word Boundary(Bytes, Word, Word);
 typedef uint32_t Entry(const Request *, Word *);
+typedef Word JsonString(Bytes, Word, Word, Word *, Word *, Word *);
+typedef Word ScratchStart(Word *, uint8_t *, Word);
+typedef uint8_t *ScratchAlloc(Word *, Word, Word, Word *);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
-    "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry"
+    "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
+    "inuit-json-string"
 };
+
+// Kind 7 reads one string of JSON in an arena that the harness lends. Its case
+// does not fit `Case`, so it has a loop of its own.
+enum { JSON = 7 };
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -168,6 +176,86 @@ static int64_t call(void *fn, uint32_t kind, Case c, Bytes text, Bytes inserted,
     }
 }
 
+// A case of kind 7. The string is read at `at` of the document, in an arena of
+// `room` bytes that holds the same bytes as the file gives, after `before_count`
+// blocks of `before_len` bytes, aligned to `before_align`, are taken from it.
+// The last two words of the header are 0.
+typedef struct {
+    uint32_t at, source_len, room, before_count, before_len, before_align, reserved, reserved2;
+} JsonCase;
+_Static_assert(sizeof(JsonCase) == 32, "guest json case layout");
+
+// What the call must give. `base` says where the string lies: 0 nowhere, with
+// a size in `length`; 1 in the document at `offset`; 2 in the arena at `offset`;
+// 3 nothing written to `out` at all.
+typedef struct {
+    int64_t returned;
+    Word base, offset, length, after, used;
+} JsonResult;
+_Static_assert(sizeof(JsonResult) == 48, "guest json result layout");
+
+// Runs the cases of kind 7 and returns 1 when any of them differs. The arena is
+// a block of `room` bytes, as malloc aligns it, under the three words that
+// inuit-scratch-start sets up.
+static int json_cases(Span object, Span cases, uint32_t count) {
+    ScratchStart *start = (ScratchStart *)load(object, "inuit-scratch-start");
+    ScratchAlloc *alloc = (ScratchAlloc *)load(object, "inuit-scratch-alloc");
+    JsonString *string = (JsonString *)load(object, functions[JSON]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        JsonCase c;
+        JsonResult expected;
+        memcpy(&c, take(&cases, sizeof c), sizeof c);
+        Bytes source = take(&cases, c.source_len);
+        Bytes before = take(&cases, c.room);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        Bytes after = take(&cases, c.room);
+        uint8_t *block = malloc(c.room ? c.room : 1);
+        if (!block) fail("cannot allocate the arena");
+        if (c.room) memcpy(block, before, c.room);
+        Word arena[3];
+        start(arena, block, c.room);
+        for (uint32_t taken = 0; taken < c.before_count; ++taken) {
+            Word needed = 0;
+            if (!alloc(arena, c.before_len, c.before_align, &needed)) {
+                char message[160];
+                snprintf(message, sizeof message, "inuit-json-string case %u: an arena of %u bytes lacks "
+                         "block %u of %u that the Rust took", i + 1, c.room, taken + 1, c.before_count);
+                fail(message);
+            }
+        }
+        Word out[2] = {UINT64_MAX, UINT64_MAX}, named = UINT64_MAX;
+        Word returned = string(source, c.source_len, c.at, arena, &named, out);
+        Word used = arena[2] - arena[0];
+        int same = returned == (Word)expected.returned && named == expected.after && used == expected.used;
+        switch (expected.base) {
+        case 0: same = same && out[0] == 0 && out[1] == expected.length; break;
+        case 1: same = same && out[0] == (Word)source + expected.offset && out[1] == expected.length; break;
+        case 2: same = same && out[0] == (Word)block + expected.offset && out[1] == expected.length; break;
+        case 3: same = same && out[0] == UINT64_MAX && out[1] == UINT64_MAX; break;
+        default: fail("a case of kind 7 gives a base that is not 0 to 3");
+        }
+        size_t at = 0;
+        while (at < c.room && block[at] == after[at]) ++at;
+        if (!same || at != c.room) {
+            if (++differed == 1) {
+                fprintf(stderr, "%s case %u (at %u, source_len %u, room %u, before %u of %u aligned %u): "
+                        "got (%" PRIu64 ", out %" PRIu64 " and %" PRIu64 ", after %" PRIu64 ", used %" PRIu64 "), "
+                        "expected (%" PRId64 ", base %" PRIu64 " offset %" PRIu64 " length %" PRIu64 ", "
+                        "after %" PRIu64 ", used %" PRIu64 ")\n",
+                        functions[JSON], i + 1, c.at, c.source_len, c.room, c.before_count, c.before_len,
+                        c.before_align, returned, out[0], out[1], named, used, expected.returned,
+                        expected.base, expected.offset, expected.length, expected.after, expected.used);
+                if (at < c.room) fprintf(stderr, "arena[%zu] was %02x, expected %02x\n", at, block[at], after[at]);
+            }
+        }
+        free(block);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, JSON, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -176,6 +264,7 @@ int main(int argc, char **argv) {
     memcpy(&kind, take(&cases, 4), 4);
     memcpy(&count, take(&cases, 4), 4);
     if (kind >= sizeof functions / sizeof *functions) fail("unknown kind");
+    if (kind == JSON) return json_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

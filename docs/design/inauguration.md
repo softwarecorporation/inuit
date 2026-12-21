@@ -282,6 +282,24 @@ code, the same byte that the result names, every byte of the string, the same
 place for the string and the same bytes in the whole arena afterwards. Without
 the library the test prints one line and passes.
 
+**In the code of the guest.** The same code is compared again as the compiler
+writes it for `x86_64-unknown-none`, in
+[`inauguration-json-guest.rs`](../../crates/inuit-abi/tests/inauguration-json-guest.rs).
+It uses the harness under
+[The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
+reads a case of this piece in its kind 7: the document, the bytes of the
+arena before the call, the blocks to take first, and what the Rust gave. The
+guest's object holds the functions of the arena too, because `json.in` imports
+`scratch.in`, and the harness sets the arena up with them. One case in sixteen
+is read, which keeps the file of cases small: 81,231 cases, with no difference
+in the code, in the place of the string, in the byte the result names, in the
+bytes handed out or in any byte of the arena.
+
+Both tests draw their cases and the answer of the Rust from one module,
+[`json_string.rs`](../../crates/inuit-core/tests/common/json_string.rs), so
+they cannot drift apart. Without the compiler `in`, or on a machine that cannot
+run a program of x86_64, the test of the guest prints one line and passes.
+
 The check of UTF-8 is written twice, as `edit-utf8` in `edit.in` and as
 `json-utf8` in `json.in`. Two libraries cannot share a function: each can hold
 it only by importing the same file, and the tests link both libraries into one
@@ -289,6 +307,7 @@ program, where the function would be defined twice.
 
 ```sh
 cargo test -p inuit-core --test inauguration-json -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-json-guest -j 2 -- --nocapture
 ```
 
 ### The entry of the guest moved too
@@ -538,10 +557,10 @@ Space in a guest with no operating system.
 
 The editing of a field, the colours, the working memory and the strings of the
 JSON reader in step 3 are written in Inauguration, and so is the entry of the
-guest for the editing, which is in
-`inuit-abi` in step 6. They pass the check of numbers on the Mac. The editing and
-its entry pass it in the code of the guest too. Their Rust stays until the check
-has passed in the guest itself.
+guest for the editing, which is in `inuit-abi` in step 6. They pass the check of
+numbers on the Mac. The editing, its entry and the strings of the JSON reader
+pass it in the code of the guest too. Their Rust stays until the check has
+passed in the guest itself.
 
 ## How a step is checked
 
