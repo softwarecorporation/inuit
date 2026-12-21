@@ -83,6 +83,7 @@ pub fn read_for_cache<'a>(
         pictures: ScratchVec::new(scratch)?,
         context,
         scale,
+        template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
         inherited: Inherited::default(),
         direct: context.field("inuit").is_none(),
     };
@@ -191,6 +192,7 @@ struct Lower<'a> {
     pictures: ScratchVec<'a, crate::tree::Image<'a>>,
     context: Json<'a>,
     scale: f32,
+    template: bool,
     /// What the nodes around this one have said about text, which reaches the
     /// text inside them as a stylesheet's do.
     inherited: Inherited,
@@ -1266,6 +1268,11 @@ impl<'a> Lower<'a> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(Style, Inherited), ReadError> {
         let mut style = Style::plain_text(self.scale);
+        // Crepus flex items shrink by default. Bare View IR retains its
+        // content-sized rows unless it explicitly requests shrink.
+        if self.template {
+            style.flex_shrink = 1.0;
+        }
         let mut named = Inherited::default();
         // Apply host overrides last, before defaults and text inheritance.
         let mut padded = false;
@@ -1397,12 +1404,7 @@ impl<'a> Lower<'a> {
                 b"borderWidth" => style.border_width = length(self, value)?,
                 b"borderColor" => style.border_color = color(value)?,
                 b"flexGrow" => style.flex_grow = factor(self, value)?,
-                b"flexShrink" => {
-                    style.flex_shrink = factor(self, value)?;
-                    if style.flex_shrink != 0.0 {
-                        self.undrawn(at, name, scratch)?;
-                    }
-                }
+                b"flexShrink" => style.flex_shrink = factor(self, value)?,
                 b"alignSelf" => style.align_self = Some(self.align_of(source, "alignSelf", at, Align::Start)?),
                 b"overflowHidden" => style.clip = truth(value),
                 b"hidden" => style.hidden = truth(value),
@@ -1853,6 +1855,7 @@ mod tests {
             pictures: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             context: Json::Null,
             scale: 1.0,
+            template: false,
             inherited: Inherited::default(),
             direct: true,
         };

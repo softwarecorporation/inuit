@@ -1,0 +1,53 @@
+use inuit_core::{math::Rect, read_view_ir, scratch::Scratch};
+use inuit_layout::layout;
+use inuit_text::{Face, SingleFace};
+
+fn sizes(axis: &str, children: &str, room: f32) -> Vec<Rect> {
+    let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"{axis}","spacing":8,"children":[{children}]}}]}}"#);
+    let mut memory = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut memory);
+    let screen = read_view_ir(ir.as_bytes(), None, 1.0, &mut scratch).unwrap();
+    assert!(screen.warnings.is_empty(), "{:?}", screen.warnings);
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let laid = layout(&screen, room, room, &mut SingleFace(&face), &mut scratch).unwrap();
+    assert!(laid.warnings.is_empty(), "{:?}", laid.warnings);
+    laid.nodes[2..].iter().map(|n| n.rect).collect()
+}
+
+#[test]
+fn flex_one_grows_and_shrinks_beside_a_fixed_child() {
+    let children = r#"{"kind":"stack","axis":"column","style":{"width":80,"flexGrow":1,"flexShrink":1}},
+                      {"kind":"stack","axis":"column","style":{"width":40,"flexShrink":0}}"#;
+    for room in [108.0, 148.0] {
+        let r = sizes("row", children, room);
+        assert_eq!((r[0].w, r[1].x, r[1].w), (room - 48.0, room - 40.0, 40.0));
+    }
+}
+
+#[test]
+fn a_column_weights_shrink_by_both_size_and_factor() {
+    let r = sizes("column", r#"{"kind":"stack","axis":"row","style":{"height":90,"flexShrink":1}},
+                               {"kind":"stack","axis":"row","style":{"height":30,"flexShrink":0.5}}"#, 100.0);
+    // The 28 points come from the children in a 90:15 ratio.
+    assert_eq!((r[0].h, r[1].h, r[1].bottom()), (66.0, 26.0, 100.0));
+}
+
+#[test]
+fn a_minimum_passes_the_remaining_shortage_to_the_other_child() {
+    let r = sizes("row", r#"{"kind":"stack","axis":"column","style":{"width":80,"minWidth":75,"flexShrink":1}},
+                            {"kind":"stack","axis":"column","style":{"width":80,"flexShrink":1}}"#, 128.0);
+    assert_eq!((r[0].w, r[1].w), (75.0, 45.0));
+}
+
+#[test]
+fn a_word_keeps_its_width_unless_the_text_allows_truncation() {
+    let row = |clamp| sizes("row", &format!(r#"{{"kind":"text","content":"Approval","style":{{"flexShrink":1,"lineClamp":{clamp}}}}},
+        {{"kind":"stack","axis":"column","style":{{"width":100,"flexShrink":1}}}}"#), 108.0);
+    let full = row(0);
+    let cut = row(1);
+    assert!(full[0].w > 60.0 && cut[0].w < 50.0);
+    assert_eq!(full[0].h, cut[0].h);
+    assert!((full[1].right() - 108.0).abs() < 0.01);
+    assert!((cut[1].right() - 108.0).abs() < 0.01);
+}

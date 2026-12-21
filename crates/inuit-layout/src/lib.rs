@@ -1,8 +1,8 @@
 //! Gives every node of a screen its rectangle.
 //!
 //! A stack lays its children out along its main axis with a gap between them.
-//! A child with a fixed size keeps it. A child that grows shares out the room
-//! that is left. Every other child is as large as its content. Across the main
+//! Children start at their named size or the size of their content. They share
+//! spare room by grow factor and a shortage by shrink factor times size. Across the main
 //! axis a child sits at the start, in the middle, at the end, or it stretches
 //! to the full width or height.
 //!
@@ -253,6 +253,35 @@ struct Child {
     grow: f32,
 }
 
+/// Freeze children at their minima and divide the remaining shortage again.
+/// Until a child freezes, its main size is still its original basis. Multiply
+/// in f64 so even a large finite factor times a size stays finite.
+fn shrink_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut deficit: f32) -> f32 {
+    let weight = |child: &Child, factor: f32| f64::from(child.main) * f64::from(factor);
+    loop {
+        let total: f64 = plan.iter().zip(limits.iter()).map(|(c, &(_, factor))| weight(c, factor)).sum();
+        if total == 0.0 {
+            return deficit;
+        }
+        let fraction = f64::from(deficit) / total;
+        let mut frozen = false;
+        for (child, (min, factor)) in plan.iter_mut().zip(limits.iter_mut()) {
+            if *factor > 0.0 && fraction * weight(child, *factor) >= f64::from(child.main - *min) {
+                deficit -= child.main - *min;
+                child.main = *min;
+                *factor = 0.0;
+                frozen = true;
+            }
+        }
+        if !frozen {
+            for (child, &(_, factor)) in plan.iter_mut().zip(limits.iter()) {
+                child.main -= (fraction * weight(child, factor)) as f32;
+            }
+            return 0.0;
+        }
+    }
+}
+
 struct Placer<'p, 'a, T: TextMeasurer> {
     screen: &'p Screen<'p>,
     nodes: &'p mut [LayoutNode<'a>],
@@ -405,20 +434,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         Ok(())
     }
 
-    /// True when a text child had to break inside a word to fit the room a row
-    /// offered it: its longest word, with the room around the text, is wider
-    /// than that room.
-    fn broke_a_word(&self, index: u32, left: Option<f32>) -> bool {
-        let Some(room) = left else { return false };
-        let Some(node) = self.node(index) else { return false };
-        if node.kind != Kind::Text {
-            return false;
-        }
-        let padding = inset(&node.style).horizontal();
-        if let Some(min_width) = self.memo.get(index as usize).and_then(|entry| entry.min_width) {
-            return min_width + padding > room + 0.01;
-        }
-        self.nodes.get(index as usize).is_some_and(|entry| entry.text.is_some_and(|laid| laid.min_width + padding > room + 0.01))
+    /// The longest word survives a cached measurement even when no glyphs
+    /// have been placed for this frame yet.
+    fn longest_word(&self, index: u32) -> f32 {
+        let at = index as usize;
+        self.memo.get(at).and_then(|m| m.min_width)
+            .or_else(|| self.nodes.get(at)?.text.map(|t| t.min_width)).unwrap_or(0.0)
     }
 
     /// Measures a node under constraints and remembers its size. The node is
@@ -862,6 +883,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let count = children.len();
         let plan = scratch.filled(count, Child { index: 0, main: 0.0, grow: 0.0 })?;
         let sizes = scratch.filled(count, (0.0f32, 0.0f32))?;
+        let shrink = !scrollable && !(row && style.wrap) && inner_main.is_some()
+            && children.clone().any(|i| self.node(i).is_some_and(|n| n.style.flex_shrink > 0.0));
 
         // First pass: the size each child starts with along the main axis.
         // A child that keeps the size of its content is measured before a
@@ -904,7 +927,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     // to the next one, so it is measured against a whole line
                     // and keeps its own width and height there.
                     let left = inner_main.filter(|_| !scrollable).map(|room| {
-                        if row && node.style.wrap {
+                        // Measure siblings against the same width before dividing
+                        // a shortage. Otherwise the last text pays for it all.
+                        let fills = child.style.width == Size::Fill || (child.style.flex_grow > 0.0 && child.kind != Kind::Text);
+                        if row && (node.style.wrap || (shrink && !fills)) {
                             room
                         } else {
                             (room - used - main_gap * gaps(count)).max(0.0)
@@ -922,7 +948,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     // left is not broken to fit there. It is measured against the
                     // whole row instead, and the row continues on a new line for it,
                     // as a row that wraps does.
-                    if row && self.broke_a_word(child_index, left) {
+                    if row && child.kind == Kind::Text && child.style.line_clamp == 0
+                        && left.is_some_and(|room| self.longest_word(child_index) + inset(&child.style).horizontal() > room + 0.01)
+                    {
                         let whole = inner_main.map_or(Constraint::Content, Constraint::AtMost);
                         size = self.measure(child_index, width_of(axis, whole, cross), height_of(axis, whole, cross), scratch)?;
                         continues = true;
@@ -967,6 +995,38 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         child.main += left * child.grow / growing;
                     }
                 }
+            } else if left < -0.01 && shrink {
+                // Borrow the second pass's storage for the minimum and
+                // shrink factor. Padding and gaps cannot give up space.
+                for (item, slot) in plan.iter().zip(sizes.iter_mut()) {
+                    let Some(child) = self.node(item.index) else { continue };
+                    let s = child.style;
+                    let basis = if row { s.width } else { s.height };
+                    if s.flex_shrink == 0.0 || item.main == 0.0 || basis == Size::Fit {
+                        continue;
+                    }
+                    let mut min = if row {
+                        s.min_width.max(inset(&s).horizontal())
+                    } else {
+                        s.min_height.max(inset(&s).vertical())
+                    };
+                    if child.kind == Kind::Text && !s.clip {
+                        if row && s.line_clamp == 0 {
+                            if fixed(s.width).is_some() {
+                                self.measure(item.index, Constraint::Fixed(item.main), Constraint::Content, scratch)?;
+                            }
+                            min = min.max(self.longest_word(item.index) + inset(&s).horizontal());
+                        } else if !row {
+                            let cross = self.cross(child, node, stack_cross, inner_cross);
+                            min = min.max(self.measure(item.index, cross, Constraint::Content, scratch)?.1);
+                        }
+                    }
+                    if min < item.main {
+                        *slot = (min, s.flex_shrink);
+                    }
+                }
+                let deficit = shrink_children(plan, sizes, -left);
+                continues = row && deficit > 0.01 && plan.iter().any(|item| self.node(item.index).is_some_and(|n| n.kind == Kind::Text));
             }
         }
 
