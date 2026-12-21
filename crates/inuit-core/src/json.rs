@@ -301,7 +301,12 @@ impl<'a> Reader<'a> {
             self.pos += 1;
         }
         let mut parts = Parts::default();
+        // A zero may begin the integer part only when no digit follows it there.
+        let leading_zero = self.peek() == Some(b'0');
         while let Some(byte) = self.digit() {
+            if leading_zero && parts.any {
+                return Err(JsonError::Syntax(self.pos));
+            }
             parts.keep(u64::from(byte - b'0'), false);
             self.pos += 1;
         }
@@ -341,6 +346,10 @@ impl<'a> Reader<'a> {
         let mut value = parts.mantissa as f64;
         for _ in 0..parts.scale.unsigned_abs().min(400) {
             value = if parts.scale > 0 { value * 10.0 } else { value / 10.0 };
+        }
+        // A number too large for a float holds no value the reader can keep.
+        if !value.is_finite() {
+            return Err(JsonError::Syntax(self.pos));
         }
         Ok(if negative { -value } else { value })
     }
@@ -433,6 +442,23 @@ mod tests {
             assert!(read(source, &mut []).is_err(), "{source}");
         }
         assert!(matches!(err("1 2"), JsonError::Trailing));
+    }
+
+    #[test]
+    fn a_zero_starts_the_integer_part_only_on_its_own() {
+        for source in ["01", "-00", "00.5", "-01e2"] {
+            assert!(matches!(err(source), JsonError::Syntax(_)), "{source}");
+        }
+        assert_eq!(num("0e2"), 0.0);
+        assert_eq!(num("0.5"), 0.5);
+    }
+
+    #[test]
+    fn a_number_too_large_for_a_float_is_refused() {
+        for source in ["1e400", "-1E+400", "1e100000"] {
+            assert!(matches!(err(source), JsonError::Syntax(_)), "{source}");
+        }
+        assert!(num("1e308").is_finite());
     }
 
     #[test]
