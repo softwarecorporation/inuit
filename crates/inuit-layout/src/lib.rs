@@ -674,8 +674,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
         let mut top = 0.0f32;
+        // A row with no children has one line that holds nothing: its range of
+        // children is empty, so no child is placed.
         for (first, count, tallest) in lines.as_slice().iter().copied() {
-            let count = count.max(1);
             let used = (first..first + count).map(main_of).sum::<f32>();
             let leftover = (room - used - node.spacing * gaps(count)).max(0.0);
             let mut cursor = match node.justify {
