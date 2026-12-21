@@ -92,16 +92,16 @@ on a machine that other projects were building on. The companion screen is
 
 | Stage of the companion screen | Time | What it does |
 | --- | --- | --- |
-| lower | 109 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
-| read | 19 µs | Reads View IR with its context and resolves every binding. |
-| layout | 253 µs | Gives every node a rectangle. |
-| records | 816 µs | Writes the drawing records and makes glyph masks from empty working memory. |
-| paint | 599 µs | Fills the pixels with the processor alone. |
-| render | 1.72 ms | A whole frame of a guest: read, layout, records and paint. |
-| frame | 260 µs | `Host::frame` lays out the whole screen and writes records with a warm glyph atlas. |
-| changed | 24.6 µs | `set_data` through delivery of the new records for one changed row in a live screen. |
-| metal | 22 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
-| gpu | 446 µs | The wait for the graphics processor to finish. A window does not wait, because it makes the next frame meanwhile. |
+| lower | 94 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
+| read | 15 µs | Reads View IR with its context and resolves every binding. |
+| layout | 220 µs | Gives every node a rectangle. |
+| records | 710 µs | Writes the drawing records and makes glyph masks from empty working memory. |
+| paint | 500 µs | Fills the pixels with the processor alone. |
+| render | 1.59 ms | A whole frame of a guest: read, layout, records and paint. |
+| frame | 230 µs | `Host::frame` lays out the whole screen and writes records with a warm glyph atlas. |
+| changed | 23 µs | `set_data` through delivery of the new records for one changed row in a live screen. |
+| metal | 19 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
+| gpu | 409 µs | The wait for the graphics processor to finish. A window does not wait, because it makes the next frame meanwhile. |
 
 ![How drawing the companion screen changed from one revision to the next](docs/benchmarks/improvement.svg)
 
@@ -110,7 +110,7 @@ on a machine that other projects were building on. The companion screen is
 screen, because it computed the coverage of every pixel of every rectangle,
 even the opaque middle of one. It now fills that middle in whole spans and
 leaves the per-pixel work to the edges. Painting fell from 11.0 milliseconds to
-0.56, and a whole frame of a guest from 11.9 to 1.9.
+0.5, and a whole frame of a guest from 11.9 to 1.6.
 
 **Keeping pages saved most of Metal's time.** The Metal backend used to make a
 new texture for every page of glyph masks and every picture on each frame, and
@@ -121,16 +121,16 @@ for the companion screen, and from 367 to 14 for the keycap.
 **An unchanged frame costs almost nothing.** A guest that keeps a cache between
 frames, as [`guest-cache.md`](docs/design/guest-cache.md) describes, does not
 read or lay out a screen again when its data has not changed: 33 microseconds
-for the companion screen, against 1.9 milliseconds for a frame built from empty
+for the companion screen, against 1.6 milliseconds for a frame built from empty
 memory. The program `crates/inuit-abi/examples/frame.rs` measures these.
 
 **A live screen keeps unchanged rows.** The `changed` benchmark alternates
 “Ridge map” and “Ridge map!” in the companion's second row, and an empty query
 and “f” in the focused panel. It warms both states, then times `set_data` and
 `ScreenFrames::frame` together, including field synchronization and excluding
-paint and presentation. The shortest time fell from **264.0 to 24.6 µs** on
-the companion and **48.4 to 17.1 µs** on the panel (`5c5061f` and `incremental`
-in the history). Reading the documents still costs time on every changed frame.
+paint and presentation. The shortest time fell from **264 to 23 µs** on
+the companion and **48 to 17 µs** on the panel (`5c5061f` and `95f40c1` in the
+history). Reading the documents still costs time on every changed frame.
 
 To measure again and add a revision to the history:
 
