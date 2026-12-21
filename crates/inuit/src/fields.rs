@@ -217,6 +217,18 @@ impl Fields {
         Ok(())
     }
 
+    /// The state of the field that has the focus, for a keyboard, with its
+    /// positions in UTF-16 units of its text. `None` when no field has the
+    /// focus.
+    pub fn field(&self) -> Option<inuit_window::Field> {
+        self.focused.as_ref().map(|focused| inuit_window::Field {
+            text: focused.text.clone(),
+            caret: units(&focused.text, focused.selection.caret),
+            anchor: units(&focused.text, focused.selection.anchor),
+            marked: focused.marked.map(|(start, end)| (units(&focused.text, start), units(&focused.text, end))),
+        })
+    }
+
     /// Writes the state of the focused field into the context that binds the
     /// screen: its text at its binding, so that every node bound to the same
     /// value shows it, and its caret under `inuit.fields`, where the reader of
@@ -239,6 +251,12 @@ impl Fields {
             fields.insert(focused.key.clone(), state);
         }
     }
+}
+
+/// How many UTF-16 units the first `byte` bytes of a text take. A byte that
+/// does not start a character in the text counts the whole text.
+fn units(text: &str, byte: usize) -> usize {
+    text.get(..byte).unwrap_or(text).encode_utf16().count()
 }
 
 /// The states of the fields the context holds, under `inuit.fields`, made when

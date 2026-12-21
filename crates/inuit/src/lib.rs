@@ -801,6 +801,10 @@ mod live {
             updates.data.is_some() || updates.reveal.is_some()
         }
 
+        fn field(&self) -> Option<inuit_window::Field> {
+            self.fields.field()
+        }
+
         fn frame(
             &mut self,
             width: f32,
