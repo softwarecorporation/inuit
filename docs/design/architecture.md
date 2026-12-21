@@ -476,6 +476,8 @@ it needs.
    A size, a weight, a family or a colour named on a box reaches the text
    inside it, as `font-semibold` or `text-red-500` on a box does in a
    stylesheet, unless the text names its own.
+   An empty input shows its placeholder also when the lowering keeps a
+   placeholder bound to the data as the label of the field.
    An input that has the focus also shows its caret, its selection and the
    text an input method is composing. Whoever draws the screen keeps that state,
    and says where the caret is through the context, which the reader already

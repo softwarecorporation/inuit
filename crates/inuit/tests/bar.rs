@@ -64,3 +64,13 @@ fn the_search_field_is_as_tall_as_its_padding_and_its_line() {
     let body = elements(&tree).into_iter().find(|e| e["key"] == "body").unwrap();
     assert!((rect(body)[1] - 68.0).abs() < 0.01 && (rect(body)[3] - 358.0).abs() < 0.01, "{:?}", rect(body));
 }
+
+#[test]
+fn an_empty_search_field_shows_the_placeholder_its_data_holds() {
+    let tree = drawn(BAR, include_bytes!("../../../examples/bar/empty.json"), 620.0, 520.0).tree;
+    let field = elements(&tree).into_iter().find(|e| e["key"] == "search").unwrap();
+    assert_eq!(field["text"], "Search for apps and commands…", "the placeholder is bound to the data");
+    let tree = drawn(BAR, include_bytes!("../../../examples/bar/actions.json"), 620.0, 520.0).tree;
+    let field = elements(&tree).into_iter().find(|e| e["key"] == "search").unwrap();
+    assert_eq!(field["text"], "sa", "a query is shown in place of the placeholder");
+}
