@@ -226,6 +226,11 @@ it needs.
    `items.1`. It draws stacks, text, buttons, spacers, dividers, scrolling
    boxes, lists, and an input with its value or its
    placeholder, and a picture. It refuses any other kind of node by name.
+   A binding that the data does not hold draws nothing for the node that
+   reads it: an empty text, no rows from a loop, no picture. A bar is shown
+   with data that changes shape, before its first search and after it. A
+   screen is refused only when its data is not one JSON object, or when a
+   binding is not a plain path.
    A size, a weight, a family or a colour named on a box reaches the text
    inside it, as `font-semibold` or `text-red-500` on a box does in a
    stylesheet, unless the text names its own.
