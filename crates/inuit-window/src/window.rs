@@ -27,7 +27,7 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions as Tracking};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityTextFieldRole,
+    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityStaticTextRole, NSAccessibilityTextFieldRole,
     NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityPostNotification,
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard,
     NSPasteboardTypeString, NSTextInputClient, NSView, NSWindow, NSWindowStyleMask,
@@ -275,11 +275,13 @@ impl InputView {
             // live NSView and a text field's value is an NSString.
             unsafe {
                 element.setAccessibilityParent(Some(self));
-                element.setAccessibilityRole(Some(if control.role == inuit_core::tree::Role::Input {
-                    NSAccessibilityTextFieldRole
-                } else {
-                    NSAccessibilityButtonRole
-                }));
+                let role = match control.role {
+                    inuit_core::tree::Role::Input => NSAccessibilityTextFieldRole,
+                    // Text is read by a screen reader and has no action.
+                    inuit_core::tree::Role::Text => NSAccessibilityStaticTextRole,
+                    _ => NSAccessibilityButtonRole,
+                };
+                element.setAccessibilityRole(Some(role));
                 if let Some(value) = &control.value {
                     element.setAccessibilityValue(Some(&NSString::from_str(value)));
                 }
