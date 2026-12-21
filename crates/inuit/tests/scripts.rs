@@ -68,6 +68,22 @@ fn a_script_keeps_the_edit_of_a_field_when_it_moves_to_another() {
 }
 
 #[test]
+fn a_tap_that_names_a_node_by_its_key_reaches_that_node() {
+    // The iOS companion writes a tap with the key of the node and the time it
+    // was made, and a script may leave the type out.
+    let (lines, tree) = script(
+        "taps",
+        json!([{ "type": "tap", "key": "save", "t": 0.1 }, { "key": "save" }, { "type": "tap", "key": "search" }]),
+    );
+    assert_eq!(lines, [
+        json!({ "event": "save", "key": "save", "path": "screen/#0/save", "type": "event" }),
+        json!({ "event": "save", "key": "save", "path": "screen/#0/save", "type": "event" }),
+        json!({ "hit": false, "key": "search", "type": "tap" }),
+    ]);
+    assert!(tree.is_none(), "a tap changes nothing that the screen must be drawn again to show");
+}
+
+#[test]
 fn a_tap_after_an_edit_is_taken_where_the_edit_drew_the_screen() {
     let long = "a query long enough to wrap over several lines and move the button below it";
     let rect = |tree: &Value, key: &str| element(tree, key)["rect"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect::<Vec<_>>();

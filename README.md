@@ -246,6 +246,10 @@ cargo run -p inuit -- render screen.json --context context.json --snap screen.pn
 cargo run -p inuit -- render examples/field/Search.inui --context examples/field/context.json \
   --script examples/field/type-files.json --after field-after.png --after-tree field-after.json
 
+# A tap in a script names its node by key, as the iOS companion sends it
+echo '[{"type":"tap","key":"items[1]"}]' > tap.json
+cargo run -p inuit -- render examples/companion/CompanionScreen.inui --context examples/companion/context.json --script tap.json
+
 # The companion screen in a window on macOS, drawn with Metal. A click in the
 # window prints the line a tap prints. A click on an input gives it the focus,
 # and each change of its text prints a line. Escape closes the window.

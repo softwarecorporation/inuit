@@ -471,7 +471,9 @@ it needs.
    or a graphics processor with its own backend.
 
 A script replays input on the laid-out screen. A tap is taken at the centre of
-the node a key names. The topmost node under the point is found, and the
+the node a key names. A step that names a node or a point is a tap unless it
+says `type`, `press` or `paste`, and a step that says `"type":"tap"` is a tap
+as well. The topmost node under the point is found, and the
 nearest node above it that reports an event gives its event string. A step may
 also type into a field: `{"key":"search","type":"files"}` puts text in the field
 a key names, `"press"` presses a key such as `backspace`, `left`, `shift+left`

@@ -233,8 +233,13 @@ fn render(args: &[String]) -> Result<(), String> {
                             continue;
                         }
                     }
-                    if names_field || step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some() {
-                        // The step types into a field, presses a key or pastes text.
+                    // A step types into a field, presses a key or pastes text
+                    // only when it says so. A step that names a node and says
+                    // none of that is a tap on it, as the companion of Rover
+                    // writes one: `{"type":"tap","key":"items[1]"}`.
+                    let typing = step["type"] != "tap"
+                        && step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some();
+                    if typing {
                         let change = inuit::replay(&frame, &mut fields, &step).map_err(|message| format!("{path}: {message}"))?;
                         changed = true;
                         if let Some(change) = change {
