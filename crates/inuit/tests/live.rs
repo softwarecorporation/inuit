@@ -142,3 +142,29 @@ fn hover_and_scroll_follow_visible_rows() {
         ]
     );
 }
+
+#[test]
+fn the_focused_field_is_reported_to_a_keyboard_in_utf16_units() {
+    let source = r#"div
+  input #search bind=query h-10
+"#;
+    let mut bar = screen(source, br#"{"query":""}"#);
+    let show = |bar: &mut ScreenFrames, input: &[Input]| {
+        bar.frame(376., 192., 2., input, &mut |_| {}).unwrap();
+    };
+    show(&mut bar, &[]);
+    assert!(Frames::field(&bar).is_none() == false, "the first bound field takes the focus when the screen opens");
+    // An input method composes a character outside the basic plane, which
+    // takes two UTF-16 units, after a typed letter.
+    show(&mut bar, &[Input::Text("a".into()), Input::Marked { text: "😀".into(), selected: 0..2 }]);
+    let field = Frames::field(&bar).expect("the field has the focus");
+    assert_eq!(field.text, "a😀");
+    // The caret stands at the start of what is being composed and the anchor
+    // at its end.
+    assert_eq!((field.caret, field.anchor, field.marked), (1, 3, Some((1, 3))), "three units of text, with the composition from the first to the third");
+    show(&mut bar, &[Input::Key(Key::SelectAll)]);
+    let field = Frames::field(&bar).expect("the field still has the focus");
+    assert_eq!((field.caret.min(field.anchor), field.caret.max(field.anchor)), (0, 3), "the selection covers the whole text");
+    assert_eq!(field.marked, None, "a key ends the composition");
+}
+

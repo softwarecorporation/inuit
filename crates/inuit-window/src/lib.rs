@@ -89,6 +89,27 @@ pub trait Frames {
     fn caret_rect(&self) -> Option<(f32, f32, f32, f32)> {
         None
     }
+
+    /// The text of the field that has the focus, where its selection starts
+    /// and ends, and what an input method is composing in it, all in UTF-16
+    /// units, as a keyboard counts them. `None` when no field has the focus.
+    fn field(&self) -> Option<Field> {
+        None
+    }
+}
+
+/// The state of the field that has the focus, for the keyboard of a phone,
+/// which asks a view that is a text input of the system for it. Every position
+/// is in UTF-16 units of `text`, as the keyboard counts them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub text: String,
+    /// The caret, and the start of the selection when text is selected.
+    pub caret: usize,
+    pub anchor: usize,
+    /// Where the text an input method is composing starts and ends, when it
+    /// composes any.
+    pub marked: Option<(usize, usize)>,
 }
 
 #[cfg(target_os = "macos")]
