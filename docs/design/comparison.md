@@ -1,10 +1,9 @@
 # Renderers compared
 
-Each study under `docs/research/` describes one renderer. This table puts them
-side by side on the questions that matter for Inuit, which has to draw on a
-graphics processor and also inside a guest that has no operating system and no
-graphics processor. Every statement in a row has its source in the study the
-row links to.
+Inuit must draw on a graphics processor and inside a guest with neither a
+graphics processor nor an operating system. The first table compares renderers
+and supporting libraries. The [second table](#what-changes-for-inuit) connects
+five design decisions to Inuit's milestones. Each row links to its sources.
 
 | Renderer | What it is | Licence | Draws with | Draws with the processor alone | Builds without a standard library |
 | --- | --- | --- | --- | --- | --- |
@@ -54,12 +53,29 @@ row links to.
 - **A compositor is a separate program from a renderer.** Core Animation,
   Flatland, Chromium's compositor and the Linux compositors move pixels between
   processes and to the screen. Inuit draws one scene; presenting it is the
-  window layer's work, which will read these studies when it is written.
+  window layer's work. The [Mac window](../research/animation.md) already does this.
 - **Text is the part with the most ways in.** Slug draws curves in the shader,
   Ghostty and GPUI keep a mask of every glyph, and Parley shapes before it lays
-  lines out. Inuit shapes plainly and makes masks itself, so that a guest gets
-  the same text as a host.
+  lines out. Inuit's [current shaper](../research/text-input.md) maps characters
+  to glyphs. A shared mask painter alone cannot make two shapers agree.
 
-## Not in the table
+## What changes for Inuit
 
-None. Every study listed under `docs/research/` has a row here.
+These are proposals for the [milestones](architecture.md#the-milestones), not
+features already present in the scene or the guest interface.
+
+| Question | What the comparison changes | Milestone |
+| --- | --- | --- |
+| [What survives a clip?](../research/clipping.md) | Keep the rectangle for quick rejection. Preserve the rounded ancestors for both painters and hit testing. An empty intersection must stay empty. | 6, scrolling and clipped content |
+| [What does a field edit?](../research/text-input.md) | Keep logical text and a provisional composition range. Map shaped glyph clusters back to text so the caret and the system's candidate window follow the same layout. | 4, phone services, and 6, fields and shaping |
+| [When is a frame shown?](../research/presentation.md) | Distinguish permission to start another frame, permission to reuse a buffer and evidence of display. Allow missing display feedback. | 3 and 4, windows and phones |
+| [Which value moves?](../research/animation.md) | Keep the target on the element. Sample motion for the predicted display time, budget work against the submission deadline and repeat layout only when its inputs change. | 6, scrolling, and 7, steady frames |
+| [What outlives a frame?](../research/guest-memory.md) | Give retained layout and glyphs caller-owned storage separate from scratch. Keep live scene bytes valid until the reader finishes, even on a cache miss. | 5, Space, and 7, reuse |
+
+One case needs attention even before rounded corners. At `90366f8`, disjoint
+rectangles intersect to `None` (`crates/inuit-core/src/math.rs:44–54`). Layout
+passes that result to children, but also uses `None` for an unrestricted clip
+(`crates/inuit-layout/src/lib.rs:52–66,433,468`). The scene then substitutes the
+whole screen (`crates/inuit-scene/src/lib.rs:144–146`). A useful first test is
+a clipped child wholly outside its clipped parent, yet inside the window. Its
+descendants should neither paint nor receive a tap.
