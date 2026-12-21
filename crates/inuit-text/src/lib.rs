@@ -912,6 +912,21 @@ mod tests {
     }
 
     #[test]
+    fn an_outline_reports_the_room_its_segments_needed() {
+        let face = font();
+        for held in [0, 4096] {
+            // The outline starts with room for 32 segments, which does not
+            // hold an O. Its 33rd segment needs a block of 64, after whatever
+            // the arena held before the outline.
+            let mut buffer = [0u8; 4096 + 512 + 600];
+            let mut scratch = Scratch::new(&mut buffer[..held + 512 + 600]);
+            scratch.alloc(held, 1).unwrap();
+            let error = raster::outline(&face, face.glyph('O'), 40.0, &mut scratch).unwrap_err();
+            assert_eq!(error.needed, held + (32 + 64) * core::mem::size_of::<raster::Segment>(), "{held} bytes were held before the outline");
+        }
+    }
+
+    #[test]
     #[cfg(feature = "atlas")]
     fn an_atlas_keeps_each_mask_once() {
         let face = font();

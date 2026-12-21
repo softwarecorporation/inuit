@@ -67,11 +67,11 @@ pub fn outline<'a>(face: &Face<'_>, glyph: u16, px: f32, scratch: &mut Scratch<'
         min_y: f32::INFINITY,
         max_x: f32::NEG_INFINITY,
         max_y: f32::NEG_INFINITY,
-        failed: false,
+        error: None,
     };
     face.outline_glyph(glyph, &mut builder);
-    if builder.failed {
-        return Err(Full { needed: 4096 });
+    if let Some(error) = builder.error {
+        return Err(error);
     }
     let (min_x, min_y, max_x, max_y) = (builder.min_x, builder.min_y, builder.max_x, builder.max_y);
     let segments = segments.into_slice();
@@ -175,8 +175,9 @@ struct Builder<'x, 'a> {
     min_y: f32,
     max_x: f32,
     max_y: f32,
-    /// Set when the arena ran out of room for a segment.
-    failed: bool,
+    /// The first time the arena had no room for a segment, and how much room
+    /// the list of segments needed then.
+    error: Option<Full>,
 }
 
 impl Builder<'_, '_> {
@@ -196,23 +197,25 @@ impl Builder<'_, '_> {
         self.max_y = self.max_y.max(y);
     }
 
-    fn line(&mut self, to: (f32, f32)) -> Result<(), Full> {
-        if self.segments
-            .push(
-                self.scratch,
-                Segment { x0: self.at.0, y0: self.at.1, x1: to.0, y1: to.1 },
-            )
-            .is_err()
-        {
-            self.failed = true;
+    /// Appends a line from the last point to `to`. Nothing is appended once
+    /// the arena has run out of room.
+    fn line(&mut self, to: (f32, f32)) {
+        if self.error.is_some() {
+            return;
         }
-        Ok(())
+        let segment = Segment { x0: self.at.0, y0: self.at.1, x1: to.0, y1: to.1 };
+        if let Err(error) = self.segments.push(self.scratch, segment) {
+            self.error = Some(error);
+        }
     }
 
     /// Walks a curve in straight steps.
-    fn curve(&mut self, points: [(f32, f32); 4], cubic: bool) -> Result<(), Full> {
+    fn curve(&mut self, points: [(f32, f32); 4], cubic: bool) {
         let (p0, p1, p2, p3) = (points[0], points[1], points[2], points[3]);
         for step in 1..=STEPS {
+            if self.error.is_some() {
+                return;
+            }
             let t = step as f32 / STEPS as f32;
             let u = 1.0 - t;
             let point = if cubic {
@@ -231,10 +234,9 @@ impl Builder<'_, '_> {
             // ends are, so they are only kept for the bounding box.
             let to = (point.0, point.1);
             self.track(to.0, to.1);
-            self.line(to)?;
+            self.line(to);
             self.at = to;
         }
-        Ok(())
     }
 }
 
@@ -247,14 +249,14 @@ impl ttf_parser::OutlineBuilder for Builder<'_, '_> {
 
     fn line_to(&mut self, x: f32, y: f32) {
         let to = self.place(x, y);
-        let _ = self.line(to);
+        self.line(to);
         self.at = to;
     }
 
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
         let control = self.place(x1, y1);
         let end = self.place(x, y);
-        let _ = self.curve([self.at, control, control, end], false);
+        self.curve([self.at, control, control, end], false);
         self.at = end;
     }
 
@@ -262,12 +264,12 @@ impl ttf_parser::OutlineBuilder for Builder<'_, '_> {
         let first = self.place(x1, y1);
         let second = self.place(x2, y2);
         let end = self.place(x, y);
-        let _ = self.curve([self.at, first, second, end], true);
+        self.curve([self.at, first, second, end], true);
         self.at = end;
     }
 
     fn close(&mut self) {
-        let _ = self.line(self.start);
+        self.line(self.start);
         self.at = self.start;
     }
 }
