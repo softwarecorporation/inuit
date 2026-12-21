@@ -179,12 +179,14 @@ pub fn build_cached<'a>(
         if rect.w <= 0.0 || rect.h <= 0.0 {
             continue;
         }
+        let short = rect.w.min(rect.h) / 2.0;
+        let radii = style.corners.unwrap_or([style.corner_radius; 4])
+            .map(|radius| radius.min(short).max(0.0));
+        let border = style.border_width.min(short);
+        let visible_border = border > 0.0 && style.border_color & 0xff != 0;
         if node.kind == Kind::Divider {
             push(DrawRecord::fill([rect.x, rect.y, rect.w, rect.h], clip, style.border_color))?;
         } else if let Some(background) = style.background {
-            let short = rect.w.min(rect.h) / 2.0;
-            let radii = style.corners.unwrap_or([style.corner_radius; 4])
-                .map(|radius| radius.min(short).max(0.0));
             if node.focus_ring {
                 let width = FOCUS_WIDTH * screen.scale;
                 // A field clips its own text, but only ancestors clip the outline.
@@ -199,8 +201,6 @@ pub fn build_cached<'a>(
                     border: width,
                 })?;
             }
-            let border = style.border_width.min(short);
-            let visible_border = border > 0.0 && style.border_color & 0xff != 0;
             push(DrawRecord {
                 op: op::RECT,
                 color: background,
@@ -210,6 +210,9 @@ pub fn build_cached<'a>(
                 extra: if visible_border { style.border_color } else { 0 },
                 border: if visible_border { border } else { 0.0 },
             })?;
+        } else if visible_border {
+            // A box without a fill still draws its border, over a fill that shows nothing.
+            push(DrawRecord { op: op::RECT, color: 0, rect: [rect.x, rect.y, rect.w, rect.h], clip, detail: radii, extra: style.border_color, border })?;
         }
         if node.kind == Kind::Image && !node.src.is_empty() {
             if let Some((page, width, height)) = images.image(node.src) {
