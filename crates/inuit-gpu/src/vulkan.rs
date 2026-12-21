@@ -54,10 +54,13 @@ impl Output {
 /// Header, unmodified records, page directory (width, height, word offset),
 /// page contents and output addressing. The pixels follow these words.
 pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Vec<u32>> {
+    crate::validate_effects(source.records)?;
+    let (draws, _) = inuit_scene::split_effects(source.records);
     let Output { width, height, .. } = output;
     let count = u64::from(width) * u64::from(height);
     let capacity = u64::from(limit / 4).checked_sub(count + 3).ok_or(TOO_LARGE)? as usize;
-    let table = 6 + source.records.len() * 16;
+    let effects = 7 + draws.len() * 16;
+    let table = 7 + source.records.len() * 16;
     let data = table + (source.masks.len() + source.pictures.len()) * 3;
     if data > capacity {
         return Err(TOO_LARGE.into());
@@ -69,10 +72,11 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Ve
         source.masks.len() as u32,
         source.pictures.len() as u32,
         0,
+        effects as u32,
     ];
     // DrawRecord is repr(C), 16 initialized 32-bit fields with no padding.
     let records =
-        unsafe { std::slice::from_raw_parts(source.records.as_ptr().cast::<u32>(), table - 6) };
+        unsafe { std::slice::from_raw_parts(source.records.as_ptr().cast::<u32>(), table - 7) };
     words.extend_from_slice(records);
     words.resize(data, 0);
     let masks = source
@@ -673,7 +677,7 @@ mod tests {
             let output = Output { width: 3, height: 2, transform };
             let extent = output.extent();
             assert_eq!((extent.width, extent.height), size);
-            let words = pack(&source, output, 60).unwrap();
+            let words = pack(&source, output, 64).unwrap();
             assert_eq!(&words[..2], &[3, 2]);
             let at = words[5] as usize;
             let mut image = [0; 6];
@@ -742,20 +746,20 @@ mod tests {
             pictures: &[image],
             marks: &[],
         };
-        // Six header words, two directory entries, three data words, three
+        // Seven header words, two directory entries, three data words, three
         // addressing words and two pixels.
         let output = Output { width: 2, height: 1, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
-        let words = pack(&source, output, 80).unwrap();
+        let words = pack(&source, output, 84).unwrap();
         assert_eq!(
             &words[5..],
-            &[15, 5, 1, 12, 1, 1, 14, 0x04030201, 5, 0x0a141e28, 0, 1, 2]
+            &[16, 7, 5, 1, 13, 1, 1, 15, 0x04030201, 5, 0x0a141e28, 0, 1, 2]
         );
-        assert!(pack(&source, output, 79).is_err());
+        assert!(pack(&source, output, 83).is_err());
         assert!(pack(&source, Output { width: u32::MAX, height: u32::MAX, ..output }, u32::MAX).is_err());
         let truncated = Source {
             masks: &[MaskPage { width: 6, ..mask }],
             ..source
         };
-        assert!(pack(&truncated, output, 80).is_err());
+        assert!(pack(&truncated, output, 84).is_err());
     }
 }

@@ -17,7 +17,7 @@
 
 use inuit_core::color::alpha;
 use inuit_core::math::{ceil, floor, sqrt};
-use inuit_scene::{op, DrawRecord};
+use inuit_scene::{op, same_effects, split_effects, DrawRecord};
 use inuit_text::{MaskPage, RgbaPage};
 
 /// The picture the painter draws into.
@@ -95,7 +95,7 @@ impl PageSource for (&[MaskPage<'_>], &[RgbaPage<'_>]) {
 ///
 /// A record of a kind the painter does not know is skipped.
 pub fn paint_from(records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>) {
-    paint_region(records, pages, target, (0, 0, i32::MAX, i32::MAX));
+    paint_region(split_effects(records), pages, target, (0, 0, i32::MAX, i32::MAX));
 }
 
 type Region = (i32, i32, i32, i32);
@@ -103,11 +103,13 @@ type Region = (i32, i32, i32, i32);
 /// Reconstruct a frame over zero. `previous` must describe the current
 /// pixels with stable mask page numbers. Picture contents can change even
 /// when their records don't, so always include those in the damage.
+/// A change to the shared effect table invalidates the whole frame.
 /// Returns the number of pixels in the region replayed.
 pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>) -> u64 {
     let screen = (0, 0, target.width as i32, target.height as i32);
+    let (records, effects) = split_effects(records);
     let mut region = screen;
-    if let Some(old) = previous {
+    if let Some((old, _)) = previous.map(split_effects).filter(|(_, table)| same_effects(table, effects)) {
         region = (screen.2, screen.3, 0, 0);
         for i in 0..old.len().max(records.len()) {
             let (before, after) = (old.get(i), records.get(i));
@@ -128,14 +130,21 @@ pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &
             span.fill(0);
         }
     }
-    paint_region(records, pages, target, region);
+    paint_region((records, effects), pages, target, region);
     (r - l) as u64 * (b - t) as u64
 }
 
-fn paint_region(records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>, clip: Region) {
+fn paint_region((records, effects): (&[DrawRecord], &[DrawRecord]), pages: &impl PageSource, target: &mut Target<'_>, clip: Region) {
     for record in records {
         match record.op {
-            op::RECT => paint_rect(record, clip, target),
+            op::RECT => paint_rect(record, clip, target, alpha(record.color) == 255, |_, _| record.color),
+            op::EFFECT => {
+                let Some(slot) = effects.get(record.color as usize) else { continue };
+                if slot.color == inuit_scene::LINEAR_GRADIENT {
+                    let opaque = alpha(slot.clip[0].to_bits() & slot.clip[1].to_bits()) == 255;
+                    paint_rect(record, clip, target, opaque, linear_gradient(slot));
+                }
+            }
             op::BLIT => paint_blit(record, pages, clip, target),
             op::IMAGE => paint_image(record, pages, clip, target),
             _ => {}
@@ -153,7 +162,7 @@ pub fn paint(records: &[DrawRecord], pages: &[MaskPage<'_>], images: &[RgbaPage<
 /// The rows and columns of the target a record can touch, with the clip.
 fn bounds(record: &DrawRecord, target: &Target<'_>, region: Region) -> Region {
     let (rect, clip) = (record.rect, record.clip);
-    let margin = if record.op == op::RECT { 0.5 } else { 0.0 };
+    let margin = if matches!(record.op, op::RECT | op::EFFECT) { 0.5 } else { 0.0 };
     let left = (rect[0] - margin).max(clip[0]).max(0.0);
     let top = (rect[1] - margin).max(clip[1]).max(0.0);
     let right = (rect[0] + rect[2] + margin).min(clip[0] + clip[2]).min(target.width as f32);
@@ -167,7 +176,25 @@ fn inside(clip: [f32; 4], cx: f32, cy: f32) -> bool {
     cx >= clip[0] && cx < clip[0] + clip[2] && cy >= clip[1] && cy < clip[1] + clip[3]
 }
 
-fn paint_rect(record: &DrawRecord, region: Region, target: &mut Target<'_>) {
+/// Sample in box-local pixels. Mix straight colour channels before `blend` applies alpha.
+fn linear_gradient(slot: &DrawRecord) -> impl Fn(f32, f32) -> u32 {
+    let [x0, y0, x1, y1] = slot.rect;
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let squared = dx * dx + dy * dy;
+    let from = slot.clip[0].to_bits();
+    let to = slot.clip[1].to_bits();
+    move |x, y| {
+        if squared == 0.0 { return from; }
+        let t = (((x - x0) * dx + (y - y0) * dy) / squared).clamp(0.0, 1.0);
+        u32::from_be_bytes([24u32, 16, 8, 0].map(|shift| {
+            let a = ((from >> shift) & 255) as f32;
+            let b = ((to >> shift) & 255) as f32;
+            (a + (b - a) * t + 0.5) as u8
+        }))
+    }
+}
+
+fn paint_rect(record: &DrawRecord, region: Region, target: &mut Target<'_>, opaque: bool, color: impl Fn(f32, f32) -> u32) {
     let (x0, y0, x1, y1) = bounds(record, target, region);
     let border = record.border;
     let [x, y, width, _] = record.rect;
@@ -178,8 +205,6 @@ fn paint_rect(record: &DrawRecord, region: Region, target: &mut Target<'_>) {
     // the solid part starts a radius in, as it did before.
     let widest = record.detail.into_iter().fold(0.0, f32::max);
     let radius = widest.min(width * 0.5).min(record.rect[3] * 0.5).max(0.0);
-    let opaque = alpha(record.color) == 255;
-    let pixel = record.color.rotate_right(8).to_le_bytes();
     let (clip_left, clip_right) = (ceil(record.clip[0]) as i32, floor(record.clip[0] + record.clip[2]) as i32);
     for py in y0..y1 {
         let cy = py as f32 + 0.5;
@@ -232,7 +257,9 @@ fn paint_rect(record: &DrawRecord, region: Region, target: &mut Target<'_>) {
             }
             let row = py as usize * target.stride;
             if let Some(span) = target.pixels.get_mut(row + middle.start as usize * 4..row + middle.end as usize * 4) {
-                span.as_chunks_mut::<4>().0.fill(pixel);
+                for (px, pixel) in middle.clone().zip(span.as_chunks_mut::<4>().0) {
+                    *pixel = color(px as f32 + 0.5 - x, cy - y).rotate_right(8).to_le_bytes();
+                }
             }
         }
         for px in (x0..middle.start).chain(middle.end..x1) {
@@ -247,7 +274,7 @@ fn paint_rect(record: &DrawRecord, region: Region, target: &mut Target<'_>) {
             // The ring is the part that the border covers: the fill shows inside it.
             let ring = if border > 0.0 { fill - edge(cx, cy, record.rect, record.detail, border) } else { 0 };
             if ring < fill {
-                blend(target, px, py, record.color, fill - ring);
+                blend(target, px, py, color(cx - x, cy - y), fill - ring);
             }
             if ring > 0 {
                 blend(target, px, py, record.extra, ring);

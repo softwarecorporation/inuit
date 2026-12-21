@@ -41,7 +41,7 @@ pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
         let top = cover.rect[1];
         if top <= lowest_top && solid(cover) {
             for draw in earlier {
-                if matches!(draw.op, op::RECT | op::BLIT | op::IMAGE)
+                if matches!(draw.op, op::RECT | op::BLIT | op::IMAGE | op::EFFECT)
                     && contains(cover.rect, draw.rect)
                     && contains(cover.clip, draw.rect)
                 {

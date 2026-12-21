@@ -32,7 +32,7 @@ impl Region {
     fn intersection(self, record: &DrawRecord) -> Option<Self> {
         let [x, y, w, h] = record.rect;
         let [cx, cy, cw, ch] = record.clip;
-        let pad = if record.op == op::RECT { 0.5 } else { 0.0 };
+        let pad = if matches!(record.op, op::RECT | op::EFFECT) { 0.5 } else { 0.0 };
         let left = self.left.max((x - pad).max(cx) as usize);
         let top = self.top.max((y - pad).max(cy) as usize);
         let right = self.right.min((x + w + pad).min(cx + cw).ceil() as usize);
@@ -52,10 +52,15 @@ impl Region {
 
 /// None means a full pass. An empty list needs no pass at all.
 pub(super) fn changes(
-    mut old: &[DrawRecord],
-    mut new: &[DrawRecord],
+    old: &[DrawRecord],
+    new: &[DrawRecord],
     screen: Region,
 ) -> Option<Vec<Region>> {
+    let (mut old, before) = inuit_scene::split_effects(old);
+    let (mut new, after) = inuit_scene::split_effects(new);
+    if !inuit_scene::same_effects(before, after) {
+        return None;
+    }
     // An inserted or removed caret need not invalidate the following rows.
     while !old.is_empty() && old.last() == new.last() {
         old = &old[..old.len() - 1];
@@ -67,7 +72,7 @@ pub(super) fn changes(
             continue;
         }
         for record in [old.get(i), new.get(i)].into_iter().flatten() {
-            if !matches!(record.op, op::RECT | op::BLIT | op::IMAGE)
+            if !matches!(record.op, op::RECT | op::BLIT | op::IMAGE | op::EFFECT)
                 || !record
                     .rect
                     .iter()

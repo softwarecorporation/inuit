@@ -5,7 +5,7 @@
 //! graphics processor through [`inuit-gpu`] and the processor's twin in
 //! [`inuit-soft`], so both draw the same picture from the same data.
 //!
-//! A record is one of three kinds. A rectangle has a fill, a border and a corner
+//! A rectangle has a solid or effect fill, a border and a corner
 //! radius for each corner. A blit copies a glyph's mask out of a page of masks
 //! and colours it. A picture is copied out of a page of pixels into a rectangle.
 //! Every record names the rectangle it is confined to.
@@ -42,6 +42,61 @@ pub mod op {
     pub const BLIT: u32 = 2;
     /// A picture, copied from a page into a rectangle.
     pub const IMAGE: u32 = 3;
+    /// A rectangle with a zero-based effect index instead of a fill colour.
+    pub const EFFECT: u32 = 4;
+    /// A table slot after the draws. Never rasterized.
+    pub const EFFECT_DATA: u32 = 5;
+}
+
+pub const LINEAR_GRADIENT: u32 = 1;
+
+/// The table entry in the guest's word order. A picture is numbered from one;
+/// zero means that the effect does not read that page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct Effect {
+    pub tag: u32,
+    pub kind: u32,
+    pub parameters: [u32; 8],
+    pub pictures: [u32; 2],
+    pub reserved: [u32; 4],
+}
+
+const _: () = assert!(core::mem::size_of::<Effect>() == 64);
+
+/// Draws and their table travel in one allocation, including in retained frames.
+pub fn split_effects(records: &[DrawRecord]) -> (&[DrawRecord], &[DrawRecord]) {
+    let count = records.iter().rev().take_while(|r| r.op == op::EFFECT_DATA).count();
+    records.split_at(records.len() - count)
+}
+
+/// Parameter words can contain any colour bits, including NaNs and signed zero.
+pub fn same_effects(a: &[DrawRecord], b: &[DrawRecord]) -> bool {
+    a.iter().map(DrawRecord::effect).eq(b.iter().map(DrawRecord::effect))
+}
+
+#[derive(Debug, PartialEq)]
+pub enum EffectError {
+    Unknown(u32),
+    Invalid,
+}
+
+/// Check even unreferenced entries before publishing a scene to a device.
+pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
+    let (draws, effects) = split_effects(records);
+    for slot in effects {
+        let effect = slot.effect();
+        if effect.kind != LINEAR_GRADIENT {
+            return Err(EffectError::Unknown(effect.kind));
+        }
+        if !slot.rect.iter().all(|v| v.is_finite()) || effect.pictures != [0; 2] || effect.reserved != [0; 4] {
+            return Err(EffectError::Invalid);
+        }
+    }
+    if draws.iter().any(|r| r.op == op::EFFECT_DATA || (r.op == op::EFFECT && r.color as usize >= effects.len())) {
+        return Err(EffectError::Invalid);
+    }
+    Ok(())
 }
 
 /// One thing to draw. All lengths are in device pixels.
@@ -51,7 +106,7 @@ pub mod op {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct DrawRecord {
-    /// One of [`op::RECT`], [`op::BLIT`] and [`op::IMAGE`].
+    /// A draw operation or a trailing [`op::EFFECT_DATA`] slot.
     pub op: u32,
     /// The fill of a rectangle or the colour of a blit, as `0xRRGGBBAA`.
     pub color: u32,
@@ -107,6 +162,29 @@ fn place(
 }
 
 impl DrawRecord {
+    /// Interpret a slot from the table returned by [`split_effects`].
+    pub fn effect(&self) -> Effect {
+        let [a, b, c, d] = self.rect.map(f32::to_bits);
+        let [e, f, g, h] = self.clip.map(f32::to_bits);
+        let [first, second, i, j] = self.detail.map(f32::to_bits);
+        Effect {
+            tag: self.op, kind: self.color, parameters: [a, b, c, d, e, f, g, h],
+            pictures: [first, second], reserved: [i, j, self.extra, self.border.to_bits()],
+        }
+    }
+
+    /// Two stops at box-local device pixel coordinates. Words 2..10 are
+    /// parameters, 10 and 11 are one-based picture references (zero for none).
+    pub fn linear_gradient(points: [f32; 4], from: u32, to: u32) -> Self {
+        Self {
+            op: op::EFFECT_DATA,
+            color: LINEAR_GRADIENT,
+            rect: points,
+            clip: [f32::from_bits(from), f32::from_bits(to), 0., 0.],
+            ..Self::fill([0.; 4], [0.; 4], 0)
+        }
+    }
+
     /// A rectangle that fills `rect` with `color`.
     pub fn fill(rect: [f32; 4], clip: [f32; 4], color: u32) -> Self {
         Self {
@@ -158,9 +236,10 @@ pub fn record_buffer<'a>(
         // A box draws its fill and, over it, a ring for a border that is
         // translucent or that has a width of its own on a side. A border that
         // is as wide and opaque on every side is drawn with the fill, as one.
-        let merged = node.style.background.is_some() && border && even(sides) && node.style.border_color & 0xff == 255;
+        let filled = node.style.background.is_some() || node.style.gradient.is_some();
+        let merged = filled && border && even(sides) && node.style.border_color & 0xff == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
-            + usize::from(node.style.background.is_some() && !merged)
+            + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
             + usize::from(border) * ring_count(sides);
         let extras = box_records + usize::from(node.focus_ring)
             + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
@@ -216,7 +295,11 @@ pub fn build_cached<'a>(
             continue;
         }
         // A cover that moved may reveal a whole node or just a few glyphs.
-        if let Some(Some(run)) = previous.get(index) && !run.is_empty()
+        // The last cached run can include the previous frame's table. Indices
+        // depend on which boxes survive compaction, so rebuild effect draws.
+        if let Some(Some(run)) = previous.get(index)
+            && let (run, _) = split_effects(run) && !run.is_empty() && node.style.gradient.is_none()
+            && !run.iter().any(|r| r.op == op::EFFECT)
             && laid.text.is_none_or(|text| run.iter().filter(|r| r.op == op::BLIT).count() == text.glyphs.len())
         {
             let end = written + run.len();
@@ -271,8 +354,9 @@ pub fn build_cached<'a>(
                 over.intersect(Rect::new(clip[0], clip[1], clip[2], clip[3])).filter(|part| !part.is_empty()).map(|part| [part.x, part.y, part.w, part.h])
             };
             // A border as wide and opaque on every side is drawn with the fill, as one.
-            let merged = style.background.is_some() && visible_border && even(sides) && style.border_color & 0xff == 255;
-            if let Some(background) = style.background {
+            let merged = visible_border && even(sides) && style.border_color & 0xff == 255
+                && (style.background.is_some() || style.gradient.is_some());
+            if let Some(background) = style.gradient.map(|_| index as u32).or(style.background) {
                 if node.focus_ring {
                     let width = FOCUS_WIDTH * screen.scale;
                     // A field clips its own text, but only ancestors clip the outline.
@@ -292,7 +376,7 @@ pub fn build_cached<'a>(
                 // and not what lies behind the box. So the fill covers the
                 // whole box, and the rings of the border are drawn alone, over it.
                 push(DrawRecord {
-                    op: op::RECT,
+                    op: if style.gradient.is_some() { op::EFFECT } else { op::RECT },
                     color: background,
                     rect: drawn,
                     clip,
@@ -365,5 +449,20 @@ pub fn build_cached<'a>(
         }
     }
     let runs = starts.len().min(screen.nodes.len());
-    Ok(hidden::compact(out.split_at_mut(written).0, starts.split_at_mut(runs).0))
+    let count = hidden::compact(out.split_at_mut(written).0, starts.split_at_mut(runs).0);
+    let (draws, table) = out.split_at_mut(count);
+    let mut entries = 0;
+    for draw in draws.iter_mut().filter(|r| r.op == op::EFFECT) {
+        let gradient = screen.nodes.get(draw.color as usize).and_then(|node| node.style.gradient)
+            .expect("effect draws name their originating node until the table is built");
+        let [dx, dy] = gradient.direction;
+        let [_, _, w, h] = draw.rect;
+        let points = [if dx < 0 { w } else { 0. }, if dy < 0 { h } else { 0. },
+                      if dx > 0 { w } else { 0. }, if dy > 0 { h } else { 0. }];
+        let slot = table.get_mut(entries).ok_or(Full { needed: (count + entries + 1) * 64 })?;
+        *slot = DrawRecord::linear_gradient(points, gradient.from, gradient.to);
+        draw.color = entries as u32;
+        entries += 1;
+    }
+    Ok(count + entries)
 }

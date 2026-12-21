@@ -63,7 +63,7 @@ at 8, `records` at 12 and `warnings` at 16, each a `uint32_t`.
 | Offset | Field | Type |
 | --- | --- | --- |
 | 0 | `size` | `uint32_t`, 68 |
-| 4 | `version` | `uint32_t`, 1 |
+| 4 | `version` | `uint32_t`, 1 without effects, 2 with an effect table |
 | 8 | `code` | `uint32_t` |
 | 12 | `node` | `uint32_t`, the position of the node that was refused |
 | 16 | `needed` | `uint32_t`, the working memory needed when the code is `NO_ROOM` |
@@ -104,6 +104,39 @@ pixel, and 2 for a picture, red, green, blue and alpha per pixel.
 `inserted_len` at 32, `extend` at 36, `out` (a pointer) at 40 and `out_len` at
 48. `EditReport` is 16 bytes, aligned to 4: `code`, `needed`, `caret` and
 `anchor`, each a `uint32_t`.
+
+## Effect table
+
+The C calls and 68-byte descriptor stay the same. Check `SceneExport.version`
+before drawing. Version 1 has no table. In scene version 2, `records` counts
+the draws and the table together. Starting at `record_offset + 64 * records`,
+walk back one 64-byte slot at a time while its first word is 5, stopping at
+`record_offset` at the latest. This suffix is the table, in forward order.
+Do not draw it. Pass the entire span to `inuit_paint` (including the table).
+
+All word indices below start at zero. Operation 4 uses word 1 as a zero-based
+table index. Like a rectangle it has `x, y, width, height` in words 2–5,
+the clip in 6–9, clockwise radii from top left in 10–13, border colour in
+14 and border width in 15. Lengths are `float` in device pixels.
+
+| Table words | Meaning |
+| --- | --- |
+| 0, 1 | Tag 5, then the effect number |
+| 2–9 | Eight parameter words |
+| 10–11 | Two one-based picture page numbers, zero for absent |
+| 12–15 | Reserved, zero |
+
+Effect 1 projects the pixel centre relative to the box origin onto the segment
+`x0, y0, x1, y1` (four floats in words 2–5). Clamp the fraction to [0, 1],
+using zero for coincident points. Interpolate each straight sRGB and alpha
+channel of the `0xRRGGBBAA` colours in words 6 and 7, round to the nearest
+byte, then apply ordinary rectangle coverage and blending. Words 8–15 are zero.
+
+An unknown effect returns `UNSUPPORTED` with its number in `SceneExport.node`
+or the second argument of `inuit_paint`, before publishing offsets or touching
+pixels. An index outside the table returns `INVALID`. A short scratch buffer
+returns `NO_ROOM` and `needed` as for ordinary draws. The replay test in
+`crates/inuit-abi/tests/scene.rs` uses `examples/effects/clipped.v7.json`.
 
 ## Controls and focus
 

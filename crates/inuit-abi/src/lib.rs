@@ -73,6 +73,8 @@ pub const BAD_FONT: u32 = 5;
 
 /// The version of the layout of [`SceneExport`] and [`PageExport`].
 pub const SCENE_VERSION: u32 = 1;
+/// Same descriptor, with an effect table at the end of the record span.
+pub const EFFECT_SCENE_VERSION: u32 = 2;
 /// The format of a page of glyph masks: one byte of coverage for each pixel.
 pub const MASK: u32 = 1;
 /// The format of a page of a picture: red, green, blue and alpha for each pixel.
@@ -307,7 +309,7 @@ fn run_edit(request: &EditRequest, report: &mut EditReport) -> Result<(), u32> {
 pub struct SceneExport {
     /// The size of this structure in bytes.
     pub size: u32,
-    /// The version of this layout, [`SCENE_VERSION`].
+    /// [`SCENE_VERSION`] for ordinary scenes, [`EFFECT_SCENE_VERSION`] for effects.
     pub version: u32,
     /// The code of the result, as [`OK`] or one of the errors.
     pub code: u32,
@@ -449,7 +451,9 @@ pub unsafe extern "C" fn inuit_export_scene(request: *const RenderRequest, expor
         Err(code) => code,
     };
     export.code = code;
-    export.node = report.node;
+    if export.node == 0 {
+        export.node = report.node;
+    }
     export.warnings = report.warnings;
     // The reading of the screen reports the room it needed first. The export
     // itself can run out of room after that, and then its own number stands.
@@ -462,8 +466,8 @@ pub unsafe extern "C" fn inuit_export_scene(request: *const RenderRequest, expor
 /// Draws a list of records with the processor, without reading a screen.
 ///
 /// A record whose page is not described, or whose kind is not known, is
-/// skipped, as the painter always skips it. `painted`, when it is not null,
-/// receives how many records there were.
+/// skipped, except that an unknown effect returns `UNSUPPORTED` before drawing.
+/// `painted` receives the number of records on success or the unknown effect ID.
 ///
 /// # Safety
 ///
@@ -486,6 +490,16 @@ pub unsafe extern "C" fn inuit_paint(request: *const PaintRequest, painted: *mut
     let code = match described(request) {
         Err(code) => code,
         Ok((records, pages)) => {
+            if let Err(error) = inuit_scene::validate_effects(records) {
+                return match error {
+                    inuit_scene::EffectError::Unknown(kind) => {
+                        // SAFETY: the caller promises that the pointer is valid or null.
+                        if let Some(out) = unsafe { painted.as_mut() } { *out = kind; }
+                        UNSUPPORTED
+                    }
+                    inuit_scene::EffectError::Invalid => INVALID,
+                };
+            }
             let stride = request.stride as usize;
             if request.pixels.is_null() || stride < request.width as usize * 4 {
                 INVALID
@@ -601,6 +615,17 @@ fn paint_scene(request: &RenderRequest, scene: Scene<'_>, stride: usize) -> Resu
 
 /// Writes where the scene is in the working memory.
 fn export_scene(request: &RenderRequest, scene: Scene<'_>, scratch: &mut Scratch<'_>, export: &mut SceneExport) -> Result<(), u32> {
+    match inuit_scene::validate_effects(scene.records) {
+        Err(inuit_scene::EffectError::Unknown(kind)) => {
+            export.node = kind;
+            return Err(UNSUPPORTED);
+        }
+        Err(inuit_scene::EffectError::Invalid) => return Err(INVALID),
+        Ok(()) => {}
+    }
+    if !inuit_scene::split_effects(scene.records).1.is_empty() {
+        export.version = EFFECT_SCENE_VERSION;
+    }
     let (base, base_len) = (request.scratch as usize, request.scratch_len as usize);
     let needed = |full: Full, export: &mut SceneExport| {
         export.needed = full.needed.min(u32::MAX as usize) as u32;
@@ -799,6 +824,17 @@ mod tests {
     extern crate std;
     use super::*;
     use std::{format, vec};
+
+    #[test]
+    fn unknown_effect_is_named_before_exporting_any_offsets() {
+        let mut slot = DrawRecord::linear_gradient([0.; 4], 0, 0);
+        slot.color = 731;
+        let scene = Scene { records: &[slot], masks: &[], pictures: &[], width: 1, height: 1, scale: 1. };
+        // SAFETY: the request and descriptor contain only numbers and raw pointers.
+        let (request, mut export): (RenderRequest, SceneExport) = unsafe { core::mem::zeroed() };
+        assert_eq!(export_scene(&request, scene, &mut Scratch::new(&mut []), &mut export), Err(UNSUPPORTED));
+        assert_eq!((export.node, export.width, export.records, export.used), (731, 0, 0, 0));
+    }
 
     #[test]
     fn long_label_uses_the_callers_record_space() {

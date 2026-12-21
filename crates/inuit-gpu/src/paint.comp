@@ -20,6 +20,19 @@ uint coverage(float d) {
     return uint(clamp((0.5 - d) * 255.0 + 0.5, 0.0, 255.0));
 }
 
+uint linear_gradient(uint index, vec2 local) {
+    uint slot = frame[6] + index * 16u;
+    vec4 line = floats(slot + 2u);
+    vec2 axis = line.zw - line.xy;
+    float len2 = dot(axis, axis);
+    float t = len2 > 0.0 ? clamp(dot(local - line.xy, axis) / len2, 0.0, 1.0) : 0.0;
+    uvec4 shifts = uvec4(24, 16, 8, 0);
+    vec4 a = vec4((uvec4(frame[slot+6]) >> shifts) & uvec4(255));
+    vec4 b = vec4((uvec4(frame[slot+7]) >> shifts) & uvec4(255));
+    uvec4 rgba = uvec4(a + (b - a) * t + 0.5);
+    return (rgba.r << 24u) | (rgba.g << 16u) | (rgba.b << 8u) | rgba.a;
+}
+
 uint blend(uint under, uint color, uint strength) {
     uint a = (color & 255u) * strength / 255u;
     if (a == 0u) return under;
@@ -35,10 +48,11 @@ void main() {
     if (id.x >= frame[0] || id.y >= frame[1]) return;
     vec2 p = vec2(id) + 0.5;
     uint pixel = 0u;
-    for (uint i = 6u; i < frame[2]; i += 16u) {
+    for (uint i = 7u; i < frame[6]; i += 16u) {
         uint op = frame[i];
         vec4 rect = floats(i+2u);
-        float margin = op == 1u ? 0.5 : 0.0;
+        bool box = op == 1u || op == 4u;
+        float margin = box ? 0.5 : 0.0;
         if (any(lessThan(vec2(id), floor(rect.xy - margin))) ||
             any(greaterThanEqual(vec2(id), ceil(rect.xy + rect.zw + margin)))) continue;
         vec4 clip = floats(i+6u);
@@ -47,7 +61,8 @@ void main() {
         vec4 detail = floats(i+10u);
         uint extra = frame[i+14];
         float border = uintBitsToFloat(frame[i+15]);
-        if (op == 1u) {
+        if (box) {
+            if (op == 4u) color = linear_gradient(color, p - rect.xy);
             float d = rounded(p, rect, detail);
             uint fill = coverage(d);
             uint inner = coverage(d + max(border, 0.0));

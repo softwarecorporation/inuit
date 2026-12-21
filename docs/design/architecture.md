@@ -350,12 +350,32 @@ processor. The core keeps five rules for it.
 
 ## One interface over Metal, Vulkan and the processor
 
-Every visible thing becomes one `DrawRecord`. A record is one of three kinds.
+Every visible thing becomes one `DrawRecord`. There are four drawing operations.
 
 - A rectangle has a fill, a border and a corner radius for each corner.
 - A blit copies a glyph's mask out of a page of masks and colours it.
 - A picture is copied out of a page of pixels into a rectangle, and its corners
   are rounded.
+- An effect fills a rectangle from a numbered entry in a table. It uses the
+  rectangle's clip, four corner radii and border, including separate rings
+  for translucent borders.
+
+### Bounded effects
+
+The [table](abi.md#effect-table) follows the draws in the same allocation.
+`split_effects` separates the two slices without copying. The scene assigns
+indices after removing hidden draws, so a cached node never supplies an old
+index. Repaint compares parameter bits, since a colour word need not be a
+valid floating-point number. A changed table invalidates the frame. Otherwise
+Metal can replay just the damaged rectangles against the original table.
+
+Each number selects code built into every painter. A screen can supply eight
+parameter words and name two pictures, never supply executable code, sample
+the framebuffer or paint beyond the box. The first effect, a two-stop linear
+gradient, needs six words and no picture. Crepuscularity Native 0.7 supplies
+`backgroundGradientDirection`, `backgroundGradientFrom` and `backgroundGradientTo`.
+Layout fixes the box size before the scene turns the direction into a segment
+in device pixels. Incomplete triples leave the ordinary background in place.
 
 Native 0.7 supplies one `cornerRadius` and keeps `rounded-t-lg` and other
 directional utilities in `style.classes`. The reader applies each style's
@@ -672,7 +692,7 @@ with sorted keys and a new `id` for each change.
    same inside Space's own compositor, and a device there that reads a scene.
 6. **Draw everything a template can describe.** A list scrolls with the wheel
    and a row is brought into view by its key, pictures are drawn, and a field
-   takes typing on macOS and headlessly. Still to draw: shadows, gradients and
+   takes typing on macOS and headlessly. Still to draw: shadows, radial gradients and
    the full shaping of text with OpenType, of which pair kerning is applied. A
    PNG that is interlaced or has 16-bit samples is refused by name.
 7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.

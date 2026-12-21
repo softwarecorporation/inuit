@@ -66,3 +66,26 @@ fn a_repaint_changes_no_pixel_outside_the_damage() {
     paint_from(&new, &pages, &mut Target { pixels: &mut fresh, stride: 400, width: 100, height: 40 });
     assert_eq!(pixels, fresh, "a target painted again must equal one painted fresh");
 }
+
+#[test]
+fn effect_table_damage_depends_on_colour_bits_not_float_equality() {
+    let screen = [0.0, 0.0, 16.0, 8.0];
+    let frame = |x, from| {
+        let draw = DrawRecord { op: op::EFFECT, ..DrawRecord::fill([x, 2.0, 4.0, 2.0], screen, 0) };
+        [draw, DrawRecord::linear_gradient([0.0, 0.0, 4.0, 0.0], from, 0xffff_ffff)]
+    };
+    // White encodes a NaN. Transparent black and dark red encode positive and negative zero.
+    let old = frame(2.0, 0);
+    let moved = frame(3.0, 0);
+    let changed = frame(3.0, 0x8000_0000);
+    let pages: (&[MaskPage<'_>], &[RgbaPage<'_>]) = (&[], &[]);
+    let mut pixels = [0; 16 * 8 * 4];
+    let mut target = Target { pixels: &mut pixels, stride: 64, width: 16, height: 8 };
+    paint_from(&old, &pages, &mut target);
+    assert_eq!(repaint(Some(&old), &old, &pages, &mut target), 0);
+    assert_eq!(repaint(Some(&old), &moved, &pages, &mut target), 7 * 4);
+    assert_eq!(repaint(Some(&moved), &changed, &pages, &mut target), 16 * 8);
+    let mut fresh = [0; 16 * 8 * 4];
+    paint_from(&changed, &pages, &mut Target { pixels: &mut fresh, stride: 64, width: 16, height: 8 });
+    assert_eq!(pixels, fresh);
+}

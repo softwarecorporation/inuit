@@ -34,6 +34,14 @@ pub use vulkan::Renderer;
 /// Maximum per-channel difference from the processor in parity tests.
 pub const TOLERANCE: u8 = 4;
 
+#[cfg(any(target_os = "macos", target_os = "ios", feature = "vulkan"))]
+fn validate_effects(records: &[inuit_scene::DrawRecord]) -> Result<(), String> {
+    inuit_scene::validate_effects(records).map_err(|error| match error {
+        inuit_scene::EffectError::Unknown(kind) => format!("unknown effect {kind}"),
+        inuit_scene::EffectError::Invalid => "invalid effect table or index".into(),
+    })
+}
+
 /// A picture in rows of blue, green, red and an unused byte.
 pub struct Picture {
     pub width: u32,
