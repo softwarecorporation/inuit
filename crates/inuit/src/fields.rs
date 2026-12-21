@@ -176,7 +176,7 @@ impl Fields {
             Input::Unmarked => {
                 focused.marked = None;
             }
-            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down)
+            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down | Key::Command(_))
             | Input::Tap(..) | Input::Drag(..) | Input::Hover(_) | Input::Scroll { .. } => return Ok(None),
         }
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
@@ -340,12 +340,21 @@ const COMMANDS: [(&str, Key); 5] = [
 ];
 
 pub fn command_line(name: &str) -> Option<Value> {
+    for held in ["cmd+", "command+"] {
+        if let Some(key) = name.strip_prefix(held) {
+            return key_line(&Key::Command(format!("cmd+{key}")));
+        }
+    }
     let (_, key) = COMMANDS.iter().find(|(command, _)| *command == name)?;
-    key_line(*key)
+    key_line(key)
 }
 
-pub(crate) fn key_line(key: Key) -> Option<Value> {
-    let (name, _) = COMMANDS.iter().find(|(_, command)| *command == key)?;
+/// The line for a key that is not text.
+pub(crate) fn key_line(key: &Key) -> Option<Value> {
+    if let Key::Command(name) = key {
+        return Some(json!({ "type": "key", "key": name }));
+    }
+    let (name, _) = COMMANDS.iter().find(|(_, command)| *command == *key)?;
     Some(json!({ "type": "key", "key": name }))
 }
 

@@ -36,6 +36,22 @@ size. A main-run-loop timer checks for input and size changes, and detaching
 invalidates the timer and removes only the child. Only the standalone window
 terminates the application on Escape.
 
+A key that gives no text of its own, such as an arrow key, Escape, Tab,
+Enter, Backspace and Delete, is read from its place on the keyboard and not
+from the key bindings of the program, because in a panel of another program
+the system's text input can hand an arrow key back as a control character. A
+control character is never taken as text. While an input method is composing,
+every key goes through the system's text input. Command with an arrow is left
+to the system too, and Command with a letter or a digit is reported to the
+program as a key event. The view takes the release of every key and passes it
+to no view above it. A program that is given an event before Inuit's view is,
+because it holds the panel, hands it over with `handle`, or with
+`key_equivalent` for Command with another key.
+
+A rectangle with a border keeps its fill on every backend: the shader fills
+the inside of the border with the fill colour and the border itself with the
+border colour, and the parity test draws a bordered box.
+
 `ScreenFrames` lowers the template once. Its `ScreenHandle` compares data
 bytes before parsing, and queues a changed object for the next frame. The
 view checks `Frames::needs_frame` even when no input arrived. Callbacks can

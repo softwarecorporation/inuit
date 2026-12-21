@@ -760,7 +760,7 @@ mod live {
                         }
                         other => {
                             if let Input::Key(key) = other {
-                                if let Some(line) = fields::key_line(*key) {
+                                if let Some(line) = fields::key_line(key) {
                                     (self.event)(&line.to_string());
                                     continue;
                                 }

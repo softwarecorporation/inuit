@@ -55,6 +55,9 @@ pub struct Shared {
     /// Where the caret was at the last frame, in the coordinates of the
     /// screen as AppKit measures them: from the bottom left, with y going up.
     caret: Option<NSRect>,
+    /// An input method is composing text in the view: it was given marked
+    /// text and no confirmed text since.
+    composing: bool,
 }
 
 // The view that fills a window. It draws nothing itself, as its layer is the
@@ -114,6 +117,19 @@ define_class!(
             self.push(Input::Scroll { x, y, dx: -event.scrollingDeltaX() as f32 * unit, dy: -event.scrollingDeltaY() as f32 * unit });
         }
 
+        /// The release of a key is taken here and passed to no view above this
+        /// one, so that the program that holds the panel does not act on a key
+        /// that was pressed in Inuit's view.
+        #[unsafe(method(keyUp:))]
+        fn key_up(&self, _event: &NSEvent) {}
+
+        /// Command with another key is a key equivalent. When the system
+        /// offers one to this view, the view takes it.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> objc2::runtime::Bool {
+            objc2::runtime::Bool::new(self.takes_key_equivalent(event))
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             if self.ivars().borrow().standalone && event.keyCode() == ESCAPE {
@@ -132,7 +148,15 @@ define_class!(
             // The text replaces the selection of the field, which the program
             // keeps, so the replacement range the system names is not needed.
             if let Some(text) = text_of(string) {
-                self.push(Input::Text(text));
+                self.ivars().borrow_mut().composing = false;
+                // The system's text input hands over a control character for
+                // a key that is not text where the key bindings of the program
+                // turn no command on it, as an arrow key in a panel of another
+                // program. Such a character is never text.
+                let text: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t')).collect();
+                if !text.is_empty() {
+                    self.push(Input::Text(text));
+                }
             }
         }
 
@@ -147,6 +171,7 @@ define_class!(
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
         unsafe fn set_marked(&self, string: &AnyObject, selected: NSRange, _replacement: NSRange) {
             if let Some(text) = text_of(string) {
+                self.ivars().borrow_mut().composing = true;
                 let end = selected.location.saturating_add(selected.length);
                 self.push(Input::Marked { text, selected: selected.location..end });
             }
@@ -154,6 +179,7 @@ define_class!(
 
         #[unsafe(method(unmarkText))]
         fn unmark_text(&self) {
+            self.ivars().borrow_mut().composing = false;
             self.push(Input::Unmarked);
         }
 
@@ -213,20 +239,37 @@ impl InputView {
         self.ivars().borrow_mut().input.push(input);
     }
 
+    /// Whether Inuit takes a key held with Command, and does what it names.
+    fn takes_key_equivalent(&self, event: &NSEvent) -> bool {
+        if event.modifierFlags().contains(NSEventModifierFlags::Command) {
+            self.key(event);
+            return true;
+        }
+        false
+    }
+
     /// Takes a key event as the first responder does.
     ///
-    /// Command-A and Command-V are read here, because a window without menus
-    /// gives them to nobody: AppKit finds them in the Edit menu, which this
-    /// window has not. Every other key goes through the system's text input,
-    /// which hands back text, a command, or the composition of an input method.
+    /// Command with another key is read here, because a window without menus
+    /// gives it to nobody. A key that gives no text of its own is read from
+    /// its place on the keyboard, so that it does not depend on the key
+    /// bindings of the program Inuit is embedded in: there an arrow key can
+    /// come back from the system's text input as a control character. While an
+    /// input method is composing, every key goes through the system's text
+    /// input, which lets a person choose among its candidates. So does every
+    /// other key, which hands back text or the composition of an input method.
     fn key(&self, event: &NSEvent) {
-        if event.modifierFlags().contains(NSEventModifierFlags::Command) {
-            let letters = event.charactersIgnoringModifiers().map(|text| text.to_string()).unwrap_or_default();
-            match letters.as_str() {
-                "a" => {
-                    self.push(Input::Key(Key::SelectAll));
-                    return;
-                }
+        let flags = event.modifierFlags();
+        if flags.contains(NSEventModifierFlags::Command) {
+            let characters = event.charactersIgnoringModifiers().map(|text| text.to_string()).unwrap_or_default();
+            let name = named(&characters);
+            // The system's key bindings move the caret with Command and an
+            // arrow, so those are left to the system's text input below.
+            if is_arrow(&characters) {
+                return self.interpret_key(event);
+            }
+            match name.as_str() {
+                "a" => self.push(Input::Key(Key::SelectAll)),
                 "v" => {
                     let text = unsafe {
                         // SAFETY: the type is a static string AppKit defines.
@@ -235,14 +278,71 @@ impl InputView {
                     if let Some(text) = text {
                         self.push(Input::Pasted(text.to_string()));
                     }
-                    return;
                 }
+                name if !name.is_empty() => self.push(Input::Key(Key::Command(format!("cmd+{name}")))),
                 _ => {}
             }
+            return;
         }
+        let (composing, standalone) = {
+            let shared = self.ivars().borrow();
+            (shared.composing, shared.standalone)
+        };
+        if !composing {
+            if let Some(key) = plain_key(event, standalone) {
+                self.push(Input::Key(key));
+                return;
+            }
+        }
+        self.interpret_key(event);
+    }
+
+    /// Hands a key to the system's text input, which gives back text, a
+    /// command for a key that is not text, or the composition of an input
+    /// method.
+    fn interpret_key(&self, event: &NSEvent) {
         let events = NSArray::from_slice(&[event]);
         self.interpretKeyEvents(&events);
     }
+}
+
+/// A key that gives no text of its own, read from its place on the
+/// keyboard. The places are the same on every keyboard layout. A key held
+/// with Command, Option or Control is left to the system's text input, whose
+/// key bindings name where it moves the caret. With Shift, an arrow key
+/// extends the selection.
+fn plain_key(event: &NSEvent, standalone: bool) -> Option<Key> {
+    if event.modifierFlags().intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option | NSEventModifierFlags::Control) {
+        return None;
+    }
+    let shift = event.modifierFlags().contains(NSEventModifierFlags::Shift);
+    match event.keyCode() {
+        123 => Some(Key::Move { to: Move::Backward, extend: shift }),
+        124 => Some(Key::Move { to: Move::Forward, extend: shift }),
+        // Above and below the field: the start and the end of its one line
+        // where the view fills a window of Inuit's own, and a row above and
+        // below where it sits in a panel of another program.
+        125 => Some(if shift { Key::Move { to: Move::End, extend: true } } else if standalone { Key::Move { to: Move::End, extend: false } } else { Key::Down }),
+        126 => Some(if shift { Key::Move { to: Move::Start, extend: true } } else if standalone { Key::Move { to: Move::Start, extend: false } } else { Key::Up }),
+        53 => Some(Key::Escape),
+        48 => Some(Key::Tab),
+        36 | 76 => Some(Key::Enter),
+        51 => Some(Key::Backspace),
+        117 => Some(Key::Delete),
+        _ => None,
+    }
+}
+
+/// The name of a key held with Command, for a program to act on: a letter or
+/// a digit as it is, in small letters.
+fn named(characters: &str) -> String {
+    characters.to_lowercase()
+}
+
+/// Whether a key is one of the four arrow keys, which macOS writes as the
+/// function keys U+F700 to U+F703.
+fn is_arrow(characters: &str) -> bool {
+    matches!(characters, "\u{f700}" | "\u{f701}" | "\u{f702}" | "\u{f703}")
 }
 
 /// The text of what the system's text input hands over: a string or an
@@ -417,6 +517,29 @@ impl Attached {
     pub fn set_frame(&self, rect: NSRect) {
         self.view.setFrame(rect);
     }
+
+    /// Gives Inuit an event that the system delivered to another view: a
+    /// click, a drag or a key press. A click is taken as a tap on the screen,
+    /// and a key reaches the view as if it were the first responder. Use it
+    /// where the program that holds the panel keeps events for itself.
+    pub fn handle(&self, event: &NSEvent) {
+        match event.r#type() {
+            NSEventType::LeftMouseDown | NSEventType::LeftMouseUp => self.view.mouseDown(event),
+            NSEventType::LeftMouseDragged => self.view.mouseDragged(event),
+            NSEventType::KeyDown => self.view.keyDown(event),
+            _ => {}
+        }
+    }
+
+    /// Gives Inuit a key equivalent, which is Command with another key, that
+    /// the system delivered to another view. Returns whether Inuit took it:
+    /// it does for every key held with Command. A key equivalent that names a
+    /// command of its own, such as Command-A, is done; any other, such as
+    /// Command-K, is reported to the program as a key event.
+    pub fn key_equivalent(&self, event: &NSEvent) -> bool {
+        self.view.performKeyEquivalent(event)
+    }
+
 
     pub fn draw(&self) -> bool {
         draw(&self.state)

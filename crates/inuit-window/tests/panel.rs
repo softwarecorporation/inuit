@@ -9,11 +9,13 @@ use inuit_scene::DrawRecord;
 use inuit_window::{Frames, Input, Key, attach};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
+use objc2::{DefinedClass, define_class, msg_send};
+use objc2_app_kit::NSTextInputClient;
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPanel,
+    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPanel, NSView,
     NSWindow, NSWindowStyleMask,
 };
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
 
 type Asked = (f32, f32, f32, Vec<Input>);
 
@@ -73,6 +75,40 @@ fn key(window: &NSWindow, code: u16, characters: &str) -> Retained<NSEvent> {
     )
     .expect("AppKit makes a key event")
 }
+
+/// A key event with the modifiers named.
+fn pressed(kind: NSEventType, flags: NSEventModifierFlags, window: &NSWindow, code: u16, characters: &str) -> Retained<NSEvent> {
+    let characters = NSString::from_str(characters);
+    NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        kind,
+        NSPoint { x: 0.0, y: 0.0 },
+        flags,
+        0.0,
+        window.windowNumber(),
+        None,
+        &characters,
+        &characters,
+        false,
+        code,
+    )
+    .expect("AppKit makes a key event")
+}
+
+// A view of the program that holds the panel. It counts the key releases it
+// is given.
+define_class!(
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Rc<RefCell<usize>>]
+    struct HostView;
+
+    impl HostView {
+        #[unsafe(method(keyUp:))]
+        fn key_up(&self, _event: &NSEvent) {
+            *self.ivars().borrow_mut() += 1;
+        }
+    }
+);
 
 fn main() {
     let main = MainThreadMarker::new().expect("AppKit runs on the main thread");
@@ -142,7 +178,39 @@ fn main() {
         ]
     );
 
+    // A key that gives no text is read from its place on the keyboard. The
+    // characters of an arrow key can come back from the system's text input
+    // as a control character, as they do in a panel of another program: the
+    // key is still a key event and never text.
+    responder.keyDown(&key(&window, 125, "\u{1f}"));
+    // Command with another key is reported to the program as a key event.
+    assert!(attached.key_equivalent(&pressed(NSEventType::KeyDown, NSEventModifierFlags::Command, &window, 40, "k")), "Inuit takes a key held with Command");
+    assert!(!attached.key_equivalent(&key(&window, 40, "k")), "and no other key");
+    // What the system's text input hands over as a control character is not
+    // text.
+    let text_input = view.downcast_ref::<inuit_window::InputView>().expect("the view is Inuit's");
+    unsafe { text_input.insertText_replacementRange(&NSString::from_str("\u{1e}"), NSRange::new(0, 0)) };
+    assert!(attached.draw());
+    assert!(!attached.draw(), "a control character drew nothing");
+    let last = asked.borrow().last().cloned().expect("a frame was asked for");
+    assert_eq!(last.3, vec![Input::Key(Key::Down), Input::Key(Key::Command("cmd+k".into()))]);
+
     attached.detach();
     assert_eq!(parent.subviews().count(), 0);
     assert!(view.window().is_none());
+
+    // The release of a key is taken by Inuit's view and reaches no view above
+    // it, so the program that holds the panel does not act on it.
+    let releases = Rc::new(RefCell::new(0usize));
+    let host: Retained<HostView> = unsafe {
+        // SAFETY: the class is made for the main thread, and the frame is finite.
+        msg_send![super(HostView::alloc(main).set_ivars(Rc::clone(&releases))), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(100.0, 100.0))]
+    };
+    parent.addSubview(&host);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let second = attach(&host, host.frame(), Box::new(Panel(Rc::clone(&asked)))).unwrap();
+    let view = host.subviews().objectAtIndex(0);
+    view.keyUp(&pressed(NSEventType::KeyUp, NSEventModifierFlags(0), &window, 0, "a"));
+    assert_eq!(*releases.borrow(), 0, "the release reaches no view above Inuit's");
+    second.detach();
 }

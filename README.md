@@ -244,6 +244,16 @@ headless lines. Enter, Escape, Tab and the up and down arrows give lines like
 Call `handle.set_data(bytes)` with a replacement JSON object. Identical
 bytes return `Ok(false)` without parsing the data or requesting a frame.
 
+A key that gives no text of its own is read from its place on the keyboard,
+so an arrow key is always a key event and never text, in a panel of another
+program as well as in a window of Inuit's own. Command with a letter or a
+digit is reported as a key event, such as `{"key":"cmd+k","type":"key"}`.
+Inuit's view takes the release of every key and passes none to the view above
+it. Where the program that holds the panel is given an event first, it hands
+the event to Inuit: `attached.handle(event)` for a click, a drag or a key
+press, and `attached.key_equivalent(event)` for Command with another key, which
+returns whether Inuit took it.
+
 The [panel example](examples/panel/Panel.inui) shows three commands at a
 time. Move the pointer over a row to see `hover:bg-[#354d77]`, scroll with
 the wheel, or use the arrow keys. The host chooses the row and calls
