@@ -322,6 +322,13 @@ time. Move the pointer over a row to see `hover:bg-[#354d77]`, scroll with
 the wheel, or use the arrow keys. The host chooses the row and calls
 `handle.scroll_into_view("results[4]")` to reveal it by key.
 
+Use `active:bg-[#394665]` for the time between a mouse press and release
+on a button with `@click`. Leaving the button cancels the click. A button
+or input with `disabled` or `disabled={locked}` shows its `disabled:`
+classes instead, for example `disabled:bg-[#29293c]`. It takes no focus,
+typing or taps. A host can replay `{"press-down":"save"}` and
+`{"press-up":"save"}` with one `inuit::PressScript` per script.
+
 ## Consumers
 
 - **Rover** uses Inuit for its screens on desktops and phones.

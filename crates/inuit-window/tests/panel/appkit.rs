@@ -44,9 +44,9 @@ impl Frames for Panel {
     }
 }
 
-fn click(window: &NSWindow, x: f64, y: f64) -> Retained<NSEvent> {
+fn mouse(window: &NSWindow, kind: NSEventType, x: f64, y: f64) -> Retained<NSEvent> {
     NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-        NSEventType::LeftMouseDown,
+        kind,
         NSPoint { x, y },
         NSEventModifierFlags(0),
         0.0,
@@ -141,32 +141,36 @@ pub(super) fn run() {
     assert!(attached.draw(), "resizing redraws the panel");
     assert!(!attached.draw());
 
-    // The panel's top left is now (50, 160) in window points. Interleave two
-    // clicks with keys before drawing so a lost or reordered tap is visible.
+    // The panel's top left is now (50, 160) in window points. Interleave a
+    // direct click and a relayed drag with keys to check event order.
     assert!(window.makeFirstResponder(None));
-    view.mouseDown(&click(&window, 65.0, 135.0));
+    view.mouseDown(&mouse(&window, NSEventType::LeftMouseDown, 65.0, 135.0));
     let responder = window.firstResponder().expect("a click gives focus");
     assert!(std::ptr::eq(&*responder, &**view));
+    view.mouseUp(&mouse(&window, NSEventType::LeftMouseUp, 65.0, 135.0));
     responder.keyDown(&key(&window, 0, "a"));
     responder.keyDown(&key(&window, 36, "\r"));
-    view.mouseDown(&click(&window, 90.0, 70.0));
+    attached.handle(&mouse(&window, NSEventType::LeftMouseDown, 90.0, 70.0));
+    attached.handle(&mouse(&window, NSEventType::LeftMouseDragged, 80., 130.));
+    attached.handle(&mouse(&window, NSEventType::LeftMouseUp, 80., 130.));
     responder.keyDown(&key(&window, 53, "\x1b"));
     responder.keyDown(&key(&window, 48, "\t"));
     assert_eq!(view.trackingAreas().count(), 1);
-    view.mouseMoved(&click(&window, 70., 140.));
-    view.mouseDragged(&click(&window, 80., 130.));
-    view.mouseExited(&click(&window, 40., 40.));
+    view.mouseMoved(&mouse(&window, NSEventType::MouseMoved, 70., 140.));
+    view.mouseExited(&mouse(&window, NSEventType::MouseMoved, 40., 40.));
     assert!(attached.draw(), "input draws one frame");
     assert!(!attached.draw(), "consumed input does not draw again");
     let input = vec![
-        Input::Tap(15.0 * scale, 25.0 * scale),
+        Input::PressDown(15.0 * scale, 25.0 * scale),
+        Input::PressUp(15.0 * scale, 25.0 * scale),
         Input::Text("a".into()),
         Input::Key(Key::Enter),
-        Input::Tap(40.0 * scale, 90.0 * scale),
+        Input::PressDown(40.0 * scale, 90.0 * scale),
+        Input::Drag(30. * scale, 30. * scale),
+        Input::PressUp(30. * scale, 30. * scale),
         Input::Key(Key::Escape),
         Input::Key(Key::Tab),
         Input::Hover(Some((20. * scale, 20. * scale))),
-        Input::Drag(30. * scale, 30. * scale),
         Input::Hover(None),
     ];
     assert_eq!(

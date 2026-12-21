@@ -11,6 +11,7 @@
 
 mod fields;
 mod pointer;
+pub use pointer::PressScript;
 
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Family, Kind, Role, Screen};
@@ -929,13 +930,26 @@ mod live {
                         continue;
                     }
                     match input {
-                        Input::Hover(point) => self.pointer.track(*point, scale),
-                        Input::Drag(x, y) => self.pointer.track(Some((*x, *y)), scale),
+                        Input::Hover(point) => self.pointer.track(&frame, *point, scale),
+                        Input::Drag(x, y) => self.pointer.track(&frame, Some((*x, *y)), scale),
                         Input::Scroll { x, y, dx, dy } => {
                             changed |= self.pointer.wheel(&frame, scale, *x, *y, *dx, *dy);
                         }
-                        Input::Tap(x, y) => {
-                            (self.event)(&tap_line(&frame, *x, *y, Value::Null).to_string());
+                        Input::PressUp(x, y) => {
+                            if let Some(line) = self.pointer.up(&frame, *x, *y, scale) {
+                                (self.event)(&line.to_string());
+                            }
+                        }
+                        Input::Tap(x, y) | Input::PressDown(x, y) => {
+                            if matches!(input, Input::PressDown(..)) {
+                                self.pointer.down(&frame, *x, *y, scale);
+                            }
+                            if pointer::disabled(&frame, *x, *y) {
+                                continue;
+                            }
+                            if matches!(input, Input::Tap(..)) {
+                                (self.event)(&tap_line(&frame, *x, *y, Value::Null).to_string());
+                            }
                             self.fields.bind(&mut self.context);
                             changed |= self.fields.focus(&frame, *x, *y);
                         }
@@ -977,7 +991,7 @@ mod live {
                         }
                     }
                     // A click after a wheel event must hit the newly visible row.
-                    if changed && matches!(events.peek(), Some((_, Input::Tap(..)))) {
+                    if changed && matches!(events.peek(), Some((_, Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..)))) {
                         break;
                     }
                 }
@@ -1040,6 +1054,87 @@ mod live {
             let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
             ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), template, data)
                 .unwrap().on_event(|_| {})
+        }
+
+        #[test]
+        fn bar_press_waits_for_release_and_cancels_on_exit() {
+            let template = include_str!("../../../examples/bar/bar.inui")
+                .replace(" hover:", " active:bg-[#394665] hover:");
+            for (data, event) in [
+                (&include_bytes!("../../../examples/bar/results.json")[..], "row:1"),
+                (&include_bytes!("../../../examples/bar/actions.json")[..], "run:0"),
+            ] {
+                let lines = Rc::new(RefCell::new(Vec::new()));
+                let output = lines.clone();
+                let mut bar = screen(&template, data).on_event(move |line| output.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+                let mut point = (0., 0.);
+                let mut draw = |input: &[Input], pressed: bool| {
+                    bar.show(input, 620., 520., 2., &mut |frame| {
+                        let i = frame.screen.nodes.iter().position(|n| n.event == event).unwrap();
+                        let rect = frame.layout.nodes[i].rect;
+                        point = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
+                        assert_eq!(frame.screen.nodes[i].style.background == Some(0x394665ff), pressed);
+                    }).unwrap();
+                    point
+                };
+                let (x, y) = draw(&[], false);
+                draw(&[Input::PressDown(x, y)], true);
+                assert!(lines.borrow().is_empty());
+                draw(&[Input::Drag(0., 0.), Input::PressUp(x, y)], false);
+                assert!(lines.borrow().is_empty());
+                draw(&[Input::PressDown(x, y), Input::PressUp(x, y)], false);
+                assert_eq!(lines.borrow().len(), 1);
+                assert_eq!(lines.borrow()[0]["event"], event);
+            }
+        }
+
+        #[test]
+        fn settings_script_skips_disabled_switch_and_releases_only_on_same_key() {
+            let template = include_str!("../../../examples/settings/general.inui")
+                .replace("#launch-at-login", "#launch-at-login disabled disabled:bg-[#29293c]")
+                .replace("#compact-mode", "#compact-mode active:bg-[#394665]");
+            let data = include_bytes!("../../../examples/settings/default.json");
+            let mut settings = screen(&template, data).on_event(|line| panic!("disabled tap: {line}"));
+            let mut script = PressScript::default();
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            let mut lines = Vec::new();
+            let mut click = Vec::new();
+            settings.show(&[], 460., 420., 2., &mut |frame| {
+                let i = frame.screen.find("launch-at-login").unwrap() as usize;
+                let node = &frame.screen.nodes[i];
+                assert!(node.disabled && node.event.is_empty());
+                assert_eq!(node.style.background, Some(0x29293cff));
+                let rect = frame.layout.nodes[i].rect;
+                let (x, y) = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
+                click.extend([Input::Tap(x, y), Input::PressDown(x, y), Input::PressUp(x, y)]);
+                for (op, key) in [("press-down", "launch-at-login"), ("press-up", "launch-at-login"),
+                                  ("press-down", "compact-mode"), ("press-up", "show-recent-apps"),
+                                  ("press-down", "compact-mode"), ("press-up", "compact-mode")] {
+                    assert!(script.replay(frame, &json!({(op): key}), &mut context, |line| lines.push(line)).unwrap());
+                    assert_eq!(context["inuit"]["pressed"].is_object(), op == "press-down" && key == "compact-mode");
+                }
+            }).unwrap();
+            settings.show(&click, 460., 420., 2., &mut |_| {}).unwrap();
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0]["event"], "toggle:compact_mode");
+        }
+
+        #[test]
+        fn disabling_the_bar_input_drops_focus_and_blocks_typing() {
+            let template = include_str!("../../../examples/bar/bar.inui").replace("#search", "#search disabled={locked}");
+            let data = include_bytes!("../../../examples/bar/actions.json");
+            let mut bar = screen(&template, data).on_event(|line| panic!("unexpected event: {line}"));
+            bar.show(&[], 620., 520., 1., &mut |_| {}).unwrap();
+            assert!(bar.field().is_some());
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            context["locked"] = json!(true);
+            bar.handle().set_data(&serde_json::to_vec(&context).unwrap()).unwrap();
+            bar.show(&[Input::Text("x".into())], 620., 520., 1., &mut |frame| {
+                let node = frame.screen.node(frame.screen.find("search").unwrap()).unwrap();
+                assert_eq!(node.text, "sa");
+                assert!(node.disabled && node.caret.is_none());
+            }).unwrap();
+            assert!(bar.field().is_none());
         }
 
         // Both atlases see the same sequence, including intermediate focus

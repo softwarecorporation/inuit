@@ -152,6 +152,7 @@ fn root_node(scale: f32) -> Node<'static> {
             ..Style::plain_text(scale)
         },
         classes: &[],
+        disabled: false,
         scroll: 0.0,
         text: "",
         muted: false,
@@ -329,7 +330,17 @@ impl<'a> Lower<'a> {
         let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
         let path = concat(scratch, &[parent_path, "/", key])?;
         let base = node.field("style").unwrap_or(Json::Null);
-        let (mut style, named) = self.style(base, path, at, kind, scratch)?;
+        let disabled = match node.field("disabled") {
+            Some(Json::Bool(flag)) => flag,
+            Some(Json::Str(condition)) => self.condition(condition, scope, at)?,
+            _ => false,
+        };
+        let overrides = if disabled {
+            [None, self.state("disabled", path).or_else(|| node.field("disabledStyle"))]
+        } else {
+            [self.state("hover", path), self.state("pressed", path)]
+        };
+        let (mut style, named) = self.style(base, overrides, at, kind, scratch)?;
         if style.hidden {
             return Ok(());
         }
@@ -365,6 +376,7 @@ impl<'a> Lower<'a> {
             justify: Justify::Start,
             style,
             classes: base.field("classes").map(Json::arr).unwrap_or(&[]),
+            disabled,
             scroll: 0.0,
             text: "",
             muted: false,
@@ -424,12 +436,14 @@ impl<'a> Lower<'a> {
                 // A binding with no value yet leaves the field empty.
                 let value = self.lookup(bind, scope).unwrap_or(Json::Null);
                 out.text = self.value_text(value, scratch)?;
-                out.bind = bind;
                 out.muted = out.text.is_empty();
                 if out.muted {
                     out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
                 }
-                out.caret = self.caret(out.key, out.text);
+                if !disabled {
+                    out.bind = bind;
+                    out.caret = self.caret(out.key, out.text);
+                }
                 out.style.clip = true;
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
@@ -449,7 +463,9 @@ impl<'a> Lower<'a> {
                 if !content && node.field("justifyContent").is_none() {
                     out.justify = Justify::Center;
                 }
-                out.event = self.event(node, scope, at, scratch)?;
+                if !disabled {
+                    out.event = self.event(node, scope, at, scratch)?;
+                }
                 self.nodes.push(scratch, out)?;
                 self.button_content(node, scope, at, depth, scratch)
             }
@@ -546,6 +562,7 @@ impl<'a> Lower<'a> {
                     align: Align::Start,
                     justify: Justify::Start,
                     classes: &[],
+                    disabled: false,
                     scroll: 0.0,
                     muted: false,
                     src: "",
@@ -856,18 +873,17 @@ impl<'a> Lower<'a> {
     fn style(
         &mut self,
         base: Json<'a>,
-        path: &str,
+        overrides: [Option<Json<'a>>; 2],
         at: u32,
         kind: Kind,
         scratch: &mut Scratch<'a>,
     ) -> Result<(Style, Inherited), ReadError> {
         let mut style = Style::plain_text(self.scale);
-        let hover = self.state("hover", path).unwrap_or(Json::Null);
         let mut named = Inherited::default();
         // Apply host overrides last, before defaults and text inheritance.
         let mut padded = false;
         let mut rounded = false;
-        for (source, field) in [base, hover].into_iter().flat_map(|source| {
+        for (source, field) in core::iter::once(base).chain(overrides.into_iter().flatten()).flat_map(|source| {
             source.fields().iter().map(move |field| (source, field))
         }) {
             let name = field.key;
@@ -1205,6 +1221,21 @@ mod tests {
         assert_eq!(screen.nodes[2].style.font_size, 24.0);
         assert_eq!(screen.nodes[2].style.color, 0x112233ff);
         assert_eq!(screen.nodes[3].style.color, 0xabcdefff);
+    }
+
+    #[test]
+    fn disabled_style_wins_over_pressed_and_hover_for_one_loop_item() {
+        let ir = r#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemBody":[
+            {"kind":"button","disabled":"item.locked","onClick":"open"}]}]}"#;
+        let context = r##"{"rows":[{"locked":true},{"locked":false}],"inuit":{
+            "hover":{"screen/rows[0]":{"backgroundColor":"#111111"}},
+            "pressed":{"screen/rows[0]":{"backgroundColor":"#222222"},"screen/rows[1]":{"backgroundColor":"#333333"}},
+            "disabled":{"screen/rows[0]":{"backgroundColor":"#444444"}}}}"##;
+        let screen = read(ir, context, 1.0);
+        assert_eq!(screen.nodes[1].style.background, Some(0x444444ff));
+        assert_eq!(screen.pressable(1), None);
+        assert_eq!(screen.nodes[2].style.background, Some(0x333333ff));
+        assert_eq!(screen.pressable(2), Some(2));
     }
 
     #[test]

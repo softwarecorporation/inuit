@@ -127,7 +127,18 @@ Crepuscularity Native 0.7 preserves `hover:` utilities in `style.classes`
 but skips their effects. The host walks from the hit node to the nearest
 ancestor with hover utilities, strips the prefix and asks Crepuscularity
 to resolve the remaining classes once per combination. The reader applies
-that style before text inheritance. Neither the template nor View IR changes.
+that style before text inheritance. A press captures the event and full path
+of the hit control. `active:` uses the same cache and `inuit.pressed` by
+path, after hover. A drag off the control, an exit or a different event at
+the same path cancels the press. Only a matching release emits a tap.
+
+Native 0.7 rejects `disabled` bindings. Inuit keeps `disabled` as a boolean
+or a condition evaluated in the current item scope. The reader uses
+`inuit.disabled` by path instead of hover and press for disabled controls.
+Without an override it uses `disabledStyle`, resolved from `disabled:` by
+the template's class cache so a single headless frame works too. The IR
+keeps the handler and binding. The resolved node exposes neither an event
+nor an editable binding while disabled, but still displays its value.
 
 ### The guest interface
 
