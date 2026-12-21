@@ -283,7 +283,7 @@ impl Fields {
                 let text = &focused.text;
                 focused.selection = Selection { caret: utf8_offset(text, *caret), anchor: utf8_offset(text, *anchor) };
             }
-            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_))
+            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_) | Key::Modifier { .. })
             | Input::PressDown(..) | Input::PressUp(..)
             | Input::Tap(..) | Input::Drag(..) | Input::Hover(_) | Input::Scroll { .. } | Input::FingerScroll { .. } => {
                 return Ok(None)
@@ -490,6 +490,9 @@ pub(crate) fn captured_line(input: &Input) -> Option<Value> {
             let command = matches!(to, Move::Start | Move::End);
             Key::chord(if left { "left" } else { "right" }, false, false, *extend, command)
         }
+        // A modifier alone does not end a capture of a key: it is reported
+        // and the capture goes on.
+        Input::Key(Key::Modifier { .. }) => return None,
         Input::Key(key) => return key_line(key),
         _ => return None,
     };
@@ -497,7 +500,8 @@ pub(crate) fn captured_line(input: &Input) -> Option<Value> {
 }
 
 /// The line for a key that is not text. An arrow is named the same whether
-/// Shift extends the selection or not.
+/// Shift extends the selection or not. A modifier pressed or released on its
+/// own is an event of its own, which changes no text.
 ///
 /// The line names the key by its place on the keyboard as well, when it has
 /// such a name, so that a program keeps a shortcut through a change of
@@ -506,6 +510,9 @@ pub(crate) fn captured_line(input: &Input) -> Option<Value> {
 pub(crate) fn key_line(key: &Key) -> Option<Value> {
     if let Key::Command(chord) = key {
         return Some(key_line_of(&chord.name, chord.physical.as_deref()));
+    }
+    if let Key::Modifier { modifier, pressed } = key {
+        return Some(json!({ "type": "modifier", "modifier": modifier, "pressed": pressed }));
     }
     let (name, _) = COMMANDS.iter().find(|(_, command)| match (command, key) {
         (Key::Move { to, .. }, Key::Move { to: other, .. }) => to == other,

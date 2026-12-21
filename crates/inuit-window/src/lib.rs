@@ -42,6 +42,12 @@ pub enum Key {
     /// A named shortcut, such as `shift+cmd+k`. This event changes no text.
     /// The view sends any resulting edit separately.
     Command(Chord),
+    /// A modifier key pressed on its own, or released on its own. `modifier`
+    /// is one of `ctrl`, `alt`, `shift`, `cmd`, `caps-lock` and `fn`. A
+    /// modifier on its own is never text, changes no field and does not end
+    /// a capture of a key. For `caps-lock`, `pressed` says whether Caps Lock
+    /// is on.
+    Modifier { modifier: &'static str, pressed: bool },
 }
 
 impl Key {

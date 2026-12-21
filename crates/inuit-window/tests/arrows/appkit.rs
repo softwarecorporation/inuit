@@ -57,6 +57,17 @@ fn placed(key: &str, physical: &str) -> String {
     format!(r#"{{"key":"{key}","physical":"{physical}","type":"key"}}"#)
 }
 
+/// The line of a modifier pressed on its own, or released on its own.
+fn modifier_line(modifier: &str, pressed: bool) -> String {
+    format!(r#"{{"modifier":"{modifier}","pressed":{pressed},"type":"modifier"}}"#)
+}
+
+/// The event the system sends when a modifier key is pressed or released. Its
+/// flags are those after the change.
+fn flags_changed(window: &NSWindow, code: u16, flags: NSEventModifierFlags) -> Retained<NSEvent> {
+    key_event(window, NSEventType::FlagsChanged, code, "", "", flags)
+}
+
 fn controls(
     parent: &NSView,
     expected: &[(&str, &str, bool)],
@@ -197,6 +208,31 @@ pub(super) fn run() {
     assert_eq!(option.len(), 2, "{option:?}");
     assert_eq!(option[0], key_line("alt+k"));
     assert!(option[1].contains(r#""change":"x˚acb""#), "{option:?}");
+
+    // A modifier pressed on its own and released on its own is its own event,
+    // whether the system gives the change of flags to the view or the program
+    // hands it over. It is never text: no line but the line of the modifier.
+    let modifiers = [
+        (59, NSEventModifierFlags::Control, "ctrl"), (62, NSEventModifierFlags::Control, "ctrl"),
+        (58, NSEventModifierFlags::Option, "alt"), (61, NSEventModifierFlags::Option, "alt"),
+        (56, NSEventModifierFlags::Shift, "shift"), (60, NSEventModifierFlags::Shift, "shift"),
+        (55, NSEventModifierFlags::Command, "cmd"), (54, NSEventModifierFlags::Command, "cmd"),
+        (57, NSEventModifierFlags::CapsLock, "caps-lock"), (63, NSEventModifierFlags::Function, "fn"),
+    ];
+    for handed in [false, true] {
+        for (code, flag, name) in modifiers {
+            for flags in [flag, plain] {
+                let event = flags_changed(&window, code, flags);
+                if handed {
+                    attached.handle(&event);
+                } else {
+                    window.sendEvent(&event);
+                }
+                assert!(attached.draw(), "a modifier draws a frame");
+                assert_eq!(lines.take(), [modifier_line(name, flags == flag)], "handed={handed}, {name}, {flags:?}");
+            }
+        }
+    }
     attached.detach();
 
     let (attached, lines, _) = attach("div bg-[#1b1b1f] h-10\n", b"{}", NSSize::new(376.0, 192.0));
@@ -243,7 +279,23 @@ pub(super) fn run() {
     attached.handle(&key_event(&window, NSEventType::FlagsChanged, 58, "", "", NSEventModifierFlags::Option));
     attached.handle(&option_k);
     assert!(attached.draw());
-    assert_eq!(lines.take(), [key_line("alt+k")], "Option alone does not consume capture, and Option-K inserts no text");
+    assert_eq!(lines.take(), [modifier_line("alt", true), key_line("alt+k")], "Option alone does not consume capture, and Option-K inserts no text");
+
+    // A modifier alone does not end a capture of a key: it is reported, and
+    // the key that follows is still taken.
+    handle.capture_next_key();
+    attached.handle(&flags_changed(&window, 56, NSEventModifierFlags::Shift));
+    attached.handle(&key_event(&window, NSEventType::KeyDown, 7, "X", "x", NSEventModifierFlags::Shift));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [modifier_line("shift", true), key_line("shift+x")], "a modifier alone does not end a capture of a key");
+    attached.handle(&flags_changed(&window, 56, plain));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [modifier_line("shift", false)]);
+    // A host that keeps the events of the panel may hand over a key down for
+    // a modifier key itself.
+    attached.handle(&key(&window, 60, "", NSEventModifierFlags::Shift));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [modifier_line("shift", true)], "a key down for a modifier reports it pressed");
 
     handle.capture_next_key();
     attached.handle(&key(&window, 48, "\t", plain));
