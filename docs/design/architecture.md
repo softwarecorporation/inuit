@@ -42,13 +42,16 @@ Enter, Backspace and Delete, is read from its place on the keyboard and not
 from the key bindings of the program, because in a panel of another program
 the system's text input can hand an arrow key back as a control character. A
 control character is never taken as text. While an input method is composing,
-every key goes through the system's text input, and empty marked text ends a
+ordinary typing goes through the system's text input, and empty marked text ends a
 composition. The four arrow keys are key events for the program, `up`, `down`,
 `left` and `right`, in a window of Inuit's own as in a panel of another
 program. Left and right also move the caret of the field that has the focus.
-Command with an arrow is left
-to the system too, and Command with a letter or a digit is reported to the
-program as a key event. With `INUIT_TRACE_KEYS` set, the view says each key it
+The view reports shortcuts before editing. It uses the lowercase character
+from `charactersIgnoringModifiers` or a physical key name such as `space`,
+`page-up` or `f12`. Scripts and the view put held modifiers in the order
+`ctrl`, `alt`, `shift`, `cmd`. Command and Control do not insert characters.
+Command arrows move to an end of the field. Option still passes printable
+keys to AppKit for text entry. With `INUIT_TRACE_KEYS` set, the view says each key it
 is given, so that a program that holds a panel can find where a key is lost.
 The view takes the release of every key and passes it
 to no view above it. A program that is given an event before Inuit's view is,
@@ -424,9 +427,7 @@ Rover sends: one object, keys sorted, and a new `id` for each.
   of them is deleted one at a time.
 - **A window without menus reads Command-A and Command-V itself.** AppKit finds
   those two in the Edit menu, which a window of Inuit has not, so the view takes
-  them before it hands a key to the system's text input. Every other key goes
-  through that text input, which is what makes the input methods of other
-  scripts work.
+  them as select-all and paste after reporting their shortcut lines.
 - **Text is shaped plainly.** Ligatures and marks are not applied. For a
   missing non-space character, the first fallback that maps it supplies the
   glyph and advance before line breaking. Otherwise the main font supplies

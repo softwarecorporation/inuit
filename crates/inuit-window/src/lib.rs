@@ -39,10 +39,23 @@ pub enum Key {
     Move { to: Move, extend: bool },
     /// Select all the text.
     SelectAll,
-    /// A key held with Command that names no command of its own, such as
-    /// Command-K. It changes no text; a program decides what it does. The name
-    /// is `cmd` and the key, joined by a plus.
+    /// A named shortcut, such as `shift+cmd+k`. This event changes no text.
+    /// The view sends any resulting edit separately.
     Command(String),
+}
+
+impl Key {
+    /// The spelling shared by native events and headless scripts.
+    pub fn chord(name: &str, ctrl: bool, alt: bool, shift: bool, cmd: bool) -> String {
+        let mut chord = String::new();
+        for (held, prefix) in [(ctrl, "ctrl+"), (alt, "alt+"), (shift, "shift+"), (cmd, "cmd+")] {
+            if held {
+                chord.push_str(prefix);
+            }
+        }
+        chord.push_str(&name.to_lowercase());
+        chord
+    }
 }
 
 /// What a person did to a window since the last frame.

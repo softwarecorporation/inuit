@@ -133,7 +133,7 @@ define_class!(
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             trace(event);
-            if self.ivars().borrow().standalone && event.keyCode() == ESCAPE {
+            if self.ivars().borrow().standalone && event.keyCode() == ESCAPE && !modified(event) {
                 NSApplication::sharedApplication(self.mtm()).terminate(None);
                 return;
             }
@@ -256,23 +256,15 @@ impl InputView {
     /// gives it to nobody. A key that gives no text of its own is read from
     /// its place on the keyboard, so that it does not depend on the key
     /// bindings of the program Inuit is embedded in: there an arrow key can
-    /// come back from the system's text input as a control character. While an
-    /// input method is composing, every key goes through the system's text
-    /// input, which lets a person choose among its candidates. So does every
-    /// other key, which hands back text or the composition of an input method.
+    /// come back from the system's text input as a control character.
     fn key(&self, event: &NSEvent) {
         let flags = event.modifierFlags();
-        if flags.contains(NSEventModifierFlags::Command) {
-            let characters = event.charactersIgnoringModifiers().map(|text| text.to_string()).unwrap_or_default();
-            let name = named(&characters);
-            // The system's key bindings move the caret with Command and an
-            // arrow, so those are left to the system's text input below.
-            if is_arrow(&characters) {
-                return self.interpret_key(event);
-            }
+        if modified(event) {
+            let name = chord(event);
+            self.push(Input::Key(Key::Command(name.clone())));
             match name.as_str() {
-                "a" => self.push(Input::Key(Key::SelectAll)),
-                "v" => {
+                "cmd+a" => self.push(Input::Key(Key::SelectAll)),
+                "cmd+v" => {
                     let text = unsafe {
                         // SAFETY: the type is a static string AppKit defines.
                         NSPasteboard::generalPasteboard().stringForType(NSPasteboardTypeString)
@@ -281,7 +273,14 @@ impl InputView {
                         self.push(Input::Pasted(text.to_string()));
                     }
                 }
-                name if !name.is_empty() => self.push(Input::Key(Key::Command(format!("cmd+{name}")))),
+                _ if flags.contains(NSEventModifierFlags::Command) && matches!(event.keyCode(), 123..=126) => {
+                    let to = if matches!(event.keyCode(), 123 | 126) { Move::Start } else { Move::End };
+                    self.push(Input::Key(Key::Move { to, extend: flags.contains(NSEventModifierFlags::Shift) }));
+                }
+                // Option can produce text, including a dead key. Let AppKit
+                // compose it, but never interpret a shortcut as a second Tab.
+                _ if !flags.intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Command)
+                    && matches!(special(event.keyCode()), None | Some("space")) => self.interpret_key(event),
                 _ => {}
             }
             return;
@@ -310,13 +309,8 @@ impl InputView {
 ///
 /// An arrow key is a key event for the program and never text, in a window of
 /// Inuit's own as well as in a panel of another program. Left and right also
-/// move the caret of the field that has the focus. A key held with Command,
-/// Option or Control is left to the system's text input, whose key bindings
-/// name where it moves the caret.
+/// move the caret of the field that has the focus.
 fn plain_key(event: &NSEvent) -> Option<Key> {
-    if event.modifierFlags().intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option | NSEventModifierFlags::Control) {
-        return None;
-    }
     let shift = event.modifierFlags().contains(NSEventModifierFlags::Shift);
     match event.keyCode() {
         123 => Some(Key::Move { to: Move::Backward, extend: shift }),
@@ -342,16 +336,33 @@ fn trace(event: &NSEvent) {
     }
 }
 
-/// The name of a key held with Command, for a program to act on: a letter or
-/// a digit as it is, in small letters.
-fn named(characters: &str) -> String {
-    characters.to_lowercase()
+fn modified(event: &NSEvent) -> bool {
+    use NSEventModifierFlags as Flags;
+    event.modifierFlags().intersects(Flags::Control | Flags::Option | Flags::Command)
 }
 
-/// Whether a key is one of the four arrow keys, which macOS writes as the
-/// function keys U+F700 to U+F703.
-fn is_arrow(characters: &str) -> bool {
-    matches!(characters, "\u{f700}" | "\u{f701}" | "\u{f702}" | "\u{f703}")
+fn chord(event: &NSEvent) -> String {
+    use NSEventModifierFlags as Flags;
+    let flags = event.modifierFlags();
+    let name = special(event.keyCode()).map(str::to_owned).unwrap_or_else(|| {
+        event.charactersIgnoringModifiers().map(|s| s.to_string()).filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("key-{}", event.keyCode()))
+    });
+    Key::chord(&name, flags.contains(Flags::Control), flags.contains(Flags::Option),
+        flags.contains(Flags::Shift), flags.contains(Flags::Command))
+}
+
+fn special(code: u16) -> Option<&'static str> {
+    Some(match code {
+        49 => "space", 48 => "tab", 36 | 76 => "enter", 53 => "escape",
+        51 => "backspace", 117 => "delete", 126 => "up", 125 => "down",
+        123 => "left", 124 => "right", 115 => "home", 119 => "end",
+        116 => "page-up", 121 => "page-down",
+        122 => "f1", 120 => "f2", 99 => "f3", 118 => "f4",
+        96 => "f5", 97 => "f6", 98 => "f7", 100 => "f8",
+        101 => "f9", 109 => "f10", 103 => "f11", 111 => "f12",
+        _ => return None,
+    })
 }
 
 /// The text of what the system's text input hands over: a string or an
@@ -541,9 +552,7 @@ impl Attached {
 
     /// Gives Inuit a key equivalent, which is Command with another key, that
     /// the system delivered to another view. Returns whether Inuit took it:
-    /// it does for every key held with Command. A key equivalent that names a
-    /// command of its own, such as Command-A, is done; any other, such as
-    /// Command-K, is reported to the program as a key event.
+    /// it reports every key held with Command before applying any edit.
     pub fn key_equivalent(&self, event: &NSEvent) -> bool {
         self.view.performKeyEquivalent(event)
     }

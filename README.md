@@ -299,8 +299,11 @@ the screen owns and when it reuses a measurement.
 
 A key that gives no text of its own is read from its place on the keyboard,
 so an arrow key is always a key event and never text, in a panel of another
-program as well as in a window of Inuit's own. Command with a letter or a
-digit is reported as a key event, such as `{"key":"cmd+k","type":"key"}`.
+program as well as in a window of Inuit's own. Control, Option and Command
+shortcuts always send a key line, even without a field. Modifiers appear in
+`ctrl+alt+shift+cmd` order, as in `{"key":"shift+cmd+k","type":"key"}`.
+Replay `{"press":"ctrl+space"}` for Control-Space. Option can also type the
+text AppKit supplies. Command arrows still move the caret.
 Inuit's view takes the release of every key and passes none to the view above
 it. Where the program that holds the panel is given an event first, it hands
 the event to Inuit: `attached.handle(event)` for a click, a drag or a key
