@@ -416,13 +416,38 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
 /// A new identifier for a message: four random words in the shape of a UUID,
 /// as the iOS companion makes them.
 pub fn new_id() -> Result<String, String> {
-    use std::io::Read;
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes)).map_err(|error| error.to_string())?;
+    let mut bytes = random_bytes()?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let text: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(format!("{}-{}-{}-{}-{}", &text[..8], &text[8..12], &text[12..16], &text[16..20], &text[20..]))
+}
+
+/// Sixteen random bytes of the system, read from the device every Unix system has.
+#[cfg(not(windows))]
+fn random_bytes() -> Result<[u8; 16], String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+/// Sixteen random bytes of Windows, from the generator its own services use.
+#[cfg(windows)]
+fn random_bytes() -> Result<[u8; 16], String> {
+    #[link(name = "bcryptprimitives")]
+    unsafe extern "system" {
+        fn ProcessPrng(data: *mut u8, len: usize) -> u8;
+    }
+    let mut bytes = [0u8; 16];
+    // SAFETY: the buffer is valid for as many bytes of writing as it is long.
+    let drawn = unsafe { ProcessPrng(bytes.as_mut_ptr(), bytes.len()) };
+    if drawn == 0 {
+        return Err("Windows gave no random bytes".into());
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
