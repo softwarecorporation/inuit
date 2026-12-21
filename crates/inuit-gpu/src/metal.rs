@@ -74,6 +74,19 @@ struct Records {
 /// The smallest buffer for records.
 const RECORDS_ROOM: usize = 64 * 1024;
 
+/// The colour of a record that paints the whole target in one plain colour: a
+/// rectangle with square corners, no border and a colour that is not
+/// translucent, covering the whole target inside its clip. `None` for any
+/// other record. Clearing the target to that colour draws the same pixels as
+/// the record does.
+fn covers(record: Option<&DrawRecord>, width: u32, height: u32) -> Option<u32> {
+    let record = record?;
+    let [x, y, w, h] = record.rect;
+    let [cx, cy, cw, ch] = record.clip;
+    let whole = x <= 0.0 && y <= 0.0 && x + w >= width as f32 && y + h >= height as f32 && cx <= 0.0 && cy <= 0.0 && cx + cw >= width as f32 && cy + ch >= height as f32;
+    (record.op == op::RECT && record.detail == [0.0; 4] && record.border <= 0.0 && record.color & 0xff == 0xff && whole).then_some(record.color)
+}
+
 /// What Metal says about a failure.
 fn message(error: &objc2_foundation::NSError) -> String {
     error.localizedDescription().to_string()
@@ -257,17 +270,22 @@ impl Renderer {
         };
         let viewport = [width as f32, height as f32];
         if damage.as_ref().is_none_or(|regions| !regions.is_empty()) {
+            // A frame drawn whole is cleared to the colour of its first record
+            // when that record paints the whole target in one plain colour, and
+            // the record is not drawn: the pixels are the same, and the
+            // graphics processor touches every tile once less.
+            let cover = damage.is_none().then(|| covers(source.records.first(), width, height)).flatten();
             let load = if damage.is_some() { MTLLoadAction::Load } else { MTLLoadAction::Clear };
-            let encoder = Self::pass(&commands, backing.as_deref().unwrap_or(target), load)?;
+            let encoder = Self::pass(&commands, backing.as_deref().unwrap_or(target), load, cover)?;
             self.bind(&encoder, &viewport);
-            let outcome = self.encode_records(source.records, &encoder, &commands, &masks, &pictures, damage.as_deref(), viewport);
+            let outcome = self.encode_records(source.records, &encoder, &commands, &masks, &pictures, damage.as_deref(), viewport, usize::from(cover.is_some()));
             encoder.endEncoding();
             outcome?;
         }
         if let Some(texture) = backing {
             // CAMetalLayer drawables are framebuffer-only. A blit to one is
             // illegal; one unblended image quad copies all four channels.
-            let encoder = Self::pass(&commands, target, MTLLoadAction::DontCare)?;
+            let encoder = Self::pass(&commands, target, MTLLoadAction::DontCare, None)?;
             self.bind(&encoder, &viewport);
             self.replace_screen(&encoder, viewport, Some(&texture));
             encoder.endEncoding();
@@ -279,12 +297,18 @@ impl Renderer {
         Ok(commands)
     }
 
-    fn pass(commands: &ProtocolObject<dyn MTLCommandBuffer>, target: &ProtocolObject<dyn MTLTexture>, load: MTLLoadAction) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>, String> {
+    fn pass(commands: &ProtocolObject<dyn MTLCommandBuffer>, target: &ProtocolObject<dyn MTLTexture>, load: MTLLoadAction, cover: Option<u32>) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>, String> {
         let pass = MTLRenderPassDescriptor::new();
         let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
         attachment.setTexture(Some(target));
         attachment.setLoadAction(load);
-        attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
+        attachment.setClearColor(match cover {
+            Some(color) => {
+                let channel = |shift: u32| f64::from((color >> shift) & 0xff) / 255.0;
+                MTLClearColor { red: channel(24), green: channel(16), blue: channel(8), alpha: channel(0) }
+            }
+            None => MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 },
+        });
         attachment.setStoreAction(MTLStoreAction::Store);
         commands.renderCommandEncoderWithDescriptor(&pass).ok_or_else(|| "Metal made no render encoder".into())
     }
@@ -315,7 +339,8 @@ impl Renderer {
         }
     }
 
-    fn encode_records(&self, scene: &[DrawRecord], encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, commands: &ProtocolObject<dyn MTLCommandBuffer>, masks: &[Texture], pictures: &[Texture], damage: Option<&[Region]>, viewport: [f32; 2]) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    fn encode_records(&self, scene: &[DrawRecord], encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, commands: &ProtocolObject<dyn MTLCommandBuffer>, masks: &[Texture], pictures: &[Texture], damage: Option<&[Region]>, viewport: [f32; 2], skipped: usize) -> Result<(), String> {
         let mut selected = Vec::new();
         let mut ends = Vec::new();
         let records = if let Some(regions) = damage {
@@ -331,7 +356,9 @@ impl Renderer {
         // SAFETY: a record is plain data with no pointer in it.
         let bytes = unsafe { core::slice::from_raw_parts(records.as_ptr().cast(), core::mem::size_of_val(records)) };
         let buffer = self.put_records(bytes, commands)?;
-        let mut first = 0;
+        // The first records of a frame drawn whole may be already drawn, as the
+        // colour the target was cleared to.
+        let mut first = if damage.is_some() { 0 } else { skipped.min(records.len()) };
         for (i, end) in ends.into_iter().enumerate() {
             if let Some(regions) = damage {
                 encoder.setScissorRect(regions[i].scissor());
