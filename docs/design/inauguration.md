@@ -62,7 +62,8 @@ the text of a field as a keyboard does are written again in Inauguration, in
 is one Unicode scalar value and a position is a byte offset in UTF-8, as in the
 Rust.
 
-The Rust stays where it is and Inuit still uses it.
+The Rust stays where it is and Inuit still uses it. Only a test calls the code
+in Inauguration, which is how a part is checked before its Rust goes.
 
 Each function takes the text as a pointer and a length, the caret and the
 anchor as byte offsets and the text to insert as a pointer and a length. It
@@ -93,7 +94,7 @@ Inauguration could not do](#what-inauguration-could-not-do): a new text needs
 its length rounded up to eight bytes, and the rest of its last word is filled
 with zero.
 
-### How it is built
+### How it is built and checked
 
 `sh scripts/inaugurate.sh` compiles each file of `inaug/` into a static library
 for an Apple Silicon Mac, `target/inaug/aarch64-apple-darwin/libinuit-<name>.a`,
@@ -106,6 +107,34 @@ in compile --path inaug/edit.in --target native --target-triple aarch64-apple-da
 
 When the compiler is not installed, the script says how to install it and
 compiles nothing.
+
+The crate [`inuit-inaug`](../../crates/inuit-inaug/src/lib.rs) binds the
+library to Rust. Its build script links the library into the tests and sets the
+configuration `inauguration` when the library exists for the machine and is
+newer than `inaug/edit.in`; otherwise it links nothing. The binding also names
+every function of the library, for the second reason under [What Inauguration
+could not do](#what-inauguration-could-not-do). No other build of Inuit changes,
+so a guest, another machine and CI build as before.
+
+[`crates/inuit-core/tests/inauguration.rs`](../../crates/inuit-core/tests/inauguration.rs)
+calls every function through C beside the Rust function, with the same inputs:
+
+- texts whose lengths cover every rest of a word of eight bytes, and characters
+  of one, two, three and four bytes, alone and mixed;
+- every caret and every anchor at every byte of each text, so inside a
+  character and across characters, at each end of the text and beyond it;
+- seven texts to insert, from nothing to one with every length of character;
+- a room one byte too small for every new text.
+
+Every byte of the new text and both offsets must be the same. The test also
+checks that a function with too small a room writes nothing, and that one with
+enough room writes nothing beyond the room it needed. Without the library the
+test prints one line and passes.
+
+```sh
+sh scripts/inaugurate.sh
+cargo test -p inuit-core --test inauguration -j 2 -- --nocapture
+```
 
 ### What Inauguration could not do
 
@@ -181,8 +210,11 @@ twice(21) returned 42      linked with -dead_strip -Wl,-u,_double
 ```
 
 In the second program `_double` is gone, and the branch in `twice` ends in
-another function. A program that links the library must name every function of
-it, as the last line does, or it cannot rely on its calls.
+another function. The binding in `inuit-inaug` holds a pointer to every function
+of the library, so the linker keeps them all where the compiler put them, and
+the test fails when `inaug/edit.in` declares a function that the binding does
+not name. A program that links the library without that cannot rely on its
+calls.
 
 Three more things were seen:
 
@@ -192,7 +224,7 @@ Three more things were seen:
   bytes, and an insertion goes through 952.
 - **The name of a function keeps the hyphens of the language.** The library
   exports `_inuit-edit-insert`, and a name with a hyphen is not a name in C.
-  Rust must give the name with `#[link_name]`.
+  Rust gives the name with `#[link_name]`, as `inuit-inaug` does.
 - **A function can be called from Rust and from C.** The compiler uses only the
   registers `x0` to `x15`, `x29` and `x30`, which a caller does not expect to
   survive a call. The ninth and the tenth argument arrive on the stack, as the
@@ -242,7 +274,9 @@ In the order in which each blocks the work:
    run without a table of addresses to repair.
 4. **Memory the caller lends**: a way to work in a block of memory that the
    caller gives, with no allocator of the language's own, and to say how much
-   was needed when it runs out.
+   was needed when it runs out. The editing of a field shows that this works on
+   the Mac when the block is given as a pointer and a length and the function
+   returns the room it needed. It has not been tried for the guest.
 5. **A load and a store of one byte on the targets of Arm**: on
    `aarch64-apple-darwin`, `load8` and `store8` must load and store a byte, and
    not call two functions that do not exist. On `aarch64-unknown-none` the
@@ -271,6 +305,10 @@ Space in a guest with no operating system.
 | 6 | `inuit-abi`, `inuit-payload` | 1,380 / 2,742 and 22 / 22 | Last among the crates a guest uses. The seven functions, their offsets and the ownership of memory do not change. | The binary for a target with no operating system, its relocations, its stack, the keycap fixture, the cache and the start of Space's guest. |
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | Compare GPU and software pictures on real devices with the current tolerance. Check typing, focus and composition. |
 
+The editing of a field in step 3 is the first part to be written in
+Inauguration. It passes the check of numbers on the Mac. Its Rust stays until
+the check has passed in the guest too.
+
 ## How a step is checked
 
 The Rust that a part replaces is the measure, and it stays untouched until the
@@ -278,6 +316,8 @@ part has passed:
 
 - **Numbers.** A function written in Inauguration is called beside the Rust
   one for the same inputs, and every result is compared to the last bit.
+  [`crates/inuit-core/tests/inauguration.rs`](../../crates/inuit-core/tests/inauguration.rs)
+  is this check for the editing of a field.
 - **Pictures.** A screen drawn through the new part is compared pixel by pixel
   with the screen drawn through the Rust.
 - **Host and guest.** A desktop host draws the same screen, and Space runs

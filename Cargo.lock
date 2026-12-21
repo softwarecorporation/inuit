@@ -304,6 +304,9 @@ version = "0.1.0"
 [[package]]
 name = "inuit-core"
 version = "0.1.0"
+dependencies = [
+ "inuit-inaug",
+]
 
 [[package]]
 name = "inuit-crepus"
@@ -347,6 +350,10 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "zune-jpeg",
 ]
+
+[[package]]
+name = "inuit-inaug"
+version = "0.1.0"
 
 [[package]]
 name = "inuit-ios"

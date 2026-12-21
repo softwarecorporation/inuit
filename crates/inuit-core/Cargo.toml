@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 
 [dev-dependencies]
+inuit-inaug = { path = "../inuit-inaug" }

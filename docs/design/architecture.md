@@ -27,6 +27,7 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-window` | An AppKit view that draws with Metal in a host panel or a window Inuit opens | No |
 | `inuit-ios` | A UIKit view that draws with Metal in a view of a program on iOS and Mac Catalyst, and a C interface to it | No |
 | `inuit-android` | A screen drawn with Vulkan onto the surface of an Android program, and a C interface to it that a Kotlin view calls | No |
+| `inuit-inaug` | The binding in Rust of the code of Inuit that is written in Inauguration under `inaug/`. It links a library into the tests when `scripts/inaugurate.sh` has built it for the machine | Yes |
 
 On macOS, `inuit-gpu` draws the records with Metal and `inuit-window` shows them
 in a window. The system is called through bindings to Metal and to AppKit, and

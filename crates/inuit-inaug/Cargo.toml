@@ -1,0 +1,8 @@
+[package]
+name = "inuit-inaug"
+description = "The code of Inuit that is written in Inauguration, bound so that Rust tests can call it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
