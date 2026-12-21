@@ -135,8 +135,11 @@ pub fn record_buffer<'a>(
     scratch: &mut Scratch<'a>,
 ) -> Result<&'a mut [DrawRecord], Full> {
     let count = screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
-        let box_record = node.kind == Kind::Divider || node.style.background.is_some() || node.style.border_width > 0.0;
-        let extras = usize::from(box_record) + usize::from(node.focus_ring)
+        let border = node.style.border_width > 0.0 && node.style.border_color & 0xff != 0;
+        // A box draws its fill and, over it, the ring of a border that is translucent.
+        let translucent = border && node.style.border_color & 0xff != 255 && node.style.background.is_some();
+        let box_record = node.kind == Kind::Divider || node.style.background.is_some() || border;
+        let extras = usize::from(box_record) + usize::from(translucent) + usize::from(node.focus_ring)
             + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
         total.checked_add(extras)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
     }).ok_or(Full { needed: usize::MAX })?;
@@ -213,33 +216,55 @@ pub fn build_cached<'a>(
         let visible_border = border > 0.0 && style.border_color & 0xff != 0;
         if node.kind == Kind::Divider {
             push(DrawRecord::fill([rect.x, rect.y, rect.w, rect.h], clip, style.border_color))?;
-        } else if let Some(background) = style.background {
-            if node.focus_ring {
-                let width = FOCUS_WIDTH * screen.scale;
-                // A field clips its own text, but only ancestors clip the outline.
-                let outer = layout.nodes.get(node.parent as usize).and_then(|parent| parent.clip);
-                push(DrawRecord {
-                    op: op::RECT,
-                    color: 0,
-                    rect: [rect.x - width, rect.y - width, rect.w + 2.0 * width, rect.h + 2.0 * width],
-                    clip: outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]),
-                    detail: radii.map(|r| r + width),
-                    extra: 0x3b82f6ff,
-                    border: width,
-                })?;
-            }
-            push(DrawRecord {
+        } else {
+            let drawn = [rect.x, rect.y, rect.w, rect.h];
+            // The ring of a border, of the width `width`, drawn only inside `within`.
+            let ring = |width: f32, within: [f32; 4]| DrawRecord {
                 op: op::RECT,
-                color: background,
-                rect: [rect.x, rect.y, rect.w, rect.h],
-                clip,
+                color: 0,
+                rect: drawn,
+                clip: within,
                 detail: radii,
-                extra: if visible_border { style.border_color } else { 0 },
-                border: if visible_border { border } else { 0.0 },
-            })?;
-        } else if visible_border {
-            // A box without a fill still draws its border, over a fill that shows nothing.
-            push(DrawRecord { op: op::RECT, color: 0, rect: [rect.x, rect.y, rect.w, rect.h], clip, detail: radii, extra: style.border_color, border })?;
+                extra: style.border_color,
+                border: width,
+            };
+            if let Some(background) = style.background {
+                if node.focus_ring {
+                    let width = FOCUS_WIDTH * screen.scale;
+                    // A field clips its own text, but only ancestors clip the outline.
+                    let outer = layout.nodes.get(node.parent as usize).and_then(|parent| parent.clip);
+                    push(DrawRecord {
+                        op: op::RECT,
+                        color: 0,
+                        rect: [rect.x - width, rect.y - width, rect.w + 2.0 * width, rect.h + 2.0 * width],
+                        clip: outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]),
+                        detail: radii.map(|r| r + width),
+                        extra: 0x3b82f6ff,
+                        border: width,
+                    })?;
+                }
+                if visible_border && style.border_color & 0xff != 255 {
+                    // A border lies over the fill of its own box, as a style sheet
+                    // draws it: one that is translucent shows the box under it
+                    // and not what lies behind the box. So the fill covers the
+                    // whole box, and the ring of the border is drawn alone, over it.
+                    push(DrawRecord { color: background, extra: 0, ..ring(0.0, clip) })?;
+                    push(ring(border, clip))?;
+                } else {
+                    push(DrawRecord {
+                        op: op::RECT,
+                        color: background,
+                        rect: drawn,
+                        clip,
+                        detail: radii,
+                        extra: if visible_border { style.border_color } else { 0 },
+                        border: if visible_border { border } else { 0.0 },
+                    })?;
+                }
+            } else if visible_border {
+                // A box without a fill still draws its border, over a fill that shows nothing.
+                push(ring(border, clip))?;
+            }
         }
         if node.kind == Kind::Image && !node.src.is_empty() {
             if let Some((page, width, height)) = images.image(node.src) {

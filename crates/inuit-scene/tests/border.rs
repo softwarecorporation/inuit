@@ -1,5 +1,5 @@
-//! A box without a fill still draws its border, over a fill that shows nothing.
-
+//! A box without a fill still draws its border, over a fill that shows nothing,
+//! and a border lies over the fill of its box.
 use inuit_core::scratch::Scratch;
 use inuit_core::{read_view_ir, Screen};
 use inuit_layout::{layout, Layout};
@@ -52,4 +52,50 @@ fn a_box_without_a_fill_still_draws_its_border() {
     assert_eq!(border.rect, [0.0, 0.0, 48.0, 32.0]);
     assert_eq!(border.extra, 0xcc3333ff);
     assert_eq!(border.border, 2.0);
+}
+
+/// Reads one box of 48 by 32 device pixels at the top left of a larger screen
+/// and gives the records drawn for that box alone.
+fn drawn(style: &str) -> Vec<DrawRecord> {
+    let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column","alignItems":"start","style":{{"width":48.0,"height":32.0,{style}}},"children":[]}}]}}"#);
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let scratch = leak(Scratch::new(leak_bytes(vec![0u8; 64 * 1024])));
+    let screen: Screen<'static> = read_view_ir(leak_bytes(ir.into_bytes()), None, 1.0, scratch).unwrap();
+    let face = leak(Face::new(font, 0, 400).unwrap());
+    let layout: Layout<'static> = layout(&screen, 100.0, 100.0, &mut SingleFace(face), scratch).unwrap();
+    let mut records = vec![DrawRecord::fill([0.0; 4], [0.0; 4], 0); 16];
+    let count = build(&screen, &layout, &mut Blocks, &mut NoPictures, scratch, &mut records).unwrap();
+    records.truncate(count);
+    // The screen itself is 100 by 100, so its own record is told apart by its rectangle.
+    records.retain(|record| record.rect == [0.0, 0.0, 48.0, 32.0]);
+    records
+}
+
+const BOX_RECT: [f32; 4] = [0.0, 0.0, 48.0, 32.0];
+
+#[test]
+fn an_opaque_border_as_wide_on_every_side_is_one_record_with_the_fill() {
+    let records = drawn(r##""backgroundColor":"#1b1b1f","borderWidth":1.0,"borderColor":"#3f3f46""##);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!((records[0].op, records[0].color, records[0].rect, records[0].border, records[0].extra), (op::RECT, 0x1b1b1fff, BOX_RECT, 1.0, 0x3f3f46ff));
+}
+
+#[test]
+fn a_box_with_no_border_keeps_the_corners_of_its_fill() {
+    let records = drawn(r##""backgroundColor":"#89b4fa","cornerRadius":9.0"##);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!((records[0].color, records[0].detail, records[0].border), (0x89b4faff, [9.0; 4], 0.0), "the fill is rounded as the box is");
+}
+
+#[test]
+fn a_translucent_border_is_drawn_over_the_fill_of_its_box() {
+    let records = drawn(r##""backgroundColor":"#1b1b1f","borderWidth":1.0,"borderColor":"#ffffff1f""##);
+    assert_eq!(records.len(), 2, "{records:?}");
+    // The fill covers the whole box, and the ring of the border comes over it
+    // with no fill of its own, so the border shows the box under it.
+    assert_eq!((records[0].color, records[0].rect, records[0].border), (0x1b1b1fff, BOX_RECT, 0.0));
+    let fill = drawn(r##""backgroundColor":"#1b1b1f","cornerRadius":4.0,"borderWidth":1.0,"borderColor":"#ffffff1f""##).remove(0);
+    assert_eq!(fill.detail, [4.0; 4], "the fill under a translucent border is rounded as the box is");
+    assert_eq!((records[1].color, records[1].rect, records[1].border, records[1].extra), (0, BOX_RECT, 1.0, 0xffffff1f));
+    assert_eq!(records[1].clip, [0.0, 0.0, 100.0, 100.0], "a border on every side is kept to the clip the node already has");
 }
