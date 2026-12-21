@@ -20,6 +20,7 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   used only as Inauguration handles it. The code is Rust today.
   [Inuit in Inauguration](docs/design/inauguration.md) says what Inauguration
   still lacks, 32-bit floats among it, and the order in which the parts move.
+  The [hosted C interface](docs/design/hosted.md) draws a screen without starting a child process.
 
 ## Status
 

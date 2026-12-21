@@ -20,6 +20,7 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-anim` | Springs that keep the target of a number apart from its value on screen, in slots the caller lends | Yes |
 | `inuit-crepus` | The lowering of an `.inui` file on a host, through Crepuscularity's parser | No: it needs Crepuscularity |
 | `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
+| `inuit-host` | [One C call](hosted.md) to draw a template or View IR into a PNG and an element tree in memory | No |
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
 | `inuit-abi` | Five C functions over the five crates above, for a guest that is not written in Rust: draw a screen, describe its scene, paint a list of records, and edit the text of a field, and keep a frame in a cache the caller owns | Yes |
 | `inuit-gpu` | Metal and optional offscreen Vulkan, both drawing the same records | No: the backends need a host driver |

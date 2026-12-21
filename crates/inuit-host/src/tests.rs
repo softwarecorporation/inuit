@@ -1,0 +1,116 @@
+use super::*;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_header_matches_every_field() {
+    use std::io::Write;
+    use std::mem::{align_of, offset_of, size_of, size_of_val};
+    use std::process::{Command, Stdio};
+
+    let mut cc = Command::new("cc")
+        .args(["-std=c11", "-fsyntax-only", "-Iinclude", "-xc", "-"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut source = cc.stdin.take().unwrap();
+    writeln!(source, "#include <inuit_host.h>").unwrap();
+    macro_rules! layout {
+        ($ty:ident, $($field:ident),+) => {{
+            let name = concat!("InuitHost", stringify!($ty));
+            writeln!(source, "_Static_assert(sizeof({name}) == {}, \"size\");", size_of::<$ty>()).unwrap();
+            writeln!(source, "_Static_assert(_Alignof({name}) == {}, \"alignment\");", align_of::<$ty>()).unwrap();
+            let value = $ty::default();
+            $(
+                let field = stringify!($field);
+                writeln!(source, "_Static_assert(offsetof({name}, {field}) == {}, \"offset\");", offset_of!($ty, $field)).unwrap();
+                writeln!(source, "_Static_assert(sizeof((({name}*)0)->{field}) == {}, \"field size\");", size_of_val(&value.$field)).unwrap();
+            )+
+        }};
+    }
+    layout!(Bytes, data, len);
+    layout!(Font, bytes, index);
+    layout!(Buffer, data, capacity);
+    layout!(
+        Request, version, kind, screen, context, folder, fonts, width, height, scale, png, tree,
+        message
+    );
+    layout!(Report, code, png_len, tree_len, message_len);
+    drop(source);
+    assert!(cc.wait().unwrap().success());
+}
+
+fn input(bytes: &'static [u8]) -> Bytes {
+    Bytes {
+        data: bytes.as_ptr(),
+        len: bytes.len(),
+    }
+}
+
+fn keycap() -> Request {
+    let mut r = Request {
+        version: 1,
+        kind: 1,
+        screen: input(include_bytes!("../../../examples/keycap/keycap.v7.json")),
+        context: input(br#"{"selected":true,"title":"Tab"}"#),
+        width: 64.0,
+        height: 24.0,
+        scale: 1.0,
+        ..Request::default()
+    };
+    r.fonts[0].bytes = input(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"));
+    r
+}
+
+#[test]
+fn one_byte_short_writes_neither_output_and_exact_retry_fits() {
+    let mut r = keycap();
+    let mut out = Report::default();
+    // All buffers live until the last call and have separate storage.
+    assert_eq!(unsafe { inuit_host_render(&r, &mut out) }, NO_ROOM);
+    let sizes = (out.png_len, out.tree_len);
+    assert!(sizes.0 > 8 && sizes.1 > 1);
+    let mut png = vec![0xaa; sizes.0 + 1];
+    let mut tree = vec![0xbb; sizes.1 + 1];
+    r.png = Buffer {
+        data: png.as_mut_ptr(),
+        capacity: sizes.0 - 1,
+    };
+    r.tree = Buffer {
+        data: tree.as_mut_ptr(),
+        capacity: sizes.1,
+    };
+    assert_eq!(unsafe { inuit_host_render(&r, &mut out) }, NO_ROOM);
+    assert_eq!((out.png_len, out.tree_len), sizes);
+    assert!(png.iter().all(|&x| x == 0xaa) && tree.iter().all(|&x| x == 0xbb));
+    r.png.capacity += 1;
+    assert_eq!(unsafe { inuit_host_render(&r, &mut out) }, 0);
+    assert_eq!(
+        (out.png_len, out.tree_len, out.message_len),
+        (sizes.0, sizes.1, 0)
+    );
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(tree[sizes.1 - 1], b'\n');
+    serde_json::from_slice::<serde_json::Value>(&tree[..sizes.1]).unwrap();
+    assert_eq!((png[sizes.0], tree[sizes.1]), (0xaa, 0xbb));
+}
+
+#[test]
+fn refusals_report_full_length_but_only_write_what_fits() {
+    let mut r = keycap();
+    let mut message = [0xaa; 5];
+    r.message = Buffer {
+        data: message.as_mut_ptr(),
+        capacity: 4,
+    };
+    let mut out = Report::default();
+    r.version = 2;
+    // Inputs are static, and message has a fifth byte beyond the lent range.
+    assert_eq!(unsafe { inuit_host_render(&r, &mut out) }, INVALID);
+    assert_eq!(out.code, INVALID);
+    assert_eq!(out.message_len, "unsupported host version".len());
+    assert_eq!(&message, b"unsu\xaa");
+    r.version = 1;
+    r.context = input(b"[]");
+    assert_eq!(unsafe { inuit_host_render(&r, &mut out) }, INVALID);
+    assert_eq!(&message, b"cont\xaa");
+}

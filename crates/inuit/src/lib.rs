@@ -58,26 +58,29 @@ impl From<Full> for FrameError {
 pub const MAX_RECORDS: usize = 4096;
 
 /// The font a host draws with, its glyph masks, and the memory frames use.
-pub struct Host {
+pub type Host = BorrowedHost<'static>;
+
+/// A host whose fonts need only live as long as the host itself.
+pub struct BorrowedHost<'f> {
     /// The sans font. Every text is drawn with it that no other font of the
     /// host names, and every weight of it when the font is variable.
-    sans: Font,
+    sans: Font<'f>,
     /// The bold weight of the sans family, for a sans font that is not variable.
-    bold: Option<Font>,
+    bold: Option<Font<'f>>,
     /// The font of the monospace family, when one was given.
-    mono: Option<Font>,
-    atlas: Atlas<'static>,
+    mono: Option<Font<'f>>,
+    atlas: Atlas<'f>,
     /// Pictures read from files, each with the name it was asked for by.
     pictures: Vec<(String, inuit_image::Image)>,
     /// The folder a screen's picture names are read beside.
     folder: std::path::PathBuf,
-    arena: &'static mut [u8],
+    arena: Box<[u8]>,
 }
 
 /// A font of a host: its bytes, the faces of it that stand upright, and a face
 /// for each weight drawn so far.
-struct Font {
-    data: &'static [u8],
+struct Font<'f> {
+    data: &'f [u8],
     /// The face of the file that is drawn.
     index: u32,
     /// True when the font is variable and gives every weight itself.
@@ -85,16 +88,16 @@ struct Font {
     /// The faces of a font collection that stand upright, with whether each
     /// is bold.
     upright: Vec<(u32, bool)>,
-    faces: Vec<(u16, Face<'static>)>,
+    faces: Vec<(u16, Face<'f>)>,
 }
 
-impl Font {
+impl<'f> Font<'f> {
     /// Reads face number `index` of a font file.
-    fn new(data: &'static [u8], index: u32) -> Result<Self, String> {
+    fn new(data: &'f [u8], index: u32) -> Result<Self, String> {
         let face = Face::new(data, index, 400).map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
         let variable = face.is_variable();
         let mut upright = Vec::new();
-        for at in index..index + 16 {
+        for at in index..index.saturating_add(16) {
             let Ok(face) = Face::new(data, at, 400) else { break };
             if !face.is_italic() {
                 upright.push((at, face.is_bold()));
@@ -104,7 +107,7 @@ impl Font {
     }
 
     /// The face for a weight, read the first time the weight is asked for.
-    fn face(&mut self, bucket: u16) -> &Face<'static> {
+    fn face(&mut self, bucket: u16) -> &Face<'f> {
         if let Some(position) = self.faces.iter().position(|(held, _)| *held == bucket) {
             return &self.faces[position].1;
         }
@@ -199,6 +202,11 @@ pub fn software(frame: &Frame<'_>) -> Vec<u8> {
 /// A pixel of `bgra` is blue, green, red and an unused byte. The file is
 /// written here in the PNG format: a header, the compressed rows, and an end.
 pub fn write_png(path: &str, width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
+    std::fs::write(path, png_bytes(width, height, bgra)).map_err(|error| format!("{path}: {error}"))
+}
+
+/// Encodes the same bytes as `write_png` without opening a file.
+pub fn png_bytes(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
     let stride = width as usize * 4;
     let mut rows = Vec::with_capacity((height as usize) * (stride + 1));
     for row in bgra.chunks_exact(stride) {
@@ -214,7 +222,7 @@ pub fn write_png(path: &str, width: u32, height: u32, bgra: &[u8]) -> Result<(),
     chunk(&mut png, b"IHDR", &[w[0], w[1], w[2], w[3], h[0], h[1], h[2], h[3], 8, 6, 0, 0, 0]);
     chunk(&mut png, b"IDAT", &packed);
     chunk(&mut png, b"IEND", &[]);
-    std::fs::write(path, png).map_err(|error| format!("{path}: {error}"))
+    png
 }
 
 /// Adds one part of a PNG file: its length, its name, its bytes and a check
@@ -461,7 +469,7 @@ impl Retained {
     }
 }
 
-impl Host {
+impl<'f> BorrowedHost<'f> {
     /// The folder that a screen's pictures are read beside, when their names
     /// are relative. It is the folder of the screen's file.
     pub fn set_folder(&mut self, folder: impl Into<std::path::PathBuf>) {
@@ -470,7 +478,11 @@ impl Host {
 
     /// A host that draws with face number `index` of a font file.
     pub fn new(font: Vec<u8>, index: u32) -> Result<Self, String> {
-        let font: &'static [u8] = Box::leak(font.into_boxed_slice());
+        Self::from_font(Box::leak(font.into_boxed_slice()), index)
+    }
+
+    /// Borrows a face without keeping its file for the life of the process.
+    pub fn from_font(font: &'f [u8], index: u32) -> Result<Self, String> {
         let sans = Font::new(font, index)?;
         Ok(Self {
             atlas: Atlas::new(font, index, 1024),
@@ -479,7 +491,7 @@ impl Host {
             mono: None,
             pictures: Vec::new(),
             folder: std::path::PathBuf::from("."),
-            arena: Box::leak(vec![0u8; 4 * 1024 * 1024].into_boxed_slice()),
+            arena: vec![0u8; 4 * 1024 * 1024].into_boxed_slice(),
         })
     }
 
@@ -489,7 +501,10 @@ impl Host {
     /// the next frame on, and the other weights with the font of [`Self::new`].
     /// A variable font needs no bold file: it gives every weight itself.
     pub fn set_bold_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
-        let font: &'static [u8] = Box::leak(font.into_boxed_slice());
+        self.borrow_bold_font(Box::leak(font.into_boxed_slice()), index)
+    }
+
+    pub fn borrow_bold_font(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
         let bold = Font::new(font, index)?;
         self.bold = Some(bold);
         self.renew_atlas();
@@ -502,7 +517,10 @@ impl Host {
     /// and the other text with the sans font. The masks drawn so far are
     /// made again.
     pub fn set_mono_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
-        let font: &'static [u8] = Box::leak(font.into_boxed_slice());
+        self.borrow_mono_font(Box::leak(font.into_boxed_slice()), index)
+    }
+
+    pub fn borrow_mono_font(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
         let mono = Font::new(font, index)?;
         self.mono = Some(mono);
         self.renew_atlas();
@@ -511,10 +529,22 @@ impl Host {
 
     /// Tries this face after the text's own font and all earlier fallbacks.
     pub fn add_fallback(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
+        self.install_fallback(std::borrow::Cow::Owned(font), index)
+    }
+
+    pub fn borrow_fallback(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
+        self.install_fallback(std::borrow::Cow::Borrowed(font), index)
+    }
+
+    fn install_fallback(&mut self, font: std::borrow::Cow<'f, [u8]>, index: u32) -> Result<(), String> {
         if !Face::new(&font, index, 400).is_ok_and(|face| face.has_outlines()) {
             return Err("the fallback font has no readable outlines".into());
         }
-        self.atlas.add_fallback(Box::leak(font.into_boxed_slice()), index)
+        let font = match font {
+            std::borrow::Cow::Owned(bytes) => Box::leak(bytes.into_boxed_slice()),
+            std::borrow::Cow::Borrowed(bytes) => bytes,
+        };
+        self.atlas.add_fallback(font, index)
             .map_err(|_| "too many fallback fonts".into())
     }
 
@@ -690,11 +720,11 @@ fn unbase64(text: &str) -> Vec<u8> {
 
 /// The part of a host that measures text. It is separate so that it can be
 /// lent to the layout engine while the arena is lent too.
-struct Measurer<'h> {
-    sans: &'h mut Font,
-    bold: Option<&'h mut Font>,
-    mono: Option<&'h mut Font>,
-    atlas: &'h mut Atlas<'static>,
+struct Measurer<'h, 'f> {
+    sans: &'h mut Font<'f>,
+    bold: Option<&'h mut Font<'f>>,
+    mono: Option<&'h mut Font<'f>>,
+    atlas: &'h mut Atlas<'f>,
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
     held: &'h [ScreenImage<'h>],
     folder: &'h std::path::Path,
@@ -705,7 +735,7 @@ thread_local! {
     static MEASURED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-impl TextMeasurer for Measurer<'_> {
+impl TextMeasurer for Measurer<'_, '_> {
     fn measure<'a>(
         &mut self,
         text: &str,
@@ -1300,13 +1330,13 @@ mod live {
     }
 }
 
-impl Measurer<'_> {
+impl<'f> Measurer<'_, 'f> {
     /// The font that draws a family at a weight: the monospace font for the
     /// monospace family, and the sans font otherwise, unless the weight is
     /// [`inuit_text::BOLD_FROM`] or more and a bold font was given for a sans
     /// font that is not variable. A font the host has not been given gives way
     /// to the sans font, which draws a serif family too.
-    fn font_and_atlas(&mut self, family: Family, bucket: u16) -> (&mut Font, &mut Atlas<'static>) {
+    fn font_and_atlas(&mut self, family: Family, bucket: u16) -> (&mut Font<'f>, &mut Atlas<'f>) {
         let font = match family {
             Family::Mono => self.mono.as_deref_mut().unwrap_or(&mut *self.sans),
             Family::Sans | Family::Serif if bucket >= inuit_text::BOLD_FROM && !self.sans.variable => {

@@ -311,6 +311,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inuit-host"
+version = "0.1.0"
+dependencies = [
+ "inuit",
+ "inuit-crepus",
+ "serde_json",
+]
+
+[[package]]
 name = "inuit-image"
 version = "0.1.0"
 dependencies = [
