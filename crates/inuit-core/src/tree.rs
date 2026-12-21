@@ -197,7 +197,10 @@ pub struct Style {
     pub text_align: Align,
     pub color: Color,
     pub background: Option<Color>,
+    /// Uniform View IR radius, also used by the single-radius image record.
     pub corner_radius: f32,
+    /// Rectangle overrides in clockwise order from the top left.
+    pub corners: Option<[f32; 4]>,
     pub border_width: f32,
     pub border_color: Color,
     pub flex_grow: f32,
@@ -230,6 +233,7 @@ impl Style {
             color: theme::TEXT,
             background: None,
             corner_radius: 0.0,
+            corners: None,
             border_width: 0.0,
             border_color: 0,
             flex_grow: 0.0,
