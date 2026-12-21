@@ -1067,7 +1067,9 @@ mod live {
             let mut refocus = None;
             if let Some(data) = self.handle.0.borrow_mut().data.take() {
                 self.context = data;
-                refocus = self.fields.focused_key().map(str::to_owned);
+                // The field that had the focus is found again by its path,
+                // because two inputs can share a key.
+                refocus = self.fields.focused_path().map(str::to_owned);
             }
             let mut reveal = self.handle.0.borrow_mut().reveal.take();
             let focus = std::mem::take(&mut self.handle.0.borrow_mut().focus);
@@ -1100,7 +1102,7 @@ mod live {
                     let field = frame.screen.nodes.iter().find(|node| {
                         node.kind == Kind::Input
                             && !node.bind.is_empty()
-                            && refocus.as_deref().is_none_or(|key| key == node.key)
+                            && refocus.as_deref().is_none_or(|path| path == node.path)
                     });
                     self.autofocus = false;
                     refocus = None;

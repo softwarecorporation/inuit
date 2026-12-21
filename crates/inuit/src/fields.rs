@@ -68,6 +68,12 @@ impl Fields {
         self.focused.as_ref().map(|focused| focused.key.as_str())
     }
 
+    /// The path of the input that has the focus, when one does. Two inputs
+    /// can share a key, under two groups, but no two share a path.
+    pub fn focused_path(&self) -> Option<&str> {
+        self.focused.as_ref().map(|focused| focused.path.as_str())
+    }
+
     // Siblings are contiguous in storage, but Tab visits their subtrees in order.
     fn controls(frame: &Frame<'_>, index: u32, order: &mut Vec<u32>) {
         let node = &frame.screen.nodes[index as usize];
@@ -180,7 +186,10 @@ impl Fields {
         let input = node.filter(|node| node.kind == Kind::Input && !node.bind.is_empty());
         match input {
             Some(input) => {
-                if self.focused_key() == Some(input.key) {
+                // The editor is told from another by the path of its input,
+                // not by its key: two inputs under two groups can share a key,
+                // and each keeps its own text and binding.
+                if self.focused_path() == Some(input.path) {
                     return false;
                 }
                 // The field shows its text, or its placeholder when it has no
