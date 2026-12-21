@@ -3,6 +3,7 @@ name = "inuit-payload"
 description = "Packs Inuit's C interface as one static library for a target with no operating system"
 version = "0.1.0"
 edition = "2024"
+license = "ISC"
 publish = false
 
 [lib]

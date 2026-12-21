@@ -3,6 +3,7 @@ name = "inuit-scene"
 description = "The scene of an Inuit screen: a flat list of drawing records that hold no pointers"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 inuit-core = { path = "../inuit-core" }

@@ -54,7 +54,7 @@ def main(metadata_path, output_path):
         f"Every crate that Cargo builds with Inuit is listed here with the licence its",
         f"manifest declares, as read from `cargo metadata` on {today}. `scripts/third_party.py`",
         f"rewrites this file when a dependency changes. Inuit's own crates (`" + "`, `".join(own) + "`)",
-        "declare no licence yet: that is the owner's decision.", "",
+        "are under the ISC licence, as `LICENSE` in the root of the repository says.", "",
         "The project rules allow four licences: MIT, Apache-2.0, ISC and BSD. Every",
         "licence below is permissive, and none asks for Inuit's source to be published.",
         "Where a crate offers a choice, Inuit takes it under MIT or Apache-2.0. A crate",

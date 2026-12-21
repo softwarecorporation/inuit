@@ -3,6 +3,7 @@ name = "inuit"
 description = "Draws an .inui file in a window, or headlessly to a picture, a tree and a script"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [lib]
 name = "inuit"

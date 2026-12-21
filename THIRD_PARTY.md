@@ -3,7 +3,7 @@
 Every crate that Cargo builds with Inuit is listed here with the licence its
 manifest declares, as read from `cargo metadata` on 2026-12-21. `scripts/third_party.py`
 rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-abi`, `inuit-core`, `inuit-crepus`, `inuit-gpu`, `inuit-image`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`, `inuit-window`)
-declare no licence yet: that is the owner's decision.
+are under the ISC licence, as `LICENSE` in the root of the repository says.
 
 The project rules allow four licences: MIT, Apache-2.0, ISC and BSD. Every
 licence below is permissive, and none asks for Inuit's source to be published.
