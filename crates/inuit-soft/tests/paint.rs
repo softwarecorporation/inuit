@@ -1,5 +1,4 @@
-//! The painter on a whole screen. The font is Arial from the machine the
-//! tests run on, and the tests do nothing where it is not installed.
+//! The painter on a whole screen.
 
 use inuit_core::scratch::Scratch;
 use inuit_core::{read_view_ir, Screen};
@@ -15,11 +14,6 @@ fn leak<T>(value: T) -> &'static mut T {
 
 fn leak_bytes(bytes: Vec<u8>) -> &'static mut [u8] {
     Box::leak(bytes.into_boxed_slice())
-}
-
-fn arial() -> Option<&'static [u8]> {
-    let data = std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").ok()?;
-    Some(leak_bytes(data))
 }
 
 const KEYCAP: &str = r##"{"version":7,"root":[{"kind":"if","condition":"selected","thenChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#e4e4e7","cornerRadius":4.0},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#18181b"}}]}],"elseChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#414147","cornerRadius":4.0},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#ededf0"}}]}]}]}"##;
@@ -65,7 +59,7 @@ fn pixel(pixels: &[u8], x: usize, y: usize) -> [u8; 4] {
 
 #[test]
 fn the_keycap_is_drawn_in_both_states() {
-    let Some(font) = arial() else { return };
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     for (selected, background) in [(true, [0xe7u8, 0xe4, 0xe4, 255]), (false, [0x47u8, 0x41, 0x41, 255])] {
         let (screen, layout, count, pixels) = keycap(font, selected);
         assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);

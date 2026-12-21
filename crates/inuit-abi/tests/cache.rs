@@ -3,19 +3,9 @@ use inuit_abi::*;
 const KEY: &[u8] = include_bytes!("../../../examples/keycap/keycap.v7.json");
 const SELECTED: &[u8] = include_bytes!("../../../examples/keycap/selected.json");
 
-fn font() -> Option<Vec<u8>> {
-    [
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-    ]
-    .into_iter()
-    .find_map(|path| std::fs::read(path).ok())
-}
-
 #[test]
 fn changed_context_reuses_text_without_retaining_scratch() {
-    let Some(font) = font() else { return };
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let mut scratch = vec![0; 1 << 20];
     let mut pixels = vec![0; 64 * 24 * 4];
     let mut bytes = vec![0; font.len() + 64 * 1024];

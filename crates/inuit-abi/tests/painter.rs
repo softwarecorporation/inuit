@@ -9,16 +9,7 @@ use inuit_text::{MaskPage, RgbaPage};
 
 #[test]
 fn exported_screens_match_the_original_painter() {
-    let Some(font) = [
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-    ]
-    .into_iter()
-    .find_map(|path| std::fs::read(path).ok()) else {
-        eprintln!("Skipping screen export: no test font installed");
-        return;
-    };
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let keycap = include_str!("../../../examples/keycap/keycap.v7.json");
     for (name, screen, context, width, height) in [
         ("keycap", keycap, r#"{"selected":false,"title":"Ctrl"}"#, 64, 24),
