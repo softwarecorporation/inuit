@@ -215,10 +215,10 @@ The best parts not taken yet are these, in the order they matter:
    [study of the kernel's display calls](docs/research/linux-drm-compositors.md)
    describes, where Inuit meets a screen without a compositor.
 
-The same two pieces of the painter were also written in Zig and measured
-against Rust on the same work: [Benchmarks of languages](docs/benchmarks/languages.md).
-Inauguration could not take part yet, for the reason that
-[Inuit in Inauguration](docs/design/inauguration.md) gives.
+The [language benchmark](docs/benchmarks/languages.md) compares Inauguration
+and Zig with Rust on Inuit’s work, from reading the companion data to painting
+the screen. It checks results before reporting times. [Inuit in Inauguration](docs/design/inauguration.md)
+explains which parts still need 32-bit floats.
 
 ## Build and run
 

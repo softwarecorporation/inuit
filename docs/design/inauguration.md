@@ -37,9 +37,21 @@ and return 32-bit floats.
   a C interface. The test passes. It says nothing about a distance or a
   coverage, because no float reached Inauguration.
 
-So no drawing of Inuit could be written in Inauguration on that day, and
-Inauguration could not take part in the measurement under
-[Benchmarks of two languages](../benchmarks/languages.md).
+That rules out the painter at this revision. The [language benchmark](../benchmarks/languages.md)
+compares Inauguration with Rust and Zig on reading the companion data,
+editing a UTF-8 field and sampling springs. The springs use 64-bit arithmetic
+already. All 100 million pairs of position and velocity matched Rust bit for bit.
+
+The benchmark passes pointers across C, not floating-point arguments. This
+depends on details of `b77db352` that need checking when the compiler changes:
+
+- `springs.in` reinterprets `Float` bits through two declarations the Mach-O
+  backend emits as identity functions in the integer register `x0`.
+- The host supplies the four loads and stores. A nested load in the second
+  argument of `store8` overwrote the destination register, so the ports
+  finish the load before calling the store.
+- Calls within the object use fixed branch offsets. `run.sh` keeps helper
+  functions in place because stripping one invalidated the branch to `data_parse`.
 
 ## What Inauguration needs before a drawing of Inuit can move
 
@@ -72,7 +84,7 @@ Space in a guest with no operating system.
 | 1 | `inuit` | 2,479 / 3,734 | The commands. The command `in inuit` stops running a child process and calls Inuit through a hosted interface instead. | Exit status, messages, element trees and pictures for fixed fonts, data and pictures. |
 | 2 | `inuit-crepus`, `inuit-image` | 594 / 594 and 250 / 278 | What Inuit adds to the lowering of a template, and where it looks for a picture. The parser and the decoders of PNG and JPEG stay libraries. | The View IR, the answer to a malformed input, and the pixels of a picture. |
 | 3 | `inuit-core` | 3,342 / 3,342 | Colours and the editing of a field, which are whole numbers; then the arithmetic, the working memory, the reading of JSON and the binding of data. | Offsets in UTF-8, the limit of nesting, the report of memory that ran out, and every step of the square root. |
-| 4 | `inuit-soft`, `inuit-anim` | 370 / 704 and 240 / 391 | Nothing before 32-bit floats exist. Then the painter and the springs. | The bits of every distance and every coverage over the same points, the pixels of a frame and of a repainted region, and the trace of a spring. |
+| 4 | `inuit-soft`, `inuit-anim` | 370 / 704 and 240 / 391 | The springs need portable 64-bit conversions and a guest path. The painter needs 32-bit floats. | The bits of every distance and every coverage over the same points, the pixels of a frame and of a repainted region, and the trace of a spring. |
 | 5 | `inuit-scene`, `inuit-layout`, `inuit-text` | 243 / 350, 1,006 / 1,324 and 1,471 / 1,691 | The records, then the rectangles of a layout, then the shaping of text. The reading of a font stays a library. | The records of 64 bytes and their order, every rectangle and clip, when a cache starts over, where lines break, kerning and the bytes of every mask. |
 | 6 | `inuit-abi`, `inuit-payload` | 1,380 / 2,742 and 22 / 22 | Last among the crates a guest uses. The seven functions, their offsets and the ownership of memory do not change. | The binary for a target with no operating system, its relocations, its stack, the keycap fixture, the cache and the start of Space's guest. |
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | The pictures of a graphics processor beside the pictures of the processor, with the tolerance of today, on real devices, and what Rover types, focuses and composes. |
@@ -89,6 +101,6 @@ part has passed:
 - **Both consumers.** Rover draws the same screen on a desktop, and Space runs
   the same payload in its guest.
 
-The benchmark under `examples/bench-languages` is the model for the first: two
-functions and six rectangles, written in each language, run on the same work,
-with the count of results that differ.
+Run `sh examples/bench-languages/run.sh` to check the shared workloads and
+write the timings. The benchmark keeps the Rust layout as a baseline and
+compares whole pictures as well as distances, coverages, byte traces and springs.

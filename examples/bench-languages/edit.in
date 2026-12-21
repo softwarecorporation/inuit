@@ -1,0 +1,53 @@
+fn edit_before(text: Int, caret: Int) -> Int {
+  let pos: Int = caret - 1;
+  while (load8(text + pos) & 192) == 128 {
+    pos = pos - 1;
+  }
+  return pos;
+}
+
+fn edit_after(text: Int, caret: Int) -> Int {
+  // Both forward steps have a trailing ASCII character.
+  let pos: Int = caret + 1;
+  while (load8(text + pos) & 192) == 128 {
+    pos = pos + 1;
+  }
+  return pos;
+}
+
+fn edit_copy(dst: Int, src: Int, count: Int) -> void {
+  let i: Int = 0;
+  while i < count {
+    let byte = load8(src + i);
+    store8(dst + i, byte);
+    i = i + 1;
+  }
+  return;
+}
+
+fn edit_replace(text: Int, size: Int, start: Int, stop: Int, inserted: Int, count: Int, dst: Int) -> Int {
+  let caret: Int = start + count;
+  edit_copy(dst, text, start);
+  edit_copy(dst + start, inserted, count);
+  edit_copy(dst + caret, text + stop, size - stop);
+  return caret;
+}
+
+fn in_edit(text: Int, inserted: Int, dst: Int) -> void {
+  let second: Int = dst + 7;
+  let caret: Int = edit_replace(text, 5, 1, 4, inserted, 5, dst);
+  store8(dst + 14, caret);
+  caret = edit_before(dst, caret);
+  store8(dst + 15, caret);
+  caret = edit_before(dst, caret);
+  store8(dst + 16, caret);
+  caret = edit_after(dst, caret);
+  store8(dst + 17, caret);
+  let left: Int = edit_before(dst, caret);
+  caret = edit_replace(dst, 7, left, caret, 0, 0, second);
+  store8(dst + 18, caret);
+  let right: Int = edit_after(second, caret);
+  caret = edit_replace(second, 5, caret, right, 0, 0, dst + 12);
+  store8(dst + 19, caret);
+  return;
+}
