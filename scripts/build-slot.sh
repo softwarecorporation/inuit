@@ -68,11 +68,13 @@ watch() {
 }
 
 # The time a folder was last changed: the form of BSD's stat on macOS and of
-# GNU's stat on Linux, so that the script runs on both.
-modified() {
-  if stat -f %m "$1" 2>/dev/null; then return; fi
-  stat -c %Y "$1"
-}
+# GNU's stat on Linux, chosen once, so that the script runs on both. A folder
+# that has just gone gives the start of time, which ages it out.
+if stat -f %m . >/dev/null 2>&1; then
+  modified() { stat -f %m "$1" 2>/dev/null || echo 0; }
+else
+  modified() { stat -c %Y "$1" 2>/dev/null || echo 0; }
+fi
 
 free=$(df -g / | tail -1 | awk '{print $4}')
 if [ "$free" -lt 25 ]; then
