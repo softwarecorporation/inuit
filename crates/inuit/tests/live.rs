@@ -58,7 +58,7 @@ fn panel_events_and_data_updates() {
     assert_eq!(events[0]["key"], "search");
     assert_eq!(events[0]["type"], "change");
     assert_ne!(events[0]["id"], events[2]["id"]);
-    assert_eq!(events[1], json!({"key":"enter","type":"key"}));
+    assert_eq!(events[1], json!({"key":"enter","physical":"enter","type":"key"}));
     assert_eq!(events[2]["change"], "newb");
     assert_eq!(events[3]["type"], "event");
     assert_eq!(events[3]["event"], "open");

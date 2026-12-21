@@ -1038,10 +1038,11 @@ mod live {
                 if let Some(line) = fields::key_line(key) {
                     event(&line.to_string());
                 }
-                // Enter, Escape, up, down and a key held with Command are the
-                // host's alone. Left and right also move the caret of the field
-                // that has the focus, as Backspace, Delete and SelectAll do their work.
-                let hosts = matches!(key, Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Command(_));
+                // Enter, Escape, up, down, a key held with Command and a
+                // modifier pressed or released alone are the host's alone. Left and right
+                // also move the caret of the field that has the focus, as
+                // Backspace, Delete and SelectAll do their work.
+                let hosts = matches!(key, Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Command(_) | Key::Modifier { .. });
                 let caret = matches!(key, Key::Move { .. }) && fields.focused_key().is_some();
                 if hosts || (matches!(key, Key::Move { .. }) && !caret) {
                     return Ok(false);
