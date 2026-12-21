@@ -390,6 +390,12 @@ classes instead, for example `disabled:bg-[#29293c]`. It takes no focus,
 typing or taps. A host can replay `{"press-down":"save"}` and
 `{"press-up":"save"}` with one `inuit::PressScript` per script.
 
+An input that names no background is filled with `#f4f4f5`. When its text is
+light and it sits on a dark surface, give it `bg-transparent`: nothing is then
+filled over the surface inside it. The
+[dark field example](examples/dark-field/README.md) shows it with a
+placeholder and with a query.
+
 For a joined choice, use an `hstack gap-0` and give the three buttons
 `rounded-l-[5px]`, `rounded-none` and `rounded-r-[5px]`. `rounded-lg`
 sets all four corners of a box. Insert `t`, `r`, `b`, `l`, `tl`, `tr`, `br`
