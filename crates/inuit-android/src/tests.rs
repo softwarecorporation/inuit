@@ -254,9 +254,21 @@ fn a_region_of_composition_outside_the_field_commits_at_the_caret() {
     assert_eq!(changes.borrow().last().unwrap(), "VaXcd");
     assert_eq!(screen.selection(), Some(([3, 3], None)));
 
-    // A range that lies past the end of the text puts its text at the end, and the caret after it when nothing else is asked.
-    screen.replace(9, 12, 1, b"U");
+    // Text committed in the same frame as a replacement waits for the caret the keyboard asked for, and goes in there.
+    screen.replace(1, 3, 0, b"Q");
+    screen.text(b"Z");
     assert!(screen.frame());
-    assert_eq!(changes.borrow().last().unwrap(), "VaXcdU");
+    assert!(screen.pending());
+    assert!(screen.frame());
+    assert!(screen.pending());
+    assert!(screen.frame());
+    assert_eq!(changes.borrow().last().unwrap(), "VZQcd");
+    assert_eq!(screen.selection(), Some(([2, 2], None)));
+
+    // A range that lies past the end of the text puts its text at the end, and the caret after it when nothing else is asked.
+    screen.replace(9, 12, 1, b"!");
+    assert!(screen.frame());
+    assert_eq!(changes.borrow().last().unwrap(), "VZQcd!");
     assert_eq!(screen.selection(), Some(([6, 6], None)));
+    assert!(!screen.pending());
 }
