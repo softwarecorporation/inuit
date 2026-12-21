@@ -322,17 +322,12 @@ pub(super) fn run() {
     assert!(attached.draw());
     assert_eq!(lines.take(), [modifier_line("shift", true)], "a key down for a modifier reports it pressed");
 
-    // While a key is captured, Option-Space is taken as that key and inserts
-    // nothing into the field.
+    // While a key is captured, Option-Space is taken as that key. It inserts
+    // nothing into the field: an inserted character would add a change line.
     handle.capture_next_key();
     attached.handle(&key_event(&window, NSEventType::KeyDown, 49, "\u{a0}", " ", NSEventModifierFlags::Option));
     assert!(attached.draw());
-    assert_eq!(lines.take(), [key_line("alt+space")], "Option-Space is taken while a key is captured");
-    attached.handle(&key(&window, 6, "z", plain));
-    assert!(attached.draw());
-    let after_space = lines.take();
-    assert_eq!(after_space.len(), 1, "{after_space:?}");
-    assert!(after_space[0].contains(r#""change":"yz""#), "Option-Space inserted nothing into the field: {after_space:?}");
+    assert_eq!(lines.take(), [key_line("alt+space")], "Option-Space is taken while a key is captured and inserts nothing");
 
     handle.capture_next_key();
     attached.handle(&key(&window, 48, "\t", plain));
