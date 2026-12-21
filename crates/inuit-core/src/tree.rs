@@ -9,7 +9,7 @@
 //! reader multiplies it by the scale the caller gives.
 
 use crate::color::Color;
-use crate::json::JsonError;
+use crate::json::{Json, JsonError};
 use crate::scratch::Full;
 use crate::theme;
 
@@ -292,6 +292,10 @@ pub struct Node<'a> {
     pub align: Align,
     pub justify: Justify,
     pub style: Style,
+    /// The original `style.classes` array from View IR, before host overrides.
+    pub classes: &'a [Json<'a>],
+    /// Requested main-axis offset in device pixels, before layout clamps it.
+    pub scroll: f32,
     /// The text of a text node or of an input, in the order a person reads it.
     pub text: &'a str,
     /// True when the text is an input's placeholder, which is drawn fainter.

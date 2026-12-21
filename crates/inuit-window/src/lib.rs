@@ -47,6 +47,10 @@ pub enum Input {
     Tap(f32, f32),
     /// The left mouse button is down and the pointer moved, in device pixels.
     Drag(f32, f32),
+    /// Pointer position in device pixels, or None on exit.
+    Hover(Option<(f32, f32)>),
+    /// Device-pixel location and movement of the viewport in points.
+    Scroll { x: f32, y: f32, dx: f32, dy: f32 },
     /// Text to put in place of the selection, or at the caret: typed on the
     /// keyboard, or confirmed by an input method.
     Text(String),

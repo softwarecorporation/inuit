@@ -13,7 +13,7 @@ fn main() -> Result<(), String> {
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
         NSPanel::alloc(main),
-        NSRect::new(NSPoint::new(0., 0.), NSSize::new(400., 192.)),
+        NSRect::new(NSPoint::new(0., 0.), NSSize::new(400., 216.)),
         NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
         NSBackingStoreType::Buffered,
         false,
@@ -24,10 +24,21 @@ fn main() -> Result<(), String> {
     let (font, index) = inuit::system_font()?;
     let screen = inuit::ScreenFrames::new(
         inuit::Host::new(font, index)?,
-        include_str!("../../../examples/field/Search.inui"),
-        include_bytes!("../../../examples/field/context.json"),
+        include_str!("../../../examples/panel/Panel.inui"),
+        include_bytes!("../../../examples/panel/data.json"),
     )?;
-    let rect = NSRect::new(NSPoint::new(12., 12.), NSSize::new(376., 168.));
+    let handle = screen.handle();
+    let mut row = 0usize;
+    let screen = screen.on_event(move |line| {
+        println!("{line}");
+        match line {
+            r#"{"key":"down","type":"key"}"# => row = (row + 1).min(5),
+            r#"{"key":"up","type":"key"}"# => row = row.saturating_sub(1),
+            _ => return,
+        }
+        handle.scroll_into_view(&format!("results[{row}]"));
+    });
+    let rect = NSRect::new(NSPoint::new(12., 12.), NSSize::new(376., 192.));
     let view = inuit_window::attach(&parent, rect, Box::new(screen))?;
     app.finishLaunching();
     panel.makeKeyAndOrderFront(None);

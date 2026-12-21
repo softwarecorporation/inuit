@@ -242,6 +242,11 @@ headless lines. Enter, Escape, Tab and the up and down arrows give lines like
 Call `handle.set_data(bytes)` with a replacement JSON object. Identical
 bytes return `Ok(false)` without parsing the data or requesting a frame.
 
+The [panel example](examples/panel/Panel.inui) shows three commands at a
+time. Move the pointer over a row to see `hover:bg-[#354d77]`, scroll with
+the wheel, or use the arrow keys. The host chooses the row and calls
+`handle.scroll_into_view("results[4]")` to reveal it by key.
+
 ## Consumers
 
 - **Atlas** uses Inuit for its screens on desktops and phones.

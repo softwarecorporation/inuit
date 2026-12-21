@@ -95,6 +95,49 @@ fn a_box_that_cuts_its_content_off_confines_what_is_inside() {
 }
 
 #[test]
+fn scroll_offsets_scale_and_clamp_without_moving_the_hit_clip() {
+    struct NoText;
+    impl inuit_text::TextMeasurer for NoText {
+        fn measure<'a>(
+            &mut self, _: &str, _: f32, _: u16, _: inuit_core::tree::Family, _: f32, _: &mut Scratch<'a>,
+        ) -> Result<inuit_text::TextLayout<'a>, inuit_core::scratch::Full> {
+            unreachable!("the fixture has no text")
+        }
+    }
+
+    let ir = br#"{"version":7,"root":[
+        {"kind":"list","spacing":2,"style":{"id":"rows","height":20},"children":[
+            {"kind":"listItem","style":{"height":20}},
+            {"kind":"listItem","style":{"height":20}}]},
+        {"kind":"scroll","axis":"row","style":{"id":"strip","width":20,"height":20},"children":[
+            {"kind":"stack","axis":"column","style":{"width":50}}]},
+        {"kind":"stack","axis":"column","style":{"id":"plain","height":20},"children":[
+            {"kind":"stack","axis":"column","style":{"height":50}}]}
+    ]}"#;
+    for (points, offset, hit) in [(-1, 0.0, 0), (10, 20.0, 1), (100, 44.0, 1)] {
+        let context = format!(r#"{{"inuit":{{"scroll":{{"screen/rows":{points},"screen/strip":8,"screen/plain":8}}}}}}"#);
+        let mut arena = [0; 64 * 1024];
+        let mut scratch = Scratch::new(&mut arena);
+        let screen = read_view_ir(ir, Some(context.as_bytes()), 2.0, &mut scratch).unwrap();
+        let layout = layout(&screen, 200.0, 200.0, &mut NoText, &mut scratch).unwrap();
+        let rows = layout.nodes[1];
+        assert_eq!(screen.nodes[1].scroll, points as f32 * 2.0);
+        assert_eq!((rows.scroll, rows.scroll_max), (offset, 44.0));
+        let first = screen.nodes[1].first_child;
+        assert_eq!(layout.nodes[first as usize].rect.y, -offset);
+        assert_eq!(layout.nodes[first as usize + 1].clip, Some(rows.rect));
+        assert_eq!(layout.hit(10.0, 30.0), Some(first + hit));
+        assert_eq!(layout.hit(60.0, 50.0), Some(0), "outside both clips");
+        let strip = layout.nodes[2];
+        assert_eq!((strip.scroll, strip.scroll_max), (16.0, 60.0));
+        assert_eq!(layout.nodes[screen.nodes[2].first_child as usize].rect.x, -16.0);
+        let plain = layout.nodes[3];
+        assert_eq!((plain.scroll, plain.scroll_max), (0.0, 0.0));
+        assert_eq!(layout.nodes[screen.nodes[3].first_child as usize].rect.y, plain.rect.y);
+    }
+}
+
+#[test]
 fn text_in_a_row_wraps_to_the_room_left_in_the_row() {
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","spacing":8.0,"style":{"padding":10.0},"children":[{"kind":"text","content":"Favicon"},{"kind":"text","content":"A long line of text that cannot fit beside the first text and must wrap."}]}]}"##;
     let Some((_, layout)) = laid(ir, "{}", 300.0, 200.0) else { return };

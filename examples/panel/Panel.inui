@@ -1,0 +1,7 @@
+div bg-[#1b1b1f] p-3 gap-2
+  input #search bind=query placeholder="Search commands" h-10 w-full bg-[#303035] text-[15px] text-zinc-100
+  scroll #commands h-[120px] w-full
+    for result in {results}
+      button @click="choose" w-full h-10 px-3 py-2 justify-start bg-[#1b1b1f] hover:bg-[#354d77] text-zinc-100
+        span text-[15px]
+          "{result}"

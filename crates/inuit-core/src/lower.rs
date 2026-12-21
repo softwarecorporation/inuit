@@ -132,6 +132,8 @@ fn root_node(scale: f32) -> Node<'static> {
             background: Some(theme::SCREEN_BACKGROUND),
             ..Style::plain_text(scale)
         },
+        classes: &[],
+        scroll: 0.0,
         text: "",
         muted: false,
         src: "",
@@ -290,7 +292,23 @@ impl<'a> Lower<'a> {
             _ => return Err(unknown_kind(at, kind)),
         };
 
-        let (mut style, named) = self.style(node, at, kind, scratch)?;
+        let key = match id_of(node) {
+            Some(id) => id,
+            None => match instance {
+                Some((bind, position)) => {
+                    let position = decimal(scratch, position)?;
+                    concat(scratch, &[bind, "[", position, "]"])?
+                }
+                None => {
+                    let index = decimal(scratch, index as usize)?;
+                    concat(scratch, &["#", index])?
+                }
+            },
+        };
+        let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
+        let path = concat(scratch, &[parent_path, "/", key])?;
+        let base = node.field("style").unwrap_or(Json::Null);
+        let (mut style, named) = self.style(base, path, at, kind, scratch)?;
         if style.hidden {
             return Ok(());
         }
@@ -317,25 +335,6 @@ impl<'a> Lower<'a> {
             line_height: named.line_height.or(outer.line_height),
         };
 
-        let key = match id_of(node) {
-            Some(id) => id,
-            None => match instance {
-                Some((bind, position)) => {
-                    let position = decimal(scratch, position)?;
-                    concat(scratch, &[bind, "[", position, "]"])?
-                }
-                None => {
-                    let index = decimal(scratch, index as usize)?;
-                    concat(scratch, &["#", index])?
-                }
-            },
-        };
-        let parent_path = match self.nodes.as_slice().get(parent as usize) {
-            Some(parent) => parent.path,
-            None => "",
-        };
-        let path = concat(scratch, &[parent_path, "/", key])?;
-
         let mut out = Node {
             kind,
             role,
@@ -344,6 +343,8 @@ impl<'a> Lower<'a> {
             align: Align::Stretch,
             justify: Justify::Start,
             style,
+            classes: base.field("classes").map(Json::arr).unwrap_or(&[]),
+            scroll: 0.0,
             text: "",
             muted: false,
             src: "",
@@ -371,6 +372,7 @@ impl<'a> Lower<'a> {
                 };
                 if matches!(kind, Kind::Scroll | Kind::List) {
                     out.style.clip = true;
+                    out.scroll = self.state("scroll", path).and_then(Json::num).unwrap_or(0.0) as f32 * self.scale;
                 }
                 let children = node.field("children").map(Json::arr).unwrap_or(&[]);
                 self.nodes.push(scratch, out)?;
@@ -519,6 +521,8 @@ impl<'a> Lower<'a> {
                     spacing: 0.0,
                     align: Align::Start,
                     justify: Justify::Start,
+                    classes: &[],
+                    scroll: 0.0,
                     muted: false,
                     src: "",
                     bind: "",
@@ -566,6 +570,10 @@ impl<'a> Lower<'a> {
         Ok(truth != negated)
     }
 
+    fn state(&self, group: &str, key: &str) -> Option<Json<'a>> {
+        self.context.field("inuit")?.field(group)?.field(key)
+    }
+
     /// Where the caret of an input is, from the state the context holds for it.
     ///
     /// Whoever draws the screen keeps the state of the field that has the focus,
@@ -583,7 +591,7 @@ impl<'a> Lower<'a> {
     /// A position that does not start a character, or that lies beyond the text,
     /// is taken as the nearest one before it.
     fn caret(&self, key: &str, text: &str) -> Option<Caret> {
-        let state = self.context.field("inuit").and_then(|inuit| inuit.field("fields")).and_then(|fields| fields.field(key))?;
+        let state = self.state("fields", key)?;
         let position = |value: Json<'a>| value.num().map(|at| edit::boundary(text, at.max(0.0) as usize));
         let caret = position(state.field("caret")?)?;
         let anchor = state.field("anchor").and_then(position).unwrap_or(caret);
@@ -810,22 +818,24 @@ impl<'a> Lower<'a> {
     /// node is silent.
     fn style(
         &mut self,
-        node: Json<'a>,
+        base: Json<'a>,
+        path: &str,
         at: u32,
         kind: Kind,
         scratch: &mut Scratch<'a>,
     ) -> Result<(Style, Inherited), ReadError> {
         let mut style = Style::plain_text(self.scale);
-        let Some(Json::Obj(fields)) = node.field("style") else {
-            return Ok((self.finish_style(style, kind, false, false), Inherited::default()));
-        };
+        let hover = self.state("hover", path).unwrap_or(Json::Null);
         let mut named = Inherited::default();
-        // A padding or a corner radius that the node names is kept, even when it
-        // is zero. The defaults are for a node that names neither.
-        let padded = fields.iter().any(|field| field.key.starts_with("padding"));
-        let rounded = fields.iter().any(|field| field.key == "cornerRadius");
-        for field in fields {
+        // Apply host overrides last, before defaults and text inheritance.
+        let mut padded = false;
+        let mut rounded = false;
+        for (source, field) in [base, hover].into_iter().flat_map(|source| {
+            source.fields().iter().map(move |field| (source, field))
+        }) {
             let name = field.key;
+            padded |= name.starts_with("padding");
+            rounded |= name == "cornerRadius";
             let value = field.value;
             let length = |this: &Self, value: Json<'a>| {
                 this.length(Some(value), at).map(|length| length.unwrap_or(0.0))
@@ -885,17 +895,23 @@ impl<'a> Lower<'a> {
                 // A family names which font a text is drawn with: the host's
                 // monospace font, or its sans font for a sans or a serif family.
                 // A family Inuit does not know is said so.
-                b"fontFamily" => match value.str() {
-                    Some("sans") => style.family = Family::Sans,
-                    Some("serif") => style.family = Family::Serif,
-                    Some("mono") => style.family = Family::Mono,
-                    _ => self.undrawn(at, name, scratch)?,
-                },
+                b"fontFamily" => {
+                    style.family = match value.str() {
+                        Some("sans") => Family::Sans,
+                        Some("serif") => Family::Serif,
+                        Some("mono") => Family::Mono,
+                        _ => {
+                            self.undrawn(at, name, scratch)?;
+                            continue;
+                        }
+                    };
+                    named.family = Some(style.family);
+                }
                 b"lineHeight" => {
                     style.line_height = Some(factor(self, value)?);
                     named.line_height = style.line_height;
                 }
-                b"textAlign" => style.text_align = self.align_of(node, "textAlign", at, Align::Start)?,
+                b"textAlign" => style.text_align = self.align_of(source, "textAlign", at, Align::Start)?,
                 b"objectFit" => {
                     style.fit = match value.str() {
                         Some("fill") => Fit::Fill,
@@ -915,14 +931,10 @@ impl<'a> Lower<'a> {
                 b"borderColor" => style.border_color = color(value)?,
                 b"flexGrow" => style.flex_grow = factor(self, value)?,
                 b"flexShrink" => style.flex_shrink = factor(self, value)?,
-                b"alignSelf" => style.align_self = Some(self.align_of(node, "alignSelf", at, Align::Start)?),
+                b"alignSelf" => style.align_self = Some(self.align_of(source, "alignSelf", at, Align::Start)?),
                 b"overflowHidden" => style.clip = truth(value),
                 b"hidden" => style.hidden = truth(value),
-                b"flexWrap" => {
-                    if truth(value) {
-                        style.wrap = true;
-                    }
-                }
+                b"flexWrap" => style.wrap = truth(value),
                 b"opacity" => {
                     if factor(self, value)? < 1.0 {
                         self.undrawn(at, name, scratch)?;
@@ -934,9 +946,6 @@ impl<'a> Lower<'a> {
                 | b"ariaLabel" | b"cursor" | b"userSelect" => {}
                 _ => self.undrawn(at, name, scratch)?,
             }
-        }
-        if matches!(style.family, Family::Mono | Family::Serif) || fields.iter().any(|field| field.key == "fontFamily" && field.value.str() == Some("sans")) {
-            named.family = Some(style.family);
         }
         Ok((self.finish_style(style, kind, padded, rounded), named))
     }
@@ -1145,6 +1154,20 @@ mod tests {
     fn read(ir: &str, context: &str, scale: f32) -> Screen<'static> {
         read_view_ir(owned(ir), Some(owned(context)), scale, &mut Scratch::new(arena(64 * 1024)))
             .unwrap()
+    }
+
+    #[test]
+    fn hover_overrides_style_before_text_inherits_it() {
+        let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column",
+            "style":{"id":"row","classes":["hover:bg-blue"],"backgroundColor":"#ffffff","fontSize":12},
+            "children":[{"kind":"text","content":"One"},{"kind":"text","content":"Two","style":{"foregroundColor":"#abcdef"}}]}]}"##;
+        let context = r##"{"inuit":{"hover":{"screen/row":{"backgroundColor":"#123456","foregroundColor":"#112233"}}}}"##;
+        let screen = read(ir, context, 2.0);
+        assert_eq!(screen.nodes[1].classes[0].str(), Some("hover:bg-blue"));
+        assert_eq!(screen.nodes[1].style.background, Some(0x123456ff));
+        assert_eq!(screen.nodes[2].style.font_size, 24.0);
+        assert_eq!(screen.nodes[2].style.color, 0x112233ff);
+        assert_eq!(screen.nodes[3].style.color, 0xabcdefff);
     }
 
     #[test]

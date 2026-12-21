@@ -116,6 +116,10 @@ fn main() {
     view.mouseDown(&click(&window, 90.0, 70.0));
     responder.keyDown(&key(&window, 53, "\x1b"));
     responder.keyDown(&key(&window, 48, "\t"));
+    assert_eq!(view.trackingAreas().count(), 1);
+    view.mouseMoved(&click(&window, 70., 140.));
+    view.mouseDragged(&click(&window, 80., 130.));
+    view.mouseExited(&click(&window, 40., 40.));
     assert!(attached.draw(), "input draws one frame");
     assert!(!attached.draw(), "consumed input does not draw again");
     let input = vec![
@@ -125,6 +129,9 @@ fn main() {
         Input::Tap(40.0 * scale, 90.0 * scale),
         Input::Key(Key::Escape),
         Input::Key(Key::Tab),
+        Input::Hover(Some((20. * scale, 20. * scale))),
+        Input::Drag(30. * scale, 30. * scale),
+        Input::Hover(None),
     ];
     assert_eq!(
         &*asked.borrow(),
