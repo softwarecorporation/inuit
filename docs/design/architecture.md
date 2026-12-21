@@ -291,9 +291,10 @@ it needs.
    on a second line when it has no room, and so does any row for a text whose
    longest word does not fit in the room left on the line: the text moves to
    the next line whole.
- The caret of an input is placed after the
-   character it follows, and the selection and the composed text run between
-   the characters they cover. An input whose text is wider than the field is
+   The caret of an input is placed after the character it follows, where the
+   glyph of the next character starts, so the kerning of a pair moves the caret
+   with the text. The selection and the composed text run between the
+   characters they cover. An input whose text is wider than the field is
    shifted so that the caret stays inside it.
 5. **Text.** `inuit-text` works in two stages. Shaping turns each character into
    a glyph and an advance, and moves it by the pair kerning the font holds for

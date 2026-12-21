@@ -368,6 +368,35 @@ pub struct TextLayout<'a> {
     pub glyphs: &'a [Placed],
 }
 
+impl<'a> TextLayout<'a> {
+    /// Where the pen stands before the character that starts at byte `at` of
+    /// `text`, in device pixels from the left of its line.
+    ///
+    /// Every character that is neither a space nor a newline has one glyph, in
+    /// the order of the characters. The glyph of a character starts where the
+    /// pen stands after the characters before it, with the kerning of the pair
+    /// before it applied. The answer is `None` where there is no such glyph:
+    /// before a space, a tab or a newline, and at the end of the text. `at`
+    /// must be the first byte of a character.
+    pub fn pen_before(&self, text: &str, at: usize) -> Option<f32> {
+        let mut glyphs = self.glyphs.iter();
+        let mut rest = at;
+        for ch in text.chars() {
+            if rest == 0 {
+                return match ch {
+                    ' ' | '\t' | '\n' => None,
+                    _ => glyphs.next().map(|glyph| glyph.x),
+                };
+            }
+            rest = rest.saturating_sub(ch.len_utf8());
+            if !matches!(ch, ' ' | '\t' | '\n') {
+                glyphs.next()?;
+            }
+        }
+        None
+    }
+}
+
 /// A line that is wider than its room by less than this many device pixels
 /// fits. The layout engine often gives a text the width it measured for it a
 /// moment before, and that width comes back a rounding step smaller than the
@@ -829,6 +858,22 @@ mod tests {
         shared::<Face<'_>>();
         fn moved<T: Send>() {}
         moved::<Face<'_>>();
+    }
+
+    #[test]
+    fn the_pen_before_a_glyph_is_where_that_glyph_starts() {
+        let face = font();
+        let mut buffer = [0u8; 8192];
+        let mut scratch = Scratch::new(&mut buffer);
+        let (a, v) = (layout(&face, "A", 100.0, f32::INFINITY, &mut scratch).unwrap().width, layout(&face, "AV", 100.0, f32::INFINITY, &mut scratch).unwrap());
+        // V is kerned towards A, so its glyph does not start one A after the left.
+        assert!(v.glyphs[1].x < a - 1.0, "V starts at {}, A alone is {a}", v.glyphs[1].x);
+        assert_eq!(v.pen_before("AV", 1), Some(v.glyphs[1].x));
+        assert_eq!(v.pen_before("AV", 0), Some(0.0));
+        assert_eq!(v.pen_before("AV", 2), None, "the end of the text has no glyph");
+        let spaced = layout(&face, "A V", 100.0, f32::INFINITY, &mut scratch).unwrap();
+        assert_eq!(spaced.pen_before("A V", 1), None, "a space has no glyph");
+        assert_eq!(spaced.pen_before("A V", 2), Some(spaced.glyphs[1].x), "the glyph after the space");
     }
 
     #[test]
