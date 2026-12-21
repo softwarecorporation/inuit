@@ -1,0 +1,372 @@
+//! One event, with the field and one-shot capture owned by the guest.
+use super::{EditReport, EditRequest, INVALID, NO_ROOM, OK, bytes, edit, run_edit};
+use core::fmt::{self, Write};
+
+#[repr(C)]
+#[derive(Default)]
+pub struct KeyRequest {
+    pub size: u32,
+    pub version: u32,
+    pub phase: u32,
+    pub usage_page: u32,
+    pub usage: u32,
+    pub kind: u32,
+    pub logical: u32,
+    pub modifiers: u32,
+    pub commit_offset: u32,
+    pub commit_len: u32,
+    pub buffer: *const u8,
+    pub buffer_len: u32,
+    pub focused: u32,
+    pub capture: u32,
+    pub text_len: u32,
+    pub caret: u32,
+    pub anchor: u32,
+    pub text: *const u8,
+    pub out: *mut u8,
+    pub out_len: u32,
+}
+
+#[repr(C)]
+pub struct KeyReport {
+    pub size: u32,
+    pub version: u32,
+    pub code: u32,
+    pub handled: u32,
+    pub effect: u32,
+    pub suppress_text: u32,
+    pub capture: u32,
+    pub op: u32,
+    pub needed: u32,
+    pub caret: u32,
+    pub anchor: u32,
+    pub line_len: u32,
+    pub line: [u8; 128],
+}
+
+const DOWN: u32 = 1;
+const UP: u32 = 2;
+const REPEAT: u32 = 3;
+const REPORT: u32 = 1;
+const EDIT: u32 = 2;
+const CAPTURED: u32 = 3;
+const CANCELLED: u32 = 4;
+const CTRL: u32 = 0x11;
+const SHIFT: u32 = 0x22;
+const ALT: u32 = 0x44;
+const META: u32 = 0x88;
+
+/// Report a key and optionally edit the focused field. See `inuit_keys.h`.
+///
+/// # Safety
+/// The request must be readable through its size word and for the declared
+/// size. All buffers must be valid for their lengths. The report and output
+/// must be writable, exclusive and disjoint from each other and the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_key(request: *const KeyRequest, report: *mut KeyReport) -> u32 {
+    if report.is_null() || !report.is_aligned() {
+        return INVALID;
+    }
+    // SAFETY: the report consists entirely of integers, and is exclusively ours.
+    let out = unsafe {
+        report.write_bytes(0, 1);
+        &mut *report
+    };
+    out.size = size_of::<KeyReport>() as u32;
+    out.version = 1;
+    out.code = INVALID;
+    if request.is_null() || !request.is_aligned() {
+        return INVALID;
+    }
+    // SAFETY: read only the size before borrowing a complete v1 request.
+    if unsafe { request.cast::<u32>().read() } != size_of::<KeyRequest>() as u32 {
+        return INVALID;
+    }
+    let event = unsafe { &*request };
+    out.code = match dispatch(event, out) {
+        Ok(()) => OK,
+        Err(code) => code,
+    };
+    out.code
+}
+
+fn dispatch(e: &KeyRequest, out: &mut KeyReport) -> Result<(), u32> {
+    if e.version != 1
+        || !(DOWN..=REPEAT).contains(&e.phase)
+        || e.modifiers > 0x7ff
+        || e.usage_page > 0xffff
+        || e.usage > 0xffff
+    {
+        return Err(INVALID);
+    }
+    let end = e.commit_offset.checked_add(e.commit_len).ok_or(INVALID)?;
+    let buffer = bytes(e.buffer, e.buffer_len)?;
+    let commit = buffer
+        .get(e.commit_offset as usize..end as usize)
+        .ok_or(INVALID)?;
+    let commit = core::str::from_utf8(commit).map_err(|_| INVALID)?;
+    if commit.chars().any(char::is_control) {
+        return Err(INVALID);
+    }
+    let physical = if e.usage_page == 7 { e.usage } else { 0 };
+    let mut utf8 = [0; 4];
+    let named = if e.kind == 1 { e.logical } else { 0 };
+    let name: &str = match e.kind {
+        1 => place(named).or_else(|| modifier(named)).ok_or(INVALID)?,
+        2 if e.logical == 32 => "space",
+        2 => char::from_u32(e.logical)
+            .filter(|c| !c.is_control())
+            .ok_or(INVALID)?
+            .encode_utf8(&mut utf8),
+        _ => return Err(INVALID),
+    };
+
+    if e.capture == e.focused {
+        out.capture = e.capture;
+    }
+    if let Some(key) = modifier(physical).or_else(|| modifier(named)) {
+        if e.phase != REPEAT {
+            write!(
+                out,
+                "{{\"modifier\":\"{key}\",\"pressed\":{},\"type\":\"modifier\"}}",
+                e.phase == DOWN
+            )
+            .map_err(|_| NO_ROOM)?;
+            out.effect = REPORT;
+        }
+        return Ok(());
+    }
+    if e.phase == UP {
+        return Ok(());
+    }
+    let mods = e.modifiers;
+    if out.capture != 0 {
+        out.suppress_text = 1;
+        if e.phase == DOWN {
+            out.capture = 0;
+            out.handled = 1;
+            out.effect = if named == 41 || physical == 41 {
+                CANCELLED
+            } else {
+                CAPTURED
+            };
+            out.key(name, physical, mods)?;
+        }
+        return Ok(());
+    }
+
+    let modified = mods & (CTRL | ALT | META) != 0;
+    if modified || matches!(named, 40 | 41 | 43 | 79..=82 | 88) {
+        // Plain arrows extend with Shift but keep their unmodified line.
+        out.key(
+            name,
+            physical,
+            if modified || named == 43 { mods } else { 0 },
+        )?;
+        out.effect = REPORT;
+    }
+    // The keyboard, not the shortcut spelling, supplies printable text. Right
+    // Alt can carry a synthetic Control bit on layouts that use AltGr.
+    let shortcut = mods & META != 0 || (mods & CTRL != 0 && mods & 0x40 == 0);
+    let printable = !commit.is_empty() && matches!(named, 0 | 4..=39 | 44..=56);
+    let op = if mods & META != 0 && matches!(named, 79..=82) {
+        if matches!(named, 80 | 82) {
+            edit::MOVE_TO_START
+        } else {
+            edit::MOVE_TO_END
+        }
+    } else if mods & 0xff == mods & META && mods & META != 0 && name.eq_ignore_ascii_case("a") {
+        edit::SELECT_ALL
+    } else if shortcut {
+        0
+    } else if printable {
+        edit::INSERT
+    } else if modified {
+        0
+    } else {
+        match named {
+            42 => edit::DELETE_BACKWARD,
+            76 => edit::DELETE_FORWARD,
+            80 => edit::MOVE_BACKWARD,
+            79 => edit::MOVE_FORWARD,
+            _ => 0,
+        }
+    };
+    out.suppress_text = u32::from(shortcut || (named != 0 && !matches!(named, 4..=39 | 44..=56)));
+    if op == 0 || e.focused == 0 {
+        return Ok(());
+    }
+    let field = core::str::from_utf8(bytes(e.text, e.text_len)?).map_err(|_| INVALID)?;
+    if !field.is_char_boundary(e.caret as usize)
+        || !field.is_char_boundary(e.anchor as usize)
+        || (op == edit::INSERT && e.text_len.checked_add(e.commit_len).is_none())
+    {
+        return Err(INVALID);
+    }
+    let request = EditRequest {
+        text: e.text,
+        text_len: e.text_len,
+        caret: e.caret,
+        anchor: e.anchor,
+        op,
+        inserted: commit.as_ptr(),
+        inserted_len: e.commit_len,
+        extend: u32::from(mods & SHIFT != 0),
+        out: e.out,
+        out_len: e.out_len,
+    };
+    let mut edit = EditReport {
+        code: OK,
+        needed: 0,
+        caret: 0,
+        anchor: 0,
+    };
+    let result = run_edit(&request, &mut edit);
+    out.needed = edit.needed;
+    result?;
+    out.caret = edit.caret;
+    out.anchor = edit.anchor;
+    out.op = op;
+    out.effect = EDIT;
+    out.handled = 1;
+    out.suppress_text = 1;
+    Ok(())
+}
+
+fn modifier(code: u32) -> Option<&'static str> {
+    Some(match code {
+        224 | 228 => "ctrl",
+        225 | 229 => "shift",
+        226 | 230 => "alt",
+        227 | 231 => "cmd",
+        57 => "caps-lock",
+        71 => "scroll-lock",
+        83 => "num-lock",
+        _ => return None,
+    })
+}
+
+fn place(code: u32) -> Option<&'static str> {
+    const KEYS: &[&str] = &[
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l",
+        "m",
+        "n",
+        "o",
+        "p",
+        "q",
+        "r",
+        "s",
+        "t",
+        "u",
+        "v",
+        "w",
+        "x",
+        "y",
+        "z",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "0",
+        "enter",
+        "escape",
+        "backspace",
+        "tab",
+        "space",
+        "-",
+        "=",
+        "[",
+        "]",
+        "\\",
+        "#",
+        ";",
+        "'",
+        "`",
+        ",",
+        ".",
+        "/",
+    ];
+    match code {
+        4..=56 => KEYS.get((code - 4) as usize).copied(),
+        58..=69 => [
+            "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+        ]
+        .get((code - 58) as usize)
+        .copied(),
+        74..=82 => [
+            "home",
+            "page-up",
+            "delete",
+            "end",
+            "page-down",
+            "right",
+            "left",
+            "down",
+            "up",
+        ]
+        .get((code - 74) as usize)
+        .copied(),
+        88 => Some("enter"),
+        _ => None,
+    }
+}
+
+impl Write for KeyReport {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let at = self.line_len as usize;
+        self.line
+            .get_mut(at..at + text.len())
+            .ok_or(fmt::Error)?
+            .copy_from_slice(text.as_bytes());
+        self.line_len += text.len() as u32;
+        Ok(())
+    }
+}
+
+impl KeyReport {
+    fn key(&mut self, name: &str, physical: u32, mods: u32) -> Result<(), u32> {
+        self.write_str("{\"key\":\"").map_err(|_| NO_ROOM)?;
+        self.chord(name, mods).map_err(|_| NO_ROOM)?;
+        if let Some(place) = place(physical) {
+            self.write_str("\",\"physical\":\"").map_err(|_| NO_ROOM)?;
+            self.chord(place, mods).map_err(|_| NO_ROOM)?;
+        }
+        self.write_str("\",\"type\":\"key\"}").map_err(|_| NO_ROOM)
+    }
+
+    fn chord(&mut self, name: &str, mods: u32) -> fmt::Result {
+        for (mask, prefix) in [
+            (CTRL, "ctrl+"),
+            (ALT, "alt+"),
+            (SHIFT, "shift+"),
+            (META, "cmd+"),
+        ] {
+            if mods & mask != 0 {
+                self.write_str(prefix)?;
+            }
+        }
+        for c in name.chars().flat_map(char::to_lowercase) {
+            if matches!(c, '"' | '\\') {
+                self.write_char('\\')?;
+            }
+            self.write_char(c)?;
+        }
+        Ok(())
+    }
+}

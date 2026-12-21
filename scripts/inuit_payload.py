@@ -33,7 +33,7 @@ SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_DYNSYM = 2, 4, 8, 11
 # The functions a guest calls. Each must be in the payload, at the offset the
 # manifest names.
 ENTRIES = (b"inuit_render", b"inuit_export_scene", b"inuit_paint", b"inuit_edit", b"inuit_render_cached",
-           b"inuit_controls", b"inuit_focus_next")
+           b"inuit_controls", b"inuit_focus_next", b"inuit_key")
 SHF_WRITE, SHF_ALLOC = 1, 2
 PT_LOAD, PT_GNU_RELRO = 1, 0x6474E552
 PF_X, PF_W = 1, 2

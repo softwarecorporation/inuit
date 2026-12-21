@@ -1,6 +1,6 @@
 # The interface of a guest
 
-A guest that is not written in Rust calls Inuit through seven C functions. This
+A guest that is not written in Rust calls Inuit through C functions. This
 document publishes what a guest needs to call them: the version, the size and
 place of every field, and how much stack and working memory to lend. The test
 `crates/inuit-abi/tests/layout.rs` checks the sizes and the places against the
@@ -14,7 +14,7 @@ added leaves version 1 as it is.
 
 ## The functions
 
-All seven take their arguments as a program compiled for System V AMD64 does:
+They take their arguments as a program compiled for System V AMD64 does:
 the first argument in RDI, the second in RSI, and the code of the result in EAX.
 
 | Function | RDI | RSI | What it does |
@@ -26,6 +26,7 @@ the first argument in RDI, the second in RSI, and the code of the result in EAX.
 | `inuit_render_cached` | `RenderRequest` | `RenderReport` | Draws a screen as `inuit_render` does, and keeps what a later frame can use in a cache the caller owns, given in RDX. [`guest-cache.md`](guest-cache.md) describes it. |
 | `inuit_controls` | `RenderRequest` | `ControlExport` | Describes the controls. EDX holds the focused ID. |
 | `inuit_focus_next` | `RenderRequest` | `FocusReport` | EDX holds the current ID, ECX the direction and R8D the scope. |
+| `inuit_key` | `KeyRequest` | `KeyReport` | Reports one key and edits at most one field. |
 
 The codes are `OK` 0, `INVALID` 1, `BAD_DOCUMENT` 2, `UNSUPPORTED` 3, `NO_ROOM` 4
 and `BAD_FONT` 5. Nothing unwinds, and nothing is allocated: a call that runs
@@ -158,6 +159,75 @@ without a terminator. A label takes precedence over the joined, trimmed text
 inside a button or the placeholder of an input. The key is the fallback.
 An action is the resolved event string. Disabled buttons expose no event.
 
+## Keys and committed text
+
+Look up `inuit_key` in the manifest before using this optional v1 entry.
+The [header](../../crates/inuit-abi/include/inuit_keys.h) declares:
+
+```c
+uint32_t inuit_key(const KeyRequest *request, KeyReport *report);
+```
+
+Space owns the seat, focus, scope, system shortcuts and dispatch. Pass one
+event after deciding which field, if any, receives it. No layout, font or
+scratch is needed. The report and field output must be writable, separate
+from one another and from all inputs. All lengths and offsets count bytes.
+Except for pointers and the line itself, the fields are `uint32_t`.
+
+| Structure | Offset | Fields in order |
+| --- | --- | --- |
+| `KeyRequest` (96 bytes, alignment 8) | 0, 4, 8 | `size` (96), `version` (1), `phase` (1 down, 2 up, 3 repeat) |
+| | 12, 16 | `usage_page`, `usage` (16-bit USB HID values) |
+| | 20, 24, 28 | `kind` (1 named, 2 scalar), `logical`, `modifiers` |
+| | 32, 36, 40, 48 | `commit_offset`, `commit_len`, `buffer` pointer, `buffer_len` |
+| | 52, 56 | `focused` field ID and `capture` field ID, zero for none |
+| | 60, 64, 68, 72 | `text_len`, `caret`, `anchor`, `text` pointer |
+| | 80, 88 | `out` pointer and `out_len` |
+| `KeyReport` (176 bytes, alignment 4) | 0, 4, 8 | `size` (176), `version` (1), `code` |
+| | 12, 16, 20, 24 | `handled`, `effect`, `suppress_text`, next `capture` |
+| | 28, 32, 36, 40 | `op` as for `inuit_edit`, `needed`, `caret`, `anchor` |
+| | 44, 48 | `line_len`, `line` (128 bytes) |
+
+Name a logical key by its HID **keyboard page** number, independent of its
+physical place: 4–57, 58–69 (F1–F12), 71, 74–83, 88 and 224–231. For
+example, Escape is 41, Tab 43 and Space 44. Alternatively give a non-control
+Unicode scalar. Modifier bits 0–3 mean left Ctrl, Shift, Alt and Meta, 4–7
+the right ones in the same order, and 8–10 Caps, Num and Scroll Lock.
+Unknown bits, invalid tags or scalars, and a commit outside the buffer,
+invalid UTF-8 or control characters in a commit return `INVALID`.
+
+Only `commit_len` bytes at `buffer + commit_offset` can supply text. Send
+zero bytes for a dead key or during composition. An explicit commit can be
+several scalars. Alt and AltGr (right Alt, even with synthetic Ctrl) allow
+text. Other Ctrl chords and all Meta chords suppress it. Meta+A selects all,
+Meta+arrows move to an end, plain left/right move by a scalar and Shift
+extends. Backspace and Delete use the same editor as `inuit_edit`.
+
+Read the result only on `OK`, except that `NO_ROOM` gives the required
+capacity in `needed`. Lend the old length plus the commit length for an
+insert, otherwise the old length. Use a non-null output even for an empty
+edit. `handled` is 1 for a local edit, capture or Escape cancellation.
+`suppress_text` is independent: if 1, **do not insert text again**, even
+for an unhandled shortcut. `effect` is 0 for nothing, 1 for a report only,
+2 for an edit (take `needed` bytes from `out` and the new selection), 3 for
+capture and 4 for Escape cancellation. Read a nonempty UTF-8 JSON line
+before applying an edit, without a newline or terminator. Space adds field
+identity and a change ID when reporting a text change. Tab is reported for
+Space to route, never traversed here.
+
+To arm capture, set `capture` to the focused field's nonzero ID. Keep the
+returned ID on success and clear it immediately on blur. A mismatched ID
+expires before dispatch. Modifier lines leave capture armed. Repeats and
+releases cannot take it. The first other down reports its chord, clears
+capture and edits nothing, even on Escape.
+
+`tests/keys.rs` compares the window's `ScreenFrames` callback lines with
+the guest stream, dropping only the caller-owned change ID, key and path.
+To run that extra test without linking a window into the guest, use the file
+as an integration test with `--cfg window_parity` and the host dependencies
+`inuit`, `inuit-window`, `serde_json` and `inuit-abi`. The ordinary ABI test
+also checks the same six lines against literals.
+
 ## Units
 
 Lengths in the records and in the pages are in device pixels as 32-bit floats.
@@ -167,6 +237,14 @@ output is four bytes: blue, green, red and an unused byte. Positions in the
 text of a field are byte offsets where a character of UTF-8 starts.
 
 ## Stack
+
+`inuit_key` needs no screen traversal. On arm64 macOS with rustc 1.98.1,
+the release build touched at most 536 bytes for one flat field. Shift+Tab,
+Ctrl+Space, Shift+Meta+K and Shift+Left touched 496 bytes each, a modifier
+400, and AltGr, a multi-scalar commit and Backspace 536 each. Run
+`cargo test --release -p inuit-abi --test keys flat_field_watermark -- --nocapture`
+to fill an alternate stack with `0xa5` and measure the deepest changed byte.
+This measures writes, not untouched reservations or a guaranteed upper bound.
 
 A guest lends the stack out of its own. On a 64-bit target with hardware
 floating point, in a release build, the least stack that drew and exported the
