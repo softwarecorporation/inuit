@@ -206,7 +206,7 @@ list.
 Impeller has no headless mode of its own: it prints no tree and replays no
 input. Its golden test program renders on macOS with the Metal backend, writes
 PNG files, and can report or fail on shaders that were created but never drawn
-[golden_tests/README.md L1-L70][imp-golden]. The playground opens a window for
+[golden_tests/README.md L1-L58][imp-golden]. The playground opens a window for
 interactive checks and pixel tests [playground/README.md][imp-playground], and any
 `Contents` can be rendered into an offscreen texture as a `Snapshot` [contents.cc L56-L116][imp-render-snapshot].
 

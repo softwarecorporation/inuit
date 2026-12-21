@@ -98,7 +98,10 @@ the processor alone.
    so both consumers meet here.
 3. **Reading.** `inuit-core` reads the View IR with the JSON object that binds
    it. It resolves every `if`, every `forEach` and every bound text, and refuses
-   an expression that is not a plain name.
+   an expression that is not a plain name. It draws stacks, text, buttons,
+   spacers, dividers, scrolling boxes, lists, and an input with its value or its
+   placeholder. It refuses any other kind of node by name. Typing into an input
+   is not handled yet.
 4. **Layout.** `inuit-layout` gives every node a rectangle. A stack lays its
    children along one axis with a gap. A child keeps a size it names, grows to
    share the room left over, or takes the size of its content. Text wraps at the
@@ -140,10 +143,12 @@ nearest node above it that reports an event gives its event string.
 
 - **Inuit's own licence is not set.** Every dependency is recorded in
   `THIRD_PARTY.md`, and each is under MIT, Apache-2.0, ISC or BSD.
-- **The shape of the keycap fixture depends on the tool that wrote it.** On the
-  runner `mac`, `crepus` 0.11.0 writes View IR version 5, and
-  `crepuscularity-native` 0.7.0 writes version 7 with the class names kept.
-  Neither gives the hash Space quoted. Inuit's reader accepts both shapes.
+- **The keycap fixture is pinned to the bytes Space wrote.** Space's CI pins
+  `crepus` 0.16.5, whose View IR of `ui/shared/keycap.crepus` is kept as
+  `examples/keycap/keycap.v7.json` with the hash Space quoted. The `crepus`
+  0.11.0 on the runner writes version 5, and `crepuscularity-native` 0.7.0
+  writes version 7 with the class names kept. Inuit's reader accepts all three
+  shapes.
 - **Crepuscularity's View IR leaves out parts of a screen.** A button with
   elements inside it becomes a label alone, and the inset of a list is not
   written. Inuit's own lowering keeps them. Crepuscularity could write them
