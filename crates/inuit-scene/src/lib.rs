@@ -205,6 +205,14 @@ pub fn build_cached<'a>(
             *start = written;
         }
         let Some(laid) = layout.nodes.get(index) else { continue };
+        // A node that lies outside the screen draws nothing, so its glyphs are
+        // not looked for in the atlas. A focus ring and a glyph that overhangs
+        // its line reach a little outside the node, so room is left for both.
+        let outside = 2.0 * FOCUS_WIDTH * screen.scale + 2.0;
+        let [x, y, w, h] = [laid.rect.x, laid.rect.y, laid.rect.w, laid.rect.h];
+        if x + w <= -outside || y + h <= -outside || x >= layout.width + outside || y >= layout.height + outside {
+            continue;
+        }
         // A cover that moved may reveal a whole node or just a few glyphs.
         if let Some(Some(run)) = previous.get(index) && !run.is_empty()
             && laid.text.is_none_or(|text| run.iter().filter(|r| r.op == op::BLIT).count() == text.glyphs.len())

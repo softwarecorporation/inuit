@@ -1565,6 +1565,28 @@ mod live {
         }
 
         #[test]
+        fn rows_beyond_the_screen_write_no_record() {
+            let template = include_str!("../../../examples/companion/CompanionScreen.inui");
+            let mut context: Value = serde_json::from_slice(include_bytes!("../../../examples/companion/context.json")).unwrap();
+            let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            let mut host = Host::new(font.to_vec(), 0).unwrap();
+            let (mut counts, mut pictures) = (Vec::new(), Vec::new());
+            for rows in [80, 320] {
+                context["items"] = json!((0..rows).map(|at| json!({"id": at, "label": "Remind me", "tag": "run_tool"})).collect::<Vec<_>>());
+                let data = serde_json::to_vec(&context).unwrap();
+                let frame = host.frame(ir.as_bytes(), &data, 390., 844., 2.).unwrap();
+                counts.push(frame.records.len());
+                pictures.push(software(&frame));
+            }
+            assert_eq!(counts[0], counts[1], "rows beyond the screen wrote records");
+            // The screen with five rows has 253 records, and about six more rows
+            // reach the screen.
+            assert!(counts[0] < 253 + 6 * 12, "{} records", counts[0]);
+            assert_eq!(pictures[0], pictures[1]);
+        }
+
+        #[test]
         fn the_focus_utilities_of_a_control_are_resolved_once() {
             let template = include_str!("../../../examples/settings/general.inui")
                 .replace("button #launch-at-login", "button #launch-at-login focus:bg-[#123456]");
