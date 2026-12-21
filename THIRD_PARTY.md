@@ -2,7 +2,7 @@
 
 Every crate that Cargo builds with Inuit is listed here with the licence its
 manifest declares, as read from `cargo metadata` on 2026-12-21. `scripts/third_party.py`
-rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-abi`, `inuit-core`, `inuit-crepus`, `inuit-image`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`)
+rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-abi`, `inuit-core`, `inuit-crepus`, `inuit-gpu`, `inuit-image`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`, `inuit-window`)
 declare no licence yet: that is the owner's decision.
 
 The project rules allow four licences: MIT, Apache-2.0, ISC and BSD. Every
@@ -14,7 +14,9 @@ whose licence is none of the four would be listed at the end.
 | --- | --- | --- | --- |
 | `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | through miniz_oxide |
 | `ar_archive_writer` | 0.5.5 | Apache-2.0 WITH LLVM-exception | through psm |
+| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | through objc2-foundation |
 | `block-buffer` | 0.12.3 | MIT OR Apache-2.0 | through digest |
+| `block2` | 0.6.2 | MIT | inuit-window |
 | `caseless` | 0.2.2 | MIT | through crepuscularity-core |
 | `cc` | 1.15.0 | MIT OR Apache-2.0 | through stacker |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | through sha2 |
@@ -26,16 +28,31 @@ whose licence is none of the four would be listed at the end.
 | `crepuscularity-native` | 0.7.0 | ISC | inuit-crepus |
 | `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | through digest |
 | `digest` | 0.11.3 | MIT OR Apache-2.0 | through sha2 |
+| `dispatch2` | 0.3.1 | Zlib OR Apache-2.0 OR MIT | through objc2-metal |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | through indexmap |
 | `find-msvc-tools` | 0.1.18 | MIT OR Apache-2.0 | through cc |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | through indexmap |
 | `hybrid-array` | 0.4.16 | MIT OR Apache-2.0 | through block-buffer |
 | `indexmap` | 2.15.0 | Apache-2.0 OR MIT | through serde_json |
 | `itoa` | 1.0.19 | MIT OR Apache-2.0 | through serde_json |
-| `libc` | 0.2.192 | MIT OR Apache-2.0 | through stacker |
+| `libc` | 0.2.192 | MIT OR Apache-2.0 | through objc2-foundation |
 | `libm` | 0.2.16 | MIT | through core_maths |
 | `memchr` | 2.8.4 | Unlicense OR MIT | through serde_json |
 | `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | inuit |
+| `objc2` | 0.6.5 | MIT | inuit-gpu |
+| `objc2-app-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-window |
+| `objc2-cloud-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-app-kit |
+| `objc2-core-data` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-app-kit |
+| `objc2-core-foundation` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-window |
+| `objc2-core-graphics` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-app-kit |
+| `objc2-core-image` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-app-kit |
+| `objc2-core-text` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-app-kit |
+| `objc2-core-video` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-app-kit |
+| `objc2-encode` | 4.1.0 | MIT | through objc2 |
+| `objc2-foundation` | 0.3.2 | MIT | inuit-gpu |
+| `objc2-io-surface` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-metal |
+| `objc2-metal` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-gpu |
+| `objc2-quartz-core` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-window |
 | `object` | 0.39.1 | Apache-2.0 OR MIT | through ar_archive_writer |
 | `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT | through tracing |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | through serde_derive |

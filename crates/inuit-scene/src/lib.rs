@@ -5,9 +5,10 @@
 //! graphics processor through [`inuit-gpu`] and the processor's twin in
 //! [`inuit-soft`], so both draw the same picture from the same data.
 //!
-//! A record is one of two kinds. A rectangle has a fill, a border and a corner
+//! A record is one of three kinds. A rectangle has a fill, a border and a corner
 //! radius for each corner. A blit copies a glyph's mask out of a page of masks
-//! and colours it. Every record names the rectangle it is confined to.
+//! and colours it. A picture is copied out of a page of pixels into a rectangle.
+//! Every record names the rectangle it is confined to.
 //!
 //! [`inuit-gpu`]: https://github.com/softwarecorporation/inuit
 
@@ -38,7 +39,7 @@ pub mod op {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct DrawRecord {
-    /// One of [`op::RECT`] and [`op::BLIT`].
+    /// One of [`op::RECT`], [`op::BLIT`] and [`op::IMAGE`].
     pub op: u32,
     /// The fill of a rectangle or the colour of a blit, as `0xRRGGBBAA`.
     pub color: u32,

@@ -1,0 +1,27 @@
+[package]
+name = "inuit-window"
+description = "Shows an Inuit screen in a window on macOS, drawn with Metal"
+version.workspace = true
+edition.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+inuit-gpu = { path = "../inuit-gpu" }
+block2 = "0.6"
+objc2 = "0.6.5"
+objc2-core-foundation = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+objc2-metal = "0.3.2"
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-metal", "objc2-core-foundation"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "forbid"
+
+[[test]]
+name = "window"
+# The test has a main of its own, so that it runs on the main thread, where
+# AppKit makes windows.
+harness = false
+
+[dev-dependencies]
+inuit-scene = { path = "../inuit-scene" }

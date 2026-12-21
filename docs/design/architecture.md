@@ -21,9 +21,12 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
 | `inuit-abi` | One C function over the five crates above, for a guest that is not written in Rust | Yes |
+| `inuit-gpu` | The Metal backend, which draws the same records with a graphics processor | No: it needs Metal |
+| `inuit-window` | A window on macOS, made with AppKit, that shows a screen and gives clicks to it | No |
 
-A graphics-processor backend and a window layer come next, in `inuit-gpu` and
-`inuit-window`. Neither is built yet.
+On macOS, `inuit-gpu` draws the records with Metal and `inuit-window` shows them
+in a window. The system is called through bindings to Metal and to AppKit, and
+no graphics library and no window library sits between Inuit and them.
 A guest calls the core through `inuit-abi`. The crate `inuit-payload` packs it
 as one static library, and `scripts/inuit-payload.sh` turns that into a flat
 payload with a manifest. The payload needs nothing from outside: it has no
@@ -62,16 +65,18 @@ processor. The core keeps five rules for it.
   the layout of a C structure, so a guest written in another language can read
   it.
 - **Pixels go where the caller says.** The painter writes into a byte slice with
-  a stride the caller gives. A pixel is blue, green, red and an unused byte,
-  which is the 32-bit word `0x00RRGGBB` on a little-endian machine: what a
-  virtio-gpu scanout and a Metal texture of `B8G8R8X8` both expect.
+  a stride the caller gives. A pixel is four bytes, blue, green, red and an
+  unused one: the order a virtio-gpu scanout and a Metal texture of `B8G8R8X8`
+  both expect.
 
 ## One interface over Metal, Vulkan and the processor
 
-Every visible thing becomes one `DrawRecord`. A record is one of two kinds.
+Every visible thing becomes one `DrawRecord`. A record is one of three kinds.
 
 - A rectangle has a fill, a border and a corner radius for each corner.
 - A blit copies a glyph's mask out of a page of masks and colours it.
+- A picture is copied out of a page of pixels into a rectangle, and its corners
+  are rounded.
 
 Each record also names the rectangle it is confined to. Nothing is drawn outside
 it, so a box that cuts off its content is honoured by every backend in the same
@@ -82,28 +87,33 @@ The same list feeds three backends.
 | Backend | Where it runs | State |
 | --- | --- | --- |
 | The processor, `inuit-soft` | Everywhere, and alone in Space's guest | Built and tested |
-| Metal | macOS and iOS | Next |
+| Metal | macOS, and iOS to come | Built, and shown in a window |
 | Vulkan | Linux, Windows and Android | Planned |
 
 The processor's painter is the twin of the graphics-processor shader. The
 distance from a point to a rounded rectangle and the coverage of a pixel are
 one function each, written to agree with the same two functions in the shader. A
-test compares the two pictures.
+test compares the two pictures on the keycap and on the companion screen, and
+allows a difference of four levels in a channel.
 
 The owner asked for the lowest layer that exists on each system, with as few
 abstractions as possible. Inuit follows that rule in this order.
 
 - On macOS and iOS it calls Metal directly and presents through a Metal layer.
+- The window on macOS is made with AppKit directly. No window library sits
+  between Inuit and the system.
 - On Linux it draws with Vulkan and, where no compositor is in the way, puts a
   buffer on the screen with the kernel's own DRM and KMS calls.
 - On Windows and Android it draws with Vulkan.
 - A portable graphics library such as wgpu stays an optional fallback for
   machines where the direct route fails. It is not built.
 
-The software path is also the graphics processor of Space's guest. Space is
-writing processors of its own for Metal and Vulkan commands. Inuit's records are
-in the shape those commands need, and its painter turns them into pixels with
-the processor alone.
+The software path is also the graphics processor of Space's guest. Space has no
+driver for Metal or for Vulkan in its guest, and it asked for no channel to the
+graphics processor of the host. A device that the guest can see, such as its
+virtio-gpu, receives the pixels Inuit paints. For a device that will draw more,
+Inuit's records stay the scene format: they carry no pointer, so a driver in the
+guest can read them.
 
 ## From an `.inui` file to the screen
 
@@ -153,16 +163,20 @@ nearest node above it that reports an event gives its event string.
    JSON event. *Done with the processor alone.*
 2. **Draw the same screen in a window on macOS, with Metal.** The window layer
    shows the screen, and a test compares the picture of Metal with the picture
-   of the processor.
+   of the processor. *Done.* The companion screen shows in a window, a click
+   in the window reaches the screen as a tap, and the two pictures agree on
+   the keycap and on the companion screen.
 3. **Draw on Linux and Windows with Vulkan**, and on a screen without a
    compositor through DRM and KMS.
 4. **Reach phones.** The same screen on iOS and Android, with the platform's
    own font service beside Inuit's own.
 5. **Serve Space.** A narrow C interface over the core, a payload and its
-   manifest are written and built. The payload has not been run in a guest,
-   and its base-relative fixups are applied by Space's packager or removed
-   from the code. A check against a screen of Space's own inside the guest is
-   still to do.
+   manifest are written and built, and Space's packager applies the payload's
+   base-relative fixups. Space ran the payload of 2026-12-21 in an x86_64
+   guest with no operating system and drew all 16 of its templates in two
+   states each. Still to do: the same inside Space's own compositor, and a
+   scene that a device of the guest can read (see "One interface over Metal,
+   Vulkan and the processor").
 6. **Draw everything a template can describe.** Scrolling, fields, shadows and
    full shaping of text with OpenType. Pictures are drawn; a PNG that is
    interlaced or has 16-bit samples is refused by name.

@@ -1,0 +1,23 @@
+[package]
+name = "inuit-gpu"
+description = "Draws an Inuit scene with Metal, from the same records the processor draws"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+inuit-scene = { path = "../inuit-scene" }
+inuit-text = { path = "../inuit-text" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-metal = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2 = "0.6.5"
+
+[dev-dependencies]
+inuit = { path = "../inuit" }
+inuit-soft = { path = "../inuit-soft" }
+inuit-crepus = { path = "../inuit-crepus" }
+
+[dev-dependencies.inuit-text]
+path = "../inuit-text"
+features = ["atlas"]

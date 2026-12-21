@@ -217,6 +217,23 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
     })
 }
 
+/// What a tap at a point reports, as the line a program prints.
+///
+/// `x` and `y` are in device pixels. A tap on a node that reports an event
+/// gives that event with the key and the path of the node. Any other tap says
+/// that it hit nothing, and names the key the tap was given.
+pub fn tap_line(frame: &Frame<'_>, x: f32, y: f32, key: Value) -> Value {
+    match frame.layout.hit_pressable(&frame.screen, x, y) {
+        Some(index) => {
+            let Some(node) = frame.screen.node(index) else {
+                return json!({ "type": "tap", "key": key, "hit": false });
+            };
+            json!({ "type": "event", "event": node.event, "key": node.key, "path": node.path })
+        }
+        None => json!({ "type": "tap", "key": key, "hit": false }),
+    }
+}
+
 /// The name of what a node is.
 pub fn kind_name(kind: Kind) -> &'static str {
     match kind {
@@ -453,4 +470,31 @@ impl TextMeasurer for Measurer<'_> {
         let (width, height) = picture(self.pictures, self.held, self.folder, name)?;
         Some((width as f32, height as f32))
     }
+}
+
+/// Shows a screen in a window with Metal, and returns when the window is
+/// closed. It must be called on the main thread.
+///
+/// `size` is the size of the window's content in points. A click prints the
+/// same line that a tap of a script prints.
+#[cfg(target_os = "macos")]
+pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32), title: String) -> Result<(), String> {
+    /// The screen of the window.
+    struct Screen {
+        host: Host,
+        ir: Vec<u8>,
+        context: Vec<u8>,
+    }
+    impl inuit_window::Frames for Screen {
+        fn frame(&mut self, width: f32, height: f32, scale: f32, tap: Option<(f32, f32)>, draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
+            let frame = self.host.frame(&self.ir, &self.context, width, height, scale).map_err(|error| error.to_string())?;
+            if let Some((x, y)) = tap {
+                println!("{}", tap_line(&frame, x, y, Value::Null));
+            }
+            draw(inuit_gpu::Source { records: frame.records, masks: &frame.pages, pictures: &frame.images });
+            Ok(())
+        }
+    }
+    let screen = Box::new(Screen { host, ir, context });
+    inuit_window::show(inuit_window::Options { size, title }, screen)
 }
