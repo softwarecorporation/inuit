@@ -29,9 +29,16 @@ pub(crate) fn log(message: &str) {
     unsafe { __android_log_write(6, c"inuit".as_ptr(), text.as_ptr()) };
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(test, not(target_os = "android")))]
+mod tests;
+#[cfg(all(test, not(target_os = "android")))]
+fn log(message: &str) {
+    eprintln!("{message}");
+}
+
+#[cfg(any(test, target_os = "android"))]
 mod capi;
 #[cfg(target_os = "android")]
 mod jni;
-#[cfg(target_os = "android")]
+#[cfg(any(test, target_os = "android"))]
 mod screen;
