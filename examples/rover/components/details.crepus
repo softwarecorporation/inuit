@@ -1,0 +1,4 @@
+for row in {details}
+  "{title}"
+  "{row.title}"
+"{row.title}"

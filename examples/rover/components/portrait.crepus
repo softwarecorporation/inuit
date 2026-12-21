@@ -1,0 +1,3 @@
+img :src="{photo}"
+img bind:src={photo}
+img src="{photo}"
