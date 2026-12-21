@@ -275,11 +275,14 @@ pub(super) fn run() {
     }
     assert!(window.draw(), "the composition draws");
     let composed = asked.borrow().last().expect("a frame was asked for").3.clone();
-    assert_eq!(composed.len(), 6, "{composed:?}");
+    assert_eq!(composed.len(), 7, "{composed:?}");
     assert_eq!(composed[0], Input::Marked { text: "你".into(), selected: 0..1 });
     assert_eq!(composed[1], Input::Marked { text: "你好".into(), selected: 2..2 });
     assert_eq!(composed[2], Input::Text("日本".into()));
-    assert_eq!(composed[5], Input::Unmarked);
+    assert_eq!(composed[3], Input::Replace { range: 0..2, text: "X".into() }, "a range the system names goes to the program");
+    assert_eq!(composed[4], Input::Select { caret: 5, anchor: 3 }, "the selection moves to the range a composition names");
+    assert_eq!(composed[5], Input::Marked { text: "か".into(), selected: 1..1 });
+    assert_eq!(composed[6], Input::Unmarked);
 
     // After a frame, what the program reports is what the system is told.
     *reported.borrow_mut() = Field { text: "ab".into(), caret: 1, anchor: 0, marked: None };
