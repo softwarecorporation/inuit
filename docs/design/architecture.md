@@ -330,6 +330,9 @@ way.
 
 ### Draws hidden by a solid fill
 
+The scene writes no record for a transparent fill without a border. A field
+with that fill still draws its outline, text and caret.
+
 Before handing the list to a painter, `inuit-scene` removes a draw when a
 later opaque rectangle and its clip both contain the whole draw. Only square,
 borderless fills on whole pixels qualify: a rounded or fractional edge can

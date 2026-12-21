@@ -181,18 +181,19 @@ fn tab_outlines_one_switch_without_filling_it() {
         let mut outline = None;
         settings
             .frame(460., 420., 1., &[Input::Key(Key::Tab)], &mut |source| {
-                for pair in source
-                    .records
-                    .windows(2)
-                    .filter(|p| p[0].extra == 0x3b82f6ff)
-                {
-                    let [x, y, w, h] = pair[1].rect;
-                    assert_eq!(pair[1].color & 255, 0);
-                    assert_eq!(pair[0].border, 1.5);
-                    assert_eq!(pair[0].color, 0);
-                    assert_eq!(pair[0].rect, [x - 1.5, y - 1.5, w + 3., h + 3.]);
-                    assert_eq!(pair[0].detail, pair[1].detail.map(|r| r + 1.5));
-                    assert!(outline.replace(pair[1].rect).is_none());
+                for ring in source.records.iter().filter(|r| r.extra == 0x3b82f6ff) {
+                    let [x, y, w, h] = ring.rect;
+                    assert_eq!(ring.border, 1.5);
+                    assert_eq!(ring.color, 0);
+                    let control = [x + 1.5, y + 1.5, w - 3., h - 3.];
+                    // The ring stands outside the control, and nothing fills the
+                    // control it outlines: a fill that shows nothing is left
+                    // out of the scene.
+                    assert!(
+                        source.records.iter().filter(|r| r.rect == control).all(|r| r.extra == 0x3b82f6ff || r.color & 255 == 0),
+                        "the switch is outlined and not filled"
+                    );
+                    assert!(outline.replace(control).is_none());
                 }
             })
             .unwrap();
