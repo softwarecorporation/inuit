@@ -27,6 +27,8 @@ use inuit_core::tree::{Fit, Kind, Screen};
 use inuit_layout::Layout;
 use inuit_text::MaskSource;
 
+mod hidden;
+
 /// Space in points outside a keyboard target, including when scrolling to it.
 pub const FOCUS_WIDTH: f32 = 1.5;
 
@@ -159,7 +161,8 @@ pub fn build_cached<'a>(
         if let Some(start) = starts.get_mut(index) {
             *start = written;
         }
-        if let Some(Some(run)) = previous.get(index) {
+        // An empty run may have been hidden by a cover that has since moved.
+        if let Some(Some(run)) = previous.get(index) && !run.is_empty() {
             let end = written + run.len();
             let dest = out.get_mut(written..end).ok_or(Full { needed: end * core::mem::size_of::<DrawRecord>() })?;
             dest.copy_from_slice(run);
@@ -260,5 +263,6 @@ pub fn build_cached<'a>(
             push(DrawRecord::fill([round(caret.x), round(caret.top), thickness, bottom - round(caret.top)], clip, style.color))?;
         }
     }
-    Ok(written)
+    let runs = starts.len().min(screen.nodes.len());
+    Ok(hidden::compact(out.split_at_mut(written).0, starts.split_at_mut(runs).0))
 }

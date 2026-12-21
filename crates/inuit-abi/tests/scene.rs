@@ -72,7 +72,7 @@ const PLACES: [(&str, usize, usize, [u8; 4]); 9] = [
 fn the_fixture_is_drawn_through_the_c_interface() {
     let mut fixture = Fixture::new(512 * 1024);
     let (code, report, pixels) = fixture.draw();
-    assert_eq!((code, report.code, report.records, report.warnings), (OK, OK, 10, 0));
+    assert_eq!((code, report.code, report.records, report.warnings), (OK, OK, 9, 0));
     for (what, x, y, expected) in PLACES {
         assert_eq!(pixel(&pixels, x, y), expected, "{what} at ({x}, {y})");
     }
@@ -89,7 +89,7 @@ fn the_exported_scene_is_painted_to_the_same_pixels() {
     assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, OK);
     assert_eq!((export.size, export.version), (68, SCENE_VERSION));
     assert_eq!((export.width, export.height, export.scale), (160, 140, 1.0));
-    assert_eq!((export.records, export.record_size, export.page_size), (10, 64, 32));
+    assert_eq!((export.records, export.record_size, export.page_size), (9, 64, 32));
     // A page of glyph masks for "Hello", and one page for the picture.
     assert!(export.masks >= 1, "{} pages of masks", export.masks);
     assert_eq!(export.pictures, 1);
@@ -128,7 +128,8 @@ fn the_exported_scene_is_painted_to_the_same_pixels() {
     let mut count = 0;
     // SAFETY: every pointer names bytes inside the buffers it was taken from.
     assert_eq!(unsafe { inuit_paint(&paint, &mut count) }, OK);
-    assert_eq!(count, 10);
+    // One record that a nearer opaque fill hides is left out of the scene.
+    assert_eq!(count, 9);
     assert_eq!(painted, drawn);
 }
 
