@@ -41,6 +41,9 @@ pub enum Kind {
     List,
     /// One row of a list.
     ListItem,
+    /// A field the reader can type into. It is drawn with its text or with its
+    /// placeholder, and typing into it is not handled yet.
+    Input,
 }
 
 /// What a node means to a person who cannot see the screen.
@@ -52,6 +55,7 @@ pub enum Role {
     Button,
     List,
     ListItem,
+    Input,
 }
 
 /// The direction a stack lays its children in.
@@ -198,8 +202,10 @@ pub struct Node<'a> {
     pub align: Align,
     pub justify: Justify,
     pub style: Style,
-    /// The text of a text node, in the order a person reads it.
+    /// The text of a text node or of an input, in the order a person reads it.
     pub text: &'a str,
+    /// True when the text is an input's placeholder, which is drawn fainter.
+    pub muted: bool,
     /// What the node reports when it is pressed, such as `choose:1`. It is
     /// empty for a node that reports nothing.
     pub event: &'a str,

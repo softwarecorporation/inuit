@@ -129,9 +129,10 @@ pub fn build(
             }
             let x = round(laid.text_origin.0 + glyph.x) as i32 + mask.left;
             let y = round(laid.text_origin.1 + glyph.baseline) as i32 - mask.top;
+            let color = if node.muted { (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1) } else { style.color };
             push(DrawRecord {
                 op: op::BLIT,
-                color: style.color,
+                color,
                 rect: [x as f32, y as f32, mask.width as f32, mask.height as f32],
                 clip,
                 detail: [mask.x as f32, mask.y as f32, mask.width as f32, mask.height as f32],

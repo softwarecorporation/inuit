@@ -219,6 +219,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Scroll => "scroll",
         Kind::List => "list",
         Kind::ListItem => "listItem",
+        Kind::Input => "input",
     }
 }
 

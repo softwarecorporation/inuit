@@ -278,7 +278,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         };
         let (limit_width, limit_height) = (limit_of(width), limit_of(height));
         let size = match node.kind {
-            Kind::Text => self.text(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, scratch)?,
+            Kind::Text | Kind::Input => self.text(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, scratch)?,
             Kind::Spacer => (
                 fixed_width.or(fixed(style.width)).unwrap_or(0.0),
                 fixed_height.or(fixed(style.height)).unwrap_or(0.0),
@@ -323,13 +323,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let padding = style.padding;
         // Text wraps at the room the stack has, even when the text is not
         // stretched to fill it.
-        let room = limit_width.map_or(f32::INFINITY, |value| (value - padding.horizontal()).max(0.0));
+        // An input keeps its text on one line and cuts off what does not fit.
+        let room = if node.kind == Kind::Input { f32::INFINITY } else { limit_width.map_or(f32::INFINITY, |value| (value - padding.horizontal()).max(0.0)) };
         let laid = self.text.measure(node.text, style.font_size, style.font_weight, room, scratch)?;
         let w = width.or(limit_width.map(|limit| (laid.width + padding.horizontal()).min(limit))).unwrap_or(laid.width + padding.horizontal());
         let h = height.or(limit_height.map(|limit| (laid.height + padding.vertical()).min(limit))).unwrap_or(laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();
         let inner_h = h - padding.vertical();
-        if laid.width > inner_w + 0.5 {
+        if laid.width > inner_w + 0.5 && node.kind != Kind::Input {
             self.warn(index, WarningKind::TextWiderThanBox, scratch)?;
         }
         if laid.height > inner_h + 0.5 {
@@ -542,5 +543,6 @@ pub fn role_name(role: Role) -> &'static str {
         Role::Button => "button",
         Role::List => "list",
         Role::ListItem => "listItem",
+        Role::Input => "input",
     }
 }
