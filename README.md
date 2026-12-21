@@ -62,8 +62,13 @@ screen to its screen readers. In the host for Mac Catalyst the accessibility
 interface of the system listed each control of both screens, and a control
 pressed through it, and typing into a field chosen through it, reached the app
 as event lines. On the Android emulator TalkBack put its focus on the buttons
-and the fields of both screens, and a double tap pressed a button. Nothing has
-run on a phone or in a simulator yet.
+and the fields of both screens, and a double tap pressed a button. The UI tests
+of Atlas's iPhone companion passed on a simulator with the library built at
+`496b65a`: the test tool finds each field by its label, finds the field that
+has the keyboard marked as focused, and its typing reaches the field. On the
+Android emulator a keyboard made for a test composed `ni` in a field and then
+confirmed `你好` there. Nothing has run on a phone yet, and no input method that
+composes text has been tried on iOS.
 
 Milestone 3 is in progress. `inuit-gpu` with `--features vulkan` takes the
 same records on Linux and Windows. Both targets have been cross-checked;
