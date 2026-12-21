@@ -347,8 +347,19 @@ one line and passes. The cases and the names the Rust gives are in
 [`key_names.rs`](../../crates/inuit-abi/tests/common/key_names.rs), which the
 test of the guest reads too.
 
+**In the code of the guest.** The same names are compared again as the compiler
+writes them for `x86_64-unknown-none`, in
+[`inauguration-key-names-guest.rs`](../../crates/inuit-abi/tests/inauguration-key-names-guest.rs).
+It uses the harness under [The entry of the guest moved too](#the-entry-of-the-guest-moved-too),
+which reads a case of this piece in its kind 8: the function, the code, the
+room and what the caller lent must hold afterwards. All 231,832 cases run with
+no difference in the length or in any of the 24 bytes each case lends. The
+object has no data and no relocation, because the names are constants of the
+code, so the harness loads it as it loads the others.
+
 ```sh
 cargo test -p inuit-abi --test inauguration-key-names -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-key-names-guest -j 2 -- --nocapture
 ```
 
 ### The entry of the guest moved too
@@ -636,8 +647,9 @@ The editing of a field, the colours, the working memory and the strings of the
 JSON reader in step 3 are written in Inauguration. In step 6, so are the entry
 of the guest for the editing and the names of the keys, which are the first
 part of `inuit_key`. They pass the check of numbers on the Mac. The editing,
-its entry and the strings of the JSON reader pass it in the code of the guest
-too. Their Rust stays until the check has passed in the guest itself.
+its entry, the strings of the JSON reader and the names of the keys pass it in
+the code of the guest too. Their Rust stays until the check has passed in the
+guest itself.
 
 ## How a step is checked
 
