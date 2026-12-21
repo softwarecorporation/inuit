@@ -1006,7 +1006,7 @@ mod live {
                 | Input::Replace { .. } | Input::Select { .. } => true,
                 Input::Key(key) => !matches!(key, Key::Tab | Key::BackTab),
                 Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..) | Input::Drag(..) | Input::Hover(_)
-                | Input::Scroll { .. } => false,
+                | Input::Scroll { .. } | Input::FingerScroll { .. } => false,
             };
             if !acts_on_field {
                 return Err(format!("{input:?} needs the drawn screen: give it to the next frame"));
@@ -1139,6 +1139,9 @@ mod live {
                         Input::Drag(x, y) => self.pointer.track(&frame, Some((*x, *y)), scale),
                         Input::Scroll { x, y, dx, dy } => {
                             changed |= self.pointer.wheel(&frame, scale, *x, *y, *dx, *dy);
+                        }
+                        Input::FingerScroll { x, y, dx, dy } => {
+                            changed |= self.pointer.finger_scroll(&frame, scale, *x, *y, *dx, *dy);
                         }
                         Input::PressUp(x, y) => {
                             if let Some(line) = self.pointer.up(&frame, *x, *y, scale) {

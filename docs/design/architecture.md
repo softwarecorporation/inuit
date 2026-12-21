@@ -183,6 +183,14 @@ or uses 15% black when both are clear. A drag off the control, an exit or a
 different event at the same path cancels the press. Only a matching release
 emits a tap.
 
+A wheel is a pointer that stays where it is, so the row under it is hovered
+while it scrolls. A finger is not: `Input::FingerScroll` moves the offsets of
+the same scrollable nodes and leaves no row hovered. It clears the pointer
+position, which ends any press the finger began, and the pointer remembers
+that a finger scrolled until a pointer reports a position again, so the
+release that follows hovers nothing. A press and release that do not scroll
+hover the row they touch, and `Input::Hover(None)` clears it.
+
 Native 0.7 rejects `disabled` bindings. Inuit keeps `disabled` as a boolean
 or a condition evaluated in the current item scope. The reader uses
 `inuit.disabled` by path instead of hover and press for disabled controls.

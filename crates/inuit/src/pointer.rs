@@ -7,6 +7,9 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Pointer {
     position: Option<(f32, f32)>,
+    /// The pointer is a finger that scrolled. A finger is no pointer: it marks
+    /// no row as hovered until a pointer says where it is.
+    finger: bool,
     offsets: HashMap<String, f32>,
     hover: Option<(String, String)>,
     down: Option<(String, String)>,
@@ -69,12 +72,15 @@ impl Pointer {
     }
 
     pub fn down(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) {
+        self.finger = false;
         self.position = Some((x / scale, y / scale));
         self.down = target(frame, Some((x, y))).map(|n| (n.path.to_owned(), n.event.to_owned()));
     }
 
     pub fn up(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) -> Option<Value> {
-        self.track(frame, Some((x, y)), scale);
+        // A finger that scrolled lifts over no row. A mouse that releases
+        // hovers where it is.
+        self.track(frame, (!self.finger).then_some((x, y)), scale);
         if self.down.take()?.1.is_empty() {
             return None;
         }
@@ -82,6 +88,9 @@ impl Pointer {
     }
 
     pub fn track(&mut self, frame: &Frame<'_>, point: Option<(f32, f32)>, scale: f32) {
+        if point.is_some() {
+            self.finger = false;
+        }
         self.position = point.map(|(x, y)| (x / scale, y / scale));
         if let Some((path, event)) = &self.down {
             if target(frame, point).is_none_or(|n| n.path != path || n.event != event) {
@@ -137,6 +146,37 @@ impl Pointer {
         dy: f32,
     ) -> bool {
         self.track(frame, Some((x, y)), scale);
+        self.scroll(frame, scale, x, y, dx, dy)
+    }
+
+    /// Scrolls as a wheel does where a finger dragged. A finger is no pointer:
+    /// no row is marked as hovered where it is, a row that was hovered no
+    /// longer is, and the press the finger began ends without a tap, as a drag
+    /// that scrolls a list is no tap.
+    pub fn finger_scroll(
+        &mut self,
+        frame: &Frame<'_>,
+        scale: f32,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    ) -> bool {
+        self.finger = true;
+        self.track(frame, None, scale);
+        self.scroll(frame, scale, x, y, dx, dy)
+    }
+
+    /// Moves the content of the first scrollable node under a point.
+    fn scroll(
+        &mut self,
+        frame: &Frame<'_>,
+        scale: f32,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    ) -> bool {
         let Some(hit) = frame.layout.hit(x, y) else {
             return false;
         };

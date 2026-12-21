@@ -168,3 +168,54 @@ fn the_focused_field_is_reported_to_a_keyboard_in_utf16_units() {
     assert_eq!(field.marked, None, "a key ends the composition");
 }
 
+
+#[test]
+fn a_finger_that_scrolls_marks_no_row_as_hovered_and_taps_nothing() {
+    let tapped = Rc::new(RefCell::new(Vec::new()));
+    let log = tapped.clone();
+    let mut panel = screen(
+        include_str!("../../../examples/panel/Panel.inui"),
+        include_bytes!("../../../examples/panel/data.json"),
+    )
+    .on_event(move |line| {
+        let event: Value = serde_json::from_str(line).unwrap();
+        log.borrow_mut().push(event["key"].as_str().unwrap().to_owned());
+    });
+    let mut show = |inputs: &[Input]| {
+        let mut hover = None;
+        panel.frame(376., 192., 2., inputs, &mut |source| {
+            hover = source
+                .records
+                .iter()
+                .find(|r| r.color == 0x354d77ff)
+                .map(|r| r.rect);
+        })
+        .unwrap();
+        hover
+    };
+    let finger = |dy| Input::FingerScroll {
+        x: 80.,
+        y: 240.,
+        dx: 0.,
+        dy,
+    };
+    assert_eq!(show(&[]), None);
+    // A finger touches a row and drags. The list scrolls, no row is marked as
+    // hovered, and the touch is no tap when the finger lifts: the release
+    // hovers nothing either.
+    assert_eq!(show(&[Input::PressDown(80., 240.), finger(40.)]), None);
+    assert_eq!(show(&[Input::PressUp(80., 240.)]), None);
+    assert!(tapped.borrow().is_empty(), "a drag that scrolls taps nothing");
+    // The drag moved the list as a wheel at the same place moves it: the row
+    // that was second is now under the point a tap names.
+    show(&[Input::Tap(80., 160.)]);
+    assert_eq!(&*tapped.borrow(), &["results[1]"]);
+    // A wheel keeps the row under the pointer hovered, as it does on a Mac.
+    assert!(show(&[Input::Scroll { x: 80., y: 240., dx: 0., dy: 40. }]).is_some());
+    // A finger that holds a row hovers it, and the view clears that row when
+    // the finger lifts.
+    show(&[Input::Hover(None)]);
+    show(&[Input::PressDown(80., 240.), Input::PressUp(80., 240.)]);
+    assert!(show(&[]).is_some(), "the row a finger holds stays hovered");
+    assert_eq!(show(&[Input::Hover(None)]), None);
+}
