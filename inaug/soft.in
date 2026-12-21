@@ -1,0 +1,390 @@
+// The arithmetic of numbers of 32 bits in software, written in Inauguration.
+//
+// The layout of a screen adds, multiplies and compares lengths in numbers of
+// 32 bits. A guest without vector registers has no instruction for them, as
+// `inaug/float.in` says of the numbers of 64 bits of the reader of JSON. So
+// these functions do that arithmetic on the bits of the numbers with whole
+// numbers alone. They give the bits IEEE 754 asks for, to the last bit, which
+// are the bits the Rust gives on this machine: each rounds to the nearest
+// value and, halfway between two, to the one whose last bit is 0.
+//
+// Every function takes and gives the bits of a number as one integer of 64
+// bits, and nothing is allocated or written.
+//
+//   - `inuit-soft-add` gives the sum of two numbers, as `+` does in the Rust.
+//   - `inuit-soft-take` gives what remains of the first when the second is
+//     taken from it, as `-` does.
+//   - `inuit-soft-times` gives the product of two numbers, as `*` does.
+//   - `inuit-soft-larger` and `inuit-soft-smaller` give the larger and the
+//     smaller of two numbers, as `max` and `min` do.
+//
+// A number that is not a number comes back with its bit that marks it quiet
+// set, and an operation that makes one gives 0x7fc00000. A number of 32 bits
+// has a sign in its top bit, a field of 8 bits and 23 digits. It is the product
+// of its digits, with a leading one when the field is not 0, and two to the
+// power of the field less 150. When the field is 0 the number is below the
+// smallest one with a leading one: it has no leading one and its unit is always
+// 2^-149.
+
+// How many bits `value` takes: 0 for the value 0.
+fn soft-width(value: Int) -> Int {
+  let bits = 0;
+  while value != 0 {
+    value = value >> 1;
+    bits = bits + 1;
+  }
+  return bits;
+}
+
+// Rounds `value`, which has `shift` bits more than are kept, to the nearest
+// whole number and, halfway between two, to the one whose last bit is 0. A
+// `shift` below 0 moves the digits up instead, and nothing is rounded. The
+// true value is below `value` by a fraction when `less` is 1 and above it by a
+// fraction when `more` is 1; the fraction is below the unit of `value`.
+// Returns the digits kept, which may be 2^24 when rounding carries.
+fn soft-round(value: Int, shift: Int, less: Int, more: Int) -> Int {
+  if shift <= 0 {
+    return value << (0 - shift);
+  }
+  // A shift of 63 bits or more is wider than any value that comes here, which
+  // is below the half.
+  if shift >= 63 {
+    return 0;
+  }
+  let under = (1 << shift) - 1;
+  let half = 1 << (shift - 1);
+  let kept = value >> shift;
+  let rest = value & under;
+  if less == 1 && rest == 0 {
+    // The value lies just below the number the kept digits name: one is taken
+    // from them and everything remains, which is above the half.
+    kept = kept - 1;
+    rest = under;
+  }
+  let up = 0;
+  if rest > half {
+    up = 1;
+  } else if rest == half {
+    if more == 1 {
+      up = 1;
+    } else if less == 0 && (kept & 1) == 1 {
+      up = 1;
+    }
+  }
+  return kept + up;
+}
+
+// Gives the number whose digits are `kept` at the unit two to the power of
+// `unit`, for a value that is exact. More than 24 digits are rounded, fewer
+// than a leading one are moved up as far as the smallest number with a leading
+// one allows, and a unit above the largest is an infinity.
+fn soft-make(sign: Int, kept: Int, unit: Int) -> Int {
+  if kept >= 16777216 {
+    let shift = soft-width(kept) - 24;
+    kept = soft-round(kept, shift, 0, 0);
+    unit = unit + shift;
+    if kept == 16777216 {
+      kept = 8388608;
+      unit = unit + 1;
+    }
+  }
+  while kept < 8388608 && unit > -149 {
+    kept = kept << 1;
+    unit = unit - 1;
+  }
+  if kept < 8388608 {
+    return (sign << 31) | kept;
+  }
+  let power = unit + 150;
+  if power >= 255 {
+    return (sign << 31) | 0x7f800000;
+  }
+  return (sign << 31) | (power << 23) | (kept & 8388607);
+}
+
+// True when the number is not a number.
+fn soft-is-nan(bits: Int) -> Int {
+  if ((bits >> 23) & 255) == 255 && (bits & 8388607) != 0 {
+    return 1;
+  }
+  return 0;
+}
+
+// Gives the number that is not a number which an operation on `left` and
+// `right` gives, when either is one: the first that is not quiet, made quiet,
+// and otherwise the first of the two. Returns 0 when neither is one.
+fn soft-nan(left: Int, right: Int) -> Int {
+  let left-signal = ((left >> 22) & 1) == 0 && soft-is-nan(left) == 1;
+  let right-signal = ((right >> 22) & 1) == 0 && soft-is-nan(right) == 1;
+  if left-signal {
+    return left | 4194304;
+  }
+  if right-signal {
+    return right | 4194304;
+  }
+  if soft-is-nan(left) == 1 {
+    return left;
+  }
+  if soft-is-nan(right) == 1 {
+    return right;
+  }
+  return 0;
+}
+
+// True when the number is zero of either sign.
+fn soft-is-zero(bits: Int) -> Int {
+  if (bits & 0x7fffffff) == 0 {
+    return 1;
+  }
+  return 0;
+}
+
+// True when the first number is above the second. Neither may be a number
+// that is not a number.
+fn soft-above(left: Int, right: Int) -> Int {
+  let ls = (left >> 31) & 1;
+  let rs = (right >> 31) & 1;
+  if ls != rs {
+    return 1 - ls;
+  }
+  let lm = left & 0x7fffffff;
+  let rm = right & 0x7fffffff;
+  if ls == 1 {
+    return soft-below-magnitudes(lm, rm);
+  }
+  if lm > rm {
+    return 1;
+  }
+  return 0;
+}
+
+// True when the first magnitude is below the second: for two numbers below zero,
+// the one with the larger magnitude is the smaller.
+fn soft-below-magnitudes(left: Int, right: Int) -> Int {
+  if left < right {
+    return 1;
+  }
+  return 0;
+}
+
+// Gives the sum of two numbers of 32 bits as `+` gives it in the Rust.
+fn inuit-soft-add(left: Int, right: Int) -> Int {
+  let ls = (left >> 31) & 1;
+  let rs = (right >> 31) & 1;
+  let le = (left >> 23) & 255;
+  let re = (right >> 23) & 255;
+  let lm = left & 8388607;
+  let rm = right & 8388607;
+  // A number that is not a number comes back quiet.
+  if le == 255 && lm != 0 || re == 255 && rm != 0 {
+    return soft-nan(left, right);
+  }
+  if le == 255 || re == 255 {
+    if le == 255 && re == 255 && ls != rs {
+      return 0x7fc00000;
+    }
+    if le == 255 {
+      return left;
+    }
+    return right;
+  }
+  if le == 0 && lm == 0 && re == 0 && rm == 0 {
+    return (ls & rs) << 31;
+  }
+  if le == 0 && lm == 0 {
+    return right;
+  }
+  if re == 0 && rm == 0 {
+    return left;
+  }
+  let ld = lm | 8388608;
+  let lE = le - 150;
+  if le == 0 {
+    ld = lm;
+    lE = 0 - 149;
+  }
+  let rd = rm | 8388608;
+  let rE = re - 150;
+  if re == 0 {
+    rd = rm;
+    rE = 0 - 149;
+  }
+  // The number with the larger unit is the large one.
+  let big = ld;
+  let big-E = lE;
+  let big-sign = ls;
+  let small = rd;
+  let small-sign = rs;
+  if rE > lE {
+    big = rd;
+    big-E = rE;
+    big-sign = rs;
+    small = ld;
+    small-sign = ls;
+  }
+  let apart = big-E - (lE + rE - big-E);
+  // The large one is kept with three bits more and the small one is brought to
+  // the same unit. What is shifted out of it is kept in one bit.
+  let under = 0;
+  let sticky = 0;
+  if apart <= 3 {
+    under = small << (3 - apart);
+  } else if apart >= 27 {
+    sticky = 1;
+  } else {
+    let drop = apart - 3;
+    under = small >> drop;
+    if (small & ((1 << drop) - 1)) != 0 {
+      sticky = 1;
+    }
+  }
+  let sign = big-sign;
+  let held = 0;
+  let less = 0;
+  let more = 0;
+  if big-sign == small-sign {
+    held = (big << 3) + under;
+    more = sticky;
+  } else {
+    // In half units, so that the fraction is kept: twice the large one less
+    // twice the small one and the bit.
+    let twice = (big << 4) - (under << 1) - sticky;
+    if twice > 0 {
+      // An odd count says that the bit was taken: the value lies below the
+      // number one unit above, by a fraction.
+      held = (twice + 1) >> 1;
+      less = twice & 1;
+    } else if twice < 0 {
+      sign = small-sign;
+      twice = 0 - twice;
+      held = twice >> 1;
+      more = twice & 1;
+    } else {
+      return 0;
+    }
+  }
+  return soft-finish(sign, held, big-E - 3, less, more);
+}
+
+// Gives the number whose magnitude is `held` at the unit two to the power of
+// `unit`, less or more by a fraction when `less` or `more` is 1. At and above
+// the smallest number with a leading one the digits are rounded to 24. Below it
+// they are rounded to the step of the numbers without one, which is 2^-149; the
+// digits are then the number itself, up to 2^23.
+fn soft-finish(sign: Int, held: Int, unit: Int, less: Int, more: Int) -> Int {
+  if held == 0 {
+    return sign << 31;
+  }
+  let width = soft-width(held);
+  if unit >= -149 || width + unit >= -125 {
+    // Fewer than 24 digits are not moved up here: `soft-make` moves them up
+    // as far as the smallest unit allows.
+    let shift = width - 24;
+    if shift < 0 {
+      shift = 0;
+    }
+    let kept = soft-round(held, shift, less, more);
+    if kept == 16777216 {
+      kept = 8388608;
+      shift = shift + 1;
+    }
+    return soft-make(sign, kept, unit + shift);
+  }
+  let drop = 0 - 149 - unit;
+  let kept = soft-round(held, drop, less, more);
+  return (sign << 31) | kept;
+}
+
+// Gives what remains of the first number when the second is taken from it, as
+// `-` gives it in the Rust.
+fn inuit-soft-take(left: Int, right: Int) -> Int {
+  // A number that is not a number comes back quiet with the sign it had,
+  // although the second number is taken and not added.
+  if soft-is-nan(left) == 1 || soft-is-nan(right) == 1 {
+    return soft-nan(left, right);
+  }
+  return inuit-soft-add(left, right ^ 0x80000000);
+}
+
+// Gives the product of two numbers of 32 bits as `*` gives it in the Rust.
+fn inuit-soft-times(left: Int, right: Int) -> Int {
+  let sign = ((left >> 31) & 1) ^ ((right >> 31) & 1);
+  let le = (left >> 23) & 255;
+  let re = (right >> 23) & 255;
+  let lm = left & 8388607;
+  let rm = right & 8388607;
+  // A number that is not a number comes back quiet.
+  if le == 255 && lm != 0 || re == 255 && rm != 0 {
+    return soft-nan(left, right);
+  }
+  if le == 255 || re == 255 {
+    // An infinity times a zero is not a number.
+    if soft-is-zero(left) == 1 || soft-is-zero(right) == 1 {
+      return 0x7fc00000;
+    }
+    return (sign << 31) | 0x7f800000;
+  }
+  if soft-is-zero(left) == 1 || soft-is-zero(right) == 1 {
+    return sign << 31;
+  }
+  let ld = lm | 8388608;
+  let lE = le - 150;
+  if le == 0 {
+    ld = lm;
+    lE = 0 - 149;
+  }
+  let rd = rm | 8388608;
+  let rE = re - 150;
+  if re == 0 {
+    rd = rm;
+    rE = 0 - 149;
+  }
+  // The digits are 24 bits each, so their product takes 48 at most.
+  return soft-finish(sign, ld * rd, lE + rE, 0, 0);
+}
+
+// Gives the larger of two numbers as `max` gives it in the Rust: the other one
+// when one is not a number, and a zero with a plus when both are zeros.
+fn inuit-soft-larger(left: Int, right: Int) -> Int {
+  let left-nan = soft-is-nan(left);
+  let right-nan = soft-is-nan(right);
+  if left-nan == 1 && right-nan == 1 {
+    return left | 4194304;
+  }
+  if left-nan == 1 {
+    return right;
+  }
+  if right-nan == 1 {
+    return left;
+  }
+  if soft-is-zero(left) == 1 && soft-is-zero(right) == 1 {
+    return left & right;
+  }
+  if soft-above(right, left) == 1 {
+    return right;
+  }
+  return left;
+}
+
+// Gives the smaller of two numbers as `min` gives it in the Rust: the other one
+// when one is not a number, and a zero with a minus when both are zeros.
+fn inuit-soft-smaller(left: Int, right: Int) -> Int {
+  let left-nan = soft-is-nan(left);
+  let right-nan = soft-is-nan(right);
+  if left-nan == 1 && right-nan == 1 {
+    return left | 4194304;
+  }
+  if left-nan == 1 {
+    return right;
+  }
+  if right-nan == 1 {
+    return left;
+  }
+  if soft-is-zero(left) == 1 && soft-is-zero(right) == 1 {
+    return left | right;
+  }
+  if soft-above(right, left) == 1 {
+    return left;
+  }
+  return right;
+}
