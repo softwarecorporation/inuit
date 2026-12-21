@@ -7,7 +7,9 @@
 //! unwind: a panic inside the screen would stop the program, as the Rust runtime
 //! does for a function that C calls.
 
+use core::cell::{Cell, RefCell};
 use core::ffi::{c_char, c_void};
+use std::rc::Rc;
 
 use inuit::ScreenFrames;
 use inuit_core::scratch::Scratch;
@@ -24,6 +26,16 @@ const SYSTEM_SANS: &str = "/system/fonts/Roboto-Regular.ttf";
 const SYSTEM_BOLD: &str = "/system/fonts/Roboto-Bold.ttf";
 const SYSTEM_MONO: &str = "/system/fonts/DroidSansMono.ttf";
 
+thread_local! {
+    /// How many frames are being drawn on this thread. A program may end a
+    /// screen from inside an event callback, which runs while its frame is drawn.
+    static DRAWING: Cell<usize> = const { Cell::new(0) };
+
+    /// The screens a program ended while a frame was drawing them. Each is
+    /// released when that frame has returned, because the frame still uses it.
+    static ENDED: RefCell<Vec<*mut Screen>> = const { RefCell::new(Vec::new()) };
+}
+
 /// The bytes a pointer and a length name, or none when the pointer is null or
 /// the length is zero.
 ///
@@ -37,6 +49,68 @@ unsafe fn bytes<'a>(data: *const u8, length: usize) -> Option<&'a [u8]> {
     }
     // SAFETY: the caller promises that `length` bytes start at `data`.
     Some(unsafe { core::slice::from_raw_parts(data, length) })
+}
+
+/// The bytes a pointer and a length name, which may be none: text that replaces
+/// a selection may be empty. `None` only when the pointer is null.
+///
+/// # Safety
+///
+/// `data` must point to `length` bytes that nothing changes during the call, or
+/// be null with any length.
+unsafe fn text_of<'a>(data: *const u8, length: usize) -> Option<&'a [u8]> {
+    if data.is_null() {
+        return None;
+    }
+    // SAFETY: the caller promises that `length` bytes start at `data`.
+    Some(unsafe { core::slice::from_raw_parts(data, length) })
+}
+
+/// Draws a frame of the screen a pointer names, as `inuit_android_frame` does.
+/// A screen that the program ended while the frame was drawn is released when
+/// the frame has returned.
+pub(crate) fn frame_of(pointer: *mut Screen) -> i32 {
+    // SAFETY: the caller promises that the pointer is a screen Inuit made, or null.
+    let Some(screen) = (unsafe { pointer.as_mut() }) else { return 0 };
+    // The program ended the screen, and it is released when this frame has returned. Nothing is drawn for it.
+    if screen.ended() {
+        return 0;
+    }
+    DRAWING.with(|drawing| drawing.set(drawing.get() + 1));
+    let drawn = screen.frame();
+    let outermost = DRAWING.with(|drawing| {
+        let left = drawing.get() - 1;
+        drawing.set(left);
+        left == 0
+    });
+    if outermost {
+        for ended in ENDED.with_borrow_mut(std::mem::take) {
+            // SAFETY: the pointer was made by `Box::into_raw` for a screen of Inuit, and it is released once, here.
+            unsafe { Box::from_raw(ended) }.release();
+        }
+    }
+    drawn as i32
+}
+
+/// True while a frame is being drawn on this thread.
+pub(crate) fn drawing() -> bool {
+    DRAWING.with(|drawing| drawing.get() != 0)
+}
+
+/// Ends the screen a pointer names, as `inuit_android_detach` does. No event is
+/// reported after this. A screen is not released while a frame is drawing it,
+/// because the frame still uses it: it is released when that frame has returned.
+pub(crate) fn end_of(pointer: *mut Screen) {
+    // SAFETY: the caller promises that the pointer is a screen Inuit made, or null.
+    let Some(screen) = (unsafe { pointer.as_mut() }) else { return };
+    screen.end();
+    let drawing = DRAWING.with(Cell::get);
+    if drawing == 0 {
+        // SAFETY: the pointer was made by `Box::into_raw` for a screen of Inuit, and it is released once, here.
+        unsafe { Box::from_raw(pointer) }.release();
+    } else {
+        ENDED.with_borrow_mut(|ended| ended.push(pointer));
+    }
 }
 
 /// The bytes of a font that was given, or none.
@@ -90,7 +164,7 @@ fn system_host() -> Result<inuit::Host, String> {
 
 /// The screen of a program: its source lowered or read once, and its events
 /// reported to `event`. The screen has no data until it is given some.
-fn lowered(source: &[u8], fonts: Option<&Fonts>, event: impl FnMut(&str) + 'static) -> Result<ScreenFrames, String> {
+fn lowered(source: &[u8], fonts: Option<&Fonts>, ended: Rc<Cell<bool>>, mut event: impl FnMut(&str) + 'static) -> Result<ScreenFrames, String> {
     // SAFETY: the caller promises that `fonts` is a structure of fonts or null.
     let host = unsafe { host(fonts)? };
     // An `.inui` file is lowered here. Anything else is View IR as JSON.
@@ -104,7 +178,12 @@ fn lowered(source: &[u8], fonts: Option<&Fonts>, event: impl FnMut(&str) + 'stat
             Ok(ScreenFrames::from_ir(host, source.to_vec(), b"{}")?.autofocus())
         }
     }?;
-    Ok(screen.on_event(event))
+    Ok(screen.on_event(move |line| {
+        // A program may end the screen from inside an event. The rest of that frame reports nothing.
+        if !ended.get() {
+            event(line);
+        }
+    }))
 }
 
 /// Reads View IR as a frame does, so that a screen Inuit cannot draw is
@@ -149,9 +228,10 @@ pub(crate) fn attach(window: *mut ANativeWindow, scale: f32, source: &[u8], font
     if window.is_null() {
         return Err("no surface was given for the screen".into());
     }
-    let screen = lowered(source, fonts, event)?;
+    let ended = Rc::new(Cell::new(false));
+    let screen = lowered(source, fonts, Rc::clone(&ended), event)?;
     let handle = screen.handle();
-    Kept::new(scale, Box::new(screen), handle)?.attach(window)
+    Kept::new(scale, Box::new(screen), handle, ended)?.attach(window)
 }
 
 #[unsafe(no_mangle)]
@@ -173,12 +253,13 @@ pub unsafe extern "C" fn inuit_android_attach(
         unsafe { fail(error, error_capacity, "the screen is missing: give Inuit an .inui file") };
         return core::ptr::null_mut();
     };
-    match attach(window, scale, source, fonts, move |line| {
+    let made = attach(window, scale, source, fonts, move |line| {
         if let Some(event) = event {
             // SAFETY: the program gave the callback to be called with its own `user`.
             unsafe { event(user, line.as_ptr(), line.len()) };
         }
-    }) {
+    });
+    match made {
         Ok(screen) => Box::into_raw(Box::new(screen)),
         Err(reason) => {
             // SAFETY: the caller promises that `error` holds `error_capacity` bytes or is null.
@@ -211,8 +292,7 @@ pub unsafe extern "C" fn inuit_android_set_data(view: *mut Screen, data: *const 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_android_frame(view: *mut Screen) -> i32 {
     // SAFETY: the caller promises that `view` is a screen Inuit made, or null.
-    let Some(view) = (unsafe { view.as_mut() }) else { return 0 };
-    view.frame() as i32
+    frame_of(view)
 }
 
 #[unsafe(no_mangle)]
@@ -234,7 +314,7 @@ pub unsafe extern "C" fn inuit_android_scroll(view: *mut Screen, x: f32, y: f32,
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_android_text(view: *mut Screen, text: *const u8, length: usize) {
     // SAFETY: the caller promises that `view` is a screen Inuit made, or null, and that `text` holds `length` bytes.
-    let (view, text) = unsafe { (view.as_mut(), bytes(text, length)) };
+    let (view, text) = unsafe { (view.as_mut(), text_of(text, length)) };
     if let Some((view, text)) = view.zip(text) {
         view.text(text);
     }
@@ -243,7 +323,7 @@ pub unsafe extern "C" fn inuit_android_text(view: *mut Screen, text: *const u8, 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_android_composing(view: *mut Screen, text: *const u8, length: usize, cursor: i32) {
     // SAFETY: the caller promises that `view` is a screen Inuit made, or null, and that `text` holds `length` bytes.
-    let (view, text) = unsafe { (view.as_mut(), bytes(text, length)) };
+    let (view, text) = unsafe { (view.as_mut(), text_of(text, length)) };
     if let Some((view, text)) = view.zip(text) {
         view.composing(text, cursor);
     }
@@ -299,8 +379,5 @@ pub unsafe extern "C" fn inuit_android_caret(view: *mut Screen, rect: *mut f32) 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_android_detach(view: *mut Screen) {
-    if !view.is_null() {
-        // SAFETY: the caller promises that `view` is a screen Inuit made.
-        drop(unsafe { Box::from_raw(view) });
-    }
+    end_of(view);
 }
