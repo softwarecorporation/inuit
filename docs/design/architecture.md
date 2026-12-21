@@ -48,7 +48,10 @@ from the key bindings of the program, because in a panel of another program
 the system's text input can hand an arrow key back as a control character. A
 control character is never taken as text. While an input method is composing,
 ordinary typing goes through the system's text input, and empty marked text ends a
-composition. The four arrow keys are key events for the program, `up`, `down`,
+composition. An input method is told the text, the selection and the
+composition that the program reported at the last frame, counted in UTF-16
+units, and a change that the system's text input makes is reflected before the
+next frame. The four arrow keys are key events for the program, `up`, `down`,
 `left` and `right`, in a window of Inuit's own as in a panel of another
 program. Left and right also move the caret of the field that has the focus.
 The view reports shortcuts before editing. It uses the lowercase character

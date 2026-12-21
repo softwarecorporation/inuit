@@ -194,7 +194,7 @@ pub trait Frames {
 /// The state of the field that has the focus, for the keyboard of a phone,
 /// which asks a view that is a text input of the system for it. Every position
 /// is in UTF-16 units of `text`, as the keyboard counts them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Field {
     pub text: String,
     /// The caret, and the start of the selection when text is selected.
