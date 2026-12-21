@@ -206,6 +206,26 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeTap(unowned: 
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeScroll(unowned: EnvUnowned, _view: JObject, handle: jlong, x: jfloat, y: jfloat, dx: jfloat, dy: jfloat) {
+    run(unowned, |_| {
+        if let Some(screen) = screen(handle) {
+            screen.scroll(x, y, dx, dy);
+        }
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeLeave(unowned: EnvUnowned, _view: JObject, handle: jlong) {
+    run(unowned, |_| {
+        if let Some(screen) = screen(handle) {
+            screen.leave();
+        }
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_software_corporation_inuit_InuitView_nativeText(unowned: EnvUnowned, _view: JObject, handle: jlong, text: JByteArray) {
     run(unowned, |env| {
         if let Some(screen) = screen(handle) {

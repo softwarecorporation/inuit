@@ -125,7 +125,7 @@ fn every_function_of_the_header_is_built() {
         .filter(|line| line.starts_with("inuit_view *inuit_android_") || line.starts_with("void inuit_android_") || line.starts_with("int inuit_android_"))
         .map(|line| line.split('(').next().unwrap().rsplit(' ').next().unwrap().trim_start_matches('*'))
         .collect();
-    assert_eq!(declared.len(), 12, "the header declares twelve functions: {declared:?}");
+    assert_eq!(declared.len(), 13, "the header declares thirteen functions: {declared:?}");
     for name in declared {
         assert!(interface.contains(&format!("fn {name}(")), "the interface defines {name}");
     }

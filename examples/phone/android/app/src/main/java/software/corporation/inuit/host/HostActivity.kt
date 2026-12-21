@@ -12,7 +12,9 @@ import software.corporation.inuit.InuitView
 /** Shows an Inuit screen at phone width and logs its events.
  *
  * With `--es screen pairing` it shows the tea pairing form, which has fields to
- * type into. Without it, it shows the companion screen. */
+ * type into. Without it, it shows the companion screen. With `--ei rows 24` the
+ * companion screen has that many rows, so that it is longer than the window
+ * and a finger can scroll it. */
 class HostActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,6 +22,21 @@ class HostActivity : AppCompatActivity() {
         val log = StringBuilder()
         val pairing = intent.getStringExtra("screen") == "pairing"
         val (screen, data) = if (pairing) "PairingScreen" to "pairing.json" else "CompanionScreen" to "context.json"
+        val rows = intent.getIntExtra("rows", 0)
+        val context = assets.open(data).readBytes().let { bytes ->
+            if (pairing || rows <= 0) {
+                bytes
+            } else {
+                val json = org.json.JSONObject(bytes.toString(Charsets.UTF_8))
+                val source = json.getJSONArray("items")
+                val items = org.json.JSONArray()
+                for (i in 0 until rows) {
+                    val row = source.getJSONObject(i % source.length())
+                    items.put(org.json.JSONObject().put("id", i).put("label", "${row.getString("label")} ${i + 1}").put("tag", row.getString("tag")))
+                }
+                json.put("items", items).toString().toByteArray()
+            }
+        }
 
         val events = TextView(this).apply {
             typeface = Typeface.MONOSPACE
@@ -38,7 +55,7 @@ class HostActivity : AppCompatActivity() {
             ByteArray(0),
             assets.open("GeistMono[wght].ttf").readBytes(),
         )
-        view.setData(assets.open(data).readBytes())
+        view.setData(context)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val row = LinearLayout(this).apply {

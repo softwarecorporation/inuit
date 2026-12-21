@@ -138,14 +138,28 @@ void inuit_android_set_frame(inuit_view *view, uint32_t width, uint32_t height);
  * differ. Returns INUIT_DRAWN, INUIT_UNCHANGED or INUIT_BAD_DATA. */
 int inuit_android_set_data(inuit_view *view, const uint8_t *data, size_t length);
 
-/* Draws the screen when something changed since it was last drawn, and does
- * nothing otherwise. Returns 1 when it drew and 0 when it did not. The event
- * callback is called from here. Call it once for each frame of the display. */
+/* Draws the screen when something changed since it was last drawn. Returns 1
+ * when it drew, and 0 when it did not: because nothing changed, or because the
+ * graphics processor still has a frame or the surface gave no image at that
+ * moment. Then the same screen is drawn on a later call. The event callback is
+ * called from here. Call it once for each frame of the display. */
 int inuit_android_frame(inuit_view *view);
 
 /* A touch at a point of the screen, in points from its top left corner. It
- * gives the focus to the field it is on, and the next frame reports its event. */
+ * gives the focus to the field it is on, and the next frame reports its event.
+ * A touch that moved before it ended is no tap; it scrolls the screen instead. */
 void inuit_android_tap(inuit_view *view, float x, float y);
+
+/* A finger moved across the screen, dragging it or flinging it.
+ *
+ * `x` and `y` are the point the finger is at, in points from the top left corner
+ * of the screen. `dx` and `dy` are how far the content of the screen moved with
+ * the finger since the last call, in points: a drag up the screen, which shows
+ * what lies below, gives a positive `dy`. The box under the point that can
+ * scroll scrolls by that amount, as a box does when a wheel turns on a Mac.
+ * Call it for each movement of a drag, and then on each frame of a fling with
+ * a smaller distance, until the fling ends. A touch that moved is no tap. */
+void inuit_android_scroll(inuit_view *view, float x, float y, float dx, float dy);
 
 /* Text that the keyboard or an input method confirmed. It goes into the field
  * that has the focus, in place of what was being composed or of the selection. */
