@@ -1,0 +1,128 @@
+# Drawing a screen on a host
+
+Link `libinuit_host.a` on a 64-bit Mac to draw one frame in the calling
+process. The [header](../../crates/inuit-host/include/inuit_host.h) gives the
+size and offset of each field. Use native C alignment. Only pointers cross
+the call as arguments, so Inauguration can put the bits of each 32-bit float
+in memory without passing a float in a register. The [guest interface](abi.md)
+is separate and needs neither this library nor an operating system.
+
+```c
+uint32_t inuit_host_render(const InuitHostRequest *request, InuitHostReport *report);
+```
+
+## What to lend
+
+Zero the request and set `version` to 1. Pass a readable request and a writable
+report. Keep all input bytes unchanged until the call returns. Each output
+and the report must have their own writable memory, separate from the inputs.
+Lengths and capacities count bytes, without a terminating zero. A pointer to
+zero bytes may be null. Inuit frees its working memory and keeps no pointer.
+
+- `screen` holds a UTF-8 `.inui` template (`kind` 0) or View IR JSON (`kind` 1).
+  `context` holds one JSON object, even if it is just `{}`.
+- `fonts` holds four files as bytes, each with a zero-based face `index`.
+  Slot 0 is the default font, or the system font if empty. Slot 1 supplies
+  bold when the default is not variable. Slot 2 is monospace. Slot 3 is a
+  fallback for missing glyphs. Leave unused slots empty, without shifting
+  the other files down.
+- `folder` is a UTF-8 directory for relative picture names, by default the
+  current directory. Like the command, Inuit also reads absolute paths and
+  embedded pictures. Use trusted screens: the directory is not a sandbox.
+- `width` and `height` count points. `scale` is positive device pixels per
+  point. Each scaled side must reach one pixel and the scaled area must not
+  exceed 67,108,864 pixels (256 MiB of raw pixels).
+
+## What comes back
+
+The return value equals `report->code`. A null request or report returns 1.
+
+| Code | Result |
+| --- | --- |
+| 0 | `png_len` and `tree_len` give the bytes written. `message_len` is zero. |
+| 1 | Inuit refused the request or could not draw it. Both output lengths are zero. |
+| 4 | Neither output was written. `png_len` and `tree_len` give the exact capacities needed for this frame. |
+
+Start with empty `png` and `tree` buffers to measure both, then lend the
+reported sizes and call again. Each call renders afresh, so keep the inputs
+and picture files the same. On refusal, `message_len` gives the full length
+of the UTF-8 diagnostic. Only the first `min(message_len, message.capacity)`
+bytes are written, which may split a character.
+
+## Compare with `inuit render`
+
+The call uses the command's template lowering, host, software painter and PNG
+encoder. The tree is pretty-printed JSON with one final newline. With the same
+inputs both buffers match `--snap` and `--tree` byte for byte, before any
+script runs. The call does not reproduce the command's progress output.
+
+Save this example as `check.c`. It draws both example screens with the bundled
+Geist font. The first call measures, and the second uses exactly that space.
+
+```c
+#include "inuit_host.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static InuitHostBytes load(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f || fseek(f, 0, SEEK_END)) exit(1);
+    long n = ftell(f);
+    if (n <= 0 || fseek(f, 0, SEEK_SET)) exit(1);
+    uint8_t *p = malloc(n);
+    if (!p || fread(p, 1, n, f) != (size_t)n || fclose(f)) exit(1);
+    return (InuitHostBytes){p, (size_t)n};
+}
+
+static void save(const char *path, InuitHostBuffer buffer) {
+    FILE *f = fopen(path, "wb");
+    if (!f || fwrite(buffer.data, 1, buffer.capacity, f) != buffer.capacity || fclose(f)) exit(1);
+}
+
+int main(int argc, char **argv) {
+    if (argc != 8) return 1;
+    InuitHostRequest r = {0};
+    InuitHostReport out;
+    r.version = INUIT_HOST_VERSION;
+    r.kind = INUIT_HOST_TEMPLATE;
+    r.screen = load(argv[1]);
+    r.context = load(argv[2]);
+    r.folder = (InuitHostBytes){(const uint8_t *)argv[3], strlen(argv[3])};
+    r.width = atof(argv[4]);
+    r.height = atof(argv[5]);
+    r.scale = 2;
+    r.fonts[0].bytes = load("examples/fonts/Geist[wght].ttf");
+    if (inuit_host_render(&r, &out) != INUIT_HOST_NO_ROOM) return 1;
+    r.png = (InuitHostBuffer){malloc(out.png_len), out.png_len};
+    r.tree = (InuitHostBuffer){malloc(out.tree_len), out.tree_len};
+    if (inuit_host_render(&r, &out) != INUIT_HOST_OK) return 1;
+    if (out.png_len != r.png.capacity || out.tree_len != r.tree.capacity) return 1;
+    save(argv[6], r.png);
+    save(argv[7], r.tree);
+    free(r.png.data);
+    free(r.tree.data);
+    free((void *)r.screen.data);
+    free((void *)r.context.data);
+    free((void *)r.fonts[0].bytes.data);
+    return 0;
+}
+```
+
+From the workspace root, with the Mac SDK selected:
+
+```sh
+set -e
+sh scripts/build-slot.sh cargo build -j 2 -p inuit -p inuit-host
+bin=${CARGO_TARGET_DIR:-target}/debug
+cc -Icrates/inuit-host/include check.c "$bin/libinuit_host.a" -o check \
+  -framework AppKit -framework Metal -framework QuartzCore -framework Security -liconv
+compare() {
+  ./check "$1" "$2" "$(dirname "$1")" "$3" "$4" host.png host.json
+  "$bin/inuit" render "$1" --context "$2" --font 'examples/fonts/Geist[wght].ttf' \
+    --width "$3" --height "$4" --scale 2 --snap cli.png --tree cli.json
+  cmp host.png cli.png && cmp host.json cli.json && echo "$1: PNG and tree match"
+}
+compare examples/companion/CompanionScreen.inui examples/companion/context.json 390 844
+compare examples/bar/bar.inui examples/bar/results.json 620 520
+```
