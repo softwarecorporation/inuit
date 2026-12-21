@@ -152,6 +152,13 @@ impl<'f> Atlas<'f> {
         if mask.width > self.size || mask.height > self.size {
             return Err(Full { needed: mask.width as usize * mask.height as usize });
         }
+        // A mask that does not fit after the last one starts the next row.
+        if self.cursor_x + mask.width > self.size {
+            self.cursor_x = 0;
+            self.cursor_y += self.row_height;
+            self.row_height = 0;
+        }
+        // A mask that does not fit on the row starts a new page.
         let needs_page = self.pages.is_empty() || self.cursor_y + mask.height > self.size;
         if needs_page {
             self.pages.push(AtlasPage {
@@ -162,11 +169,6 @@ impl<'f> Atlas<'f> {
             });
             self.cursor_x = 0;
             self.cursor_y = 0;
-            self.row_height = 0;
-        }
-        if self.cursor_x + mask.width > self.size {
-            self.cursor_x = 0;
-            self.cursor_y += self.row_height;
             self.row_height = 0;
         }
         let page = self.pages.len() - 1;
@@ -225,5 +227,25 @@ impl<'a> MaskSource<'a> for Atlas<'_> {
 
     fn placed_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         self.mask_in(placed.fallback, placed.glyph, px, weight, family, scratch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mask_that_does_not_fit_under_the_last_row_starts_a_new_page() {
+        // A page of 8 by 8 holds a mask of 7 by 6. The next mask, 3 by 4,
+        // does not fit beside it, and under it two rows would fall off the page.
+        let mut atlas = Atlas::new(&[], 0, 8);
+        let first = Mask { width: 7, height: 6, left: 0, top: 0, pixels: &[1; 42] };
+        let second = Mask { width: 3, height: 4, pixels: &[2; 12], ..first };
+        atlas.pack(&first).unwrap();
+        let packed = atlas.pack(&second).unwrap();
+        assert_eq!((packed.page, packed.x, packed.y), (1, 0, 0));
+        // The last row of the mask is on the page.
+        let page = atlas.pages().last().unwrap();
+        assert_eq!(page.data.get(24..27), Some(&second.pixels[9..]));
     }
 }
