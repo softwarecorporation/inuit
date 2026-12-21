@@ -52,6 +52,7 @@ pub fn read_view_ir<'a>(
         pictures: ScratchVec::new(scratch)?,
         context,
         scale,
+    inherited: Inherited::default(),
     };
     lower.nodes.push(scratch, root_node(scale))?;
     for (index, node) in root.iter().enumerate() {
@@ -148,6 +149,21 @@ struct Lower<'a> {
     pictures: ScratchVec<'a, crate::tree::Image<'a>>,
     context: Json<'a>,
     scale: f32,
+    /// What the nodes around this one have said about text, which reaches the
+    /// text inside them as a stylesheet's do.
+    inherited: Inherited,
+}
+
+/// What a node's style names about text. A child that names nothing about one
+/// of these takes it from the nearest node above that names it, as `font-semibold`
+/// or `text-red-500` on a box reaches the text inside the box.
+#[derive(Clone, Copy, Default)]
+struct Inherited {
+    font_size: Option<f32>,
+    font_weight: Option<u16>,
+    family: Option<Family>,
+    color: Option<crate::color::Color>,
+    line_height: Option<f32>,
 }
 
 /// One turn of a `forEach` loop: the name the loop gives its item and the item
@@ -271,10 +287,32 @@ impl<'a> Lower<'a> {
             _ => return Err(unknown_kind(at, kind)),
         };
 
-        let style = self.style(node, at, kind, scratch)?;
+        let (mut style, named) = self.style(node, at, kind, scratch)?;
         if style.hidden {
             return Ok(());
         }
+        // A size, a weight, a family, a colour or a line height named on a node
+        // reaches the text inside it. A text that names one of them itself
+        // keeps its own.
+        let outer = self.inherited;
+        if matches!(kind, Kind::Text | Kind::Input) {
+            style.font_size = named.font_size.or(outer.font_size).unwrap_or(style.font_size);
+            style.font_weight = named.font_weight.or(outer.font_weight).unwrap_or(style.font_weight);
+            if let Some(family) = named.family.or(outer.family) {
+                style.family = family;
+            }
+            if let Some(color) = named.color.or(outer.color) {
+                style.color = color;
+            }
+            style.line_height = named.line_height.or(outer.line_height).or(style.line_height);
+        }
+        self.inherited = Inherited {
+            font_size: named.font_size.or(outer.font_size),
+            font_weight: named.font_weight.or(outer.font_weight),
+            family: named.family.or(outer.family),
+            color: named.color.or(outer.color),
+            line_height: named.line_height.or(outer.line_height),
+        };
 
         let key = match id_of(node) {
             Some(id) => id,
@@ -314,7 +352,7 @@ impl<'a> Lower<'a> {
             child_count: 0,
         };
 
-        match kind {
+        let pushed = match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
                 if matches!(kind, Kind::Stack | Kind::Scroll) {
                     out.axis = self.axis(node, at)?;
@@ -343,7 +381,7 @@ impl<'a> Lower<'a> {
                 };
                 stack.first_child = first;
                 stack.child_count = count;
-                return Ok(());
+                Ok(())
             }
             Kind::Text => {
                 out.text = self.text(node, scope, at, scratch)?;
@@ -422,7 +460,9 @@ impl<'a> Lower<'a> {
                 }
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
-        }
+        };
+        self.inherited = outer;
+        pushed
     }
 
     /// Lays the content of a button under it.
@@ -736,11 +776,12 @@ impl<'a> Lower<'a> {
         at: u32,
         kind: Kind,
         scratch: &mut Scratch<'a>,
-    ) -> Result<Style, ReadError> {
+    ) -> Result<(Style, Inherited), ReadError> {
         let mut style = Style::plain_text(self.scale);
         let Some(Json::Obj(fields)) = node.field("style") else {
-            return Ok(self.finish_style(style, kind, false, false));
+            return Ok((self.finish_style(style, kind, false, false), Inherited::default()));
         };
+        let mut named = Inherited::default();
         // A padding or a corner radius that the node names is kept, even when it
         // is zero. The defaults are for a node that names neither.
         let padded = fields.iter().any(|field| field.key.starts_with("padding"));
@@ -795,8 +836,14 @@ impl<'a> Lower<'a> {
                 b"minHeight" => style.min_height = length(self, value)?,
                 b"maxWidth" => style.max_width = self.limit(value, at)?,
                 b"maxHeight" => style.max_height = self.limit(value, at)?,
-                b"fontSize" => style.font_size = length(self, value)?,
-                b"fontWeight" => style.font_weight = weight(value),
+                b"fontSize" => {
+                    style.font_size = length(self, value)?;
+                    named.font_size = Some(style.font_size);
+                }
+                b"fontWeight" => {
+                    style.font_weight = weight(value);
+                    named.font_weight = Some(style.font_weight);
+                }
                 // A family names which font a text is drawn with: the host's
                 // monospace font, or its sans font for a sans or a serif family.
                 // A family Inuit does not know is said so.
@@ -806,7 +853,10 @@ impl<'a> Lower<'a> {
                     Some("mono") => style.family = Family::Mono,
                     _ => self.undrawn(at, name, scratch)?,
                 },
-                b"lineHeight" => style.line_height = Some(factor(self, value)?),
+                b"lineHeight" => {
+                    style.line_height = Some(factor(self, value)?);
+                    named.line_height = style.line_height;
+                }
                 b"textAlign" => style.text_align = self.align_of(node, "textAlign", at, Align::Start)?,
                 b"objectFit" => {
                     style.fit = match value.str() {
@@ -817,7 +867,10 @@ impl<'a> Lower<'a> {
                     }
                 }
                 b"alt" => {}
-                b"foregroundColor" => style.color = color(value)?,
+                b"foregroundColor" => {
+                    style.color = color(value)?;
+                    named.color = Some(style.color);
+                }
                 b"backgroundColor" => style.background = Some(color(value)?),
                 b"cornerRadius" => style.corner_radius = length(self, value)?,
                 b"borderWidth" => style.border_width = length(self, value)?,
@@ -844,7 +897,10 @@ impl<'a> Lower<'a> {
                 _ => self.undrawn(at, name, scratch)?,
             }
         }
-        Ok(self.finish_style(style, kind, padded, rounded))
+        if matches!(style.family, Family::Mono | Family::Serif) || fields.iter().any(|field| field.key == "fontFamily" && field.value.str() == Some("sans")) {
+            named.family = Some(style.family);
+        }
+        Ok((self.finish_style(style, kind, padded, rounded), named))
     }
 
     fn undrawn(&mut self, at: u32, name: &str, scratch: &mut Scratch<'a>) -> Result<(), ReadError> {
@@ -1227,6 +1283,24 @@ mod tests {
         assert_eq!((screen.node(3).unwrap().text, screen.node(4).unwrap().text), ("a", "b"), "and a loop may run over an item that way");
         let refused = read_view_ir(br#"{"version":7,"root":[{"kind":"text","content":"","bind":"actions.-1.label"}]}"#, Some(owned(context)), 1.0, &mut Scratch::new(arena(4096)));
         assert!(matches!(refused, Err(ReadError::UnsupportedExpression { .. })), "a step that is neither a name nor a position is still refused: {refused:?}");
+    }
+
+    #[test]
+    fn a_weight_a_colour_and_a_size_named_on_a_box_reach_the_text_inside_it() {
+        let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"fontWeight":600,"foregroundColor":"#ff0000","fontSize":20.0,"fontFamily":"mono"},"children":[{"kind":"text","content":"x"},{"kind":"button","style":{"fontWeight":700},"children":[{"kind":"text","content":"y"}]},{"kind":"text","content":"z","style":{"fontWeight":400}}]}]}"##;
+        let screen = read(ir, "{}", 2.0);
+        let text = |wanted: &str| screen.nodes.iter().find(|node| node.text == wanted).expect("the text is there");
+        let inner = text("x");
+        assert_eq!((inner.style.font_weight, inner.style.font_size, inner.style.family), (600, 40.0, Family::Mono));
+        assert_eq!(Some(inner.style.color), color::from_hex("#ff0000"), "the colour of the box reaches the text");
+        assert_eq!(text("y").style.font_weight, 700, "the nearest box that names a weight wins");
+        assert_eq!(text("z").style.font_weight, 400, "a text keeps the weight it names");
+        assert_eq!(text("z").style.color, inner.style.color, "and takes the colour it does not name");
+        // What one branch names does not reach another.
+        let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column","children":[{"kind":"stack","axis":"column","style":{"fontWeight":700},"children":[{"kind":"text","content":"y"}]},{"kind":"text","content":"w"}]}]}"#;
+        let screen = read(ir, "{}", 1.0);
+        let sibling = screen.nodes.iter().find(|node| node.text == "w").expect("the text is there");
+        assert_eq!(sibling.style.font_weight, 400, "a weight named in one branch stays in that branch");
     }
 
     #[test]

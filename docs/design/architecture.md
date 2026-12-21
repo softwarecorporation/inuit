@@ -144,6 +144,9 @@ it needs.
    `items.1`. It draws stacks, text, buttons, spacers, dividers, scrolling
    boxes, lists, and an input with its value or its
    placeholder, and a picture. It refuses any other kind of node by name.
+   A size, a weight, a family or a colour named on a box reaches the text
+   inside it, as `font-semibold` or `text-red-500` on a box does in a
+   stylesheet, unless the text names its own.
    Typing into an input is not handled yet.
 4. **Layout.** `inuit-layout` gives every node a rectangle. A stack lays its
    children along one axis with a gap. A child keeps a size it names, grows to
