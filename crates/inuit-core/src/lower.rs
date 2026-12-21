@@ -476,7 +476,8 @@ impl<'a> Lower<'a> {
                 // so that the caret keeps its place. The text itself is kept by
                 // the program behind the screen and is drawn nowhere.
                 let secure = node.field("secure").and_then(Json::bool).unwrap_or(false);
-                out.text = if secure && !out.muted { self.masked(text, scratch)? } else { text };
+                let hidden = secure && !out.muted;
+                out.text = if hidden { self.masked(text, scratch)? } else { text };
                 if out.muted {
                     out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
                 }
@@ -484,7 +485,7 @@ impl<'a> Lower<'a> {
                     out.bind = bind;
                     // The caret stands in the text itself, and is placed among
                     // the marks that a field which hides it draws for it.
-                    out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| Self::in_mask(caret, text));
+                    out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| if hidden { Self::in_mask(caret, text) } else { caret });
                     out.focused |= out.caret.is_some() && state.field("focusPath").is_none();
                 }
                 out.style.clip = true;
@@ -730,7 +731,7 @@ impl<'a> Lower<'a> {
 
     /// A caret of the text of a field, placed among the marks that stand for
     /// its characters when the field hides it: each unit of the text is one
-    /// mark of three bytes. For a field that shows its text, nothing moves.
+    /// mark of three bytes. It is used for a field that hides its text alone.
     fn in_mask(caret: Caret, text: &str) -> Caret {
         let units = |end: usize| text.get(..end).map_or(text, |before| before).encode_utf16().count() * 3;
         Caret {
@@ -1378,6 +1379,9 @@ mod tests {
         let caret = focused.nodes[1].caret.expect("the field that has the focus has a caret");
         assert_eq!((caret.selection.caret, caret.selection.anchor), (15, 3));
         assert_eq!(caret.marked, None);
+        // A field that shows its text keeps its caret where the text has it, in bytes.
+        let plain = read(&ir, r##"{"secret":"hunter2","inuit":{"fields":{"#1":{"caret":5,"anchor":1}}}}"##, 1.0);
+        assert_eq!(plain.nodes[2].caret.map(|caret| (caret.selection.caret, caret.selection.anchor)), Some((5, 1)));
         // An empty field shows its placeholder, and a field that hides nothing is not marked.
         let empty = read(&ir, "{}", 1.0);
         assert_eq!((empty.nodes[1].text, empty.nodes[1].muted), ("A secret", true));
