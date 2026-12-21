@@ -12,6 +12,7 @@
 use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use inuit_scene::{op, DrawRecord};
 use inuit_text::{MaskPage, RgbaPage};
@@ -40,9 +41,12 @@ pub struct Renderer {
     pictures: RefCell<Vec<Option<Kept>>>,
 }
 
-/// A page's texture, and the mark of the bytes it holds.
+/// A page's texture, and the mark of the bytes it holds, with the shape the
+/// texture was made for.
 struct Kept {
     mark: u64,
+    width: u32,
+    height: u32,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
 }
 
@@ -61,6 +65,11 @@ const RECORDS_ROOM: usize = 64 * 1024;
 fn message(error: &objc2_foundation::NSError) -> String {
     error.localizedDescription().to_string()
 }
+
+/// A test asks that one texture of a page fails, so that a frame cannot get
+/// one, as a device short of memory would leave it. A real device refuses an
+/// impossible texture by raising an assertion, which no test survives.
+static FAILING_TEXTURE: AtomicBool = AtomicBool::new(false);
 
 /// Bytes in a row of a buffer that Metal copies into: it asks for rows in
 /// multiples of 256 bytes.
@@ -219,10 +228,11 @@ impl Renderer {
         attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
         attachment.setStoreAction(MTLStoreAction::Store);
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).ok_or("Metal made no render encoder")?;
-        if !source.records.is_empty() {
-            self.encode_records(source, &encoder, width, height, &commands)?;
-        }
+        let outcome = if source.records.is_empty() { Ok(()) } else { self.encode_records(source, &encoder, width, height, &commands) };
+        // A frame that failed ends its encoding too, so no encoder is left
+        // open on the commands that are dropped.
         encoder.endEncoding();
+        outcome?;
         Ok(commands)
     }
 
@@ -231,6 +241,11 @@ impl Renderer {
     fn encode_records(&self, source: &Source<'_>, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, width: u32, height: u32, commands: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<(), String> {
         // SAFETY: a record is plain data with no pointer in it.
         let bytes = unsafe { core::slice::from_raw_parts(source.records.as_ptr() as *const u8, source.records.len() * core::mem::size_of::<DrawRecord>()) };
+        // The pages get their textures before the frame is put in the ring: a
+        // page that cannot have one fails the frame while its commands are
+        // still nothing the next frame would wait for.
+        let masks = self.textures(&self.masks, source.masks, source.marks, MTLPixelFormat::R8Unorm)?;
+        let pictures = self.textures(&self.pictures, source.pictures, &[], MTLPixelFormat::RGBA8Unorm)?;
         let records = self.put_records(bytes, commands)?;
         // SAFETY: the buffer was made with 8 bytes, the room of two floats. A
         // caller does not write it while a frame that reads it is in flight.
@@ -239,8 +254,6 @@ impl Renderer {
             viewport[0] = width as f32;
             viewport[1] = height as f32;
         }
-        let masks = self.textures(&self.masks, source.masks, source.marks, MTLPixelFormat::R8Unorm)?;
-        let pictures = self.textures(&self.pictures, source.pictures, &[], MTLPixelFormat::RGBA8Unorm)?;
         encoder.setRenderPipelineState(&self.pipeline);
         // SAFETY: the buffer is alive for the call and the index is in range.
         unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&records), 0, 0) };
@@ -331,6 +344,16 @@ impl Renderer {
         Ok(buffer)
     }
 
+    /// Asks the device for the texture of a descriptor. A test can make one
+    /// asking fail, to see what a frame whose page cannot have a texture
+    /// leaves behind.
+    fn new_texture(&self, descriptor: &MTLTextureDescriptor) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+        if FAILING_TEXTURE.swap(false, Ordering::Relaxed) {
+            return None;
+        }
+        self.device.newTextureWithDescriptor(descriptor)
+    }
+
     /// The texture of each page of a kind. A page whose bytes did not change
     /// keeps the texture it had.
     fn textures(&self, kept: &RefCell<Vec<Option<Kept>>>, pages: &[impl Page], marks: &[u64], format: MTLPixelFormat) -> Result<Vec<Retained<ProtocolObject<dyn MTLTexture>>>, String> {
@@ -339,7 +362,7 @@ impl Renderer {
         let mut textures = Vec::with_capacity(pages.len());
         for (at, (page, slot)) in pages.iter().zip(kept.iter_mut()).enumerate() {
             let mark = marks.get(at).copied().filter(|mark| *mark != 0).unwrap_or_else(|| mark(page.bytes()));
-            if slot.as_ref().is_none_or(|kept| kept.mark != mark) {
+            if slot.as_ref().is_none_or(|kept| kept.mark != mark || kept.width != page.width() || kept.height != page.height()) {
                 let descriptor = MTLTextureDescriptor::new();
                 descriptor.setTextureType(MTLTextureType::Type2D);
                 descriptor.setPixelFormat(format);
@@ -349,7 +372,7 @@ impl Renderer {
                     descriptor.setHeight(page.height() as NSUInteger);
                 }
                 descriptor.setUsage(MTLTextureUsage::ShaderRead);
-                let texture = self.device.newTextureWithDescriptor(&descriptor).ok_or("Metal made no texture for a page")?;
+                let texture = self.new_texture(&descriptor).ok_or("Metal made no texture for a page")?;
                 if page.width() > 0 && page.height() > 0 {
                     // SAFETY: the page holds one row of `stride` bytes for each of its rows.
                     unsafe {
@@ -361,7 +384,7 @@ impl Renderer {
                         );
                     }
                 }
-                *slot = Some(Kept { mark, texture });
+                *slot = Some(Kept { mark, width: page.width(), height: page.height(), texture });
             }
             let Some(kept) = slot.as_ref() else {
                 return Err("a page has no texture".into());
@@ -421,6 +444,75 @@ impl Page for RgbaPage<'_> {
     }
     fn bytes(&self) -> &[u8] {
         self.pixels
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tests that ask for a failing texture run one at a time, as the
+    /// parity tests do, so that one cannot take the other's ask.
+    static DEVICE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A renderer, or none when this machine has no Metal device.
+    fn renderer() -> Option<Renderer> {
+        Renderer::new().ok()
+    }
+
+    #[test]
+    fn a_frame_whose_page_has_no_texture_leaves_no_commands_to_wait_for() {
+        static PAGELESS: [DrawRecord; 1] = [DrawRecord {
+            op: op::BLIT,
+            color: 0xffff_ffff,
+            rect: [0.0, 0.0, 8.0, 8.0],
+            clip: [0.0, 0.0, 8.0, 8.0],
+            detail: [0.0, 0.0, 1.0, 1.0],
+            extra: 0,
+            border: 0.0,
+        }];
+        static NO_PAGE: [MaskPage<'static>; 1] = [MaskPage { width: 8, height: 8, pixels: &[] }];
+        let Some(renderer) = renderer() else {
+            eprintln!("Skipping Metal: no Metal device");
+            return;
+        };
+        let _device = DEVICE.lock().unwrap();
+        // The device cannot give the page its texture.
+        FAILING_TEXTURE.store(true, Ordering::Relaxed);
+        let pageless = Source { records: &PAGELESS, masks: &NO_PAGE, pictures: &[], marks: &[] };
+        assert!(renderer.render(&pageless, 16, 16).is_err(), "a page without a texture fails the frame");
+        assert!(!FAILING_TEXTURE.load(Ordering::Relaxed), "the asking failed once");
+        // The failed frame kept no commands in the ring, which the next frame
+        // would otherwise wait for though they were never committed.
+        let records = renderer.records.borrow();
+        assert!(
+            records.buffers.iter().flatten().all(|(_, commands)| commands.is_none()),
+            "the failed frame left its commands in the ring"
+        );
+        drop(records);
+        // And the next frame is drawn.
+        let plain = Source { records: &[DrawRecord { op: op::RECT, color: 0x0000_ffff, ..PAGELESS[0] }], masks: &[], pictures: &[], marks: &[] };
+        renderer.render(&plain, 16, 16).expect("the next frame is drawn");
+    }
+
+    #[test]
+    fn a_picture_of_a_new_shape_loses_its_old_texture() {
+        // The same bytes and the same mark, first across, then down.
+        static ACROSS: [RgbaPage<'static>; 1] = [RgbaPage { width: 2, height: 1, pixels: &[255, 0, 0, 255, 0, 0, 255, 255] }];
+        static DOWN: [RgbaPage<'static>; 1] = [RgbaPage { width: 1, height: 2, pixels: &[255, 0, 0, 255, 0, 0, 255, 255] }];
+        let Some(renderer) = renderer() else {
+            eprintln!("Skipping Metal: no Metal device");
+            return;
+        };
+        let _device = DEVICE.lock().unwrap();
+        let marks = [7u64];
+        let kept = RefCell::default();
+        let first = renderer.textures(&kept, &ACROSS, &marks, MTLPixelFormat::RGBA8Unorm).unwrap();
+        let second = renderer.textures(&kept, &DOWN, &marks, MTLPixelFormat::RGBA8Unorm).unwrap();
+        assert_eq!(first[0].width(), 2);
+        assert_eq!(first[0].height(), 1);
+        assert_eq!(second[0].width(), 1, "a texture of a new shape is made again, not kept by its mark");
+        assert_eq!(second[0].height(), 2);
     }
 }
 
