@@ -19,6 +19,12 @@ pub use metal::Renderer;
 #[cfg(feature = "vulkan")]
 pub mod vulkan;
 
+#[cfg(all(feature = "vulkan", target_os = "android"))]
+pub mod android;
+
+#[cfg(all(feature = "vulkan", target_os = "android"))]
+pub use android::{ANativeWindow, Outcome, Presenter};
+
 #[cfg(any(target_os = "linux", test))]
 pub mod kms;
 
