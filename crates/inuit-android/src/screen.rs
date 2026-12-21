@@ -13,12 +13,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use inuit_gpu::{Outcome, Presenter};
+#[cfg(target_os = "android")]
+use inuit_gpu::{ANativeWindow, Outcome, Presenter};
+#[cfg(not(target_os = "android"))]
+use crate::tests::{ANativeWindow, Outcome, Presenter};
 use inuit::ScreenHandle;
 use inuit_core::edit::Move;
 use inuit_window::{Frames, Input, Key};
-
-use inuit_gpu::ANativeWindow;
 
 /// A screen that has no surface: what is kept between two surfaces of one view.
 pub struct Kept {
@@ -58,7 +59,8 @@ impl Kept {
 
     /// Gives the screen the surface of `window`, which is kept alive until the
     /// screen is parked again or dropped.
-    pub fn attach(self, window: *mut ANativeWindow) -> Result<Screen, String> {
+    pub fn attach(mut self, window: *mut ANativeWindow) -> Result<Screen, String> {
+        self.changed();
         Ok(Screen { presenter: Presenter::new(window)?, kept: self })
     }
 
@@ -185,14 +187,6 @@ impl Screen {
         self.kept.ended.set(true);
     }
 
-    /// Ends the screen. The surface is let go on a thread of its own, so that
-    /// the thread of the program does not wait for the graphics processor.
-    pub fn release(self) {
-        let Self { presenter, kept } = self;
-        presenter.retire();
-        drop(kept);
-    }
-
     /// Gives the surface a new size. The swapchain is made again for it when
     /// the screen is next drawn.
     pub fn set_frame(&mut self) {
@@ -259,11 +253,10 @@ impl Screen {
     /// Takes the surface away and keeps the screen, with its data, the text of
     /// its fields and their focus, for another surface of the same view.
     pub fn park(self) -> Kept {
-        let Self { presenter, kept } = self;
-        // The queue may still be drawing: the surface is let go when it has
-        // finished, on a thread of its own.
-        presenter.retire();
-        kept
+        // VK_KHR_android_surface allows only one surface per window. As on
+        // detach, drop the presenter here: its destructor waits for the device
+        // and destroys the swapchain and surface before the view can reuse it.
+        self.kept
     }
 
     /// Hands the surface the picture of a frame that was drawn, and draws the
@@ -325,6 +318,10 @@ impl Screen {
     /// calls [frame](Self::frame) on each frame of the display while it is true.
     pub fn pending(&self) -> bool {
         !self.kept.ended.get() && !self.kept.failed && (self.kept.dirty() || self.presenter.busy())
+    }
+
+    pub fn failed(&self) -> bool {
+        self.kept.failed
     }
 
     /// Reports a frame that failed. Nothing is tried again until something
