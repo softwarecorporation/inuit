@@ -115,14 +115,7 @@ impl Kept {
     /// The box under the point that can scroll moves with it, as it does when a
     /// wheel turns on a Mac: a drag up the screen shows what lies below.
     pub fn scroll(&mut self, x: f32, y: f32, dx: f32, dy: f32) {
-        self.push(Input::Scroll { x: x * self.scale, y: y * self.scale, dx, dy });
-    }
-
-    /// The finger left the screen after it dragged it: nothing is hovered. A
-    /// box scrolled by a drag takes the hover of a mouse otherwise, and keeps
-    /// the row under the finger marked.
-    pub fn leave(&mut self) {
-        self.push(Input::Hover(None));
+        self.push(Input::FingerScroll { x: x * self.scale, y: y * self.scale, dx, dy });
     }
 
     /// Text that the keyboard or an input method confirmed.
@@ -272,9 +265,17 @@ impl Screen {
         self.kept.scroll(x, y, dx, dy);
     }
 
-    /// The finger left the screen after it dragged it: nothing is hovered.
-    pub fn leave(&mut self) {
-        self.kept.leave();
+    /// A correction names its own range in UTF-16 units, independent of the selection.
+    pub fn replace(&mut self, start: i32, end: i32, text: &[u8]) {
+        let Ok(text) = std::str::from_utf8(text) else { return };
+        let range = start.min(end).max(0) as usize..start.max(end).max(0) as usize;
+        self.kept.push(Input::Replace { range, text: text.to_owned() });
+    }
+
+    /// Start a new composition over a region of existing text.
+    pub fn composing_region(&mut self, start: i32, end: i32) {
+        self.unmark();
+        self.kept.push(Input::Select { anchor: start.max(0) as usize, caret: end.max(0) as usize });
     }
 
     /// Text that the keyboard or an input method confirmed.
@@ -416,6 +417,28 @@ impl Screen {
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finger_scroll_cancels_a_press_even_if_the_row_does_not_move() {
+        let mut window = ANativeWindow::default();
+        let taps = Rc::new(Cell::new(0));
+        let count = Rc::clone(&taps);
+        let source = b"div w-full\n  button @click=\"open\" w-full h-10\n    \"Next\"\n";
+        let mut screen = crate::capi::attach(&raw mut window, 2.0, source, Some(&crate::tests::fonts()), move |_| {
+            count.set(count.get() + 1);
+        }).unwrap();
+        assert!(screen.frame());
+        screen.kept.push(Input::PressDown(32., 32.));
+        screen.scroll(16., 16., 0., 5.);
+        screen.kept.push(Input::PressUp(32., 32.));
+        assert!(screen.frame());
+        assert_eq!(taps.get(), 0);
+
+        screen.kept.push(Input::PressDown(32., 32.));
+        screen.kept.push(Input::PressUp(32., 32.));
+        assert!(screen.frame());
+        assert_eq!(taps.get(), 1);
+    }
 
     /// A screen reader reads the controls of the last drawing, and presses a
     /// button or an input by its path.
