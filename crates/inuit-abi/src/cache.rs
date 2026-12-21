@@ -1,6 +1,9 @@
 //! Retained guest memory. No reference into a frame's scratch survives a call.
 use super::*;
-use inuit_core::tree::Family;
+use core::mem::MaybeUninit;
+use inuit_core::tree::{Family, Kind, Node, Screen};
+use inuit_layout::{LayoutNode, Memo, layout_cached};
+use inuit_scene::build_cached;
 use inuit_text::{GlyphMask, MaskSource, Placed, TextLayout, TextMeasurer, raster};
 
 /// The caller supplies `data`, `len` and `font_revision`. The rest are outputs per call.
@@ -21,7 +24,7 @@ pub struct RenderCache {
     pub measured: u32,
 }
 
-/// Draw with text retained across frames. Start with zeroed cache bytes. To
+/// Draw with subtrees retained across frames. Start with zeroed cache bytes. To
 /// discard the cache or change its capacity, zero it again. Allow room for
 /// the inputs, text and masks in the working set, plus the font file when
 /// `font_revision` is zero. Entries accumulate until reset or a font change.
@@ -63,28 +66,17 @@ struct Header {
     font_len: u32,
     index: u32,
     revision: u64,
-    font_hash: u64,
-    frame_hash: u64,
     pixels: usize,
     stride: u32,
     size: [u32; 3],
     lengths: [u32; 3],
+    nodes: u32,
+    shared: u32,
+    direct: u32,
     records: u32,
     warnings: u32,
     entries: u32,
     used: u32,
-}
-
-// The hash is only a filter. Confirm a hit against the retained inputs.
-fn hash(mut state: u64, bytes: &[u8]) -> u64 {
-    let (words, rest) = bytes.as_chunks::<8>();
-    for word in words {
-        state = (state ^ u64::from_ne_bytes(*word)).wrapping_mul(0x100000001b3);
-    }
-    for &byte in rest {
-        state = (state ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-    }
-    state
 }
 
 fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCache) -> Result<(), u32> {
@@ -102,8 +94,8 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     if width > req.stride / 4 || stride.checked_mul(height as usize).is_none_or(|n| n > isize::MAX as usize) {
         return Err(INVALID);
     }
-    // SAFETY: the cache belongs exclusively to this call. All stored fields
-    // are numeric and accept every bit pattern, including initial zeroes.
+    // SAFETY: the caller lends zeroed or intact cache memory. Only the
+    // numeric header is read before checking which tables are initialized.
     let memory = unsafe { core::slice::from_raw_parts_mut(cache.data, cache.len as usize) };
     let mut arena = Scratch::new(memory);
     let mut short = |full: Full| {
@@ -124,70 +116,296 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
             font_len: req.font_len,
             index: req.font_index,
             revision: cache.font_revision,
-            font_hash: hash(u64::from(req.font_index), font),
             ..Header::default()
         };
     }
-    let mut key = hash(hash(header.font_hash, ir), context);
-    for value in size.into_iter().chain(lengths) {
-        key = hash(key, &value.to_ne_bytes());
-    }
-    // Reserve an eighth for damage tracking. A larger scene still renders,
-    // but the next changed frame will need a full repaint.
+    // Fixed partitions keep the records and mask indices stable even when
+    // the tree or the documents grow. The snapshot owns a third of the rest.
     let previous = arena.alloc_slice::<DrawRecord>(arena.remaining() / 512).map_err(&mut short)?;
     // One index entry per 256 bytes. Payloads are packed without pointers.
     let slots = arena.alloc_slice::<Slot>(arena.remaining() / 256).map_err(&mut short)?;
-    let inputs = ir.len() + context.len();
+    let snapshot = arena.alloc(arena.remaining() / 3, 1).map_err(&mut short)?;
+    let input_len = ir.len() + context.len();
     let available = arena.remaining();
-    let required = inputs.saturating_add(header.used as usize);
+    let required = input_len.saturating_add(header.used as usize);
     if required > available {
         return Err(short(grow(cache.len, required - available)));
     }
-    let data = arena.alloc(available - inputs, 1).map_err(&mut short)?;
-    let old_ir = arena.alloc(ir.len(), 1).map_err(&mut short)?;
-    let old_context = arena.alloc(context.len(), 1).map_err(&mut short)?;
+    let tail = arena.alloc(available, 1).map_err(&mut short)?;
+    let (pool, old_ir) = tail.split_at_mut(available - ir.len());
+    let valid = header.pixels != 0 && header.size == size;
+    let same_view = valid && header.lengths[0] == lengths[0] && old_ir == ir;
+    let old_context = if same_view { &pool[pool.len() - header.lengths[1] as usize..] } else { &[] };
     let same_target = header.pixels == req.pixels as usize && header.stride == req.stride && header.size == size;
-    if same_target && header.frame_hash == key && header.lengths == lengths && old_ir == ir && old_context == context {
+    if same_target && header.lengths == lengths && same_view && old_context == context {
         report.records = header.records;
         report.warnings = header.warnings;
         cache.reused = 1;
         return Ok(());
     }
+    // Commit a snapshot only after painting. A failed call may already
+    // have changed a memo, so its successor must start with fresh entries.
     header.pixels = 0;
+    let scratch = &mut working_memory(req)?;
+    let rebound = if same_view && header.direct != 0 {
+        let last = Snapshot::open(snapshot, header.nodes as usize).map_err(|_| INVALID)?;
+        // SAFETY: same_view requires a complete snapshot of this node count.
+        let nodes = unsafe { last.nodes.assume_init_ref() };
+        rebind(nodes, last.payload, old_context, context, req.scale, scratch)
+            .map_err(|e| no_room(e, report))?
+    } else { None };
+    let text_only = rebound.is_some();
+    let (screen, direct) = match rebound {
+        Some(screen) => (screen, true),
+        None => inuit_core::lower::read_for_cache(ir, (!req.context.is_null()).then_some(context), req.scale, scratch)
+            .map_err(|error| refused(error, report))?,
+    };
+    let (data, saved_context) = pool.split_at_mut(pool.len() - context.len());
+    let face = Face::new(font, req.font_index, 400).map_err(|_| BAD_FONT)?;
     let old_count = header.records as usize;
-    let mut store = Store { header, slots, data, stats: cache };
-    for slot in store.slots.iter_mut().take(store.header.entries as usize) {
-        slot.seen = 0;
+    let old = &previous[..old_count];
+    let count = screen.nodes.len();
+    let reuse = valid && header.nodes as usize == count;
+    let capacity = snapshot.len();
+    let Snapshot { memo, nodes, payload } = Snapshot::open(snapshot, count)
+        .map_err(|e| snapshot_full(cache, report, e, capacity))?;
+    if !reuse {
+        for entry in memo.iter_mut() { entry.write(Memo::default()); }
     }
-    let (count, area) = prepare(req, report, Some(&mut store), |_, scene| {
-        // SAFETY: stride and length were checked above, and the caller owns
-        // this many disjoint writable rows.
-        let pixels = unsafe { core::slice::from_raw_parts_mut(req.pixels, stride * height as usize) };
-        let old = previous.get(..old_count).filter(|_| same_target);
-        let area = inuit_soft::repaint(
-            old,
-            scene.records,
-            &(scene.masks, scene.pictures),
-            &mut Target { pixels, stride, width, height },
-        );
-        if let Some(saved) = previous.get_mut(..scene.records.len()) {
-            saved.copy_from_slice(scene.records);
+    // SAFETY: initialized above or by the last successful frame of this size.
+    let memo = unsafe { memo.assume_init_mut() };
+    // SAFETY: a nonzero target commits all nodes and their payload together.
+    let last = if reuse { unsafe { nodes.assume_init_ref() } } else { &[] };
+    let prior = restore(&screen, text_only, last, payload, memo, scratch).map_err(|e| no_room(e, report))?;
+    let shared = if text_only {
+        header.shared != 0
+    } else {
+        shared_bucket(&screen, scratch).map_err(|e| no_room(e, report))?
+    };
+    let reuse_runs = reuse && !shared && header.shared == 0;
+    header.shared = shared as u32;
+    let mut store = Store { header, slots, data, stats: cache };
+    if shared {
+        for slot in store.slots.iter_mut().take(store.header.entries as usize) {
+            slot.seen = 0;
         }
-        Ok((scene.records.len(), area))
-    })?;
+    }
+    let mut text = Text { face: &face, store: &mut store };
+    let laid = layout_cached(&screen, req.width * req.scale, req.height * req.scale, &mut text, scratch, memo, prior)
+        .map_err(|e| no_room(e, report))?;
+    let out = record_buffer(count, scratch).map_err(|e| no_room(e, report))?;
+    let starts = scratch.alloc_slice::<usize>(count).map_err(|e| no_room(e, report))?;
+    // Sizes sharing a mask bucket must be visited in drawing order.
+    let runs = if reuse_runs {
+        let runs = temporary::<Option<&[DrawRecord]>>(scratch, count).map_err(|e| no_room(e, report))?;
+        let mut start = 0;
+        for (i, was) in last.iter().enumerate() {
+            runs[i] = memo[i].reused().then_some(&old[start..was.end]);
+            start = was.end;
+        }
+        runs
+    } else { &mut [][..] };
+    let n = build_cached(&screen, &laid, &mut text, &mut Held(screen.images), scratch, out, runs, starts)
+        .map_err(|e| no_room(e, report))?;
+    let pictures = pages(screen.images, scratch, report)?;
+    if n > previous.len() {
+        let full = Full { needed: cache.len as usize + (n - previous.len()) * 512 };
+        cache.needed = full.needed.min(u32::MAX as usize) as u32;
+        return Err(no_room(full, report));
+    }
+    let capacity = payload.len();
+    let mut overflow = |full: Full| snapshot_full(store.stats, report, full, capacity);
+    let mut bytes = Scratch::new(payload);
+    for (i, (&node, &layout)) in screen.nodes.iter().zip(laid.nodes).enumerate() {
+        let glyphs = layout.text.map_or(&[][..], |t| t.glyphs);
+        bytes.put_str(node.text).map_err(&mut overflow)?;
+        bytes.put_slice(glyphs).map_err(&mut overflow)?;
+        let binding = (!node.text.is_empty() && context.as_ptr_range().contains(&node.text.as_ptr()))
+            .then(|| node.text.as_ptr() as usize - context.as_ptr() as usize);
+        let end = starts.get(i + 1).copied().unwrap_or(n);
+        if reuse && memo[i].reused() {
+            // SAFETY: layout restored this node from the committed snapshot.
+            // Only its position in the documents and records can have moved.
+            let was = unsafe { nodes[i].assume_init_mut() };
+            was.binding = binding;
+            was.end = end;
+        } else {
+            nodes[i].write(Saved {
+                input: inputs(node), len: node.text.len(), glyphs: glyphs.len(), binding, end,
+                layout: LayoutNode { text: layout.text.map(|t| TextLayout { glyphs: &[], ..t }), ..layout },
+            });
+        }
+    }
+    report.warnings = (screen.warnings.len() + laid.warnings.len()) as u32;
+    // A literal in the template must not be mistaken for a binding just
+    // because the guest lent overlapping documents.
+    let direct = direct && screen.warnings.is_empty()
+        && (ir.as_ptr_range().end <= context.as_ptr() || context.as_ptr_range().end <= ir.as_ptr());
+    // SAFETY: stride and length were checked above, and the caller owns these rows.
+    let pixels = unsafe { core::slice::from_raw_parts_mut(req.pixels, stride * height as usize) };
+    let before = same_target.then(|| align_tail(previous, old_count, &out[..n]));
+    let area = inuit_soft::repaint(before, &out[..n], &Pages { store: &store, pictures },
+        &mut Target { pixels, stride, width, height });
+    previous[..n].copy_from_slice(&out[..n]);
     cache.repainted = area;
-    report.records = count as u32;
-    old_ir.copy_from_slice(ir);
-    old_context.copy_from_slice(context);
+    report.records = n as u32;
+    header.nodes = count as u32;
+    header.direct = direct as u32;
+    if !same_view { old_ir.copy_from_slice(ir); }
+    saved_context.copy_from_slice(context);
     header.pixels = req.pixels as usize;
     header.stride = req.stride;
     header.size = size;
     header.lengths = lengths;
-    header.frame_hash = key;
     header.records = report.records;
     header.warnings = report.warnings;
     Ok(())
 }
+
+// A changed child invalidates each ancestor's measurements. Siblings can
+// still take their old placement if the parent offers the same room there.
+fn restore<'a, 'b: 'a>(
+    screen: &Screen<'_>,
+    text_only: bool,
+    last: &[Saved],
+    payload: &'a mut [u8],
+    memo: &mut [Memo],
+    scratch: &mut Scratch<'b>,
+) -> Result<&'a [LayoutNode<'a>], Full> {
+    let prior = temporary::<MaybeUninit<LayoutNode>>(scratch, last.len())?;
+    let mut bytes = Scratch::new(payload);
+    for (i, was) in last.iter().enumerate() {
+        let node = screen.nodes[i];
+        let text = bytes.alloc(was.len, 1)?;
+        let glyphs = bytes.alloc_slice::<Placed>(was.glyphs)?;
+        prior[i].write(LayoutNode { text: was.layout.text.map(|t| TextLayout { glyphs, ..t }), ..was.layout });
+        if node.kind != Kind::Image && node.text.as_bytes() == text
+            && (text_only || inputs(node) == (Node { caret: node.caret, ..was.input }))
+        {
+            if node.caret == was.input.caret { continue; }
+            memo[i].invalidate_caret();
+        } else {
+            memo[i] = Memo::default();
+        }
+        let mut at = i;
+        while at != 0 {
+            at = screen.nodes[at].parent as usize;
+            memo[at] = Memo::default();
+        }
+    }
+    // SAFETY: one entry written per saved node, or none on the first frame.
+    Ok(unsafe { prior.assume_init_ref() })
+}
+
+// The painter compares by index. An extra glyph must not dirty every
+// later row. Pair the common suffix, leaving a clipped gap for insertions
+// or the removed records at the end. Only the new list is ever drawn.
+fn align_tail<'a>(old: &'a mut [DrawRecord], count: usize, new: &[DrawRecord]) -> &'a [DrawRecord] {
+    let n = new.len();
+    if count != n {
+        let tail = old[..count].iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+        if count < n {
+            old.copy_within(count - tail..count, n - tail);
+            old[count - tail..n - tail].fill(DrawRecord::fill([0.; 4], [0.; 4], 0));
+        } else {
+            old[n - tail..count].rotate_left(count - n);
+        }
+    }
+    &old[..count.max(n)]
+}
+
+// These views borrow the old snapshot only until layout or build returns.
+fn temporary<'a, 'b: 'a, T>(scratch: &mut Scratch<'b>, len: usize) -> Result<&'a mut [T], Full> {
+    let bytes = scratch.alloc(len * size_of::<T>(), align_of::<T>())?;
+    Scratch::new(bytes).alloc_slice(len)
+}
+
+fn snapshot_full(cache: &mut RenderCache, report: &mut RenderReport, full: Full, capacity: usize) -> u32 {
+    let full = grow(cache.len, full.needed.saturating_sub(capacity).saturating_mul(3));
+    cache.needed = full.needed.min(u32::MAX as usize) as u32;
+    no_room(full, report)
+}
+
+struct Snapshot<'a> {
+    memo: &'a mut [MaybeUninit<Memo>],
+    nodes: &'a mut [MaybeUninit<Saved>],
+    payload: &'a mut [u8],
+}
+
+impl<'a> Snapshot<'a> {
+    fn open(memory: &'a mut [u8], count: usize) -> Result<Self, Full> {
+        let mut arena = Scratch::new(memory);
+        Ok(Self {
+            memo: arena.alloc_slice(count)?,
+            nodes: arena.alloc_slice(count)?,
+            payload: arena.alloc(arena.remaining(), 1)?,
+        })
+    }
+}
+
+struct Saved {
+    input: Node<'static>,
+    layout: LayoutNode<'static>,
+    binding: Option<usize>,
+    len: usize,
+    glyphs: usize,
+    end: usize,
+}
+
+// A single unescaped string can change length. Check both enclosing quotes
+// and every byte outside them before taking the old tree. All occurrences
+// of the binding move together, including any after the changed string.
+fn rebind<'a>(
+    saved: &[Saved], payload: &mut [u8], old: &[u8], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>,
+) -> Result<Option<Screen<'a>>, Full> {
+    let Some(diff) = old.iter().zip(context).position(|(a, b)| a != b) else { return Ok(None) };
+    let Some((start, len)) = saved.iter().find_map(|s| {
+        let at = s.binding?;
+        (at <= diff && diff <= at + s.len).then_some((at, s.len))
+    }) else { return Ok(None) };
+    let suffix = &old[start + len..];
+    let Some(body) = context[start..].strip_suffix(suffix) else { return Ok(None) };
+    if body.is_empty() || body.iter().any(|&b| b < 32 || b == b'"' || b == b'\\') || core::str::from_utf8(body).is_err() {
+        return Ok(None);
+    }
+    let mut bytes = Scratch::new(payload);
+    let nodes = scratch.alloc_slice::<MaybeUninit<Node>>(saved.len())?;
+    for (node, was) in nodes.iter_mut().zip(saved) {
+        let text = bytes.alloc(was.len, 1)?;
+        bytes.alloc_slice::<Placed>(was.glyphs)?;
+        let value = match was.binding {
+            Some(at) if at == start => body,
+            Some(at) => {
+                let at = if at > start { at - len + body.len() } else { at };
+                &context[at..at + was.len]
+            }
+            None => scratch.put_slice(text)?,
+        };
+        node.write(Node { text: core::str::from_utf8(value).unwrap_or(""), ..was.input });
+    }
+    // SAFETY: the two slices above have the same length; every node was written.
+    let nodes = unsafe { nodes.assume_init_ref() };
+    Ok(Some(Screen { nodes, images: &[], warnings: &[], scale }))
+}
+
+// No reference to either document or to scratch belongs in the snapshot.
+fn inputs(node: Node<'_>) -> Node<'static> {
+    Node { classes: &[], text: "", src: "", bind: "", event: "", key: "", path: "", ..node }
+}
+
+fn shared_bucket(screen: &Screen<'_>, scratch: &mut Scratch<'_>) -> Result<bool, Full> {
+    let sizes = screen.nodes.iter().filter(|n| !n.text.is_empty()).map(|n| n.style.font_size);
+    // Distinct sizes exactly on the sixteenth-pixel grid cannot collide.
+    if sizes.clone().all(|px| f32::from(bucket(px)) == px * 16.0) {
+        return Ok(false);
+    }
+    let sorted = scratch.alloc_slice::<f32>(sizes.clone().count())?;
+    for (slot, size) in sorted.iter_mut().zip(sizes) { *slot = size; }
+    sorted.sort_unstable_by(f32::total_cmp);
+    Ok(sorted.windows(2).any(|pair| pair[0] != pair[1] && bucket(pair[0]) == bucket(pair[1])))
+}
+
+fn bucket(size: f32) -> u16 { (size * 16.0 + 0.5) as u16 }
 
 #[derive(Default, Copy, Clone)]
 struct Slot {
@@ -207,17 +425,17 @@ struct Slot {
     top: i32,
 }
 
-pub(super) struct Store<'a> {
+struct Store<'a> {
     header: &'a mut Header,
     slots: &'a mut [Slot],
     data: &'a mut [u8],
     stats: &'a mut RenderCache,
 }
 
-// Account for the two tables that grow with the buffer. An extra 512 bytes
-// buys at least one slot and more than 256 bytes of payload.
+// The records, index and snapshot grow with the buffer. Leave room for
+// their alignment and at least one additional slot.
 fn grow(len: u32, missing: usize) -> Full {
-    Full { needed: (len as usize).saturating_add(512.max(missing.saturating_mul(2))) }
+    Full { needed: (len as usize).saturating_add(512.max(missing.saturating_mul(3))) }
 }
 
 impl Store<'_> {
@@ -241,33 +459,32 @@ impl Store<'_> {
         self.header.used = slot.end;
         Ok((index, &mut self.data[start..end]))
     }
+}
 
-    pub(super) fn pages<'a>(&'a self, scratch: &mut Scratch<'a>) -> Result<&'a [MaskPage<'a>], Full> {
-        let pages = scratch.alloc_slice::<MaskPage>(self.entries().len())?;
-        for (page, slot) in pages.iter_mut().zip(self.entries()) {
-            *page = if slot.glyph == 0 {
-                MaskPage { width: 0, height: 0, pixels: &[] }
-            } else {
-                MaskPage {
-                    width: slot.width,
-                    height: slot.height,
-                    pixels: &self.data[slot.start as usize..slot.end as usize],
-                }
-            };
-        }
-        Ok(pages)
+// Resolve just the pages still in use, not every mask ever drawn.
+struct Pages<'a> {
+    store: &'a Store<'a>,
+    pictures: &'a [RgbaPage<'a>],
+}
+
+impl PageSource for Pages<'_> {
+    fn mask(&self, page: u32) -> Option<MaskPage<'_>> {
+        let slot = self.store.entries().get(page as usize)?;
+        Some(MaskPage {
+            width: slot.width,
+            height: slot.height,
+            pixels: &self.store.data[slot.start as usize..slot.end as usize],
+        })
+    }
+
+    fn picture(&self, page: u32) -> Option<RgbaPage<'_>> {
+        self.pictures.get(page as usize).copied()
     }
 }
 
-pub(super) struct Text<'a, 'b> {
+struct Text<'a, 'b> {
     face: &'a Face<'a>,
     store: &'a mut Store<'b>,
-}
-
-impl<'a, 'b> Text<'a, 'b> {
-    pub(super) fn new(face: &'a Face<'a>, store: &'a mut Store<'b>) -> Self {
-        Self { face, store }
-    }
 }
 
 impl TextMeasurer for Text<'_, '_> {
@@ -348,18 +565,18 @@ impl<'a> MaskSource<'a> for Text<'_, '_> {
         let id = u32::from(glyph) + 1;
         // ScratchMasks shares the first size in a sixteenth-pixel bucket
         // within a frame. Across frames the first size must match exactly.
-        let bucket = |size: f32| (size * 16.0 + 0.5) as u16;
         let mut exact = None;
         for (i, s) in store.entries().iter().enumerate() {
             if s.glyph != id {
                 continue;
             }
-            if s.seen != 0 && bucket(s.px) == bucket(px) {
+            if store.header.shared != 0 && s.seen != 0 && bucket(s.px) == bucket(px) {
                 exact = Some(i);
                 break;
             }
             if s.px == px {
                 exact = Some(i);
+                if store.header.shared == 0 { break; }
             }
         }
         let page = if let Some(i) = exact {

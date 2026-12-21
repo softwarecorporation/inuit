@@ -30,12 +30,16 @@ impl ImageSource for NoImages {
 fn main() {
     let font = fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").unwrap();
     let companion = std::env::args().nth(1).expect("path to companion IR");
-    for (name, path, ctx, w, h, scale) in [
-        ("companion", companion.as_str(), "examples/companion/context.json", 390, 844, 2),
-        ("keycap", "examples/keycap/keycap.v7.json", "examples/keycap/selected.json", 64, 24, 1),
+    let data = "examples/companion/context.json";
+    for (name, path, ctx, w, h, scale, from, to) in [
+        ("companion", companion.as_str(), data, 390, 844, 2, "Ridge map", "Ridge map!"),
+        ("replacement", companion.as_str(), data, 390, 844, 2, "Lake trail", "Pine trail"),
+        ("keycap", "examples/keycap/keycap.v7.json", "examples/keycap/selected.json", 64, 24, 1, "Ctrl", "Alt"),
     ] {
         let ir = fs::read(path).unwrap();
         let context = fs::read(ctx).unwrap();
+        let changed = std::str::from_utf8(&context).unwrap().replace(from, to);
+        assert_ne!(context, changed.as_bytes());
         let mut retained = vec![0; 2 << 20];
         let mut cache = RenderCache { data: retained.as_mut_ptr(), len: retained.len() as u32, ..Default::default() };
         if std::env::args().any(|arg| arg == "--immutable-font") {
@@ -108,6 +112,17 @@ fn main() {
             assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
             let hit = t.elapsed();
             assert!(cache.reused == 1 && *cached == pixels);
+            req.context = changed.as_ptr();
+            req.context_len = changed.len() as u32;
+            let t = Instant::now();
+            assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+            let change = t.elapsed();
+            assert!(cache.reused == 0 && cache.repainted > 0 && *cached != pixels);
+            let area = cache.repainted;
+            pixels.fill(0);
+            req.pixels = pixels.as_mut_ptr();
+            assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+            assert!(*cached == pixels);
             let s = &mut Scratch::new(&mut memory);
             let t = Instant::now();
             let screen = inuit_core::read_view_ir(&ir, Some(&context), req.scale, s).unwrap();
@@ -126,16 +141,52 @@ fn main() {
             assert_eq!(n, count as usize);
             black_box(&records[..n]);
             black_box(masks.0.pages());
-            samples.push([read, layout, build, masks.1, paint, export, render, warm, hit]);
+            // Time the painter alone with stable mask indices and flat lists.
+            let next = inuit_core::read_view_ir(&ir, Some(changed.as_bytes()), req.scale, s).unwrap();
+            let layout2 = inuit_layout::layout(&next, laid.width, laid.height, &mut SingleFace(&face), s).unwrap();
+            let out = s.alloc_slice::<DrawRecord>(records.len()).unwrap();
+            let m = inuit_scene::build(&next, &layout2, &mut masks.0, &mut NoImages, s, out).unwrap();
+            let mut target = inuit_soft::Target { pixels: &mut replay, stride: req.stride as usize, width: scene.width, height: scene.height };
+            let t = Instant::now();
+            let painted = inuit_soft::repaint(Some(&records[..n]), &out[..m], &(masks.0.pages(), &[][..]), &mut target);
+            let repaint = t.elapsed();
+            if n == m { assert_eq!(area, painted); }
+            assert!(replay == pixels);
+            samples.push([read, layout, build, masks.1, paint, export, render, warm, hit, change, repaint]);
+            if frame == 35 {
+                let bytes = capacity(&mut req, &mut report, &mut cache, &mut retained, &context, changed.as_bytes());
+                println!("{name} cache={bytes} bytes, damage={area} pixels, flat={painted}");
+            }
         }
         print!("{name} median us (31 samples):");
         let samples = &mut samples[5..];
         for (i, label) in
-            ["read", "layout", "records", "masks", "paint", "export", "render", "warm", "hit"].iter().enumerate()
+            ["read", "layout", "records", "masks", "paint", "export", "render", "warm", "hit", "change", "flat-repaint"].iter().enumerate()
         {
             samples.sort_unstable_by_key(|row| row[i]);
             print!(" {label}={:.3}", samples[15][i].as_secs_f64() * 1e6);
         }
         println!();
     }
+}
+
+// Find a working capacity outside the timed samples, including the edit.
+fn capacity(req: &mut RenderRequest, report: &mut RenderReport, cache: &mut RenderCache, bytes: &mut [u8], before: &[u8], after: &[u8]) -> u32 {
+    let (mut low, mut high) = (0, cache.len);
+    while low < high {
+        cache.len = low + (high - low) / 2;
+        bytes[..cache.len as usize].fill(0);
+        let fits = [before, after].into_iter().all(|ctx| {
+            req.context = ctx.as_ptr();
+            req.context_len = ctx.len() as u32;
+            // SAFETY: all original buffers are live, with a shorter cache.
+            match unsafe { inuit_render_cached(req, report, cache) } {
+                OK => true,
+                NO_ROOM if cache.needed > cache.len && cache.needed == report.needed => false,
+                code => panic!("unexpected result {code}, needed {}", report.needed),
+            }
+        });
+        if fits { high = cache.len; } else { low = cache.len + 1; }
+    }
+    high
 }

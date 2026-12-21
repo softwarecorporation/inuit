@@ -374,9 +374,9 @@ with sorted keys and a new `id` for each change.
    the full shaping of text with OpenType, of which pair kerning is applied. A
    PNG that is interlaced or has 16-bit samples is refused by name.
 7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.
-   The guest can reuse an unchanged frame and repaint a damaged region, but
-   does not yet retain subtree layout across data changes. A window drawn
-   with Metal still draws every record of every frame.
+   The guest reuses an unchanged frame, keeps the layout and the records of
+   unchanged subtrees when its data changes, and repaints only the damaged
+   region. A window drawn with Metal still draws every record of every frame.
 
 ## Decisions and open questions
 
