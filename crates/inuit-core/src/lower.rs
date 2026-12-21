@@ -362,9 +362,12 @@ impl<'a> Lower<'a> {
             // child of a loop's only child takes the name of the item. A name
             // is not free when a direct sibling has it, or when a node already
             // read under the same parent took it. The child then takes the
-            // name of the conditional's own place, a dot, and its own, as
-            // `#1.#0` does for the first child of a conditional that is the
-            // second child of its parent.
+            // name of the conditional itself, a dot, and its own, as `#1.#0`
+            // does for the first child of a conditional that is the second
+            // child of its parent. A conditional under another one is such a
+            // child: it keeps the name chosen for it, and the names it gives
+            // its children start from that name. A name that is taken as well
+            // is lengthened by the child's own until it is free.
             let alone = children.len() == 1 && turn.is_some_and(|turn| turn.alone);
             for (position, child) in children.iter().enumerate() {
                 let turn = if children.len() == 1 { turn } else { turn.map(|turn| Turn { alone: false, ..turn }) };
@@ -373,18 +376,26 @@ impl<'a> Lower<'a> {
                         && !matches!(sibling.field("kind").and_then(Json::str), Some("if" | "forEach"))
                         && id_of(*sibling).is_none()
                 });
-                let named = if alone {
+                let chosen = if alone {
                     None
                 } else {
                     let plain = unnamed(scratch, position as u32, turn)?;
-                    let taken = direct || self.taken(parent, plain);
-                    taken.then(|| {
-                        let own = unnamed(scratch, index, turn)?;
+                    if !(direct || self.taken(parent, plain)) {
+                        None
+                    } else {
+                        let own = match named {
+                            Some(own) => own,
+                            None => unnamed(scratch, index, turn)?,
+                        };
                         let plain = unnamed(scratch, position as u32, None)?;
-                        concat(scratch, &[own, ".", plain])
-                    }).transpose()?
+                        let mut key = concat(scratch, &[own, ".", plain])?;
+                        while self.taken(parent, key) {
+                            key = concat(scratch, &[key, ".", plain])?;
+                        }
+                        Some(key)
+                    }
                 };
-                self.node(*child, scope, parent, depth + 1, position as u32, turn, named, children, scratch)?;
+                self.node(*child, scope, parent, depth + 1, position as u32, turn, chosen, children, scratch)?;
             }
             return Ok(());
         }

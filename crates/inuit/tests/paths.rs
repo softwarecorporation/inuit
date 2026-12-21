@@ -113,6 +113,21 @@ fn a_loop_in_the_body_of_another_loop_names_its_items_from_where_its_list_lies()
 }
 
 #[test]
+fn a_conditional_under_a_conditional_names_its_children_from_its_own_name() {
+    // Both inner conditionals would choose `#0.#0` for their only child.
+    let template = "div\n  span\n    \"first\"\n  if {on}\n    if {on}\n      span\n        \"a\"\n  if {on}\n    if {on}\n      span\n        \"c\"\n";
+    assert_eq!(
+        own(template, br#"{"on":true}"#),
+        [
+            ("#0".to_owned(), "screen/#0/#0".to_owned()),
+            ("#1.#0.#0".to_owned(), "screen/#0/#1.#0.#0".to_owned()),
+            ("#2.#0.#0".to_owned(), "screen/#0/#2.#0.#0".to_owned()),
+        ],
+        "the second conditional keeps the name chosen for it, and its child starts from that name"
+    );
+}
+
+#[test]
 fn no_two_nodes_of_an_example_screen_share_a_path() {
     let bar = include_str!("../../../examples/bar/bar.inui");
     let screens: &[(&str, &str, &[u8])] = &[
