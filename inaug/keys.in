@@ -1,0 +1,240 @@
+// The names of the keys, the first part of crates/inuit-abi/src/keys.rs,
+// written in Inauguration.
+//
+// A program on a phone reports a key by its name, as in {"key":"cmd+a"}. These
+// are the two tables of the Rust that give the names: `place`, for a key with
+// a usage code of a keyboard, and `modifier`, for a key that modifies others.
+// The rest of `inuit_key` is still Rust.
+//
+// Inauguration `0.9.322` cannot hold read-only data in a library for the Mac:
+// it refuses every global that has a value at the start, for the reason that
+// docs/design/inauguration.md gives. So the names are constants of the code.
+// Each is kept in one or two words of eight bytes, its first byte in the lowest
+// eight bits, and its length follows from its highest byte that is not zero.
+// No name has a byte that is zero or lies above 0x7f.
+//
+// Each function takes the code and memory the caller lends. It returns the
+// length of the name in bytes, or 0 when the code names no key. It writes the
+// name to `out` when `room` is at least its length, so a caller that lends ten
+// bytes always receives it. Nothing else is written and nothing is allocated.
+
+// How many bytes a word of a name holds: up to its highest byte that is not
+// zero.
+fn key-bytes(word: Int) -> Int {
+  let count = 0;
+  while word != 0 {
+    word = word >> 8;
+    count = count + 1;
+  }
+  return count;
+}
+
+// Writes the name held in `head` and `tail` to `out`, and returns its length.
+// The bytes after the first eight are in `tail`, which is 0 for a shorter name.
+fn key-write(head: Int, tail: Int, out: Int, room: Int) -> Int {
+  let len = key-bytes(head);
+  if tail != 0 {
+    len = 8 + key-bytes(tail);
+  }
+  if room >= len {
+    let at = 0;
+    while at < len {
+      let byte = 0;
+      if at < 8 {
+        byte = (head >> (at * 8)) & 255;
+      } else {
+        byte = (tail >> ((at - 8) * 8)) & 255;
+      }
+      store8(out + at, byte);
+      at = at + 1;
+    }
+  }
+  return len;
+}
+
+// The first eight bytes of the name that a usage code of a keyboard has.
+fn key-place-head(code: Int) -> Int {
+  if code < 4 {
+    return 0;
+  }
+  if code <= 29 {
+    // The letters, from a to z.
+    return 97 + (code - 4);
+  }
+  if code <= 38 {
+    // The digits, from 1 to 9.
+    return code + 19;
+  }
+  if code == 39 {
+    return 48;
+  }
+  if code == 40 {
+    return 0x7265746e65;
+  }
+  if code == 41 {
+    return 0x657061637365;
+  }
+  if code == 42 {
+    return 0x636170736b636162;
+  }
+  if code == 43 {
+    return 0x626174;
+  }
+  if code == 44 {
+    return 0x6563617073;
+  }
+  if code == 45 {
+    return 0x2d;
+  }
+  if code == 46 {
+    return 0x3d;
+  }
+  if code == 47 {
+    return 0x5b;
+  }
+  if code == 48 {
+    return 0x5d;
+  }
+  if code == 49 {
+    return 0x5c;
+  }
+  if code == 50 {
+    return 0x23;
+  }
+  if code == 51 {
+    return 0x3b;
+  }
+  if code == 52 {
+    return 0x27;
+  }
+  if code == 53 {
+    return 0x60;
+  }
+  if code == 54 {
+    return 0x2c;
+  }
+  if code == 55 {
+    return 0x2e;
+  }
+  if code == 56 {
+    return 0x2f;
+  }
+  if code == 57 {
+    return 0;
+  }
+  if code <= 66 {
+    // f1 to f9.
+    return 0x3166 + ((code - 58) << 8);
+  }
+  if code <= 69 {
+    // f10 to f12.
+    return 0x303166 + ((code - 67) << 16);
+  }
+  if code == 74 {
+    return 0x656d6f68;
+  }
+  if code == 75 {
+    return 0x70752d65676170;
+  }
+  if code == 76 {
+    return 0x6574656c6564;
+  }
+  if code == 77 {
+    return 0x646e65;
+  }
+  if code == 78 {
+    return 0x776f642d65676170;
+  }
+  if code == 79 {
+    return 0x7468676972;
+  }
+  if code == 80 {
+    return 0x7466656c;
+  }
+  if code == 81 {
+    return 0x6e776f64;
+  }
+  if code == 82 {
+    return 0x7075;
+  }
+  if code == 88 {
+    return 0x7265746e65;
+  }
+  return 0;
+}
+
+// The bytes of a name that a usage code has after its first eight.
+fn key-place-tail(code: Int) -> Int {
+  if code == 42 {
+    return 0x65;
+  }
+  if code == 78 {
+    return 0x6e;
+  }
+  return 0;
+}
+
+// The first eight bytes of the name of a key that modifies others.
+fn key-modifier-head(code: Int) -> Int {
+  if code == 224 {
+    return 0x6c727463;
+  }
+  if code == 228 {
+    return 0x6c727463;
+  }
+  if code == 225 {
+    return 0x7466696873;
+  }
+  if code == 229 {
+    return 0x7466696873;
+  }
+  if code == 226 {
+    return 0x746c61;
+  }
+  if code == 230 {
+    return 0x746c61;
+  }
+  if code == 227 {
+    return 0x646d63;
+  }
+  if code == 231 {
+    return 0x646d63;
+  }
+  if code == 57 {
+    return 0x636f6c2d73706163;
+  }
+  if code == 71 {
+    return 0x6c2d6c6c6f726373;
+  }
+  if code == 83 {
+    return 0x6b636f6c2d6d756e;
+  }
+  return 0;
+}
+
+// The bytes of the name of a key that modifies others after its first eight.
+fn key-modifier-tail(code: Int) -> Int {
+  if code == 57 {
+    return 0x6b;
+  }
+  if code == 71 {
+    return 0x6b636f;
+  }
+  return 0;
+}
+
+// The name of the key with the usage code `code` of a keyboard, as `place`
+// gives it in the Rust.
+fn inuit-key-place(code: Int, out: Int, room: Int) -> Int {
+  let head = key-place-head(code);
+  let tail = key-place-tail(code);
+  return key-write(head, tail, out, room);
+}
+
+// The name of the key with the usage code `code` when it modifies others, as
+// `modifier` gives it in the Rust.
+fn inuit-key-modifier(code: Int, out: Int, room: Int) -> Int {
+  let head = key-modifier-head(code);
+  let tail = key-modifier-tail(code);
+  return key-write(head, tail, out, room);
+}

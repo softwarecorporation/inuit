@@ -2,6 +2,20 @@
 use super::{EditReport, EditRequest, INVALID, NO_ROOM, OK, bytes, edit, run_edit};
 use core::fmt::{self, Write};
 
+/// The name of the key with a usage code of a keyboard, or `None` when the
+/// code names no key. It is for the tests that compare the names with the code
+/// of Inauguration that gives them.
+pub fn key_name(code: u32) -> Option<&'static str> {
+    place(code)
+}
+
+/// The name of a key that modifies others, or `None` when the code is not one
+/// of them. It is for the tests that compare the names with the code of
+/// Inauguration that gives them.
+pub fn modifier_name(code: u32) -> Option<&'static str> {
+    modifier(code)
+}
+
 #[repr(C)]
 #[derive(Default)]
 pub struct KeyRequest {
