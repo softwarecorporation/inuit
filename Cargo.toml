@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+
+# Crepuscularity prints a warning when it is built: its API may change inside a
+# 0.x series, so both crates are pinned exactly.
+crepuscularity-core = "=0.6.1"
+crepuscularity-native = "=0.7.0"
+serde_json = "1"
+
+# Dependences carry no debug information: it keeps the build folder small.
+[profile.dev.package."*"]
+debug = false

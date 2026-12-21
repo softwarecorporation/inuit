@@ -1,0 +1,484 @@
+//! A small reader for JSON, without a standard library.
+//!
+//! View IR and the context that binds it are JSON. This reader keeps the
+//! document in a [`Scratch`] and borrows strings from the input when they have
+//! no escapes. It reads all of JSON, with two limits: a document may not be
+//! nested more than [`MAX_DEPTH`] deep, and a number keeps its first 19 digits.
+
+use crate::scratch::{Full, Scratch, ScratchVec};
+
+/// The deepest nesting of arrays and objects that is read.
+pub const MAX_DEPTH: u8 = 48;
+
+/// One value of a JSON document.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Json<'a> {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(&'a str),
+    Arr(&'a [Json<'a>]),
+    Obj(&'a [Field<'a>]),
+}
+
+/// One key and value of a JSON object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Field<'a> {
+    pub key: &'a str,
+    pub value: Json<'a>,
+}
+
+impl<'a> Json<'a> {
+    /// The value of a field of an object. Other kinds have no fields.
+    pub fn field(self, key: &str) -> Option<Json<'a>> {
+        let Json::Obj(fields) = self else { return None };
+        fields.iter().find(|field| field.key == key).map(|field| field.value)
+    }
+
+    /// The fields of an object. Other kinds have none.
+    pub fn fields(self) -> &'a [Field<'a>] {
+        match self {
+            Json::Obj(fields) => fields,
+            _ => &[],
+        }
+    }
+
+    /// The text of a string.
+    pub fn str(self) -> Option<&'a str> {
+        match self {
+            Json::Str(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The value of a number.
+    pub fn num(self) -> Option<f64> {
+        match self {
+            Json::Num(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The value of `true` or `false`.
+    pub fn bool(self) -> Option<bool> {
+        match self {
+            Json::Bool(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The values of an array. Other kinds are empty.
+    pub fn arr(self) -> &'a [Json<'a>] {
+        match self {
+            Json::Arr(items) => items,
+            _ => &[],
+        }
+    }
+}
+
+/// Why a document could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsonError {
+    /// The document is not JSON at this byte.
+    Syntax(usize),
+    /// A string is not UTF-8, or holds a lone half of a surrogate pair.
+    BadString(usize),
+    /// Arrays or objects are nested deeper than [`MAX_DEPTH`].
+    TooDeep,
+    /// Text follows the last closing bracket.
+    Trailing,
+    /// The arena ran out of room.
+    Full(Full),
+}
+
+impl From<Full> for JsonError {
+    fn from(value: Full) -> Self {
+        Self::Full(value)
+    }
+}
+
+/// Reads a JSON document into `scratch`.
+pub fn parse<'a>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Result<Json<'a>, JsonError> {
+    let mut reader = Reader { source, pos: 0 };
+    let value = reader.value(0, scratch)?;
+    reader.space();
+    if reader.pos == source.len() {
+        Ok(value)
+    } else {
+        Err(JsonError::Trailing)
+    }
+}
+
+struct Reader<'a> {
+    source: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn peek(&self) -> Option<u8> {
+        self.source.get(self.pos).copied()
+    }
+
+    fn digit(&self) -> Option<u8> {
+        self.peek().filter(|byte| byte.is_ascii_digit())
+    }
+
+    fn space(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.pos += 1;
+        }
+    }
+
+    fn expect(&mut self, byte: u8) -> Result<(), JsonError> {
+        if self.peek() == Some(byte) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(JsonError::Syntax(self.pos))
+        }
+    }
+
+    fn value(&mut self, depth: u8, scratch: &mut Scratch<'a>) -> Result<Json<'a>, JsonError> {
+        if depth >= MAX_DEPTH {
+            return Err(JsonError::TooDeep);
+        }
+        match self.peek() {
+            Some(b'{') => self.object(depth, scratch),
+            Some(b'[') => self.array(depth, scratch),
+            Some(b'"') => self.string(scratch).map(Json::Str),
+            Some(b't') => self.word(b"true").map(|_| Json::Bool(true)),
+            Some(b'f') => self.word(b"false").map(|_| Json::Bool(false)),
+            Some(b'n') => self.word(b"null").map(|_| Json::Null),
+            Some(b'-' | b'0'..=b'9') => self.number().map(Json::Num),
+            _ => Err(JsonError::Syntax(self.pos)),
+        }
+    }
+
+    fn word(&mut self, word: &[u8]) -> Result<(), JsonError> {
+        if self.source.get(self.pos..).is_some_and(|rest| rest.starts_with(word)) {
+            self.pos += word.len();
+            Ok(())
+        } else {
+            Err(JsonError::Syntax(self.pos))
+        }
+    }
+
+    fn object(&mut self, depth: u8, scratch: &mut Scratch<'a>) -> Result<Json<'a>, JsonError> {
+        self.expect(b'{')?;
+        let mut fields = ScratchVec::<Field<'a>>::new(scratch)?;
+        self.space();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(Json::Obj(fields.into_slice()));
+        }
+        loop {
+            self.space();
+            let key = self.string(scratch)?;
+            self.space();
+            self.expect(b':')?;
+            let value = self.value(depth + 1, scratch)?;
+            fields.push(scratch, Field { key, value })?;
+            self.space();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(Json::Obj(fields.into_slice()));
+                }
+                _ => return Err(JsonError::Syntax(self.pos)),
+            }
+        }
+    }
+
+    fn array(&mut self, depth: u8, scratch: &mut Scratch<'a>) -> Result<Json<'a>, JsonError> {
+        self.expect(b'[')?;
+        let mut items = ScratchVec::<Json<'a>>::new(scratch)?;
+        self.space();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(Json::Arr(items.into_slice()));
+        }
+        loop {
+            self.space();
+            let value = self.value(depth + 1, scratch)?;
+            items.push(scratch, value)?;
+            self.space();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(Json::Arr(items.into_slice()));
+                }
+                _ => return Err(JsonError::Syntax(self.pos)),
+            }
+        }
+    }
+
+    /// Reads a string. A string with no escape is borrowed from the input.
+    fn string(&mut self, scratch: &mut Scratch<'a>) -> Result<&'a str, JsonError> {
+        self.expect(b'"')?;
+        let start = self.pos;
+        loop {
+            match self.peek() {
+                Some(b'"') => break,
+                Some(b'\\') => {
+                    if self.source.get(self.pos + 1).is_none() {
+                        return Err(JsonError::Syntax(self.pos + 1));
+                    }
+                    self.pos += 2;
+                }
+                Some(0..=0x1f) => return Err(JsonError::BadString(self.pos)),
+                Some(_) => self.pos += 1,
+                None => return Err(JsonError::Syntax(self.pos)),
+            }
+        }
+        let raw = &self.source[start..self.pos];
+        self.pos += 1;
+        if !raw.contains(&b'\\') {
+            return core::str::from_utf8(raw).map_err(|_| JsonError::BadString(start));
+        }
+        let mut out = ScratchVec::<u8>::new(scratch)?;
+        let mut pos = 0;
+        while pos < raw.len() {
+            if raw[pos] != b'\\' {
+                out.push(scratch, raw[pos])?;
+                pos += 1;
+                continue;
+            }
+            let escaped = raw[pos + 1];
+            pos += 2;
+            let plain = match escaped {
+                b'"' => Some(b'"'),
+                b'\\' => Some(b'\\'),
+                b'/' => Some(b'/'),
+                b'b' => Some(0x08),
+                b'f' => Some(0x0c),
+                b'n' => Some(b'\n'),
+                b'r' => Some(b'\r'),
+                b't' => Some(b'\t'),
+                _ => None,
+            };
+            if let Some(byte) = plain {
+                out.push(scratch, byte)?;
+                continue;
+            }
+            if escaped != b'u' {
+                return Err(JsonError::BadString(start + pos - 1));
+            }
+            let mut point = hex4(raw, pos, start)?;
+            pos += 4;
+            if (0xd800..0xdc00).contains(&point) {
+                if raw.get(pos..pos + 2) != Some(b"\\u") {
+                    return Err(JsonError::BadString(start + pos));
+                }
+                let low = hex4(raw, pos + 2, start)?;
+                pos += 6;
+                if !(0xdc00..0xe000).contains(&low) {
+                    return Err(JsonError::BadString(start + pos));
+                }
+                point = 0x1_0000 + ((point - 0xd800) << 10) + (low - 0xdc00);
+            } else if (0xdc00..0xe000).contains(&point) {
+                return Err(JsonError::BadString(start + pos));
+            }
+            let character = char::from_u32(point).ok_or(JsonError::BadString(start + pos))?;
+            let mut encoded = [0u8; 4];
+            for byte in character.encode_utf8(&mut encoded).bytes() {
+                out.push(scratch, byte)?;
+            }
+        }
+        core::str::from_utf8(out.into_slice()).map_err(|_| JsonError::BadString(start))
+    }
+
+    /// Reads a number.
+    ///
+    /// The number is a whole number of at most 19 digits, called the mantissa,
+    /// and a power of ten that moves its decimal point. Digits beyond the
+    /// nineteenth are dropped and only move the point.
+    fn number(&mut self) -> Result<f64, JsonError> {
+        let negative = self.peek() == Some(b'-');
+        if negative {
+            self.pos += 1;
+        }
+        let mut parts = Parts::default();
+        while let Some(byte) = self.digit() {
+            parts.keep(u64::from(byte - b'0'), false);
+            self.pos += 1;
+        }
+        if !parts.any {
+            return Err(JsonError::Syntax(self.pos));
+        }
+        if self.peek() == Some(b'.') {
+            self.pos += 1;
+            let before = self.pos;
+            while let Some(byte) = self.digit() {
+                parts.keep(u64::from(byte - b'0'), true);
+                self.pos += 1;
+            }
+            if self.pos == before {
+                return Err(JsonError::Syntax(self.pos));
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.pos += 1;
+            let negative_exponent = self.peek() == Some(b'-');
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            let before = self.pos;
+            let mut exponent: i32 = 0;
+            while let Some(byte) = self.digit() {
+                let digit = i32::from(byte - b'0');
+                exponent = exponent.saturating_mul(10).saturating_add(digit).min(100_000);
+                self.pos += 1;
+            }
+            if self.pos == before {
+                return Err(JsonError::Syntax(self.pos));
+            }
+            let exponent = if negative_exponent { -exponent } else { exponent };
+            parts.scale = parts.scale.saturating_add(exponent);
+        }
+        let mut value = parts.mantissa as f64;
+        for _ in 0..parts.scale.unsigned_abs().min(400) {
+            value = if parts.scale > 0 { value * 10.0 } else { value / 10.0 };
+        }
+        Ok(if negative { -value } else { value })
+    }
+}
+
+/// Four hexadecimal digits at `pos` of `raw`.
+fn hex4(raw: &[u8], pos: usize, start: usize) -> Result<u32, JsonError> {
+    let digits = raw.get(pos..pos + 4).ok_or(JsonError::BadString(start + pos))?;
+    let mut value = 0u32;
+    for digit in digits {
+        let digit = (*digit as char).to_digit(16).ok_or(JsonError::BadString(start + pos))?;
+        value = value * 16 + digit;
+    }
+    Ok(value)
+}
+
+/// The digits of a number that is being read.
+#[derive(Default)]
+struct Parts {
+    /// The first digits read, as a whole number.
+    mantissa: u64,
+    /// How many digits the mantissa holds.
+    kept: u32,
+    /// Where the decimal point is: the number is the mantissa times ten to
+    /// this power.
+    scale: i32,
+    /// True once a digit has been read.
+    any: bool,
+}
+
+impl Parts {
+    /// Takes one digit. A digit after the decimal point is `fraction`.
+    fn keep(&mut self, digit: u64, fraction: bool) {
+        self.any = true;
+        let leading_zero = self.mantissa == 0 && digit == 0;
+        if leading_zero {
+            if fraction {
+                self.scale -= 1;
+            }
+        } else if self.kept < 19 {
+            self.mantissa = self.mantissa * 10 + digit;
+            self.kept += 1;
+            if fraction {
+                self.scale -= 1;
+            }
+        } else if !fraction {
+            self.scale += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arena(size: usize) -> &'static mut [u8] {
+        Box::leak(vec![0u8; size].into_boxed_slice())
+    }
+
+    fn read<'a>(source: &str, buffer: &'a mut [u8]) -> Result<Json<'a>, JsonError> {
+        // A string with escapes is the arena's only copy, so the document
+        // outlives the call through a leaked box.
+        let leaked: &'static [u8] = Box::leak(source.to_string().into_bytes().into_boxed_slice());
+        parse(leaked, &mut Scratch::new(buffer))
+    }
+
+    fn num(source: &str) -> f64 {
+        read(source, &mut []).unwrap().num().unwrap()
+    }
+
+    fn err(source: &str) -> JsonError {
+        read(source, arena(256)).unwrap_err()
+    }
+
+    #[test]
+    fn numbers_keep_their_value() {
+        assert_eq!(num("7"), 7.0);
+        assert_eq!(num("-1.0"), -1.0);
+        assert_eq!(num("0.5"), 0.5);
+        assert_eq!(num("-0.25"), -0.25);
+        assert_eq!(num("1e2"), 100.0);
+        assert_eq!(num("1.5E-2"), 0.015);
+        assert!((num("0.00000000000000000000001") - 1e-23).abs() < 1e-37);
+        assert!((num("123456789012345678901234") - 1.234_567_890_123_456_8E23).abs() < 1e8);
+    }
+
+    #[test]
+    fn bad_documents_are_refused() {
+        for source in ["-", "1.", ".5", "1e", "1e+", "tru", "[1,]", "{a:1}", "1 2", "\"\\u\""] {
+            assert!(read(source, &mut []).is_err(), "{source}");
+        }
+        assert!(matches!(err("1 2"), JsonError::Trailing));
+    }
+
+    #[test]
+    fn objects_and_arrays_are_read() {
+        let mut buffer = [0u8; 1024];
+        let Json::Obj(fields) = read(r#"{"a":[1,true,null],"b":"x"}"#, &mut buffer).unwrap()
+        else {
+            panic!("not an object");
+        };
+        assert_eq!(fields[0].key, "a");
+        assert_eq!(fields[0].value.arr(), &[Json::Num(1.0), Json::Bool(true), Json::Null]);
+        assert_eq!(fields[1].value.str(), Some("x"));
+    }
+
+    #[test]
+    fn escapes_are_read() {
+        let mut buffer = [0u8; 1024];
+        let Json::Arr(items) =
+            read(r#"["a\"b", "\u00e9", "\ud83d\ude00", "\n"]"#, &mut buffer).unwrap()
+        else {
+            panic!("not an array");
+        };
+        assert_eq!(items[0].str(), Some("a\"b"));
+        assert_eq!(items[1].str(), Some("\u{e9}"));
+        assert_eq!(items[2].str(), Some("\u{1f600}"));
+        assert_eq!(items[3].str(), Some("\n"));
+    }
+
+    #[test]
+    fn lone_surrogates_and_deep_nesting_are_refused() {
+        assert!(matches!(read(r#"["\ud83d"]"#, arena(256)), Err(JsonError::BadString(_))));
+        assert!(matches!(read(r#"["\ud83dA"]"#, arena(256)), Err(JsonError::BadString(_))));
+        assert!(read(r#"["\u0041"]"#, arena(256)).is_ok());
+        let mut deep = String::new();
+        for _ in 0..60 {
+            deep.push('[');
+        }
+        for _ in 0..60 {
+            deep.push(']');
+        }
+        assert!(matches!(read(&deep, arena(64 * 1024)), Err(JsonError::TooDeep)));
+    }
+
+    #[test]
+    fn a_small_arena_reports_how_much_it_needed() {
+        let mut tiny = [0u8; 8];
+        assert!(matches!(read(r#"[1,2,3,4,5,6,7,8]"#, &mut tiny), Err(JsonError::Full(_))));
+    }
+}
+

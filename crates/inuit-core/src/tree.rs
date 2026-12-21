@@ -1,0 +1,385 @@
+//! The plain description of a screen.
+//!
+//! A screen is a flat list of [`Node`]s in the order a person reads the tree:
+//! the root first, then each node's children. Nothing in a node points into
+//! memory that the node owns: a node finds its children by their position in
+//! the list, and its text is a slice of the arena the screen was read into.
+//!
+//! All lengths are device pixels. A length in View IR is in points and the
+//! reader multiplies it by the scale the caller gives.
+
+use crate::color::Color;
+use crate::json::JsonError;
+use crate::scratch::Full;
+use crate::theme;
+
+/// The position of the root node in every screen.
+pub const ROOT: u32 = 0;
+
+/// The one version of View IR this reader accepts.
+pub const VIEW_IR_VERSION: u32 = 7;
+
+/// The largest scale, in device pixels per point, that is accepted.
+pub const MAX_SCALE: f32 = 8.0;
+
+/// What a node is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Children laid out along one axis with a gap between them.
+    Stack,
+    /// One block of text.
+    Text,
+    /// A control that reports an event when it is pressed.
+    Button,
+    /// Empty space that grows along the main axis of its parent.
+    Spacer,
+    /// A line one pixel thick.
+    Divider,
+    /// A box that shows part of content that is taller or wider.
+    Scroll,
+    /// A column of rows.
+    List,
+    /// One row of a list.
+    ListItem,
+}
+
+/// What a node means to a person who cannot see the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Screen,
+    Group,
+    Text,
+    Button,
+    List,
+    ListItem,
+}
+
+/// The direction a stack lays its children in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Axis {
+    #[default]
+    Column,
+    Row,
+}
+
+/// Where a child sits across the main axis, and where text sits in its box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Start,
+    Center,
+    End,
+    /// The child takes all the room there is across the main axis.
+    Stretch,
+}
+
+/// How the room left over along the main axis is shared out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Justify {
+    #[default]
+    Start,
+    Center,
+    End,
+    /// Equal gaps between the children and none at the ends.
+    Between,
+}
+
+/// A size along one axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Size {
+    /// As large as the content makes the node.
+    #[default]
+    Auto,
+    /// A fixed number of device pixels.
+    Points(f32),
+    /// All the room the parent has.
+    Fill,
+    /// As large as the content makes the node. View IR writes this when a
+    /// template asks for the content's own size.
+    Fit,
+}
+
+/// Space around the four edges of a box.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Edges {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl Edges {
+    /// No space on any edge.
+    pub const ZERO: Self = Self { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 };
+
+    /// The same space on every edge.
+    pub const fn all(value: f32) -> Self {
+        Self { top: value, right: value, bottom: value, left: value }
+    }
+
+    /// The room the left and right edges take.
+    pub fn horizontal(self) -> f32 {
+        self.left + self.right
+    }
+
+    /// The room the top and bottom edges take.
+    pub fn vertical(self) -> f32 {
+        self.top + self.bottom
+    }
+}
+
+/// Everything about a node that affects where it is or how it looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    pub padding: Edges,
+    pub margin: Edges,
+    pub width: Size,
+    pub height: Size,
+    pub min_width: f32,
+    pub min_height: f32,
+    pub max_width: f32,
+    pub max_height: f32,
+    pub font_size: f32,
+    pub font_weight: u16,
+    /// The height of a line as a multiple of the font size. `None` is the
+    /// height the font gives a line.
+    pub line_height: Option<f32>,
+    pub text_align: Align,
+    pub color: Color,
+    pub background: Option<Color>,
+    pub corner_radius: f32,
+    pub border_width: f32,
+    pub border_color: Color,
+    pub flex_grow: f32,
+    pub flex_shrink: f32,
+    pub align_self: Option<Align>,
+    /// True when the node's children are cut off at its edge.
+    pub clip: bool,
+    pub hidden: bool,
+}
+
+impl Style {
+    /// The style of a text that names no style, at a scale.
+    pub fn plain_text(scale: f32) -> Self {
+        Self {
+            padding: Edges::ZERO,
+            margin: Edges::ZERO,
+            width: Size::Auto,
+            height: Size::Auto,
+            min_width: 0.0,
+            min_height: 0.0,
+            max_width: f32::INFINITY,
+            max_height: f32::INFINITY,
+            font_size: theme::FONT_SIZE * scale,
+            font_weight: 400,
+            line_height: None,
+            text_align: Align::Start,
+            color: theme::TEXT,
+            background: None,
+            corner_radius: 0.0,
+            border_width: 0.0,
+            border_color: 0,
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+            align_self: None,
+            clip: false,
+            hidden: false,
+        }
+    }
+}
+
+/// One node of a screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Node<'a> {
+    pub kind: Kind,
+    pub role: Role,
+    pub axis: Axis,
+    pub spacing: f32,
+    pub align: Align,
+    pub justify: Justify,
+    pub style: Style,
+    /// The text of a text node, in the order a person reads it.
+    pub text: &'a str,
+    /// What the node reports when it is pressed, such as `choose:1`. It is
+    /// empty for a node that reports nothing.
+    pub event: &'a str,
+    /// The name of the node, which a script uses to find it.
+    pub key: &'a str,
+    /// The key of this node and of every node above it, joined with `/`.
+    pub path: &'a str,
+    /// The position of the parent in the screen. The root is its own parent.
+    pub parent: u32,
+    /// The position of the first child, when the node has children.
+    pub first_child: u32,
+    pub child_count: u32,
+}
+
+impl Node<'_> {
+    /// The positions of this node's children in the screen.
+    pub fn children(&self) -> core::ops::Range<u32> {
+        self.first_child..self.first_child + self.child_count
+    }
+
+    /// True when the node reports an event when it is pressed.
+    pub fn is_pressable(&self) -> bool {
+        !self.event.is_empty()
+    }
+}
+
+/// Something in the screen that was read but is not drawn as written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Warning<'a> {
+    /// The position of the node in the screen.
+    pub node: u32,
+    /// What was not drawn, in one sentence.
+    pub text: &'a str,
+}
+
+/// A screen that has been read.
+#[derive(Debug, PartialEq)]
+pub struct Screen<'a> {
+    pub nodes: &'a [Node<'a>],
+    pub warnings: &'a [Warning<'a>],
+    /// Device pixels per point.
+    pub scale: f32,
+}
+
+impl<'a> Screen<'a> {
+    /// The node at a position.
+    pub fn node(&self, index: u32) -> Option<&Node<'a>> {
+        self.nodes.get(index as usize)
+    }
+
+    /// The first node whose key is `key`.
+    pub fn find(&self, key: &str) -> Option<u32> {
+        self.nodes
+            .iter()
+            .position(|node| node.key == key)
+            .map(|index| index as u32)
+    }
+
+    /// The first pressable node at or above `index`.
+    pub fn pressable(&self, index: u32) -> Option<u32> {
+        let mut at = index;
+        loop {
+            let node = self.node(at)?;
+            if node.is_pressable() {
+                return Some(at);
+            }
+            if at == ROOT {
+                return None;
+            }
+            at = node.parent;
+        }
+    }
+}
+
+/// Why a screen could not be read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReadError {
+    Json(JsonError),
+    /// The document has no `version`.
+    NoVersion,
+    /// The document is written for another version of View IR.
+    OtherVersion(f64),
+    /// The document has no `root` list.
+    NoRoot,
+    /// The scale is not a number above zero and up to [`MAX_SCALE`].
+    BadScale(f32),
+    /// A node has no `kind`.
+    NoKind { at: u32 },
+    /// A node is of a kind Inuit does not draw.
+    UnknownKind { at: u32, name: [u8; 24], len: u8 },
+    /// A field that a node needs is missing, or holds a value Inuit does not
+    /// read, such as a stack with no axis.
+    BadField { at: u32, field: &'static str },
+    /// A binding or an event uses an expression that is not a plain name, or
+    /// names a value the context does not hold.
+    UnsupportedExpression { at: u32, text: [u8; 48], len: u8 },
+    /// The arena ran out of room.
+    Scratch(Full),
+}
+
+impl From<Full> for ReadError {
+    fn from(value: Full) -> Self {
+        Self::Scratch(value)
+    }
+}
+
+impl From<JsonError> for ReadError {
+    fn from(value: JsonError) -> Self {
+        Self::Json(value)
+    }
+}
+
+impl ReadError {
+    fn named(&self) -> Option<(&[u8], u8)> {
+        match self {
+            Self::UnknownKind { name, len, .. } => Some((name, *len)),
+            Self::UnsupportedExpression { text, len, .. } => Some((text, *len)),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Self::Json(error) => write!(f, "the document is not valid JSON: {error:?}"),
+            Self::NoVersion => write!(f, "the View IR has no version"),
+            Self::OtherVersion(version) => {
+                write!(f, "the View IR is version {version}, and Inuit reads version {VIEW_IR_VERSION}")
+            }
+            Self::NoRoot => write!(f, "the View IR has no root list"),
+            Self::BadScale(scale) => write!(f, "scale {scale} is not above zero and up to {MAX_SCALE}"),
+            Self::NoKind { at } => write!(f, "node {at} has no kind"),
+            Self::UnknownKind { at, .. } => {
+                let (bytes, len) = self.named().unwrap_or((&[], 0));
+                write!(
+                    f,
+                    "node {at} has a kind Inuit does not draw: `{}`",
+                    shown(&bytes[..len as usize])
+                )
+            }
+            Self::BadField { at, field } => write!(f, "node {at} has no readable `{field}`"),
+            Self::UnsupportedExpression { at, .. } => {
+                let (bytes, len) = self.named().unwrap_or((&[], 0));
+                write!(
+                    f,
+                    "node {at} binds with an expression Inuit does not read: `{}`",
+                    shown(&bytes[..len as usize])
+                )
+            }
+            Self::Scratch(full) => write!(f, "the arena is full: it needed at least {} bytes", full.needed),
+        }
+    }
+}
+
+/// The text of an error's name.
+fn shown(bytes: &[u8]) -> &str {
+    core::str::from_utf8(bytes).unwrap_or("?")
+}
+
+/// Writes a name into the fixed buffer of an error.
+fn fit<const N: usize>(text: &str) -> ([u8; N], u8) {
+    let mut bytes = [0u8; N];
+    // Cut at the end of a character so the name stays UTF-8.
+    let mut len = text.len().min(N);
+    while len > 0 && !text.is_char_boundary(len) {
+        len -= 1;
+    }
+    bytes[..len].copy_from_slice(&text.as_bytes()[..len]);
+    (bytes, len as u8)
+}
+
+/// The error for a node of a kind Inuit does not draw.
+pub fn unknown_kind(at: u32, name: &str) -> ReadError {
+    let (name, len) = fit::<24>(name);
+    ReadError::UnknownKind { at, name, len }
+}
+
+/// The error for an expression that is not a plain name.
+pub fn unsupported_expression(at: u32, text: &str) -> ReadError {
+    let (text, len) = fit::<48>(text.trim());
+    ReadError::UnsupportedExpression { at, text, len }
+}
