@@ -14,7 +14,7 @@ use crepuscularity_core::context::{TemplateContext, TemplateValue};
 use crepuscularity_native::IR_VERSION;
 pub mod inuit;
 
-pub use inuit::lower_for_inuit;
+pub use inuit::{lower_for_inuit, lower_for_inuit_at};
 use serde_json::Value;
 
 /// The one View IR version this build reads.
