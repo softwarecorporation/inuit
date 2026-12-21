@@ -123,6 +123,21 @@ fn write_name(
     Ok(())
 }
 
+/// Whether a control stands inside a box that is disabled, counting the boxes
+/// above it up to the root, as a tap and a press by path refuse it on a host.
+fn boxed(screen: &Screen<'_>, mut above: u32) -> bool {
+    loop {
+        let Some(node) = screen.nodes.get(above as usize) else { return false };
+        if node.disabled {
+            return true;
+        }
+        if node.parent == above {
+            return false;
+        }
+        above = node.parent;
+    }
+}
+
 fn export(
     request: &RenderRequest,
     screen: &Screen<'_>,
@@ -145,7 +160,7 @@ fn export(
         let action_offset = scratch.used() as u32 - out.text_offset;
         scratch.put_str(node.event)?;
         let flags = (id == focused) as u32
-            | (node.disabled as u32) << 1
+            | ((node.disabled || boxed(screen, node.parent)) as u32) << 1
             | (node.pressed as u32) << 2
             | (rect.is_some() as u32) << 3;
         let Rect { x, y, w, h } = rect.unwrap_or(Rect::ZERO);
@@ -243,7 +258,7 @@ pub unsafe extern "C" fn inuit_focus_next(
                     return Ok(previous);
                 }
                 seen = true;
-            } else if !node.disabled && rect.is_some() {
+            } else if !node.disabled && !boxed(screen, node.parent) && rect.is_some() {
                 if direction == 0 && seen {
                     return Ok(id);
                 }

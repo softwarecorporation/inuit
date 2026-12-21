@@ -381,7 +381,24 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
 pub fn focused_press(frame: &Frame<'_>, fields: &Fields) -> Option<Value> {
     let path = fields.keyboard_focus()?;
     let node = frame.screen.nodes.iter().find(|node| node.path == path)?;
-    (node.role == Role::Button && !node.disabled && node.is_pressable()).then(|| event_line(node))
+    (node.role == Role::Button && !node.disabled && !boxed(&frame.screen, node.parent) && node.is_pressable())
+        .then(|| event_line(node))
+}
+
+/// Whether a control stands inside a box that is disabled, counting the boxes
+/// above it up to the root. A tap refuses such a control, and so does a press by
+/// its path, the keyboard and the list a screen reader reads.
+fn boxed(screen: &Screen<'_>, mut above: u32) -> bool {
+    loop {
+        let Some(node) = screen.nodes.get(above as usize) else { return false };
+        if node.disabled {
+            return true;
+        }
+        if node.parent == above {
+            return false;
+        }
+        above = node.parent;
+    }
 }
 
 /// What a tap at a point reports, as the line a program prints.
@@ -1173,7 +1190,7 @@ mod live {
                     let Some(node) = frame.screen.nodes.iter().find(|n| {
                         matches!(n.role, Role::Button | Role::Input) && (n.path == key || n.key == key)
                     }) else { continue };
-                    if node.disabled {
+                    if node.disabled || boxed(&frame.screen, node.parent) {
                         continue;
                     }
                     if node.is_pressable() {
@@ -1283,7 +1300,7 @@ mod live {
                         name: label_of(&frame.screen, index),
                         rect: [rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale],
                         focused: node.focused,
-                        disabled: node.disabled,
+                        disabled: node.disabled || boxed(&frame.screen, node.parent),
                         pressed: node.pressed,
                         value: (node.role == Role::Input).then(|| if node.muted { String::new() } else { node.text.to_owned() }),
                         activate: if node.role == Role::Text { Rc::new(|| {}) } else { Rc::new(move || handle.activate(&path)) },
