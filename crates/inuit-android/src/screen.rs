@@ -60,6 +60,10 @@ pub struct Kept {
     /// place of the caret after a replacement. The screen puts the caret after
     /// the new text while it draws the frame that replaced it.
     later: Option<Input>,
+    /// What was forwarded after such a replacement. It waits for the frame
+    /// that moved the caret, so that text typed afterwards goes in where the
+    /// keyboard asked the caret to stand.
+    waiting: Vec<Input>,
     /// Whether the screen has to be drawn again.
     dirty: bool,
     /// Set when a frame failed. Nothing is tried again until something changes.
@@ -86,7 +90,7 @@ impl Kept {
         if !scale.is_finite() || scale <= 0.0 {
             return Err("the scale of the screen must be above zero".into());
         }
-        Ok(Self { frames, handle, scale, input: Vec::new(), later: None, dirty: true, failed: false, ended })
+        Ok(Self { frames, handle, scale, input: Vec::new(), later: None, waiting: Vec::new(), dirty: true, failed: false, ended })
     }
 
     /// Gives the screen the surface of `window`, which is kept alive until the
@@ -412,6 +416,11 @@ impl Screen {
             return false;
         }
         let kept = &mut self.kept;
+        // Whatever was forwarded after a replacement whose caret waits for the
+        // next frame waits one frame longer than that caret.
+        if let Some(after) = kept.later.as_ref().and_then(|_| kept.input.iter().rposition(|input| matches!(input, Input::Replace { .. }))) {
+            kept.waiting.extend(kept.input.split_off(after + 1));
+        }
         let input = std::mem::take(&mut kept.input);
         let scale = kept.scale;
         let mut busy = false;
@@ -431,6 +440,8 @@ impl Screen {
         // The caret the keyboard asked for after a replacement goes in now, in a frame of its own.
         if let Some(input) = kept.later.take() {
             kept.input.push(input);
+        } else if !kept.waiting.is_empty() {
+            kept.input.append(&mut kept.waiting);
         }
         // The surface gave no image now. The screen is drawn again on the next call.
         if busy {
