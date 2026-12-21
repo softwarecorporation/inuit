@@ -106,6 +106,12 @@ ancestors so they can redistribute space. An image always takes this path:
 its dimensions and page can change under the same name. A change in node
 count, viewport or scale, or an error building a frame, clears the cache.
 
+A `Host` owns the arena its frames lay out in and the bytes of the fonts it is
+given, and gives both back when it is dropped. The faces of its fonts borrow
+those bytes for as long as the host lives. A host made with
+`BorrowedHost::from_font` borrows its fonts instead, as the hosted C interface
+does for one call.
+
 `inuit_layout::layout_cached` borrows a `Memo` per node. A stack can ask for
 an unchanged child's size under several constraints. The memo keeps the last
 four distinct probes and the longest word needed to decide row breaks. A miss

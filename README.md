@@ -285,6 +285,12 @@ for (bytes, index) in inuit::system_fallbacks() {
 }
 ```
 
+A host that takes a font with `Host::new`, `set_bold_font`, `set_mono_font` or
+`add_fallback` owns its bytes. It gives them, and the four megabytes of memory
+its frames lay out in, back when it is dropped. A host that borrows fonts with
+`BorrowedHost::from_font` and the `borrow_` methods keeps them only for as long
+as it lives.
+
 The core also builds for a target with no operating system:
 
 ```sh

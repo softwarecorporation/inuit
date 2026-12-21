@@ -60,6 +60,40 @@ pub const MAX_RECORDS: usize = 4096;
 /// The font a host draws with, its glyph masks, and the memory frames use.
 pub type Host = BorrowedHost<'static>;
 
+/// The bytes of a font that a host owns. They are lent to the faces of the
+/// host for as long as it lives, and given back when it is dropped.
+struct FontBytes(*mut [u8]);
+
+// SAFETY: the bytes are plain data that stay at one address and are never
+// written, so the owner can be moved to another thread and shared.
+unsafe impl Send for FontBytes {}
+unsafe impl Sync for FontBytes {}
+
+impl FontBytes {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self(Box::into_raw(bytes.into_boxed_slice()))
+    }
+
+    /// The bytes, lent for as long as their owner lives.
+    ///
+    /// # Safety
+    ///
+    /// Every borrow of the slice must end before the owner is dropped. A host
+    /// keeps its owners in its last field, so everything that borrows from
+    /// them is dropped first, and no borrow leaves the host.
+    unsafe fn lend<'f>(&self) -> &'f [u8] {
+        unsafe { &*self.0 }
+    }
+}
+
+impl Drop for FontBytes {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from `Box::into_raw`, and each owner is
+        // dropped once.
+        unsafe { drop(Box::from_raw(self.0)) }
+    }
+}
+
 /// A host whose fonts need only live as long as the host itself.
 pub struct BorrowedHost<'f> {
     /// The sans font. Every text is drawn with it that no other font of the
@@ -75,6 +109,9 @@ pub struct BorrowedHost<'f> {
     /// The folder a screen's picture names are read beside.
     folder: std::path::PathBuf,
     arena: Box<[u8]>,
+    /// The font bytes the host owns, which its faces borrow. They come after
+    /// the fields that borrow from them, so they are dropped last.
+    owned: Vec<FontBytes>,
 }
 
 /// A font of a host: its bytes, the faces of it that stand upright, and a face
@@ -477,11 +514,20 @@ impl<'f> BorrowedHost<'f> {
     }
 
     /// A host that draws with face number `index` of a font file.
+    ///
+    /// The host owns the bytes of the font and gives them back when it is
+    /// dropped.
     pub fn new(font: Vec<u8>, index: u32) -> Result<Self, String> {
-        Self::from_font(Box::leak(font.into_boxed_slice()), index)
+        let owned = FontBytes::new(font);
+        // SAFETY: the bytes are lent to the host alone, which keeps them in
+        // its last field.
+        let mut host = Self::from_font(unsafe { owned.lend() }, index)?;
+        host.owned.push(owned);
+        Ok(host)
     }
 
-    /// Borrows a face without keeping its file for the life of the process.
+    /// A host that draws with face number `index` of a font file it borrows
+    /// for as long as the host lives.
     pub fn from_font(font: &'f [u8], index: u32) -> Result<Self, String> {
         let sans = Font::new(font, index)?;
         Ok(Self {
@@ -492,7 +538,20 @@ impl<'f> BorrowedHost<'f> {
             pictures: Vec::new(),
             folder: std::path::PathBuf::from("."),
             arena: vec![0u8; 4 * 1024 * 1024].into_boxed_slice(),
+            owned: Vec::new(),
         })
+    }
+
+    /// Keeps the bytes of a font the host is given, and lends them to
+    /// `install`, which makes the host draw with them from now on.
+    fn keep(&mut self, font: Vec<u8>, install: impl FnOnce(&mut Self, &'f [u8]) -> Result<(), String>) -> Result<(), String> {
+        let owned = FontBytes::new(font);
+        // SAFETY: the bytes are lent to the host alone, which keeps them in
+        // its last field.
+        let lent = unsafe { owned.lend() };
+        install(self, lent)?;
+        self.owned.push(owned);
+        Ok(())
     }
 
     /// Gives the sans family its bold weight: face number `index` of a font file.
@@ -501,7 +560,7 @@ impl<'f> BorrowedHost<'f> {
     /// the next frame on, and the other weights with the font of [`Self::new`].
     /// A variable font needs no bold file: it gives every weight itself.
     pub fn set_bold_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
-        self.borrow_bold_font(Box::leak(font.into_boxed_slice()), index)
+        self.keep(font, |host, font| host.borrow_bold_font(font, index))
     }
 
     pub fn borrow_bold_font(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
@@ -517,7 +576,7 @@ impl<'f> BorrowedHost<'f> {
     /// and the other text with the sans font. The masks drawn so far are
     /// made again.
     pub fn set_mono_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
-        self.borrow_mono_font(Box::leak(font.into_boxed_slice()), index)
+        self.keep(font, |host, font| host.borrow_mono_font(font, index))
     }
 
     pub fn borrow_mono_font(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
@@ -529,21 +588,13 @@ impl<'f> BorrowedHost<'f> {
 
     /// Tries this face after the text's own font and all earlier fallbacks.
     pub fn add_fallback(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
-        self.install_fallback(std::borrow::Cow::Owned(font), index)
+        self.keep(font, |host, font| host.borrow_fallback(font, index))
     }
 
     pub fn borrow_fallback(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
-        self.install_fallback(std::borrow::Cow::Borrowed(font), index)
-    }
-
-    fn install_fallback(&mut self, font: std::borrow::Cow<'f, [u8]>, index: u32) -> Result<(), String> {
-        if !Face::new(&font, index, 400).is_ok_and(|face| face.has_outlines()) {
+        if !Face::new(font, index, 400).is_ok_and(|face| face.has_outlines()) {
             return Err("the fallback font has no readable outlines".into());
         }
-        let font = match font {
-            std::borrow::Cow::Owned(bytes) => Box::leak(bytes.into_boxed_slice()),
-            std::borrow::Cow::Borrowed(bytes) => bytes,
-        };
         self.atlas.add_fallback(font, index)
             .map_err(|_| "too many fallback fonts".into())
     }
