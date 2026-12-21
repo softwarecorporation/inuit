@@ -1,6 +1,6 @@
 # The interface of a guest
 
-A guest that is not written in Rust calls Inuit through five C functions. This
+A guest that is not written in Rust calls Inuit through seven C functions. This
 document publishes what a guest needs to call them: the version, the size and
 place of every field, and how much stack and working memory to lend. The test
 `crates/inuit-abi/tests/layout.rs` checks the sizes and the places against the
@@ -14,7 +14,7 @@ added leaves version 1 as it is.
 
 ## The functions
 
-All five take their arguments as a program compiled for System V AMD64 does:
+All seven take their arguments as a program compiled for System V AMD64 does:
 the first argument in RDI, the second in RSI, and the code of the result in EAX.
 
 | Function | RDI | RSI | What it does |
@@ -24,6 +24,8 @@ the first argument in RDI, the second in RSI, and the code of the result in EAX.
 | `inuit_paint` | `PaintRequest` | a `uint32_t`, which receives how many records there are, or null | Draws any list of records with the processor. |
 | `inuit_edit` | `EditRequest` | `EditReport` | Changes the text of one field as the keyboard would. |
 | `inuit_render_cached` | `RenderRequest` | `RenderReport` | Draws a screen as `inuit_render` does, and keeps what a later frame can use in a cache the caller owns, given in RDX. [`guest-cache.md`](guest-cache.md) describes it. |
+| `inuit_controls` | `RenderRequest` | `ControlExport` | Describes the controls. EDX holds the focused ID. |
+| `inuit_focus_next` | `RenderRequest` | `FocusReport` | EDX holds the current ID, ECX the direction and R8D the scope. |
 
 The codes are `OK` 0, `INVALID` 1, `BAD_DOCUMENT` 2, `UNSUPPORTED` 3, `NO_ROOM` 4
 and `BAD_FONT` 5. Nothing unwinds, and nothing is allocated: a call that runs
@@ -102,6 +104,60 @@ pixel, and 2 for a picture, red, green, blue and alpha per pixel.
 48. `EditReport` is 16 bytes, aligned to 4: `code`, `needed`, `caret` and
 `anchor`, each a `uint32_t`.
 
+## Controls and focus
+
+The two optional queries use the [C header](../../crates/inuit-abi/include/inuit_controls.h):
+
+```c
+uint32_t inuit_controls(const RenderRequest *request, ControlExport *out, uint32_t focused);
+uint32_t inuit_focus_next(const RenderRequest *request, FocusReport *out,
+                         uint32_t current, uint32_t direction, uint32_t scope);
+```
+
+Both lay out the request without reading `pixels` or `stride`. Give each call
+exclusive scratch and a separate writable output. Copy any strings and records
+you need before reusing scratch, even for the next focus query. Read them only
+on `OK`. On `NO_ROOM`, `needed` gives the next scratch capacity to try.
+
+An ID is the index in the core's node array. Node 0 is the screen. Siblings
+occupy consecutive slots; the last sibling's children are assigned slots
+first. IDs survive layout changes, including scrolling, while the tree keeps
+its shape. Discard them when nodes are inserted, removed or reordered. The
+records themselves follow document order, visiting children before siblings.
+`focused` and `current` use 0 for no focus. The caller supplies the focused
+flag independently of the drawing context. Neither query handles a keystroke,
+changes the screen or invokes an action.
+
+`scope` includes the named node and its descendants, or the whole screen for
+0. Direction 0 walks forward and 1 backward, skipping disabled and invisible
+controls. With no current control the walk starts at the first or last eligible
+control. At either boundary, or if the current ID is absent from the scope,
+`OK` with `handled` and `id` both zero leaves the decision to the guest. An
+unknown scope or direction returns `INVALID`.
+
+These three structures align to 4 bytes. All fields are `uint32_t` except
+the four `float` coordinates. Offsets and lengths count bytes.
+
+| Structure | Offset | Fields in order |
+| --- | --- | --- |
+| `ControlExport` (44 bytes) | 0, 4 | `size` (44), `version` (1) |
+| | 8, 12, 16 | `code`, `node` refused, `needed` |
+| | 20, 24, 28 | `records` count, `record_offset` from scratch, `record_size` (64) |
+| | 32, 36, 40 | `text_offset` from scratch, `text_len`, `used` scratch bytes |
+| `ControlRecord` (64 bytes) | 0, 4 | `version` (1), `id` |
+| | 8, 12, 16, 20 | `path_offset`, `path_len`, `key_offset`, `key_len` |
+| | 24, 28, 32 | `role` (1 button, 2 input), `name_offset`, `name_len` |
+| | 36 | `flags`: focused 1, disabled 2, pressed 4, visible 8, combined by bitwise OR |
+| | 40, 44, 48, 52 | `x`, `y`, `w`, `h` in device pixels after ancestor and viewport clipping, all zero if invisible |
+| | 56, 60 | `action_offset`, `action_len` (zero for no event) |
+| `FocusReport` (20 bytes) | 0, 4, 8 | `code`, `node` refused, `needed` |
+| | 12, 16 | `handled` (1 for a match), `id` of the match |
+
+Each string starts at `scratch + text_offset + field_offset` and holds UTF-8
+without a terminator. A label takes precedence over the joined, trimmed text
+inside a button or the placeholder of an input. The key is the fallback.
+An action is the resolved event string. Disabled buttons expose no event.
+
 ## Units
 
 Lengths in the records and in the pages are in device pixels as 32-bit floats.
@@ -123,7 +179,11 @@ The face of a font alone takes 6,784 bytes of that.
 The payload for x86_64 does its floating point in software and has not been
 measured. Lend it 64 KiB until it has been measured in the guest where it
 runs. `cargo run --release -p inuit-abi --example stack -- <bytes> [levels]`
-measures it again on a host.
+measures it again on a host. Append `controls` after `levels` to run just
+the two control queries. On arm64 macOS with rustc 1.98.1, both `20480 0
+controls` (controls, scene and keycap fixtures) and `20480 22 controls`
+passed. Both overflowed at 16,384. These are requested thread stack sizes,
+not exact high-water marks: the system rounds allocations to pages.
 
 ## Working memory
 

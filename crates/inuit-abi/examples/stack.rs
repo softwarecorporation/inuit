@@ -2,15 +2,20 @@
 //! given, to find how much stack the functions need.
 //!
 //! ```text
-//! cargo run --release -p inuit-abi --example stack -- <bytes> [deep]
+//! cargo run --release -p inuit-abi --example stack -- <bytes> [levels] [controls]
 //! ```
+//!
+//! With `controls`, only the two control queries run, `inuit_controls` and
+//! `inuit_focus_next`.
 
 use inuit_abi::{inuit_render, inuit_export_scene, RenderRequest, RenderReport, SceneExport};
+use inuit_abi::{inuit_controls, inuit_focus_next, ControlExport, FocusReport};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let size: usize = args.first().map_or(262_144, |size| size.parse().expect("a number of bytes"));
     let levels: usize = args.get(1).map_or(0, |arg| arg.parse().expect("a number of levels"));
+    let controls_only = args.get(2).is_some_and(|arg| arg == "controls");
     let (font, index) = match std::fs::read("examples/fonts/Geist-Regular.ttf") {
         Ok(bytes) => (bytes, 0),
         Err(_) => (std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").expect("a font"), 0),
@@ -26,6 +31,7 @@ fn main() {
         vec![(nested, "{}".to_string())]
     } else {
         vec![
+            (include_str!("../../../examples/controls/controls.v7.json").to_string(), "{}".to_string()),
             (std::fs::read_to_string("examples/companion/CompanionScreen.inui").map(|_| String::new()).unwrap_or_default(), String::new()),
             (std::fs::read_to_string("examples/scene/scene.v7.json").expect("the fixture"), std::fs::read_to_string("examples/scene/context.json").expect("its context")),
             (std::fs::read_to_string("examples/keycap/keycap.v7.json").expect("the keycap"), std::fs::read_to_string("examples/keycap/selected.json").expect("its context")),
@@ -54,6 +60,17 @@ fn main() {
                 pixels: pixels.as_mut_ptr(),
                 stride: 780 * 4,
             };
+            let mut controls = ControlExport::default();
+            let mut focus = FocusReport::default();
+            // SAFETY: the buffers live across both calls. Only the count survives scratch reuse.
+            unsafe {
+                assert_eq!(inuit_controls(&request, &mut controls, 0), 0);
+                assert_eq!(inuit_focus_next(&request, &mut focus, 0, 1, 0), 0);
+            }
+            if controls_only {
+                println!("{} controls, last focus {}", controls.records, focus.id);
+                continue;
+            }
             let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
             // SAFETY: every buffer is alive and as long as its length says.
             let code = unsafe { inuit_render(&request, &mut report) };
