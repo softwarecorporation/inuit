@@ -18,7 +18,7 @@
 use inuit_core::color::alpha;
 use inuit_core::math::{ceil, floor, sqrt, Rect};
 use inuit_scene::{op, DrawRecord};
-use inuit_text::MaskPage;
+use inuit_text::{MaskPage, RgbaPage};
 
 /// The picture the painter draws into.
 ///
@@ -76,12 +76,13 @@ pub fn coverage(d: f32) -> u32 {
 /// Draws every record in order into the target.
 ///
 /// A record of a kind the painter does not know is skipped.
-pub fn paint(records: &[DrawRecord], pages: &[MaskPage<'_>], target: &mut Target<'_>) {
+pub fn paint(records: &[DrawRecord], pages: &[MaskPage<'_>], images: &[RgbaPage<'_>], target: &mut Target<'_>) {
     let clip = Rect::new(0.0, 0.0, target.width as f32, target.height as f32);
     for record in records {
         match record.op {
             op::RECT => paint_rect(record, clip, target),
             op::BLIT => paint_blit(record, pages, clip, target),
+            op::IMAGE => paint_image(record, images, clip, target),
             _ => {}
         }
     }
@@ -94,6 +95,11 @@ fn bounds(rect: [f32; 4], margin: f32, clip: [f32; 4], target: &Target<'_>) -> (
     let right = (rect[0] + rect[2] + margin).min(clip[0] + clip[2]).min(target.width as f32);
     let bottom = (rect[1] + rect[3] + margin).min(clip[1] + clip[3]).min(target.height as f32);
     (floor(left) as i32, floor(top) as i32, ceil(right) as i32, ceil(bottom) as i32)
+}
+
+/// True when a pixel's centre is inside a clip.
+fn inside(clip: [f32; 4], cx: f32, cy: f32) -> bool {
+    cx >= clip[0] && cx < clip[0] + clip[2] && cy >= clip[1] && cy < clip[1] + clip[3]
 }
 
 fn paint_rect(record: &DrawRecord, _screen: Rect, target: &mut Target<'_>) {
@@ -146,6 +152,35 @@ fn paint_blit(record: &DrawRecord, pages: &[MaskPage<'_>], _screen: Rect, target
             }
             let a = u32::from(mask) * u32::from(alpha(record.color)) / 255;
             blend(target, px, py, record.color, a * 255 / 255);
+        }
+    }
+}
+
+/// Copies a picture into a rectangle. The nearest pixel of the picture is
+/// taken for each pixel of the screen.
+fn paint_image(record: &DrawRecord, images: &[RgbaPage<'_>], _screen: Rect, target: &mut Target<'_>) {
+    let Some(image) = images.get(record.extra as usize) else { return };
+    let [left, top, width, height] = record.rect;
+    let [from_x, from_y, source_width, source_height] = record.detail;
+    if width <= 0.0 || height <= 0.0 || source_width <= 0.0 || source_height <= 0.0 {
+        return;
+    }
+    let (x0, y0, x1, y1) = bounds(record.rect, 0.0, record.clip, target);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
+            if !inside(record.clip, cx, cy) {
+                continue;
+            }
+            let x = from_x + (cx - left) / width * source_width;
+            let y = from_y + (cy - top) / height * source_height;
+            let [red, green, blue, alpha] = inuit_text::rgba(image, x as i32, y as i32);
+            if alpha == 0 {
+                continue;
+            }
+            let color = (u32::from(red) << 24) | (u32::from(green) << 16) | (u32::from(blue) << 8) | u32::from(alpha);
+            // The corners of the picture are rounded like a box's.
+            blend(target, px, py, color, coverage(distance(cx, cy, record.rect, [record.border; 4])));
         }
     }
 }

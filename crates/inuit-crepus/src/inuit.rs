@@ -120,6 +120,29 @@ impl Lower {
 
         match tag {
             "button" => self.button(element, &classes, &known),
+            "img" | "image" => {
+                // A picture names its file, or a binding that holds a file name or
+                // the pixels of the picture.
+                let mut value = json!({ "kind": "image", "style": known["style"].clone() });
+                // The source is written as `src="…"`, `bind:src="{…}"`, or as
+                // `:src="{…}"`, which this parser keeps among the classes.
+                let bound = element
+                    .bindings
+                    .iter()
+                    .find(|binding| binding.prop == "src")
+                    .map(|binding| unquote(&binding.value))
+                    .or_else(|| element.classes.iter().find_map(|class| class.strip_prefix(":src=").map(|value| unquote(value))));
+                let inner = |text: &str| text.trim().trim_start_matches('{').trim_end_matches('}').trim().to_string();
+                match bound {
+                    Some(source) if source.trim_start().starts_with('{') => value["srcBind"] = json!(inner(&source)),
+                    Some(source) => value["src"] = json!(source),
+                    None => value["src"] = json!(""),
+                }
+                if let Some(id) = &element.id {
+                    value["style"]["id"] = json!(id);
+                }
+                Ok(vec![value])
+            }
             "spacer" => Ok(vec![json!({ "kind": "spacer" })]),
             "divider" => Ok(vec![json!({ "kind": "divider", "axis": "column" })]),
             "div" | "view" | "group" | "hstack" | "vstack" | "section" | "list" | "scroll" => {
@@ -220,8 +243,15 @@ impl Lower {
         if let Some(known) = self.oracle.get(&key) {
             return known.clone();
         }
+        let picture = matches!(tag, "img" | "image");
         let child = if TEXT_TAGS.contains(&tag) || tag == "button" { "\"x\"" } else { "spacer" };
-        let template = if classes.is_empty() { format!("{tag}\n  {child}\n") } else { format!("{tag} {classes}\n  {child}\n") };
+        let template = if picture {
+            if classes.is_empty() { format!("{tag} src=\"x\"\n") } else { format!("{tag} src=\"x\" {classes}\n") }
+        } else if classes.is_empty() {
+            format!("{tag}\n  {child}\n")
+        } else {
+            format!("{tag} {classes}\n  {child}\n")
+        };
         let known = match render_template_to_ir(&template, &TemplateContext::new()) {
             Ok(ir) => to_json(&ir).ok().and_then(|json| serde_json::from_str::<Value>(&json).ok()).and_then(|json| json.get("root").and_then(Value::as_array).and_then(|root| root.first()).cloned()),
             Err(_) => None,
@@ -315,6 +345,15 @@ mod tests {
         assert_eq!(chosen["children"][0]["bind"], "title");
         let column: Value = serde_json::from_str(&lower_for_inuit("div\n  span\n    \"x\"\n").unwrap()).unwrap();
         assert_eq!(column["root"][0]["axis"], "column");
+    }
+
+    #[test]
+    fn a_picture_keeps_its_file_or_its_binding_and_its_fit() {
+        let tree: Value = serde_json::from_str(&lower_for_inuit("img src=\"logo.png\" object-cover\nimg :src=\"{logo}\"\n").unwrap()).unwrap();
+        assert_eq!(tree["root"][0]["kind"], "image");
+        assert_eq!(tree["root"][0]["src"], "logo.png");
+        assert_eq!(tree["root"][0]["style"]["objectFit"], "cover");
+        assert_eq!(tree["root"][1]["srcBind"], "logo");
     }
 
     #[test]

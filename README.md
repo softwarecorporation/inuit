@@ -18,8 +18,9 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
 
 The first milestone is reached with the processor alone: Atlas's companion
 screen is drawn from an `.inui` file to a picture and an element tree, and a
-scripted tap prints the JSON line the iOS companion sends. The screen is drawn
-in a window with Metal next. [The architecture](docs/design/architecture.md)
+scripted tap prints the JSON line the iOS companion sends. Pictures are drawn
+from PNG and JPEG files, and a C interface and a payload serve a guest with no
+operating system. The screen is drawn in a window with Metal next. [The architecture](docs/design/architecture.md)
 lists the milestones in order and says what is built.
 
 ## Build and run

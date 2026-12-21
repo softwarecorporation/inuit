@@ -22,7 +22,7 @@
 
 use inuit_core::math::clamp;
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
-use inuit_core::tree::{Align, Axis, Justify, Kind, Node, Role, Screen, Size};
+use inuit_core::tree::{Align, Axis, Edges, Justify, Kind, Node, Role, Screen, Size};
 use inuit_core::math::Rect;
 use inuit_text::{TextLayout, TextMeasurer};
 
@@ -283,6 +283,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 fixed_width.or(fixed(style.width)).unwrap_or(0.0),
                 fixed_height.or(fixed(style.height)).unwrap_or(0.0),
             ),
+            Kind::Image => {
+                let (width, height) = self.text.image_size(&node.src).unwrap_or((0.0, 0.0));
+                (fixed_width.unwrap_or(width), fixed_height.unwrap_or(height))
+            }
             Kind::Divider => {
                 let thickness = if style.border_width > 0.0 { style.border_width } else { 1.0 };
                 if node.axis == Axis::Row {
@@ -356,7 +360,100 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         Ok((w, h))
     }
 
-    /// What a child is offered across the main axis of its stack.
+    /// Lays out a row that wraps: its children go on one line until the room
+    /// runs out, and the rest continue on the next line.
+    #[allow(clippy::too_many_arguments)]
+    fn wrapped(
+        &mut self,
+        node: Node<'p>,
+        index: u32,
+        plan: &[Child],
+        sizes: &[(f32, f32)],
+        room: f32,
+        inner_cross: Option<f32>,
+        fixed: (f32, Option<f32>),
+        x: f32,
+        y: f32,
+        clip: Option<Rect>,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<(f32, f32), Full> {
+        let style = node.style;
+        let padding = style.padding;
+        let count = plan.len();
+        let horizontal = scratch.alloc_slice::<f32>(count)?;
+        let vertical = scratch.alloc_slice::<f32>(count)?;
+        for (position, child) in plan.iter().enumerate() {
+            let margins = self.node(child.index).map_or(Edges::ZERO, |node| node.style.margin);
+            horizontal[position] = margins.horizontal();
+            vertical[position] = margins.vertical();
+        }
+        let main_of = |position: usize| sizes[position].0 + horizontal[position];
+        let across_of = |position: usize| sizes[position].1 + vertical[position];
+        // Each line is the position of its first child, how many children it has,
+        // and its height.
+        let mut lines = ScratchVec::<(usize, usize, f32)>::new(scratch)?;
+        let (mut first, mut used, mut tallest) = (0usize, 0.0f32, 0.0f32);
+        for position in 0..plan.len() {
+            if position > first && used + main_of(position) > room + 0.01 {
+                lines.push(scratch, (first, position - first, tallest))?;
+                (first, used, tallest) = (position, 0.0, 0.0);
+            }
+            if position > first {
+                used += node.spacing;
+            }
+            used += main_of(position);
+            tallest = tallest.max(across_of(position));
+        }
+        lines.push(scratch, (first, plan.len() - first, tallest))?;
+        let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + node.spacing * gaps(lines.len());
+        let cross = inner_cross.unwrap_or(content);
+        let rect = Rect::new(x, y, fixed.0.max(0.0), fixed.1.unwrap_or(cross + padding.vertical()).max(0.0));
+        let children_clip = if style.clip { clip.map_or(Some(rect), |outer| outer.intersect(rect)) } else { clip };
+        if !style.clip && inner_cross.is_some_and(|room| content > room + 0.5) {
+            self.warn(index, WarningKind::Overflows, scratch)?;
+        }
+        let mut top = 0.0f32;
+        for (first, count, tallest) in lines.as_slice().iter().copied() {
+            let count = count.max(1);
+            let used = (first..first + count).map(main_of).sum::<f32>();
+            let leftover = (room - used - node.spacing * gaps(count)).max(0.0);
+            let mut cursor = match node.justify {
+                Justify::Start | Justify::Between => 0.0,
+                Justify::Center => leftover / 2.0,
+                Justify::End => leftover,
+            };
+            let gap = match node.justify {
+                Justify::Between if count > 1 => ((room - used) / (count as f32 - 1.0)).max(node.spacing),
+                _ => node.spacing,
+            };
+            for position in first..first + count {
+                let child_node = self.node(plan[position].index).ok_or(Full { needed: 0 })?;
+                let margins = child_node.style.margin;
+                let across = across_of(position);
+                let align = child_node.style.align_self.unwrap_or(node.align);
+                let (across_constraint, offset) = match align {
+                    Align::Stretch => (Constraint::Fixed((tallest - margins.vertical()).max(0.0)), margins.top),
+                    Align::Start => (Constraint::AtMost((tallest - margins.vertical()).max(0.0)), margins.top),
+                    Align::Center => (Constraint::AtMost((tallest - margins.vertical()).max(0.0)), (tallest - across) / 2.0 + margins.top),
+                    Align::End => (Constraint::AtMost((tallest - margins.vertical()).max(0.0)), tallest - across + margins.top),
+                };
+                self.place(
+                    plan[position].index,
+                    Constraint::Fixed(sizes[position].0),
+                    across_constraint,
+                    rect.x + padding.left + cursor + margins.left,
+                    rect.y + padding.top + top + offset,
+                    children_clip,
+                    scratch,
+                )?;
+                cursor += main_of(position) + gap;
+            }
+            top += tallest + node.spacing;
+        }
+        Ok((rect.w, rect.h))
+    }
+
+    /// The size a child asks for across the main axis of its stack.
     ///
     /// A child that names its own size gets it. A child that is stretched gets
     /// the full width or height of the stack. Any other child gets as much room
@@ -420,7 +517,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 Some(size) => size,
                 None => {
                     let cross = self.cross(child, node, inner_cross);
-                    let size = self.measure(child_index, width_of(axis, Constraint::Content, cross), height_of(axis, Constraint::Content, cross), scratch)?;
+                    // A row gives a child the room that is left in it, so that text
+                    // wraps inside a row as it does inside a column.
+                    let left = inner_main.map(|room| (room - used - node.spacing * gaps(count)).max(0.0));
+                    let main = match axis {
+                        Axis::Row => left.map_or(Constraint::Content, Constraint::AtMost),
+                        Axis::Column => Constraint::Content,
+                    };
+                    let size = self.measure(child_index, width_of(axis, main, cross), height_of(axis, main, cross), scratch)?;
                     along(size, axis)
                 }
             };
@@ -470,6 +574,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let margins = child_node.style.margin;
             used += along(size, axis) + if row { margins.horizontal() } else { margins.vertical() };
             cross_content = cross_content.max(across(size, axis) + if row { margins.vertical() } else { margins.horizontal() });
+        }
+        // A row that has no room continues on a second line.
+        if node.style.wrap && row {
+            if let Some(room) = inner_main {
+                let (fixed_w, fixed_h) = (width.unwrap_or(room + padding.horizontal()), height);
+                let size = self.wrapped(node, index, plan, sizes, room, inner_cross, (fixed_w, fixed_h), x, y, clip, scratch)?;
+                return Ok(size);
+            }
         }
         let content_main = used + node.spacing * gaps(count);
         let main = inner_main.unwrap_or(content_main);
@@ -544,5 +656,6 @@ pub fn role_name(role: Role) -> &'static str {
         Role::List => "list",
         Role::ListItem => "listItem",
         Role::Input => "input",
+        Role::Image => "image",
     }
 }

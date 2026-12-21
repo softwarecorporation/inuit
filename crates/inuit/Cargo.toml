@@ -19,6 +19,7 @@ path = "src/bin/companion.rs"
 [dependencies]
 inuit-core = { path = "../inuit-core" }
 inuit-crepus = { path = "../inuit-crepus" }
+inuit-image = { path = "../inuit-image" }
 inuit-layout = { path = "../inuit-layout" }
 inuit-scene = { path = "../inuit-scene" }
 inuit-soft = { path = "../inuit-soft" }

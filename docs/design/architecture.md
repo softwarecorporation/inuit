@@ -19,9 +19,28 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-soft` | The painter that fills pixels with the processor alone | Yes |
 | `inuit-crepus` | The lowering of an `.inui` file on a host, through Crepuscularity's parser | No: it needs Crepuscularity |
 | `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
+| `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
+| `inuit-abi` | One C function over the five crates above, for a guest that is not written in Rust | Yes |
 
 A graphics-processor backend and a window layer come next, in `inuit-gpu` and
 `inuit-window`. Neither is built yet.
+A guest calls the core through `inuit-abi`. The crate `inuit-payload` packs it
+as one static library, and `scripts/inuit-payload.sh` turns that into a flat
+payload with a manifest. The payload needs nothing from outside: it has no
+undefined symbol. It is not free of relocations, though. Rust keeps tables of
+pointers in its data, so the payload built on 2026-12-21 holds 1,303 words that
+must be set to the payload's base address plus an addend. The manifest lists
+them in a file of pairs for the packager to apply where the payload is bound.
+After that 20,952 bytes can be read-only, and 8 bytes stay writable, which the
+core writes only if it panics, and it is written never to panic.
+
+One function, `inuit_render`, takes
+a structure in the layout of a C structure: the View IR and the JSON object that
+binds it, the size of the screen and its scale, a font file and the face to draw
+with, the working memory, and the pixels with their stride. It reads the screen,
+lays it out, draws it with the processor and fills the pixels. It returns a code
+and a report that names the node it refused, or how much working memory it
+needed. Glyph masks are kept in the working memory, one page for each.
 
 ## The rules of the core
 
@@ -100,19 +119,27 @@ the processor alone.
    it. It resolves every `if`, every `forEach` and every bound text, and refuses
    an expression that is not a plain name. It draws stacks, text, buttons,
    spacers, dividers, scrolling boxes, lists, and an input with its value or its
-   placeholder. It refuses any other kind of node by name. Typing into an input
-   is not handled yet.
+   placeholder, and a picture. It refuses any other kind of node by name.
+   Typing into an input is not handled yet.
 4. **Layout.** `inuit-layout` gives every node a rectangle. A stack lays its
    children along one axis with a gap. A child keeps a size it names, grows to
    share the room left over, or takes the size of its content. Text wraps at the
-   width offered to it, and breaks inside a word that is longer than a line.
+   width offered to it, wherever it lies, and breaks inside a word that is
+   longer than a line. A row that is told to wrap continues on a second line
+   when it has no room.
 5. **Text.** `inuit-text` works in two stages. Shaping turns each character into
    a glyph and an advance. Line breaking decides where each line ends. A mask is
    then made from the glyph's outline: four scans inside every pixel row give an
    exact coverage along each scan.
-6. **The scene.** `inuit-scene` writes the drawing records, a box before
+6. **Pictures.** A picture comes from a file beside the screen, from a data
+   address that holds it as base64 text, or from pixels the context holds. A PNG
+   or a JPEG file is read by `inuit-image` without an operating system. The
+   picture is placed in its box in one of three ways: stretched to fill the box,
+   enlarged to cover the box with its middle kept, or shrunk to fit inside the
+   box and centred. Its corners are rounded when the node names a radius.
+7. **The scene.** `inuit-scene` writes the drawing records, a box before
    everything inside it.
-7. **Drawing.** A backend draws the records: the processor with `inuit-soft`,
+8. **Drawing.** A backend draws the records: the processor with `inuit-soft`,
    or a graphics processor with its own backend.
 
 A script replays input on the laid-out screen. A tap is taken at the centre of
@@ -131,10 +158,14 @@ nearest node above it that reports an event gives its event string.
    compositor through DRM and KMS.
 4. **Reach phones.** The same screen on iOS and Android, with the platform's
    own font service beside Inuit's own.
-5. **Serve Space.** A narrow C interface over the core, glyph masks prepared
-   beforehand for the guest, and a check against a screen of Space's own.
-6. **Draw everything a template can describe.** Images, scrolling, fields,
-   shadows and full shaping of text with OpenType.
+5. **Serve Space.** A narrow C interface over the core, a payload and its
+   manifest are written and built. The payload has not been run in a guest,
+   and its base-relative fixups are applied by Space's packager or removed
+   from the code. A check against a screen of Space's own inside the guest is
+   still to do.
+6. **Draw everything a template can describe.** Scrolling, fields, shadows and
+   full shaping of text with OpenType. Pictures are drawn; a PNG that is
+   interlaced or has 16-bit samples is refused by name.
 7. **Keep a steady frame.** Reuse the previous frame's layout and records when
    a hash of the inputs shows that nothing changed, and cache stable parts of a
    picture the way WebRender does.
