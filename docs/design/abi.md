@@ -223,10 +223,8 @@ capture and edits nothing, even on Escape.
 
 `tests/keys.rs` compares the window's `ScreenFrames` callback lines with
 the guest stream, dropping only the caller-owned change ID, key and path.
-To run that extra test without linking a window into the guest, use the file
-as an integration test with `--cfg window_parity` and the host dependencies
-`inuit`, `inuit-window`, `serde_json` and `inuit-abi`. The ordinary ABI test
-also checks the same six lines against literals.
+`cargo test -p inuit-abi --test keys` runs this comparison and checks the
+same six lines against literals. Only tests depend on the window crates.
 
 ## Units
 
@@ -238,7 +236,17 @@ text of a field are byte offsets where a character of UTF-8 starts.
 
 ## Stack
 
-`inuit_key` needs no screen traversal. On arm64 macOS with rustc 1.98.1,
+`inuit_key` needs no screen traversal. In the `x86_64-unknown-none` release
+payload built with rustc 1.98.1, the deepest write for one flat field was
+560 bytes below the stack top, including the return address. A probe built
+for that target called the relocated payload under Rosetta on macOS. It
+switched to a 128 KiB stack before the call. Filling it with `0x5a` and
+then `0xa5` gave the same depths: 360 bytes for a modifier, 448 for
+Shift+Tab, Ctrl+Space, Shift+Meta+K, Shift+Left and Escape cancellation,
+480 for capturing Shift+Meta+К (Cyrillic), and 560 for AltGr, a multi-scalar
+commit and Backspace.
+
+On arm64 macOS with rustc 1.98.1,
 the release build touched at most 536 bytes for one flat field. Shift+Tab,
 Ctrl+Space, Shift+Meta+K and Shift+Left touched 496 bytes each, a modifier
 400, and AltGr, a multi-scalar commit and Backspace 536 each. Run
@@ -255,8 +263,8 @@ itself for the children of a node, so a screen nested more deeply needs more
 stack, and no more than that limit allows. The face of a font alone takes
 6,784 bytes of that.
 
-The payload for x86_64 does its floating point in software and has not been
-measured. Lend it 64 KiB until it has been measured in the guest where it
+The x86_64 renderer does its floating point in software and its stack has not
+been measured. Lend it 64 KiB until it has been measured in the guest where it
 runs. `cargo run --release -p inuit-abi --example stack -- <bytes> [levels]`
 measures it again on a host. Append `controls` after `levels` to run just
 the two control queries. On arm64 macOS with rustc 1.98.1, both `20480 0

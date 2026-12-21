@@ -13,4 +13,7 @@ inuit-soft = { path = "../inuit-soft" }
 inuit-text = { path = "../inuit-text" }
 
 [dev-dependencies]
+inuit = { path = "../inuit" }
 inuit-scene = { path = "../inuit-scene" }
+inuit-window = { path = "../inuit-window" }
+serde_json.workspace = true

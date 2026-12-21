@@ -278,11 +278,14 @@ dependencies = [
 name = "inuit-abi"
 version = "0.1.0"
 dependencies = [
+ "inuit",
  "inuit-core",
  "inuit-layout",
  "inuit-scene",
  "inuit-soft",
  "inuit-text",
+ "inuit-window",
+ "serde_json",
 ]
 
 [[package]]

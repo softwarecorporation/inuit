@@ -1,5 +1,4 @@
-//! Run the same file with the window dependencies for live parity (see abi.md).
-#![allow(unexpected_cfgs)]
+//! Compare guest events with the callbacks of the same screen in a window.
 use inuit_abi::*;
 use std::mem::{MaybeUninit, offset_of};
 
@@ -182,7 +181,6 @@ fn shift_left_and_altgr_replace_a_scalar() {
     send(&e, INVALID);
 }
 
-#[cfg(window_parity)]
 #[test]
 fn matches_window_callbacks_in_order() {
     use inuit::{Host, ScreenFrames};
