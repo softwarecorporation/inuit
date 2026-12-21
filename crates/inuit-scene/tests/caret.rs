@@ -76,3 +76,22 @@ fn a_caret_and_a_selection_are_drawn_as_records_over_the_field() {
     assert_eq!(layout.nodes[1].caret, None);
     assert_eq!(records.len(), 2 + 5, "no caret is drawn for an input that has not the focus");
 }
+
+/// The caret after a character stands where the glyph of the character after
+/// it starts. A font kerns some pairs, so that place is not the advance of the
+/// character alone.
+#[test]
+fn a_caret_stands_where_the_next_glyph_starts() {
+    // Geist kerns the pair of A and V, so V starts before one A after the left.
+    let (_, layout, _) = draw(r##"{"query":"AV", "inuit":{"fields":{"#0":{"caret":1,"anchor":0}}}}"##);
+    let node = &layout.nodes[1];
+    let text = node.text.as_ref().unwrap();
+    assert_eq!(node.caret.unwrap().x, node.text_origin.0 + text.glyphs[1].x, "the caret after f stands where i starts");
+    // At the end of the text the caret stands after the last glyph.
+    let (_, layout, _) = draw(r##"{"query":"fi","inuit":{"fields":{"#0":{"caret":2,"anchor":0}}}}"##);
+    let node = &layout.nodes[1];
+    let text = node.text.as_ref().unwrap();
+    let last = text.glyphs[1];
+    let after = node.caret.unwrap().x - node.text_origin.0;
+    assert!(after > last.x, "the caret stands past the last glyph: {after}");
+}

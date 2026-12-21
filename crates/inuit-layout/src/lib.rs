@@ -558,13 +558,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let (mut caret, mut shift) = (None, 0.0f32);
         if node.kind == Kind::Input {
             if let Some(held) = node.caret {
-                let caret_x = self.pen_after(index, &node, held.selection.caret, scratch)?;
+                let caret_x = self.pen_after(index, &node, &laid, held.selection.caret, scratch)?;
                 shift = (caret_x - inner_w).max(0.0);
-                let anchor_x = self.pen_after(index, &node, held.selection.anchor, scratch)? - shift;
+                let anchor_x = self.pen_after(index, &node, &laid, held.selection.anchor, scratch)? - shift;
                 let marked = match held.marked {
                     Some((start, end)) => {
-                        let from = self.pen_after(index, &node, start, scratch)? - shift;
-                        let to = self.pen_after(index, &node, end, scratch)? - shift;
+                        let from = self.pen_after(index, &node, &laid, start, scratch)? - shift;
+                        let to = self.pen_after(index, &node, &laid, end, scratch)? - shift;
                         Some((from, to))
                     }
                     None => None,
@@ -588,27 +588,35 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 
     /// Where the pen is after the first `at` bytes of `text`, in device pixels.
     ///
-    /// The width of a text leaves out the spaces at its end, so the text is
-    /// measured with a letter after it, whose own width is taken off again.
-    fn pen_after(&mut self, index: u32, node: &Node<'_>, at: usize, scratch: &mut Scratch<'a>) -> Result<f32, Full> {
+    /// Where the character at `at` has a glyph, the pen stands where that glyph
+    /// starts, with the kerning of the pair before it applied. A space, a tab,
+    /// a newline or the end of the text has no glyph: there the text before is
+    /// measured once more with a control character after it, which has no
+    /// advance and no pair kerning, so the width measured is where the pen
+    /// stands. The width of a text alone would not do: it leaves out the
+    /// spaces at its end.
+    fn pen_after(&mut self, index: u32, node: &Node<'_>, laid: &TextLayout<'_>, at: usize, scratch: &mut Scratch<'a>) -> Result<f32, Full> {
         let text = node.text;
-        let (px, weight, family) = (node.style.font_size, node.style.font_weight, node.style.family);
         let at = boundary(text, at);
         let memo = self.memo.get_mut(index as usize);
         if let Some((_, x)) = memo.as_ref().and_then(|m| m.pens.iter().flatten().find(|(pos, _)| *pos == at)) {
             return Ok(*x);
         }
-        let probed = scratch.alloc(at + 1, 1)?;
-        probed[..at].copy_from_slice(text[..at].as_bytes());
-        probed[at] = b'x';
-        let probed = core::str::from_utf8(probed).map_err(|_| Full { needed: at + 1 })?;
-        let with = self.text.measure(probed, px, weight, family, f32::INFINITY, scratch)?.width;
-        let alone = self.text.measure("x", px, weight, family, f32::INFINITY, scratch)?.width;
+        let pen = if let Some(x) = laid.pen_before(text, at) {
+            x
+        } else {
+            let (px, weight, family) = (node.style.font_size, node.style.font_weight, node.style.family);
+            let probed = scratch.alloc(at + 1, 1)?;
+            probed[..at].copy_from_slice(text[..at].as_bytes());
+            probed[at] = 1;
+            let probed = core::str::from_utf8(probed).map_err(|_| Full { needed: at + 1 })?;
+            self.text.measure(probed, px, weight, family, f32::INFINITY, scratch)?.width
+        };
         if let Some(entry) = memo {
             entry.pens.rotate_right(1);
-            entry.pens[0] = Some((at, with - alone));
+            entry.pens[0] = Some((at, pen));
         }
-        Ok(with - alone)
+        Ok(pen)
     }
 
     /// Lays out a row that wraps: its children go on one line until the room
