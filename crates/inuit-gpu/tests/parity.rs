@@ -183,4 +183,10 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
         .frame(ir.as_bytes(), context.as_bytes(), 390.0, 844.0, 2.0)
         .unwrap();
     check(&frame, 780, 1688);
+    // A placeholder is text at half the transparency of its colour. Its ink
+    // must cover what is under it once, on a graphics processor as on the
+    // processor.
+    let placeholder = br#"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search"}]}"#;
+    let frame = host.frame(placeholder, br#"{"query":""}"#, 200.0, 40.0, 2.0).unwrap();
+    check(&frame, 400, 80);
 }

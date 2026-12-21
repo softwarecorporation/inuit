@@ -67,7 +67,7 @@ void main() {
             uint base = frame[page+2];
             if (mask) {
                 uint value = (frame[base + index/4u] >> ((index%4u)*8u)) & 255u;
-                pixel = blend(pixel, color, value * (color & 255u) / 255u);
+                pixel = blend(pixel, color, value);
             } else {
                 pixel = blend(pixel, frame[base + index], coverage(rounded(p, rect, vec4(border))));
             }
