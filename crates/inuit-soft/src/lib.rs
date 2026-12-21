@@ -73,19 +73,44 @@ pub fn coverage(d: f32) -> u32 {
     }
 }
 
-/// Draws every record in order into the target.
+/// Where a record finds the page it copies.
+pub trait PageSource {
+    /// The page of glyph masks number `page`, when there is one.
+    fn mask(&self, page: u32) -> Option<MaskPage<'_>>;
+    /// The page of a picture number `page`, when there is one.
+    fn picture(&self, page: u32) -> Option<RgbaPage<'_>>;
+}
+
+/// The pages of one frame: its masks and its pictures.
+impl PageSource for (&[MaskPage<'_>], &[RgbaPage<'_>]) {
+    fn mask(&self, page: u32) -> Option<MaskPage<'_>> {
+        self.0.get(page as usize).copied()
+    }
+    fn picture(&self, page: u32) -> Option<RgbaPage<'_>> {
+        self.1.get(page as usize).copied()
+    }
+}
+
+/// Draws every record in order into the target, taking each page from `pages`.
 ///
 /// A record of a kind the painter does not know is skipped.
-pub fn paint(records: &[DrawRecord], pages: &[MaskPage<'_>], images: &[RgbaPage<'_>], target: &mut Target<'_>) {
+pub fn paint_from(records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>) {
     let clip = Rect::new(0.0, 0.0, target.width as f32, target.height as f32);
     for record in records {
         match record.op {
             op::RECT => paint_rect(record, clip, target),
             op::BLIT => paint_blit(record, pages, clip, target),
-            op::IMAGE => paint_image(record, images, clip, target),
+            op::IMAGE => paint_image(record, pages, clip, target),
             _ => {}
         }
     }
+}
+
+/// Draws every record in order into the target.
+///
+/// A record of a kind the painter does not know is skipped.
+pub fn paint(records: &[DrawRecord], pages: &[MaskPage<'_>], images: &[RgbaPage<'_>], target: &mut Target<'_>) {
+    paint_from(records, &(pages, images), target)
 }
 
 /// The rows and columns of the target a record can touch, with the clip.
@@ -132,8 +157,8 @@ fn paint_rect(record: &DrawRecord, _screen: Rect, target: &mut Target<'_>) {
     }
 }
 
-fn paint_blit(record: &DrawRecord, pages: &[MaskPage<'_>], _screen: Rect, target: &mut Target<'_>) {
-    let Some(page) = pages.get(record.extra as usize) else { return };
+fn paint_blit(record: &DrawRecord, pages: &impl PageSource, _screen: Rect, target: &mut Target<'_>) {
+    let Some(page) = pages.mask(record.extra) else { return };
     let (x0, y0, x1, y1) = bounds(record.rect, 0.0, record.clip, target);
     let [left, top] = [record.rect[0] as i32, record.rect[1] as i32];
     for py in y0..y1 {
@@ -146,7 +171,7 @@ fn paint_blit(record: &DrawRecord, pages: &[MaskPage<'_>], _screen: Rect, target
             if !inside_clip {
                 continue;
             }
-            let mask = inuit_text::sample(page, record.detail[0] as i32 + px - left, record.detail[1] as i32 + py - top);
+            let mask = inuit_text::sample(&page, record.detail[0] as i32 + px - left, record.detail[1] as i32 + py - top);
             if mask == 0 {
                 continue;
             }
@@ -158,8 +183,8 @@ fn paint_blit(record: &DrawRecord, pages: &[MaskPage<'_>], _screen: Rect, target
 
 /// Copies a picture into a rectangle. The nearest pixel of the picture is
 /// taken for each pixel of the screen.
-fn paint_image(record: &DrawRecord, images: &[RgbaPage<'_>], _screen: Rect, target: &mut Target<'_>) {
-    let Some(image) = images.get(record.extra as usize) else { return };
+fn paint_image(record: &DrawRecord, pages: &impl PageSource, _screen: Rect, target: &mut Target<'_>) {
+    let Some(image) = pages.picture(record.extra) else { return };
     let [left, top, width, height] = record.rect;
     let [from_x, from_y, source_width, source_height] = record.detail;
     if width <= 0.0 || height <= 0.0 || source_width <= 0.0 || source_height <= 0.0 {
@@ -174,7 +199,7 @@ fn paint_image(record: &DrawRecord, images: &[RgbaPage<'_>], _screen: Rect, targ
             }
             let x = from_x + (cx - left) / width * source_width;
             let y = from_y + (cy - top) / height * source_height;
-            let [red, green, blue, alpha] = inuit_text::rgba(image, x as i32, y as i32);
+            let [red, green, blue, alpha] = inuit_text::rgba(&image, x as i32, y as i32);
             if alpha == 0 {
                 continue;
             }

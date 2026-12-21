@@ -20,7 +20,9 @@ The first two milestones are reached. Rover's companion screen is drawn from an
 `.inui` file to a picture and an element tree, and a scripted tap prints the
 JSON line the iOS companion sends. Pictures are drawn from PNG and JPEG files,
 and a C interface and a payload serve a guest with no operating system: Space
-ran that payload in such a guest and drew all of its templates with it. The
+ran that payload in such a guest and drew all of its templates with it. A
+guest can also have the scene of a screen described for a device of its own,
+and can paint any list of records with the processor. The
 same screen now shows in a window on macOS, drawn with Metal, and a test
 compares that picture with the picture of the processor, pixel by pixel.
 [The architecture](docs/design/architecture.md) lists the milestones in order

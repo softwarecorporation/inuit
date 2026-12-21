@@ -123,7 +123,7 @@ fn a_button_beside_another_is_as_wide_as_its_label_and_fills_only_when_it_is_tol
     let Some((_, layout)) = laid(ir, "{}", 300.0, 100.0) else { return };
     // The buttons come first and the labels after them, each in its own order.
     let (one, two, three) = (layout.nodes[2].rect, layout.nodes[3].rect, layout.nodes[4].rect);
-    let (label_one, label_two, label_three) = (layout.nodes[7].text.unwrap(), layout.nodes[6].text.unwrap(), layout.nodes[5].text.unwrap());
+    let (label_one, label_two) = (layout.nodes[7].text.unwrap(), layout.nodes[6].text.unwrap());
     assert!((one.w - (label_one.width + 16.0)).abs() < 0.5, "the first button is as wide as its label and its padding: {one:?}");
     assert!((one.h - (label_one.height + 16.0)).abs() < 0.5, "and as tall: {one:?}");
     assert!((two.x - (one.right() + 8.0)).abs() < 0.01, "the second button follows the first and is not squeezed: {two:?}");

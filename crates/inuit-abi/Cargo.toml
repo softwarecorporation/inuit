@@ -10,3 +10,6 @@ inuit-layout = { path = "../inuit-layout" }
 inuit-scene = { path = "../inuit-scene" }
 inuit-soft = { path = "../inuit-soft" }
 inuit-text = { path = "../inuit-text" }
+
+[dev-dependencies]
+inuit-scene = { path = "../inuit-scene" }

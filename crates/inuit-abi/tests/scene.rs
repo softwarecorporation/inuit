@@ -1,0 +1,283 @@
+//! The scene of a screen as a guest's device reads it: the export describes
+//! the records and the pages, the processor paints them again to the same
+//! pixels, and a list of records a caller made is painted without a screen.
+//!
+//! The screen needs a font. The tests do nothing where no font can be read.
+
+use inuit_abi::{inuit_export_scene, inuit_paint, inuit_render, PageExport, PaintRequest, RenderReport, RenderRequest, SceneExport, INVALID, MASK, OK, PICTURE, SCENE_VERSION};
+
+const SCREEN: &str = include_str!("../../../examples/scene/scene.v7.json");
+const CONTEXT: &str = include_str!("../../../examples/scene/context.json");
+
+/// A font file, with the face to draw with.
+fn font() -> Option<(Vec<u8>, u32)> {
+    std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").ok().map(|bytes| (bytes, 0))
+}
+
+/// Everything a call needs for the fixture screen, at 160 by 140 pixels.
+struct Fixture {
+    font: Vec<u8>,
+    scratch: Vec<u8>,
+    pixels: Vec<u8>,
+}
+
+impl Fixture {
+    /// A fixture with working memory of `scratch` bytes.
+    fn new(scratch: usize) -> Option<Self> {
+        let (font, _) = font()?;
+        Some(Self { font, scratch: vec![0u8; scratch], pixels: vec![0u8; 160 * 140 * 4] })
+    }
+
+    fn request(&mut self) -> RenderRequest {
+        RenderRequest {
+            view_ir: SCREEN.as_ptr(),
+            view_ir_len: SCREEN.len() as u32,
+            context: CONTEXT.as_ptr(),
+            context_len: CONTEXT.len() as u32,
+            width: 160.0,
+            height: 140.0,
+            scale: 1.0,
+            font: self.font.as_ptr(),
+            font_len: self.font.len() as u32,
+            font_index: 0,
+            scratch: self.scratch.as_mut_ptr(),
+            scratch_len: self.scratch.len() as u32,
+            pixels: self.pixels.as_mut_ptr(),
+            stride: 160 * 4,
+        }
+    }
+
+    /// Draws the screen with `inuit_render` and gives the report and the pixels.
+    fn draw(&mut self) -> (u32, RenderReport, Vec<u8>) {
+        let request = self.request();
+        let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+        // SAFETY: every buffer is alive and as long as its length says.
+        let code = unsafe { inuit_render(&request, &mut report) };
+        (code, report, self.pixels.clone())
+    }
+}
+
+/// The blue, green, red and unused bytes of the pixel at `x` and `y`.
+fn pixel(pixels: &[u8], x: usize, y: usize) -> [u8; 4] {
+    let at = (y * 160 + x) * 4;
+    [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
+}
+
+/// The pixels of the fixture screen that name each thing it draws.
+const PLACES: [(&str, usize, usize, [u8; 4]); 9] = [
+    ("the background", 4, 4, [0xf5, 0xf4, 0xf4, 0xff]),
+    ("outside a rounded corner", 17, 17, [0xf5, 0xf4, 0xf4, 0xff]),
+    ("the border along the top", 40, 17, [0x33, 0x33, 0xcc, 0xff]),
+    ("the border along the left", 16, 32, [0x33, 0x33, 0xcc, 0xff]),
+    ("the middle of the box, which the wider child fills", 40, 32, [0x00, 0xcc, 0xff, 0xff]),
+    ("the last pixel the clip leaves", 63, 32, [0x00, 0xcc, 0xff, 0xff]),
+    ("the pixel after the clip", 64, 32, [0xf5, 0xf4, 0xf4, 0xff]),
+    ("the top left pixel of the picture, which is red", 24, 94, [0x00, 0x00, 0xff, 0xff]),
+    ("the corner of the picture, which its circle leaves out", 16, 86, [0xf5, 0xf4, 0xf4, 0xff]),
+];
+
+#[test]
+fn the_fixture_is_drawn_through_the_c_interface() {
+    let Some(mut fixture) = Fixture::new(512 * 1024) else { return };
+    let (code, report, pixels) = fixture.draw();
+    assert_eq!((code, report.code, report.records, report.warnings), (OK, OK, 10, 0));
+    for (what, x, y, expected) in PLACES {
+        assert_eq!(pixel(&pixels, x, y), expected, "{what} at ({x}, {y})");
+    }
+}
+
+#[test]
+fn the_exported_scene_is_painted_to_the_same_pixels() {
+    let Some(mut fixture) = Fixture::new(512 * 1024) else { return };
+    let (code, _, drawn) = fixture.draw();
+    assert_eq!(code, OK);
+    let request = fixture.request();
+    let mut export = empty();
+    // SAFETY: every buffer is alive and as long as its length says.
+    assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, OK);
+    assert_eq!((export.size, export.version), (68, SCENE_VERSION));
+    assert_eq!((export.width, export.height, export.scale), (160, 140, 1.0));
+    assert_eq!((export.records, export.record_size, export.page_size), (10, 64, 32));
+    // A page of glyph masks for "Hello", and one page for the picture.
+    assert!(export.masks >= 1, "{} pages of masks", export.masks);
+    assert_eq!(export.pictures, 1);
+    let used = export.used as usize;
+    assert!(used > 0 && used <= fixture.scratch.len(), "the scene used {used} bytes");
+
+    // Every record and every page lies inside the working memory.
+    let scratch = &fixture.scratch;
+    let records = &scratch[export.record_offset as usize..][..export.records as usize * 64];
+    let descriptions = &scratch[export.page_offset as usize..][..(export.masks + export.pictures) as usize * 32];
+    for at in 0..descriptions.len() / 32 {
+        let description: PageExport = read_page(&descriptions[at * 32..]);
+        let end = description.offset as usize + description.length as usize;
+        assert!(end <= export.used as usize, "page {at} ends at {end}");
+        let last = at == descriptions.len() / 32 - 1;
+        assert_eq!(description.format, if last { PICTURE } else { MASK });
+        assert_eq!(description.stride as u64 * description.height as u64 <= description.length as u64, true);
+    }
+
+    // The processor paints the described scene, from the working memory and
+    // nothing else, to the pixels `inuit_render` drew.
+    let mut painted = vec![0u8; 160 * 140 * 4];
+    let paint = PaintRequest {
+        records: records.as_ptr(),
+        records_len: records.len() as u32,
+        pages: descriptions.as_ptr() as *const PageExport,
+        masks: export.masks,
+        pictures: export.pictures,
+        base: scratch.as_ptr(),
+        base_len: scratch.len() as u32,
+        pixels: painted.as_mut_ptr(),
+        stride: 160 * 4,
+        width: 160,
+        height: 140,
+    };
+    let mut count = 0;
+    // SAFETY: every pointer names bytes inside the buffers it was taken from.
+    assert_eq!(unsafe { inuit_paint(&paint, &mut count) }, OK);
+    assert_eq!(count, 10);
+    assert_eq!(painted, drawn);
+}
+
+/// Reads a page description out of the working memory.
+fn read_page(bytes: &[u8]) -> PageExport {
+    let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    PageExport { format: word(0), width: word(4), height: word(8), stride: word(12), offset: word(16), length: word(20), reserved: word(24), reserved_again: word(28) }
+}
+
+fn empty() -> SceneExport {
+    SceneExport { size: 0, version: 0, code: 0, node: 0, needed: 0, width: 0, height: 0, scale: 0.0, records: 0, record_offset: 0, record_size: 0, masks: 0, pictures: 0, page_offset: 0, page_size: 0, used: 0, warnings: 0 }
+}
+
+/// A scene a caller made: a clipped rounded rectangle with a border, a glyph
+/// and a picture. Nothing in it comes from a screen.
+struct Made {
+    records: [inuit_scene::DrawRecord; 3],
+    bytes: Vec<u8>,
+    pages: [PageExport; 2],
+}
+
+impl Made {
+    fn new() -> Self {
+        use inuit_scene::{op, DrawRecord};
+        let record = |op: u32, color: u32, rect: [f32; 4], clip: [f32; 4], detail: [f32; 4], extra: u32, border: f32| DrawRecord { op, color, rect, clip, detail, extra, border };
+        let records = [
+            // A blue rounded rectangle with a red border, cut off at its middle.
+            record(op::RECT, 0x3366_ccff, [10.0, 10.0, 40.0, 30.0], [10.0, 10.0, 20.0, 30.0], [6.0; 4], 0xcc33_33ff, 2.0),
+            // A glyph three pixels wide and five tall: the letter I.
+            record(op::BLIT, 0x2222_22ff, [60.0, 10.0, 3.0, 5.0], [60.0, 10.0, 3.0, 5.0], [0.0, 0.0, 3.0, 5.0], 0, 0.0),
+            // A picture of four pixels, in an eight by eight box.
+            record(op::IMAGE, 0, [70.0, 10.0, 8.0, 8.0], [70.0, 10.0, 8.0, 8.0], [0.0, 0.0, 2.0, 2.0], 0, 0.0),
+        ];
+        let on = |bits: [u8; 3]| bits.map(|bit| if bit == 1 { 255 } else { 0 });
+        let glyph = [on([1, 1, 1]), on([0, 1, 0]), on([0, 1, 0]), on([0, 1, 0]), on([1, 1, 1])].concat();
+        let mut bytes = glyph.clone();
+        bytes.extend_from_slice(&[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]);
+        let pages = [
+            PageExport { format: MASK, width: 3, height: 5, stride: 3, offset: 0, length: glyph.len() as u32, reserved: 0, reserved_again: 0 },
+            PageExport { format: PICTURE, width: 2, height: 2, stride: 8, offset: glyph.len() as u32, length: 16, reserved: 0, reserved_again: 0 },
+        ];
+        Self { records, bytes, pages }
+    }
+
+    /// Paints the scene into a picture, and gives the code, how many records
+    /// were painted, and the pixels.
+    fn paint(&self, pixels: &mut [u8]) -> (u32, u32) {
+        let mut count = 0;
+        let request = PaintRequest {
+            records: self.records.as_ptr() as *const u8,
+            records_len: (self.records.len() * 64) as u32,
+            pages: self.pages.as_ptr(),
+            masks: 1,
+            pictures: 1,
+            base: self.bytes.as_ptr(),
+            base_len: self.bytes.len() as u32,
+            pixels: pixels.as_mut_ptr(),
+            stride: 80 * 4,
+            width: 80,
+            height: 40,
+        };
+        // SAFETY: every buffer is alive and as long as its length says.
+        (unsafe { inuit_paint(&request, &mut count) }, count)
+    }
+}
+
+#[test]
+fn a_list_a_caller_made_is_painted_without_a_screen() {
+    let made = Made::new();
+    let mut pixels = vec![0u8; 80 * 40 * 4];
+    assert_eq!(made.paint(&mut pixels), (OK, 3));
+    let pixel = |x: usize, y: usize| {
+        let at = (y * 80 + x) * 4;
+        [pixels[at], pixels[at + 1], pixels[at + 2]]
+    };
+    assert_eq!(pixel(10, 24), [0x33, 0x33, 0xcc], "the border on the left of the rectangle");
+    assert_eq!(pixel(12, 24), [0xcc, 0x66, 0x33], "the fill inside the border");
+    assert_eq!(pixel(29, 24), [0xcc, 0x66, 0x33], "the last pixel the clip leaves");
+    assert_eq!(pixel(30, 24), [0x00, 0x00, 0x00], "nothing is drawn after the clip");
+    assert_eq!(pixel(10, 10), [0x00, 0x00, 0x00], "the corner outside the rounding");
+
+    // The letter I: its top bar, its stem, and the space beside the stem.
+    assert_eq!(pixel(60, 10), [0x22, 0x22, 0x22], "the top left of the glyph is set");
+    assert_eq!(pixel(61, 12), [0x22, 0x22, 0x22], "the stem of the glyph is set");
+    assert_eq!(pixel(60, 12), [0x00, 0x00, 0x00], "the space beside the stem is clear");
+
+    // The picture's four pixels, each in a corner of its box.
+    assert_eq!(pixel(72, 12), [0x00, 0x00, 0xff], "the top left of the picture is red");
+    assert_eq!(pixel(77, 12), [0x00, 0xff, 0x00], "the top right of the picture is green");
+    assert_eq!(pixel(72, 17), [0xff, 0x00, 0x00], "the bottom left of the picture is blue");
+    assert_eq!(pixel(77, 17), [0xff, 0xff, 0xff], "the bottom right of the picture is white");
+}
+
+#[test]
+fn a_page_outside_its_memory_or_of_another_format_is_refused() {
+    let made = Made::new();
+    let mut pixels = vec![0u8; 80 * 40 * 4];
+    let mut request = PaintRequest {
+        records: made.records.as_ptr() as *const u8,
+        records_len: 3 * 64,
+        pages: made.pages.as_ptr(),
+        masks: 1,
+        pictures: 1,
+        base: made.bytes.as_ptr(),
+        base_len: made.bytes.len() as u32,
+        pixels: pixels.as_mut_ptr(),
+        stride: 80 * 4,
+        width: 80,
+        height: 40,
+    };
+    let mut count = 0;
+    // SAFETY: the buffers are alive; each change below is what is being tested.
+    unsafe {
+        // A base too short for the picture's page.
+        request.base_len = 20;
+        assert_eq!(inuit_paint(&request, &mut count), INVALID);
+        // No pixels.
+        request.base_len = made.bytes.len() as u32;
+        request.pixels = std::ptr::null_mut();
+        assert_eq!(inuit_paint(&request, &mut count), INVALID);
+        // A stride too short for a row.
+        request.pixels = pixels.as_mut_ptr();
+        request.stride = 79 * 4;
+        assert_eq!(inuit_paint(&request, &mut count), INVALID);
+        // A record length that is not a whole number of records.
+        request.stride = 80 * 4;
+        request.records_len = 100;
+        assert_eq!(inuit_paint(&request, &mut count), INVALID);
+    }
+}
+
+#[test]
+fn a_null_pointer_is_refused_by_the_export() {
+    let Some(mut fixture) = Fixture::new(512 * 1024) else { return };
+    let mut request = fixture.request();
+    request.view_ir = std::ptr::null();
+    let mut export = empty();
+    // SAFETY: the null pointer is what is being tested, and the function must
+    // refuse it before it follows any.
+    assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, INVALID);
+    assert_eq!((export.code, export.version), (INVALID, SCENE_VERSION));
+    // SAFETY: a null pointer is what is being tested.
+    assert_eq!(unsafe { inuit_export_scene(std::ptr::null(), &mut export) }, INVALID);
+}

@@ -12,7 +12,9 @@ The contract:
   plus an addend. They are listed in a file beside the payload, for the
   packager to apply where the payload is bound.
 - It needs no memory to be zeroed at load.
-- `inuit_render` is exported, and its offset from the start is in the manifest.
+- The three functions of the C interface, `inuit_render`, `inuit_export_scene`
+  and `inuit_paint`, are exported, and their offsets from the start are in the
+  manifest.
 
 The flat file is the image's loadable parts, from the first to the last. The
 script fails with a message when a rule is broken.
@@ -28,6 +30,10 @@ import struct
 import sys
 
 SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_DYNSYM = 2, 4, 8, 11
+
+# The functions a guest calls. Each must be in the payload, at the offset the
+# manifest names.
+ENTRIES = (b"inuit_render", b"inuit_export_scene", b"inuit_paint")
 SHF_WRITE, SHF_ALLOC = 1, 2
 PT_LOAD, PT_GNU_RELRO = 1, 0x6474E552
 PF_X, PF_W = 1, 2
@@ -135,8 +141,8 @@ def main(image, flat, manifest, compiler):
         if section[1] == SHT_NOBITS and section[2] & SHF_ALLOC and names(section[0]) == ".bss" and section[5]:
             fail(f"the image has {section[5]} bytes of static state code could write")
 
-    # The exported entry, and no symbol left to a loader.
-    entry, undefined = None, []
+    # The exported entries, and no symbol left to a loader.
+    entries, undefined = {}, []
     constants = []
     for section in sections:
         if section[1] not in (SHT_SYMTAB, SHT_DYNSYM) or not section[9]:
@@ -150,26 +156,29 @@ def main(image, flat, manifest, compiler):
             text = data[start : data.index(b"\0", start)]
             if not defined and info & 0xf in (1, 2, 10):
                 undefined.append(text.decode())
-            if text == b"inuit_render" and value:
-                entry = value
+            if text in ENTRIES and value:
+                entries[text.decode()] = value
             if defined and defined < len(sections):
                 place = sections[defined]
                 if place[2] & SHF_ALLOC and place[2] & SHF_WRITE and not any(low <= place[3] and place[3] + place[5] <= high for low, high in guarded):
                     constants.append(text.decode())
     if undefined:
         fail(f"symbols are left to the loader: {sorted(set(undefined))[:8]}")
-    if entry is None:
-        fail("inuit_render is not exported")
+    missing = sorted(name.decode() for name in ENTRIES if name.decode() not in entries)
+    if missing:
+        fail(f"an entry is not exported: {missing}")
 
     start, blob = flatten(program, data)
     end = start + len(blob)
-    # The entry must be the first byte of the function: what lies at the entry's
-    # address in the image is what lies at the entry's offset in the payload.
-    # A program header of ELF64 holds, in order: type, flags, offset in the
-    # file, address in memory, address for the physical memory, then the sizes.
+    # Each entry must be the first byte of its function: what lies at the
+    # entry's address in the image is what lies at the entry's offset in the
+    # payload. A program header of ELF64 holds, in order: type, flags, offset
+    # in the file, address in memory, address for the physical memory, then the
+    # sizes.
     image_at = lambda address: next((data[h[2] + address - h[3] : h[2] + address - h[3] + 16] for h in program if h[0] == PT_LOAD and h[3] <= address < h[3] + h[5]), b"")
-    if image_at(entry) != bytes(blob[entry - start : entry - start + 16]):
-        fail("the entry is not laid out as it is in the image")
+    for name, address in sorted(entries.items()):
+        if image_at(address) != bytes(blob[address - start : address - start + 16]):
+            fail(f"the entry {name} is not laid out as it is in the image")
     open(flat, "wb").write(blob)
     # The fixups as plain pairs: the offset in the payload, and the value the
     # packager adds the base to.
@@ -185,8 +194,8 @@ def main(image, flat, manifest, compiler):
         "size": len(blob),
         "sha256": hashlib.sha256(blob).hexdigest(),
         "alignment": 16,
-        "entry": {"inuit_render": entry - start},
-        "calling_convention": "System V AMD64: RDI is the request, RSI is the report, EAX is the code",
+        "entry": {name: address - start for name, address in sorted(entries.items())},
+        "calling_convention": "System V AMD64: RDI is the request, RSI is the report or the export, EAX is the code. For inuit_paint, RSI receives how many records there are.",
         "fixups": {
             "file": fixup_file,
             "count": len(fixups),
