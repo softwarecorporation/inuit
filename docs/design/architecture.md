@@ -1,0 +1,157 @@
+# The architecture of Inuit
+
+Inuit draws screens that are described in `.inui` files. This document names
+its parts, says how one scene reaches three different drawing backends, and
+lists the milestones in order.
+
+## The parts
+
+Inuit is a set of small crates. The five in the first group build without the
+Rust standard library, use only memory the caller owns, and never call a global
+allocator. They are the parts Space runs inside its guest.
+
+| Crate | What it holds | Without a standard library |
+| --- | --- | --- |
+| `inuit-core` | The arena, a JSON reader, and the reader that turns View IR into a flat list of nodes with every binding resolved | Yes |
+| `inuit-text` | Font metrics, line breaking, and glyph masks made from font outlines | Yes |
+| `inuit-layout` | A rectangle and a clip for every node | Yes |
+| `inuit-scene` | The drawing records, 64 bytes each with no pointer in them | Yes |
+| `inuit-soft` | The painter that fills pixels with the processor alone | Yes |
+| `inuit-crepus` | The lowering of an `.inui` file on a host, through Crepuscularity's parser | No: it needs Crepuscularity |
+| `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
+
+A graphics-processor backend and a window layer come next, in `inuit-gpu` and
+`inuit-window`. Neither is built yet.
+
+## The rules of the core
+
+Space's guest has no operating system, no allocator of its own, and no graphics
+processor. The core keeps five rules for it.
+
+- **The caller owns the memory.** Every call takes a [`Scratch`], an arena over a
+  byte slice the caller provides. A call that runs out of room returns
+  `Full { needed }`, which says how many bytes the arena needed at that moment.
+  The caller retries with a larger slice.
+- **Nothing is allocated behind the caller's back.** The five crates do not
+  link a global allocator. Built for `x86_64-unknown-none`, they ask only for
+  the processor's floating-point routines, `memcpy` and `memcmp`, all of which
+  the compiler's own library provides.
+- **Nothing unwinds.** The core returns an error for every condition it can
+  meet, and names what it refused: a node of a kind it does not draw, an
+  expression that is not a plain name, a field it cannot read.
+- **The records hold no pointers.** A drawing record is 16 words of 32 bits in
+  the layout of a C structure, so a guest written in another language can read
+  it.
+- **Pixels go where the caller says.** The painter writes into a byte slice with
+  a stride the caller gives. A pixel is blue, green, red and an unused byte,
+  which is the 32-bit word `0x00RRGGBB` on a little-endian machine: what a
+  virtio-gpu scanout and a Metal texture of `B8G8R8X8` both expect.
+
+## One interface over Metal, Vulkan and the processor
+
+Every visible thing becomes one `DrawRecord`. A record is one of two kinds.
+
+- A rectangle has a fill, a border and a corner radius for each corner.
+- A blit copies a glyph's mask out of a page of masks and colours it.
+
+Each record also names the rectangle it is confined to. Nothing is drawn outside
+it, so a box that cuts off its content is honoured by every backend in the same
+way.
+
+The same list feeds three backends.
+
+| Backend | Where it runs | State |
+| --- | --- | --- |
+| The processor, `inuit-soft` | Everywhere, and alone in Space's guest | Built and tested |
+| Metal | macOS and iOS | Next |
+| Vulkan | Linux, Windows and Android | Planned |
+
+The processor's painter is the twin of the graphics-processor shader. The
+distance from a point to a rounded rectangle and the coverage of a pixel are
+one function each, written to agree with the same two functions in the shader. A
+test compares the two pictures.
+
+The owner asked for the lowest layer that exists on each system, with as few
+abstractions as possible. Inuit follows that rule in this order.
+
+- On macOS and iOS it calls Metal directly and presents through a Metal layer.
+- On Linux it draws with Vulkan and, where no compositor is in the way, puts a
+  buffer on the screen with the kernel's own DRM and KMS calls.
+- On Windows and Android it draws with Vulkan.
+- A portable graphics library such as wgpu stays an optional fallback for
+  machines where the direct route fails. It is not built.
+
+The software path is also the graphics processor of Space's guest. Space is
+writing processors of its own for Metal and Vulkan commands. Inuit's records are
+in the shape those commands need, and its painter turns them into pixels with
+the processor alone.
+
+## From an `.inui` file to the screen
+
+1. **Lowering.** On a host, `inuit-crepus` reads the `.inui` file with
+   Crepuscularity's parser. Crepuscularity says what each class in the file
+   means. Inuit adds no class of its own. It maps the tags of the format onto
+   kinds of node and keeps parts of a screen that Crepuscularity's View IR
+   leaves out, such as what a button contains.
+2. **View IR.** The result has the shape of View IR version 7, the JSON that
+   `crepus native ir` writes. Space puts the same kind of JSON into its guest,
+   so both consumers meet here.
+3. **Reading.** `inuit-core` reads the View IR with the JSON object that binds
+   it. It resolves every `if`, every `forEach` and every bound text, and refuses
+   an expression that is not a plain name.
+4. **Layout.** `inuit-layout` gives every node a rectangle. A stack lays its
+   children along one axis with a gap. A child keeps a size it names, grows to
+   share the room left over, or takes the size of its content. Text wraps at the
+   width offered to it, and breaks inside a word that is longer than a line.
+5. **Text.** `inuit-text` works in two stages. Shaping turns each character into
+   a glyph and an advance. Line breaking decides where each line ends. A mask is
+   then made from the glyph's outline: four scans inside every pixel row give an
+   exact coverage along each scan.
+6. **The scene.** `inuit-scene` writes the drawing records, a box before
+   everything inside it.
+7. **Drawing.** A backend draws the records: the processor with `inuit-soft`,
+   or a graphics processor with its own backend.
+
+A script replays input on the laid-out screen. A tap is taken at the centre of
+the node a key names. The topmost node under the point is found, and the
+nearest node above it that reports an event gives its event string.
+
+## The milestones
+
+1. **Draw one screen headlessly.** The companion screen of Rover is drawn from
+   an `.inui` file to a PNG, an element tree is printed, and a scripted tap
+   prints the JSON line the iOS companion sends. *Done with the processor
+   alone.*
+2. **Draw the same screen in a window on macOS, with Metal.** The window layer
+   shows the screen, and a test compares the picture of Metal with the picture
+   of the processor.
+3. **Draw on Linux and Windows with Vulkan**, and on a screen without a
+   compositor through DRM and KMS.
+4. **Reach phones.** The same screen on iOS and Android, with the platform's
+   own font service beside Inuit's own.
+5. **Serve Space.** A narrow C interface over the core, glyph masks prepared
+   beforehand for the guest, and a check against a screen of Space's own.
+6. **Draw everything a template can describe.** Images, scrolling, fields,
+   shadows and full shaping of text with OpenType.
+7. **Keep a steady frame.** Reuse the previous frame's layout and records when
+   a hash of the inputs shows that nothing changed, and cache stable parts of a
+   picture the way WebRender does.
+
+## Decisions and open questions
+
+- **Inuit's own licence is not set.** Every dependency is recorded in
+  `THIRD_PARTY.md`, and each is under MIT, Apache-2.0, ISC or BSD.
+- **The shape of the keycap fixture depends on the tool that wrote it.** On the
+  runner `mac`, `crepus` 0.11.0 writes View IR version 5, and
+  `crepuscularity-native` 0.7.0 writes version 7 with the class names kept.
+  Neither gives the hash Space quoted. Inuit's reader accepts both shapes.
+- **Crepuscularity's View IR leaves out parts of a screen.** A button with
+  elements inside it becomes a label alone, and the inset of a list is not
+  written. Inuit's own lowering keeps them. Crepuscularity could write them
+  too, and then one lowering would be enough.
+- **Text is shaped plainly.** Ligatures, pair kerning and marks are not applied.
+  The variable form of the macOS system font has outlines that the font reader
+  does not open, so the host takes the next font with readable outlines.
+- **The work is committed in steps and pushed to `main` as it lands.** The
+  owner's words on record ask for work to be committed and pushed logically;
+  the repository was created at the owner's request.
