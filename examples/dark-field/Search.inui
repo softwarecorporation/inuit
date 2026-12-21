@@ -1,0 +1,7 @@
+# A field with light text and no fill, on a dark surface.
+#
+# `query` is the text of the field. The field names a transparent background,
+# so Inuit draws no fill in it. Without `bg-transparent` it would take the
+# default fill of an input, `#f4f4f5`, and its text would be invisible on it.
+div bg-[#1e1e2e] p-4 w-[300px]
+  input #search bind=query placeholder="Search" text-[#f4f4f5] bg-transparent
