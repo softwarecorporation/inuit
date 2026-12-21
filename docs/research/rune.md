@@ -195,8 +195,12 @@ A screen written in `.crepus` therefore reaches a Rune window by one of two road
 
 ## Inuit
 
-Inuit would be a subproject of Inauguration under `apps/inuit/`, beside
-`in-sample` and `icore-sample`. I did not create it and did not edit Inauguration.
+Inuit has its own repository, `softwarecorporation/inuit`, and reads `.inui`
+files, which use the Crepus format. The owner chose that on 2026-12-21, after an
+earlier idea of placing it under Inauguration's `apps/`. Rover and Space are its
+consumers, and Space runs it in a guest that has no operating system and no GPU.
+I did not create it and did not edit Inauguration. When this was written, the
+repository held a README, agent guidance and a copy of this report, and no code.
 
 ### What to borrow from Rune
 
@@ -259,6 +263,34 @@ license strings from crates.io on 2026-12-21.
 
 All of these licenses are permissive. None requires code that links them to be
 published.
+
+### Building without an operating system
+
+Space needs Inuit's layout, scene and software drawing to build with `alloc`
+only and without a GPU. I read Rune's crates at the pinned revision for that.
+
+| Crate | Standard library today | What a port would touch |
+| --- | --- | --- |
+| `rune-alloc` | Not used. `no_std` with `alloc` | Nothing |
+| `rune-json` | Not used. `no_std` with `alloc` | Nothing |
+| `rune-layout` | Used | `Rc`, `HashSet`, `OnceLock`, atomics and `panic`, in a handful of places |
+| `rune-justify` | Used in two calls, both in a timing routine | A clock and `black_box` |
+| `rune-rand` | Used in one place | One conversion to `io::Error` |
+| `rune-motion` | Used in 11 files | Many places |
+| `rune-paint` | Used in 10 files | Many places |
+| `rune-core` | Used in 74 files | Many places |
+
+I did not try any of these ports. `procwatch`, which several Rune crates depend
+on, watches a host process and is not for a guest.
+
+### Fixture
+
+The `fixture/` folder beside this report holds the companion screen as a
+fixture: its input, the layout of 26 elements before and after a tap, the JSON
+line the tap sends, and two reference pictures. `fixture/README.md` says what
+any renderer can check and what belongs to Rune. The folder stays in Rover, and
+Inuit decides whether to import it. Its two input files are copies from Rover's
+`apps/companion-shared/`; Rune produced the rest at the pinned revision.
 
 ### A first milestone
 
