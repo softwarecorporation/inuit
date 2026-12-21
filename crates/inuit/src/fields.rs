@@ -542,8 +542,17 @@ fn key_line_of(name: &str, physical: Option<&str>) -> Value {
 /// the clipboard. The step gives the field the focus first, as a click on it
 /// would.
 pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Option<Change>, String> {
-    let key = step.get("key").and_then(Value::as_str).ok_or_else(|| format!("a step that types names the field by its key: {step}"))?;
-    fields.focus_key(frame, key)?;
+    match step.get("key").and_then(Value::as_str) {
+        Some(key) => fields.focus_key(frame, key)?,
+        // A step that names no field edits the input that has the focus of the keyboard.
+        None => {
+            let path = fields.keyboard_focus().ok_or_else(|| format!("a step that types names the field by its key: {step}"))?;
+            let Some(node) = frame.screen.nodes.iter().find(|node| node.path == path && node.kind == Kind::Input) else {
+                return Err(format!("a step that types names the field by its key: {step}"));
+            };
+            fields.focus_node(Some(node))
+        }
+    };
     let text = |name: &str| step.get(name).and_then(Value::as_str).map(str::to_string);
     if let Some(text) = text("type") {
         return fields.apply(&Input::Text(text));
@@ -560,6 +569,8 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
     let key = match name.strip_prefix("shift+").unwrap_or(name) {
         "backspace" => Key::Backspace,
         "delete" => Key::Delete,
+        // Space is a character of the text, not a key the host keeps alone.
+        "space" => return fields.apply(&Input::Text(" ".into())),
         "up" | "down" | "enter" | "escape" => return Ok(None),
         "cmd+a" | "cmd+select-all" if !extend => Key::SelectAll,
         "cmd+left" | "cmd+up" => Key::Move { to: Move::Start, extend },
