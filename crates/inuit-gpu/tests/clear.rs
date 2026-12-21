@@ -1,6 +1,9 @@
 //! A frame whose first record paints the whole target in one plain colour is
 //! cleared to that colour, and the record is not drawn. Every other first
 //! record is drawn.
+//!
+//! The clear is the Metal backend's, so the file builds only where Metal is.
+#![cfg(target_os = "macos")]
 
 use inuit_gpu::{Renderer, Source};
 use inuit_scene::{DrawRecord, op};
