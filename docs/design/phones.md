@@ -154,10 +154,14 @@ the last frame.
 
 - On iOS the view is a text input of UIKit. It receives touches and keys
   itself, and passes keys through the system's text input, so an input method
-  that composes text works in it. The program forwards nothing. The keyboard
-  comes up when a tap gives a field the focus, and goes away when the field
-  loses it. UIKit keeps Tab for moving between its controls and does not hand it
-  to a view that only reads presses, so the view claims Tab as a key command.
+  that composes text works in it. The program forwards nothing. A screen that
+  opens with a field focused shows its caret and raises no keyboard. The
+  keyboard comes up when a tap lands on the view while a field has the focus,
+  and goes away when the field loses it. On a Mac, where the app runs as Mac
+  Catalyst, the view takes the keyboard as soon as a field has the focus,
+  because a Mac has no software keyboard. UIKit keeps Tab for moving between its
+  controls and does not hand it to a view that only reads presses, so the view
+  claims Tab as a key command.
 - On Android a view must be written in Kotlin, so `InuitView` is the text input.
   Its `InputConnection` commits text and composing text to Inuit, and after each
   frame it tells the input method where the caret and the selection are. The
@@ -195,20 +199,20 @@ When the program gives no fonts, Inuit takes the font of the phone.
 sh scripts/inuit-apple.sh [folder]
 ```
 
-The script builds `inuit-ios` as one static library for four targets and packs
-them into one XCFramework, with the header. The folder receives
-`Inuit.xcframework`, in `target` by default.
+The script builds `inuit-ios` as one static library for five targets and packs
+them into one XCFramework with three slices, with the header. The folder
+receives `Inuit.xcframework`, in `target` by default.
 
 | Target | Where it runs | Slice of the XCFramework |
 | --- | --- | --- |
 | `aarch64-apple-ios` | An iPhone or an iPad | `ios-arm64` |
 | `aarch64-apple-ios-sim`, `x86_64-apple-ios` | A simulator on an Apple silicon or an Intel Mac | `ios-arm64_x86_64-simulator` |
-| `aarch64-apple-ios-macabi` | Mac Catalyst | `ios-arm64-maccatalyst` |
+| `aarch64-apple-ios-macabi`, `x86_64-apple-ios-macabi` | Mac Catalyst, on Apple silicon and on Intel | `ios-arm64_x86_64-maccatalyst` |
 
-The toolchain must have the four targets installed:
+The toolchain must have the five targets installed:
 
 ```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-ios-macabi
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-ios-macabi x86_64-apple-ios-macabi
 ```
 
 Each build goes through `scripts/build-slot.sh`. Set `IPHONEOS_DEPLOYMENT_TARGET`

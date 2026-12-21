@@ -32,7 +32,7 @@ use objc2::runtime::{AnyClass, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSArray, NSComparisonResult, NSInteger, NSRunLoop, NSRunLoopCommonModes, NSRange, NSSet, NSString,
+    NSArray, NSComparisonResult, NSInteger, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSRange, NSSet, NSString,
 };
 use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
 use objc2_quartz_core::{CADisplayLink, CAMetalDrawable, CAMetalLayer};
@@ -54,13 +54,32 @@ define_class!(
 );
 
 // A range of the text of a field, as the keyboard asks for it: a start and an
-// end, each a place.
+// end, each a place. UIKit reads a range through `start`, `end` and `isEmpty`,
+// which the class answers from its two places.
 define_class!(
     #[unsafe(super = UITextRange)]
     #[thread_kind = MainThreadOnly]
     #[name = "InuitRange"]
     #[ivars = (Retained<Place>, Retained<Place>)]
     struct Span;
+
+    impl Span {
+        #[unsafe(method_id(start))]
+        fn start(&self) -> Retained<UITextPosition> {
+            self.ivars().0.clone().into_super()
+        }
+
+        #[unsafe(method_id(end))]
+        fn end(&self) -> Retained<UITextPosition> {
+            self.ivars().1.clone().into_super()
+        }
+
+        #[unsafe(method(isEmpty))]
+        fn is_empty(&self) -> bool {
+            let (start, end) = self.ivars();
+            start.ivars() == end.ivars()
+        }
+    }
 );
 
 /// What the view shares with what draws it.
@@ -81,6 +100,10 @@ pub struct Shared {
     /// The field that has the focus after the last frame, with its text and
     /// its selection, as the screen reported it.
     field: Option<Field>,
+    /// Whether a touch landed on the view since the last frame that was drawn.
+    /// The software keyboard comes up after such a frame and not when a screen
+    /// opens with a field already focused.
+    tapped: bool,
 }
 
 // The view that draws a screen. Its layer is the one Metal draws into, and it
@@ -134,15 +157,16 @@ define_class!(
                 let point = touch.locationInView(Some(self));
                 self.push(Input::Tap(point.x as f32 * scale, point.y as f32 * scale));
             }
+            self.ivars().borrow_mut().tapped = true;
         }
 
         #[unsafe(method(pressesBegan:withEvent:))]
-        fn presses_began(&self, _presses: &NSSet<UIPress>, event: &UIPressesEvent) {
+        fn presses_began(&self, presses: &NSSet<UIPress>, event: &UIPressesEvent) {
             // Command-A and Command-V are read here. Every other key goes
             // through the system's text input, which hands back text, or the
             // composition of an input method.
             if !self.keys(event) {
-                unsafe { msg_send![super(self), pressesBegan: event] }
+                unsafe { msg_send![super(self), pressesBegan: presses, withEvent: event] }
             }
         }
 
@@ -193,10 +217,10 @@ define_class!(
             // The shared state is not borrowed while the screen is drawn: a
             // program may change the frame from inside an event.
             let state = self.ivars().borrow().drawer.upgrade();
-            if let Some(state) = state {
-                draw(&state);
+            let drew = state.is_some_and(|state| draw(&state));
+            if drew {
+                self.take_keyboard();
             }
-            self.take_keyboard();
         }
     }
 
@@ -380,10 +404,11 @@ define_class!(
 
         #[unsafe(method(firstRectForRange:))]
         fn first_rect(&self, _range: &UITextRange) -> CGRect {
-            // The candidates of an input method appear beside the caret, in the
-            // coordinates of the window. Where the program has said nothing,
-            // they appear over the view itself.
-            self.convertRect_toView(self.ivars().borrow().caret.unwrap_or(self.bounds()), None)
+            // The candidates of an input method appear beside the caret. UIKit
+            // takes the rectangle in the coordinates of this view, as it does
+            // the caret. Where the program has said nothing, they appear over
+            // the view itself.
+            self.ivars().borrow().caret.unwrap_or(self.bounds())
         }
 
         #[unsafe(method(caretRectForPosition:))]
@@ -394,6 +419,8 @@ define_class!(
         #[unsafe(method_id(selectionRectsForRange:))]
         #[allow(non_snake_case)]
         fn selectionRectsForRange(&self, _range: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
+            // The screen reports where the caret is and not where a selection
+            // lies, so the view has no rectangle of a selection to give.
             NSArray::from_slice(&[])
         }
 
@@ -478,19 +505,29 @@ impl InuitView {
         Some(self.span(at, at))
     }
 
-    /// Takes the keyboard while a field of the screen has the focus, and gives
-    /// it up when none does.
+    /// Takes the keyboard after a frame that followed a touch on the view and
+    /// found a field focused, and gives it up after a frame that found none.
     ///
     /// The program keeps the focus, and the screen says whether a field has it
-    /// by showing a caret. So the keyboard of a phone comes up when a tap lands
-    /// in a field, and it goes away when the field loses the focus. A screen
-    /// with no field to type in never raises it.
+    /// by showing a caret. A screen that opens with a field already focused
+    /// shows its caret and raises no keyboard. The keyboard of a phone comes
+    /// up when a tap lands on the view while a field has the focus, and it goes
+    /// away when the field loses the focus. A screen with no field to type in
+    /// never raises it.
+    ///
+    /// On a Mac, where the app runs as Mac Catalyst, the view takes the keyboard
+    /// as soon as a field has the focus: a Mac has no software keyboard to
+    /// raise, and a key of its keyboard reaches the screen at once.
     fn take_keyboard(&self) {
-        let focused = self.ivars().borrow().field.is_some();
-        if focused && !self.isFirstResponder() {
-            self.becomeFirstResponder();
-        } else if !focused && self.isFirstResponder() {
+        let (focused, tapped) = {
+            let mut shared = self.ivars().borrow_mut();
+            (shared.field.is_some(), std::mem::take(&mut shared.tapped))
+        };
+        let on_mac = NSProcessInfo::processInfo().isiOSAppOnMac();
+        if !focused && self.isFirstResponder() {
             self.resignFirstResponder();
+        } else if focused && (tapped || on_mac) && !self.isFirstResponder() {
+            self.becomeFirstResponder();
         }
     }
 
@@ -636,6 +673,10 @@ struct App {
 pub struct Attached {
     state: Rc<RefCell<App>>,
     view: Retained<InuitView>,
+    /// The display link of the screen, to end it when the screen is detached:
+    /// a program may detach from inside an event, while a frame is drawn and
+    /// the state is borrowed.
+    link: Retained<CADisplayLink>,
 }
 
 /// Adds a Metal view to a view of the program, over `frame`, in the coordinates
@@ -646,11 +687,10 @@ pub fn attach(parent: &UIView, frame: CGRect, frames: Box<dyn Frames>) -> Result
     let state = App::new(parent.mtm(), frame, frames)?;
     let view = state.borrow().view.clone();
     parent.addSubview(&view);
-    // The view takes the keyboard when a field of the screen has the focus, so
-    // that the system's text input works through it where there is text to
-    // type.
+    // The first frame is drawn as soon as the view is in a window.
     wake(&state.borrow().shared);
-    Ok(Attached { state, view })
+    let link = state.borrow().link.clone();
+    Ok(Attached { state, view, link })
 }
 
 impl Attached {
@@ -681,9 +721,7 @@ impl Attached {
 
 impl Drop for Attached {
     fn drop(&mut self) {
-        if let Ok(app) = self.state.try_borrow_mut() {
-            app.link.invalidate();
-        }
+        self.link.invalidate();
         self.view.removeFromSuperview();
     }
 }
@@ -748,6 +786,9 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     let scale = app.view.contentScaleFactor() as f32;
     let (pixels_w, pixels_h) = ((width * scale).round() as u32, (height * scale).round() as u32);
     if pixels_w == 0 || pixels_h == 0 {
+        // Nothing can be drawn into a view with no pixels. The display link
+        // sleeps until the view has a size, and a new frame or layout wakes it.
+        app.link.setPaused(true);
         return false;
     }
     if app.size != (width, height, scale) {
@@ -774,6 +815,27 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         wake(&app.shared);
         return false;
     };
+    // The delegate of the keyboard is told before and after a frame that can
+    // change the text or the selection of the focused field, as UIKit expects
+    // of a text input. The screen changes the field inside the frame, so the
+    // view cannot know beforehand whether it does, and the delegate is told
+    // around every frame that can. It is told outside the frame, with nothing
+    // of the shared state borrowed, so that it can ask the view about the text
+    // while it is told.
+    let pending = app.frames.needs_frame();
+    let (text, selection) = edits(&input);
+    let text = text || pending;
+    let selection = selection || pending;
+    let delegate = app.shared.borrow().delegate.load();
+    let view = ProtocolObject::from_ref(&*app.view);
+    if let Some(delegate) = &delegate {
+        if text {
+            delegate.textWillChange(Some(view));
+        }
+        if selection {
+            delegate.selectionWillChange(Some(view));
+        }
+    }
     let mut failure = None;
     let mut commands = None;
     let drawn = app.frames.frame(width, height, scale, &input, &mut |source| {
@@ -797,12 +859,34 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     if app.frames.needs_frame() {
         wake(&app.shared);
     }
-    // The view answers the keyboard with the field the screen reported, and it
-    // takes the keyboard while a field has the focus.
+    // The view answers the keyboard with the field the screen reported.
     app.shared.borrow_mut().field = app.frames.field();
+    if let Some(delegate) = &delegate {
+        if selection {
+            delegate.selectionDidChange(Some(view));
+        }
+        if text {
+            delegate.textDidChange(Some(view));
+        }
+    }
     // The display link sleeps until something changes.
     if !app.shared.borrow().dirty {
         app.link.setPaused(true);
     }
     true
+}
+
+/// Whether a frame that is given these inputs can change the text of the field
+/// that has the focus, and whether it can change its selection or move the
+/// focus to another field.
+fn edits(input: &[Input]) -> (bool, bool) {
+    input.iter().fold((false, false), |(text, selection), input| match input {
+        // The field stays as it is: the pointer or the screen moves, a
+        // composition ends, or a key is told to the program instead.
+        Input::Scroll { .. } | Input::Drag(..) | Input::Hover(_) | Input::Unmarked | Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down) => (text, selection),
+        // The caret moves alone.
+        Input::Key(Key::Move { .. } | Key::SelectAll) => (text, true),
+        // Text enters the field, or the focus moves to another field.
+        _ => (true, true),
+    })
 }
