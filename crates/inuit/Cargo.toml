@@ -1,0 +1,28 @@
+[package]
+name = "inuit"
+description = "Draws an .inui file in a window, or headlessly to a picture, a tree and a script"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "inuit"
+path = "src/lib.rs"
+
+[[bin]]
+name = "inuit"
+path = "src/main.rs"
+
+[[bin]]
+name = "inuit-companion"
+path = "src/bin/companion.rs"
+
+[dependencies]
+inuit-core = { path = "../inuit-core" }
+inuit-crepus = { path = "../inuit-crepus" }
+inuit-layout = { path = "../inuit-layout" }
+inuit-scene = { path = "../inuit-scene" }
+inuit-soft = { path = "../inuit-soft" }
+inuit-text = { path = "../inuit-text", features = ["atlas"] }
+serde_json.workspace = true
+# Compresses the pixel rows of a PNG. The file format itself is written here.
+miniz_oxide = "0.8"

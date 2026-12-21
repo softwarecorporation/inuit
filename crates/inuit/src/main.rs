@@ -1,0 +1,169 @@
+//! `inuit`: draws an `.inui` file in a window, or headlessly.
+//!
+//! ```text
+//! inuit ir <file.inui> [--context <json>]
+//! inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]
+//!             [--font <file>] [--snap <png>] [--tree <json>] [--script <json>]
+//! ```
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => {}
+        Err(message) => {
+            eprintln!("inuit: {message}");
+            std::process::exit(1);
+        }
+    }
+}
+
+struct Options {
+    value: String,
+    rest: Vec<String>,
+}
+
+/// Takes the value after a flag, or the next loose argument, off the front of
+/// the list.
+fn take(args: &[String], flag: &str) -> Result<Option<Options>, String> {
+    match args.iter().position(|arg| arg == flag) {
+        Some(at) => {
+            let value = args.get(at + 1).ok_or_else(|| format!("{flag} needs a value"))?.clone();
+            let mut rest = args[..at].to_vec();
+            rest.extend_from_slice(&args[at + 2..]);
+            Ok(Some(Options { value, rest }))
+        }
+        None => Ok(None),
+    }
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("ir") => ir(&args[1..]),
+        Some("render") => render(&args[1..]),
+        _ => Err("usage: inuit ir <file.inui> [--context <json>]\n       inuit render <file> [--context <json>] [--snap <png>] [--tree <json>] [--script <json>]".into()),
+    }
+}
+
+fn context(args: &[String]) -> Result<(Vec<u8>, Vec<String>), String> {
+    match take(args, "--context")? {
+        Some(options) => {
+            let text = std::fs::read_to_string(&options.value).map_err(|error| format!("{}: {error}", options.value))?;
+            let _ = serde_json::from_str::<serde_json::Value>(&text).map_err(|error| format!("{}: {error}", options.value))?;
+            Ok((text.into_bytes(), options.rest))
+        }
+        None => Ok((b"{}".to_vec(), args.to_vec())),
+    }
+}
+
+/// Prints the View IR that an `.inui` file lowers to.
+fn ir(args: &[String]) -> Result<(), String> {
+    let (context, rest) = context(args)?;
+    let Some(file) = rest.first() else {
+        return Err("usage: inuit ir <file.inui> [--context <json>]".into());
+    };
+    let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+    let context: serde_json::Value = serde_json::from_slice(&context).map_err(|error| error.to_string())?;
+    let ir = inuit_crepus::lower(&source, &context).map_err(|error| format!("{file}: {error}"))?;
+    println!("{ir}");
+    Ok(())
+}
+
+/// Reads a screen: an `.inui` file is lowered with Inuit's lowering first,
+/// and anything else is read as View IR.
+fn read_ir(file: &str) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(file).map_err(|error| format!("{file}: {error}"))?;
+    if file.ends_with(".inui") || file.ends_with(".crepus") {
+        let source = String::from_utf8(bytes).map_err(|error| format!("{file}: {error}"))?;
+        let ir = inuit_crepus::lower_for_inuit(&source).map_err(|error| format!("{file}: {error}"))?;
+        Ok(ir.into_bytes())
+    } else {
+        Ok(bytes)
+    }
+}
+
+fn flag(args: &[String], name: &str) -> Result<(Option<String>, Vec<String>), String> {
+    Ok(match take(args, name)? {
+        Some(options) => (Some(options.value), options.rest),
+        None => (None, args.to_vec()),
+    })
+}
+
+fn number(args: &[String], name: &str, fallback: f32) -> Result<(f32, Vec<String>), String> {
+    let (value, rest) = flag(args, name)?;
+    match value {
+        Some(text) => {
+            let number: f32 = text.parse().map_err(|_| format!("{name} needs a number, not {text}"))?;
+            Ok((number, rest))
+        }
+        None => Ok((fallback, rest)),
+    }
+}
+
+/// Draws a screen headlessly: to a picture, an element tree, or both, and
+/// replays a script of taps.
+fn render(args: &[String]) -> Result<(), String> {
+    let (context, args) = context(args)?;
+    let (snap, args) = flag(&args, "--snap")?;
+    let (tree, args) = flag(&args, "--tree")?;
+    let (script, args) = flag(&args, "--script")?;
+    let (font, args) = flag(&args, "--font")?;
+    let (width, args) = number(&args, "--width", 390.0)?;
+    let (height, args) = number(&args, "--height", 844.0)?;
+    let (scale, args) = number(&args, "--scale", 2.0)?;
+    let Some(file) = args.first() else {
+        return Err("usage: inuit render <file> [--context <json>] [--snap <png>] [--tree <json>] [--script <json>]".into());
+    };
+    let ir = read_ir(file)?;
+    let (font, index) = match font {
+        Some(path) => (std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?, 0),
+        None => inuit::system_font()?,
+    };
+    let mut host = inuit::Host::new(font, index)?;
+    let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
+    eprintln!(
+        "inuit: {} nodes, {} drawing records, {} warnings",
+        frame.screen.nodes.len(),
+        frame.records.len(),
+        frame.warnings().len()
+    );
+    if let Some(path) = snap {
+        let pixels = inuit::software(&frame);
+        inuit::write_png(&path, frame.layout.width as u32, frame.layout.height as u32, &pixels)?;
+    }
+    if let Some(path) = tree {
+        let json = serde_json::to_string_pretty(&inuit::tree_json(&frame)).map_err(|error| error.to_string())?;
+        std::fs::write(&path, json + "\n").map_err(|error| format!("{path}: {error}"))?;
+    }
+    if let Some(path) = script {
+        let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
+        let steps: Vec<serde_json::Value> = serde_json::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
+        for step in steps {
+            tap(&frame, &step, scale).map_err(|message| format!("{path}: {message}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Sends one tap of a script to the screen and prints what it reports.
+///
+/// A tap names a node by its key, or gives a point in points.
+fn tap(frame: &inuit::Frame<'_>, step: &serde_json::Value, scale: f32) -> Result<(), String> {
+    let (x, y) = if let Some(key) = step.get("key").and_then(serde_json::Value::as_str) {
+        let index = frame.screen.find(key).ok_or_else(|| format!("no node has the key `{key}`"))?;
+        let rect = frame.layout.nodes[index as usize].rect;
+        (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    } else {
+        let point = |name: &str| step.get(name).and_then(serde_json::Value::as_f64).ok_or_else(|| format!("a tap needs a key or x and y: {step}"));
+        (point("x")? as f32 * scale, point("y")? as f32 * scale)
+    };
+    let button = frame.layout.hit_pressable(&frame.screen, x, y);
+    let line = match button {
+        Some(index) => {
+            let node = frame.screen.node(index).ok_or("no node")?;
+            serde_json::json!({ "type": "event", "event": node.event, "key": node.key, "path": node.path })
+        }
+        None => serde_json::json!({ "type": "tap", "key": step.get("key"), "hit": false }),
+    };
+    println!("{line}");
+    Ok(())
+}

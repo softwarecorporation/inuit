@@ -1,0 +1,325 @@
+//! The host side of Inuit: what a program with a standard library needs to
+//! draw one screen.
+//!
+//! [`Host`] reads a screen, lays it out, turns it into drawing records and
+//! paints it with the processor. It keeps the font and the glyph masks from one
+//! frame to the next. The commands of the `inuit` program and the window use it.
+
+use inuit_core::scratch::{Full, Scratch};
+use inuit_core::tree::{Kind, Role, Screen};
+use inuit_core::{read_view_ir, ReadError};
+use inuit_layout::{layout, Layout};
+use inuit_scene::{build, DrawRecord};
+use inuit_soft::{paint, Target};
+use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
+use serde_json::{json, Value};
+
+/// Why a frame could not be made.
+#[derive(Debug)]
+pub enum FrameError {
+    Read(ReadError),
+    Full(Full),
+}
+
+impl std::fmt::Display for FrameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(error) => write!(f, "{error}"),
+            Self::Full(full) => write!(f, "the arena is full: it needed at least {} bytes", full.needed),
+        }
+    }
+}
+
+impl From<ReadError> for FrameError {
+    fn from(value: ReadError) -> Self {
+        Self::Read(value)
+    }
+}
+
+impl From<Full> for FrameError {
+    fn from(value: Full) -> Self {
+        Self::Full(value)
+    }
+}
+
+/// Room for the drawing records of one frame.
+pub const MAX_RECORDS: usize = 4096;
+
+/// The font a host draws with, its glyph masks, and the memory frames use.
+pub struct Host {
+    font: &'static [u8],
+    /// The faces of a font collection that stand upright, with whether each
+    /// is bold.
+    upright: Vec<(u32, bool)>,
+    faces: Vec<(u16, Face<'static>)>,
+    atlas: Atlas<'static>,
+    arena: &'static mut [u8],
+}
+
+/// One frame of a screen.
+pub struct Frame<'a> {
+    pub screen: Screen<'a>,
+    pub layout: Layout<'a>,
+    pub records: &'a [DrawRecord],
+    pub pages: Vec<MaskPage<'a>>,
+}
+
+impl Frame<'_> {
+    /// The warnings of the screen and of its layout, each with its node.
+    pub fn warnings(&self) -> Vec<(u32, String)> {
+        let read = self.screen.warnings.iter().map(|warning| (warning.node, warning.text.to_string()));
+        let laid = self.layout.warnings.iter().map(|warning| (warning.node, warning.kind.text().to_string()));
+        read.chain(laid).collect()
+    }
+}
+
+/// The default font of the machine, when one can be found.
+///
+/// A font is taken only when its outlines can be read: the system font of
+/// macOS in its variable form has outlines that the font reader does not
+/// unlock, so the next font is taken instead.
+pub fn system_font() -> Result<(Vec<u8>, u32), String> {
+    for path in ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"] {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        for index in 0..8 {
+            let Ok(face) = Face::new(&bytes, index, 400) else { break };
+            if !face.is_italic() && face.has_outlines() {
+                return Ok((bytes, index));
+            }
+        }
+    }
+    Err("no system font with readable outlines was found; pass --font with a TrueType or OpenType file".into())
+}
+
+/// Paints a frame with the processor and gives the picture, a row at a time.
+///
+/// A pixel is blue, green, red and an unused byte.
+pub fn software(frame: &Frame<'_>) -> Vec<u8> {
+    let width = frame.layout.width as usize;
+    let height = frame.layout.height as usize;
+    let mut pixels = vec![0u8; width * height * 4];
+    paint(
+        frame.records,
+        &frame.pages,
+        &mut Target { pixels: &mut pixels, stride: width * 4, width: width as u32, height: height as u32 },
+    );
+    pixels
+}
+
+/// Writes a picture as a PNG file.
+///
+/// A pixel of `bgra` is blue, green, red and an unused byte. The file is
+/// written here in the PNG format: a header, the compressed rows, and an end.
+pub fn write_png(path: &str, width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
+    let stride = width as usize * 4;
+    let mut rows = Vec::with_capacity((height as usize) * (stride + 1));
+    for row in bgra.chunks_exact(stride) {
+        rows.push(0);
+        for pixel in row.chunks_exact(4) {
+            rows.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+        }
+    }
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
+    let mut png = Vec::new();
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let (w, h) = (width.to_be_bytes(), height.to_be_bytes());
+    chunk(&mut png, b"IHDR", &[w[0], w[1], w[2], w[3], h[0], h[1], h[2], h[3], 8, 6, 0, 0, 0]);
+    chunk(&mut png, b"IDAT", &packed);
+    chunk(&mut png, b"IEND", &[]);
+    std::fs::write(path, png).map_err(|error| format!("{path}: {error}"))
+}
+
+/// Adds one part of a PNG file: its length, its name, its bytes and a check
+/// sum of the two.
+fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(name);
+    out.extend_from_slice(data);
+    let sum = crc32(&out[start..]);
+    out.extend_from_slice(&sum.to_be_bytes());
+}
+
+/// The check sum a PNG file uses for each of its parts.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut sum = 0xffff_ffffu32;
+    for byte in bytes {
+        sum ^= u32::from(*byte);
+        for _ in 0..8 {
+            let odd = sum & 1;
+            sum >>= 1;
+            if odd == 1 {
+                sum ^= 0xedb8_8320;
+            }
+        }
+    }
+    !sum
+}
+
+/// The element tree of a frame as JSON. Every rectangle is in points.
+pub fn tree_json(frame: &Frame<'_>) -> Value {
+    let scale = frame.screen.scale;
+    let points = |laid: &inuit_layout::LayoutNode<'_>| {
+        let rect = laid.rect;
+        json!([rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale])
+    };
+    let elements: Vec<Value> = frame
+        .screen
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| {
+            let laid = frame.layout.nodes.get(index)?;
+            Some(json!({
+                "path": node.path,
+                "key": node.key,
+                "kind": kind_name(node.kind),
+                "role": role_name(node.role),
+                "rect": points(laid),
+                "text": node.text,
+                "event": if node.event.is_empty() { Value::Null } else { json!(node.event) },
+            }))
+        })
+        .collect();
+    let accessibility: Vec<Value> = frame
+        .screen
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| !matches!(node.role, Role::Group | Role::Screen))
+        .filter_map(|(index, node)| {
+            let laid = frame.layout.nodes.get(index)?;
+            Some(json!({ "role": role_name(node.role), "label": label_of(frame, index), "key": node.key, "rect": points(laid) }))
+        })
+        .collect();
+    let warnings: Vec<Value> = frame
+        .warnings()
+        .into_iter()
+        .map(|(node, text)| {
+            json!({ "node": node, "path": frame.screen.nodes.get(node as usize).map_or("", |n| n.path), "text": text })
+        })
+        .collect();
+    json!({
+        "viewport": [frame.layout.width / scale, frame.layout.height / scale],
+        "scale": scale,
+        "warnings": warnings,
+        "elements": elements,
+        "accessibility": accessibility,
+    })
+}
+
+/// The name of what a node is.
+pub fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Stack => "stack",
+        Kind::Text => "text",
+        Kind::Button => "button",
+        Kind::Spacer => "spacer",
+        Kind::Divider => "divider",
+        Kind::Scroll => "scroll",
+        Kind::List => "list",
+        Kind::ListItem => "listItem",
+    }
+}
+
+/// The name of what a node means to a person who cannot see the screen.
+pub fn role_name(role: Role) -> &'static str {
+    inuit_layout::role_name(role)
+}
+
+/// The text that names a node: its own text, or else the text of its first
+/// child that has some.
+fn label_of(frame: &Frame<'_>, index: usize) -> String {
+    let Some(node) = frame.screen.nodes.get(index) else { return String::new() };
+    if !node.text.is_empty() {
+        return node.text.to_string();
+    }
+    node.children()
+        .filter_map(|child| frame.screen.nodes.get(child as usize))
+        .find(|child| !child.text.is_empty())
+        .map_or(String::new(), |child| child.text.to_string())
+}
+
+impl Host {
+    /// A host that draws with face number `index` of a font file.
+    pub fn new(font: Vec<u8>, index: u32) -> Result<Self, String> {
+        let font: &'static [u8] = Box::leak(font.into_boxed_slice());
+        Face::new(font, index, 400).map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
+        let mut upright = Vec::new();
+        for at in index..index + 16 {
+            let Ok(face) = Face::new(font, at, 400) else { break };
+            if !face.is_italic() {
+                upright.push((at, face.is_bold()));
+            }
+        }
+        Ok(Self {
+            font,
+            upright,
+            faces: Vec::new(),
+            atlas: Atlas::new(font, index, 1024),
+            arena: Box::leak(vec![0u8; 4 * 1024 * 1024].into_boxed_slice()),
+        })
+    }
+
+    /// Reads View IR with its context, lays it out and writes its records.
+    ///
+    /// `width` and `height` are in points, and `scale` is device pixels per
+    /// point. The frame borrows from this host until the next frame.
+    pub fn frame<'a>(
+        &'a mut self,
+        ir: &'a [u8],
+        context: &'a [u8],
+        width: f32,
+        height: f32,
+        scale: f32,
+    ) -> Result<Frame<'a>, FrameError> {
+        let scratch = &mut Scratch::new(&mut *self.arena);
+        let screen = read_view_ir(ir, Some(context), scale, scratch)?;
+        let layout = layout(&screen, width * scale, height * scale, &mut Measurer { font: self.font, upright: &self.upright, faces: &mut self.faces }, scratch)?;
+        let records = scratch.alloc_slice::<DrawRecord>(MAX_RECORDS)?;
+        let count = build(&screen, &layout, &mut self.atlas, scratch, records)?;
+        let records = &records[..count];
+        let pages = self
+            .atlas
+            .pages()
+            .iter()
+            .map(|page| MaskPage { width: page.width, height: page.height, pixels: page.data.as_slice() })
+            .collect();
+        Ok(Frame { screen, layout, records, pages })
+    }
+}
+
+/// The part of a host that measures text. It is separate so that it can be
+/// lent to the layout engine while the arena is lent too.
+struct Measurer<'h> {
+    font: &'static [u8],
+    upright: &'h [(u32, bool)],
+    faces: &'h mut Vec<(u16, Face<'static>)>,
+}
+
+impl TextMeasurer for Measurer<'_> {
+    fn measure<'a>(
+        &mut self,
+        text: &str,
+        px: f32,
+        weight: u16,
+        max_width: f32,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<TextLayout<'a>, Full> {
+        let bucket = weight.max(100).min(900);
+        let position = match self.faces.iter().position(|(held, _)| *held == bucket) {
+            Some(position) => position,
+            None => {
+                // A variable font gives each weight its own face. A collection
+                // of plain faces gives a bold face to the heavier weights.
+                let bold = bucket >= 600;
+                let index = self.upright.iter().find(|(_, is)| *is == bold).or(self.upright.first()).map_or(0, |(index, _)| *index);
+                let fallback = Face::new(self.font, index, 400).expect("the font was readable when the host was made");
+                let face = Face::new(self.font, index, bucket).unwrap_or(fallback);
+                self.faces.push((bucket, face));
+                self.faces.len() - 1
+            }
+        };
+        inuit_text::layout(&self.faces[position].1, text, px, max_width, scratch)
+    }
+}

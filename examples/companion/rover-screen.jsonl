@@ -1,0 +1,3 @@
+{"kind":"headline","text":"Rover"}
+{"kind":"text","text":"Choose what Rover should do next."}
+{"kind":"widget","title":"Actions","controls":[{"label":"Next track","value":"Track 3","on":"run_tool","tool":"control_music","args":{"action":"next"}},{"label":"Remind me","on":"run_tool","tool":"add_reminder","args":{"name":"Check the forecast"}},{"label":"Open the Rover repository","on":"open_url","url":"https://github.com/semitechnological/rover"},{"label":"Copy the pairing code","on":"copy","text":"482913"},{"label":"What can the dongle do?","on":"follow_up","prompt":"What can the dongle do?"}]}

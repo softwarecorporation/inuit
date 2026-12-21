@@ -1,0 +1,74 @@
+# Third-party code
+
+Every crate that Cargo builds with Inuit is listed here with the licence its
+manifest declares, as read from `cargo metadata` on 2026-12-21. `scripts/third_party.py`
+rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-core`, `inuit-crepus`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`)
+declare no licence yet: that is the owner's decision.
+
+The project rules allow four licences: MIT, Apache-2.0, ISC and BSD. Every
+licence below is permissive, and none asks for Inuit's source to be published.
+Where a crate offers a choice, Inuit takes it under MIT or Apache-2.0. A crate
+whose licence is none of the four would be listed at the end.
+
+| Crate | Version | Licence as declared | Needed by |
+| --- | --- | --- | --- |
+| `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | through miniz_oxide |
+| `ar_archive_writer` | 0.5.5 | Apache-2.0 WITH LLVM-exception | through psm |
+| `block-buffer` | 0.12.3 | MIT OR Apache-2.0 | through digest |
+| `caseless` | 0.2.2 | MIT | through crepuscularity-core |
+| `cc` | 1.15.0 | MIT OR Apache-2.0 | through stacker |
+| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | through sha2 |
+| `const-oid` | 0.10.3 | Apache-2.0 OR MIT | through digest |
+| `core_maths` | 0.1.1 | MIT | through ttf-parser |
+| `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 | through sha2 |
+| `crepuscularity-colors` | 0.1.0 | ISC | through crepuscularity-core |
+| `crepuscularity-core` | 0.6.1 | ISC | inuit-crepus |
+| `crepuscularity-native` | 0.7.0 | ISC | inuit-crepus |
+| `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | through digest |
+| `digest` | 0.11.3 | MIT OR Apache-2.0 | through sha2 |
+| `equivalent` | 1.0.3 | Apache-2.0 OR MIT | through indexmap |
+| `find-msvc-tools` | 0.1.18 | MIT OR Apache-2.0 | through cc |
+| `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | through indexmap |
+| `hybrid-array` | 0.4.16 | MIT OR Apache-2.0 | through block-buffer |
+| `indexmap` | 2.15.0 | Apache-2.0 OR MIT | through serde_json |
+| `itoa` | 1.0.19 | MIT OR Apache-2.0 | through serde_json |
+| `libc` | 0.2.192 | MIT OR Apache-2.0 | through stacker |
+| `libm` | 0.2.16 | MIT | through core_maths |
+| `memchr` | 2.8.4 | Unlicense OR MIT | through serde_json |
+| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | inuit |
+| `object` | 0.39.1 | Apache-2.0 OR MIT | through ar_archive_writer |
+| `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT | through tracing |
+| `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | through serde_derive |
+| `psm` | 0.1.32 | MIT OR Apache-2.0 | through stacker |
+| `quote` | 1.0.47 | MIT OR Apache-2.0 | through serde_derive |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | through miniz_oxide |
+| `serde_core` | 1.0.230 | MIT OR Apache-2.0 | through serde_json |
+| `serde_derive` | 1.0.230 | MIT OR Apache-2.0 | through serde |
+| `serde_json` | 1.0.157 | MIT OR Apache-2.0 | inuit |
+| `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 | through toml |
+| `sha2` | 0.11.3 | MIT OR Apache-2.0 | through crepuscularity-core |
+| `shlex` | 2.0.1 | MIT OR Apache-2.0 | through cc |
+| `stacker` | 0.1.25 | MIT OR Apache-2.0 | through crepuscularity-core |
+| `syn` | 3.0.10 | MIT OR Apache-2.0 | through serde_derive |
+| `thiserror` | 2.0.21 | MIT OR Apache-2.0 | through crepuscularity-core |
+| `thiserror-impl` | 2.0.21 | MIT OR Apache-2.0 | through thiserror |
+| `tinyvec` | 1.13.3 | Zlib OR Apache-2.0 OR MIT | through unicode-normalization |
+| `toml` | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | through crepuscularity-core |
+| `toml_datetime` | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | through toml |
+| `toml_parser` | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | through toml |
+| `toml_writer` | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | through toml |
+| `tracing` | 0.1.45 | MIT | through crepuscularity-core |
+| `tracing-attributes` | 0.1.32 | MIT | through tracing |
+| `tracing-core` | 0.1.37 | MIT | through tracing |
+| `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | inuit-text |
+| `typenum` | 1.20.1 | MIT OR Apache-2.0 | through hybrid-array |
+| `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | through proc-macro2 |
+| `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | through crepuscularity-core |
+| `windows-link` | 0.2.1 | MIT OR Apache-2.0 | through windows-sys |
+| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | through stacker |
+| `winnow` | 1.0.5 | MIT | through toml |
+| `zmij` | 1.0.23 | MIT | through serde_json |
+
+## Outside the four named licences
+
+None.
