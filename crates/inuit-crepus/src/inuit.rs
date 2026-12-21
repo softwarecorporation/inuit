@@ -217,19 +217,32 @@ impl Lower {
 
     /// A button: its content is kept as its children, and its click handler is
     /// kept as written.
+    ///
+    /// Crepuscularity lowers a button to a native control and writes neither
+    /// where its content sits nor the direction it is laid out in. Inuit lays
+    /// the content out itself, so the classes that say so are read as they are
+    /// for a stack with the same classes, which is what they mean there.
     fn button(&mut self, element: &Element, classes: &str, known: &Value) -> Result<Vec<Value>, LowerError> {
         let mut children = self.nodes(&element.children)?;
         if children.is_empty() {
             children.push(text_node(&[], known));
         }
         let mut value = json!({ "kind": "button", "style": known["style"].clone(), "children": children });
+        let hints = self.ask("div", classes);
+        for name in ["justifyContent", "alignItems"] {
+            if let Some(hint) = hints.get(name).filter(|hint| !hint.is_null()) {
+                value[name] = hint.clone();
+            }
+        }
+        if let Some(direction) = hints.get("style").and_then(|style| style.get("flexDirection")).and_then(Value::as_str) {
+            value["axis"] = json!(direction);
+        }
         if let Some(handler) = element.event_handlers.iter().find(|handler| handler.event == "click") {
             value["onClick"] = json!(handler.handler);
         }
         if let Some(id) = &element.id {
             value["style"]["id"] = json!(id);
         }
-        let _ = classes;
         Ok(vec![value])
     }
 
@@ -359,5 +372,18 @@ mod tests {
     #[test]
     fn a_construct_inuit_cannot_lower_is_refused_by_name() {
         assert_eq!(lower_for_inuit("include other.crepus\n  div\n").unwrap_err(), LowerError::Unsupported("include".into()));
+    }
+
+    #[test]
+    fn a_button_keeps_where_its_classes_put_its_content() {
+        let tree: Value = serde_json::from_str(&lower_for_inuit("button justify-center items-end flex-col\n  span\n    \"x\"\n").unwrap()).unwrap();
+        let button = &tree["root"][0];
+        assert_eq!(button["kind"], "button");
+        assert_eq!((button["justifyContent"].as_str(), button["alignItems"].as_str(), button["axis"].as_str()), (Some("center"), Some("end"), Some("column")));
+        assert_eq!(button["children"][0]["kind"], "text", "the content stays the button's children");
+        let plain: Value = serde_json::from_str(&lower_for_inuit("button bg-white\n  span\n    \"x\"\n").unwrap()).unwrap();
+        let button = &plain["root"][0];
+        assert!(button.get("justifyContent").is_none() && button.get("alignItems").is_none() && button.get("axis").is_none(), "a button whose classes say nothing about its content gets nothing: {button}");
+        assert_eq!(button["style"]["backgroundColor"], "#ffffff");
     }
 }

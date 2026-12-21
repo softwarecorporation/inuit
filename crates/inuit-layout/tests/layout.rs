@@ -116,3 +116,55 @@ fn a_row_that_wraps_continues_on_a_second_line() {
     assert_eq!((layout.nodes[4].rect.x, layout.nodes[4].rect.y), (0.0, 34.0), "the third child starts the second line");
     assert!(layout.warnings.iter().all(|w| w.kind != WarningKind::Overflows), "{:?}", layout.warnings);
 }
+
+#[test]
+fn a_button_beside_another_is_as_wide_as_its_label_and_fills_only_when_it_is_told_to() {
+    let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"start","spacing":8.0,"children":[{"kind":"button","label":"One","style":{"padding":8.0}},{"kind":"button","label":"Two","style":{"padding":8.0}},{"kind":"button","label":"Three","style":{"padding":8.0,"width":-1.0}}]}]}"##;
+    let Some((_, layout)) = laid(ir, "{}", 300.0, 100.0) else { return };
+    // The buttons come first and the labels after them, each in its own order.
+    let (one, two, three) = (layout.nodes[2].rect, layout.nodes[3].rect, layout.nodes[4].rect);
+    let (label_one, label_two, label_three) = (layout.nodes[7].text.unwrap(), layout.nodes[6].text.unwrap(), layout.nodes[5].text.unwrap());
+    assert!((one.w - (label_one.width + 16.0)).abs() < 0.5, "the first button is as wide as its label and its padding: {one:?}");
+    assert!((one.h - (label_one.height + 16.0)).abs() < 0.5, "and as tall: {one:?}");
+    assert!((two.x - (one.right() + 8.0)).abs() < 0.01, "the second button follows the first and is not squeezed: {two:?}");
+    assert!((two.w - (label_two.width + 16.0)).abs() < 0.5, "{two:?}");
+    assert!((three.x - (two.right() + 8.0)).abs() < 0.01 && (three.right() - 300.0).abs() < 0.01, "a button that asks for all the room takes what is left: {three:?}");
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+}
+
+#[test]
+fn a_button_in_a_column_hugs_its_label_unless_the_column_stretches_it() {
+    let hug = r##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start","children":[{"kind":"button","label":"Open","style":{"padding":8.0}}]}]}"##;
+    let Some((_, hugged)) = laid(hug, "{}", 300.0, 100.0) else { return };
+    let label = hugged.nodes[3].text.unwrap().width;
+    assert!((hugged.nodes[2].rect.w - (label + 16.0)).abs() < 0.5, "a column that keeps each child at its width leaves the button its label's width: {:?}", hugged.nodes[2].rect);
+    let stretch = r##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"stretch","children":[{"kind":"button","label":"Open","style":{"padding":8.0}}]}]}"##;
+    let Some((_, stretched)) = laid(stretch, "{}", 300.0, 100.0) else { return };
+    assert_eq!(stretched.nodes[2].rect.w, 300.0, "a stretched button fills the column");
+    let fill = r##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start","children":[{"kind":"button","label":"Open","style":{"padding":8.0,"width":-1.0}}]}]}"##;
+    let Some((_, filled)) = laid(fill, "{}", 300.0, 100.0) else { return };
+    assert_eq!(filled.nodes[2].rect.w, 300.0, "a button that asks for all the room fills the column");
+}
+
+#[test]
+fn a_button_centres_its_label_when_it_is_told_to() {
+    let ir = r##"{"version":7,"root":[{"kind":"button","justifyContent":"center","style":{"width":200.0,"height":36.0,"padding":0.0},"children":[{"kind":"text","content":"Open"}]}]}"##;
+    let Some((_, layout)) = laid(ir, "{}", 200.0, 60.0) else { return };
+    let label = layout.nodes[2];
+    let width = label.text.unwrap().width;
+    assert!((label.rect.x - (200.0 - width) / 2.0).abs() < 0.01, "the label is centred across the button: {:?}", label.rect);
+    assert!((label.rect.y - (36.0 - label.rect.h) / 2.0).abs() < 0.01, "and down it: {:?}", label.rect);
+    let plain = r##"{"version":7,"root":[{"kind":"button","style":{"width":200.0,"height":36.0,"padding":0.0},"children":[{"kind":"text","content":"Open"}]}]}"##;
+    let Some((_, layout)) = laid(plain, "{}", 200.0, 60.0) else { return };
+    assert_eq!(layout.nodes[2].rect.x, 0.0, "a button that is told nothing starts its content at the left");
+}
+
+#[test]
+fn a_button_with_only_a_label_is_centred_as_a_native_control_centres_it() {
+    let ir = r##"{"version":7,"root":[{"kind":"button","label":"Open","style":{"width":200.0,"height":36.0,"padding":0.0}}]}"##;
+    let Some((_, layout)) = laid(ir, "{}", 200.0, 60.0) else { return };
+    let label = layout.nodes[2];
+    let width = label.text.unwrap().width;
+    assert!((label.rect.x - (200.0 - width) / 2.0).abs() < 0.01, "{:?}", label.rect);
+    assert!((label.rect.y - (36.0 - label.rect.h) / 2.0).abs() < 0.01, "{:?}", label.rect);
+}
