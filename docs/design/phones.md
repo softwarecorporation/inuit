@@ -100,7 +100,13 @@ backend draws the records into a storage buffer, and a copy puts the pixels into
 an image of the swapchain, which is then handed to the surface. The size comes
 from the surface in pixels. The program gives the scale, the density of the
 display, when it attaches, and `inuit_android_set_frame` says that the surface
-has a new size.
+has a new size; the swapchain is then made again for it.
+
+A pixel of the picture is blue, green, red and an unused byte, as the painter of
+the processor writes it. A surface that takes a pixel in that order has its
+swapchain made with that format. A surface that takes only red, green, blue and
+alpha in that order, as the emulator of Android does, has the two bytes of a
+pixel exchanged on the processor between the drawing and the copy.
 
 ## The screen, its data and events
 
