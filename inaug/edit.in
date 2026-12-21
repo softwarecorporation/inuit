@@ -19,22 +19,12 @@
 // A function returns 0 when it has written its result. When the room is too
 // small it writes nothing and returns the room it needed.
 //
-// The room is counted in words of eight bytes, because Inauguration has no
-// store of one byte for this target (see `byte-at`). A function needs the
-// length of the new text rounded up to eight bytes, and it fills the rest of
-// the last word with zero.
+// The original editing functions round the length up to eight bytes and fill
+// the last word with zero. The C entry below writes only the new text.
 
 // The byte at `p`, which must lie inside memory the caller lent.
-//
-// `load8` is compiled for this target into a call to a function that nothing
-// provides, and the library cannot be linked. What the compiler has is a load
-// of eight bytes at `base + 8 * index`, so the word aligned to `p` is loaded
-// and the byte is shifted out of it. An aligned word never crosses the end of
-// a page, so the load cannot fail, but it reads up to seven bytes beside the
-// memory that was lent. Those bytes are only read.
 fn byte-at(p: Int) -> Int {
-  let word = p - (p & 7);
-  return (word[0] >> ((p & 7) * 8)) & 255;
+  return load8(p);
 }
 
 // The position in the text nearest to `at` that starts a character, or the
@@ -222,5 +212,143 @@ fn inuit-edit-move-caret(text: Int, len: Int, caret: Int, anchor: Int, direction
 fn inuit-edit-select-all(text: Int, len: Int, caret: Int, anchor: Int, new-caret: Int, new-anchor: Int) -> Int {
   new-caret[0] = len;
   new-anchor[0] = 0;
+  return 0;
+}
+
+// The first continuation has tighter bounds for overlong encodings,
+// surrogates and values above U+10FFFF. Later ones always span 0x80..0xBF.
+fn edit-utf8(text: Int, len: Int) -> Int {
+  if text == 0 && len != 0 {
+    return 0;
+  }
+  let at = 0;
+  while at < len {
+    let lead = load8(text + at);
+    at = at + 1;
+    if lead >= 128 {
+      if lead < 194 || lead > 244 {
+        return 0;
+      }
+      let count = 1;
+      let low = 128;
+      let high = 191;
+      if lead >= 240 {
+        count = 3;
+        if lead == 240 {
+          low = 144;
+        } else if lead == 244 {
+          high = 143;
+        }
+      } else if lead >= 224 {
+        count = 2;
+        if lead == 224 {
+          low = 160;
+        } else if lead == 237 {
+          high = 159;
+        }
+      }
+      if at + count > len {
+        return 0;
+      }
+      while count > 0 {
+        let byte = load8(text + at);
+        if byte < low || byte > high {
+          return 0;
+        }
+        low = 128;
+        high = 191;
+        at = at + 1;
+        count = count - 1;
+      }
+    }
+  }
+  return 1;
+}
+
+fn edit-copy(out: Int, text: Int, len: Int) -> Int {
+  let at = 0;
+  while at < len {
+    // The byte is read into its own place before the store: Inauguration
+    // `0.9.322` loses the first argument of a call when the second is a call.
+    let byte = load8(text + at);
+    store8(out + at, byte);
+    at = at + 1;
+  }
+  return 0;
+}
+
+// EditRequest and EditReport are little-endian pairs of 32-bit fields
+// between whole pointers. Mask both halves to keep the offsets unsigned.
+fn inuit-edit-entry(request: Int, report: Int) -> Int {
+  if request == 0 || report == 0 {
+    return 1;
+  }
+  report[0] = 0;
+  report[1] = 0;
+  let mask = 4294967295;
+  let text = request[0];
+  let len = request[1] & mask;
+  if edit-utf8(text, len) == 0 {
+    report[0] = 1;
+    return 1;
+  }
+  let op = (request[2] >> 32) & mask;
+  let inserted = 0;
+  let extra = 0;
+  if op == 1 {
+    inserted = request[3];
+    extra = request[4] & mask;
+    if edit-utf8(inserted, extra) == 0 {
+      report[0] = 1;
+      return 1;
+    }
+  }
+  let out = request[5];
+  let needed = len + extra;
+  if (request[6] & mask) < needed || out == 0 {
+    report[0] = (needed << 32) | 4;
+    return 4;
+  }
+  let extend = (request[4] >> 32) & mask;
+  if extend > 1 || op < 1 || op > 8 {
+    report[0] = 1;
+    return 1;
+  }
+  let caret = (request[1] >> 32) & mask;
+  let anchor = request[2] & mask;
+  if op >= 4 {
+    // Lend the two report words to the move before packing its result.
+    if op == 8 {
+      inuit-edit-select-all(text, len, caret, anchor, report, report + 8);
+    } else {
+      inuit-edit-move-caret(text, len, caret, anchor, op - 4, extend, report, report + 8);
+    }
+    report[1] = report[0] | (report[1] << 32);
+    report[0] = len << 32;
+    edit-copy(out, text, len);
+    return 0;
+  }
+
+  // Only an originally empty selection deletes a neighbouring character.
+  let start = inuit-edit-boundary(text, len, caret);
+  let stop = inuit-edit-boundary(text, len, anchor);
+  if start > stop {
+    let swap = start;
+    start = stop;
+    stop = swap;
+  }
+  if caret == anchor {
+    if op == 2 {
+      start = start-before(text, len, start);
+    } else if op == 3 {
+      stop = start-after(text, len, stop);
+    }
+  }
+  let after = start + extra;
+  edit-copy(out, text, start);
+  edit-copy(out + start, inserted, extra);
+  edit-copy(out + after, text + stop, len - stop);
+  report[0] = (after + len - stop) << 32;
+  report[1] = after | (after << 32);
   return 0;
 }

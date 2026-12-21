@@ -290,6 +290,13 @@ climb parent links without recursion. The guest owns window focus, keyboard
 shortcuts and action dispatch. A step at the end of a subtree returns
 unhandled, even when another control exists outside that subtree.
 
+Space reads the offset of each entry from the manifest that
+`scripts/inuit_payload.py` writes, so a function may have another name inside
+the image. Inauguration names its functions with hyphens, so an entry written
+in Inauguration is `inuit-edit-entry` in the image, and the manifest gives it
+the name the guest knows, `inuit_edit`. When the image holds both names, the
+manifest gives the offset of `inuit_edit`.
+
 ## The rules of the core
 
 A guest that draws the same surface again and again can keep what a later
@@ -465,7 +472,11 @@ it needs.
    it. It resolves every `if`, every `forEach` and every bound text, and refuses
    an expression that is not a plain path. A path is names joined by dots,
    and an item of a list may be named by its position, as in `items[1]` and
-   `items.1`. It draws stacks, text, buttons, spacers, dividers, scrolling
+   `items.1`. A step holds one position at most, and brackets that hold
+   anything but a whole number make a binding malformed: `query[bad]` is
+   refused in a text and in an input, and is never read as the bare name
+   `query`. Whoever keeps the state of a field writes nothing through such a
+   binding. It draws stacks, text, buttons, spacers, dividers, scrolling
    boxes, lists, and an input with its value or its
    placeholder, and a picture. It refuses any other kind of node by name.
    A binding that the data does not hold draws nothing for the node that
@@ -476,6 +487,14 @@ it needs.
    A size, a weight, a family or a colour named on a box reaches the text
    inside it, as `font-semibold` or `text-red-500` on a box does in a
    stylesheet, unless the text names its own.
+   A border named for one side, as `border-b` names one under a box, belongs
+   to that side alone: it takes room there and is drawn there. A border named
+   for every side after it, as `border` does, sets every side.
+   An empty input shows its placeholder also when the lowering keeps a
+   placeholder bound to the data as the label of the field. A colour the
+   template names for the placeholder, as `placeholder:text-[#a6adc8]` does,
+   is kept as `placeholderColor` and drawn with it. A placeholder that names
+   no colour is drawn in the colour of the text at half its strength.
    An input that has the focus also shows its caret, its selection and the
    text an input method is composing. Whoever draws the screen keeps that state,
    and says where the caret is through the context, which the reader already
@@ -486,12 +505,18 @@ it needs.
    field for this, and a context that says nothing draws no caret.
 4. **Layout.** `inuit-layout` gives every node a rectangle. A stack lays its
    children along one axis with a gap. A child keeps a size it names, grows to
-   share the room left over, or takes the size of its content. A size the
+   share the room left over, or takes the size of its content. A child that
+   grows is measured after the other children and fills the room they leave:
+   a `flex-1` button before a `Deny` button leaves `Deny` the width of its
+   label. A size the
    caller only limits is not filled: a stack that is limited is as large as its
    content unless it asks for all the room, as `w-full` does, and a stretched
    child fills the stack only where the stack's own size is fixed. A button
-   lays its content out in a row, so a button is as wide as its label and its
-   padding until the template asks for more. Text wraps at the
+   lays its content out in a row, with the gap its classes name, so a button
+   is as wide as its label and its padding until the template asks for more.
+   The border of a box lies inside its rectangle and takes room from it: what
+   a box holds starts inside its border, and a box as large as its content is
+   larger by its border. Text wraps at the
    width offered to it, wherever it lies, and breaks inside a word only when
    the word is longer than a whole line. A row that is told to wrap continues
    on a second line when it has no room. Each child of such a row is measured
@@ -535,7 +560,11 @@ it needs.
    enlarged to cover the box with its middle kept, or shrunk to fit inside the
    box and centred. Its corners are rounded when the node names a radius.
 7. **The scene.** `inuit-scene` writes the drawing records, a box before
-   everything inside it. For an input that has the focus it writes a
+   everything inside it. A box is filled first and its border is drawn over
+   the fill, so a border that is translucent, as `border-[#ffffff1f]` is, shows
+   the box under it and not what lies behind the box. A border named for one
+   side is drawn on that side alone. For an input that has
+   the focus it writes a
    translucent highlight under the selected characters before their glyphs, and
    after them an underline under the text being composed and the caret as a bar
    one device pixel wide.

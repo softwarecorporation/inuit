@@ -21,7 +21,7 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used)]
 
 use inuit_core::color::alpha;
-use inuit_core::math::round;
+use inuit_core::math::{Rect, round};
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Fit, Kind, Screen};
 use inuit_layout::Layout;
@@ -126,6 +126,22 @@ pub trait ImageSource {
     fn image(&mut self, name: &str) -> Option<(u32, u32, u32)>;
 }
 
+/// How many rings a box draws for its border: one for a border that is as
+/// wide on every side, and otherwise one for each side that has a width.
+/// The sides are the top, the right, the bottom and the left.
+fn ring_count(sides: [f32; 4]) -> usize {
+    if sides == [sides[0]; 4] {
+        1
+    } else {
+        sides.iter().filter(|width| **width > 0.0).count()
+    }
+}
+
+/// True when the four sides of a border are as wide.
+fn even(sides: [f32; 4]) -> bool {
+    sides == [sides[0]; 4]
+}
+
 /// Reserves room for every placed glyph, even those whose mask turns out empty.
 /// A node can also draw one box, a focus ring, a picture and, for a field,
 /// the selection, composition underline and caret.
@@ -135,8 +151,16 @@ pub fn record_buffer<'a>(
     scratch: &mut Scratch<'a>,
 ) -> Result<&'a mut [DrawRecord], Full> {
     let count = screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
-        let box_record = node.kind == Kind::Divider || node.style.background.is_some() || node.style.border_width > 0.0;
-        let extras = usize::from(box_record) + usize::from(node.focus_ring)
+        let sides = node.style.borders();
+        let border = ring_count(sides) > 0 && node.style.border_color & 0xff != 0;
+        // A box draws its fill and, over it, a ring for a border that is
+        // translucent or that has a width of its own on a side. A border that
+        // is as wide and opaque on every side is drawn with the fill, as one.
+        let merged = node.style.background.is_some() && border && even(sides) && node.style.border_color & 0xff == 255;
+        let box_records = usize::from(node.kind == Kind::Divider)
+            + usize::from(node.style.background.is_some() && !merged)
+            + usize::from(border) * ring_count(sides);
+        let extras = box_records + usize::from(node.focus_ring)
             + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
         total.checked_add(extras)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
     }).ok_or(Full { needed: usize::MAX })?;
@@ -209,37 +233,76 @@ pub fn build_cached<'a>(
         let short = rect.w.min(rect.h) / 2.0;
         let radii = style.corners.unwrap_or([style.corner_radius; 4])
             .map(|radius| radius.min(short).max(0.0));
-        let border = style.border_width.min(short);
-        let visible_border = border > 0.0 && style.border_color & 0xff != 0;
+        let sides = style.borders().map(|width| width.min(short));
+        let visible_border = ring_count(sides) > 0 && style.border_color & 0xff != 0;
         if node.kind == Kind::Divider {
             push(DrawRecord::fill([rect.x, rect.y, rect.w, rect.h], clip, style.border_color))?;
-        } else if let Some(background) = style.background {
-            if node.focus_ring {
-                let width = FOCUS_WIDTH * screen.scale;
-                // A field clips its own text, but only ancestors clip the outline.
-                let outer = layout.nodes.get(node.parent as usize).and_then(|parent| parent.clip);
+        } else {
+            let drawn = [rect.x, rect.y, rect.w, rect.h];
+            // The ring of a border, of the width `width`, drawn only inside `within`.
+            let ring = |width: f32, within: [f32; 4]| DrawRecord {
+                op: op::RECT,
+                color: 0,
+                rect: drawn,
+                clip: within,
+                detail: radii,
+                extra: style.border_color,
+                border: width,
+            };
+            // The part of the clip of the node that the border on `side` covers.
+            let strip = |side: usize, width: f32| {
+                let [x, y, w, h] = drawn;
+                let over = match side {
+                    0 => Rect::new(x, y, w, width),
+                    1 => Rect::new(x + w - width, y, width, h),
+                    2 => Rect::new(x, y + h - width, w, width),
+                    _ => Rect::new(x, y, width, h),
+                };
+                over.intersect(Rect::new(clip[0], clip[1], clip[2], clip[3])).filter(|part| !part.is_empty()).map(|part| [part.x, part.y, part.w, part.h])
+            };
+            // A border as wide and opaque on every side is drawn with the fill, as one.
+            let merged = style.background.is_some() && visible_border && even(sides) && style.border_color & 0xff == 255;
+            if let Some(background) = style.background {
+                if node.focus_ring {
+                    let width = FOCUS_WIDTH * screen.scale;
+                    // A field clips its own text, but only ancestors clip the outline.
+                    let outer = layout.nodes.get(node.parent as usize).and_then(|parent| parent.clip);
+                    push(DrawRecord {
+                        op: op::RECT,
+                        color: 0,
+                        rect: [rect.x - width, rect.y - width, rect.w + 2.0 * width, rect.h + 2.0 * width],
+                        clip: outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]),
+                        detail: radii.map(|r| r + width),
+                        extra: 0x3b82f6ff,
+                        border: width,
+                    })?;
+                }
+                // A border lies over the fill of its own box, as a style sheet
+                // draws it: one that is translucent shows the box under it
+                // and not what lies behind the box. So the fill covers the
+                // whole box, and the rings of the border are drawn alone, over it.
                 push(DrawRecord {
                     op: op::RECT,
-                    color: 0,
-                    rect: [rect.x - width, rect.y - width, rect.w + 2.0 * width, rect.h + 2.0 * width],
-                    clip: outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]),
-                    detail: radii.map(|r| r + width),
-                    extra: 0x3b82f6ff,
-                    border: width,
+                    color: background,
+                    rect: drawn,
+                    clip,
+                    detail: radii,
+                    extra: if merged { style.border_color } else { 0 },
+                    border: if merged { sides[0] } else { 0.0 },
                 })?;
             }
-            push(DrawRecord {
-                op: op::RECT,
-                color: background,
-                rect: [rect.x, rect.y, rect.w, rect.h],
-                clip,
-                detail: radii,
-                extra: if visible_border { style.border_color } else { 0 },
-                border: if visible_border { border } else { 0.0 },
-            })?;
-        } else if visible_border {
-            // A box without a fill still draws its border, over a fill that shows nothing.
-            push(DrawRecord { op: op::RECT, color: 0, rect: [rect.x, rect.y, rect.w, rect.h], clip, detail: radii, extra: style.border_color, border })?;
+            if visible_border && !merged {
+                // A box without a fill still draws its border, over a fill that shows nothing.
+                if even(sides) {
+                    push(ring(sides[0], clip))?;
+                } else {
+                    for (side, width) in sides.iter().enumerate().filter(|(_, width)| **width > 0.0) {
+                        if let Some(within) = strip(side, *width) {
+                            push(ring(*width, within))?;
+                        }
+                    }
+                }
+            }
         }
         if node.kind == Kind::Image && !node.src.is_empty() {
             if let Some((page, width, height)) = images.image(node.src) {
@@ -264,7 +327,11 @@ pub fn build_cached<'a>(
                 }
                 let x = round(laid.text_origin.0 + glyph.x) as i32 + mask.left;
                 let y = round(laid.text_origin.1 + glyph.baseline) as i32 - mask.top;
-                let color = if node.muted { (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1) } else { style.color };
+                let color = match node.placeholder_color {
+                    Some(color) if node.muted => color,
+                    _ if node.muted => (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1),
+                    _ => style.color,
+                };
                 push(DrawRecord {
                     op: op::BLIT,
                     color,
