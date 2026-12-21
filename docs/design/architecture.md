@@ -484,6 +484,14 @@ it needs.
    with data that changes shape, before its first search and after it. A
    screen is refused only when its data is not one JSON object, or when a
    binding is not a plain path.
+
+   In `for row in {rows}`, a box with `h-[{row.height}px]` takes its height
+   from that row. `w-[{row.width}px]` does the same for its width. Lowering
+   keeps the paths in `style.heightBind` and `style.widthBind`. The reader
+   scales each number like a literal length and leaves the dimension unset
+   when the row has no number for it. A literal such as `h-[17px]` still
+   goes through Crepuscularity unchanged.
+
    A size, a weight, a family or a colour named on a box reaches the text
    inside it, as `font-semibold` or `text-red-500` on a box does in a
    stylesheet, unless the text names its own.

@@ -150,8 +150,25 @@ impl Lower {
     /// The tree node for an element and everything inside it.
     fn element(&mut self, element: &Element) -> Result<Vec<Value>, LowerError> {
         let tag = element.tag.as_str();
-        let classes = element.classes.join(" ");
-        let known = self.ask(tag, &classes);
+        // Native evaluates classes against an empty context. Keep size paths
+        // out of that pass until the reader knows which row it is drawing.
+        let mut sizes = Vec::new();
+        let mut classes = String::new();
+        for class in &element.classes {
+            if let Some(size) = bound_size(class) {
+                sizes.push(size);
+            } else {
+                if !classes.is_empty() {
+                    classes.push(' ');
+                }
+                classes.push_str(class);
+            }
+        }
+        let mut known = self.ask(tag, &classes);
+        for (axis, path) in sizes {
+            let field = if axis == "h" { "heightBind" } else { "widthBind" };
+            known["style"][field] = json!(path);
+        }
 
         if TEXT_TAGS.contains(&tag) {
             let mut parts = Vec::new();
@@ -471,6 +488,12 @@ impl Lower {
     }
 }
 
+fn bound_size(class: &str) -> Option<(&str, &str)> {
+    let (axis, value) = class.split_once("-[{")?;
+    let path = value.strip_suffix("}px]")?;
+    matches!(axis, "h" | "w").then_some((axis, path))
+}
+
 /// A text node from the parts of a template's text.
 fn text_node(parts: &[TextPart], known: &Value) -> Value {
     let mut node = json!({ "kind": "text", "content": "" });
@@ -634,7 +657,11 @@ fn bind_node(props: &[(String, Prop)], node: Node, source: &str) -> Result<Node,
                 }
             }
             for class in &mut element.classes {
-                if let Some((key, value)) = class.split_once('=')
+                if let Some((axis, path)) = bound_size(class) {
+                    let mut path = path.to_string();
+                    rewrite(props, &mut path, "size")?;
+                    *class = format!("{axis}-[{{{path}}}px]");
+                } else if let Some((key, value)) = class.split_once('=')
                     && key.starts_with(':') && let Some(path) = expression(value)
                 {
                     let mut path = path.to_string();
