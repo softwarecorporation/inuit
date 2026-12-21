@@ -150,6 +150,12 @@ output directory. This keeps the source reviewable without a separate SDK,
 a checked-in binary or a graphics framework at run time. The default Metal
 build needs neither Naga nor Vulkan.
 
+For Apple targets the same script asks `xcrun` for `metal` and `metallib`
+for the target SDK. When both succeed, the renderer opens the embedded
+library directly from memory. Otherwise it passes the same
+[Metal source](../../crates/inuit-gpu/src/paint.metal) to the device compiler
+at startup. The app needs neither an installed shader file nor Xcode.
+
 The processor's painter is the twin of the graphics-processor shader. The
 distance from a point to a rounded rectangle and the coverage of a pixel are
 one function each, written to agree with the same two functions in the shader. A

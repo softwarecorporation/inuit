@@ -62,7 +62,9 @@ Inuit is a line of small crates, and one shape passes through all of them.
   are one function each in the painter and the same two in the shader, so the
   pictures agree. A test compares them.
 - **The lowest layer of each system.** Metal is called through bindings to
-  the Metal framework, with no graphics library above it. The window on macOS
+  the Metal framework, with no graphics library above it. If Xcode's Metal
+  tools are available, the build embeds a compiled shader. Otherwise Metal
+  compiles the same source when the renderer starts. The window on macOS
   is made with AppKit directly, with no window library between. Vulkan is
   next, and on Linux a frame will also reach a screen through the kernel's
   own calls.

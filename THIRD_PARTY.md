@@ -18,7 +18,7 @@ whose licence is none of the four would be listed at the end.
 | `ash` | 0.38.0+1.3.281 | MIT OR Apache-2.0 | inuit-gpu |
 | `bit-set` | 0.8.0 | Apache-2.0 OR MIT | through naga |
 | `bit-vec` | 0.8.0 | Apache-2.0 OR MIT | through bit-set |
-| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | through naga |
+| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | through objc2-metal |
 | `block-buffer` | 0.12.3 | MIT OR Apache-2.0 | through digest |
 | `block2` | 0.6.2 | MIT | inuit-window |
 | `caseless` | 0.2.2 | MIT | through crepuscularity-core |
@@ -34,7 +34,7 @@ whose licence is none of the four would be listed at the end.
 | `crepuscularity-native` | 0.7.0 | ISC | inuit-crepus |
 | `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | through digest |
 | `digest` | 0.11.3 | MIT OR Apache-2.0 | through sha2 |
-| `dispatch2` | 0.3.1 | Zlib OR Apache-2.0 OR MIT | through objc2-metal |
+| `dispatch2` | 0.3.1 | Zlib OR Apache-2.0 OR MIT | inuit-gpu |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | through indexmap |
 | `find-msvc-tools` | 0.1.18 | MIT OR Apache-2.0 | through cc |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | through indexmap |
@@ -42,7 +42,7 @@ whose licence is none of the four would be listed at the end.
 | `hybrid-array` | 0.4.16 | MIT OR Apache-2.0 | through block-buffer |
 | `indexmap` | 2.15.0 | Apache-2.0 OR MIT | through serde_json |
 | `itoa` | 1.0.19 | MIT OR Apache-2.0 | through serde_json |
-| `libc` | 0.2.192 | MIT OR Apache-2.0 | through objc2-foundation |
+| `libc` | 0.2.192 | MIT OR Apache-2.0 | through dispatch2 |
 | `libloading` | 0.8.9 | ISC | through ash |
 | `libm` | 0.2.16 | MIT | through core_maths |
 | `log` | 0.4.35 | MIT OR Apache-2.0 | through naga |
@@ -61,7 +61,7 @@ whose licence is none of the four would be listed at the end.
 | `objc2-encode` | 4.1.0 | MIT | through objc2 |
 | `objc2-foundation` | 0.3.2 | MIT | inuit-gpu |
 | `objc2-io-surface` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-metal |
-| `objc2-metal` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-gpu |
+| `objc2-metal` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit |
 | `objc2-quartz-core` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-window |
 | `object` | 0.39.1 | Apache-2.0 OR MIT | through ar_archive_writer |
 | `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT | through tracing |

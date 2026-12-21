@@ -2,6 +2,41 @@ fn main() {
     println!("cargo:rerun-if-changed=src/paint.comp");
     #[cfg(feature = "vulkan")]
     compile();
+    println!("cargo:rustc-check-cfg=cfg(inuit_metallib)");
+    println!("cargo:rerun-if-changed=src/paint.metal");
+    println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
+    let sdk = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => "macosx",
+        Ok("ios") => match std::env::var("CARGO_CFG_TARGET_ABI").as_deref() {
+            Ok("macabi") => "macosx",
+            Ok("sim") => "iphonesimulator",
+            _ => "iphoneos",
+        },
+        _ => return,
+    };
+    if compile_metal(sdk) {
+        println!("cargo:rustc-cfg=inuit_metallib");
+    }
+}
+
+// The optional Metal toolchain need not be installed to build an Apple app.
+fn compile_metal(sdk: &str) -> bool {
+    use std::{env, path::PathBuf, process::Command};
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let air = out.join("paint.air");
+    let library = out.join("paint.metallib");
+    Command::new("xcrun")
+        .args(["--sdk", sdk, "metal", "-c", "src/paint.metal", "-o"])
+        .arg(&air)
+        .status()
+        .is_ok_and(|status| status.success())
+        && Command::new("xcrun")
+            .args(["--sdk", sdk, "metallib"])
+            .arg(air)
+            .arg("-o")
+            .arg(library)
+            .status()
+            .is_ok_and(|status| status.success())
 }
 
 #[cfg(feature = "vulkan")]
