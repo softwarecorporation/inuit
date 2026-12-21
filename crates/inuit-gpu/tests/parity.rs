@@ -50,7 +50,7 @@ fn metal_and_the_processor_draw_the_keycap_alike() {
         let context = std::fs::read_to_string(context).unwrap();
         let context = context.as_str();
         let frame = host.frame(ir.as_bytes(), context.as_bytes(), 64.0, 24.0, 2.0).unwrap();
-        let source = Source { records: frame.records, masks: &frame.pages, pictures: &frame.images };
+        let source = Source { records: frame.records, masks: &frame.pages, pictures: &frame.images, marks: &frame.marks };
         let metal = renderer.render(&source, 128, 48).unwrap();
         let processor = processor_picture(&frame);
         let (largest, beyond) = compare(&metal.pixels, &processor, TOLERANCE);
@@ -70,7 +70,7 @@ fn metal_and_the_processor_draw_the_companion_screen_alike() {
     let context = context.as_str();
     let frame = host.frame(ir.as_bytes(), context.as_bytes(), 390.0, 844.0, 2.0).unwrap();
     assert!(!frame.records.is_empty());
-    let source = Source { records: frame.records, masks: &frame.pages, pictures: &frame.images };
+    let source = Source { records: frame.records, masks: &frame.pages, pictures: &frame.images, marks: &frame.marks };
     let metal = renderer.render(&source, 780, 1688).unwrap();
     let processor = processor_picture(&frame);
     let (largest, beyond) = compare(&metal.pixels, &processor, TOLERANCE);

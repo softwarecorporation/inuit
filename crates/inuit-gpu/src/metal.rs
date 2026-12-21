@@ -9,6 +9,7 @@
 //! Metal is called through bindings to the Metal framework and nothing above
 //! it: no graphics library and no scene graph sits between.
 
+use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
@@ -141,7 +142,32 @@ pub struct Renderer {
     sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
     /// The size of the screen, for the vertex function.
     viewport: Retained<ProtocolObject<dyn MTLBuffer>>,
+    /// Room for the records of a frame. Three buffers go around, so that the
+    /// records of one frame are not written while the graphics processor still
+    /// reads them.
+    records: RefCell<Records>,
+    /// The texture of each page of masks and of each picture, kept for as long
+    /// as the page does not change.
+    masks: RefCell<Vec<Option<Kept>>>,
+    pictures: RefCell<Vec<Option<Kept>>>,
 }
+
+/// A page's texture, and the mark of the bytes it holds.
+struct Kept {
+    mark: u64,
+    texture: Retained<ProtocolObject<dyn MTLTexture>>,
+}
+
+/// The buffers that hold the records of the last three frames, each with the
+/// commands that read it until they finish.
+#[derive(Default)]
+struct Records {
+    buffers: Vec<Option<(Retained<ProtocolObject<dyn MTLBuffer>>, Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>)>>,
+    next: usize,
+}
+
+/// The smallest buffer for records.
+const RECORDS_ROOM: usize = 64 * 1024;
 
 /// A picture drawn with Metal.
 pub struct Picture {
@@ -156,6 +182,10 @@ pub struct Source<'a> {
     pub records: &'a [DrawRecord],
     pub masks: &'a [MaskPage<'a>],
     pub pictures: &'a [RgbaPage<'a>],
+    /// For each page of masks, a mark that changes when the page does, as
+    /// `inuit_text::AtlasPage::mark` gives. A page with no mark, or with a
+    /// zero mark, is told apart from the last frame by its bytes.
+    pub marks: &'a [u64],
 }
 
 /// What Metal says about a failure.
@@ -203,7 +233,7 @@ impl Renderer {
         sampler.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
         let sampler = device.newSamplerStateWithDescriptor(&sampler).ok_or("Metal made no sampler")?;
         let viewport = device.newBufferWithLength_options(8, MTLResourceOptions::StorageModeShared).ok_or("Metal made no buffer")?;
-        Ok(Self { device, queue, pipeline, sampler, viewport })
+        Ok(Self { device, queue, pipeline, sampler, viewport, records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
     }
 
     /// Draws a screen and gives its picture.
@@ -265,8 +295,7 @@ impl Renderer {
 
     /// Draws a screen into a texture and waits until it is drawn.
     pub fn draw(&self, source: &Source<'_>, target: &ProtocolObject<dyn MTLTexture>, width: u32, height: u32) -> Result<(), String> {
-        let commands = self.encode(source, target, width, height)?;
-        commands.commit();
+        let commands = self.commit(source, target, width, height)?;
         commands.waitUntilCompleted();
         if let Some(error) = commands.error() {
             return Err(format!("Metal could not draw the screen: {}", message(&error)));
@@ -289,6 +318,15 @@ impl Renderer {
         Ok(commands)
     }
 
+    /// Gives a screen to the graphics processor and does not wait for it.
+    /// Returns the commands, which a caller can wait for when it needs to know
+    /// that the screen is drawn.
+    pub fn commit(&self, source: &Source<'_>, target: &ProtocolObject<dyn MTLTexture>, width: u32, height: u32) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
+        let commands = self.encode(source, target, width, height)?;
+        commands.commit();
+        Ok(commands)
+    }
+
     /// The graphics processor this renderer draws with.
     pub fn device(&self) -> &ProtocolObject<dyn MTLDevice> {
         &self.device
@@ -306,7 +344,7 @@ impl Renderer {
         attachment.setStoreAction(MTLStoreAction::Store);
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).ok_or("Metal made no render encoder")?;
         if !source.records.is_empty() {
-            self.encode_records(source, &encoder, width, height)?;
+            self.encode_records(source, &encoder, width, height, &commands)?;
         }
         encoder.endEncoding();
         Ok(commands)
@@ -314,13 +352,10 @@ impl Renderer {
 
     /// Puts the records, the pages and the size of the screen on the graphics
     /// processor, and draws the records in order.
-    fn encode_records(&self, source: &Source<'_>, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, width: u32, height: u32) -> Result<(), String> {
+    fn encode_records(&self, source: &Source<'_>, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, width: u32, height: u32, commands: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<(), String> {
         // SAFETY: a record is plain data with no pointer in it.
         let bytes = unsafe { core::slice::from_raw_parts(source.records.as_ptr() as *const u8, source.records.len() * core::mem::size_of::<DrawRecord>()) };
-        let pointer = NonNull::new(bytes.as_ptr() as *mut c_void).ok_or("the records are not in memory")?;
-        // SAFETY: `pointer` is valid for the length given, and Metal copies out of it before the call returns.
-        let records = unsafe { self.device.newBufferWithBytes_length_options(pointer, bytes.len() as NSUInteger, MTLResourceOptions::StorageModeShared) }
-            .ok_or("Metal made no buffer for the records")?;
+        let records = self.put_records(bytes, commands)?;
         // SAFETY: the buffer was made with 8 bytes, the room of two floats. A
         // caller does not write it while a frame that reads it is in flight.
         unsafe {
@@ -328,8 +363,8 @@ impl Renderer {
             viewport[0] = width as f32;
             viewport[1] = height as f32;
         }
-        let masks = self.pages(source.masks, MTLPixelFormat::R8Unorm)?;
-        let pictures = self.pages(source.pictures, MTLPixelFormat::RGBA8Unorm)?;
+        let masks = self.textures(&self.masks, source.masks, source.marks, MTLPixelFormat::R8Unorm)?;
+        let pictures = self.textures(&self.pictures, source.pictures, &[], MTLPixelFormat::RGBA8Unorm)?;
         encoder.setRenderPipelineState(&self.pipeline);
         // SAFETY: the buffer is alive for the call and the index is in range.
         unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&records), 0, 0) };
@@ -381,35 +416,98 @@ impl Renderer {
         Ok(())
     }
 
-    /// Makes one texture for each page of a kind and fills it with the page.
-    fn pages(&self, pages: &[impl Page], format: MTLPixelFormat) -> Result<Vec<Retained<ProtocolObject<dyn MTLTexture>>>, String> {
-        let mut textures = Vec::with_capacity(pages.len());
-        for page in pages {
-            let descriptor = MTLTextureDescriptor::new();
-            descriptor.setTextureType(MTLTextureType::Type2D);
-            descriptor.setPixelFormat(format);
-            // SAFETY: a width and a height are accepted for a two-dimensional texture.
-            unsafe {
-                descriptor.setWidth(page.width() as NSUInteger);
-                descriptor.setHeight(page.height() as NSUInteger);
-            }
-            descriptor.setUsage(MTLTextureUsage::ShaderRead);
-            let texture = self.device.newTextureWithDescriptor(&descriptor).ok_or("Metal made no texture for a page")?;
-            if page.width() > 0 && page.height() > 0 {
-                // SAFETY: the page holds one row of `stride` bytes for each of its rows.
-                unsafe {
-                    texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                        MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: page.width() as NSUInteger, height: page.height() as NSUInteger, depth: 1 } },
-                        0,
-                        NonNull::new(page.bytes().as_ptr() as *mut c_void).ok_or("a page is not in memory")?,
-                        page.stride() as NSUInteger,
-                    );
+    /// Puts the records of a frame into the next buffer of the three, after
+    /// waiting for the frame that used it, and keeps the commands that will
+    /// read it with the buffer.
+    fn put_records(&self, bytes: &[u8], commands: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<Retained<ProtocolObject<dyn MTLBuffer>>, String> {
+        let mut records = self.records.borrow_mut();
+        if records.buffers.len() < 3 {
+            records.buffers.resize_with(3, || None);
+        }
+        records.next = (records.next + 1) % records.buffers.len();
+        // SAFETY: the index is below the length of the list.
+        let next = records.next;
+        let slot = unsafe { records.buffers.get_unchecked_mut(next) };
+        let (buffer, length) = match slot {
+            Some((buffer, shown)) => {
+                // The frame before may still be reading this buffer.
+                if let Some(shown) = shown.take() {
+                    shown.waitUntilCompleted();
                 }
+                let length = buffer.length() as usize;
+                (Retained::clone(buffer), length)
             }
-            textures.push(texture);
+            None => (self.device.newBufferWithLength_options(RECORDS_ROOM as NSUInteger, MTLResourceOptions::StorageModeShared).ok_or("Metal made no buffer for the records")?, RECORDS_ROOM),
+        };
+        let buffer = if length < bytes.len() {
+            let grown = bytes.len().next_power_of_two().max(RECORDS_ROOM);
+            self.device.newBufferWithLength_options(grown as NSUInteger, MTLResourceOptions::StorageModeShared).ok_or("Metal made no buffer for the records")?
+        } else {
+            buffer
+        };
+        // SAFETY: the buffer holds more than `bytes.len()` bytes, its storage is
+        // shared with the processor, and nothing reads it until the commands
+        // are committed.
+        unsafe {
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.contents().as_ptr() as *mut u8, bytes.len());
+        }
+        *slot = Some((Retained::clone(&buffer), Some(commands.into())));
+        Ok(buffer)
+    }
+
+    /// The texture of each page of a kind. A page whose bytes did not change
+    /// keeps the texture it had.
+    fn textures(&self, kept: &RefCell<Vec<Option<Kept>>>, pages: &[impl Page], marks: &[u64], format: MTLPixelFormat) -> Result<Vec<Retained<ProtocolObject<dyn MTLTexture>>>, String> {
+        let mut kept = kept.borrow_mut();
+        kept.resize_with(pages.len(), || None);
+        let mut textures = Vec::with_capacity(pages.len());
+        for (at, (page, slot)) in pages.iter().zip(kept.iter_mut()).enumerate() {
+            let mark = marks.get(at).copied().filter(|mark| *mark != 0).unwrap_or_else(|| mark(page.bytes()));
+            if slot.as_ref().is_none_or(|kept| kept.mark != mark) {
+                let descriptor = MTLTextureDescriptor::new();
+                descriptor.setTextureType(MTLTextureType::Type2D);
+                descriptor.setPixelFormat(format);
+                // SAFETY: a width and a height are accepted for a two-dimensional texture.
+                unsafe {
+                    descriptor.setWidth(page.width() as NSUInteger);
+                    descriptor.setHeight(page.height() as NSUInteger);
+                }
+                descriptor.setUsage(MTLTextureUsage::ShaderRead);
+                let texture = self.device.newTextureWithDescriptor(&descriptor).ok_or("Metal made no texture for a page")?;
+                if page.width() > 0 && page.height() > 0 {
+                    // SAFETY: the page holds one row of `stride` bytes for each of its rows.
+                    unsafe {
+                        texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                            MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: page.width() as NSUInteger, height: page.height() as NSUInteger, depth: 1 } },
+                            0,
+                            NonNull::new(page.bytes().as_ptr() as *mut c_void).ok_or("a page is not in memory")?,
+                            page.stride() as NSUInteger,
+                        );
+                    }
+                }
+                *slot = Some(Kept { mark, texture });
+            }
+            let Some(kept) = slot.as_ref() else {
+                return Err("a page has no texture".into());
+            };
+            textures.push(Retained::clone(&kept.texture));
         }
         Ok(textures)
     }
+}
+
+/// The mark of a page's bytes when nothing else tells whether it changed: a
+/// hash of them. Pages of the same size almost never share one, and a wrong
+/// match would show a stale picture.
+fn mark(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for word in bytes.chunks(8) {
+        let mut part = [0u8; 8];
+        part[..word.len()].copy_from_slice(word);
+        hash ^= u64::from_le_bytes(part);
+        hash = hash.wrapping_mul(0x1000_0000_01b3);
+    }
+    hash ^ bytes.len() as u64
 }
 
 /// What a page of masks and a page of a picture have in common.
