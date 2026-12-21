@@ -7,6 +7,16 @@
 //! name. This script writes the list of the bindings into the folder of the
 //! build, and each entry names its file, so a new binding needs no change to
 //! any other file.
+//!
+//! A file may import another with `import "./name.in";`. The compiler then puts
+//! the functions of both into the library of the first, and the library is
+//! linked only when it is newer than every file it holds. A file that another
+//! file imports is not linked on its own, because the tests link the libraries
+//! into one program and the functions of all of them need different names. Its
+//! configuration is set when a library that holds it is linked.
+//!
+//! The configuration `inauguration_bytes` is set when a linked library calls
+//! `load8` or `store8`, which the binding then lends it.
 
 use std::{
     fmt::Write,
@@ -36,12 +46,23 @@ fn main() {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("bindings.rs"), list).unwrap();
 
+    let sources = names(&root.join("inaug"), "in", None);
+    let imported: Vec<String> = sources
+        .iter()
+        .flat_map(|source| imports(&text_of(&root, source)))
+        .collect();
+    println!("cargo::rustc-check-cfg=cfg(inauguration_bytes)");
+    let mut bytes = false;
     let mut searched = false;
-    for source in names(&root.join("inaug"), "in", None) {
+    for source in &sources {
         let name = source.replace('-', "_");
         println!("cargo::rustc-check-cfg=cfg(inauguration_{name})");
+        if imported.contains(source) {
+            continue;
+        }
+        let files = held_by(&root, source);
         let library = dir.join(format!("libinuit-{source}.a"));
-        if !changed_after(&library, &root.join(format!("inaug/{source}.in"))) {
+        if files.iter().all(|file| !changed_after(&library, &root.join(format!("inaug/{file}.in")))) {
             continue;
         }
         if !searched {
@@ -49,8 +70,54 @@ fn main() {
             searched = true;
         }
         println!("cargo::rustc-link-lib=static=inuit-{source}");
-        println!("cargo::rustc-cfg=inauguration_{name}");
+        for file in &files {
+            println!("cargo::rustc-cfg=inauguration_{}", file.replace('-', "_"));
+            bytes |= calls_bytes(&text_of(&root, file));
+        }
     }
+    if bytes {
+        println!("cargo::rustc-cfg=inauguration_bytes");
+    }
+}
+
+/// The text of a file of `inaug/`, or nothing when it cannot be read.
+fn text_of(root: &Path, name: &str) -> String {
+    std::fs::read_to_string(root.join(format!("inaug/{name}.in"))).unwrap_or_default()
+}
+
+/// The names of the files that a file of Inauguration imports, as in
+/// `import "./name.in";`.
+fn imports(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.trim().strip_prefix("import \"./")?.strip_suffix(".in\";"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The files whose functions the library of a file of `inaug/` holds: the
+/// file itself and every file it imports, directly or through another, each
+/// once.
+fn held_by(root: &Path, source: &str) -> Vec<String> {
+    let mut files = vec![source.to_owned()];
+    let mut at = 0;
+    while at < files.len() {
+        for imported in imports(&text_of(root, &files[at])) {
+            if !files.contains(&imported) {
+                files.push(imported);
+            }
+        }
+        at += 1;
+    }
+    files
+}
+
+/// True when the code of a file of Inauguration calls `load8` or `store8`.
+/// What follows `//` on a line is a comment and is not code.
+fn calls_bytes(text: &str) -> bool {
+    text.lines().any(|line| {
+        let code = line.split("//").next().unwrap_or_default();
+        code.contains("load8(") || code.contains("store8(")
+    })
 }
 
 /// The names of the files of a folder that end in `extension`, without it,
