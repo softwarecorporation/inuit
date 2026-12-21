@@ -136,12 +136,14 @@ typedef size_t AddressUnnamed(size_t *, size_t, size_t, const uint8_t *, size_t,
                               size_t *);
 typedef size_t MaskText(size_t *, const uint8_t *, size_t, size_t *);
 typedef size_t MaskCaret(const uint8_t *, size_t, size_t, size_t, size_t, size_t, size_t, size_t *);
+typedef size_t ListOpen(size_t *, size_t *, size_t, size_t, size_t, size_t *);
+typedef size_t ListPush(size_t *, size_t *, const uint8_t *, size_t *);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
-    "inuit-mask-text"
+    "inuit-mask-text", "inuit-list-open"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -176,6 +178,13 @@ static const char *address_functions[] = {
 // only the first of its names, so that the kind passes the check.
 enum { MASK = 11 };
 static const char *mask_functions[] = {"inuit-mask-text", "inuit-mask-caret"};
+
+// Kind 12 opens a list in an arena that the harness lends and pushes items into
+// it, with one of two functions, which the case names. Its case has a loop of
+// its own too, and `functions` holds only the first of its names, so that the
+// kind passes the check.
+enum { LIST = 12 };
+static const char *list_functions[] = {"inuit-list-open", "inuit-list-push"};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -592,6 +601,106 @@ static int mask_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// A case of kind 12 is one step of one list. An item is of `size` bytes, each
+// aligned to `align`. When `opens` is 1 the step opens a list with room for
+// `count` items in an arena of `room` bytes of which `before` bytes were handed
+// out; otherwise it pushes the item of `value_len` bytes into the open list.
+typedef struct {
+    Word size, align, before, room, opens, count, status, needed, used, value_len;
+} ListCase;
+_Static_assert(sizeof(ListCase) == 80, "guest list case layout");
+
+// What the five words of the list must hold after the step: the block, named by
+// its offset from the first byte of the arena, the room for items, the number
+// of items, the size of one item and its alignment. A word of UINT64_MAX is one
+// that nothing was written to.
+typedef struct {
+    Word words[5];
+} ListWords;
+_Static_assert(sizeof(ListWords) == 40, "guest list words layout");
+
+// The largest arena a case of kind 12 lends. The harness keeps one block of
+// this size, aligned to 64 bytes, for the whole run and lends the first `room`
+// bytes of it to each list. The Rust's cases are read over a block aligned the
+// same way, so an arena starts on every alignment an item has on both sides.
+enum { LARGEST_ARENA = 4096 };
+
+// Runs the cases of kind 12 and returns 1 when any of them differs. The steps of
+// one list come one after another: an opening fills the `room` bytes lent of
+// the block with 0xa5 and sets three words up over them itself, and a push goes
+// on in the arena and the list that are open.
+static int list_cases(Span object, Span cases, uint32_t count) {
+    ListOpen *open = (ListOpen *)load(object, list_functions[0]);
+    ListPush *push = (ListPush *)load(object, list_functions[1]);
+    uint32_t differed = 0;
+    uint8_t *block = NULL;
+    if (posix_memalign((void **)&block, 64, LARGEST_ARENA)) fail("cannot allocate the arena");
+    size_t room = 0, arena[3] = {0, 0, 0};
+    size_t list[5] = {UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
+    int open_list = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        ListCase c;
+        ListWords expected;
+        memcpy(&c, take(&cases, sizeof c), sizeof c);
+        if (c.size > 64) fail("a case of kind 12 gives a size of an item that is above 64");
+        if (c.value_len != 0 && c.value_len != c.size)
+            fail("a case of kind 12 pushes an item whose length is neither 0 nor the size of an item");
+        if (c.room > LARGEST_ARENA) fail("a case of kind 12 lends an arena larger than the block the harness keeps");
+        Bytes value = take(&cases, c.value_len);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        Bytes after = take(&cases, c.room);
+        if (c.opens == 1) {
+            memset(block, 0xa5, c.room ? c.room : 1);
+            room = c.room;
+            arena[0] = (size_t)block;
+            arena[1] = (size_t)block + room;
+            arena[2] = (size_t)block + c.before;
+            for (int w = 0; w < 5; ++w) list[w] = UINT64_MAX;
+            open_list = 0;
+        } else if (!open_list) {
+            fail("a case of kind 12 pushes into a list that was not opened");
+        } else if (c.room != room) {
+            fail("a case of kind 12 pushes in an arena of another size than the one the list was opened in");
+        }
+        size_t needed = UINT64_MAX;
+        size_t status = c.opens == 1 ? open(arena, list, c.count, c.size, c.align, &needed)
+                                     : push(arena, list, value, &needed);
+        if (status == 0 && c.opens == 1) open_list = 1;
+        size_t used = arena[2] - arena[0];
+        // The first word names the block by its offset from the first byte of
+        // the arena, except for an item of no bytes, which has no block to
+        // place, and for a list that was not opened, whose words were not
+        // written.
+        size_t first = list[0];
+        if (expected.words[0] != UINT64_MAX) first = c.size > 0 ? list[0] - (size_t)block : 0;
+        int same = status == (size_t)c.status && list[1] == expected.words[1] &&
+                   list[2] == expected.words[2] && list[3] == expected.words[3] &&
+                   list[4] == expected.words[4] && first == expected.words[0] &&
+                   used == c.used;
+        if (status == 3) same = same && needed == c.needed;
+        size_t at = 0;
+        while (at < room && block[at] == after[at]) ++at;
+        if (!same || at < room) {
+            if (++differed == 1) {
+                fprintf(stderr, "%s case %u (size %" PRIu64 ", align %" PRIu64 ", before %" PRIu64
+                        ", room %" PRIu64 ", opens %" PRIu64 ", count %" PRIu64 ", value_len %" PRIu64
+                        "): got (%zu, needed %zu, list %zu, %zu, %zu, %zu, %zu, used %zu), "
+                        "expected (%" PRId64 ", %" PRIu64 ", %" PRIu64 ", %" PRIu64 ", %" PRIu64
+                        ", %" PRIu64 ", %" PRIu64 ", used %" PRIu64 ")\n",
+                        list_functions[c.opens == 1 ? 0 : 1], i + 1, c.size, c.align, c.before, c.room,
+                        c.opens, c.count, c.value_len, status, needed, first, list[1], list[2], list[3],
+                        list[4], used, c.status, c.needed, expected.words[0], expected.words[1],
+                        expected.words[2], expected.words[3], expected.words[4], c.used);
+                if (at < room) fprintf(stderr, "arena[%zu] was %02x, expected %02x\n", at, block[at], after[at]);
+            }
+        }
+    }
+    free(block);
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, LIST, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -605,6 +714,7 @@ int main(int argc, char **argv) {
     if (kind == BINDING) return binding_cases(read_file(argv[1]), cases, count);
     if (kind == ADDRESS) return address_cases(read_file(argv[1]), cases, count);
     if (kind == MASK) return mask_cases(read_file(argv[1]), cases, count);
+    if (kind == LIST) return list_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
