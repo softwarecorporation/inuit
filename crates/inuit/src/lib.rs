@@ -356,6 +356,16 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
     })
 }
 
+/// The button that has the focus of the keyboard, as the place of it in the
+/// screen, when it is one that can be pressed. Enter and Space press it, as a
+/// tap does, in a window and in a script.
+pub fn focused_button(frame: &Frame<'_>, fields: &Fields) -> Option<usize> {
+    let path = fields.keyboard_focus()?;
+    let index = frame.screen.nodes.iter().position(|node| node.path == path)?;
+    let node = &frame.screen.nodes[index];
+    (node.role == Role::Button && !node.disabled && node.is_pressable()).then_some(index)
+}
+
 /// What a tap at a point reports, as the line a program prints.
 ///
 /// `x` and `y` are in device pixels. A tap on a node that reports an event
@@ -1185,15 +1195,13 @@ mod live {
                             // there and is not text.
                             let press = matches!(input, Input::Key(Key::Enter))
                                 || matches!(&input, Input::Text(text) if text == " ");
-                            if press && self.activate_focused(&frame) {
+                            if press && let Some(index) = focused_button(&frame, &self.fields) {
+                                let path = frame.screen.nodes[index].path;
+                                self.handle.0.borrow_mut().activations.push(path.to_owned());
                                 changed = true;
                                 continue;
                             }
                             if !Self::edit(&mut self.fields, &mut self.event, input)? {
-                                continue;
-                            }
-                            changed = true;
-                        }
                                 continue;
                             }
                             changed = true;
@@ -1238,20 +1246,6 @@ mod live {
                 draw(&frame);
                 return Ok(());
             }
-        }
-    }
-
-    impl ScreenFrames {
-        /// Queues the press of the button that has the focus of the keyboard, as
-        /// a tap on it. Says whether there was one that can be pressed.
-        fn activate_focused(&self, frame: &Frame<'_>) -> bool {
-            let Some(path) = self.fields.keyboard_focus() else { return false };
-            let Some(node) = frame.screen.nodes.iter().find(|node| node.path == path) else { return false };
-            if node.role != Role::Button || node.disabled || !node.is_pressable() {
-                return false;
-            }
-            self.handle.0.borrow_mut().activations.push(path.to_owned());
-            true
         }
     }
 
