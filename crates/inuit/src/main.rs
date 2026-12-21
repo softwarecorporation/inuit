@@ -88,10 +88,10 @@ fn ir(args: &[String]) -> Result<(), String> {
     let Some(file) = rest.first() else {
         return Err("usage: inuit ir <file.inui> [--context <json>] [--for-inuit]".into());
     };
-    let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
     let ir = if for_inuit {
-        inuit_crepus::lower_for_inuit(&source).map_err(|error| format!("{file}: {error}"))?
+        inuit_crepus::lower_for_inuit_at(file.as_ref()).map_err(|error| format!("{file}: {error}"))?
     } else {
+        let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
         let context: serde_json::Value = serde_json::from_slice(&context).map_err(|error| error.to_string())?;
         inuit_crepus::lower(&source, &context).map_err(|error| format!("{file}: {error}"))?
     };
@@ -102,13 +102,11 @@ fn ir(args: &[String]) -> Result<(), String> {
 /// Reads a screen: an `.inui` file is lowered with Inuit's lowering first,
 /// and anything else is read as View IR.
 fn read_ir(file: &str) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(file).map_err(|error| format!("{file}: {error}"))?;
     if file.ends_with(".inui") || file.ends_with(".crepus") {
-        let source = String::from_utf8(bytes).map_err(|error| format!("{file}: {error}"))?;
-        let ir = inuit_crepus::lower_for_inuit(&source).map_err(|error| format!("{file}: {error}"))?;
+        let ir = inuit_crepus::lower_for_inuit_at(file.as_ref()).map_err(|error| format!("{file}: {error}"))?;
         Ok(ir.into_bytes())
     } else {
-        Ok(bytes)
+        std::fs::read(file).map_err(|error| format!("{file}: {error}"))
     }
 }
 
