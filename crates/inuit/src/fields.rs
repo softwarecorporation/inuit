@@ -433,18 +433,21 @@ fn random_bytes() -> Result<[u8; 16], String> {
     Ok(bytes)
 }
 
-/// Sixteen random bytes of Windows, from the generator its own services use.
+/// Sixteen random bytes of Windows, from the generator of the system.
 #[cfg(windows)]
 fn random_bytes() -> Result<[u8; 16], String> {
-    #[link(name = "bcryptprimitives")]
+    #[link(name = "bcrypt")]
     unsafe extern "system" {
-        fn ProcessPrng(data: *mut u8, len: usize) -> u8;
+        fn BCryptGenRandom(algorithm: *mut core::ffi::c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
     }
+    // The flag names the generator the system prefers, which needs no handle.
+    const SYSTEM_PREFERRED: u32 = 0x2;
     let mut bytes = [0u8; 16];
-    // SAFETY: the buffer is valid for as many bytes of writing as it is long.
-    let drawn = unsafe { ProcessPrng(bytes.as_mut_ptr(), bytes.len()) };
-    if drawn == 0 {
-        return Err("Windows gave no random bytes".into());
+    // SAFETY: the buffer is valid for as many bytes of writing as it is long,
+    // and a null handle is what the flag asks for.
+    let status = unsafe { BCryptGenRandom(core::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, SYSTEM_PREFERRED) };
+    if status < 0 {
+        return Err(format!("Windows gave no random bytes: {status:#x}"));
     }
     Ok(bytes)
 }
