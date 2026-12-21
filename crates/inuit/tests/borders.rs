@@ -28,3 +28,29 @@ fn a_translucent_border_shows_the_fill_of_its_box_under_it() {
     }
     assert_eq!(rgb(&pixels, 40, 20, 20), [0x1b, 0x1b, 0x1f], "and the fill fills the rest");
 }
+
+#[test]
+fn a_border_on_one_side_is_drawn_on_that_side_alone() {
+    // A rule under a box, as the title of a section of the settings names it.
+    let pixels = pixels(r##""backgroundColor":"#1e1e2e","borderColor":"#313244","classes":["border-b"]"##, 40);
+    for x in [0, 20, 39] {
+        assert_eq!(rgb(&pixels, 40, x, 39), [0x31, 0x32, 0x44], "the rule runs along the bottom of the box");
+        assert_eq!(rgb(&pixels, 40, x, 38), [0x1e, 0x1e, 0x2e], "and is one point wide");
+    }
+    for (x, y) in [(0, 20), (20, 0), (39, 20)] {
+        assert_eq!(rgb(&pixels, 40, x, y), [0x1e, 0x1e, 0x2e], "no border is drawn on the top, the left or the right");
+    }
+}
+
+#[test]
+fn the_title_of_a_section_has_the_rule_its_class_names_under_it() {
+    let mut host = BorrowedHost::from_font(GEIST, 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/settings/general.inui")).unwrap();
+    let frame = host.frame(ir.as_bytes(), include_bytes!("../../../examples/settings/default.json"), 460.0, 420.0, 2.0).unwrap();
+    let pixels = inuit::software(&frame);
+    // 24 points of padding, a line of 24 and 12 points under it: the rule is at 60 points.
+    for x in [50, 460, 870] {
+        assert_eq!((rgb(&pixels, 920, x, 120), rgb(&pixels, 920, x, 121)), ([0x31, 0x32, 0x44], [0x31, 0x32, 0x44]), "the rule of `border-b border-#313244` at x = {x}");
+        assert_eq!((rgb(&pixels, 920, x, 119), rgb(&pixels, 920, x, 122)), ([0x1e, 0x1e, 0x2e], [0x1e, 0x1e, 0x2e]), "and it is one point wide");
+    }
+}

@@ -99,3 +99,27 @@ fn a_translucent_border_is_drawn_over_the_fill_of_its_box() {
     assert_eq!((records[1].color, records[1].rect, records[1].border, records[1].extra), (0, BOX_RECT, 1.0, 0xffffff1f));
     assert_eq!(records[1].clip, [0.0, 0.0, 100.0, 100.0], "a border on every side is kept to the clip the node already has");
 }
+
+#[test]
+fn a_border_on_one_side_is_drawn_on_that_side_alone() {
+    // The title of a section of the settings, which names a rule under it.
+    let records = drawn(r##""backgroundColor":"#1e1e2e","borderColor":"#313244","classes":["border-b"]"##);
+    assert_eq!(records.len(), 2, "{records:?}");
+    // The fill covers the whole box, and the one ring is kept to the strip at its bottom.
+    assert_eq!((records[0].color, records[0].rect, records[0].border), (0x1e1e2eff, BOX_RECT, 0.0));
+    assert_eq!((records[1].color, records[1].rect, records[1].border, records[1].extra), (0, BOX_RECT, 1.0, 0x313244ff));
+    assert_eq!(records[1].clip, [0.0, 31.0, 48.0, 1.0], "nothing of the border is drawn on the other three sides");
+}
+
+#[test]
+fn sides_of_different_widths_draw_a_ring_each() {
+    let records = drawn(r##""backgroundColor":"#1e1e2e","borderColor":"#313244","classes":["border","border-t-4"]"##);
+    assert_eq!(records.len(), 5, "{records:?}");
+    assert_eq!(records[0].border, 0.0, "the fill is whole under the rings");
+    let strips = |records: &[DrawRecord]| records.iter().skip(1).map(|record| (record.border, record.clip)).collect::<Vec<_>>();
+    assert_eq!(
+        strips(&records),
+        [(4.0, [0.0, 0.0, 48.0, 4.0]), (1.0, [47.0, 0.0, 1.0, 32.0]), (1.0, [0.0, 31.0, 48.0, 1.0]), (1.0, [0.0, 0.0, 1.0, 32.0])],
+        "the top, the right, the bottom and the left, each as wide as its class names"
+    );
+}
