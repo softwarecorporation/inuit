@@ -1,0 +1,6 @@
+# Gradle, Kotlin and the build output of the host app.
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties

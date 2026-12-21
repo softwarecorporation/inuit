@@ -264,5 +264,19 @@ gradle -p examples/phone/android :app:assembleDebug
   `Inuit.xcframework` for a phone and for the simulator. Nothing has run on
   them. The software keyboard of a phone and an input method that composes text
   are written and have not been exercised.
-- **Android.** The library and the Kotlin view are written. They have not been
-  built or run yet.
+- **Android, on the emulator.** `libinuit_android.so` for arm64-v8a was built
+  with the NDK, and the host app under `examples/phone/android` ran on an
+  Android 15 emulator whose graphics processor is software. It draws Atlas's
+  companion screen and Atlas's pairing screen from their `.inui` files, in
+  Geist. A tap on the first row reached the host as the first line above. A tap
+  on the address field brought the keyboard up, three taps on its keys put `abc`
+  into the field, and the host received a change event for each key. Keys of a
+  hardware keyboard typed `192.168.1.5` into the field, and Backspace removed a
+  character. The emulator was turned to landscape and the screen was drawn again
+  at the new size. The host was sent to the home screen and brought back, and
+  the screen still showed its text.
+- **Android, not checked.** Nothing ran on a phone with a graphics processor.
+  An input method that composes text was not tried. A touch that moves does not
+  scroll, because the interface has a tap and no scroll. On the emulator a frame
+  took about six seconds while the Mac was busy; the app answered every touch
+  and key at once, because its main thread does not wait for the drawing.

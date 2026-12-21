@@ -37,8 +37,10 @@ Milestone 4, reaching phones, has begun. The same screen is drawn on a phone:
 plain C interface, which [`docs/design/phones.md`](docs/design/phones.md)
 describes. Atlas's companion screen and pairing screen were drawn by Inuit in a
 host app for Mac Catalyst, in Geist, and a click and real typing reached the app
-as event lines. Nothing has run on a phone or in a simulator yet, and the
-Android library has not been built yet.
+as event lines. The Android library drew the same two screens in a host app on
+the Android emulator, and a tap, the keys of its keyboard and a hardware
+keyboard reached the app as event lines. Nothing has run on a phone or in a
+simulator yet.
 
 Milestone 3 is in progress. `inuit-gpu` with `--features vulkan` takes the
 same records on Linux and Windows. Both targets have been cross-checked;
