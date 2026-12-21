@@ -4,15 +4,16 @@
 //! same picture. Its shader has the same two functions for a rounded
 //! rectangle, so a test can compare the two pictures pixel by pixel.
 //!
-//! On macOS it calls Metal directly, through bindings to the Metal framework
-//! and no graphics library above it. Feature `vulkan` adds direct Vulkan calls.
+//! On macOS and iOS it calls Metal directly, through bindings to the Metal
+//! framework and no graphics library above it. Feature `vulkan` adds direct
+//! Vulkan calls on the other systems.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod metal;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use metal::Renderer;
 
 #[cfg(feature = "vulkan")]
@@ -21,7 +22,7 @@ pub mod vulkan;
 #[cfg(any(target_os = "linux", test))]
 pub mod kms;
 
-#[cfg(all(feature = "vulkan", not(target_os = "macos")))]
+#[cfg(all(feature = "vulkan", not(any(target_os = "macos", target_os = "ios"))))]
 pub use vulkan::Renderer;
 
 /// Maximum per-channel difference from the processor in parity tests.

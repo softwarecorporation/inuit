@@ -584,22 +584,53 @@ pub fn caret_rect(frame: &Frame<'_>) -> Option<(f32, f32, f32, f32)> {
 /// caret; each change prints the line [`change_line`] describes.
 #[cfg(target_os = "macos")]
 pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32), title: String) -> Result<(), String> {
+    let screen = ScreenFrames::from_ir(host, ir, &context)?;
+    inuit_window::show(inuit_window::Options { size, title }, Box::new(screen))
+}
+
+/// The screen of a program that embeds it: a window of its own, a panel of
+/// another program, or a view on a phone. It is built for every target.
+pub use live::ScreenFrames;
+
+mod live {
+    use super::*;
+
     /// The screen of the window: its host, its documents and the state of its
     /// fields, which the screen keeps.
-    struct Screen {
+    pub struct ScreenFrames {
+        autofocus: bool,
         host: Host,
         ir: Vec<u8>,
         context: Value,
         fields: Fields,
         caret: Option<(f32, f32, f32, f32)>,
     }
-    impl Screen {
+    impl ScreenFrames {
+        /// Lower a template once and focus its first bound input when it opens.
+        pub fn new(host: Host, template: &str, data: &[u8]) -> Result<Self, String> {
+            let ir = inuit_crepus::lower_for_inuit(template).map_err(|error| error.to_string())?;
+            let mut screen = Self::from_ir(host, ir.into_bytes(), data)?;
+            screen.autofocus = true;
+            Ok(screen)
+        }
+
+        pub(super) fn from_ir(host: Host, ir: Vec<u8>, data: &[u8]) -> Result<Self, String> {
+            let context = serde_json::from_slice(data).map_err(|error| format!("the context is not valid JSON: {error}"))?;
+            Ok(Self { host, ir, context, fields: Fields::new(), caret: None, autofocus: false })
+        }
+
         /// Draws the screen with what came in taken, and draws it again when a
         /// field changed.
         fn show(&mut self, input: &[Input], width: f32, height: f32, scale: f32, draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
             let context = bound(&self.context, &self.fields);
             let frame = self.host.frame(&self.ir, &context, width, height, scale).map_err(|error| error.to_string())?;
             let mut changed = false;
+            if self.autofocus {
+                self.autofocus = false;
+                if let Some(field) = frame.screen.nodes.iter().find(|node| node.kind == Kind::Input && !node.bind.is_empty()) {
+                    changed = self.fields.focus_key(&frame, field.key)?;
+                }
+            }
             for input in input {
                 match input {
                     Input::Tap(x, y) => {
@@ -641,7 +672,7 @@ pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32
         serde_json::to_vec(&context).expect("a JSON value serializes")
     }
 
-    impl Frames for Screen {
+    impl Frames for ScreenFrames {
         fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
             self.show(input, width, height, scale, draw)
         }
@@ -650,9 +681,6 @@ pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32
             self.caret
         }
     }
-    let context = serde_json::from_slice(&context).map_err(|error| format!("the context is not valid JSON: {error}"))?;
-    let screen = Box::new(Screen { host, ir, context, fields: Fields::new(), caret: None });
-    inuit_window::show(inuit_window::Options { size, title }, screen)
 }
 
 impl Measurer<'_> {

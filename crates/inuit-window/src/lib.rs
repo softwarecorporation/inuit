@@ -1,5 +1,7 @@
-//! Shows an Inuit screen in a window on macOS, and names what a person does to
-//! a window.
+//! Names what a person does to a window and what a program does when its
+//! screen needs a frame, in words that do not depend on the system, so that a
+//! screen behaves the same on a desktop and on a phone. On macOS it also
+//! shows an Inuit screen in a window.
 //!
 //! The window is made with AppKit, and the screen is drawn by Metal into the
 //! window's Core Animation layer. No window library sits between Inuit and the
@@ -19,6 +21,11 @@ use inuit_core::edit::Move;
 /// A key that gives no text of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    Enter,
+    Escape,
+    Tab,
+    Up,
+    Down,
     /// Remove the selection, or when nothing is selected the character
     /// before the caret.
     Backspace,
@@ -38,6 +45,8 @@ pub enum Key {
 pub enum Input {
     /// A click at a point of the screen, in device pixels from its top left.
     Tap(f32, f32),
+    /// The left mouse button is down and the pointer moved, in device pixels.
+    Drag(f32, f32),
     /// Text to put in place of the selection, or at the caret: typed on the
     /// keyboard, or confirmed by an input method.
     Text(String),
@@ -54,8 +63,27 @@ pub enum Input {
     Pasted(String),
 }
 
+/// What a program does when its window needs a frame.
+pub trait Frames {
+    /// Gives the drawing records of the screen at a size to `draw`.
+    ///
+    /// `width` and `height` are in points, and `scale` is device pixels per
+    /// point. `input` is what a person did since the last frame, in the order
+    /// it happened: a click, typed text, a key. A click is in device pixels of
+    /// this frame. The records are valid only until `draw` returns.
+    fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String>;
+
+    /// Where the caret of the field that has the focus is, as a rectangle in
+    /// device pixels from the top left of the screen at the size of the last
+    /// frame. An input method shows its candidates beside it. `None` when the
+    /// screen has no caret to show.
+    fn caret_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        None
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod window;
 
 #[cfg(target_os = "macos")]
-pub use window::{Frames, InputView, Options, Window, show};
+pub use window::{Attached, InputView, Options, Window, attach, show};
