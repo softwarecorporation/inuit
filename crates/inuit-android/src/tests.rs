@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::capi::{attach, end_of, frame_of, inuit_android_tap};
+use crate::capi::{attach, end_of, frame_of, inuit_android_set_frame, inuit_android_tap};
 use crate::interface::{Font, Fonts};
 
 #[repr(C)]
@@ -9,6 +9,7 @@ use crate::interface::{Font, Fonts};
 pub(crate) struct ANativeWindow {
     claimed: Cell<bool>,
     frames: Cell<usize>,
+    presented_size: Cell<(u32, u32)>,
 }
 
 pub(crate) enum Outcome {
@@ -33,7 +34,7 @@ impl Presenter {
     }
 
     pub(crate) fn size(&self) -> Result<(u32, u32), String> {
-        Ok((300, 100))
+        Ok((100, 300))
     }
 
     pub(crate) fn busy(&self) -> bool {
@@ -48,13 +49,19 @@ impl Presenter {
         Ok(true)
     }
 
-    pub(crate) fn present(&mut self, _: &impl Sized, _: u32, _: u32) -> Result<Outcome, String> {
+    pub(crate) fn present(
+        &mut self,
+        _: &impl Sized,
+        width: u32,
+        height: u32,
+    ) -> Result<Outcome, String> {
         if self.busy() {
             return Ok(Outcome::Busy);
         }
         // SAFETY: the window outlives the screen.
         let window = unsafe { &*self.0 };
         window.frames.set(window.frames.get() + 1);
+        window.presented_size.set((width, height));
         Ok(Outcome::Submitted)
     }
 }
@@ -66,15 +73,14 @@ impl Drop for Presenter {
     }
 }
 
-#[test]
-fn replacing_a_screen_on_the_same_window_draws_and_handles_taps() {
+fn fonts() -> Fonts {
     let sans = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let absent = || Font {
         file: std::ptr::null(),
         length: 0,
         face: 0,
     };
-    let fonts = Fonts {
+    Fonts {
         sans: Font {
             file: sans.as_ptr(),
             length: sans.len(),
@@ -82,7 +88,48 @@ fn replacing_a_screen_on_the_same_window_draws_and_handles_taps() {
         },
         bold: absent(),
         mono: absent(),
-    };
+    }
+}
+
+#[test]
+fn landscape_layout_and_taps_use_the_view_size_until_parked() {
+    let mut window = ANativeWindow::default();
+    let surface = &raw mut window;
+    let source = br#"div w-full
+  button #next @click="open" w-full h-10
+    "Next"
+"#;
+    let taps = Rc::new(Cell::new(0));
+    let count = taps.clone();
+    let mut screen = attach(surface, 2.0, source, Some(&fonts()), move |line| {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        if event["event"] == "open" {
+            count.set(count.get() + 1);
+        }
+    })
+    .unwrap();
+    assert!(screen.frame());
+    assert_eq!(window.presented_size.get(), (100, 300));
+
+    // SAFETY: the screen is live and not drawing. At scale two, x is pixel 240.
+    unsafe { inuit_android_set_frame(&mut screen, 300, 100) };
+    assert!(screen.frame());
+    assert_eq!(window.presented_size.get(), (300, 100));
+    unsafe { inuit_android_tap(&mut screen, 120.0, 16.0) };
+    assert!(screen.frame());
+    assert_eq!(taps.get(), 1);
+
+    let mut screen = screen.park().attach(surface).unwrap();
+    assert!(screen.frame());
+    assert_eq!(window.presented_size.get(), (100, 300));
+    screen.tap(120.0, 16.0);
+    assert!(screen.frame());
+    assert_eq!(taps.get(), 1);
+}
+
+#[test]
+fn replacing_a_screen_on_the_same_window_draws_and_handles_taps() {
+    let fonts = fonts();
     let mut window = ANativeWindow::default();
     let surface = &raw mut window;
     let first = attach(surface, 1.0, b"div\n  \"First\"", Some(&fonts), |_| {}).unwrap();

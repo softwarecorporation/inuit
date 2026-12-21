@@ -9,13 +9,54 @@ use std::io::Cursor;
 type Result<T> = std::result::Result<T, String>;
 const TOO_LARGE: &str = "frame exceeds the Vulkan storage buffer limit";
 
-// Header, unmodified records, page directory (width, height, word offset),
-// page contents. The shader writes its result immediately after this input.
-/// Packs a frame for the shader: the header, the records, the directory of the
-/// pages and their bytes, with the pixels written after them.
-pub(crate) fn pack(source: &Source<'_>, width: u32, height: u32, limit: u32) -> Result<Vec<u32>> {
+/// Layout and input stay in view coordinates. Only the final pixel store
+/// addresses the pre-transformed image promised to the compositor.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Output {
+    pub width: u32,
+    pub height: u32,
+    pub transform: vk::SurfaceTransformFlagsKHR,
+}
+
+impl Output {
+    pub fn extent(self) -> vk::Extent2D {
+        use vk::SurfaceTransformFlagsKHR as T;
+        let Self { width, height, transform } = self;
+        match transform {
+            T::ROTATE_90 | T::ROTATE_270 | T::HORIZONTAL_MIRROR_ROTATE_90 | T::HORIZONTAL_MIRROR_ROTATE_270 => {
+                vk::Extent2D { width: height, height: width }
+            }
+            _ => vk::Extent2D { width, height },
+        }
+    }
+
+    // Word offset of the top left pixel, then steps right and down. Negative
+    // steps wrap in the shader's unsigned arithmetic. Vulkan mirrors first.
+    fn addressing(self) -> [u32; 3] {
+        use vk::SurfaceTransformFlagsKHR as T;
+        let stride = self.extent().width;
+        let right = stride.saturating_sub(1);
+        let bottom = self.extent().height.saturating_sub(1) * stride;
+        let last = bottom + right;
+        match self.transform {
+            T::ROTATE_90 => [right, stride, u32::MAX],
+            T::ROTATE_180 => [last, u32::MAX, stride.wrapping_neg()],
+            T::ROTATE_270 => [bottom, stride.wrapping_neg(), 1],
+            T::HORIZONTAL_MIRROR => [right, u32::MAX, stride],
+            T::HORIZONTAL_MIRROR_ROTATE_90 => [last, stride.wrapping_neg(), u32::MAX],
+            T::HORIZONTAL_MIRROR_ROTATE_180 => [bottom, 1, stride.wrapping_neg()],
+            T::HORIZONTAL_MIRROR_ROTATE_270 => [0, stride, 1],
+            _ => [0, 1, stride],
+        }
+    }
+}
+
+/// Header, unmodified records, page directory (width, height, word offset),
+/// page contents and output addressing. The pixels follow these words.
+pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Vec<u32>> {
+    let Output { width, height, .. } = output;
     let count = u64::from(width) * u64::from(height);
-    let capacity = u64::from(limit / 4).checked_sub(count).ok_or(TOO_LARGE)? as usize;
+    let capacity = u64::from(limit / 4).checked_sub(count + 3).ok_or(TOO_LARGE)? as usize;
     let table = 6 + source.records.len() * 16;
     let data = table + (source.masks.len() + source.pictures.len()) * 3;
     if data > capacity {
@@ -64,6 +105,7 @@ pub(crate) fn pack(source: &Source<'_>, width: u32, height: u32, limit: u32) -> 
         }
     }
     words[5] = words.len() as u32;
+    words.extend_from_slice(&output.addressing());
     Ok(words)
 }
 
@@ -423,7 +465,8 @@ impl Renderer {
         if x > max_x || y > max_y {
             return Err("Vulkan dispatch too large".into());
         }
-        let words = pack(source, width, height, self.limits.max_storage_buffer_range)?;
+        let output = Output { width, height, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
+        let words = pack(source, output, self.limits.max_storage_buffer_range)?;
         let mut pixels = vec![0; width as usize * height as usize * 4];
         if !pixels.is_empty() && !source.records.is_empty() {
             let storage = self.storage(size_of_val(words.as_slice()) as u64 + pixels.len() as u64)?;
@@ -613,6 +656,40 @@ mod tests {
     use inuit_text::{MaskPage, RgbaPage};
 
     #[test]
+    fn the_shader_writes_the_view_in_swapchain_order() {
+        use vk::SurfaceTransformFlagsKHR as T;
+        let source = Source { records: &[], masks: &[], pictures: &[], marks: &[] };
+        // The view reads ABC on the first row and DEF on the second.
+        for (transform, size, expected) in [
+            (T::IDENTITY, (3, 2), b"ABCDEF"),
+            (T::ROTATE_90, (2, 3), b"DAEBFC"),
+            (T::ROTATE_180, (3, 2), b"FEDCBA"),
+            (T::ROTATE_270, (2, 3), b"CFBEAD"),
+            (T::HORIZONTAL_MIRROR, (3, 2), b"CBAFED"),
+            (T::HORIZONTAL_MIRROR_ROTATE_90, (2, 3), b"FCEBDA"),
+            (T::HORIZONTAL_MIRROR_ROTATE_180, (3, 2), b"DEFABC"),
+            (T::HORIZONTAL_MIRROR_ROTATE_270, (2, 3), b"ADBECF"),
+        ] {
+            let output = Output { width: 3, height: 2, transform };
+            let extent = output.extent();
+            assert_eq!((extent.width, extent.height), size);
+            let words = pack(&source, output, 60).unwrap();
+            assert_eq!(&words[..2], &[3, 2]);
+            let at = words[5] as usize;
+            let mut image = [0; 6];
+            for (i, &pixel) in b"ABCDEF".iter().enumerate() {
+                let x = (i % 3) as u32;
+                let y = (i / 3) as u32;
+                let offset = words[at]
+                    .wrapping_add(x.wrapping_mul(words[at + 1]))
+                    .wrapping_add(y.wrapping_mul(words[at + 2]));
+                image[offset as usize] = pixel;
+            }
+            assert_eq!(&image, expected, "{transform:?}");
+        }
+    }
+
+    #[test]
     fn pages_leave_room_for_the_last_output_word() {
         let mask = MaskPage {
             width: 5,
@@ -630,18 +707,20 @@ mod tests {
             pictures: &[image],
             marks: &[],
         };
-        // Six header words, two directory entries, three data words, two pixels.
-        let words = pack(&source, 2, 1, 68).unwrap();
+        // Six header words, two directory entries, three data words, three
+        // addressing words and two pixels.
+        let output = Output { width: 2, height: 1, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
+        let words = pack(&source, output, 80).unwrap();
         assert_eq!(
             &words[5..],
-            &[15, 5, 1, 12, 1, 1, 14, 0x04030201, 5, 0x0a141e28]
+            &[15, 5, 1, 12, 1, 1, 14, 0x04030201, 5, 0x0a141e28, 0, 1, 2]
         );
-        assert!(pack(&source, 2, 1, 67).is_err());
-        assert!(pack(&source, u32::MAX, u32::MAX, u32::MAX).is_err());
+        assert!(pack(&source, output, 79).is_err());
+        assert!(pack(&source, Output { width: u32::MAX, height: u32::MAX, ..output }, u32::MAX).is_err());
         let truncated = Source {
             masks: &[MaskPage { width: 6, ..mask }],
             ..source
         };
-        assert!(pack(&truncated, 2, 1, 68).is_err());
+        assert!(pack(&truncated, output, 80).is_err());
     }
 }

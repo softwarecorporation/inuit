@@ -73,5 +73,8 @@ void main() {
             }
         }
     }
-    frame[frame[5] + id.y * frame[0] + id.x] = pixel;
+    // The image starts after the origin and the two pre-rotated pixel steps.
+    uint at = frame[5];
+    uint offset = frame[at] + id.x * frame[at + 1u] + id.y * frame[at + 2u];
+    frame[at + 3u + offset] = pixel;
 }
