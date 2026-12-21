@@ -126,16 +126,23 @@ typedef uint32_t Entry(const Request *, Word *);
 typedef Word JsonString(Bytes, Word, Word, Word *, Word *, Word *);
 typedef Word ScratchStart(Word *, uint8_t *, Word);
 typedef uint8_t *ScratchAlloc(Word *, Word, Word, Word *);
+typedef size_t KeyName(size_t, uint8_t *, size_t);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
-    "inuit-json-string"
+    "inuit-json-string", "inuit-key-place"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
 // does not fit `Case`, so it has a loop of its own.
 enum { JSON = 7 };
+
+// Kind 8 writes the name of a key with one of two functions, which the case
+// names. Its case has a loop of its own too, and `functions` holds only the
+// first of its names, so that the kind passes the check.
+enum { KEYS = 8 };
+static const char *key_functions[] = {"inuit-key-place", "inuit-key-modifier"};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -256,6 +263,49 @@ static int json_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// How many bytes a case of kind 8 lends, which is more than any name is long.
+enum { LENT = 24 };
+
+// A case of kind 8. The function that `modifier` names, 0 for inuit-key-place
+// and 1 for inuit-key-modifier, writes the name of the key `code` into memory
+// of `room` bytes. The last word of the header is 0.
+typedef struct {
+    uint32_t modifier, code, room, reserved;
+} KeyCase;
+_Static_assert(sizeof(KeyCase) == 16, "guest key case layout");
+
+// Runs the cases of kind 8 and returns 1 when any of them differs. Every case
+// lends `LENT` bytes that hold 0xa5 before the call.
+static int key_cases(Span object, Span cases, uint32_t count) {
+    KeyName *place = (KeyName *)load(object, key_functions[0]);
+    KeyName *modifier = (KeyName *)load(object, key_functions[1]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        KeyCase c;
+        int64_t expected;
+        uint8_t after[LENT];
+        memcpy(&c, take(&cases, sizeof c), sizeof c);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        memcpy(after, take(&cases, sizeof after), sizeof after);
+        if (c.modifier > 1) fail("a case of kind 8 names a modifier that is not 0 or 1");
+        uint8_t out[LENT];
+        memset(out, 0xa5, sizeof out);
+        size_t returned = c.modifier ? modifier(c.code, out, c.room) : place(c.code, out, c.room);
+        size_t at = 0;
+        while (at < LENT && out[at] == after[at]) ++at;
+        if ((int64_t)returned != expected || at < LENT) {
+            if (++differed == 1) {
+                fprintf(stderr, "%s case %u (modifier %u, code %u, room %u): got %zu, expected %" PRId64 "\n",
+                        key_functions[c.modifier], i + 1, c.modifier, c.code, c.room, returned, expected);
+                if (at < LENT) fprintf(stderr, "out[%zu] was %02x, expected %02x\n", at, out[at], after[at]);
+            }
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, KEYS, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -265,6 +315,7 @@ int main(int argc, char **argv) {
     memcpy(&count, take(&cases, 4), 4);
     if (kind >= sizeof functions / sizeof *functions) fail("unknown kind");
     if (kind == JSON) return json_cases(read_file(argv[1]), cases, count);
+    if (kind == KEYS) return key_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
