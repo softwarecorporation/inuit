@@ -658,10 +658,24 @@ mod live {
             self
         }
 
-        pub(super) fn from_ir(host: Host, ir: Vec<u8>, data: &[u8]) -> Result<Self, String> {
+        /// Makes the screen from View IR as JSON, with the data it starts with.
+        ///
+        /// `ir` is the View IR that an `.inui` file was lowered to already, as
+        /// the bytes of its JSON. `data` is the JSON object that binds the
+        /// screen. [`ScreenFrames::new`] does this after lowering a template,
+        /// and then makes the first field that is bound take the focus when the
+        /// screen opens; call [`ScreenFrames::autofocus`] for the same here.
+        pub fn from_ir(host: Host, ir: Vec<u8>, data: &[u8]) -> Result<Self, String> {
             let handle = ScreenHandle(Rc::new(RefCell::new(Updates { bytes: data.to_vec(), data: None })));
             Ok(Self { host, ir, context: parse(data)?, fields: Fields::new(), caret: None,
                 handle, event: Box::new(|line| println!("{line}")), autofocus: false })
+        }
+
+        /// Makes the first field that is bound take the focus when the screen
+        /// is first drawn, so that typing starts at once.
+        pub fn autofocus(mut self) -> Self {
+            self.autofocus = true;
+            self
         }
 
         /// Draws the screen with what came in taken, and draws it again when a
