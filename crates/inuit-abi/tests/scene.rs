@@ -79,6 +79,27 @@ fn the_fixture_is_drawn_through_the_c_interface() {
 }
 
 #[test]
+fn a_screen_with_no_end_is_refused_before_its_document_is_read() {
+    // An infinite height or width is not a size, and the answer is INVALID and
+    // not the fault of the document, which is malformed here.
+    let malformed = b"{";
+    for (width, height) in [(160.0, f32::INFINITY), (f32::INFINITY, 140.0), (1.0e30, 1.0e30)] {
+        let mut fixture = Fixture::new(64 * 1024);
+        let mut request = fixture.request();
+        request.view_ir = malformed.as_ptr();
+        request.view_ir_len = malformed.len() as u32;
+        request.width = width;
+        request.height = height;
+        let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+        // SAFETY: every buffer is alive and as long as its length says.
+        assert_eq!(unsafe { inuit_render(&request, &mut report) }, INVALID, "a width of {width} and a height of {height}");
+        let mut export = empty();
+        // SAFETY: every buffer is alive and as long as its length says.
+        assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, INVALID, "a width of {width} and a height of {height}");
+    }
+}
+
+#[test]
 fn the_export_reports_the_warnings_of_the_screen_as_its_render_does() {
     // A style Inuit does not draw is a warning, and the export says so as many
     // times as the render does.

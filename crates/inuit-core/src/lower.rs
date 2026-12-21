@@ -83,6 +83,7 @@ pub fn read_for_cache<'a>(
         pictures: ScratchVec::new(scratch)?,
         context,
         scale,
+        template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
         inherited: Inherited::default(),
         direct: context.field("inuit").is_none(),
     };
@@ -172,6 +173,7 @@ fn root_node(scale: f32) -> Node<'static> {
         scroll: 0.0,
         text: "",
         muted: false,
+        placeholder_color: None,
         src: "",
         bind: "",
         event: "",
@@ -190,6 +192,7 @@ struct Lower<'a> {
     pictures: ScratchVec<'a, crate::tree::Image<'a>>,
     context: Json<'a>,
     scale: f32,
+    template: bool,
     /// What the nodes around this one have said about text, which reaches the
     /// text inside them as a stylesheet's do.
     inherited: Inherited,
@@ -533,6 +536,7 @@ impl<'a> Lower<'a> {
             scroll: 0.0,
             text: "",
             muted: false,
+            placeholder_color: None,
             src: "",
             bind: "",
             event: "",
@@ -584,14 +588,19 @@ impl<'a> Lower<'a> {
             Kind::Input => {
                 self.direct = false;
                 let placeholder = self.attribute(node, "placeholder", scope);
-                out.name = self.attribute(node, "label", scope);
-                if out.name.is_empty() {
-                    out.name = if placeholder.is_empty() { key } else { placeholder };
-                }
+                let label = self.attribute(node, "label", scope);
+                out.name = if label.is_empty() {
+                    if placeholder.is_empty() { key } else { placeholder }
+                } else {
+                    label
+                };
                 // An input shows what it is bound to, or its placeholder when
                 // that is empty. Whoever draws the screen may also say, in the
                 // context, where the caret of the field that has the focus is.
                 let bind = node.field("bind").and_then(Json::str).unwrap_or("");
+                if !bind.is_empty() && !is_path(bind) {
+                    return Err(unsupported_expression(at, bind));
+                }
                 // A binding with no value yet leaves the field empty.
                 let value = self.lookup(bind, scope).unwrap_or(Json::Null);
                 let text = self.value_text(value, scratch)?;
@@ -604,8 +613,12 @@ impl<'a> Lower<'a> {
                 let hidden = secure && !out.muted;
                 out.text = if hidden { self.masked(text, scratch)? } else { text };
                 if out.muted {
-                    out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
+                    // Inuit's own lowering keeps a placeholder that is bound
+                    // to the data as the label of the field, when the parser
+                    // keeps `:placeholder` among the classes.
+                    out.text = if placeholder.is_empty() { label } else { placeholder };
                 }
+                out.placeholder_color = node.field("placeholderColor").and_then(Json::str).and_then(color::from_hex);
                 if !disabled {
                     // Whoever keeps the state of the field writes its text back
                     // through the binding, so an input inside a loop keeps the
@@ -636,6 +649,9 @@ impl<'a> Lower<'a> {
                 };
                 out.align = self.align_of(node, "alignItems", at, Align::Center)?;
                 out.justify = self.justify_of(node, at)?;
+                // A gap named for what the button holds, as `gap-3` is, keeps
+                // its content apart, as it does in a row.
+                out.spacing = self.spacing(node, at)?.unwrap_or(0.0);
                 let content = node.field("children").map(Json::arr).is_some_and(|children| !children.is_empty());
                 if content {
                     out.name = self.attribute(node, "label", scope);
@@ -752,6 +768,7 @@ impl<'a> Lower<'a> {
                     pressed: false,
                     scroll: 0.0,
                     muted: false,
+                    placeholder_color: None,
                     src: "",
                     bind: "",
                     event: "",
@@ -1008,8 +1025,8 @@ impl<'a> Lower<'a> {
         let binding = binding.trim();
         let mut names = binding.split('.');
         let first = names.next().ok_or(())?;
-        let (name, index) = split_index(first);
-        if !is_name(name) {
+        let (name, index) = parse_step(first).ok_or(())?;
+        if name.is_empty() {
             return Err(());
         }
         let mut value = match scope.and_then(|scope| scope.find(name)) {
@@ -1029,14 +1046,8 @@ impl<'a> Lower<'a> {
     /// `name[position]`, or an item of a list named by its position alone, as
     /// `0` is in `items.0`.
     fn step(&self, value: Json<'a>, step: &str) -> Result<Json<'a>, ()> {
-        let (name, index) = split_index(step);
-        if !is_name(name) {
-            return match numeric_step(step) {
-                Some(at) => item_at(value, at),
-                None => Err(()),
-            };
-        }
-        let value = value.field(name).ok_or(())?;
+        let (name, index) = parse_step(step).ok_or(())?;
+        let value = if name.is_empty() { value } else { value.field(name).ok_or(())? };
         match index {
             Some(position) => item_at(value, position),
             None => Ok(value),
@@ -1246,6 +1257,30 @@ impl<'a> Lower<'a> {
         Ok(rounded)
     }
 
+    // View IR retains a border on one side only in the ordered class list.
+    // A later uniform utility sets all four, regardless of JSON field order.
+    fn borders(&self, style: &mut Style, source: Json<'a>, at: u32) -> Result<(), ReadError> {
+        if let Some(width) = self.length(source.field("borderWidth"), at)? {
+            style.border_width = width;
+            style.border_sides = None;
+        }
+        for class in source.field("classes").map(Json::arr).unwrap_or(&[]) {
+            let Some((mask, points)) = class.str().and_then(border) else { continue };
+            let width = self.pixels(points, at)?;
+            if mask == 0b1111 {
+                style.border_width = width;
+                style.border_sides = None;
+                continue;
+            }
+            for (side, edge) in style.border_sides.get_or_insert([style.border_width; 4]).iter_mut().enumerate() {
+                if mask & (1 << side) != 0 {
+                    *edge = width;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The style of a node, in device pixels, with Inuit's defaults where the
     /// node is silent.
     fn style(
@@ -1257,6 +1292,11 @@ impl<'a> Lower<'a> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(Style, Inherited), ReadError> {
         let mut style = Style::plain_text(self.scale);
+        // Crepus flex items shrink by default. Bare View IR retains its
+        // content-sized rows unless it explicitly requests shrink.
+        if self.template {
+            style.flex_shrink = 1.0;
+        }
         let mut named = Inherited::default();
         // Apply host overrides last, before defaults and text inheritance.
         let mut padded = false;
@@ -1265,6 +1305,7 @@ impl<'a> Lower<'a> {
         let mut truncate = false;
         for source in sources.clone() {
             rounded |= self.corners(&mut style, source, at)?;
+            self.borders(&mut style, source, at)?;
             let mut height = None;
             for class in source.field("classes").map(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str()) {
                 height = leading(class).or(height);
@@ -1385,15 +1426,10 @@ impl<'a> Lower<'a> {
                 }
                 b"backgroundColor" => style.background = Some(color(value)?),
                 b"cornerRadius" => {}
-                b"borderWidth" => style.border_width = length(self, value)?,
+                b"borderWidth" => {}
                 b"borderColor" => style.border_color = color(value)?,
                 b"flexGrow" => style.flex_grow = factor(self, value)?,
-                b"flexShrink" => {
-                    style.flex_shrink = factor(self, value)?;
-                    if style.flex_shrink != 0.0 {
-                        self.undrawn(at, name, scratch)?;
-                    }
-                }
+                b"flexShrink" => style.flex_shrink = factor(self, value)?,
                 b"alignSelf" => style.align_self = Some(self.align_of(source, "alignSelf", at, Align::Start)?),
                 b"overflowHidden" => style.clip = truth(value),
                 b"hidden" => style.hidden = truth(value),
@@ -1472,6 +1508,45 @@ impl<'a> Lower<'a> {
             None => Err(ReadError::BadField { at, field: "a size" }),
         }
     }
+}
+
+/// A border utility of a width: the sides it names, as a bit each, and its
+/// width in points. A colour or a style of border names no width.
+fn border(class: &str) -> Option<(u8, f32)> {
+    if class == "border" {
+        return Some((0b1111, 1.0));
+    }
+    let name = class.strip_prefix("border-")?;
+    let (sides, size) = name.split_once('-').unwrap_or((name, ""));
+    let mask = match sides {
+        "t" => 0b0001,
+        "r" => 0b0010,
+        "b" => 0b0100,
+        "l" => 0b1000,
+        "x" => 0b1010,
+        "y" => 0b0101,
+        "s" => 0b1000,
+        "e" => 0b0010,
+        // `border-2` and `border-[2px]` name every side.
+        _ => return border_width(name).map(|width| (0b1111, width)),
+    };
+    border_width(size).map(|width| (mask, width))
+}
+
+/// The width a border utility names, in points.
+fn border_width(size: &str) -> Option<f32> {
+    let points = match size {
+        "" => 1.0,
+        "0" => 0.0,
+        "2" => 2.0,
+        "4" => 4.0,
+        "8" => 8.0,
+        _ => {
+            let value = size.strip_prefix('[')?.strip_suffix(']')?;
+            value.strip_suffix("px").unwrap_or(value).parse::<f32>().ok().filter(|value| value.is_finite() && *value >= 0.0)?
+        }
+    };
+    Some(points)
 }
 
 /// Crepuscularity Native 0.7's radius scale. Bit zero is top left, then clockwise.
@@ -1559,16 +1634,22 @@ fn unnamed<'a>(scratch: &mut Scratch<'a>, index: u32, turn: Option<Turn<'a>>) ->
     }
 }
 
-/// Splits a step of a binding into its name and the position it may name, as in
-/// `items[1]`.
-fn split_index(step: &str) -> (&str, Option<usize>) {
-    match step.find('[') {
-        None => (step, None),
-        Some(open) => (
-            &step[..open],
-            step[open + 1..].strip_suffix(']').and_then(|digits| digits.parse::<usize>().ok()),
-        ),
+/// A name and its optional position, or an empty name for a position on its own.
+/// A malformed step has no address.
+pub fn parse_step(step: &str) -> Option<(&str, Option<usize>)> {
+    if let Some((name, rest)) = step.split_once('[') {
+        let index = numeric_step(rest.strip_suffix(']')?)?;
+        return is_name(name).then_some((name, Some(index)));
     }
+    if is_name(step) {
+        return Some((step, None));
+    }
+    Some(("", Some(numeric_step(step)?)))
+}
+
+/// When resolving a loop address, leave a non-path expression intact.
+fn split_index(step: &str) -> (&str, Option<usize>) {
+    parse_step(step).unwrap_or((step, None))
 }
 
 /// The item of a list at a position, or an error when the value is no list or
@@ -1582,17 +1663,7 @@ fn item_at(value: Json<'_>, position: usize) -> Result<Json<'_>, ()> {
 /// be followed by a position in square brackets, and a step may be a position
 /// on its own, as in `items.0`.
 fn is_path(path: &str) -> bool {
-    !path.trim().is_empty()
-        && path.trim().split('.').all(|step| {
-            let name = step.split('[').next().unwrap_or("");
-            match step.find('[') {
-                None => is_name(step) || numeric_step(step).is_some(),
-                Some(open) => {
-                    is_name(name)
-                        && step[open + 1..].strip_suffix(']').is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-                }
-            }
-        })
+    path.trim().split('.').all(|step| parse_step(step).is_some())
 }
 
 /// The position that a step of a binding names on its own, as `0` does in
@@ -1783,6 +1854,30 @@ mod tests {
     }
 
     #[test]
+    fn border_classes_name_their_sides_in_order_and_are_scaled_once() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"stack","axis":"row","style":{"classes":["border-b","border-#313244"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["border","border-t-4"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["border-t-4","border"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["border-x-2","border-b-[3.5px]","border-l-0"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["border-b-0","border-red-500","border-dashed"],"borderWidth":2}},
+            {"kind":"stack","axis":"row","style":{"classes":["border-b"],"borderWidth":2}},
+            {"kind":"stack","axis":"row","style":{"classes":["flex-1","px-3","py-2","rounded-lg","bg-[#27272a]","text-zinc-100"]}},
+            {"kind":"stack","axis":"row","style":{"borderWidth":0}}
+        ]}"#;
+        let screen = read(ir, "{}", 2.0);
+        let borders = |i: usize| screen.nodes[i].style.borders();
+        assert_eq!(borders(1), [0.0, 0.0, 2.0, 0.0], "a rule under a title is one point at the bottom");
+        assert_eq!(borders(2), [8.0, 2.0, 2.0, 2.0], "a side named after a uniform border keeps its own width");
+        assert_eq!(borders(3), [2.0; 4], "a uniform border named later sets every side");
+        assert_eq!(borders(4), [0.0, 4.0, 7.0, 0.0]);
+        assert_eq!(borders(5), [4.0, 4.0, 0.0, 4.0], "a colour and a style of border name no width");
+        assert_eq!(borders(6), [4.0, 4.0, 2.0, 4.0], "a class names one side of a width written as a field");
+        assert_eq!(borders(7), [0.0; 4], "a class that names no border draws none, as on the search field of the bar");
+        assert_eq!(borders(8), [0.0; 4]);
+    }
+
+    #[test]
     fn the_keycap_shows_the_branch_that_is_selected() {
         for (selected, background, ink) in [(true, 0xe4e4e7ff, 0x18181bff), (false, 0x414147ff, 0xededf0ff)] {
             let screen = read(KEYCAP, &format!("{{\"selected\":{selected},\"title\":\"Ctrl\"}}"), 1.0);
@@ -1848,6 +1943,7 @@ mod tests {
             pictures: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             context: Json::Null,
             scale: 1.0,
+            template: false,
             inherited: Inherited::default(),
             direct: true,
         };
@@ -1856,6 +1952,35 @@ mod tests {
         let mut scratch = Scratch::new(arena(4));
         let text = lower.value_text(Json::Num(12345.0), &mut scratch);
         assert_eq!(text, Err(ReadError::Scratch(Full { needed: 12 })));
+    }
+
+    #[test]
+    fn an_input_whose_placeholder_is_kept_as_its_label_shows_it() {
+        // Inuit's own lowering keeps a placeholder bound to the data as the
+        // label of the field, because the parser keeps `:placeholder` among
+        // the classes of the input.
+        let ir = r##"{"version":7,"root":[{"kind":"input","bind":"query","label":"{placeholder}","placeholder":"","style":{"fontSize":12.0}}]}"##;
+        let screen = read(ir, r#"{"placeholder":"Search"}"#, 1.0);
+        assert_eq!((screen.nodes[1].text, screen.nodes[1].muted, screen.nodes[1].name), ("Search", true, "Search"));
+        let screen = read(ir, r#"{"placeholder":"Search","query":"files"}"#, 1.0);
+        assert_eq!((screen.nodes[1].text, screen.nodes[1].muted), ("files", false), "a value is shown in place of the placeholder");
+        let screen = read(ir, "{}", 1.0);
+        assert_eq!((screen.nodes[1].text, screen.nodes[1].name), ("", "#0"), "a placeholder the data does not hold draws nothing");
+    }
+
+    #[test]
+    fn an_input_keeps_the_colour_its_placeholder_is_given() {
+        let ir = r##"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search","placeholderColor":"#a6adc8","style":{"fontSize":12.0}},{"kind":"input","bind":"other","placeholder":"Search","style":{"fontSize":12.0}}]}"##;
+        let screen = read(ir, "{}", 1.0);
+        assert_eq!((screen.nodes[1].placeholder_color, screen.nodes[2].placeholder_color), (Some(0xa6adc8ff), None), "a colour named for the placeholder is kept, and one that is not named is not");
+        assert!(screen.warnings.is_empty(), "{:?}", screen.warnings);
+    }
+
+    #[test]
+    fn a_button_keeps_the_gap_between_what_it_holds() {
+        let ir = r##"{"version":7,"root":[{"kind":"button","spacing":12.0,"alignItems":"center","style":{"width":300.0,"height":20.0,"padding":0.0},"children":[{"kind":"text","content":"West Loop"},{"kind":"stack","axis":"column","style":{"width":20.0,"height":20.0},"children":[]}]}]}"##;
+        let screen = read(ir, "{}", 1.0);
+        assert_eq!((screen.nodes[1].spacing, screen.nodes[1].axis), (12.0, Axis::Row), "the gap of the button reaches the layout");
     }
 
     #[test]
@@ -1996,6 +2121,38 @@ mod tests {
             let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
             assert_eq!(result, Err(unsupported_expression(2, condition)));
         }
+    }
+
+    #[test]
+    fn a_bad_index_does_not_read_the_bare_name() {
+        for bind in ["query[bad]", "query[]", "query[-1]", "query[+1]", "query[1", "query[1]x",
+            "query[0][1]", "query[18446744073709551616]", "nested.query[bad]"] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"text","bind":"{bind}"}}]}}"#);
+            let context = br#"{"query":"files","nested":{"query":"files"}}"#;
+            let result = read_view_ir(ir.as_bytes(), Some(context), 1.0, &mut Scratch::new(arena(16384)));
+            assert_eq!(result, Err(unsupported_expression(1, bind)));
+        }
+    }
+
+    #[test]
+    fn a_text_reads_an_indexed_value() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"text","bind":"rows[1]"},
+            {"kind":"text","bind":"rows[0].1"},
+            {"kind":"text","bind":"groups[1].tags[0].name"}
+        ]}"#;
+        let context = r#"{"rows":[["a","b"],"second"],"groups":[{},{"tags":[{"name":"tag"}]}]}"#;
+        let screen = read(ir, context, 1.0);
+        assert_eq!(screen.nodes[1].text, "second");
+        assert_eq!(screen.nodes[2].text, "b");
+        assert_eq!(screen.nodes[3].text, "tag");
+    }
+
+    #[test]
+    fn an_input_with_a_bad_index_is_refused() {
+        let ir = br#"{"version":7,"root":[{"kind":"input","bind":"query[bad]"}]}"#;
+        let result = read_view_ir(ir, Some(br#"{"query":"files"}"#), 1.0, &mut Scratch::new(arena(16384)));
+        assert_eq!(result, Err(unsupported_expression(1, "query[bad]")));
     }
 
     #[test]

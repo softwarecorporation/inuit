@@ -13,7 +13,8 @@ The contract:
   packager to apply where the payload is bound.
 - It needs no memory to be zeroed at load.
 - All seven functions in ENTRIES are exported, and their offsets from the
-  start are in the manifest.
+  start are in the manifest. An entry written in Inauguration has a name with
+  hyphens in the image, and the manifest gives it the name the guest knows.
 
 The flat file is the image's loadable parts, from the first to the last. The
 script fails with a message when a rule is broken.
@@ -33,7 +34,12 @@ SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_DYNSYM = 2, 4, 8, 11
 # The functions a guest calls. Each must be in the payload, at the offset the
 # manifest names.
 ENTRIES = (b"inuit_render", b"inuit_export_scene", b"inuit_paint", b"inuit_edit", b"inuit_render_cached",
-           b"inuit_controls", b"inuit_focus_next")
+           b"inuit_controls", b"inuit_focus_next", b"inuit_key")
+
+# Names in Inauguration keep their hyphens, so an entry written there cannot be
+# `inuit_edit` in the image. The manifest names it as the guest knows it. When
+# the image holds both, the name the guest knows wins.
+ALIASES = {b"inuit_edit": b"inuit-edit-entry"}
 SHF_WRITE, SHF_ALLOC = 1, 2
 PT_LOAD, PT_GNU_RELRO = 1, 0x6474E552
 PF_X, PF_W = 1, 2
@@ -57,6 +63,20 @@ def fail(message):
     sys.exit(1)
 
 
+def entry_names(defined):
+    """Gives each entry the name it takes in the manifest.
+
+    `defined` maps the name of a function in the image to its address. An entry
+    that is in the image only under its name of Inauguration takes the name of
+    the guest.
+    """
+    names = {name: address for name, address in defined.items() if name in ENTRIES}
+    for name, alias in ALIASES.items():
+        if name not in names and alias in defined:
+            names[name] = defined[alias]
+    return names
+
+
 def flatten(program, data):
     """Lays the parts of an image out as they will be in memory.
 
@@ -77,6 +97,7 @@ def flatten(program, data):
 
 def main(image, flat, manifest, compiler):
     test_flatten_keeps_each_part_at_its_own_address()
+    test_an_entry_of_inauguration_takes_the_name_of_the_guest()
     data = open(image, "rb").read()
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         fail("the image is not a little-endian 64-bit ELF file")
@@ -142,7 +163,7 @@ def main(image, flat, manifest, compiler):
             fail(f"the image has {section[5]} bytes of static state code could write")
 
     # The exported entries, and no symbol left to a loader.
-    entries, undefined = {}, []
+    exported, undefined = {}, []
     constants = []
     for section in sections:
         if section[1] not in (SHT_SYMTAB, SHT_DYNSYM) or not section[9]:
@@ -156,14 +177,15 @@ def main(image, flat, manifest, compiler):
             text = data[start : data.index(b"\0", start)]
             if not defined and info & 0xf in (1, 2, 10):
                 undefined.append(text.decode())
-            if text in ENTRIES and value:
-                entries[text.decode()] = value
+            if value and (text in ENTRIES or text in ALIASES.values()):
+                exported[text] = value
             if defined and defined < len(sections):
                 place = sections[defined]
                 if place[2] & SHF_ALLOC and place[2] & SHF_WRITE and not any(low <= place[3] and place[3] + place[5] <= high for low, high in guarded):
                     constants.append(text.decode())
     if undefined:
         fail(f"symbols are left to the loader: {sorted(set(undefined))[:8]}")
+    entries = {name.decode(): address for name, address in entry_names(exported).items()}
     missing = sorted(name.decode() for name in ENTRIES if name.decode() not in entries)
     if missing:
         fail(f"an entry is not exported: {missing}")
@@ -231,6 +253,18 @@ def test_flatten_keeps_each_part_at_its_own_address():
     assert blob[0x2000:0x2006] != b"SECOND"
     assert blob[0x3000:0x3006] == b"SECOND", blob[0x3000:0x3010]
     assert blob[0x3006:] == bytes(16), "room beyond the bytes is left zero"
+
+
+def test_an_entry_of_inauguration_takes_the_name_of_the_guest():
+    # The entry written in Rust keeps its name.
+    assert entry_names({b"inuit_edit": 5}) == {b"inuit_edit": 5}
+    # The entry written in Inauguration takes the name the guest knows.
+    assert entry_names({b"inuit-edit-entry": 7}) == {b"inuit_edit": 7}
+    # When the image holds both, the name the guest knows wins.
+    both = entry_names({b"inuit_edit": 5, b"inuit-edit-entry": 7})
+    assert both == {b"inuit_edit": 5}, both
+    # A function that is no entry is left out.
+    assert entry_names({b"inuit-edit-insert": 9}) == {}
 
 
 if __name__ == "__main__":

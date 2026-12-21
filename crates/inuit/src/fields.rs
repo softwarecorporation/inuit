@@ -406,22 +406,12 @@ fn utf8_offset(text: &str, units: usize) -> usize {
 
 /// Writes `value` into the context at a binding such as `items[1].label`.
 fn set_path(context: &mut Value, binding: &str, value: Value) {
-    let mut value = Some(value);
+    // Check the whole path before creating any missing objects.
+    let Some(steps) = binding.split('.').map(inuit_core::lower::parse_step).collect::<Option<Vec<_>>>() else { return };
     let mut at = context;
-    let steps: Vec<&str> = binding.split('.').collect();
-    for (position, step) in steps.iter().enumerate() {
-        let step = *step;
-        let (name, index) = match step.find('[') {
-            Some(open) => (&step[..open], step[open + 1..].strip_suffix(']').and_then(|digits| digits.parse::<usize>().ok())),
-            None => (step, None),
-        };
+    for (position, &(name, index)) in steps.iter().enumerate() {
         let last = position + 1 == steps.len();
-        if name.is_empty() || name.chars().all(|c| c.is_ascii_digit()) {
-            let index = index.or_else(|| name.parse::<usize>().ok());
-            let Some(index) = index else { return };
-            let Some(item) = at.as_array_mut().and_then(|items| items.get_mut(index)) else { return };
-            at = item;
-        } else {
+        if !name.is_empty() {
             let field = at.as_object_mut().and_then(|fields| {
                 let field = fields.entry(name.to_string()).or_insert(Value::Null);
                 if !field.is_object() && !field.is_array() && !(last || index.is_some()) {
@@ -431,17 +421,13 @@ fn set_path(context: &mut Value, binding: &str, value: Value) {
             });
             let Some(field) = field else { return };
             at = field;
-            if let Some(index) = index {
-                let Some(item) = at.as_array_mut().and_then(|items| items.get_mut(index)) else { return };
-                at = item;
-            }
         }
-        if last {
-            if let Some(value) = value.take() {
-                *at = value;
-            }
+        if let Some(index) = index {
+            let Some(item) = at.as_array_mut().and_then(|items| items.get_mut(index)) else { return };
+            at = item;
         }
     }
+    *at = value;
 }
 
 /// The JSON line a change of a field's text prints.
@@ -636,6 +622,21 @@ fn random_bytes() -> Result<[u8; 16], String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bad_index_leaves_the_context_untouched() {
+        let original = json!({ "query": "files", "rows": [["first", "second"]] });
+        let mut context = original.clone();
+        for binding in ["query[bad]", "missing.query[bad]", "query.nested[bad]"] {
+            set_path(&mut context, binding, json!("changed"));
+            assert_eq!(context, original);
+        }
+        set_path(&mut context, "rows[0].1", json!("changed"));
+        assert_eq!(context["rows"], json!([["first", "changed"]]));
+        context["groups"] = json!([{}, { "tags": [{ "name": "old" }] }]);
+        set_path(&mut context, "groups[1].tags[0].name", json!("new"));
+        assert_eq!(context["groups"][1]["tags"][0]["name"], "new");
+    }
 
     #[test]
     fn a_value_is_written_along_a_binding() {

@@ -95,7 +95,9 @@ rounded up to eight bytes, and the rest of its last word is filled with zero.
 This is a limit of the compiler and not a choice about the editing. Inauguration
 `0.9.322` cannot store one byte for the Mac, the first reason under [What
 Inauguration could not do](#what-inauguration-could-not-do). It stays the
-contract until a compiler that can is installed here.
+contract until a compiler that can is installed here. The entry of the guest
+does not share it: it writes byte for byte, because on the Mac the binding lends
+it a store of one byte.
 
 ### How it is built and checked
 
@@ -162,8 +164,8 @@ by [`inauguration-color.rs`](../../crates/inuit-core/tests/inauguration-color.rs
 
 `from_hex` reads `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` and `transparent` as
 the Rust does. It reads each byte through the word of eight bytes aligned to
-it, as the editing does. Its reader is called `color-byte-at`, because the tests
-link the libraries into one program and the editing already has a `byte-at`.
+it, with a reader of its own, `color-byte-at`, because the tests link the
+libraries into one program and the editing has a `byte-at`.
 
 The test compares 502,621 cases and finds no difference: every value of each
 channel against the others at six settings, every text of up to four characters
@@ -207,6 +209,59 @@ every alignment in 0, 1, 2, 3, 4, 8, 16 and 32, every order of marks, and
 100,000 operations from a fixed seed. Without the library the test prints one
 line and passes.
 
+### The entry of the guest moved too
+
+A guest edits a field through `inuit_edit`, which
+[`inuit-abi`](../../crates/inuit-abi/src/lib.rs) gives. It takes a request and a
+report as pointers and returns a code. It is written again in
+[`inaug/edit.in`](../../inaug/edit.in) as `inuit-edit-entry`, in the same file
+and the same library as the editing, because a library cannot call another. The
+Rust entry stays and Inuit still uses it.
+
+The entry gives what `inuit_edit` gives, in the same order. It refuses a null
+request or report. It reads the request through words of eight bytes, because
+its fields that are not pointers have 32 bits. It checks that the text is UTF-8,
+and for an insert the text to insert. It reports when the room lent is too
+small, and only then whether the operation and `extend` are valid. It writes
+the new text to the buffer of the caller byte for byte and nothing after it.
+
+Two tests compare it with the Rust:
+
+- On this Mac,
+  [`inauguration-edit-entry.rs`](../../crates/inuit-abi/tests/inauguration-edit-entry.rs)
+  calls both entries on the same request and demands the same returned code,
+  the same 16 bytes of the report and the same bytes in the whole buffer. It
+  compares 65,195 cases with no difference: null pointers, texts that are not
+  UTF-8, every operation and every `extend`, rooms around the room needed, and
+  20,000 drawn from a fixed seed.
+- In the build of the guest,
+  [`inauguration-edit-entry-guest.rs`](../../crates/inuit-abi/tests/inauguration-edit-entry-guest.rs)
+  compares the code the compiler writes for `x86_64-unknown-none` over the
+  same 65,195 cases, with no difference.
+
+Both tests draw their cases and the answer of the Rust from one module,
+[`edit_entry.rs`](../../crates/inuit-abi/tests/common/edit_entry.rs), so they
+cannot drift apart.
+
+**How the code of the guest runs on this Mac.** The compiler writes one object
+for the guest's target, with no relocation and no address to repair. A harness,
+[`harness.c`](../../crates/inuit-abi/tests/guest/harness.c), is a program in C
+built for x86_64. It copies the code of that object into memory that can be
+read, written and run, finds a function in the table of symbols, and calls it as
+C does. This Mac runs the harness through Rosetta, so the bytes that run are the
+bytes the guest runs. The same harness compares the editing itself in the code
+of the guest with the Rust over 229,591 cases, in
+[`inauguration-edit-guest.rs`](../../crates/inuit-abi/tests/inauguration-edit-guest.rs).
+Neither has run in Space itself.
+
+**The name in the manifest.** The guest knows the entry as `inuit_edit`, and
+the language names it `inuit-edit-entry`. Space reads the offset of each entry
+from the manifest that `scripts/inuit_payload.py` writes. So the manifest names
+the entry `inuit_edit` and gives the offset of `inuit-edit-entry`. On this Mac
+the binding gives Rust the name with `#[link_name]`. The compiler also accepts a
+name with an underscore in `0.9.322`, although the language says that names have
+none, so nothing depends on it.
+
 ### What Inauguration could not do
 
 **For the Mac it cannot load or store one byte.** These two functions are the
@@ -239,12 +294,13 @@ ld: symbol(s) not found for architecture arm64
 ```
 
 What the compiler has for this target is a load and a store of eight bytes at
-an address. `edit.in` uses them: it reads a byte from the word of eight bytes
-aligned to it, and it writes a new text in words of eight bytes. That is why the
-room is counted in words, and why reading a byte reads up to seven bytes beside
-the text and beside the text to insert. Those bytes are only read: an aligned
-word never crosses the end of a page, so the read cannot fail. Nothing is
-written outside the room.
+an address. The functions of `edit.in` that write a new text use that store and
+write in words of eight bytes, which is why the room is counted in words. To
+read a byte, and to write the new text of the entry of the guest, `edit.in`
+calls `load8` and `store8`. On the Mac the binding lends it these two functions
+from Rust, in
+[`edit.rs`](../../crates/inuit-inaug/src/edit.rs), until the compiler has them.
+For `x86_64-unknown-none` they are instructions and nothing is lent.
 
 **A call from one function to another does not survive every linking.** The
 compiler writes a call between two functions of the library as a branch at a
@@ -286,6 +342,25 @@ of the library, so the linker keeps them all where the compiler put them, and
 the test fails when `inaug/edit.in` declares a function that the binding does
 not name. A program that links the library without that cannot rely on its
 calls.
+
+**On the Mac a call loses its first argument when its second argument is a
+call.** The compiler computes the first argument, then evaluates the second, and
+that call overwrites the register that held the first. This is the smallest
+example:
+
+```in
+fn put(out: Int, at: Int, from: Int) -> Int {
+  store8(out + at, load8(from));
+  return 0;
+}
+```
+
+In the object, `load8` is called and its result is moved into the register of
+the second argument. Then `store8` is called with that result still in the
+register of the first, so it stores the byte it read at the address of that
+byte. The entry of the guest crashed in its first copy on this Mac. `edit-copy`
+now reads the byte into a named place and stores it after. The compiler of the
+guest's target evaluates both arguments correctly.
 
 Three more things were seen:
 
@@ -353,12 +428,14 @@ In the order in which each blocks the work:
    `aarch64-apple-darwin`, `load8` and `store8` must load and store a byte, and
    not call two functions that do not exist. On `aarch64-unknown-none` the
    compiler must accept them at all. `x86_64-unknown-none` has them. Until
-   then, the editing of a field reads each byte through a word of eight bytes,
-   and a new text needs its length rounded up to eight bytes.
+   then, the binding of the editing lends it both from Rust on the Mac, and the
+   functions that write a new text count the room in words of eight bytes.
 6. **A relocation for every call between two functions**, so that a linker can
    remove the code nothing uses and still link the library. The calls are fixed
    distances on every target tried. Until the compiler writes them otherwise, a
    program that links the library must name every function of it.
+7. **The first argument of a call kept while the second is evaluated**, when
+   the second argument is itself a call. In `0.9.322` on the Mac it is lost.
 
 ## The order in which the parts move
 
@@ -378,8 +455,10 @@ Space in a guest with no operating system.
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | Compare GPU and software pictures on real devices with the current tolerance. Check typing, focus and composition. |
 
 The editing of a field, the colours and the working memory in step 3 are written
-in Inauguration. They pass the check of numbers on the Mac. Their Rust stays
-until the check has passed in the guest too.
+in Inauguration, and so is the entry of the guest for the editing, which is in
+`inuit-abi` in step 6. They pass the check of numbers on the Mac. The editing and
+its entry pass it in the code of the guest too. Their Rust stays until the check
+has passed in the guest itself.
 
 ## How a step is checked
 

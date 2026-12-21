@@ -53,6 +53,8 @@ mod cache;
 pub use cache::{inuit_render_cached, RenderCache};
 mod controls;
 pub use controls::*;
+mod keys;
+pub use keys::*;
 
 /// The call succeeded.
 pub const OK: u32 = 0;
@@ -403,8 +405,9 @@ pub unsafe extern "C" fn inuit_render(request: *const RenderRequest, report: *mu
         return INVALID;
     };
     *report = RenderReport { code: OK, node: 0, needed: 0, records: 0, warnings: 0 };
+    // The size is read before any count is made from it.
+    let Some((width, _)) = size_of(request) else { return INVALID };
     let stride = request.stride as usize;
-    let width = (request.width.max(0.0) * request.scale.max(0.0)) as usize;
     if request.pixels.is_null() || stride < width * 4 {
         return INVALID;
     }
@@ -565,8 +568,19 @@ fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, with: impl FnO
     })
 }
 
+/// The size of the screen of a request in pixels, when it names one: finite,
+/// with a product a frame can hold, as the hosted path asks. A screen with no
+/// end names none, and is refused before anything is counted from its size or
+/// its document is read.
+fn size_of(request: &RenderRequest) -> Option<(usize, usize)> {
+    let (w, h) = (request.width * request.scale, request.height * request.scale);
+    let sized = request.scale > 0.0 && request.scale <= inuit_core::tree::MAX_SCALE
+        && request.width > 0.0 && request.height > 0.0 && w.is_finite() && h.is_finite() && w * h <= 67_108_864.0;
+    sized.then_some((w as usize, h as usize))
+}
+
 fn working_memory(request: &RenderRequest) -> Result<Scratch<'_>, u32> {
-    if request.scratch.is_null() || !(request.scale > 0.0 && request.scale <= inuit_core::tree::MAX_SCALE && request.width > 0.0 && request.height > 0.0) {
+    if request.scratch.is_null() || size_of(request).is_none() {
         return Err(INVALID);
     }
     // SAFETY: the caller lends the working memory exclusively for this call.

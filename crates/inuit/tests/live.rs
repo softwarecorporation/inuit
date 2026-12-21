@@ -249,3 +249,24 @@ fn enter_presses_the_button_that_had_the_focus_when_enter_and_tab_come_together(
     assert!(events.iter().all(|line| line["key"] != "enter"), "Enter is not a key for the program while it presses a control: {events:?}");
     assert_ne!(focused(&bar), first, "the ring moves on to the second button");
 }
+
+#[test]
+fn a_control_inside_a_disabled_box_says_so_and_is_pressed_by_no_path() {
+    // Crepuscularity can disable a box in View IR; a button under it cannot be used.
+    let source = r#"{"version":7,"root":[{"kind":"stack","axis":"column","disabled":true,"children":[
+        {"kind":"button","onClick":"inner","style":{"width":-1.0,"height":40.0},"children":[{"kind":"text","content":"Inner"}]}]}]}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut bar = ScreenFrames::from_ir(Host::new(font.to_vec(), 0).unwrap(), source.as_bytes().to_vec(), b"{}").unwrap();
+    let lines = Rc::new(RefCell::new(Vec::new()));
+    let log = lines.clone();
+    bar = bar.on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    bar.frame(300., 100., 1., &[], &mut |_| {}).unwrap();
+    let (disabled, activate) = {
+        let control = bar.accessibility().iter().find(|control| control.path == "screen/#0/#0").expect("the button is listed");
+        (control.disabled, control.activate.clone())
+    };
+    assert!(disabled, "a screen reader is told that the control cannot be used");
+    activate();
+    bar.frame(300., 100., 1., &[], &mut |_| {}).unwrap();
+    assert!(lines.borrow().is_empty(), "a press by its path reaches no control inside a disabled box: {:?}", lines.borrow());
+}
