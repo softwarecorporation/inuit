@@ -124,7 +124,9 @@ the type passes such a file over, with a message, and compiles the others. So
 [`inaug/math.in`](../../inaug/math.in) is built only where that compiler, or a
 later one, is on the PATH. Its functions are called with numbers of 32 bits,
 which needs the revision `cdfa540f` on the same branch, the first that passes
-such a number to and from C in a register of floats.
+such a number to and from C in a register of floats. Whether a file uses the
+type is read from its code and not from its comments, so that a file which
+only speaks of it in a comment is built with the installed compiler.
 
 The crate [`inuit-inaug`](../../crates/inuit-inaug/src/lib.rs) binds the
 libraries to Rust. Each file of `inaug/` is one library, and its binding is a
@@ -983,6 +985,104 @@ cargo test -p inuit-scene --test inauguration-hidden -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-hidden-guest -j 2 -- --nocapture
 ```
 
+### The reader of a decimal moved
+
+The Rust reads a decimal with `parse::<f32>()`. Three class names of a style in
+[`lower.rs`](../../crates/inuit-core/src/lower.rs) do it in five places for a
+value in square brackets, as `leading-[1.5]`, `border-[3px]` and `rounded-[4px]`:
+`leading`, `border_width` and `rounding`. The reader gives the number of 32
+bits nearest to the value the digits name and, halfway between two, the one
+whose last bit is 0. It is written again in
+[`inaug/decimal.in`](../../inaug/decimal.in) as `inuit-decimal-read`, bound by
+[`decimal.rs`](../../crates/inuit-inaug/src/decimal.rs) and compared with the
+Rust by
+[`inauguration-decimal.rs`](../../crates/inuit-core/tests/inauguration-decimal.rs).
+It is written with whole numbers alone, so it builds with the compiler installed
+on this Mac and a guest can run it. The class names stay in the Rust until they
+move.
+
+`inuit-decimal-read` takes a text as a pointer and a length and `room` words of
+eight bytes at `work`. It gives the 32 bits of the number, or -1 when the Rust
+does not read the text, or -2 less than the room it needed, which is never more
+than 40 words. It allocates nothing and writes nothing outside `work`.
+
+This is what the Rust reads, and what the port reads:
+
+- an optional `+` or `-`;
+- then `inf`, `infinity` or `nan`, in any mixture of cases, and nothing after
+  it;
+- or digits with one optional point and at least one digit: `123`, `1.5`, `.5`
+  and `1.` are numbers, and `.` alone is not;
+- then an optional exponent: `e` or `E`, an optional sign and digits.
+
+The text must be used whole, and a space is not accepted. Digits are 0 to 9. A
+NaN written with `-` keeps its sign. An exponent too large or too small is held
+at its limit. A number too large gives an infinity, and one too small gives a
+zero that keeps its sign.
+
+**How the nearest number is found without a float.** The digits are read from
+the first that is not 0, and every digit is kept down to the place 10^-151: at
+most 190 digits, because a number with a leading digit above the place 10^39 is
+an infinity and one below 10^-47 is a zero. Of the digits below, one bit says
+whether any is not 0. The kept digits make a whole number, which is scaled by
+2^190 and divided by a power of ten when the last digit kept lies below the
+units. The quotient is then shifted until 24 bits of it remain with the bit
+that says halfway and the one below it, and it is rounded to the nearest, with
+what was dropped and the one bit deciding a value that lies exactly halfway.
+Every halfway point between two numbers of 32 bits is an odd multiple of a
+power of two that is not below 2^-150, so it is a multiple of 10^-150. So the
+kept part is either at a halfway point exactly, and the one bit says on which
+side the value lies, or at least 10^-151 away from it, which is more than the
+part that was left out. The nearest number is found exactly.
+
+A whole number with many digits is kept as limbs of 32 bits in the words at
+`work`, the least significant first, and the first word says how many limbs
+there are. A limb is multiplied by a number below 10^9, shifted, or divided by
+one, and no product grows past 62 bits. Inauguration has no number wider than
+64 bits and no table of constants in a library, so the powers of ten are a
+chain of conditions.
+
+**How it is checked.** The Rust's own reader is the measure. For every text the
+port must give the bits the Rust gives, and it must refuse what the Rust
+refuses. The cases are in
+[`decimals.rs`](../../crates/inuit-core/tests/common/decimals.rs), drawn from a
+fixed seed:
+
+- every string of one to four characters over the digits 0, 1, 5 and 9, the
+  point, `e`, `E`, both signs and the letters `a`, `f`, `i` and `n`, and a list
+  written by hand with the forms that must be refused;
+- every number of one, two and three digits, with a point in every place and
+  without one, with a sign and without one, and with one of nine exponents
+  drawn for each form;
+- 42,000 numbers that lie exactly halfway between two numbers of 32 bits, each
+  written with its exact decimal expansion, and with four strings around it:
+  one unit above it in its last place, one unit below, and a digit far beyond
+  its last place above and below;
+- the whole numbers from twenty below to twenty above 2^23, 2^24, 2^25, 2^126
+  and 2^128, with five fractions appended;
+- 24,000 numbers of 40 to 1200 digits with an exponent, numbers with a long
+  run of zeros after the point, and numbers that end in a long run of zeros;
+- 300,000 numbers of 32 bits as the Rust prints them, which must read back to
+  the same bits.
+
+The test compares 712,917 texts. The port gives the bits the Rust gives for
+683,372 of them and refuses 29,545 as the Rust does. Lent fewer words than it
+needs, the port says that it needs 40 each time, from 0 to 26 words lent, and
+writes nothing beyond the words it was lent.
+
+The comparison found three faults in the first writing of the port. After a
+division the limb at the top may be 0, and the count of bits passed over no
+such limb. A shift that drops bits looked for them at the top limb, where
+nothing is lost, and not at the bottom. An exponent of nineteen digits grew
+past what a whole number holds before it was held at its limit. A reader which
+does not count a digit left out below the kept ones fails the test on its first
+midpoint with a digit far beyond it. Without the library the test prints one
+line and passes.
+
+```sh
+cargo test -p inuit-core --test inauguration-decimal -j 2 -- --nocapture
+```
+
 ### What Inauguration could not do
 
 **For the Mac it cannot load or store one byte.** These two functions are the
@@ -1234,9 +1334,9 @@ of floats.
   makes a NaN quiet. In a function that takes the bits as integers the compiler
   builds the number of 64 bits from them itself, and such a number stays as it
   is. So 83,808 calls are left out on this Mac, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
-- **Every file builds with it and passes.** The twelve files of `inaug/` build,
-  and their comparisons pass on this Mac and in the code of the guest with the
-  counts that their sections give.
+- **Every file builds with it and passes.** The thirteen files of `inaug/`
+  build, and their comparisons pass on this Mac and in the code of the guest
+  with the counts that their sections give.
 
 Three things are still open in both revisions, and none of them is new:
 
@@ -1328,8 +1428,10 @@ number of the JSON reader, the steps of a binding, the addresses of the items of
 a list and the hidden text of a field pass it in the code of the guest too. In
 step 5, so are the draws that a later solid rectangle hides, which need the
 newer compiler too and pass on this Mac alone, because the object it writes for
-the guest uses the vector registers. With the newer compiler all of them pass in
-both, as [above](#what-a-newer-compiler-gives). Their Rust stays until the check
+the guest uses the vector registers. The reader of a decimal, which the class
+names of a style in step 3 need before they can move, is written with whole
+numbers and passes in both. With the newer compiler all of them pass in both,
+as [above](#what-a-newer-compiler-gives). Their Rust stays until the check
 has passed in the guest itself.
 
 ## How a step is checked

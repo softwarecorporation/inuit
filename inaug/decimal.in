@@ -1,0 +1,513 @@
+// The reader of a decimal number of 32 bits, written in Inauguration.
+//
+// The Rust reads a decimal with `parse::<f32>()`: the class names of a style do
+// it in five places in crates/inuit-core/src/lower.rs, for a value in square
+// brackets such as `leading-[1.5]` or `border-[3px]`. It gives the number of 32
+// bits nearest to the value the digits name and, halfway between two, the one
+// whose last bit is 0. This file reads the same text and gives the same 32
+// bits, with whole numbers alone: nothing here is a number of 32 bits, so the
+// guest can run it.
+//
+// `inuit-decimal-read` takes `len` bytes at `text` and `room` words of eight
+// bytes at `work`. It gives the 32 bits of the number. It gives -1 when the Rust
+// does not read the text: when it is empty, when it is not used whole, or when
+// it is not written as the Rust accepts. It gives -2 less than the room it
+// needed when `room` is too small; 40 words are always enough.
+//
+// This is what the Rust accepts:
+//
+//   - an optional `+` or `-`;
+//   - then `inf`, `infinity` or `nan`, in any mixture of cases, and nothing
+//     after it;
+//   - or digits with one optional point, and at least one digit: `123`,
+//     `1.5`, `.5` and `1.` are numbers and `.` alone is not;
+//   - then an optional exponent: `e` or `E`, an optional sign and digits.
+//
+// Digits are 0 to 9. The text must be used whole: a space is not accepted.
+// A NaN written with `-` keeps its sign. An exponent too large or too small is
+// held at its limit. A number too large gives an infinity, and one too small
+// gives a zero that keeps its sign.
+//
+// How the nearest number is found. The digits are read from the first that is
+// not 0. Every digit is kept down to the place 10^-151, and of one digit below
+// every place down to it: that is at most 190 digits. Of the digits below, one
+// bit says whether any is not 0. So the value lies between a kept part, which
+// is a multiple of 10^-151 or of a coarser place when no digit was left out,
+// and the next such multiple. Every halfway point between two numbers of 32
+// bits is an odd multiple of a power of two that is not below 2^-150, so it is
+// a multiple of 10^-150. So the kept part is either at a halfway point exactly,
+// and the one bit says on which side the value lies, or at least 10^-151 away
+// from it, which is more than the part that was left out. The kept digits then
+// give the nearest number exactly.
+//
+// A number with many digits is kept as limbs of 32 bits in the words at `work`:
+// the first word says how many limbs there are and limb `i` is word `i + 1`,
+// the least significant first. Nothing is allocated and nothing is written
+// outside `work`.
+
+// Reads one byte. The Mac needs the aligned word that holds it, as in edit.in.
+fn decimal-byte(p: Int) -> Int {
+  let word = p - (p & 7);
+  return (word[0] >> ((p & 7) * 8)) & 255;
+}
+
+// True when the byte at `p` is a digit.
+fn decimal-digit(p: Int) -> Int {
+  let byte = decimal-byte(p);
+  if byte >= 48 && byte <= 57 {
+    return 1;
+  }
+  return 0;
+}
+
+// Ten to the power of `size`, for `size` from 1 to 9.
+fn decimal-ten(size: Int) -> Int {
+  if size == 1 {
+    return 10;
+  } else if size == 2 {
+    return 100;
+  } else if size == 3 {
+    return 1000;
+  } else if size == 4 {
+    return 10000;
+  } else if size == 5 {
+    return 100000;
+  } else if size == 6 {
+    return 1000000;
+  } else if size == 7 {
+    return 10000000;
+  } else if size == 8 {
+    return 100000000;
+  }
+  return 1000000000;
+}
+
+// Makes the number at `big` 0, with one limb.
+fn decimal-zero(big: Int) -> Int {
+  big[0] = 1;
+  big[1] = 0;
+  return 0;
+}
+
+// Multiplies the number by `factor` and adds `add`, both below 10^9. Returns 1
+// when a new limb does not fit in `room` words.
+fn decimal-step(big: Int, factor: Int, add: Int, room: Int) -> Int {
+  let count = big[0];
+  let carry = 0;
+  let i = 1;
+  while i <= count {
+    let here = big[i] * factor + carry;
+    big[i] = here & 4294967295;
+    carry = here >> 32;
+    i = i + 1;
+  }
+  if carry != 0 {
+    if count + 2 > room {
+      return 1;
+    }
+    big[0] = count + 1;
+    big[count + 1] = carry;
+    count = count + 1;
+  }
+  let here = big[1] + add;
+  big[1] = here & 4294967295;
+  let carry = here >> 32;
+  let i = 2;
+  while carry != 0 {
+    if i > count {
+      if count + 2 > room {
+        return 1;
+      }
+      big[0] = count + 1;
+      big[count + 1] = carry;
+      return 0;
+    }
+    let here = big[i] + carry;
+    big[i] = here & 4294967295;
+    carry = here >> 32;
+    i = i + 1;
+  }
+  return 0;
+}
+
+// Multiplies the number by two to the power of `bits`. Returns 1 when a new
+// limb does not fit in `room` words.
+fn decimal-raise(big: Int, bits: Int, room: Int) -> Int {
+  if big[0] == 1 && big[1] == 0 {
+    return 0;
+  }
+  let count = big[0];
+  let limbs = bits >> 5;
+  let part = bits & 31;
+  let grown = count + limbs;
+  if grown + 1 > room {
+    return 1;
+  }
+  let i = count;
+  while i >= 1 {
+    big[i + limbs] = big[i];
+    i = i - 1;
+  }
+  let i = 1;
+  while i <= limbs {
+    big[i] = 0;
+    i = i + 1;
+  }
+  big[0] = grown;
+  if part != 0 {
+    let carry = 0;
+    let i = 1;
+    while i <= grown {
+      let limb = big[i];
+      big[i] = ((limb << part) & 4294967295) | carry;
+      carry = limb >> (32 - part);
+      i = i + 1;
+    }
+    if carry != 0 {
+      if grown + 2 > room {
+        return 1;
+      }
+      big[0] = grown + 1;
+      big[grown + 1] = carry;
+    }
+  }
+  return 0;
+}
+
+// Divides the number by `divisor`, which is below 10^9, and returns what
+// remains.
+fn decimal-divide(big: Int, divisor: Int) -> Int {
+  let remains = 0;
+  let i = big[0];
+  while i >= 1 {
+    let here = (remains << 32) | big[i];
+    big[i] = here / divisor;
+    remains = here % divisor;
+    i = i - 1;
+  }
+  return remains;
+}
+
+// How many bits the number takes: 0 for the number 0. A limb at the top may be
+// 0 after a division.
+fn decimal-bits(big: Int) -> Int {
+  let count = big[0];
+  while count > 1 && big[count] == 0 {
+    count = count - 1;
+  }
+  let top = big[count];
+  let bits = 0;
+  while top != 0 {
+    top = top >> 1;
+    bits = bits + 1;
+  }
+  return bits + (count - 1) * 32;
+}
+
+// Divides the number by two to the power of `bits` and drops what does not
+// divide. Returns 1 when a bit that was set was dropped.
+fn decimal-drop(big: Int, bits: Int) -> Int {
+  let count = big[0];
+  let limbs = bits >> 5;
+  let part = bits & 31;
+  let lost = 0;
+  let i = 1;
+  while i <= limbs && i <= count {
+    if big[i] != 0 {
+      lost = 1;
+    }
+    i = i + 1;
+  }
+  let left = count - limbs;
+  if left < 1 {
+    big[0] = 1;
+    big[1] = 0;
+    return lost;
+  }
+  let i = 1;
+  while i <= left {
+    big[i] = big[i + limbs];
+    i = i + 1;
+  }
+  if part != 0 {
+    // The bits that each limb loses go into the limb below it, except those
+    // of the lowest limb, which are lost.
+    let under = (1 << part) - 1;
+    if (big[1] & under) != 0 {
+      lost = 1;
+    }
+    let i = 1;
+    while i < left {
+      big[i] = (big[i] >> part) | ((big[i + 1] & under) << (32 - part));
+      i = i + 1;
+    }
+    big[left] = big[left] >> part;
+  }
+  big[0] = left;
+  return lost;
+}
+
+// The bits of 0, of an infinity or of a NaN, with the sign that `negative`
+// gives: 0x7f800000 is an infinity and 0x7fc00000 is a NaN.
+fn decimal-special(negative: Int, bits: Int) -> Int {
+  return bits | (negative << 31);
+}
+
+// Rounds the number at `big`, which stands for a value times two to the power
+// of 190, to the nearest number of 32 bits. `remains` says that something
+// remained in a division and `sticky` says that digits were left out below the
+// kept ones. Each makes a value that lies exactly halfway round up.
+fn decimal-round(big: Int, negative: Int, remains: Int, sticky: Int) -> Int {
+  let width = decimal-bits(big);
+  if width == 0 {
+    return decimal-special(negative, 0);
+  }
+  // The power of two of the leading bit of the value.
+  let exponent = width - 191;
+  if exponent > 127 {
+    return decimal-special(negative, 0x7f800000);
+  }
+  if exponent >= -126 {
+    // Twenty-four bits of the number, the bit that says halfway and the one
+    // below it: twenty-six bits in all.
+    let lost = decimal-drop(big, width - 26);
+    let held = big[1] | (big[2] << 32);
+    let significand = held >> 2;
+    let halfway = held & 3;
+    let up = 0;
+    if halfway > 2 {
+      up = 1;
+    } else if halfway == 2 {
+      if lost == 1 || remains == 1 || sticky == 1 || (significand & 1) == 1 {
+        up = 1;
+      }
+    }
+    let significand = significand + up;
+    let power = exponent + 127;
+    if significand == 16777216 {
+      significand = 8388608;
+      power = power + 1;
+    }
+    if power > 255 {
+      return decimal-special(negative, 0x7f800000);
+    }
+    return decimal-special(negative, (power << 23) | (significand & 8388607));
+  }
+  // A number below the smallest one with a leading one. Its unit is 2^-149 and
+  // halfway is 2^-150, so the value times 2^150 is held in 24 bits and halfway
+  // is the last of them: 40 bits of the 190 are dropped.
+  let lost = decimal-drop(big, 40);
+  let held = big[1];
+  let significand = held >> 1;
+  if (held & 1) == 1 {
+    if lost == 1 || remains == 1 || sticky == 1 || (significand & 1) == 1 {
+      significand = significand + 1;
+    }
+  }
+  // When it grows to 2^23 it is the smallest number with a leading one, whose
+  // bits are 2^23 as well.
+  return decimal-special(negative, significand);
+}
+
+// Reads the `len` bytes at `text` as the Rust reads a decimal of 32 bits, with
+// `room` words of eight bytes at `work`. Gives the 32 bits of the number, -1
+// when the Rust does not read the text, or -2 less than the room needed.
+fn inuit-decimal-read(text: Int, len: Int, work: Int, room: Int) -> Int {
+  // A number with no limb yet takes two words. Nothing is written before this.
+  if room < 2 {
+    return 0 - 42;
+  }
+  let at = 0;
+  let negative = 0;
+  if len > 0 {
+    let first = decimal-byte(text);
+    if first == 43 || first == 45 {
+      if first == 45 {
+        negative = 1;
+      }
+      at = 1;
+    }
+  }
+  if at >= len {
+    return 0 - 1;
+  }
+
+  // `inf` and `infinity`, in any mixture of cases. A letter in its lower case
+  // is the byte with the bit 32 set.
+  if at + 2 < len && (decimal-byte(text + at) | 32) == 105 && (decimal-byte(text + at + 1) | 32) == 110 && (decimal-byte(text + at + 2) | 32) == 102 {
+    let after = at + 3;
+    if after == len {
+      return decimal-special(negative, 0x7f800000);
+    }
+    if after + 4 < len && len - after == 5 && (decimal-byte(text + after) | 32) == 105 && (decimal-byte(text + after + 1) | 32) == 110 && (decimal-byte(text + after + 2) | 32) == 105 && (decimal-byte(text + after + 3) | 32) == 116 && (decimal-byte(text + after + 4) | 32) == 121 {
+      return decimal-special(negative, 0x7f800000);
+    }
+    return 0 - 1;
+  }
+  // `nan`, in any mixture of cases, with nothing after it.
+  if at + 2 < len && len - at == 3 && (decimal-byte(text + at) | 32) == 110 && (decimal-byte(text + at + 1) | 32) == 97 && (decimal-byte(text + at + 2) | 32) == 110 {
+    return decimal-special(negative, 0x7fc00000);
+  }
+
+  // Digits, one optional point and digits again.
+  let start = at;
+  while at < len && decimal-digit(text + at) == 1 {
+    at = at + 1;
+  }
+  let before = at - start;
+  let point = 0;
+  if at < len && decimal-byte(text + at) == 46 {
+    point = 1;
+    at = at + 1;
+    while at < len && decimal-digit(text + at) == 1 {
+      at = at + 1;
+    }
+  }
+  if at - start - point == 0 {
+    return 0 - 1;
+  }
+  let end = at;
+
+  // An exponent, held at 10^18 when it is too large. A digit is read only
+  // while the exponent is below 10^17, so that ten times it cannot grow past
+  // what a whole number of 64 bits holds.
+  let exponent = 0;
+  let lowered = 0;
+  if at < len && (decimal-byte(text + at) | 32) == 101 {
+    at = at + 1;
+    if at < len && (decimal-byte(text + at) == 43 || decimal-byte(text + at) == 45) {
+      if decimal-byte(text + at) == 45 {
+        lowered = 1;
+      }
+      at = at + 1;
+    }
+    let first = at;
+    while at < len && decimal-digit(text + at) == 1 {
+      if exponent < 100000000000000000 {
+        exponent = exponent * 10 + decimal-byte(text + at) - 48;
+        if exponent > 1000000000000000000 {
+          exponent = 1000000000000000000;
+        }
+      }
+      at = at + 1;
+    }
+    if at == first {
+      return 0 - 1;
+    }
+  }
+  if at != len {
+    return 0 - 1;
+  }
+
+  // The digits from the first that is not 0, and the place of that first one:
+  // 0 for the units, -1 for the first place after the point.
+  let first = 0 - 1;
+  let seen = 0;
+  let i = start;
+  while i < end {
+    if decimal-digit(text + i) == 1 {
+      if first < 0 && decimal-byte(text + i) != 48 {
+        first = seen;
+      }
+      seen = seen + 1;
+    }
+    i = i + 1;
+  }
+  if first < 0 {
+    return decimal-special(negative, 0);
+  }
+  let place = before - 1 - first;
+  if first >= before {
+    place = 0 - (first - before + 1);
+  }
+  if lowered == 1 {
+    place = place - exponent;
+  } else {
+    place = place + exponent;
+  }
+  // A leading digit at the place 10^39 gives a number above every one of 32
+  // bits, and one at the place 10^-47 a number below half of the smallest.
+  if place >= 39 {
+    return decimal-special(negative, 0x7f800000);
+  }
+  if place <= -47 {
+    return decimal-special(negative, 0);
+  }
+
+  // The digits down to the place 10^-151 make a whole number; one bit says
+  // whether any digit below them is not 0. They are read nine at a time.
+  let kept = place + 152;
+  if kept > seen - first {
+    kept = seen - first;
+  }
+  decimal-zero(work);
+  let group = 0;
+  let size = 0;
+  let sticky = 0;
+  let seen = 0;
+  let i = start;
+  while i < end {
+    if decimal-digit(text + i) == 1 {
+      if seen >= first {
+        let digit = decimal-byte(text + i) - 48;
+        if seen - first < kept {
+          group = group * 10 + digit;
+          size = size + 1;
+          if size == 9 {
+            if decimal-step(work, 1000000000, group, room) == 1 {
+              return 0 - 42;
+            }
+            group = 0;
+            size = 0;
+          }
+        } else if digit != 0 {
+          sticky = 1;
+        }
+      }
+      seen = seen + 1;
+    }
+    i = i + 1;
+  }
+  if size > 0 {
+    // The power of ten is read into its own place before the call: Inauguration
+    // `0.9.322` loses the first argument of a call when the second is a call.
+    let power = decimal-ten(size);
+    if decimal-step(work, power, group, room) == 1 {
+      return 0 - 42;
+    }
+  }
+
+  // The whole number stands for the kept digits times ten to the power of the
+  // place of the last of them. The value is then scaled by 2^190, and divided
+  // by a power of ten when the place is below the units.
+  let last = place - (kept - 1);
+  if last > 0 {
+    let i = 0;
+    while i < last {
+      if decimal-step(work, 10, 0, room) == 1 {
+        return 0 - 42;
+      }
+      i = i + 1;
+    }
+  }
+  if decimal-raise(work, 190, room) == 1 {
+    return 0 - 42;
+  }
+  let remains = 0;
+  if last < 0 {
+    let left = 0 - last;
+    while left >= 9 {
+      if decimal-divide(work, 1000000000) != 0 {
+        remains = 1;
+      }
+      left = left - 9;
+    }
+    if left > 0 {
+      let power = decimal-ten(left);
+      if decimal-divide(work, power) != 0 {
+        remains = 1;
+      }
+    }
+  }
+  return decimal-round(work, negative, remains, sticky);
+}
