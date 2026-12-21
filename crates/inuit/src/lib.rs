@@ -356,14 +356,16 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
     })
 }
 
-/// The button that has the focus of the keyboard, as the place of it in the
-/// screen, when it is one that can be pressed. Enter and Space press it, as a
-/// tap does, in a window and in a script.
-pub fn focused_button(frame: &Frame<'_>, fields: &Fields) -> Option<usize> {
+/// The line a program prints when the button that has the focus of the
+/// keyboard is pressed. Enter and Space press it, in a window and in a script.
+///
+/// `None` when the control that has the focus is not a button that can be
+/// pressed: a disabled one is pressed nowhere. The line is the event of that
+/// button alone, whoever lies over its middle.
+pub fn focused_press(frame: &Frame<'_>, fields: &Fields) -> Option<Value> {
     let path = fields.keyboard_focus()?;
-    let index = frame.screen.nodes.iter().position(|node| node.path == path)?;
-    let node = &frame.screen.nodes[index];
-    (node.role == Role::Button && !node.disabled && node.is_pressable()).then_some(index)
+    let node = frame.screen.nodes.iter().find(|node| node.path == path)?;
+    (node.role == Role::Button && !node.disabled && node.is_pressable()).then(|| event_line(node))
 }
 
 /// What a tap at a point reports, as the line a program prints.
@@ -1021,6 +1023,14 @@ mod live {
             if !acts_on_field {
                 return Err(format!("{input:?} needs the drawn screen: give it to the next frame"));
             }
+            // Enter and Space press the button that has the focus of the keyboard
+            // when the next frame is drawn, as they do in a frame, and reach no
+            // field.
+            let press = matches!(input, Input::Key(Key::Enter)) || matches!(input, Input::Text(text) if text == " ");
+            if press && let Some(path) = self.focused_button() {
+                self.handle.0.borrow_mut().activations.push(path);
+                return Ok(());
+            }
             let capture = self.handle.0.borrow().capture.clone();
             let mut edited = false;
             // The one-shot flag of `capture_next_key` is read as a frame reads
@@ -1033,6 +1043,16 @@ mod live {
             }
             self.handle.0.borrow_mut().edited |= edited;
             Ok(())
+        }
+
+        /// The path of the button that has the focus of the keyboard, when the
+        /// screen drawn last has one there that can be pressed.
+        fn focused_button(&self) -> Option<String> {
+            let path = self.fields.keyboard_focus()?;
+            self.retained.as_ref()?.nodes.iter().find(|saved| saved.input.path == path).filter(|saved| {
+                saved.input.role == Role::Button && !saved.input.disabled && saved.input.is_pressable()
+            })?;
+            Some(path.to_owned())
         }
 
         /// Applies an input to the field that has the focus and reports its
@@ -1195,9 +1215,10 @@ mod live {
                             // there and is not text.
                             let press = matches!(input, Input::Key(Key::Enter))
                                 || matches!(&input, Input::Text(text) if text == " ");
-                            if press && let Some(index) = focused_button(&frame, &self.fields) {
-                                let path = frame.screen.nodes[index].path;
-                                self.handle.0.borrow_mut().activations.push(path.to_owned());
+                            if press && let Some(line) = focused_press(&frame, &self.fields) {
+                                // The button is pressed now, on the screen that was
+                                // drawn, and the ring of the keyboard stays on it.
+                                (self.event)(&line.to_string());
                                 changed = true;
                                 continue;
                             }

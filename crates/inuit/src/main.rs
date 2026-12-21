@@ -222,7 +222,7 @@ fn render(args: &[String]) -> Result<(), String> {
                     } else if let Some(line) = presses.and_then(inuit::command_line) {
                         println!("{line}");
                     }
-                } else if activate(&frame, &fields, presses) {
+                } else if !names_field && activate(&frame, &fields, presses) {
                     // Enter, and Space on a button, press the control that has the
                     // focus of the keyboard, as a tap on it.
                     changed = true;
@@ -328,17 +328,16 @@ fn tap(frame: &inuit::Frame<'_>, step: &serde_json::Value, scale: f32) -> Result
     Ok(())
 }
 
-/// Presses the control that has the focus of the keyboard, as a tap on it, when
-/// a step presses Enter or Space and that control is a button. Prints the line
-/// of the tap and says whether a control was pressed.
+/// Presses the button that has the focus of the keyboard when a step presses
+/// Enter or Space. Prints the line of its event and says whether one was
+/// pressed.
 fn activate(frame: &inuit::Frame<'_>, fields: &inuit::Fields, presses: Option<&str>) -> bool {
     if !matches!(presses, Some("enter" | "space")) {
         return false;
     }
-    let Some(index) = inuit::focused_button(frame, fields) else {
+    let Some(line) = inuit::focused_press(frame, fields) else {
         return false;
     };
-    let rect = frame.layout.nodes[index].rect;
-    println!("{}", inuit::tap_line(frame, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, serde_json::Value::Null));
+    println!("{line}");
     true
 }
