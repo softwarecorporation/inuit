@@ -77,6 +77,14 @@ text. `Fields` turns each position into a byte offset of the UTF-8 text before
 the pure functions of `inuit_core::edit` run, as it does the other way round
 for `Frames::field`.
 
+A frame applies its inputs when it is drawn. The keyboard of a phone asks for
+the text of a field as soon as it has given new text, so a view that cannot
+wait calls `ScreenFrames::apply` with one input and reads `Frames::field`
+after it. The input edits the field of the screen at once and is not kept for
+the next frame. `needs_frame` stays true until a frame is drawn, and the
+change reaches the program's callback as it does from a frame. An input that
+needs the layout of the drawn screen, such as a tap or a scroll, is refused.
+
 A rectangle with a border keeps its fill on every backend: the shader fills
 the inside of the border with the fill colour and the border itself with the
 border colour, and the parity test draws a bordered box.
