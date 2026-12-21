@@ -1,0 +1,4 @@
+vstack w-[320px] h-[240px] p-5 gap-4 bg-[#101b29] items-center
+  div w-[280px] h-[136px] rounded-[24px] border-2 border-[#f9c994] bg-gradient-to-br from-[#ec565c] to-[#ffc65e]
+  button w-[280px] h-12 p-0 items-center justify-center rounded-full bg-gradient-to-r from-[#126957] to-[#174b78] text-white @click="sunset"
+    "Choose sunset"
