@@ -53,6 +53,8 @@ mod cache;
 pub use cache::{inuit_render_cached, RenderCache};
 mod controls;
 pub use controls::*;
+mod keys;
+pub use keys::*;
 
 /// The call succeeded.
 pub const OK: u32 = 0;
