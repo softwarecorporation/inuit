@@ -25,6 +25,8 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-abi` | Five C functions over the five crates above, for a guest that is not written in Rust: draw a screen, describe its scene, paint a list of records, and edit the text of a field, and keep a frame in a cache the caller owns | Yes |
 | `inuit-gpu` | Metal and optional offscreen Vulkan, both drawing the same records | No: the backends need a host driver |
 | `inuit-window` | An AppKit view that draws with Metal in a host panel or a window Inuit opens | No |
+| `inuit-ios` | A UIKit view that draws with Metal in a view of a program on iOS and Mac Catalyst, and a C interface to it | No |
+| `inuit-android` | A screen drawn with Vulkan onto the surface of an Android program, and a C interface to it that a Kotlin view calls | No |
 
 On macOS, `inuit-gpu` draws the records with Metal and `inuit-window` shows them
 in a window. The system is called through bindings to Metal and to AppKit, and
@@ -251,8 +253,8 @@ The same list feeds three backends.
 | Backend | Where it runs | State |
 | --- | --- | --- |
 | The processor, `inuit-soft` | Everywhere, and alone in Space's guest | Built and tested |
-| Metal | macOS, and iOS to come | Built, and shown in a window |
-| Vulkan | Linux and Windows cross-checked, macOS tested with MoltenVK | Offscreen with feature `vulkan`; Android planned |
+| Metal | macOS, iOS and Mac Catalyst | Built, shown in a window on macOS and in a view of a host app on Mac Catalyst |
+| Vulkan | Linux and Windows cross-checked, macOS tested with MoltenVK, Android | Offscreen with feature `vulkan`. On Android the same shader presents on the surface of a window, shown in a host app on the Android emulator |
 
 [`vulkan::Renderer`](../../crates/inuit-gpu/src/vulkan.rs) calls Vulkan through
 `ash`. One compute invocation owns one pixel and walks the 64-byte records in
@@ -292,7 +294,9 @@ abstractions as possible. Inuit follows that rule in this order.
   between Inuit and the system.
 - On Linux and Windows Vulkan draws to memory. The [Linux display design](linux-display.md)
   uses Wayland or X11 for windows and DRM/KMS when the caller owns the display.
-- Android will use Vulkan.
+- On Android it calls Vulkan directly. The same compute shader draws the
+  records into a storage buffer, and a copy presents the pixels through a
+  swapchain on the surface of a window.
 - A portable graphics library such as wgpu stays an optional fallback for
   machines where the direct route fails. It is not built.
 
@@ -436,6 +440,15 @@ Rover sends: one object, keys sorted, and a new `id` for each.
    its own language, directly with Objective-C, Objective-C++ or Kotlin, or
    through the library of Inauguration for any language, so the view layer of
    each phone has a plain C interface.
+   *Done for iOS and Android, and run on Mac Catalyst and on the Android
+   emulator, not on a phone.* `inuit-ios` draws a screen in a view of a UIKit
+   program, on iOS and Mac Catalyst, and `inuit-android` on the surface of an
+   Android program. Each has a plain C interface, which
+   [`phones.md`](phones.md) describes. Rover's companion screen and pairing
+   screen were drawn in a host app for Mac Catalyst and in a host app on the
+   Android emulator, in Geist, and a click, the keys of the keyboard of the
+   emulator and real typing reached the app as event lines. Still to do: run on
+   a phone and in a simulator, and exercise an input method that composes text.
 5. **Serve Space.** A narrow C interface over the core, a payload and its
    manifest are written and built, and Space's packager applies the payload's
    base-relative fixups. Space ran the payload of 2026-12-21 in an x86_64
@@ -476,6 +489,17 @@ Rover sends: one object, keys sorted, and a new `id` for each.
   elements inside it becomes a label alone, and the inset of a list is not
   written. Inuit's own lowering keeps them. Crepuscularity could write them
   too, and then one lowering would be enough.
+- **The keyboard of a phone follows the focus of a field.** A view of Inuit on
+  a phone takes the keyboard when a tap gives a field the focus, and gives it up
+  when the field loses it. It does not take the keyboard when the screen
+  attaches, as the window on macOS does, because a phone would then raise its
+  keyboard for a screen with nothing to type in. The view knows that a field has
+  the focus because the screen reports the field after each frame, through
+  `Frames::field`.
+- **The view of a phone claims Tab.** UIKit keeps Tab for moving between its
+  controls and never hands it to a view that only reads presses, so the view on
+  iOS claims Tab as a key command of the first responder. The screen then
+  reports it like any other key that gives no text.
 - **The state of a field belongs to whoever draws the screen.** A window keeps
   the text, the caret and the selection of the field that has the focus, and so
   does a guest; the core only edits them with pure functions. The state reaches
