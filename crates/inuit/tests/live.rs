@@ -65,3 +65,23 @@ fn panel_events_and_data_updates() {
     assert_eq!(events[3]["key"], "files");
     assert!(events[3]["path"].as_str().unwrap().ends_with("/files"));
 }
+
+#[test]
+fn a_screen_is_made_from_view_ir_as_well_as_from_a_template() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let ir = include_bytes!("../../../examples/keycap/keycap.v7.json");
+    let data = include_bytes!("../../../examples/keycap/selected.json");
+    let records = |screen: &mut ScreenFrames| {
+        let mut count = 0;
+        screen.frame(64.0, 24.0, 1.0, &[], &mut |source| count += source.records.len()).unwrap();
+        count
+    };
+    let mut from_json = ScreenFrames::from_ir(Host::new(font.to_vec(), 0).unwrap(), ir.to_vec(), data).unwrap();
+    let template = include_str!("../../../examples/keycap/keycap.inui");
+    let mut from_template = ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), template, data).unwrap();
+    let drawn = records(&mut from_json);
+    assert!(drawn > 0);
+    assert_eq!(drawn, records(&mut from_template), "both ways of making the screen draw the same records");
+    assert!(!from_json.handle().set_data(data).unwrap(), "the data it already has draws nothing new");
+}
+
