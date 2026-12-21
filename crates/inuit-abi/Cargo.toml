@@ -1,0 +1,12 @@
+[package]
+name = "inuit-abi"
+description = "A narrow C interface over the core of Inuit, for a guest that is not written in Rust"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+inuit-core = { path = "../inuit-core" }
+inuit-layout = { path = "../inuit-layout" }
+inuit-scene = { path = "../inuit-scene" }
+inuit-soft = { path = "../inuit-soft" }
+inuit-text = { path = "../inuit-text" }

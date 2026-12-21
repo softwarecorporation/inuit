@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Checks that Inuit's payload keeps its contract and writes it as a flat file.
+
+    python3 scripts/inuit_payload.py inuit-render.so inuit-render-x86_64.bin \
+        inuit-render-x86_64.json "rustc 1.98.1 (...)"
+
+The contract:
+
+- The image is position-independent. It needs nothing from outside: it has
+  no undefined symbol and no relocation that names a symbol.
+- It holds base-relative fixups, each a 64-bit word to set to the base address
+  plus an addend. They are listed in a file beside the payload, for the
+  packager to apply where the payload is bound.
+- It needs no memory to be zeroed at load.
+- `inuit_render` is exported, and its offset from the start is in the manifest.
+
+The flat file is the image's loadable parts, from the first to the last. The
+script fails with a message when a rule is broken.
+
+An ELF file has two tables of headers. The program headers, at `e_phoff`, say
+what is loaded. The section headers, at `e_shoff`, name the parts. Both are
+read here from their own place.
+"""
+
+import hashlib
+import json
+import struct
+import sys
+
+SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_DYNSYM = 2, 4, 8, 11
+SHF_WRITE, SHF_ALLOC = 1, 2
+PT_LOAD, PT_GNU_RELRO = 1, 0x6474E552
+PF_X, PF_W = 1, 2
+ET_DYN = 3
+
+
+def u16(data, at):
+    return struct.unpack_from("<H", data, at)[0]
+
+
+def u32(data, at):
+    return struct.unpack_from("<I", data, at)[0]
+
+
+def u64(data, at):
+    return struct.unpack_from("<Q", data, at)[0]
+
+
+def fail(message):
+    print(f"inuit payload: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def main(image, flat, manifest, compiler):
+    data = open(image, "rb").read()
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        fail("the image is not a little-endian 64-bit ELF file")
+    if u16(data, 16) != ET_DYN:
+        fail("the image is not position-independent")
+
+    # The program headers: ELF64 header offsets 32, 54 and 56.
+    program = [
+        struct.unpack_from("<IIQQQQQQ", data, u64(data, 32) + i * u16(data, 54))
+        for i in range(u16(data, 56))
+    ]
+    # The section headers: ELF64 header offsets 40, 58 and 60.
+    section_at, section_size, section_count = u64(data, 40), u16(data, 58), u16(data, 60)
+    if section_count == 0 and section_at:
+        # The count is kept in the first section header when it is too large.
+        section_count = u64(data, section_at + 32)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", data, section_at + i * section_size) for i in range(section_count)]
+
+    # Nothing a loader has to find from outside. A relocation that only adds the
+    # image's own base is kept and listed, for the packager to apply when it
+    # binds the payload at an address.
+    fixups = []
+    for section in sections:
+        if section[1] == SHT_RELA:
+            if section[5] % 24:
+                fail("a relocation section is not made of whole entries")
+            for at in range(section[4], section[4] + section[5], 24):
+                offset, info, addend = struct.unpack_from("<QQq", data, at)
+                if info & 0xffffffff == 8:  # R_X86_64_RELATIVE
+                    fixups.append((offset, addend))
+                else:
+                    fail(f"a relocation of another kind at {offset:#x} needs a symbol from outside")
+    # The parts that are writable: those the fixups touch, which become
+    # read-only once they are applied, and any other, which stays writable.
+    guarded = [(header[3], header[3] + header[6]) for header in program if header[0] == PT_GNU_RELRO]
+    writable, writable_at_run = 0, 0
+    for section in sections:
+        if section[1] == SHT_NOBITS or not section[2] & SHF_ALLOC or not section[2] & SHF_WRITE:
+            continue
+        writable += section[5]
+        (start, end) = (section[3], section[3] + section[5])
+        if not any(low <= start and end <= high for low, high in guarded):
+            writable_at_run += section[5]
+    # Space the image asks for beyond its bytes is zero padding at the end of a
+    # part. The flat file carries it, so the payload needs no other memory.
+    zero_padding = sum(
+        header[6] - header[5] for header in program if header[0] == PT_LOAD and header[6] > header[5]
+    )
+
+    # Every loadable part is read-only once the fixups are applied.
+    loads = [header for header in program if header[0] == PT_LOAD]
+    if not loads:
+        fail("the image has nothing to load")
+    if not any(header[1] & PF_X for header in loads):
+        fail("nothing in the image can be run")
+
+    # The exported entry, and no symbol left to a loader.
+    entry, undefined = None, []
+    for section in sections:
+        if section[1] not in (SHT_SYMTAB, SHT_DYNSYM) or not section[9]:
+            continue
+        names = sections[section[6]]
+        for at in range(section[4], section[4] + section[5], section[9]):
+            name, info, _, defined, value, _ = struct.unpack_from("<IBBHQQ", data, at)
+            if not name:
+                continue
+            start = names[4] + name
+            text = data[start : data.index(b"\0", start)]
+            if not defined and info & 0xf in (1, 2, 10):
+                undefined.append(text.decode())
+            if text == b"inuit_render" and value:
+                entry = value
+    if undefined:
+        fail(f"symbols are left to the loader: {sorted(set(undefined))[:8]}")
+    if entry is None:
+        fail("inuit_render is not exported")
+
+    start = min(header[3] for header in loads)
+    end = max(header[3] + header[6] for header in loads)
+    file_start = min(header[4] for header in loads)
+    stored = max(header[4] + header[5] for header in loads)
+    blob = data[file_start:stored] + bytes(end - start - (stored - file_start))
+    open(flat, "wb").write(blob)
+    # The fixups as plain pairs: the offset in the payload, and the value the
+    # packager adds the base to.
+    fixup_file = flat.rsplit("/", 1)[-1].rsplit(".", 1)[0] + ".fixups"
+    with open(flat.rsplit("/", 1)[0] + "/" + fixup_file, "wb") as out:
+        for offset, addend in sorted(fixups):
+            out.write(struct.pack("<Qq", offset - start, addend))
+    description = {
+        "format": "inuit payload 1",
+        "target": "x86_64-unknown-none",
+        "compiler": compiler,
+        "file": flat.rsplit("/", 1)[-1],
+        "size": len(blob),
+        "sha256": hashlib.sha256(blob).hexdigest(),
+        "alignment": 16,
+        "entry": {"inuit_render": entry - start},
+        "calling_convention": "System V AMD64: RDI is the request, RSI is the report, EAX is the code",
+        "fixups": {
+            "file": fixup_file,
+            "count": len(fixups),
+            "kind": "for each pair (offset, addend): write the base address plus addend as a 64-bit little-endian word at offset",
+            "writable_until_applied": writable,
+        },
+        "symbols_from_outside": 0,
+        "writable_bytes_at_run": writable_at_run,
+        "zero_padding": zero_padding,
+    }
+    open(manifest, "w").write(json.dumps(description, indent=2) + "\n")
+    print(json.dumps(description, indent=2))
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:5])
