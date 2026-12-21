@@ -105,9 +105,30 @@ pub fn read_for_cache<'a>(
 /// engine wants the children of a node in one run, so they are written again:
 /// the children of a node as one run, and under each of them its own children.
 fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Result<&'a [Node<'a>], ReadError> {
+    let Some(root) = source.first().copied() else { return Err(ReadError::NoRoot) };
+    // The children of every node, in the order they are read, as chains: for
+    // each node its first child, and for each node the one read after it that
+    // has the same parent. One pass over the nodes makes them, so a screen with
+    // many rows is not read in time that grows with the square of its rows.
+    let first = scratch.filled(source.len(), u32::MAX)?;
+    let next = scratch.filled(source.len(), u32::MAX)?;
+    let last = scratch.filled(source.len(), u32::MAX)?;
+    for (index, node) in source.iter().enumerate().skip(1) {
+        let parent = node.parent as usize;
+        // A child is read after its parent, and the root's own children have
+        // the screen's role nowhere else.
+        if node.role == Role::Screen || parent >= index {
+            continue;
+        }
+        if last[parent] == u32::MAX {
+            first[parent] = index as u32;
+        } else {
+            next[last[parent] as usize] = index as u32;
+        }
+        last[parent] = index as u32;
+    }
     let map = scratch.filled(source.len(), u32::MAX)?;
     let mut out: ScratchVec<'a, Node<'a>> = ScratchVec::with_capacity(scratch, source.len())?;
-    let Some(root) = source.first().copied() else { return Err(ReadError::NoRoot) };
     map[0] = 0;
     out.push(scratch, root)?;
     // The work is kept on an explicit stack so that a deep tree cannot overflow
@@ -120,22 +141,21 @@ fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Resu
         depth -= 1;
         let at = stack[depth];
         let parent = map[at as usize];
-        let first = out.len() as u32;
+        let first_child = out.len() as u32;
         let mut count = 0u32;
-        for (index, node) in source.iter().enumerate().skip(at as usize + 1) {
-            if node.parent != at || node.role == Role::Screen {
-                continue;
-            }
-            map[index] = out.len() as u32;
-            let mut copy = *node;
+        let mut child = first[at as usize];
+        while child != u32::MAX {
+            map[child as usize] = out.len() as u32;
+            let mut copy = source[child as usize];
             copy.parent = parent;
             out.push(scratch, copy)?;
-            stack[depth] = index as u32;
+            stack[depth] = child;
             depth += 1;
             count += 1;
+            child = next[child as usize];
         }
         let Some(slot) = out.as_mut_slice().get_mut(parent as usize) else { return Err(ReadError::NoRoot) };
-        slot.first_child = first;
+        slot.first_child = first_child;
         slot.child_count = count;
     }
     Ok(out.into_slice())
