@@ -12,6 +12,11 @@
 #
 # Inauguration's compiler `in` must be on the PATH or in ~/.cargo/bin. The
 # script says how to install it when it is not there.
+#
+# A file that uses the type `f32` needs a compiler that has it. Inauguration
+# 0.9.322 has it not: the first that has it is on the branch
+# `inuit-compiler-f32-c-abi` of Inauguration. A compiler that cannot read the
+# type passes such a file over, with a message, and compiles the others.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -46,11 +51,28 @@ esac
 
 out=target/inaug/$machine
 mkdir -p "$out"
+
+# True when the compiler has the type `f32`, which a small file says by
+# compiling or not compiling.
+has_f32=0
+probe="$out/has-f32.in"
+printf 'fn probe(value: f32) -> f32 {\n  return value;\n}\n' > "$probe"
+status=0
+report=$("$compiler" compile --path "$probe" --target native --target-triple "$machine" \
+    --linkage static-lib --profile lean --out "$out/has-f32.a" --json) || status=$?
+if [ "$status" -eq 0 ] && printf '%s\n' "$report" | grep -q '"success": true'; then
+    has_f32=1
+fi
+rm -f "$probe" "$out/has-f32.a" "$out/has-f32.abi.json"
 for source in inaug/*.in; do
     name=$(basename "$source" .in)
     library="$out/libinuit-$name.a"
     # A library that fails to compile leaves nothing behind for a test to link.
     rm -f "$library"
+    if [ "$has_f32" -eq 0 ] && grep -qw 'f32' "$source"; then
+        echo "inuit: $source needs a compiler that has the type f32, and this one has it not. It was passed over." >&2
+        continue
+    fi
     status=0
     report=$("$compiler" compile --path "$source" --target native --target-triple "$machine" \
         --linkage static-lib --profile lean --out "$library" --json) || status=$?

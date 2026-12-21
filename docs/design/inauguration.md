@@ -117,6 +117,13 @@ in compile --path inaug/edit.in --target native --target-triple aarch64-apple-da
 When the compiler is not installed, the script says how to install it and
 compiles nothing.
 
+A file that uses the type `f32` needs a compiler that has it. Inauguration
+`0.9.322` has it not; the first that has it is the revision `0ed6b598` on the
+branch `inuit-compiler-f32-c-abi` of Inauguration. A compiler that cannot read
+the type passes such a file over, with a message, and compiles the others. So
+[`inaug/math.in`](../../inaug/math.in) is built only where that compiler, or a
+later one, is on the PATH.
+
 The crate [`inuit-inaug`](../../crates/inuit-inaug/src/lib.rs) binds the
 libraries to Rust. Each file of `inaug/` is one library, and its binding is a
 file of the same name in `crates/inuit-inaug/src/`, as
