@@ -392,6 +392,7 @@ name = "inuit-scene"
 version = "0.1.0"
 dependencies = [
  "inuit-core",
+ "inuit-inaug",
  "inuit-layout",
  "inuit-text",
 ]

@@ -9,3 +9,6 @@ license.workspace = true
 inuit-core = { path = "../inuit-core" }
 inuit-layout = { path = "../inuit-layout" }
 inuit-text = { path = "../inuit-text" }
+
+[dev-dependencies]
+inuit-inaug = { path = "../inuit-inaug" }

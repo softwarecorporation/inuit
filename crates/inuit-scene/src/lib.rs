@@ -29,6 +29,8 @@ use inuit_text::MaskSource;
 
 mod hidden;
 
+pub use hidden::compact;
+
 /// Space in points outside a keyboard target, including when scrolling to it.
 pub const FOCUS_WIDTH: f32 = 1.5;
 

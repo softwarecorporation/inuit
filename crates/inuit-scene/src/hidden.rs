@@ -19,7 +19,17 @@ fn contains([x, y, w, h]: [f32; 4], [a, b, width, height]: [f32; 4]) -> bool {
     x <= a && y <= b && x + w >= a + width && y + h >= b + height
 }
 
-pub(super) fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
+/// Removes from `records` the draws that a later solid rectangle overwrites,
+/// and rewrites each start in `starts` to the place where its run of records
+/// begins among the ones that are left. Returns how many records are left,
+/// which are the first ones of `records`.
+///
+/// A solid rectangle is one with a colour that is not transparent, no border
+/// and no rounded corner, whose edges lie on whole pixels not far from the
+/// origin. A run is the records that one node drew: they are kept together
+/// unless every one of them is hidden, and a hidden glyph is taken out on its
+/// own, because the layout says how many glyphs a node draws.
+pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
     // A fill starting below every earlier top edge cannot contain a draw.
     // This keeps a stack of opaque rows linear even with many glyphs per row.
     const HIDDEN: u32 = 1 << 31;
