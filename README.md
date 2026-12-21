@@ -31,9 +31,14 @@ through the system's own text input, so the input methods of Chinese and
 Japanese work. A script can type into a field headlessly, and each change
 prints a line.
 
-and can paint any list of records with the processor. The
-same screen now shows in a window on macOS, drawn with Metal, and a test
-compares that picture with the picture of the processor, pixel by pixel.
+Milestone 4, reaching phones, has begun. The same screen is drawn on a phone:
+`inuit-ios` shows it in a view of a UIKit program, on iOS and Mac Catalyst, and
+`inuit-android` on the surface of an Android program with Vulkan. Each has a
+plain C interface, which [`docs/design/phones.md`](docs/design/phones.md)
+describes. Atlas's companion screen and pairing screen were drawn by Inuit in a
+host app for Mac Catalyst, in Geist, and a click and real typing reached the app
+as event lines. Nothing has run on a phone or in a simulator yet, and the
+Android library has not been built yet.
 
 Milestone 3 is in progress. `inuit-gpu` with `--features vulkan` takes the
 same records on Linux and Windows. Both targets have been cross-checked;
@@ -225,6 +230,16 @@ cargo build --target x86_64-unknown-none -p inuit-soft
 When several threads build Inuit on one Mac, each goes through
 `scripts/build-slot.sh`, which lets two builds run at once and none start
 below 25 GB of free space.
+
+The library for a phone is built for its targets and packed with its header:
+
+```sh
+# iOS and Mac Catalyst, as one XCFramework in target/Inuit.xcframework
+sh scripts/inuit-apple.sh
+```
+
+[`docs/design/phones.md`](docs/design/phones.md) says what an Xcode project
+does with it, and what a program on each phone calls.
 
 ## Drawing inside an AppKit panel
 

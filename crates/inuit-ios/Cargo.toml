@@ -1,0 +1,55 @@
+[package]
+name = "inuit-ios"
+description = "Shows an Inuit screen in a view of a UIKit program, on iOS and Mac Catalyst, drawn with Metal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "inuit_ios"
+# A program in Swift or Objective-C links the static library and calls the
+# interface of `include/inuit_ios.h`.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+inuit = { path = "../inuit" }
+inuit-core = { path = "../inuit-core" }
+inuit-gpu = { path = "../inuit-gpu" }
+inuit-text = { path = "../inuit-text" }
+inuit-window = { path = "../inuit-window" }
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "forbid"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6.5"
+objc2-core-foundation = "0.3.2"
+objc2-core-text = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-metal = "0.3.2"
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CADisplayLink", "CALayer", "CAMetalLayer", "objc2-metal", "objc2-core-foundation"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-quartz-core",
+    "NSText",
+    "UICommand",
+    "UIEvent",
+    "UIGeometry",
+    "UIPress",
+    "UIPressesEvent",
+    "UIResponder",
+    "UITextInput",
+    "UITextInputTraits",
+    "UIKey",
+    "UIKeyCommand",
+    "UIKeyConstants",
+    "UIImage",
+    "UIMenuElement",
+    "UIPasteboard",
+    "UITouch",
+    "UIView",
+    "UIWindow",
+] }
