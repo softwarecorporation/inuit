@@ -4,6 +4,9 @@
 
 ![Time of a frame of the companion screen in Inuit, GPUI and Rune](renderers.svg)
 
+The chart shows Inuit after the changes of 2026-12-22, and GPUI and Rune as
+measured.
+
 | Measure | Inuit | GPUI 0.2.2 | Rune |
 | --- | ---: | ---: | ---: |
 | A steady frame: the processor's time | 420 / 582 µs | 267 / 314 µs | 81 / 255 µs |
@@ -117,6 +120,60 @@ pixels where Inuit draws 780 by 1688.
 - **The time of the graphics processor does not fall after a change for any of
   the three.** It is 307 µs for a changed frame of Inuit as for a steady one,
   about 240 µs for GPUI and about 331 µs for Rune.
+
+## Inuit after the changes of 2026-12-22
+
+The first tables were measured before three changes to Inuit, each described in
+the [Benchmarks](../README.md#benchmarks) section of the README: a layout keeps
+what it measured, Metal clears to the colour of a record that covers the whole
+target, and a node outside the screen writes no record. The shortest times
+after them, with the load average between 34 and 92:
+
+| Measure | Inuit after the changes | GPUI 0.2.2 | Rune |
+| --- | ---: | ---: | ---: |
+| A steady frame: the processor's time | 96 µs | 244 µs | 96 µs |
+| A steady frame: the graphics processor's time | 139 µs | 244 µs | 333 µs |
+| A frame after one row changed: the processor's time | 66 µs | 347 µs | 158 µs |
+| A frame after one row changed: the graphics processor's time | 138 µs | 243 µs | 331 µs |
+| The first frame: the processor's time | 38.9 ms | 81.6 ms | 30.9 ms |
+| The first frame: the graphics processor's time | 449 µs | 582 µs | 798 µs |
+
+## The same screen made heavier
+
+The screen was made heavier in two ways: with 20, 80 and 320 rows in place of
+five, and with a paragraph of about 600 and 6000 characters in place of one
+line. The rows run past the bottom of the page. Each number is the shortest
+processor's time of a steady frame in microseconds, then the shortest time of
+the graphics processor.
+
+| Workload | Inuit after the changes | GPUI 0.2.2 | Rune |
+| --- | ---: | ---: | ---: |
+| 5 rows | 96, 139 | 244, 244 | 96, 331 |
+| 20 rows | 239, 204 | 457, 314 | 148, 429 |
+| 80 rows | 712, 205 | 1109, 315 | 245, 423 |
+| 320 rows | 2787, 208 | 3801, 314 | 530, 429 |
+| A paragraph of 600 characters | 124, 152 | 332, 243 | 126, 329 |
+| A paragraph of 6000 characters | 498, 170 | 411, 278 | 223, 333 |
+
+The load average was between 34 and 44 for Inuit, between 75 and 140 for GPUI
+and between 34 and 37 for Rune.
+
+- **All three leave out what lies beyond the screen.** Their time on the
+  graphics processor barely moves from 20 rows to 320. Inuit writes the same
+  378 records for 20, 80 and 320 rows, GPUI the same 363 glyphs and Rune the
+  same 377 records.
+- **The processor's time grows with the rows.** From 20 to 320 rows a frame
+  costs 8.5 µs more per row in Inuit, 11.1 in GPUI and 1.3 in Rune. Rune asks
+  for far less per row; Inuit reads, lays out and builds every row again, even
+  one that writes no record.
+- **A long paragraph costs Inuit more than Rune.** A paragraph of 6000
+  characters takes 498 µs in Inuit and 223 in Rune. Inuit measures every text
+  of a frame twice, once at the width of its column and once at its own width,
+  and a long paragraph makes that visible.
+- **A list of 320 rows needs more than four megabytes of working memory.** A
+  host has four megabytes, and its frames then fail with an error that says how
+  many bytes were needed. `Host::with_room` makes one with more, and these
+  numbers were taken with one of sixteen.
 
 ## How the pictures differ
 
