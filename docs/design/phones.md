@@ -234,12 +234,15 @@ field.
   holds no elements. A button has the trait of a button and a text the trait of
   static text; an input carries its value, because UIKit has no trait for a text
   field that an element of this kind can carry. A disabled control is not
-  enabled, which VoiceOver reads as dimmed. The element of the field that has
-  the focus of the keyboard says that it is focused, and the mark follows the
-  focus, so that a test of the interface of the system finds the field that
-  takes the typing. Pressing an element starts the frame in which the screen
-  presses the control, and an input that is pressed takes the keyboard, as it
-  does after a tap. VoiceOver is told that the layout changed
+  enabled, which VoiceOver reads as dimmed. The field that has the keyboard is
+  read through the view that draws, which is the first responder: a test of
+  the interface of the system finds the keyboard only in an element that is in
+  the tree, and no element made for the field takes the typing. For as long as
+  the field has the keyboard, that view stands in the list at the place of the
+  field, with its name, its text and its rectangle, and it says that it is
+  focused. Pressing an element starts the frame in which the screen presses the
+  control, and an input that is pressed takes the keyboard, as it does after a
+  tap. VoiceOver is told that the layout changed
   when a control appears or goes away, and it is told to move to a control that
   the focus comes to. It is told nothing after a frame that changed neither.
 - **On Android** the view has one virtual child for each control, which keeps
