@@ -290,6 +290,13 @@ climb parent links without recursion. The guest owns window focus, keyboard
 shortcuts and action dispatch. A step at the end of a subtree returns
 unhandled, even when another control exists outside that subtree.
 
+Space reads the offset of each entry from the manifest that
+`scripts/inuit_payload.py` writes, so a function may have another name inside
+the image. Inauguration names its functions with hyphens, so an entry written
+in Inauguration is `inuit-edit-entry` in the image, and the manifest gives it
+the name the guest knows, `inuit_edit`. When the image holds both names, the
+manifest gives the offset of `inuit_edit`.
+
 ## The rules of the core
 
 A guest that draws the same surface again and again can keep what a later
