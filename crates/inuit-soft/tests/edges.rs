@@ -1,0 +1,114 @@
+//! The painter of rectangles beside its plain formula, at every pixel.
+//!
+//! The painter fills the rows between the rounded corners of a rectangle in
+//! whole spans and decides most pixels beside an edge without a square root.
+//! The plain formula computes the distance and the coverage of every pixel of
+//! the target. Both must give the same picture for any rectangle.
+
+use inuit_core::color::alpha;
+use inuit_scene::{op, DrawRecord};
+use inuit_soft::{coverage, distance, paint, Target};
+
+/// Puts a colour over a pixel, as the painter does. `strength` is 0 to 255.
+fn over(target: &mut Target<'_>, px: usize, py: usize, color: u32, strength: u32) {
+    let strength = u32::from(alpha(color)) * strength / 255;
+    if strength == 0 {
+        return;
+    }
+    let at = py * target.stride + px * 4;
+    let pixel = &mut target.pixels[at..at + 4];
+    let keep = 255 - strength;
+    let rgb = color & 0xffff_ff00;
+    for (channel, shift) in [(2usize, 24u32), (1, 16), (0, 8)] {
+        let source = ((rgb >> shift) & 0xff) * strength;
+        let under = u32::from(pixel[channel]) * keep;
+        pixel[channel] = ((source + under + 127) / 255) as u8;
+    }
+    pixel[3] = 255;
+}
+
+/// Draws a rectangle by the plain formula at every pixel: the distance of the
+/// centre of the pixel from the edge, and the coverage that gives.
+fn plain(record: &DrawRecord, target: &mut Target<'_>) {
+    assert_eq!(record.op, op::RECT);
+    let [x, y, w, h] = record.clip;
+    for py in 0..target.height {
+        for px in 0..target.width {
+            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
+            if !(cx >= x && cx < x + w && cy >= y && cy < y + h) {
+                continue;
+            }
+            let d = distance(cx, cy, record.rect, record.detail);
+            let fill = coverage(d);
+            if fill == 0 {
+                continue;
+            }
+            let ring = if record.border > 0.0 { fill - coverage(d + record.border) } else { 0 };
+            if ring < fill {
+                over(target, px as usize, py as usize, record.color, fill - ring);
+            }
+            if ring > 0 {
+                over(target, px as usize, py as usize, record.extra, ring);
+            }
+        }
+    }
+}
+
+/// A sequence of numbers that always gives the same ones.
+struct Chance(u64);
+
+impl Chance {
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as u32
+    }
+
+    fn unit(&mut self) -> f32 {
+        self.next() as f32 / 4294967296.0
+    }
+}
+
+/// A rectangle as a screen draws them: at a fractional place, with a radius
+/// for each corner that may be wider than the rectangle allows, with or
+/// without a border, with a fill that may be translucent, and cut by a clip.
+fn shaped(chance: &mut Chance) -> DrawRecord {
+    let (w, h) = (1.0 + chance.unit() * 70.0, 1.0 + chance.unit() * 50.0);
+    let mut record = DrawRecord::fill([chance.unit() * 60.0, chance.unit() * 60.0, w, h], [0.0, 0.0, 128.0, 96.0], 0x3366ccff);
+    for corner in &mut record.detail {
+        *corner = chance.unit() * w.min(h) * 0.75;
+    }
+    record.border = if chance.next() % 3 == 0 { 0.0 } else { chance.unit() * 4.0 };
+    record.extra = 0xcc3333ff;
+    if chance.next() % 4 == 0 {
+        record.color = 0x3366cc80;
+    }
+    if chance.next() % 3 == 0 {
+        record.clip = [chance.unit() * 30.0, chance.unit() * 30.0, 40.0 + chance.unit() * 80.0, 30.0 + chance.unit() * 60.0];
+    }
+    record
+}
+
+/// Pixels that differ from one another, so that a wrong blend shows.
+fn canvas() -> Vec<u8> {
+    (0..128 * 96)
+        .map(|at| {
+            let (x, y) = ((at % 128) as u8, (at / 128) as u8);
+            [x.wrapping_mul(7), y.wrapping_mul(13), x.wrapping_add(y.wrapping_mul(3)), 255]
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn rectangles_draw_the_same_pixels_as_their_plain_formula() {
+    let mut chance = Chance(0x5eed);
+    let records: Vec<DrawRecord> = (0..600).map(|_| shaped(&mut Chance(chance.next() as u64 | 1))).collect();
+    let (mut quick, mut plain_pixels) = (canvas(), canvas());
+    paint(&records, &[], &[], &mut Target { pixels: &mut quick, stride: 128 * 4, width: 128, height: 96 });
+    for record in &records {
+        plain(record, &mut Target { pixels: &mut plain_pixels, stride: 128 * 4, width: 128, height: 96 });
+    }
+    let differing = quick.iter().zip(plain_pixels.iter()).filter(|(a, b)| a != b).count();
+    assert_eq!(differing, 0, "a pixel differs between the painter and its plain formula");
+    assert!(quick != canvas(), "the rectangles drew something");
+}
