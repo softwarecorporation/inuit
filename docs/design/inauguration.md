@@ -53,7 +53,7 @@ depends on details of `b77db352` that need checking when the compiler changes:
 - Calls within the object use fixed branch offsets. `run.sh` keeps helper
   functions in place because stripping one invalidated the branch to `data_parse`.
 
-## The first part in Inauguration: the editing of a field
+## The parts of Inuit in Inauguration
 
 The functions of [`inuit-core`](../../crates/inuit-core/src/edit.rs) that edit
 the text of a field as a keyboard does are written again in Inauguration, in
@@ -143,7 +143,33 @@ test prints one line and passes.
 ```sh
 sh scripts/inaugurate.sh
 cargo test -p inuit-core --test inauguration -j 2 -- --nocapture
+cargo test -p inuit-core --test inauguration-color -j 2 -- --nocapture
 ```
+
+### The colours moved the same way
+
+The colours of [`color.rs`](../../crates/inuit-core/src/color.rs) are written
+again in [`inaug/color.in`](../../inaug/color.in), bound by
+[`color.rs`](../../crates/inuit-inaug/src/color.rs) and compared with the Rust
+by [`inauguration-color.rs`](../../crates/inuit-core/tests/inauguration-color.rs).
+
+| Function in `inaug/color.in` | Arguments | Returns |
+| --- | --- | --- |
+| `inuit-color-rgba` | `red`, `green`, `blue`, `alpha`, each from 0 to 255 | The colour `0xRRGGBBAA`. |
+| `inuit-color-alpha` | `color` | Its alpha channel, from 0 to 255. |
+| `inuit-color-from-hex` | `text`, `len` | The colour the text names, or `-1` when it names none. |
+
+`from_hex` reads `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` and `transparent` as
+the Rust does. It reads each byte through the word of eight bytes aligned to
+it, as the editing does. Its reader is called `color-byte-at`, because the tests
+link the libraries into one program and the editing already has a `byte-at`.
+
+The test compares 502,621 cases and finds no difference: every value of each
+channel against the others at six settings, every text of up to four characters
+from fifteen, every text made from a well-formed notation by replacing, removing
+or inserting one character, `transparent` in every combination of capital and
+small letters, and 100,000 texts from a fixed seed. Without the library the test
+prints one line and passes.
 
 ### What Inauguration could not do
 
@@ -314,9 +340,9 @@ Space in a guest with no operating system.
 | 6 | `inuit-abi`, `inuit-payload` | 1,380 / 2,742 and 22 / 22 | Last among the crates a guest uses. The seven functions, their offsets and the ownership of memory do not change. | The binary for a target with no operating system, its relocations, its stack, the keycap fixture, the cache and the start of Space's guest. |
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | The pictures of a graphics processor beside the pictures of the processor, with the tolerance of today, on real devices, and what Rover types, focuses and composes. |
 
-The editing of a field in step 3 is the first part to be written in
-Inauguration. It passes the check of numbers on the Mac. Its Rust stays until
-the check has passed in the guest too.
+The editing of a field and the colours in step 3 are written in Inauguration.
+They pass the check of numbers on the Mac. Their Rust stays until the check
+has passed in the guest too.
 
 ## How a step is checked
 

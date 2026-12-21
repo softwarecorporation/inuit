@@ -1,0 +1,77 @@
+// The colours of crates/inuit-core/src/color.rs. A colour occupies the low
+// 32 bits of an Int, so even opaque white is distinct from the error -1.
+fn inuit-color-rgba(red: Int, green: Int, blue: Int, alpha: Int) -> Int {
+  return (red << 24) | (green << 16) | (blue << 8) | alpha;
+}
+
+fn inuit-color-alpha(color: Int) -> Int {
+  return color & 255;
+}
+
+// The Mac needs the aligned word containing the byte, as in edit.in. The
+// two libraries must name their readers differently when linked together.
+fn color-byte-at(p: Int) -> Int {
+  let word = p - (p & 7);
+  return (word[0] >> ((p & 7) * 8)) & 255;
+}
+
+// Reads #rgb, #rgba, #rrggbb, #rrggbbaa or transparent, in either case.
+fn inuit-color-from-hex(text: Int, len: Int) -> Int {
+  if len == 11 {
+    // Set the ASCII lower-case bit and compare "tran", "spar" and "ent".
+    let part = 0;
+    let pos = 0;
+    while pos < len {
+      part = (part << 8) | (color-byte-at(text + pos) | 32);
+      pos = pos + 1;
+      if pos == 4 {
+        if part != 0x7472616e {
+          return 0 - 1;
+        }
+        part = 0;
+      } else if pos == 8 {
+        if part != 0x73706172 {
+          return 0 - 1;
+        }
+        part = 0;
+      }
+    }
+    if part == 0x656e74 {
+      return 0;
+    }
+    return 0 - 1;
+  }
+
+  if len != 4 && len != 5 && len != 7 && len != 9 {
+    return 0 - 1;
+  }
+  if color-byte-at(text) != 35 {
+    return 0 - 1;
+  }
+  let color = 0;
+  let at = 1;
+  while at < len {
+    let byte = color-byte-at(text + at);
+    let digit = 0;
+    if byte >= 48 && byte <= 57 {
+      digit = byte - 48;
+    } else {
+      let letter = byte | 32;
+      if letter < 97 || letter > 102 {
+        return 0 - 1;
+      }
+      digit = letter - 97 + 10;
+    }
+    if len <= 5 {
+      // A single digit names both halves of the channel.
+      color = (color << 8) | (digit * 17);
+    } else {
+      color = (color << 4) | digit;
+    }
+    at = at + 1;
+  }
+  if len == 4 || len == 7 {
+    return (color << 8) | 255;
+  }
+  return color;
+}
