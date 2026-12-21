@@ -172,6 +172,14 @@ previous frame, changed pages or more than 16 regions require a full draw.
 Even when nothing changes, one unblended image quad copies the picture to the
 new drawable. The layer's framebuffer-only textures cannot take a blit.
 
+A frame drawn whole is cleared to the colour of its first record when that
+record paints the whole target in one plain colour: a rectangle with square
+corners, no border and a colour that is not translucent, covering the whole
+target inside its clip. That record is then not drawn. The pixels are the same,
+and the graphics processor handles every tile once less. On the companion
+screen, which has a white page for its first record, this took the time of the
+graphics processor from 307 to 140 microseconds.
+
 ### Keyboard focus
 
 Tab and Shift+Tab walk the enabled buttons and inputs, wrapping at either
