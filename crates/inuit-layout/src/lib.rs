@@ -44,7 +44,7 @@
 
 use inuit_core::math::clamp;
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
-use inuit_core::tree::{Align, Axis, Edges, Justify, Kind, Node, Role, Screen, Size};
+use inuit_core::tree::{Align, Axis, Edges, Justify, Kind, Node, Role, Screen, Size, Style};
 use inuit_core::edit::boundary;
 use inuit_core::math::Rect;
 use inuit_text::{TextLayout, TextMeasurer};
@@ -276,6 +276,14 @@ fn fixed(size: Size) -> Option<f32> {
     }
 }
 
+/// The room between the edge of a box and its content: the padding of the box
+/// and its border, which lies inside the box and takes room from it.
+fn inset(style: &Style) -> Edges {
+    let [top, right, bottom, left] = style.borders();
+    let padding = style.padding;
+    Edges { top: padding.top + top, right: padding.right + right, bottom: padding.bottom + bottom, left: padding.left + left }
+}
+
 /// The size of a node along one axis, from the size the caller fixed for it,
 /// the most the caller lets it take there, the size of its content and the
 /// size it names for itself.
@@ -398,14 +406,15 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     }
 
     /// True when a text child had to break inside a word to fit the room a row
-    /// offered it: its longest word, with its padding, is wider than that room.
+    /// offered it: its longest word, with the room around the text, is wider
+    /// than that room.
     fn broke_a_word(&self, index: u32, left: Option<f32>) -> bool {
         let Some(room) = left else { return false };
         let Some(node) = self.node(index) else { return false };
         if node.kind != Kind::Text {
             return false;
         }
-        let padding = node.style.padding.horizontal();
+        let padding = inset(&node.style).horizontal();
         if let Some(min_width) = self.memo.get(index as usize).and_then(|entry| entry.min_width) {
             return min_width + padding > room + 0.01;
         }
@@ -555,7 +564,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
         let style = node.style;
-        let padding = style.padding;
+        let padding = inset(&style);
         // Text wraps at the room the stack has, even when the text is not
         // stretched to fill it.
         // An input keeps its text on one line and cuts off what does not fit.
@@ -701,7 +710,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
         let style = node.style;
-        let padding = style.padding;
+        let padding = inset(&style);
         let count = plan.len();
         let horizontal = scratch.filled(count, 0.0f32)?;
         let vertical = scratch.filled(count, 0.0f32)?;
@@ -834,7 +843,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
         let style = node.style;
-        let padding = style.padding;
+        let padding = inset(&style);
         let axis = node.axis;
         let row = axis == Axis::Row;
         let spacing = stack_gaps(&node, self.screen.scale);

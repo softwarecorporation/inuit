@@ -60,9 +60,11 @@ fn the_search_field_is_as_tall_as_its_padding_and_its_line() {
     let field = elements(&tree).into_iter().find(|e| e["key"] == "search").unwrap();
     // `py-2` is 8 points on every side, and `leading-5` makes the line 20 points tall.
     assert!((rect(field)[3] - 36.0).abs() < 0.01, "{:?}", rect(field));
-    // So the scroll box under it starts a padding of 16 points below the search field.
+    // So the scroll box under it starts a padding of 16 points below the search
+    // field, and one point lower: the border of the box that holds the screen
+    // takes a point of its room at the top.
     let body = elements(&tree).into_iter().find(|e| e["key"] == "body").unwrap();
-    assert!((rect(body)[1] - 68.0).abs() < 0.01 && (rect(body)[3] - 358.0).abs() < 0.01, "{:?}", rect(body));
+    assert!((rect(body)[1] - 69.0).abs() < 0.01 && (rect(body)[3] - 358.0).abs() < 0.01, "{:?}", rect(body));
 }
 
 #[test]
@@ -95,6 +97,8 @@ fn an_approval_row_leaves_deny_the_width_of_its_label() {
     let (allow, deny) = (rect(at("screen/#0/body/approvals[0]/#0/#0")), rect(at("screen/#0/body/approvals[0]/#0/#1")));
     let label = rect(holding(&tree, "Deny"));
     assert!((deny[2] - (label[2] + 16.0)).abs() < 0.5 && (deny[3] - (label[3] + 16.0)).abs() < 0.5, "`Deny` is as large as its label and `px-2 py-2`: {deny:?} against {label:?}");
-    assert!((deny[0] + deny[2] - 608.0).abs() < 0.01, "and it ends the row, inside the 12 points of its margin: {deny:?}");
+    // One point of that margin is the border of the box that holds the screen,
+    // which takes its room on the right as on the top.
+    assert!((deny[0] + deny[2] - 607.0).abs() < 0.01, "and it ends the row, inside the 12 points of its margin: {deny:?}");
     assert!((allow[0] + allow[2] + 8.0 - deny[0]).abs() < 0.01, "the button that grows fills the room up to `Deny`: {allow:?}");
 }

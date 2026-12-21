@@ -414,3 +414,18 @@ fn a_child_that_grows_fills_the_room_a_later_child_leaves() {
     assert!((spacer.w - (300.0 - 8.0 - deny.w - 16.0 - width("Allow?") - width("args"))).abs() < 0.5, "the spacer inside the growing button takes the room it grew by: {spacer:?}");
     assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
 }
+
+#[test]
+fn a_border_takes_room_from_its_box_and_holds_its_content_inside() {
+    let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start","style":{"padding":0.0},"children":[{"kind":"button","label":"Open","style":{"padding":11.0,"borderWidth":1.0,"borderColor":"#e4e4e7ff","classes":["border"]}},{"kind":"stack","axis":"column","alignItems":"start","style":{"width":48.0,"height":20.0,"padding":0.0,"borderWidth":1.0,"borderColor":"#e4e4e7ff"},"children":[{"kind":"stack","axis":"column","style":{"width":10.0,"height":10.0}}]}]}]}"##;
+    let (_, layout) = laid(ir, "{}", 200.0, 200.0);
+    // The screen, the column, the button, the box and its child come first,
+    // and the label of the button after them.
+    let (button, label) = (layout.nodes[2].rect, layout.nodes[5]);
+    let line = label.text.unwrap().height;
+    assert!((button.h - (line + 22.0 + 2.0)).abs() < 0.01, "a box as tall as its content is taller by its border: {button:?}");
+    assert!((label.rect.x - 12.0).abs() < 0.01 && (label.rect.y - 12.0).abs() < 0.01, "the label starts inside the border and the padding: {:?}", label.rect);
+    let (fixed, inner) = (layout.nodes[3].rect, layout.nodes[4].rect);
+    assert_eq!((fixed.w, fixed.h), (48.0, 20.0), "a size the template names is kept");
+    assert_eq!((inner.x - fixed.x, inner.y - fixed.y), (1.0, 1.0), "and the content of the box starts inside its border: {inner:?} in {fixed:?}");
+}
