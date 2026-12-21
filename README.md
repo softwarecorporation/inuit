@@ -361,8 +361,9 @@ text, in a panel of another program as well as in a window of Inuit's own.
 Left and right also move the caret of the field that has the focus. Replay
 one with `{"press":"enter"}` or `{"press":"left"}`.
 To find where a key is lost on its way to Inuit's view, run the program with
-`INUIT_TRACE_KEYS` set: the view then writes each key it is given, with its
-key code and modifiers, to its error output.
+`INUIT_TRACE_KEYS` set: the view then writes each key, and each change of the
+modifiers, that it is given, with its key code and modifiers, to its error
+output.
 Call `handle.set_data(bytes)` with a replacement JSON object. Identical
 bytes return `Ok(false)` without parsing the data or requesting a frame.
 For new data or typing, `ScreenFrames` resolves bindings again, then reuses
@@ -415,6 +416,14 @@ shortcut, such as a hotkey, keeps the `physical` name, which is the same on
 every layout. A key that has no name in that layout, such as a key of the
 numeric pad other than Enter, has no `physical`.
 
+A modifier pressed on its own and released on its own is its own event,
+`{"modifier":"shift","pressed":true,"type":"modifier"}` and the same line with
+`pressed` false. The modifiers are `ctrl`, `alt`, `shift`, `cmd`, `caps-lock`
+and `fn`. A modifier alone is never text and does not end a capture of a key.
+Where the program that holds the panel is given a change of the modifiers
+before Inuit's view, it hands the event over with `attached.handle(event)`, as
+it does a key press.
+
 To record a shortcut, call `handle.capture_next_key()` when recording starts.
 The next press sends just its key line, for example `{"key":"x","physical":"x","type":"key"}`.
 It neither types nor runs a command. A modifier alone keeps recording armed.
@@ -423,9 +432,9 @@ with `frame` so the view can intercept the key before AppKit interprets it.
 
 Inuit's view takes the release of every key and passes none to the view above
 it. Where the program that holds the panel is given an event first, it hands
-the event to Inuit: `attached.handle(event)` for a click, a drag or a key
-press, and `attached.key_equivalent(event)` for Command with another key, which
-returns whether Inuit took it.
+the event to Inuit: `attached.handle(event)` for a click, a drag, a key press
+or a change of the modifiers, and `attached.key_equivalent(event)` for Command
+with another key, which returns whether Inuit took it.
 
 The [panel example](examples/panel/Panel.inui) shows three commands at a
 time. Move the pointer over a row to see `hover:bg-[#354d77]`, scroll with

@@ -93,6 +93,59 @@ fn scripts_report_shortcuts_with_or_without_a_field() {
 }
 
 #[test]
+fn a_modifier_alone_is_its_own_event_and_changes_no_text() {
+    let lines = Rc::new(RefCell::new(Vec::new()));
+    let sink = lines.clone();
+    let mut bar = screen(
+        include_str!("../../../examples/bar/bar.inui"),
+        include_bytes!("../../../examples/bar/empty.json"),
+    )
+    .on_event(move |line| sink.borrow_mut().push(line.to_owned()));
+    let draw = |bar: &mut ScreenFrames, input: &[Input]| {
+        bar.frame(620., 520., 1., input, &mut |_| {}).unwrap();
+    };
+    draw(&mut bar, &[Input::Text("bar".into())]);
+    lines.take();
+    draw(
+        &mut bar,
+        &[
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+        ],
+    );
+    assert_eq!(
+        lines.take(),
+        [
+            r#"{"modifier":"shift","pressed":true,"type":"modifier"}"#,
+            r#"{"modifier":"shift","pressed":false,"type":"modifier"}"#,
+        ]
+    );
+    assert_eq!(bar.field().unwrap().text, "bar", "a modifier alone is never text");
+
+    // A modifier alone does not end a capture of a key: it is reported, the
+    // key that follows is taken, and neither is typed.
+    bar.handle().capture_next_key();
+    draw(
+        &mut bar,
+        &[
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Text("x".into()),
+            Input::Text("y".into()),
+        ],
+    );
+    let captured = lines.take();
+    assert_eq!(
+        captured[..2],
+        [
+            r#"{"modifier":"shift","pressed":true,"type":"modifier"}"#,
+            r#"{"key":"x","physical":"x","type":"key"}"#,
+        ]
+    );
+    assert_eq!(captured.len(), 3, "{captured:?}");
+    assert_eq!(serde_json::from_str::<Value>(&captured[2]).unwrap()["change"], "bary", "the key that was captured typed nothing, and the one after it typed");
+}
+
+#[test]
 fn scripts_walk_controls_in_both_directions() {
     let steps = json!([{"press":"tab"}, {"focus":"next"}, {"focus":"back"}]);
     let focus = |name: &str| json!({"focus":name,"type":"focus"});

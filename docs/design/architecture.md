@@ -56,14 +56,21 @@ by its place on the keyboard with the same modifiers, as `shift+k` for the key
 that a Russian layout names `к`: the places are the key codes of Apple, read as
 the layout of the United States names them, and a program that keeps a shortcut
 keeps that name. A key with no such name has no `physical`.
+A modifier key pressed on its own or released on its own is its own event,
+`{"modifier":"shift","pressed":true,"type":"modifier"}` and the same line with
+`pressed` false, for the modifiers `ctrl`, `alt`, `shift`, `cmd`, `caps-lock`
+and `fn`. The view reads it from `flagsChanged:`, where the flag of the key
+says whether it is now held. A modifier alone is never text and does not end
+a capture of a key.
 Scripts and the view put held modifiers in the order
 `ctrl`, `alt`, `shift`, `cmd`. Command and Control do not insert characters.
 Command arrows move to an end of the field. Option still passes printable
-keys to AppKit for text entry. With `INUIT_TRACE_KEYS` set, the view says each key it
-is given, so that a program that holds a panel can find where a key is lost.
+keys to AppKit for text entry. With `INUIT_TRACE_KEYS` set, the view says each key, and
+each change of the modifiers, that it is given, so that a program that holds a panel can find where a key is lost.
 The view takes the release of every key and passes it
 to no view above it. A program that is given an event before Inuit's view is,
-because it holds the panel, hands it over with `handle`, or with
+because it holds the panel, hands it over with `handle`, for a key, a click
+or a change of the modifiers, or with
 `key_equivalent` for Command with another key.
 
 At attachment, `Frames::key_capture` connects the view to the screen's

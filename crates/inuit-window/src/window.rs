@@ -171,6 +171,14 @@ define_class!(
             trace(event);
             self.key(event);
         }
+
+        /// The system reports a modifier key pressed or released on its own
+        /// as a change of flags.
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            trace(event);
+            self.modifier(event);
+        }
     }
 
     // SAFETY: `NSTextInputClient` has no safety requirements beyond those of
@@ -340,9 +348,13 @@ impl InputView {
     /// bindings of the program Inuit is embedded in: there an arrow key can
     /// come back from the system's text input as a control character.
     fn key(&self, event: &NSEvent) {
+        if event.r#type() != NSEventType::KeyDown {
+            return;
+        }
         // Modifiers normally arrive as flagsChanged, but a host can also
-        // forward a synthetic key down for one of their physical keys.
-        if event.r#type() != NSEventType::KeyDown || matches!(event.keyCode(), 54..=63) {
+        // forward a key down for one of their physical keys.
+        if modifier_of(event.keyCode()).is_some() {
+            self.modifier(event);
             return;
         }
         if self.ivars().borrow().capture.as_ref().is_some_and(|flag| flag.replace(false)) {
@@ -389,6 +401,16 @@ impl InputView {
         self.interpret_key(event);
     }
 
+    /// Reports a modifier key pressed on its own or released on its own. The
+    /// event holds the flags as they are after the change, so the flag of the
+    /// modifier says whether it is now held. A modifier alone is never text
+    /// and does not end a capture of a key.
+    fn modifier(&self, event: &NSEvent) {
+        if let Some((modifier, flag)) = modifier_of(event.keyCode()) {
+            self.push(Input::Key(Key::Modifier { modifier, pressed: event.modifierFlags().contains(flag) }));
+        }
+    }
+
     /// Hands a key to the system's text input, which gives back text, a
     /// command for a key that is not text, or the composition of an input
     /// method.
@@ -396,6 +418,22 @@ impl InputView {
         let events = NSArray::from_slice(&[event]);
         self.interpretKeyEvents(&events);
     }
+}
+
+/// A modifier key by its key codes, on every keyboard Apple lists, and the
+/// flag that is set while the key is held. The flag of Caps Lock is set while
+/// Caps Lock is on, so pressing that key again reports it released.
+fn modifier_of(code: u16) -> Option<(&'static str, NSEventModifierFlags)> {
+    use NSEventModifierFlags as Flags;
+    Some(match code {
+        59 | 62 => ("ctrl", Flags::Control),
+        58 | 61 => ("alt", Flags::Option),
+        56 | 60 => ("shift", Flags::Shift),
+        54 | 55 => ("cmd", Flags::Command),
+        57 => ("caps-lock", Flags::CapsLock),
+        63 => ("fn", Flags::Function),
+        _ => return None,
+    })
 }
 
 /// A key that gives no text of its own, read from its place on the
@@ -422,12 +460,13 @@ fn plain_key(event: &NSEvent) -> Option<Key> {
     }
 }
 
-/// Says each key the view is given when `INUIT_TRACE_KEYS` is set, so that a
-/// program that holds a panel can find where a key is lost on its way to
-/// Inuit.
+/// Says each key and each change of the modifiers the view is given when
+/// `INUIT_TRACE_KEYS` is set, so that a program that holds a panel can find
+/// where a key is lost on its way to Inuit.
 fn trace(event: &NSEvent) {
     if std::env::var_os("INUIT_TRACE_KEYS").is_some() {
-        eprintln!("inuit: key down, code {}, modifiers {:#x}", event.keyCode(), event.modifierFlags().0);
+        let kind = if event.r#type() == NSEventType::KeyDown { "down" } else { "flags changed" };
+        eprintln!("inuit: key {kind}, code {}, modifiers {:#x}", event.keyCode(), event.modifierFlags().0);
     }
 }
 
@@ -656,8 +695,8 @@ impl Attached {
     }
 
     /// Gives Inuit an event that the system delivered to another view: a
-    /// mouse press, drag, release or key press. A key reaches the view as
-    /// if it were the first responder. Use it
+    /// mouse press, drag, release, key press or change of the modifiers. A
+    /// key reaches the view as if it were the first responder. Use it
     /// where the program that holds the panel keeps events for itself.
     pub fn handle(&self, event: &NSEvent) {
         match event.r#type() {
@@ -665,6 +704,7 @@ impl Attached {
             NSEventType::LeftMouseUp => self.view.mouseUp(event),
             NSEventType::LeftMouseDragged => self.view.mouseDragged(event),
             NSEventType::KeyDown => self.view.keyDown(event),
+            NSEventType::FlagsChanged => self.view.flagsChanged(event),
             _ => {}
         }
     }
@@ -742,8 +782,9 @@ impl Window {
     }
 
     /// Gives an event to the window as a running window receives it: mouse
-    /// presses and releases arrive separately, and a key reaches the view that
-    /// is the first responder, where the system's text input reads it.
+    /// presses and releases arrive separately, a key reaches the view that
+    /// is the first responder, where the system's text input reads it, and a
+    /// change of the modifiers reaches it as well.
     pub fn handle(&self, event: &NSEvent) {
         let view = self.text_input();
         match event.r#type() {
@@ -751,6 +792,7 @@ impl Window {
             NSEventType::LeftMouseUp => view.mouseUp(event),
             NSEventType::LeftMouseDragged => view.mouseDragged(event),
             NSEventType::KeyDown => view.keyDown(event),
+            NSEventType::FlagsChanged => view.flagsChanged(event),
             _ => {}
         }
     }
