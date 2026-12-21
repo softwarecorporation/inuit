@@ -72,7 +72,7 @@ fn a_tap_that_names_a_node_by_its_key_reaches_that_node() {
     // A recorded tap may include a timestamp. A script may omit the type.
     let (lines, tree) = script(
         "taps",
-        json!([{ "type": "tap", "key": "save", "t": 0.1 }, { "key": "save" }, { "type": "tap", "key": "search" }]),
+        json!([{ "type": "tap", "key": "save", "t": 0.1 }, { "key": "save" }, { "key": "search" }]),
     );
     assert_eq!(lines, [
         json!({ "event": "save", "key": "save", "path": "screen/#0/save", "type": "event" }),
@@ -80,6 +80,15 @@ fn a_tap_that_names_a_node_by_its_key_reaches_that_node() {
         json!({ "hit": false, "key": "search", "type": "tap" }),
     ]);
     assert!(tree.is_none(), "a tap changes nothing that the screen must be drawn again to show");
+}
+
+#[test]
+fn a_step_that_types_the_word_tap_into_a_field_still_types_it() {
+    // Before a tap could be written with a key, this step typed `tap` into
+    // the field, and a script that does so keeps doing it.
+    let (lines, tree) = script("types-tap", json!([{ "key": "search", "type": "tap" }]));
+    assert_eq!(lines, [json!({ "change": "tap", "id": lines[0]["id"], "key": "search", "path": "screen/#0/search", "type": "change" })]);
+    assert_eq!(element(&tree.unwrap(), "search")["text"], "tap");
 }
 
 #[test]
