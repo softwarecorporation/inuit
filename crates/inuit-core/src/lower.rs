@@ -1388,7 +1388,12 @@ impl<'a> Lower<'a> {
                 b"borderWidth" => style.border_width = length(self, value)?,
                 b"borderColor" => style.border_color = color(value)?,
                 b"flexGrow" => style.flex_grow = factor(self, value)?,
-                b"flexShrink" => style.flex_shrink = factor(self, value)?,
+                b"flexShrink" => {
+                    style.flex_shrink = factor(self, value)?;
+                    if style.flex_shrink != 0.0 {
+                        self.undrawn(at, name, scratch)?;
+                    }
+                }
                 b"alignSelf" => style.align_self = Some(self.align_of(source, "alignSelf", at, Align::Start)?),
                 b"overflowHidden" => style.clip = truth(value),
                 b"hidden" => style.hidden = truth(value),
