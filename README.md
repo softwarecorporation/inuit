@@ -4,23 +4,63 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
 
 ## What it is
 
-- **One file format.** `.inui` uses the Crepus format. A `.crepus` template renders unchanged, and React is an input, as it is in Crepuscularity.
-- **A renderer of its own.** Inuit draws the screen itself on every platform: Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan do the drawing where they exist, and every target is hardware accelerated.
-- **Separate from Crepuscularity.** Crepuscularity lowers a template; Inuit renders the result.
+- **One file format.** `.inui` uses the Crepus format. A `.crepus` template
+  renders unchanged, and React is an input, as it is in Crepuscularity.
+- **A renderer of its own.** Inuit draws the screen itself on every platform:
+  Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan do
+  the drawing where they exist, through the lowest layer each system offers,
+  and every target is hardware accelerated. The processor alone draws where no
+  graphics processor exists.
+- **Separate from Crepuscularity.** Crepuscularity lowers a template; Inuit
+  renders the result.
 
 ## Status
 
-Inuit has just started. The first milestone is to draw one `.crepus` screen on macOS, in a window and headlessly.
+The first milestone is reached with the processor alone: Atlas's companion
+screen is drawn from an `.inui` file to a picture and an element tree, and a
+scripted tap prints the JSON line the iOS companion sends. The screen is drawn
+in a window with Metal next. [The architecture](docs/design/architecture.md)
+lists the milestones in order and says what is built.
+
+## Build and run
+
+The build was made with Rust 1.98.1 and 1.100.1 and, on macOS, Xcode. The edition is 2024.
+
+```sh
+cargo build
+cargo test
+
+# Atlas's companion screen, drawn to a picture and an element tree
+cargo run -p inuit-companion -- --snap companion.png --tree companion.json
+
+# The same screen, with one tap on the second row replayed and the result drawn
+cargo run -p inuit-companion -- --script examples/companion/tap-items-1.json \
+  --after companion-after.png --after-tree companion-after.json
+
+# Any View IR file, with the context that binds it
+cargo run -p inuit -- render screen.json --context context.json --snap screen.png
+```
+
+The core also builds for a target with no operating system:
+
+```sh
+cargo build --target x86_64-unknown-none -p inuit-soft
+```
 
 ## Consumers
 
 - **Atlas** uses Inuit for its screens on desktops and phones.
-- **Space** uses Inuit inside a freestanding x86_64 guest that has no operating system, so the same renderer also has to work without the Rust standard library and without a GPU.
+- **Space** uses Inuit inside a freestanding x86_64 guest that has no operating
+  system, so the same renderer also has to work without the Rust standard
+  library and without a graphics processor. The processor's painter serves
+  there as the guest's graphics processor.
 
 ## Research
 
-Inuit is built from a study of existing renderers: Rune, Masonry, GPUI, Skia, Fabric (React Native's renderer) and Halcyon, among others. The studies live under `docs/research/`, and the design they lead to will live under `docs/design/`.
+Inuit is built from a study of existing renderers. The studies live under
+`docs/research/`, and the design they lead to lives under `docs/design/`.
 
 ## Repository
 
-`softwarecorporation/inuit`, a private repository.
+`softwarecorporation/inuit`, a private repository. Third-party code is listed
+in `THIRD_PARTY.md`.
