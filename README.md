@@ -263,8 +263,14 @@ keyboard focus and the first bound field accepts typing immediately.
 Before attaching, keep `let handle = screen.handle();` and pass
 `Box::new(screen.on_event(callback))` to `attach`. Each call receives one
 JSON object as `&str`, without a trailing newline. Changes and taps use the
-headless lines. Enter, Escape, Tab and the up and down arrows give lines like
-`{"key":"enter","type":"key"}`. Replay one with `{"press":"enter"}`.
+headless lines. Enter, Escape, Tab and the four arrows give lines like
+`{"key":"enter","type":"key"}`. An arrow key is always a key event and never
+text, in a panel of another program as well as in a window of Inuit's own.
+Left and right also move the caret of the field that has the focus. Replay
+one with `{"press":"enter"}` or `{"press":"left"}`.
+To find where a key is lost on its way to Inuit's view, run the program with
+`INUIT_TRACE_KEYS` set: the view then writes each key it is given, with its
+key code and modifiers, to its error output.
 Call `handle.set_data(bytes)` with a replacement JSON object. Identical
 bytes return `Ok(false)` without parsing the data or requesting a frame.
 For new data or typing, `ScreenFrames` resolves bindings again, then reuses

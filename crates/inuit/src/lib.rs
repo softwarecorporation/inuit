@@ -22,7 +22,7 @@ use inuit_text::RgbaPage;
 use inuit_soft::{paint, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
 pub use fields::{change_line, command_line, new_id, replay, Change, Fields};
-use inuit_window::{Frames, Input};
+use inuit_window::{Frames, Input, Key};
 use serde_json::{json, Value};
 
 /// Why a frame could not be made.
@@ -903,13 +903,25 @@ mod live {
                             self.fields.bind(&mut self.context);
                             changed |= self.fields.focus(&frame, *x, *y);
                         }
-                        other => {
-                            if let Input::Key(key) = other {
-                                if let Some(line) = fields::key_line(key) {
-                                    (self.event)(&line.to_string());
-                                    continue;
-                                }
+                        input @ Input::Key(key) => {
+                            // An arrow key is a key event for the program and never text.
+                            if let Some(line) = fields::key_line(key) {
+                                (self.event)(&line.to_string());
                             }
+                            // Enter, Escape, Tab, up, down and a key held with Command are the
+                            // host's alone. Left and right also move the caret of the field
+                            // that has the focus, as Backspace, Delete and SelectAll do their work.
+                            let hosts = matches!(key, Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down | Key::Command(_));
+                            let caret = matches!(key, Key::Move { .. }) && self.fields.focused_key().is_some();
+                            if hosts || (matches!(key, Key::Move { .. }) && !caret) {
+                                continue;
+                            }
+                            changed = true;
+                            if let Some(change) = self.fields.apply(input)? {
+                                (self.event)(&change_line(&change, &new_id()?).to_string());
+                            }
+                        }
+                        other => {
                             changed = true;
                             if let Some(change) = self.fields.apply(other)? {
                                 (self.event)(&change_line(&change, &new_id()?).to_string());

@@ -1,0 +1,120 @@
+//! Arrow keys in a view attached to a panel of another program. Each arrow
+//! is a key event for the program and never text, whether the system gives the
+//! key to the view or the program hands the key over. A standalone main keeps
+//! AppKit on the main thread and lets the test drive each draw without running
+//! the timer.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use objc2::MainThreadOnly;
+use objc2::rc::Retained;
+use objc2_app_kit::{
+    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPanel,
+    NSWindow, NSWindowStyleMask,
+};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+
+/// A key pressed in the window, as the keyboard makes it. An arrow key carries
+/// the function flag and one of the function-key characters, U+F700 to U+F703.
+fn key(window: &NSWindow, code: u16, characters: &str, flags: NSEventModifierFlags) -> Retained<NSEvent> {
+    let characters = NSString::from_str(characters);
+    NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown,
+        NSPoint::new(0.0, 0.0),
+        NSEventModifierFlags::Function.union(flags),
+        0.0,
+        window.windowNumber(),
+        None,
+        &characters,
+        &characters,
+        false,
+        code,
+    )
+    .expect("AppKit makes a key event")
+}
+
+/// The arrows from their key codes, with the character of each.
+const ARROWS: [(u16, &str, &str); 4] = [(125, "\u{f701}", "down"), (126, "\u{f700}", "up"), (123, "\u{f702}", "left"), (124, "\u{f703}", "right")];
+
+fn key_line(name: &str) -> String {
+    format!(r#"{{"key":"{name}","type":"key"}}"#)
+}
+
+fn main() {
+    let main = MainThreadMarker::new().expect("AppKit runs on the main thread");
+    let _app = NSApplication::sharedApplication(main);
+    let window = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(main),
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 216.0)),
+        NSWindowStyleMask::Titled,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    let parent = window.contentView().expect("the host has a content view");
+    let (font, index) = inuit::system_font().expect("a system font");
+    let screen = inuit::ScreenFrames::new(
+        inuit::Host::new(font, index).expect("a host"),
+        include_str!("../../../examples/panel/Panel.inui"),
+        include_bytes!("../../../examples/panel/data.json"),
+    )
+    .expect("the screen of the panel");
+    let lines = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&lines);
+    let screen = screen.on_event(move |line| sink.borrow_mut().push(line.to_owned()));
+    let attached = inuit_window::attach(
+        &parent,
+        NSRect::new(NSPoint::new(12.0, 12.0), NSSize::new(376.0, 192.0)),
+        Box::new(screen),
+    )
+    .expect("Inuit attaches to the panel");
+    assert!(attached.draw(), "the panel is drawn once");
+    lines.borrow_mut().clear();
+
+    let arrows: Vec<String> = ARROWS.iter().map(|(_, _, name)| key_line(name)).collect();
+    // The system gives each key to the view, as the first responder of the
+    // panel, and then the program hands each one over.
+    for handed in [false, true] {
+        for (code, characters, _) in ARROWS {
+            let event = key(&window, code, characters, NSEventModifierFlags(0));
+            if handed {
+                attached.handle(&event);
+            } else {
+                window.sendEvent(&event);
+            }
+            assert!(attached.draw(), "a key draws a frame");
+        }
+    }
+    let reported = lines.borrow().clone();
+    let both = [arrows.clone(), arrows.clone()].concat();
+    assert_eq!(reported, both, "each arrow is a key event, given by the system and handed over alike");
+    assert!(reported.iter().all(|line| !line.contains(r#""change""#)), "no arrow is text in the field");
+
+    // Left and right also move the caret of the field that has the focus:
+    // after "ab", a left arrow and "c" give "acb".
+    let plain = NSEventModifierFlags(0);
+    for (code, characters) in [(0u16, "a"), (0, "b"), (123, "\u{f702}"), (0, "c")] {
+        attached.handle(&key(&window, code, characters, plain));
+        assert!(attached.draw());
+    }
+    // Shift with an arrow is still that arrow.
+    attached.handle(&key(&window, 125, "\u{f701}", NSEventModifierFlags::Shift));
+    assert!(attached.draw());
+    // Command with an arrow is left to the system's text input, which moves
+    // the caret to the start of the text without a key event: an "x" typed
+    // then goes in front.
+    attached.handle(&key(&window, 123, "\u{f702}", NSEventModifierFlags::Command));
+    assert!(attached.draw());
+    attached.handle(&key(&window, 0, "x", plain));
+    assert!(attached.draw());
+    let typed = lines.borrow()[arrows.len() * 2..].to_vec();
+    let says = |at: usize, part: &str| typed.get(at).is_some_and(|line| line.contains(part));
+    assert_eq!(typed.len(), 6, "{typed:?}");
+    assert!(says(0, r#""change":"a""#) && says(1, r#""change":"ab""#), "{typed:?}");
+    assert_eq!(typed[2], key_line("left"), "the left arrow is a key event and moves the caret");
+    assert!(says(3, r#""change":"acb""#), "the caret moved left before c was typed: {typed:?}");
+    assert_eq!(typed[4], key_line("down"), "Shift with an arrow is still that arrow");
+    assert!(says(5, r##""change":"xacb""##), "Command with an arrow moves the caret and is no key event: {typed:?}");
+
+    attached.detach();
+}
