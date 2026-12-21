@@ -12,9 +12,9 @@ The contract:
   plus an addend. They are listed in a file beside the payload, for the
   packager to apply where the payload is bound.
 - It needs no memory to be zeroed at load.
-- The four functions of the C interface, `inuit_render`, `inuit_export_scene`,
-  `inuit_paint` and `inuit_edit`, are exported, and their offsets from the start
-  are in the manifest.
+- The five functions of the C interface, `inuit_render`, `inuit_export_scene`,
+  `inuit_paint`, `inuit_edit` and `inuit_render_cached`, are exported, and their
+  offsets from the start are in the manifest.
 
 The flat file is the image's loadable parts, from the first to the last. The
 script fails with a message when a rule is broken.
@@ -33,7 +33,7 @@ SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_DYNSYM = 2, 4, 8, 11
 
 # The functions a guest calls. Each must be in the payload, at the offset the
 # manifest names.
-ENTRIES = (b"inuit_render", b"inuit_export_scene", b"inuit_paint", b"inuit_edit")
+ENTRIES = (b"inuit_render", b"inuit_export_scene", b"inuit_paint", b"inuit_edit", b"inuit_render_cached")
 SHF_WRITE, SHF_ALLOC = 1, 2
 PT_LOAD, PT_GNU_RELRO = 1, 0x6474E552
 PF_X, PF_W = 1, 2
@@ -195,7 +195,7 @@ def main(image, flat, manifest, compiler):
         "sha256": hashlib.sha256(blob).hexdigest(),
         "alignment": 16,
         "entry": {name: address - start for name, address in sorted(entries.items())},
-        "calling_convention": "System V AMD64: RDI is the request, RSI is the report or the export, EAX is the code. For inuit_paint, RSI receives how many records there are. For inuit_edit, RSI is the report.",
+        "calling_convention": "System V AMD64: RDI is the request, RSI is the report or the export, EAX is the code. For inuit_paint, RSI receives how many records there are. For inuit_edit, RSI is the report. For inuit_render_cached, RSI is the report and RDX points to RenderCache.",
         "fixups": {
             "file": fixup_file,
             "count": len(fixups),

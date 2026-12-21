@@ -58,6 +58,10 @@ them with this function, and puts the state into the context before it calls
 
 ## The rules of the core
 
+A guest that draws the same surface again and again can keep what a later
+frame needs in a cache the caller owns; [`guest-cache.md`](guest-cache.md) says
+how, and how only what changed is painted again.
+
 Space's guest has no operating system, no allocator of its own, and no graphics
 processor. The core keeps five rules for it.
 

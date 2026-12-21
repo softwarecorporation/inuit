@@ -1,6 +1,6 @@
 # The interface of a guest
 
-A guest that is not written in Rust calls Inuit through four C functions. This
+A guest that is not written in Rust calls Inuit through five C functions. This
 document publishes what a guest needs to call them: the version, the size and
 place of every field, and how much stack and working memory to lend. The test
 `crates/inuit-abi/tests/layout.rs` checks the sizes and the places against the
@@ -14,7 +14,7 @@ added leaves version 1 as it is.
 
 ## The functions
 
-All four take their arguments as a program compiled for System V AMD64 does:
+All five take their arguments as a program compiled for System V AMD64 does:
 the first argument in RDI, the second in RSI, and the code of the result in EAX.
 
 | Function | RDI | RSI | What it does |
@@ -23,6 +23,7 @@ the first argument in RDI, the second in RSI, and the code of the result in EAX.
 | `inuit_export_scene` | `RenderRequest` | `SceneExport` | Reads and lays a screen out, and describes its scene. `pixels` and `stride` are not read. |
 | `inuit_paint` | `PaintRequest` | a `uint32_t`, which receives how many records there are, or null | Draws any list of records with the processor. |
 | `inuit_edit` | `EditRequest` | `EditReport` | Changes the text of one field as the keyboard would. |
+| `inuit_render_cached` | `RenderRequest` | `RenderReport` | Draws a screen as `inuit_render` does, and keeps what a later frame can use in a cache the caller owns, given in RDX. [`guest-cache.md`](guest-cache.md) describes it. |
 
 The codes are `OK` 0, `INVALID` 1, `BAD_DOCUMENT` 2, `UNSUPPORTED` 3, `NO_ROOM` 4
 and `BAD_FONT` 5. Nothing unwinds, and nothing is allocated: a call that runs

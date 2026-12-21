@@ -4,7 +4,7 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
-use inuit_abi::{EditReport, EditRequest, PageExport, PaintRequest, RenderReport, RenderRequest, SceneExport, SCENE_VERSION};
+use inuit_abi::{EditReport, EditRequest, PageExport, PaintRequest, RenderCache, RenderReport, RenderRequest, SceneExport, SCENE_VERSION};
 
 #[test]
 fn the_structures_have_the_published_size_and_alignment() {
@@ -22,6 +22,8 @@ fn the_structures_have_the_published_size_and_alignment() {
     assert_eq!(align_of::<EditRequest>(), 8);
     assert_eq!(size_of::<EditReport>(), 16);
     assert_eq!(align_of::<EditReport>(), 4);
+    assert_eq!(size_of::<RenderCache>(), 48);
+    assert_eq!(align_of::<RenderCache>(), 8);
     assert_eq!(SCENE_VERSION, 1);
 }
 
@@ -99,4 +101,13 @@ fn every_field_is_at_the_place_the_document_names() {
     assert_eq!(offset_of!(EditReport, needed), 4);
     assert_eq!(offset_of!(EditReport, caret), 8);
     assert_eq!(offset_of!(EditReport, anchor), 12);
+
+    assert_eq!(offset_of!(RenderCache, data), 0);
+    assert_eq!(offset_of!(RenderCache, len), 8);
+    assert_eq!(offset_of!(RenderCache, font_revision), 16);
+    assert_eq!(offset_of!(RenderCache, repainted), 24);
+    assert_eq!(offset_of!(RenderCache, reused), 32);
+    assert_eq!(offset_of!(RenderCache, needed), 36);
+    assert_eq!(offset_of!(RenderCache, rasterized), 40);
+    assert_eq!(offset_of!(RenderCache, measured), 44);
 }

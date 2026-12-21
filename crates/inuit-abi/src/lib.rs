@@ -6,6 +6,10 @@
 //! every buffer: the two documents, the font, the working memory and the
 //! pixels. Nothing is allocated.
 //!
+//! [`inuit_render_cached`] also takes a [`RenderCache`]. It can leave a
+//! matching frame in place before reading the screen, reuse text on a changed
+//! frame, and redraw only the area that changed over a zero background.
+//!
 //! Two more functions let a guest draw with a device of its own.
 //! [`inuit_export_scene`] reads and lays a screen out as [`inuit_render`] does
 //! and then describes the scene it built: the drawing records, and each page
@@ -44,6 +48,9 @@ use inuit_layout::layout;
 use inuit_scene::{build, DrawRecord, ImageSource};
 use inuit_soft::{paint_from, PageSource, Target};
 use inuit_text::{Face, FontError, MaskPage, RgbaPage, ScratchMasks, SingleFace};
+
+mod cache;
+pub use cache::{inuit_render_cached, RenderCache};
 
 /// The call succeeded.
 pub const OK: u32 = 0;
@@ -397,7 +404,7 @@ pub unsafe extern "C" fn inuit_render(request: *const RenderRequest, report: *mu
     if request.pixels.is_null() || stride < width * 4 {
         return INVALID;
     }
-    let code = match prepare(request, report, |_scratch, scene| {
+    let code = match prepare(request, report, None, |_scratch, scene| {
         paint_scene(request, scene, stride)?;
         Ok(scene.records.len())
     }) {
@@ -430,7 +437,7 @@ pub unsafe extern "C" fn inuit_export_scene(request: *const RenderRequest, expor
     };
     *export = SceneExport { size: core::mem::size_of::<SceneExport>() as u32, version: SCENE_VERSION, code: OK, node: 0, needed: 0, width: 0, height: 0, scale: 0.0, records: 0, record_offset: 0, record_size: 64, masks: 0, pictures: 0, page_offset: 0, page_size: core::mem::size_of::<PageExport>() as u32, used: 0, warnings: 0 };
     let mut report = RenderReport { code: OK, node: 0, needed: 0, records: 0, warnings: 0 };
-    let code = match prepare(request, &mut report, |scratch, scene| export_scene(request, scene, scratch, export)) {
+    let code = match prepare(request, &mut report, None, |scratch, scene| export_scene(request, scene, scratch, export)) {
         Ok(()) => OK,
         Err(code) => code,
     };
@@ -505,7 +512,7 @@ struct Scene<'a> {
 /// Reads a screen, lays it out and builds its scene in the working memory,
 /// then gives the scene and the working memory to `with`. The result is what
 /// `with` returned.
-fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, with: impl FnOnce(&mut Scratch<'_>, Scene<'_>) -> Result<T, u32>) -> Result<T, u32> {
+fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, mut cache: Option<&mut cache::Store<'_>>, with: impl FnOnce(&mut Scratch<'_>, Scene<'_>) -> Result<T, u32>) -> Result<T, u32> {
     let view_ir = bytes(request.view_ir, request.view_ir_len)?;
     let context = if request.context.is_null() {
         None
@@ -531,18 +538,14 @@ fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, with: impl FnO
         Ok(face) => face,
         Err(FontError::BadFont) => return Err(BAD_FONT),
     };
-    let laid = match layout(&screen, width, height, &mut SingleFace(&face), scratch) {
-        Ok(laid) => laid,
-        Err(full) => return Err(no_room(full, report)),
-    };
+    let laid = match cache.as_deref_mut() {
+        Some(store) => layout(&screen, width, height, &mut cache::Text::new(&face, store), scratch),
+        None => layout(&screen, width, height, &mut SingleFace(&face), scratch),
+    }.map_err(|full| no_room(full, report))?;
     // Room for the drawing records: a screen needs one for each box and one for
     // each glyph, and 32 for every node is more than any screen uses.
     let records = match scratch.alloc_slice::<DrawRecord>(screen.nodes.len() * 32 + 64) {
         Ok(records) => records,
-        Err(full) => return Err(no_room(full, report)),
-    };
-    let mut masks = match ScratchMasks::new(&face, scratch) {
-        Ok(masks) => masks,
         Err(full) => return Err(no_room(full, report)),
     };
     let pictures = match pages(screen.images, scratch, report) {
@@ -550,12 +553,19 @@ fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, with: impl FnO
         Err(code) => return Err(code),
     };
     let mut held = Held(screen.images);
-    let count = match build(&screen, &laid, &mut masks, &mut held, scratch, records) {
-        Ok(count) => count,
-        Err(full) => return Err(no_room(full, report)),
+    let mut local;
+    let (count, masks) = if let Some(store) = cache {
+        let count = build(&screen, &laid, &mut cache::Text::new(&face, store), &mut held, scratch, records)
+            .map_err(|full| no_room(full, report))?;
+        (count, store.pages(scratch).map_err(|full| no_room(full, report))?)
+    } else {
+        local = ScratchMasks::new(&face, scratch).map_err(|full| no_room(full, report))?;
+        let count = build(&screen, &laid, &mut local, &mut held, scratch, records)
+            .map_err(|full| no_room(full, report))?;
+        (count, local.pages())
     };
     report.warnings = (screen.warnings.len() + laid.warnings.len()) as u32;
-    let scene = Scene { records: &records[..count], masks: masks.pages(), pictures, width: width as u32, height: height as u32, scale: request.scale };
+    let scene = Scene { records: &records[..count], masks, pictures, width: width as u32, height: height as u32, scale: request.scale };
     with(scratch, scene)
 }
 
