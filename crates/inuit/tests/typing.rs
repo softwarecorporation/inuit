@@ -210,3 +210,41 @@ fn the_keyboard_of_a_phone_replaces_a_range_and_sets_a_selection_in_utf16_units(
     assert_eq!(lines.borrow().len(), 1, "the replacement is reported once and the selection not at all: {:?}", lines.borrow());
     assert_eq!(lines.borrow()[0]["change"], "文件");
 }
+
+#[test]
+fn a_view_applies_one_input_at_once_and_reads_the_field_back_before_the_frame() {
+    use inuit_window::{Frames, Input, Key};
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let lines = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = lines.clone();
+    let data = || bytes(&json!({ "query": "a😀b", "results": [] }));
+    let mut bar = inuit::ScreenFrames::new(inuit::Host::new(font.to_vec(), 0).unwrap(), BAR, &data())
+        .unwrap()
+        .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    let show = |bar: &mut inuit::ScreenFrames, input: &[Input]| bar.frame(400.0, 100.0, 2.0, input, &mut |_| {}).unwrap();
+    show(&mut bar, &[]);
+    assert!(!bar.needs_frame());
+    // A tap needs the drawn screen and is refused, and nothing is left for a frame to do.
+    let refused = bar.apply(&Input::Tap(10.0, 10.0)).unwrap_err();
+    assert!(refused.contains("needs the drawn screen"), "{refused}");
+    assert!(!bar.needs_frame());
+    // The keyboard replaces a range and asks for the field before any frame is drawn.
+    bar.apply(&Input::Replace { range: 1..3, text: "你".into() }).unwrap();
+    let field = Frames::field(&bar).unwrap();
+    assert_eq!((field.text, field.caret, field.anchor), ("a你b".into(), 2, 2), "the keyboard reads what it just wrote");
+    bar.apply(&Input::Select { caret: 3, anchor: 1 }).unwrap();
+    let field = Frames::field(&bar).unwrap();
+    assert_eq!((field.caret, field.anchor), (3, 1));
+    assert!(bar.needs_frame(), "a frame must show what the keyboard did");
+    assert_eq!(lines.borrow().len(), 1, "the replacement is reported once, as a frame reports it, and the selection not at all");
+    assert_eq!(lines.borrow()[0]["change"], "a你b");
+    // The frame that follows shows the field and does not apply the input again.
+    show(&mut bar, &[]);
+    assert_eq!(Frames::field(&bar).unwrap().text, "a你b");
+    assert!(!bar.needs_frame());
+    // A key is applied the same way, and reports its change.
+    bar.apply(&Input::Key(Key::Backspace)).unwrap();
+    assert_eq!(Frames::field(&bar).unwrap().text, "a", "the selection went with the backspace");
+    assert_eq!(lines.borrow().len(), 2);
+    assert_eq!(lines.borrow()[1]["change"], "a");
+}

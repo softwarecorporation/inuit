@@ -374,6 +374,13 @@ text. A position inside a character or past the end is the start of the
 character before it, or the end of the text. Each change of the text prints
 the line that typing prints.
 
+A screen applies the inputs it is given when it draws a frame, so a view that
+must answer the keyboard before then calls `screen.apply(&input)` and reads
+`Frames::field` straight after. The input is applied once: do not give it to
+`frame` again. Each change calls the event callback as a frame does, and
+`needs_frame` returns true until the next frame is drawn. A tap, a drag or a
+scroll needs the drawn screen and is refused.
+
 To record a shortcut, call `handle.capture_next_key()` when recording starts.
 The next press sends just its key line, for example `{"key":"x","type":"key"}`.
 It neither types nor runs a command. A modifier alone keeps recording armed.

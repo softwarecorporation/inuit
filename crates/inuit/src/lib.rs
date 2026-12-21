@@ -800,6 +800,9 @@ mod live {
         has_controls: bool,
         focus: Vec<Input>,
         activations: Vec<String>,
+        /// An input was applied to a field before the frame, which must now
+        /// be drawn to show it.
+        edited: bool,
         capture: Rc<Cell<bool>>,
     }
 
@@ -905,6 +908,7 @@ mod live {
                 has_controls: false,
                 focus: Vec::new(),
                 activations: Vec::new(),
+                edited: false,
                 capture: Rc::default(),
             })));
             Ok(Self {
@@ -928,6 +932,75 @@ mod live {
         pub fn autofocus(mut self) -> Self {
             self.autofocus = true;
             self
+        }
+
+        /// Applies one input to the field that has the focus at once, before
+        /// the next frame is drawn, and reports what it did as a frame does: a
+        /// change of the text calls the event callback with its line.
+        ///
+        /// The keyboard of a phone asks for the text of the field right after it
+        /// gives new text, and a view cannot wait for a frame to answer. It
+        /// calls this and then [`inuit_window::Frames::field`], which gives the
+        /// field as it stands. The input is not kept for the next frame, so
+        /// do not give it to `frame` as well. `needs_frame` then says a frame is
+        /// needed until one is drawn.
+        ///
+        /// The input must be one that acts on the field that has the focus:
+        /// text, a composition, a replacement, a selection, or a key other than
+        /// Tab and Shift+Tab. A tap, a drag or a scroll needs the drawn screen,
+        /// and is refused: give it to the next frame.
+        pub fn apply(&mut self, input: &Input) -> Result<(), String> {
+            let acts_on_field = match input {
+                Input::Text(_) | Input::Pasted(_) | Input::Marked { .. } | Input::Unmarked
+                | Input::Replace { .. } | Input::Select { .. } => true,
+                Input::Key(key) => !matches!(key, Key::Tab | Key::BackTab),
+                Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..) | Input::Drag(..) | Input::Hover(_)
+                | Input::Scroll { .. } => false,
+            };
+            if !acts_on_field {
+                return Err(format!("{input:?} needs the drawn screen: give it to the next frame"));
+            }
+            let capture = self.handle.0.borrow().capture.clone();
+            let mut edited = false;
+            // The one-shot flag of `capture_next_key` is read as a frame reads
+            // it: the next key is reported and edits nothing.
+            if !self.native_keyboard && capture.get() && let Some(line) = fields::captured_line(input) {
+                capture.set(false);
+                (self.event)(&line.to_string());
+            } else {
+                edited = Self::edit(&mut self.fields, &mut self.event, input)?;
+            }
+            self.handle.0.borrow_mut().edited |= edited;
+            Ok(())
+        }
+
+        /// Applies an input to the field that has the focus and reports its
+        /// lines: the line of a key that gives no text, then the line of a
+        /// change. Says whether the field may have changed: a key that is the
+        /// host's alone, such as Enter, reports its line and changes nothing.
+        ///
+        /// The fields and the callback are taken one by one, because a frame
+        /// borrows the rest of the screen while its inputs are applied.
+        fn edit(fields: &mut Fields, event: &mut dyn FnMut(&str), input: &Input) -> Result<bool, String> {
+            if let Input::Key(key) = input {
+                // An arrow key is a key event for the program and never text.
+                if let Some(line) = fields::key_line(key) {
+                    event(&line.to_string());
+                }
+                // Enter, Escape, up, down and a key held with Command are the
+                // host's alone. Left and right also move the caret of the field
+                // that has the focus, as Backspace, Delete and SelectAll do their work.
+                let hosts = matches!(key, Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Command(_));
+                let caret = matches!(key, Key::Move { .. }) && fields.focused_key().is_some();
+                if hosts || (matches!(key, Key::Move { .. }) && !caret) {
+                    return Ok(false);
+                }
+            }
+            let change = fields.apply(input)?;
+            if let Some(change) = change {
+                event(&change_line(&change, &new_id()?).to_string());
+            }
+            Ok(true)
         }
 
         /// Draws the screen with what came in taken, and draws it again when a
@@ -1046,41 +1119,27 @@ mod live {
                                 (self.event)(&line.to_string());
                             }
                         }
-                        // Space presses the control that has the focus of the keyboard,
-                        // as Enter does, and is not text.
-                        Input::Text(text) if text == " " && self.activate_focused(&frame) => {
-                            changed = true;
-                            continue;
-                        }
-                        input @ Input::Key(key) => {
+                        // A key that is not Tab, or text, a composition, or a
+                        // replacement or a selection that the keyboard of a
+                        // phone sends.
+                        input => {
                             // Enter presses the control that has the focus of the
-                            // keyboard, as a tap on it does.
-                            if *key == Key::Enter && self.activate_focused(&frame) {
+                            // keyboard, as a tap on it does. Space does the same
+                            // there and is not text.
+                            let press = matches!(input, Input::Key(Key::Enter))
+                                || matches!(&input, Input::Text(text) if text == " ");
+                            if press && self.activate_focused(&frame) {
                                 changed = true;
                                 continue;
                             }
-                            // An arrow key is a key event for the program and never text.
-                            if let Some(line) = fields::key_line(key) {
-                                (self.event)(&line.to_string());
-                            }
-                            // Enter, Escape, up, down and a key held with Command are the
-                            // host's alone. Left and right also move the caret of the field
-                            // that has the focus, as Backspace, Delete and SelectAll do their work.
-                            let hosts = matches!(key, Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Command(_));
-                            let caret = matches!(key, Key::Move { .. }) && self.fields.focused_key().is_some();
-                            if hosts || (matches!(key, Key::Move { .. }) && !caret) {
+                            if !Self::edit(&mut self.fields, &mut self.event, input)? {
                                 continue;
                             }
                             changed = true;
-                            if let Some(change) = self.fields.apply(input)? {
-                                (self.event)(&change_line(&change, &new_id()?).to_string());
-                            }
                         }
-                        other => {
-                            changed = true;
-                            if let Some(change) = self.fields.apply(other)? {
-                                (self.event)(&change_line(&change, &new_id()?).to_string());
+                                continue;
                             }
+                            changed = true;
                         }
                     }
                     // A click after a wheel event must hit the newly visible row.
@@ -1096,6 +1155,7 @@ mod live {
                     continue;
                 }
                 self.caret = caret_rect(&frame);
+                self.handle.0.borrow_mut().edited = false;
                 self.controls.clear();
                 // Text is listed with the controls, so that a screen reader can
                 // read it. It has no action.
@@ -1150,7 +1210,11 @@ mod live {
 
         fn needs_frame(&self) -> bool {
             let updates = self.handle.0.borrow();
-            updates.data.is_some() || updates.reveal.is_some() || !updates.focus.is_empty() || !updates.activations.is_empty()
+            updates.data.is_some()
+                || updates.reveal.is_some()
+                || !updates.focus.is_empty()
+                || !updates.activations.is_empty()
+                || updates.edited
         }
 
         fn field(&self) -> Option<inuit_window::Field> {
