@@ -54,7 +54,8 @@ impl From<Full> for FrameError {
     }
 }
 
-/// Room for the drawing records of one frame.
+/// Historical buffer size for callers with fixed storage. Hosted frames size
+/// their records from the layout instead.
 pub const MAX_RECORDS: usize = 4096;
 
 /// The font a host draws with, its glyph masks, and the memory frames use.
@@ -664,7 +665,7 @@ impl<'f> BorrowedHost<'f> {
         } else {
             inuit_layout::layout(&screen, width * scale, height * scale, &mut measurer, scratch)?
         };
-        let records = scratch.alloc_slice::<DrawRecord>(MAX_RECORDS)?;
+        let records = inuit_scene::record_buffer(&screen, &layout, scratch)?;
         // Layout has read every picture a node names, so the pages can be made now.
         let images = pages(screen.images, &self.pictures);
         let mut pictures = Pictures { held: screen.images, read: &self.pictures };
@@ -1498,7 +1499,8 @@ mod live {
             let (mut live, mut full) = (screen(template, data), screen(template, data));
             let size = (120., 80., 1.);
             compare(&mut live, &mut full, &[], size);
-            let too_many = json!({"label":"tiny", "other":"x".repeat(MAX_RECORDS + 1)});
+            // The records alone must exceed the host's arena.
+            let too_many = json!({"label":"tiny", "other":"x".repeat(70_000)});
             for s in [&mut live, &mut full] {
                 s.handle().set_data(&serde_json::to_vec(&too_many).unwrap()).unwrap();
                 let error = s.frame(120., 80., 1., &[], &mut |_| panic!("partial draw")).unwrap_err();

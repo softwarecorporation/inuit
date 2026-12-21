@@ -126,6 +126,23 @@ pub trait ImageSource {
     fn image(&mut self, name: &str) -> Option<(u32, u32, u32)>;
 }
 
+/// Reserves room for every placed glyph, even those whose mask turns out empty.
+/// A node can also draw one box, a focus ring, a picture and, for a field,
+/// the selection, composition underline and caret.
+pub fn record_buffer<'a>(
+    screen: &Screen<'_>,
+    layout: &Layout<'_>,
+    scratch: &mut Scratch<'a>,
+) -> Result<&'a mut [DrawRecord], Full> {
+    let count = screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
+        let box_record = node.kind == Kind::Divider || node.style.background.is_some() || node.style.border_width > 0.0;
+        let extras = usize::from(box_record) + usize::from(node.focus_ring)
+            + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
+        total.checked_add(extras)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
+    }).ok_or(Full { needed: usize::MAX })?;
+    scratch.alloc_slice(count)
+}
+
 /// Turns a laid-out screen into drawing records.
 ///
 /// The records go into `out`, in the order they are drawn: a box before what

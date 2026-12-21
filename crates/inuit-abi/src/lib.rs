@@ -45,7 +45,7 @@ use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{ReadError, Selection, ROOT};
 use inuit_core::read_view_ir;
 use inuit_layout::layout;
-use inuit_scene::{build, DrawRecord, ImageSource};
+use inuit_scene::{build, record_buffer, DrawRecord, ImageSource};
 use inuit_soft::{paint_from, PageSource, Target};
 use inuit_text::{Face, FontError, MaskPage, RgbaPage, ScratchMasks, SingleFace};
 
@@ -551,7 +551,7 @@ fn place<'a, T>(request: &RenderRequest, report: &mut RenderReport, scratch: &mu
 fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, with: impl FnOnce(&mut Scratch<'_>, Scene<'_>) -> Result<T, u32>) -> Result<T, u32> {
     with_layout(request, report, |scratch, screen, laid, face, report| {
         let (width, height) = (request.width * request.scale, request.height * request.scale);
-        let records = record_buffer(screen.nodes.len(), scratch).map_err(|full| no_room(full, report))?;
+        let records = record_buffer(screen, laid, scratch).map_err(|full| no_room(full, report))?;
         let pictures = pages(screen.images, scratch, report)?;
         let mut held = Held(screen.images);
         let mut local = ScratchMasks::new(face, scratch).map_err(|full| no_room(full, report))?;
@@ -569,10 +569,6 @@ fn working_memory(request: &RenderRequest) -> Result<Scratch<'_>, u32> {
     }
     // SAFETY: the caller lends the working memory exclusively for this call.
     Ok(Scratch::new(unsafe { core::slice::from_raw_parts_mut(request.scratch, request.scratch_len as usize) }))
-}
-
-fn record_buffer<'a>(nodes: usize, scratch: &mut Scratch<'a>) -> Result<&'a mut [DrawRecord], Full> {
-    scratch.alloc_slice(nodes * 32 + 64)
 }
 
 /// Draws a scene into the pixels of a request, whose stride is `stride`.
@@ -786,3 +782,42 @@ fn no_room(full: Full, report: &mut RenderReport) -> u32 {
 
 const _: () = assert!(core::mem::size_of::<SceneExport>() == 68);
 const _: () = assert!(core::mem::size_of::<PageExport>() == 32);
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use std::{format, vec};
+
+    #[test]
+    fn long_label_uses_the_callers_record_space() {
+        let ir = br#"{"version":7,"root":[{"kind":"text","bind":"title"}]}"#;
+        let context = format!(r#"{{"title":"{}"}}"#, "x".repeat(10_000));
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut scratch = vec![0; 2 << 20];
+        let mut pixels = vec![0; 320 * 64 * 4];
+        let mut req = RenderRequest {
+            view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
+            context: context.as_ptr(), context_len: context.len() as u32,
+            font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+            width: 320., height: 64., scale: 1., stride: 320 * 4,
+            pixels: pixels.as_mut_ptr(), scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+        };
+        let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+        // SAFETY: all inputs and disjoint writable buffers live through every call.
+        unsafe {
+            assert_eq!(inuit_render(&req, &mut report), OK, "needed {}", report.needed);
+            assert_eq!(report.records, 10_001);
+            let mut export: SceneExport = core::mem::zeroed();
+            assert_eq!(inuit_export_scene(&req, &mut export), OK);
+            assert_eq!(export.records, report.records);
+            let mut bytes = vec![0; 6 << 20];
+            let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+            assert_eq!(inuit_render_cached(&req, &mut report, &mut cache), OK);
+            assert_eq!(report.records, export.records);
+            req.scratch_len = export.record_offset + 10_000 * export.record_size;
+            assert_eq!(inuit_render(&req, &mut report), NO_ROOM);
+            assert!(report.needed > req.scratch_len);
+        }
+    }
+}
