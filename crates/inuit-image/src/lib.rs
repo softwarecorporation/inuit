@@ -16,7 +16,6 @@ extern crate alloc;
 
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cmp::Ordering;
 
 /// A picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,16 +188,24 @@ fn paeth(left: u8, up: u8, corner: u8) -> u8 {
     let estimate = i32::from(left) + i32::from(up) - i32::from(corner);
     let (to_left, to_up, to_corner) =
         ((estimate - i32::from(left)).abs(), (estimate - i32::from(up)).abs(), (estimate - i32::from(corner)).abs());
-    match (to_left.cmp(&to_up), to_left.cmp(&to_corner)) {
-        (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => left,
-        (_, Ordering::Less | Ordering::Equal) => up,
-        _ => corner,
+    if to_left <= to_up && to_left <= to_corner {
+        left
+    } else if to_up <= to_corner {
+        up
+    } else {
+        corner
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paeth_takes_the_upper_sample_when_it_is_nearest() {
+        // The estimate is 90: up is 10 away, the corner 60 and left 70.
+        assert_eq!(paeth(20, 100, 30), 100);
+    }
 
     /// A PNG of two pixels: red and blue. Its compressed data holds the rows
     /// unfiltered, so the file is written here by hand.
