@@ -184,8 +184,10 @@ The best parts not taken yet are these, in the order they matter:
    keeps tiles and Core Animation keeps a rasterized layer. The
    [WebRender study](docs/research/webrender.md) shows how tiles are reused
    while a list scrolls.
-3. **Take the target value apart from the value on screen**, as Core Animation
-   does, so that an animation keeps time when the program stalls.
+3. **Bind a motion to a property of a node**, as Core Animation does, so that
+   an animation keeps time when the program stalls. The springs exist in
+   [`inuit-anim`](docs/design/animation.md), and no property of a node uses
+   one yet.
 4. **Present through a test, a commit and the event of a page flip**, as the
    [study of the kernel's display calls](docs/research/linux-drm-compositors.md)
    describes, where Inuit meets a screen without a compositor.
