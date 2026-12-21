@@ -963,8 +963,24 @@ sixteen words of each record, and it counts a list with a hidden draw by its
 words. With the clip of a cover left out of the port, the test fails on the
 first list where a draw lies inside the rectangle and outside the clip.
 
+**In the code of the guest.** The same cases are compared as the compiler
+writes them for `x86_64-unknown-none`, in
+[`inauguration-hidden-guest.rs`](../../crates/inuit-abi/tests/inauguration-hidden-guest.rs).
+It uses the harness under [The entry of the guest moved
+too](#the-entry-of-the-guest-moved-too), which reads a case of this piece in its
+kind 15: it lends the function a copy of the records and of the starts and
+compares every word after the call. One case in four is read. All 40,500 cases
+run with no difference. With the clip of a cover left out of the port, 2,806 of
+them differ. When the compiler the test finds cannot read the type `f32`, it
+prints one line and passes.
+
+This object uses the vector registers, which Space's guest has none of. So this
+comparison shows what the compiler writes, and not something a guest can run
+today.
+
 ```sh
 cargo test -p inuit-scene --test inauguration-hidden -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-hidden-guest -j 2 -- --nocapture
 ```
 
 ### What Inauguration could not do
@@ -1196,6 +1212,9 @@ of floats.
   makes a NaN quiet. In a function that takes the bits as integers the compiler
   builds the number of 64 bits from them itself, and such a number stays as it
   is. So 83,808 calls are left out on this Mac, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
+- **Every file builds with it and passes.** The twelve files of `inaug/` build,
+  and their comparisons pass on this Mac and in the code of the guest with the
+  counts that their sections give.
 
 Three things are still open in both revisions, and none of them is new:
 
