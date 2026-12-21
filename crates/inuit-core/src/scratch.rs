@@ -14,7 +14,7 @@
 #![allow(unsafe_code)]
 
 use core::marker::PhantomData;
-use core::mem;
+use core::mem::{self, MaybeUninit};
 
 /// The arena is full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,15 +70,14 @@ impl<'a> Scratch<'a> {
 
     /// Hands out `len` bytes aligned to `align`.
     pub fn alloc(&mut self, len: usize, align: usize) -> Result<&'a mut [u8], Full> {
-        let align = align.max(1);
+        if !align.is_power_of_two() {
+            return Err(Full { needed: usize::MAX });
+        }
         let skip = self.next.align_offset(align);
-        if skip == usize::MAX {
-            return Err(Full { needed: self.used() + align + len });
+        if skip.saturating_add(len) > self.remaining() {
+            return Err(Full { needed: self.used().saturating_add(skip).saturating_add(len) });
         }
         let start = self.next.wrapping_add(skip);
-        if start > self.end || len > self.end as usize - start as usize {
-            return Err(Full { needed: self.used() + skip + len });
-        }
         self.next = start.wrapping_add(len);
         // SAFETY: `start..start + len` is inside the buffer and was never
         // handed out before, because `next` only moves forward until a reset,
@@ -86,16 +85,29 @@ impl<'a> Scratch<'a> {
         Ok(unsafe { core::slice::from_raw_parts_mut(start, len) })
     }
 
-    /// Hands out room for `len` values of `T`.
+    /// This legacy API is being replaced by `reserve`; write every slot before reading it.
     pub fn alloc_slice<T>(&mut self, len: usize) -> Result<&'a mut [T], Full> {
+        let slots = self.reserve::<T>(len)?;
+        // Legacy callers still require typed storage, including persistent cache views.
+        Ok(unsafe { slots.assume_init_mut() })
+    }
+
+    /// Reserves slots without treating the caller's bytes as values of `T`.
+    pub fn reserve<T>(&mut self, len: usize) -> Result<&'a mut [MaybeUninit<T>], Full> {
         let bytes = len
             .checked_mul(mem::size_of::<T>())
             .ok_or(Full { needed: usize::MAX })?;
         let out = self.alloc(bytes, mem::align_of::<T>())?;
-        // SAFETY: the block is aligned for `T` and is `len * size_of::<T>()`
-        // bytes long. Its values are uninitialized: the caller must write every
-        // value before reading any.
-        Ok(unsafe { core::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut T, len) })
+        // SAFETY: MaybeUninit has T's size and alignment and accepts any bytes.
+        Ok(unsafe { core::slice::from_raw_parts_mut(out.as_mut_ptr().cast(), len) })
+    }
+
+    /// Initializes every slot with the same value.
+    pub fn filled<T: Copy>(&mut self, len: usize, value: T) -> Result<&'a mut [T], Full> {
+        let slots = self.reserve::<T>(len)?;
+        slots.fill(MaybeUninit::new(value));
+        // SAFETY: fill initialized every slot.
+        Ok(unsafe { slots.assume_init_mut() })
     }
 
     /// Copies plain values into the arena.
@@ -105,9 +117,7 @@ impl<'a> Scratch<'a> {
 
     /// Copies plain values into the arena and hands them out as mutable.
     pub fn put_slice_mut<T: Copy>(&mut self, values: &[T]) -> Result<&'a mut [T], Full> {
-        let out = self.alloc_slice::<T>(values.len())?;
-        out.clone_from_slice(values);
-        Ok(out)
+        Ok(self.reserve(values.len())?.write_copy_of_slice(values))
     }
 
     /// Copies a string into the arena.
@@ -124,14 +134,14 @@ impl<'a> Scratch<'a> {
 /// it uses.
 #[derive(Debug)]
 pub struct ScratchVec<'a, T: Copy> {
-    items: &'a mut [T],
+    items: &'a mut [MaybeUninit<T>],
     len: usize,
 }
 
 impl<'a, T: Copy> ScratchVec<'a, T> {
     /// A list with room for `capacity` values.
     pub fn with_capacity(scratch: &mut Scratch<'a>, capacity: usize) -> Result<Self, Full> {
-        Ok(Self { items: scratch.alloc_slice(capacity)?, len: 0 })
+        Ok(Self { items: scratch.reserve(capacity)?, len: 0 })
     }
 
     /// A list with room for four values.
@@ -151,31 +161,31 @@ impl<'a, T: Copy> ScratchVec<'a, T> {
 
     /// The values in the list.
     pub fn as_slice(&self) -> &[T] {
-        &self.items[..self.len]
+        // SAFETY: push advances len only after writing the slot.
+        unsafe { self.items[..self.len].assume_init_ref() }
     }
 
     /// The values in the list, to change in place.
     pub fn as_mut_slice(&mut self) -> &mut [T] {
-        &mut self.items[..self.len]
+        // SAFETY: push advances len only after writing the slot.
+        unsafe { self.items[..self.len].assume_init_mut() }
     }
 
     /// The values in the list. The list cannot be used afterwards.
     pub fn into_slice(self) -> &'a [T] {
-        &self.items[..self.len]
+        // SAFETY: push advances len only after writing the slot.
+        unsafe { self.items[..self.len].assume_init_ref() }
     }
 
     /// Appends a value, growing in the arena when the list is full.
     pub fn push(&mut self, scratch: &mut Scratch<'a>, value: T) -> Result<(), Full> {
         if self.len == self.items.len() {
-            let double = self.items.len().saturating_mul(2);
-            let next = scratch.alloc_slice::<T>(double)?;
-            next[..self.len].clone_from_slice(&self.items[..self.len]);
-            next[self.len] = value;
-            self.len += 1;
+            let double = self.len.saturating_mul(2).max(1);
+            let next = scratch.reserve(double)?;
+            next[..self.len].copy_from_slice(self.items);
             self.items = next;
-            return Ok(());
         }
-        self.items[self.len] = value;
+        self.items[self.len].write(value);
         self.len += 1;
         Ok(())
     }
@@ -184,6 +194,29 @@ impl<'a, T: Copy> ScratchVec<'a, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_capacity_grows_and_exposes_only_written_references() {
+        let mut buffer = [0xff; 192];
+        let mut scratch = Scratch::new(&mut buffer);
+        let mut list = ScratchVec::with_capacity(&mut scratch, 0).unwrap();
+        for text in ["a", "b", "c"] {
+            list.push(&mut scratch, text).unwrap();
+        }
+        list.as_mut_slice()[1] = "changed";
+        assert_eq!(scratch.put_slice(list.into_slice()).unwrap(), &["a", "changed", "c"]);
+    }
+
+    #[test]
+    fn invalid_alignment_and_oversize_requests_leave_the_arena_intact() {
+        let mut buffer = [0; 8];
+        let mut scratch = Scratch::new(&mut buffer);
+        scratch.alloc(1, 1).unwrap();
+        assert!(scratch.alloc(1, 3).is_err());
+        assert!(scratch.alloc(1, 0).is_err());
+        assert_eq!(scratch.alloc(usize::MAX, 1).unwrap_err().needed, usize::MAX);
+        assert_eq!(scratch.used(), 1);
+    }
 
     #[test]
     fn a_full_arena_reports_what_it_needed_and_keeps_working() {
@@ -205,7 +238,7 @@ mod tests {
         assert_eq!(scratch.remaining(), 64);
         let a = scratch.alloc(3, 1).unwrap();
         a.copy_from_slice(&[1, 2, 3]);
-        let b = scratch.alloc_slice::<u32>(2).unwrap();
+        let b = scratch.reserve::<u32>(2).unwrap();
         assert_eq!(b.as_ptr() as usize % 4, 0);
         assert!(scratch.used() > 11);
         let used = scratch.used();

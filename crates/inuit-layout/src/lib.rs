@@ -213,15 +213,11 @@ pub fn layout_cached<'a>(
     if previous.len() != count || memo.len() != count {
         memo.fill(Memo::default());
     }
-    let nodes = scratch.alloc_slice::<LayoutNode<'_>>(count)?;
-    for node in nodes.iter_mut() {
-        *node = LayoutNode {
-            rect: Rect::ZERO, clip: None, scroll: 0.0, scroll_max: 0.0,
-            text: None, text_origin: (0.0, 0.0), caret: None,
-        };
-    }
-    let cache = scratch.alloc_slice::<Option<Cached>>(count)?;
-    cache.fill(None);
+    let nodes = scratch.filled(count, LayoutNode {
+        rect: Rect::ZERO, clip: None, scroll: 0.0, scroll_max: 0.0,
+        text: None, text_origin: (0.0, 0.0), caret: None,
+    })?;
+    let cache = scratch.filled(count, None)?;
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
     let mut placer = Placer { screen, nodes: &mut *nodes, cache, warnings: &mut warnings, text, measuring: false, memo, previous };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
@@ -639,8 +635,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let style = node.style;
         let padding = style.padding;
         let count = plan.len();
-        let horizontal = scratch.alloc_slice::<f32>(count)?;
-        let vertical = scratch.alloc_slice::<f32>(count)?;
+        let horizontal = scratch.filled(count, 0.0f32)?;
+        let vertical = scratch.filled(count, 0.0f32)?;
         for (position, child) in plan.iter().enumerate() {
             let margins = self.node(child.index).map_or(Edges::ZERO, |node| node.style.margin);
             horizontal[position] = margins.horizontal();
@@ -784,8 +780,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let (stack_main, stack_cross) = if row { (stack_w, stack_h) } else { (stack_h, stack_w) };
         let children = node.children();
         let count = children.len();
-        let plan = scratch.alloc_slice::<Child>(count)?;
-        let sizes = scratch.alloc_slice::<(f32, f32)>(count)?;
+        let plan = scratch.filled(count, Child { index: 0, main: 0.0, grow: 0.0 })?;
+        let sizes = scratch.filled(count, (0.0f32, 0.0f32))?;
 
         // First pass: the size each child starts with along the main axis.
         let mut used = 0.0f32;
