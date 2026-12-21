@@ -43,7 +43,7 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::{UIGestureRecognizerState, UIPanGestureRecognizer, UIScrollTypeMask, UITouchType};
 use objc2_ui_kit::{
-    NSObjectUIAccessibilityContainer, UIAccessibilityElement, UIAccessibilityIdentification, UIAccessibilityLayoutChangedNotification,
+    NSObjectUIAccessibility, NSObjectUIAccessibilityContainer, UIAccessibilityConvertFrameToScreenCoordinates, UIAccessibilityElement, UIAccessibilityIdentification, UIAccessibilityLayoutChangedNotification,
     UIAccessibilityPostNotification, UIAccessibilityScreenChangedNotification, UIAccessibilityTraitButton, UIAccessibilityTraitNone,
     UIAccessibilityTraitNotEnabled, UIAccessibilityTraitStaticText,
 };
@@ -742,6 +742,12 @@ impl InuitView {
     /// the touch from the control, and pressing it would do nothing. A text
     /// that says the same as the input after it gets none either: it is the
     /// label of that field, which is read once, with the field.
+    ///
+    /// The view itself is the element of the field that has the keyboard. It
+    /// is the first responder, and a test of the system finds the keyboard only
+    /// in an element that is in the tree, so no element made for the field
+    /// could take the typing. For as long as the field has the keyboard, the
+    /// view is given the name, the text and the place of that field.
     fn publish_controls(&self, controls: &[Control]) {
         // UIKit takes the drawing view, which is a text input, for an element
         // of its own, and an element holds no elements: the elements belong to
@@ -751,6 +757,12 @@ impl InuitView {
         let mut kept = std::mem::take(&mut shared.elements);
         let mut children: Vec<(String, String, Retained<Element>)> = Vec::with_capacity(controls.len());
         let mut focused = None;
+        // The control whose element is this view, because it has the keyboard.
+        let mut keyboard = None;
+        // The view has the keyboard, or takes it once this frame is drawn:
+        // on a phone after a touch on the view, and on a Mac whenever a field
+        // has the focus.
+        let takes_keyboard = self.isFirstResponder() || shared.tapped || on_mac();
         let mut changed = false;
         for (_, control) in controls.iter().enumerate().filter(|(at, control)| control.role != Role::Text || !inside(controls, *at)) {
             let element = match kept.iter().position(|(path, name, _)| path == &control.path && name == &control.name) {
@@ -804,6 +816,16 @@ impl InuitView {
                 traits
             };
             element.setAccessibilityTraits(traits);
+            if control.focused && control.role == Role::Input && takes_keyboard {
+                keyboard = Some(children.len());
+                let [x, y, w, h] = control.rect.map(f64::from);
+                let rect = CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } };
+                self.setAccessibilityLabel(Some(&NSString::from_str(&control.name)), self.mtm());
+                self.setAccessibilityValue(value.as_deref(), self.mtm());
+                self.setAccessibilityIdentifier(Some(&NSString::from_str(&control.path)));
+                // The rectangle of the control is in the view. A view is placed on the screen.
+                self.setAccessibilityFrame(UIAccessibilityConvertFrameToScreenCoordinates(rect, self), self.mtm());
+            }
             if control.focused {
                 focused = Some(element.clone());
             }
@@ -815,17 +837,27 @@ impl InuitView {
         for (_, _, element) in kept {
             element.ivars().0.borrow_mut().take();
         }
+        // VoiceOver is moved to the control the focus came to, which is this
+        // view when the view is the element of the field.
+        let focus: Option<&AnyObject> = match &focused {
+            Some(element) if keyboard.is_some() => Some(self),
+            Some(element) => Some(element),
+            None => None,
+        };
         let path = controls.iter().find(|control| control.focused).map(|control| control.path.as_str());
         let moved = focused.is_some() && shared.focused.as_deref() != path;
         shared.focused = path.map(str::to_owned);
         shared.elements = children;
-        let children: Vec<&AnyObject> = shared.elements.iter().map(|(_, _, element)| -> &AnyObject { element }).collect();
+        let children: Vec<&AnyObject> = shared.elements.iter().enumerate().map(|(at, (_, _, element))| -> &AnyObject {
+            if Some(at) == keyboard { self } else { element }
+        })
+        .collect();
         // SAFETY: every element was made for this view, and the argument of a
-        // notification is one of them or none.
+        // notification is one of them, the view, or none.
         unsafe {
             holder.setAccessibilityElements(Some(&NSArray::from_slice(&children)), holder.mtm());
-            if moved && let Some(focused) = &focused {
-                UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, Some(focused));
+            if moved && let Some(focus) = focus {
+                UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, Some(focus));
             } else if changed {
                 UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, None);
             }
