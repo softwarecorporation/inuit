@@ -501,6 +501,56 @@ cargo test -p inuit-core --test inauguration-address -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-address-guest -j 2 -- --nocapture
 ```
 
+### The hidden text of a field moved the same way
+
+A field that hides its text, as one for a password does, draws one bullet for
+each unit of the text in the way a keyboard counts it, which is UTF-16: a
+character of one, two or three bytes is one unit, and a character of four bytes
+is two. The caret is placed among the bullets so that it is drawn where it
+stands in the text itself. `hidden_text` and `caret_in_hidden` of
+[`lower.rs`](../../crates/inuit-core/src/lower.rs) are written again in
+[`inaug/mask.in`](../../inaug/mask.in), bound by
+[`mask.rs`](../../crates/inuit-inaug/src/mask.rs) and compared with the Rust by
+[`inauguration-mask.rs`](../../crates/inuit-core/tests/inauguration-mask.rs).
+
+| Function in `inaug/mask.in` | Arguments | Returns |
+| --- | --- | --- |
+| `inuit-mask-text` | `arena`, `text`, `len`, `out` | 0 with the address of the bullets in `out[0]` and their length in `out[1]`, or 3 with 0 and the size the arena needed. |
+| `inuit-mask-caret` | `text`, `len`, `caret`, `anchor`, `marked`, `start`, `end`, `out` | 0, after writing the new caret and anchor to `out[0]` and `out[1]`, and, when `marked` is not 0, the new range to `out[2]` and `out[3]`. |
+
+Each bullet is U+2022, of three bytes. The bullets are kept in the arena as the
+Rust keeps them: in a block of four bytes that is replaced by one twice the
+size when it is full, the bytes written so far being copied into the new block.
+So the arena holds the same bytes as after the Rust, also when it runs out of
+room. A position in the text lies among the bullets at three bytes for each unit
+before it. A position that does not start a character inside the text, or that
+lies beyond the text, takes the whole text.
+
+**How it is checked.** The test compares 412,188 cases and finds no difference:
+
+- every text of up to four pieces from six: characters of one, two, three and
+  four bytes, a space and a mark that follows a letter;
+- one piece repeated up to forty-five times, in five ways, so that the list of
+  bullets grows through every size of block up to 512 bytes;
+- 10,000 texts from a fixed seed, of up to thirteen pieces.
+
+The hidden text of every text is written in an arena with no room, with one
+byte too little for each block the bullets need, with exactly enough for each
+block and for all of them, and with two bytes to spare. Each case demands the
+same code, the same place and length for the text or the same size needed, the
+same bytes handed out and the same bytes in the whole arena afterwards. A caret,
+an anchor and a range that an input method is composing are placed at every
+byte of the short texts and of the repeated ones, inside characters and beyond
+the text, and at two places in each text from the seed. Each case demands the
+same four positions, and that the two words of a range stay as the caller left
+them when there is none. The largest positions a word can hold are tried too, on
+both sides of its top bit and at its end, as a caret, as an anchor and as either
+end of a composed range: the Rust takes the whole text for each of them, and the
+first writing of the port compared them as numbers with a sign and read outside
+the text. Without the library the test prints one line and passes. The cases and what the Rust gives for each are in
+[`hidden.rs`](../../crates/inuit-core/tests/common/hidden.rs), which the test of
+the guest reads too.
+
 ### The entry of the guest moved too
 
 A guest edits a field through `inuit_edit`, which
@@ -783,13 +833,13 @@ Space in a guest with no operating system.
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | Compare GPU and software pictures on real devices with the current tolerance. Check typing, focus and composition. |
 
 The editing of a field, the colours, the working memory, the strings of the
-JSON reader and the steps of a binding in step 3 are written in Inauguration.
-In step 6, so are the entry of the guest for the editing and the names of the
-keys, which are the first part of `inuit_key`. They pass the check of numbers
-on the Mac. The editing, its entry, the strings of the JSON reader, the steps of
-a binding, the addresses of the items of a list and the names of the keys pass it
-in the code of the guest too. Their Rust stays until the check has passed in the
-guest itself.
+JSON reader, the steps of a binding, the addresses of the items of a list and
+the hidden text of a field in step 3 are written in Inauguration. In step 6, so
+are the entry of the guest for the editing and the names of the keys, which are
+the first part of `inuit_key`. They pass the check of numbers on the Mac. The
+editing, its entry, the strings of the JSON reader, the steps of a binding and
+the addresses of the items of a list pass it in the code of the guest too. Their
+Rust stays until the check has passed in the guest itself.
 
 ## How a step is checked
 
