@@ -584,10 +584,12 @@ impl<'a> Lower<'a> {
             Kind::Input => {
                 self.direct = false;
                 let placeholder = self.attribute(node, "placeholder", scope);
-                out.name = self.attribute(node, "label", scope);
-                if out.name.is_empty() {
-                    out.name = if placeholder.is_empty() { key } else { placeholder };
-                }
+                let label = self.attribute(node, "label", scope);
+                out.name = if label.is_empty() {
+                    if placeholder.is_empty() { key } else { placeholder }
+                } else {
+                    label
+                };
                 // An input shows what it is bound to, or its placeholder when
                 // that is empty. Whoever draws the screen may also say, in the
                 // context, where the caret of the field that has the focus is.
@@ -604,7 +606,10 @@ impl<'a> Lower<'a> {
                 let hidden = secure && !out.muted;
                 out.text = if hidden { self.masked(text, scratch)? } else { text };
                 if out.muted {
-                    out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
+                    // Inuit's own lowering keeps a placeholder that is bound
+                    // to the data as the label of the field, when the parser
+                    // keeps `:placeholder` among the classes.
+                    out.text = if placeholder.is_empty() { label } else { placeholder };
                 }
                 if !disabled {
                     // Whoever keeps the state of the field writes its text back
@@ -1859,6 +1864,20 @@ mod tests {
         let mut scratch = Scratch::new(arena(4));
         let text = lower.value_text(Json::Num(12345.0), &mut scratch);
         assert_eq!(text, Err(ReadError::Scratch(Full { needed: 12 })));
+    }
+
+    #[test]
+    fn an_input_whose_placeholder_is_kept_as_its_label_shows_it() {
+        // Inuit's own lowering keeps a placeholder bound to the data as the
+        // label of the field, because the parser keeps `:placeholder` among
+        // the classes of the input.
+        let ir = r##"{"version":7,"root":[{"kind":"input","bind":"query","label":"{placeholder}","placeholder":"","style":{"fontSize":12.0}}]}"##;
+        let screen = read(ir, r#"{"placeholder":"Search"}"#, 1.0);
+        assert_eq!((screen.nodes[1].text, screen.nodes[1].muted, screen.nodes[1].name), ("Search", true, "Search"));
+        let screen = read(ir, r#"{"placeholder":"Search","query":"files"}"#, 1.0);
+        assert_eq!((screen.nodes[1].text, screen.nodes[1].muted), ("files", false), "a value is shown in place of the placeholder");
+        let screen = read(ir, "{}", 1.0);
+        assert_eq!((screen.nodes[1].text, screen.nodes[1].name), ("", "#0"), "a placeholder the data does not hold draws nothing");
     }
 
     #[test]
