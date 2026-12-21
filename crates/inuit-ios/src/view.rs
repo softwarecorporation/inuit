@@ -613,7 +613,7 @@ impl InuitView {
             let mut shared = self.ivars().borrow_mut();
             (shared.field.is_some(), std::mem::take(&mut shared.tapped))
         };
-        let on_mac = NSProcessInfo::processInfo().isiOSAppOnMac();
+        let on_mac = NSProcessInfo::processInfo().isMacCatalystApp() || NSProcessInfo::processInfo().isiOSAppOnMac();
         if !focused && self.isFirstResponder() {
             self.resignFirstResponder();
         } else if focused && (tapped || on_mac) && !self.isFirstResponder() {

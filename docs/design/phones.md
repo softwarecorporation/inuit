@@ -87,10 +87,13 @@ input method asks about the caret and the selection.
 one, and hands the surface the picture of a frame that was drawn. It returns 1
 when it drew. It returns 0 when nothing changed, and also when the graphics
 processor still has a frame or the surface gave no image at that moment: the
-screen is drawn again on a later call. Nothing waits for the processor, so the
-main thread of the program answers the system while a picture is drawn. Call
-the function on each frame of the display while something changed, until it
-returns 0.
+screen is drawn again on a later call. Nothing waits for the processor, so
+the main thread of the program answers the system while a picture is drawn.
+
+A program in C has no way to ask whether a picture is still on its way, so it
+calls the function on each frame of the display while the screen is shown. The
+call does nothing when nothing is to be done. `InuitView` asks through its own
+layer and calls only while a picture is on its way or the screen has changed.
 
 The surface of a view goes away when its window is hidden and is made anew when
 the window returns. `InuitView` then gives the same screen to the new surface,
