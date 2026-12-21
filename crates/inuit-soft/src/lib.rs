@@ -299,19 +299,16 @@ fn paint_blit(record: &DrawRecord, pages: &impl PageSource, region: Region, targ
     for py in y0..y1 {
         for px in x0..x1 {
             let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
-            let inside_clip = cx >= record.clip[0]
-                && cx < record.clip[0] + record.clip[2]
-                && cy >= record.clip[1]
-                && cy < record.clip[1] + record.clip[3];
-            if !inside_clip {
+            if !inside(record.clip, cx, cy) {
                 continue;
             }
             let mask = inuit_text::sample(&page, record.detail[0] as i32 + px - left, record.detail[1] as i32 + py - top);
             if mask == 0 {
                 continue;
             }
-            let a = u32::from(mask) * u32::from(alpha(record.color)) / 255;
-            blend(target, px, py, record.color, a * 255 / 255);
+            // The mask says how much of the ink covers the pixel. `blend` applies
+            // the transparency of the colour to it once, as the shaders do.
+            blend(target, px, py, record.color, u32::from(mask));
         }
     }
 }

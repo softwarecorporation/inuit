@@ -33,8 +33,9 @@ pictures the rules gave before they came.
    an opaque colour is simply the colour.
 5. **A glyph and a picture are copied pixel by pixel.** A glyph takes its
    coverage from a mask and its colour from the record. A pixel with an empty
-   mask is skipped. A picture takes its nearest pixel, and its corners are
-   rounded like the corners of a rectangle.
+   mask is skipped. The transparency of the colour is applied to that coverage
+   once, as the shaders of Metal and Vulkan apply it. A picture takes its
+   nearest pixel, and its corners are rounded like the corners of a rectangle.
 6. **Only what changed is painted again.** [`repaint`](../crates/inuit-soft/src/lib.rs)
    finds the records that differ from the list of the frame before, clears the
    rectangle that holds them all, and draws every record that meets that

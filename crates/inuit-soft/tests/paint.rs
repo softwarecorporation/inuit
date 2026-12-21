@@ -3,7 +3,7 @@
 use inuit_core::scratch::Scratch;
 use inuit_core::{read_view_ir, Screen};
 use inuit_layout::{layout, Layout};
-use inuit_scene::{build, DrawRecord};
+use inuit_scene::{build, op, DrawRecord};
 use inuit_soft::{paint, Target};
 use inuit_text::atlas::Atlas;
 use inuit_text::{MaskPage, SingleFace};
@@ -91,6 +91,28 @@ fn a_record_is_confined_to_its_clip() {
     assert_eq!(&pixels[..8], &[0, 0, 255, 255, 0, 0, 255, 255]);
     assert_eq!(&pixels[8..16], &[0; 8]);
     assert_eq!(&pixels[16..20], &[0, 0, 255, 255]);
+}
+
+#[test]
+fn translucent_ink_is_put_over_a_pixel_once() {
+    // The ink of a placeholder has half the transparency of its colour. A mask
+    // that covers a pixel whole gives half of the ink, and a mask that covers
+    // it half gives a quarter, as the shader of Metal does.
+    let page = MaskPage { width: 3, height: 1, pixels: &[255, 128, 255] };
+    let glyph = DrawRecord {
+        op: op::BLIT,
+        color: 0xffff_ff80,
+        rect: [0.0, 0.0, 3.0, 1.0],
+        // The clip ends between the second and the third pixel.
+        clip: [0.5, 0.0, 2.0, 1.0],
+        detail: [0.0, 0.0, 3.0, 1.0],
+        extra: 0,
+        border: 0.0,
+    };
+    let mut pixels = [0; 12];
+    paint(&[glyph], &[page], &[], &mut Target { pixels: &mut pixels, stride: 12, width: 3, height: 1 });
+    assert_eq!(&pixels[..8], &[128, 128, 128, 255, 64, 64, 64, 255]);
+    assert_eq!(&pixels[8..], &[0; 4], "the third pixel is outside the clip");
 }
 
 #[test]
