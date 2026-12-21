@@ -310,6 +310,47 @@ cargo test -p inuit-core --test inauguration-json -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-json-guest -j 2 -- --nocapture
 ```
 
+### The names of the keys moved the same way
+
+A program on a phone reports a key by its name, as in `{"key":"cmd+a"}`. The
+two tables of names in [`keys.rs`](../../crates/inuit-abi/src/keys.rs), the
+first part of `inuit_key`, are written again in [`inaug/keys.in`](../../inaug/keys.in), bound by
+[`keys.rs`](../../crates/inuit-inaug/src/keys.rs) and compared with the Rust by
+[`inauguration-key-names.rs`](../../crates/inuit-abi/tests/inauguration-key-names.rs).
+The rest of `inuit_key` is still Rust.
+
+| Function in `inaug/keys.in` | Arguments | Returns |
+| --- | --- | --- |
+| `inuit-key-place` | `code`, `out`, `room` | The length of the name of the key with a usage code `code` of a keyboard, or 0 when it has none. |
+| `inuit-key-modifier` | `code`, `out`, `room` | The length of the name of the key with the usage code `code` when it modifies others, or 0. |
+
+The Rust gives each name as text that lives as long as the program runs. A
+library of Inauguration cannot hold such text for the Mac, for the last reason
+under [What Inauguration could not do](#what-inauguration-could-not-do). So each
+function takes the code and memory the caller lends. It writes the name to
+`out` when `room` is at least its length, which is never more than ten bytes,
+and returns the length. A caller that lends ten bytes always receives the name.
+Nothing else is written.
+
+In the file each name is a constant of the code: one or two words of eight
+bytes, with the first byte in the lowest eight bits, and a length that follows
+from the highest byte that is not zero.
+
+**How it is checked.** The test compares 231,832 cases and finds no difference:
+every code of two bytes, for both functions; every room from none to more than
+the longest name, for names of every length and for codes without a name;
+codes above two bytes around the edges of the larger words; and 50,000 codes
+from a fixed seed with a room from none to eleven. Each case demands the same
+length, the same bytes in the name and the same bytes in all that the caller
+lent, so nothing is written beyond the name. Without the library the test prints
+one line and passes. The cases and the names the Rust gives are in
+[`key_names.rs`](../../crates/inuit-abi/tests/common/key_names.rs), which the
+test of the guest reads too.
+
+```sh
+cargo test -p inuit-abi --test inauguration-key-names -j 2 -- --nocapture
+```
+
 ### The entry of the guest moved too
 
 A guest edits a field through `inuit_edit`, which
@@ -463,6 +504,37 @@ byte. The entry of the guest crashed in its first copy on this Mac. `edit-copy`
 now reads the byte into a named place and stores it after. The compiler of the
 guest's target evaluates both arguments correctly.
 
+**A library cannot hold read-only data.** The names of the keys are tables in
+the Rust. This is the smallest example of a table in Inauguration:
+
+```in
+var limit: Int = 5;
+
+fn read() -> Int {
+  return limit;
+}
+```
+
+Compiled for the Mac with the command above, Inauguration `0.9.322` refuses it
+with `"success": false` and this message:
+
+```text
+native-target-not-implemented: target `aarch64-apple-darwin` with linkage `staticlib` is not implemented by the owned backend
+```
+
+An array (`var table: [Int] = [1, 2, 3];`) and a structure with values at the
+start were refused with the same message.
+
+For `x86_64-unknown-none` all three compile with `"success": true`. The object
+then holds a `.data` section beside `.text`, and its code holds a relocation
+that names it: `R_X86_64_64` against `.data`, in the instruction that reads the
+variable, which takes its address as a constant. So the object is no longer
+code that can be loaded anywhere and run: something must tell it where its data
+lies. The harness copies `.text` alone, and the payload of the guest has no
+step that applies a relocation. Until the compiler has another way, the names of
+the keys are constants of the code, which does not scale to a table of Unicode
+or of a font.
+
 Three more things were seen:
 
 - **A function takes about a kilobyte of the stack on Arm, whatever it
@@ -537,6 +609,11 @@ In the order in which each blocks the work:
    program that links the library must name every function of it.
 7. **The first argument of a call kept while the second is evaluated**, when
    the second argument is itself a call. In `0.9.322` on the Mac it is lost.
+8. **Read-only data in a library**: a table that a library holds as data and
+   reads without writing, on `aarch64-apple-darwin` as on `x86_64-unknown-none`,
+   in a form the guest can load anywhere and use without a table of addresses to
+   repair. In `0.9.322` the Mac refuses it, and for the guest it brings a
+   relocation. Until then the names of the keys are constants of the code.
 
 ## The order in which the parts move
 
@@ -556,11 +633,11 @@ Space in a guest with no operating system.
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | The pictures of a graphics processor beside the pictures of the processor, with the tolerance of today, on real devices, and what Rover types, focuses and composes. |
 
 The editing of a field, the colours, the working memory and the strings of the
-JSON reader in step 3 are written in Inauguration, and so is the entry of the
-guest for the editing, which is in `inuit-abi` in step 6. They pass the check of
-numbers on the Mac. The editing, its entry and the strings of the JSON reader
-pass it in the code of the guest too. Their Rust stays until the check has
-passed in the guest itself.
+JSON reader in step 3 are written in Inauguration. In step 6, so are the entry
+of the guest for the editing and the names of the keys, which are the first
+part of `inuit_key`. They pass the check of numbers on the Mac. The editing,
+its entry and the strings of the JSON reader pass it in the code of the guest
+too. Their Rust stays until the check has passed in the guest itself.
 
 ## How a step is checked
 
