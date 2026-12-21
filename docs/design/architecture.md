@@ -59,6 +59,34 @@ therefore update data without borrowing the renderer during drawing. A host
 that echoes a field's confirmed text keeps its selection and composition.
 The callback and headless script share the change, tap and command lines.
 
+### What a live screen keeps
+
+`ScreenFrames` owns one previous frame's layout inputs, glyph positions and
+record runs. Each pass still reads View IR and resolves bindings, including
+events and paths. It compares the resolved nodes by position, including their
+child ranges, styles, scroll offsets and text. A changed node invalidates its
+ancestors so they can redistribute space. An image always takes this path:
+its dimensions and page can change under the same name. A change in node
+count, viewport or scale, or an error building a frame, clears the cache.
+
+`inuit_layout::layout_cached` borrows a `Memo` per node. A stack can ask for
+an unchanged child's size under several constraints. The memo keeps the last
+four distinct probes and the longest word needed to decide row breaks. A miss
+computes the size again. Final placement also checks the origin and inherited
+clip. When these match, the engine copies the subtree's layout and warnings
+in placement order. When a row moves, its text can still use the same glyphs
+at the same line width. Moving the caret keeps the field's measurements.
+
+`inuit_scene::build_cached` copies unchanged runs in screen order without
+asking the atlas for their masks. The screen has one font set and its atlas
+only appends masks. The backend still receives a complete scene. Comparing
+nodes and copying output therefore still cost time proportional to the screen.
+No pointer into scratch survives a frame. `Host::frame` still does a full
+layout, as does the guest on a changed frame. The guest's separate cache
+retains measurements and masks as described in [guest-cache.md](guest-cache.md).
+
+### Pointer input
+
 The view tracks its visible rectangle and passes pointer locations in device
 pixels and wheel motion in points. `ScreenFrames` owns offsets and hover state.
 It writes offsets in points under `inuit.scroll` and style overrides under
@@ -72,6 +100,8 @@ but skips their effects. The host walks from the hit node to the nearest
 ancestor with hover utilities, strips the prefix and asks Crepuscularity
 to resolve the remaining classes once per combination. The reader applies
 that style before text inheritance. Neither the template nor View IR changes.
+
+### The guest interface
 
 A guest calls the core through `inuit-abi`. The crate `inuit-payload` packs it
 as one static library, and `scripts/inuit-payload.sh` turns that into a flat
@@ -327,9 +357,9 @@ with sorted keys and a new `id` for each change.
    shaping of text with OpenType. Pictures are drawn, and a field takes typing
    on macOS and headlessly; a PNG that is interlaced or has 16-bit samples is
    refused by name.
-7. **Keep a steady frame.** Reuse the previous frame's layout and records when
-   a hash of the inputs shows that nothing changed, and cache stable parts of a
-   picture the way WebRender does.
+7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.
+   The guest can reuse an unchanged frame and repaint a damaged region. It
+   does not yet retain subtree layout across data changes.
 
 ## Decisions and open questions
 

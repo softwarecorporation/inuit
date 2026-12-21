@@ -15,9 +15,9 @@ mod pointer;
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Family, Kind, Role, Screen};
 use inuit_core::{read_view_ir, ReadError};
-use inuit_layout::{layout, Layout};
+use inuit_layout::{Layout, LayoutNode, Memo};
 use inuit_core::tree::Image as ScreenImage;
-use inuit_scene::{build, DrawRecord, ImageSource};
+use inuit_scene::{DrawRecord, ImageSource};
 use inuit_text::RgbaPage;
 use inuit_soft::{paint, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
@@ -341,6 +341,84 @@ fn label_of(frame: &Frame<'_>, index: usize) -> String {
         .map_or(String::new(), |child| child.text.to_string())
 }
 
+/// Only the live screen has a fixed template, font set and atlas. A plain
+/// Host can switch all three between calls and always lays out from scratch.
+#[derive(Default)]
+struct Retained {
+    viewport: (f32, f32, f32),
+    nodes: Vec<Saved>,
+    memo: Vec<Memo>,
+    starts: Vec<usize>,
+}
+
+struct Saved {
+    input: inuit_core::Node<'static>,
+    text: String,
+    layout: LayoutNode<'static>,
+    glyphs: Vec<inuit_text::Placed>,
+    records: Vec<DrawRecord>,
+}
+
+// Keep every value used by layout and paint. The text lives in an owned
+// string, and events, paths and classes are read from the new screen.
+fn inputs(node: inuit_core::Node<'_>) -> inuit_core::Node<'static> {
+    inuit_core::Node {
+        classes: &[], text: "", src: "", bind: "", event: "", key: "", path: "", ..node
+    }
+}
+
+impl Retained {
+    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32) {
+        let viewport = (width, height, screen.scale);
+        let count = screen.nodes.len();
+        if self.viewport != viewport || self.nodes.len() != count {
+            self.viewport = viewport;
+            self.nodes.clear();
+            self.memo.clear();
+            self.memo.resize_with(count, Memo::default);
+            self.starts.resize(count, 0);
+            return;
+        }
+        // Parents precede children. Invalidate the path, not sibling rows.
+        for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate() {
+            // A picture may change dimensions without changing its name.
+            let current = inputs(*node);
+            if node.kind != Kind::Image && node.text == old.text
+                && current == (inuit_core::Node { caret: node.caret, ..old.input })
+            {
+                if node.caret == old.input.caret { continue; }
+                self.memo[i].invalidate_caret();
+            } else {
+                self.memo[i] = Memo::default();
+            }
+            let mut at = i;
+            while at != 0 {
+                at = screen.nodes[at].parent as usize;
+                self.memo[at] = Memo::default();
+            }
+        }
+    }
+
+    fn save(&mut self, screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord]) {
+        for (i, (&node, &laid)) in screen.nodes.iter().zip(layout.nodes).enumerate() {
+            if self.memo[i].reused() { continue; }
+            let end = self.starts.get(i + 1).copied().unwrap_or(records.len());
+            let saved = Saved {
+                input: inputs(node),
+                text: node.text.to_owned(),
+                layout: LayoutNode { text: laid.text.map(|t| TextLayout { glyphs: &[], ..t }), ..laid },
+                glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
+                records: records[self.starts[i]..end].to_vec(),
+            };
+            if let Some(slot) = self.nodes.get_mut(i) {
+                *slot = saved;
+            } else {
+                self.nodes.push(saved);
+            }
+        }
+    }
+}
+
 impl Host {
     /// The folder that a screen's pictures are read beside, when their names
     /// are relative. It is the folder of the screen's file.
@@ -409,23 +487,51 @@ impl Host {
         height: f32,
         scale: f32,
     ) -> Result<Frame<'a>, FrameError> {
+        self.make_frame(ir, context, width, height, scale, None)
+    }
+
+    fn make_frame<'a>(
+        &'a mut self,
+        ir: &'a [u8],
+        context: &'a [u8],
+        width: f32,
+        height: f32,
+        scale: f32,
+        mut cache: Option<&mut Retained>,
+    ) -> Result<Frame<'a>, FrameError> {
         let scratch = &mut Scratch::new(&mut *self.arena);
         let screen = read_view_ir(ir, Some(context), scale, scratch)?;
-        let layout = layout(&screen, width * scale, height * scale, &mut Measurer {
+        let mut measurer = Measurer {
             sans: &mut self.sans,
             bold: self.bold.as_mut(),
             mono: self.mono.as_mut(),
             pictures: &mut self.pictures,
             held: screen.images,
             folder: &self.folder,
-        },
-        scratch,
-    )?;
+        };
+        let layout = if let Some(cache) = cache.as_deref_mut() {
+            cache.prepare(&screen, width, height);
+            let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
+                text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, ..t }),
+                ..old.layout
+            }).collect();
+            inuit_layout::layout_cached(&screen, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous)?
+        } else {
+            inuit_layout::layout(&screen, width * scale, height * scale, &mut measurer, scratch)?
+        };
         let records = scratch.alloc_slice::<DrawRecord>(MAX_RECORDS)?;
         // Layout has read every picture a node names, so the pages can be made now.
         let images = pages(screen.images, &self.pictures);
         let mut pictures = Pictures { held: screen.images, read: &self.pictures };
-        let count = build(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records)?;
+        let count = if let Some(cache) = cache {
+            let runs: Vec<_> = cache.nodes.iter().zip(&cache.memo)
+                .map(|(old, memo)| memo.reused().then_some(old.records.as_slice())).collect();
+            let count = inuit_scene::build_cached(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records, &runs, &mut cache.starts)?;
+            cache.save(&screen, &layout, &records[..count]);
+            count
+        } else {
+            inuit_scene::build(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records)?
+        };
         let records = &records[..count];
         let pages = self
             .atlas
@@ -541,6 +647,11 @@ struct Measurer<'h> {
     folder: &'h std::path::Path,
 }
 
+#[cfg(test)]
+thread_local! {
+    static MEASURED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl TextMeasurer for Measurer<'_> {
     fn measure<'a>(
         &mut self,
@@ -551,6 +662,8 @@ impl TextMeasurer for Measurer<'_> {
         max_width: f32,
         scratch: &mut Scratch<'a>,
     ) -> Result<TextLayout<'a>, Full> {
+        #[cfg(test)]
+        MEASURED.with_borrow_mut(|calls| calls.push(text.to_owned()));
         let bucket = weight.max(100).min(900);
         let font = self.font(family, bucket);
         let face = font.face(bucket);
@@ -638,6 +751,7 @@ mod live {
     /// The screen of the window: its host, its documents and the state of its
     /// fields, which the screen keeps.
     pub struct ScreenFrames {
+        retained: Option<Retained>,
         pointer: pointer::Pointer,
         handle: ScreenHandle,
         event: Box<dyn FnMut(&str)>,
@@ -681,6 +795,7 @@ mod live {
                 reveal: None,
             })));
             Ok(Self {
+                retained: Some(Retained::default()),
                 host,
                 ir,
                 context: parse(data)?,
@@ -708,7 +823,7 @@ mod live {
             width: f32,
             height: f32,
             scale: f32,
-            draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
+            draw: &mut dyn FnMut(&Frame<'_>),
         ) -> Result<(), String> {
             let mut refocus = None;
             if let Some(data) = self.handle.0.borrow_mut().data.take() {
@@ -727,8 +842,12 @@ mod live {
                 let context = serde_json::to_vec(&context).map_err(|e| e.to_string())?;
                 let frame = self
                     .host
-                    .frame(&self.ir, &context, width, height, scale)
-                    .map_err(|error| error.to_string())?;
+                    .make_frame(&self.ir, &context, width, height, scale, self.retained.as_mut())
+                    .map_err(|error| {
+                        // A failed frame can have updated only part of the memo.
+                        self.retained = Some(Retained::default());
+                        error.to_string()
+                    })?;
                 self.pointer.clamp(&frame, scale);
                 let mut changed = false;
                 if self.autofocus || refocus.is_some() {
@@ -784,12 +903,7 @@ mod live {
                     continue;
                 }
                 self.caret = caret_rect(&frame);
-                draw(inuit_gpu::Source {
-                    records: frame.records,
-                    masks: &frame.pages,
-                    pictures: &frame.images,
-                    marks: &frame.marks,
-                });
+                draw(&frame);
                 return Ok(());
             }
         }
@@ -813,11 +927,114 @@ mod live {
             input: &[Input],
             draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
         ) -> Result<(), String> {
-            self.show(input, width, height, scale, draw)
+            self.show(input, width, height, scale, &mut |frame| draw(inuit_gpu::Source {
+                records: frame.records,
+                masks: &frame.pages,
+                pictures: &frame.images,
+                marks: &frame.marks,
+            }))
         }
 
         fn caret_rect(&self) -> Option<(f32, f32, f32, f32)> {
             self.caret
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use inuit_window::Key;
+
+        fn screen(template: &str, data: &[u8]) -> ScreenFrames {
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), template, data)
+                .unwrap().on_event(|_| {})
+        }
+
+        // Both atlases see the same sequence, including intermediate focus
+        // frames, so page numbers and mask coordinates must match exactly.
+        fn compare(live: &mut ScreenFrames, full: &mut ScreenFrames, input: &[Input], size: (f32, f32, f32)) -> Vec<String> {
+            full.retained = None;
+            let (w, h, scale) = size;
+            let mut calls = Vec::new();
+            full.show(input, w, h, scale, &mut |expected| {
+                MEASURED.with_borrow_mut(Vec::clear);
+                live.show(input, w, h, scale, &mut |actual| {
+                    assert_eq!(actual.layout, expected.layout);
+                    assert_eq!(tree_json(actual), tree_json(expected));
+                    assert_eq!(actual.records, expected.records);
+                    assert!(software(actual) == software(expected), "pixels differ");
+                }).unwrap();
+                calls = MEASURED.take();
+            }).unwrap();
+            calls
+        }
+
+        #[test]
+        fn companion_remeasures_only_the_changed_row() {
+            let template = include_str!("../../../examples/companion/CompanionScreen.inui");
+            let data = include_bytes!("../../../examples/companion/context.json");
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (390., 844., 2.);
+            compare(&mut live, &mut full, &[], size);
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            for label in ["Ridge map!", "A long label that wraps over several lines and moves the following rows", "Short"] {
+                context["items"][1]["label"] = label.into();
+                let bytes = serde_json::to_vec(&context).unwrap();
+                for s in [&live, &full] { assert!(s.handle().set_data(&bytes).unwrap()); }
+                let calls = compare(&mut live, &mut full, &[], size);
+                assert!(calls.iter().any(|text| text == label));
+                assert!(calls.iter().all(|text| text == label || text == "day_hike"), "{calls:?}");
+            }
+            assert!(compare(&mut live, &mut full, &[], size).is_empty());
+        }
+
+        #[test]
+        fn failed_frame_does_not_publish_partial_layout() {
+            let template = "div\n  span h-1\n    \"{label}\"\n  span\n    \"{other}\"\n";
+            let data = br#"{"label":"tiny","other":"before"}"#;
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (120., 80., 1.);
+            compare(&mut live, &mut full, &[], size);
+            let too_many = json!({"label":"tiny", "other":"x".repeat(MAX_RECORDS + 1)});
+            for s in [&mut live, &mut full] {
+                s.handle().set_data(&serde_json::to_vec(&too_many).unwrap()).unwrap();
+                let error = s.frame(120., 80., 1., &[], &mut |_| panic!("partial draw")).unwrap_err();
+                assert!(error.contains("arena is full"), "{error}");
+                s.handle().set_data(data).unwrap();
+            }
+            compare(&mut live, &mut full, &[], size);
+            for s in [&live, &full] {
+                s.handle().set_data(br#"{"label":"tiny","other":"after"}"#).unwrap();
+            }
+            let calls = compare(&mut live, &mut full, &[], size);
+            assert!(!calls.iter().any(|s| s == "tiny"));
+        }
+
+        #[test]
+        fn panel_edits_match_full_layout_and_paint() {
+            let template = include_str!("../../../examples/panel/Panel.inui");
+            let data = include_bytes!("../../../examples/panel/data.json");
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (360., 192., 2.);
+            compare(&mut live, &mut full, &[], size);
+            for event in [Input::Text("f".into()), Input::Text("é".into()), Input::Key(Key::SelectAll),
+                Input::Marked { text: "ab".into(), selected: 1..2 }, Input::Text("files".into())] {
+                let calls = compare(&mut live, &mut full, &[event], size);
+                assert!(!calls.iter().any(|s| s == "Open file" || s == "Preferences"));
+            }
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            context["query"] = "files".into();
+            context["results"][1] = "Changed".into();
+            for s in [&live, &full] { s.handle().set_data(&serde_json::to_vec(&context).unwrap()).unwrap(); }
+            let calls = compare(&mut live, &mut full, &[], size);
+            assert!(calls.iter().any(|s| s == "Changed"));
+            assert!(calls.iter().all(|s| s == "Changed"), "{calls:?}");
+            compare(&mut live, &mut full, &[Input::Scroll { x: 50., y: 150., dx: 0., dy: 50. }], size);
+            compare(&mut live, &mut full, &[], (150., 180., 1.));
+            context["results"].as_array_mut().unwrap().remove(0);
+            for s in [&live, &full] { s.handle().set_data(&serde_json::to_vec(&context).unwrap()).unwrap(); }
+            compare(&mut live, &mut full, &[], (150., 180., 1.));
         }
     }
 }

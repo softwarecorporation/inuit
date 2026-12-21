@@ -1,7 +1,7 @@
 //! Measures how long each stage of drawing a screen takes.
 //!
 //! ```text
-//! cargo run --release -p inuit --example bench [--write <folder>] [--revision <name>]
+//! cargo run --release -p inuit --example bench -- [--write <folder>] [--revision <name>]
 //! ```
 //!
 //! It prints one JSON object for each measurement: the median and the shortest
@@ -51,8 +51,17 @@ const KEYCAP: Case = Case {
     folder: "examples/keycap",
 };
 
+const PANEL: Case = Case {
+    name: "panel",
+    source: "examples/panel/Panel.inui",
+    context: "examples/panel/data.json",
+    size: (360.0, 192.0),
+    scale: 2.0,
+    folder: "examples/panel",
+};
+
 /// The stages in the order a chart lists them.
-const STAGES: [&str; 9] = ["lower", "read", "layout", "records", "paint", "metal", "gpu", "render", "frame"];
+const STAGES: [&str; 10] = ["lower", "read", "layout", "records", "paint", "metal", "gpu", "render", "frame", "changed"];
 
 /// One measurement: the median and the shortest time of a stage, in
 /// microseconds.
@@ -70,7 +79,7 @@ fn main() {
     let named = args.iter().position(|arg| arg == "--revision").and_then(|at| args.get(at + 1)).cloned();
     let (font, index) = inuit::system_font().expect("a font of the machine");
     let mut measures = Vec::new();
-    for case in [&COMPANION, &KEYCAP] {
+    for case in [&COMPANION, &KEYCAP, &PANEL] {
         measure(case, &font, index, &mut measures);
     }
     for measure in &measures {
@@ -81,11 +90,11 @@ fn main() {
     }
     let Some(folder) = folder else { return };
     let entries = history(&folder, &measures, named.as_deref());
-    for case in [&COMPANION, &KEYCAP] {
+    for case in [&COMPANION, &KEYCAP, &PANEL] {
         let rows: Vec<Measure> = measures.iter().filter(|measure| measure.screen == case.name).cloned().collect();
         let (width, height) = ((case.size.0 * case.scale) as u32, (case.size.1 * case.scale) as u32);
         let title = format!("Time of each stage of drawing the {} screen", case.name);
-        let note = format!("{width} by {height} pixels. Shortest of at least 20 frames, which is the steadiest number on a machine other projects build on.");
+        let note = format!("{width} by {height} pixels. Shortest of at least 20 frames.");
         write(&format!("{folder}/{}.svg", case.name), &chart(&rows, &title, &note));
     }
     write(&format!("{folder}/improvement.svg"), &improvement(&entries));
@@ -188,6 +197,39 @@ fn measure(case: &Case, font: &[u8], index: u32, out: &mut Vec<Measure>) {
         frame.records.len()
     });
     push("frame", &mut times);
+    if case.name != "keycap" {
+        use inuit_window::Frames;
+        let mut changed: serde_json::Value = serde_json::from_str(&context).unwrap();
+        if case.name == "panel" {
+            changed["query"] = "f".into();
+        } else {
+            changed["items"][1]["label"] = "Ridge map!".into();
+        }
+        let changed = serde_json::to_vec(&changed).unwrap();
+        let mut live = inuit::Host::new(font.to_vec(), index).unwrap();
+        live.set_folder(case.folder);
+        let mut screen = inuit::ScreenFrames::new(live, &source, context.as_bytes()).unwrap();
+        let handle = screen.handle();
+        let mut draw = || {
+            let mut count = 0;
+            screen.frame(case.size.0, case.size.1, case.scale, &[], &mut |s| count = s.records.len()).unwrap();
+            count
+        };
+        let original = draw();
+        assert!(handle.set_data(&changed).unwrap());
+        let edited = draw();
+        assert_ne!(original, edited);
+        let (_, times) = time(|times| {
+            let restore = times.len() % 2 == 0;
+            let data = if restore { context.as_bytes() } else { &changed };
+            let started = Instant::now();
+            assert!(handle.set_data(data).unwrap());
+            let count = draw();
+            times.push(started.elapsed().as_secs_f64() * 1e6);
+            assert_eq!(count, if restore { original } else { edited });
+        });
+        out.push(Measure { screen: case.name, stage: "changed", median: times[times.len() / 2], shortest: times[0] });
+    }
     #[cfg(target_os = "macos")]
     {
         metal(&mut host, ir.as_bytes(), context.as_bytes(), case, out);
@@ -316,17 +358,20 @@ fn improvement(entries: &[serde_json::Value]) -> String {
         entries.iter().find(|entry| entry["screen"] == "companion" && entry["stage"] == stage && entry["revision"] == revision).and_then(|entry| entry["min_us"].as_f64())
     };
     let mut revisions: Vec<String> = entries.iter().filter(|entry| entry["screen"] == "companion").filter_map(|entry| entry["revision"].as_str()).map(String::from).collect();
-    revisions.sort();
     revisions.dedup();
-    let (left, top, group, bar, width, height) = (70usize, 64usize, 210usize, 60usize, 720usize, 330usize);
-    let baseline = height - 66;
+    let (left, top, bar, baseline) = (70usize, 64usize, 60usize, 264usize);
+    let group = revisions.len() * bar + 30;
+    let width = (left + stages.len() * group + 20).max(720);
+    let height = baseline + 44 + revisions.len().div_ceil(3) * 22;
     let mut svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}' viewBox='0 0 {width} {height}' font-family='system-ui, sans-serif' font-size='13'><title>How the companion screen improved</title><rect width='{width}' height='{height}' fill='#fff'/><text x='16' y='24' font-size='16' font-weight='600'>How drawing the companion screen changed from one revision to the next</text><text x='16' y='43' fill='#666'>Shortest of at least 20 frames of the companion screen, in microseconds. Each stage is drawn to its own tallest bar.</text>");
     if revisions.is_empty() {
         return svg + "<text x='16' y='90'>No measurements yet.</text></svg>";
     }
     for (which, revision) in revisions.iter().enumerate() {
         let date = entries.iter().find(|entry| entry["revision"] == revision.as_str()).map_or(String::new(), |entry| day(entry["date"].as_str().unwrap_or("")));
-        svg += &format!("<rect x='{}' y='{}' width='12' height='12' fill='{}'/><text x='{}' y='{}' font-size='12'>{revision} on {date}</text>", left + which * 215, height - 32, shade(which), left + which * 215 + 18, height - 21);
+        let x = left + which % 3 * 215;
+        let y = baseline + 34 + which / 3 * 22;
+        svg += &format!("<rect x='{x}' y='{y}' width='12' height='12' fill='{}'/><text x='{}' y='{}' font-size='12'>{} on {date}</text>", shade(which), x + 18, y + 11, escape(revision));
     }
     for (at, stage) in stages.iter().enumerate() {
         let most = revisions.iter().filter_map(|revision| of(stage, revision)).fold(1.0, f64::max);
@@ -372,9 +417,9 @@ fn colour(stage: &str) -> &'static str {
     }
 }
 
-/// One of three shades, for one revision among others.
+/// One shade per revision.
 fn shade(which: usize) -> &'static str {
-    ["#3b6ea5", "#9bb8d4", "#dbe6f0"].get(which).copied().unwrap_or("#eeeeee")
+    ["#3b6ea5", "#9bb8d4", "#dbe6f0", "#c2552f", "#21856b"].get(which).copied().unwrap_or("#eeeeee")
 }
 
 /// A time in microseconds, with a unit a reader can compare.
