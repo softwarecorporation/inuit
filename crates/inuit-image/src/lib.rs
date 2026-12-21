@@ -164,9 +164,9 @@ fn png(bytes: &[u8]) -> Result<Image, ImageError> {
                 [pixel[0], pixel[0], pixel[0], alpha]
             }
             2 => {
-                let see_through = transparency.len() >= 6
-                    && pixel[..3] == transparency[..3];
-                [pixel[0], pixel[1], pixel[2], if see_through { 0 } else { 255 }]
+                let clear = transparency.len() >= 6
+                    && (0..3).all(|channel| u16::from(pixel[channel]) == u16::from_be_bytes([transparency[channel * 2], transparency[channel * 2 + 1]]));
+                [pixel[0], pixel[1], pixel[2], if clear { 0 } else { 255 }]
             }
             3 => {
                 let index = pixel[0] as usize * 3;
