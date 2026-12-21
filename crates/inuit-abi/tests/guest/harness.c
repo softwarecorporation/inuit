@@ -149,13 +149,16 @@ typedef size_t Hidden(uint32_t *records, size_t count, size_t *starts, size_t ru
 typedef int64_t Decimal(const uint8_t *text, size_t len, Word *work, size_t room);
 typedef int64_t Style(const uint8_t *text, size_t len, Word *out, Word *work, size_t room);
 typedef Word Soft(Word left, Word right);
+typedef Word Sized(Word kind, Word bits, Word fixed, Word fixed_bits, Word limit, Word limit_bits, Word content);
+typedef Word Count(Word count);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
-    "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add"
+    "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
+    "inuit-layout-fixed"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -248,6 +251,12 @@ enum { SOFT = 18 };
 static const char *soft_functions[] = {
     "inuit-soft-add", "inuit-soft-take", "inuit-soft-times", "inuit-soft-larger", "inuit-soft-smaller"
 };
+
+// Kind 19 reads one of the helpers of the layout and the token of a gap, with
+// one of ten functions, which the case names. Its case has a loop of its own
+// too, and `functions` holds only the first of its names, so that the kind
+// passes the check.
+enum { LAYOUT = 19 };
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -1023,6 +1032,99 @@ static int soft_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Runs the cases of kind 19 and returns 1 when any of them differs. A case
+// gives the helper asked, its numbers as words, and what the Rust gives: a code
+// of 1 and then the words written, or 0 and nothing. The words lent hold a mark
+// before the call and must still hold it where nothing is written.
+//
+//   0 fixed      a kind and the bits of a number
+//   1 sized      a kind, bits, whether a size is fixed and its bits, whether
+//                there is a limit and its bits, and the bits of the content
+//   2 along, 3 across   the bits of two sizes and an axis
+//   4 width_of, 5 height_of   an axis and two constraints, each a kind and bits
+//   6 limit_of   a kind and the bits of a number
+//   7 gaps       a count
+//   8 clipped    whether there is a clip, four words of clip and four of a
+//                rectangle
+//   9 gap        the length of a token and the token in a block whose size is
+//                a multiple of eight bytes
+static int layout_cases(Span object, Span cases, uint32_t count) {
+    Word (*fixed)(Word, Word, Word *) = load(object, "inuit-layout-fixed");
+    Sized *sized = load(object, "inuit-layout-sized");
+    Word (*along)(Word, Word, Word) = load(object, "inuit-layout-along");
+    Word (*across)(Word, Word, Word) = load(object, "inuit-layout-across");
+    Word (*width_of)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-width-of");
+    Word (*height_of)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-height-of");
+    Word (*limit_of)(Word, Word, Word *) = load(object, "inuit-layout-limit-of");
+    Count *gaps = load(object, "inuit-layout-gaps");
+    Word (*clipped)(Word, const Word *, const Word *, Word *) = load(object, "inuit-layout-clipped");
+    Style *gap_points = load(object, "inuit-style-gap-points");
+    const Word MARK = UINT64_C(0xa5a5a5a5a5a5a5a5);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word helper, words, results;
+        memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
+        memcpy(&words, take(&cases, sizeof words), sizeof words);
+        if (helper > 9 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        Word in[9] = {0};
+        memcpy(in, take(&cases, words * sizeof(Word)), words * sizeof(Word));
+        if (helper == 9) {
+            size_t block = ((size_t)in[0] + 7) & ~(size_t)7;
+            in[8] = (Word)(uintptr_t)take(&cases, block);
+        }
+        memcpy(&results, take(&cases, sizeof results), sizeof results);
+        if (results > 5) fail("a case of kind 19 gives more than five results");
+        Word expected[5] = {MARK, MARK, MARK, MARK, MARK};
+        memcpy(expected, take(&cases, results * sizeof(Word)), results * sizeof(Word));
+        static Word work[64], out[4];
+        uint8_t *copy = NULL;
+        if (helper == 9) {
+            copy = malloc(((size_t)in[0] + 7) & ~(size_t)7);
+            if (!copy) fail("cannot allocate the token");
+            memset(copy, 0, ((size_t)in[0] + 7) & ~(size_t)7);
+            memcpy(copy, (const void *)(uintptr_t)in[8], in[0]);
+        }
+        for (int w = 0; w < 64; ++w) work[w] = MARK;
+        for (int w = 0; w < 4; ++w) out[w] = MARK;
+        Word got[5] = {MARK, MARK, MARK, MARK, MARK};
+        switch (helper) {
+        case 0:
+            got[0] = fixed(in[0], in[1], out);
+            got[1] = out[0];
+            break;
+        case 1: got[0] = sized(in[0], in[1], in[2], in[3], in[4], in[5], in[6]); break;
+        case 2: got[0] = along(in[0], in[1], in[2]); break;
+        case 3: got[0] = across(in[0], in[1], in[2]); break;
+        case 4: width_of(in[0], in[1], in[2], in[3], in[4], out); got[0] = out[0]; got[1] = out[1]; break;
+        case 5: height_of(in[0], in[1], in[2], in[3], in[4], out); got[0] = out[0]; got[1] = out[1]; break;
+        case 6:
+            got[0] = limit_of(in[0], in[1], out);
+            got[1] = out[0];
+            break;
+        case 7: got[0] = gaps(in[0]); break;
+        case 8: clipped(in[0], in + 1, in + 5, out); memcpy(got, out, 4 * sizeof(Word)); break;
+        default:
+            got[0] = gap_points(copy, in[0], out, work, 40);
+            got[1] = out[0];
+            break;
+        }
+        // A code of 0 wrote nothing: the word lent keeps its mark.
+        if ((helper == 0 || helper == 6 || helper == 9) && got[0] == 0) got[1] = MARK;
+        int same = 1;
+        for (Word w = 0; same && w < results; ++w) same = got[w] == expected[w];
+        for (int w = 40; same && w < 64; ++w) same = work[w] == MARK;
+        if (!same && ++differed == 1) {
+            fprintf(stderr, "layout case %u (helper %" PRIu64 "): got %" PRIx64 " %" PRIx64 ", expected %" PRIx64
+                    " %" PRIx64 "\n",
+                    i + 1, helper, got[0], got[1], expected[0], expected[1]);
+        }
+        free(copy);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, LAYOUT, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1043,6 +1145,7 @@ int main(int argc, char **argv) {
     if (kind == DECIMAL) return decimal_cases(read_file(argv[1]), cases, count);
     if (kind == STYLE) return style_cases(read_file(argv[1]), cases, count);
     if (kind == SOFT) return soft_cases(read_file(argv[1]), cases, count);
+    if (kind == LAYOUT) return layout_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
