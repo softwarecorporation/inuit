@@ -113,13 +113,13 @@ A guest calls the core through `inuit-abi`. The crate `inuit-payload` packs it
 as one static library, and `scripts/inuit-payload.sh` turns that into a flat
 payload with a manifest. The payload needs nothing from outside: it has no
 undefined symbol. It is not free of relocations, though. Rust keeps tables of
-pointers in its data, so the payload built on 2026-12-21 holds 1,303 words that
+pointers in its data, so the payload built on 2026-12-21 holds 1,360 words that
 must be set to the payload's base address plus an addend. The manifest lists
 them in a file of pairs for the packager to apply where the payload is bound.
-After that 20,952 bytes can be read-only, and 8 bytes stay writable, which the
-core writes only if it panics, and it is written never to panic.
+After that every byte of the payload can be read-only: the manifest of the
+payload built on 2026-12-21 counts no byte that is written at run time.
 
-Four functions form the interface of a guest, and [`abi.md`](abi.md) publishes
+Five functions form the interface of a guest, and [`abi.md`](abi.md) publishes
 it: the version, the size and the place of every field, the stack a guest must
 lend, and the working memory the screens need. One of them, `inuit_render`, takes
 a structure in the layout of a C structure: the View IR and the JSON object that
@@ -369,18 +369,21 @@ Rover sends: one object, keys sorted, and a new `id` for each.
    states each. A scene can now be described for a device of the guest (see
    "One interface over Metal, Vulkan and the processor"). Still to do: the
    same inside Space's own compositor, and a device there that reads a scene.
-6. **Draw everything a template can describe.** Scrolling, shadows and full
-   shaping of text with OpenType. Pictures are drawn, and a field takes typing
-   on macOS and headlessly; a PNG that is interlaced or has 16-bit samples is
-   refused by name.
+6. **Draw everything a template can describe.** A list scrolls with the wheel
+   and a row is brought into view by its key, pictures are drawn, and a field
+   takes typing on macOS and headlessly. Still to draw: shadows, gradients and
+   the full shaping of text with OpenType, of which pair kerning is applied. A
+   PNG that is interlaced or has 16-bit samples is refused by name.
 7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.
-   The guest can reuse an unchanged frame and repaint a damaged region. It
-   does not yet retain subtree layout across data changes.
+   The guest can reuse an unchanged frame and repaint a damaged region, but
+   does not yet retain subtree layout across data changes. A window drawn
+   with Metal still draws every record of every frame.
 
 ## Decisions and open questions
 
-- **Inuit's own licence is not set.** Every dependency is recorded in
-  `THIRD_PARTY.md`, and each is under MIT, Apache-2.0, ISC or BSD.
+- **Inuit's own code is under the ISC licence**, whose text is in `LICENSE`.
+  Every dependency is recorded in `THIRD_PARTY.md`, and each is under MIT,
+  Apache-2.0, ISC or BSD.
 - **The keycap fixture is pinned to the bytes Space wrote.** Space's CI pins
   `crepus` 0.16.5, whose View IR of `ui/shared/keycap.crepus` is kept as
   `examples/keycap/keycap.v7.json` with the hash Space quoted. The `crepus`

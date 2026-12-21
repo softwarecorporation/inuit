@@ -31,10 +31,6 @@ through the system's own text input, so the input methods of Chinese and
 Japanese work. A script can type into a field headlessly, and each change
 prints a line.
 
-and can paint any list of records with the processor. The
-same screen now shows in a window on macOS, drawn with Metal, and a test
-compares that picture with the picture of the processor, pixel by pixel.
-
 Milestone 3 is in progress. `inuit-gpu` with `--features vulkan` takes the
 same records on Linux and Windows. Both targets have been cross-checked;
 the [pixel tests](crates/inuit-gpu/tests/parity.rs) ran on macOS through
@@ -168,16 +164,22 @@ caller can lend more and ask again.
 
 The best parts not taken yet are these, in the order they matter:
 
-1. **Draw again only what changed**, as Chromium's compositor does with its
-   damage rectangles.
-2. **Keep subtree layout inside a guest** as well as the masks and text
+1. **Draw again only what changed in a window.** The guest repaints a damaged
+   region and a live screen keeps the records of what did not change. A window
+   drawn with Metal still draws every record of every frame, and no painter
+   yet skips a fill that a nearer opaque fill hides, as
+   [Chromium's compositor](docs/research/chromium-viz.md) and Vello do.
+2. **Keep a picture of a part of the screen that did not change**, as WebRender
+   keeps tiles and Core Animation keeps a rasterized layer. The
+   [WebRender study](docs/research/webrender.md) shows how tiles are reused
+   while a list scrolls.
+3. **Keep subtree layout inside a guest** as well as the masks and text
    measurements its [cache](docs/design/guest-cache.md) already keeps.
-3. **Compile shaders when Inuit is built**, as Impeller does, so that no frame
-   waits for a shader compiler.
-4. **Fill solid spans without computing a coverage for each pixel**, as Vello's
-   processor painter does.
-5. **Take the target value apart from the value on screen**, as Core Animation
+4. **Take the target value apart from the value on screen**, as Core Animation
    does, so that an animation keeps time when the program stalls.
+5. **Present through a test, a commit and the event of a page flip**, as the
+   [study of the kernel's display calls](docs/research/linux-drm-compositors.md)
+   describes, where Inuit meets a screen without a compositor.
 
 ## Build and run
 
