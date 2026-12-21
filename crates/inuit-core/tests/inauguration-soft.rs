@@ -1,0 +1,44 @@
+//! Compares the arithmetic of numbers of 32 bits as the Rust does it and as
+//! Inauguration does it in software.
+//!
+//! `inaug/soft.in` gives the sum, the difference, the product, the larger and
+//! the smaller of two numbers of 32 bits from their bits, with whole numbers
+//! alone. When its library is built, it is linked here and each function is
+//! called through C on the same pairs as the Rust operators, over the cases of
+//! `common/soft32.rs`: the numbers at their edges two at a time, the smallest
+//! and the largest numbers with a leading one, and five million pairs from a
+//! fixed seed with neighbours a few steps apart and powers of two close
+//! together. Every bit of every result must be the same, with the NaNs that
+//! operations make, since the Rust and the port run here on the same kind of
+//! machine. Without the library the test prints one line and passes.
+
+#[path = "common/soft32.rs"]
+mod soft32;
+
+use std::path::Path;
+
+#[test]
+fn software_arithmetic_of_32_bits_in_inauguration_matches_rust() {
+    let Some(inaug) = inuit_inaug::soft() else {
+        println!("inauguration: the library of inaug/soft.in is not linked into this test, so nothing was compared. Run sh scripts/inaugurate.sh to build it.");
+        return;
+    };
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/soft.in");
+    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
+    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/soft.in");
+
+    let readers = [inaug.add, inaug.take, inaug.times, inaug.larger, inaug.smaller];
+    let names = ["+", "-", "*", "max", "min"];
+    let (mut pairs, mut calls) = (0, 0);
+    soft32::for_each(1, |pair| {
+        for (asked, expected) in soft32::answers(pair, true).into_iter().enumerate() {
+            let Some(expected) = expected else { continue };
+            // SAFETY: the functions read and write nothing but their arguments.
+            let given = unsafe { readers[asked](pair.left as usize, pair.right as usize) } as u32;
+            assert_eq!(given, expected, "{} on {:08x} and {:08x}", names[asked], pair.left, pair.right);
+            calls += 1;
+        }
+        pairs += 1;
+    });
+    println!("{pairs} pairs of numbers of 32 bits compared and {calls} calls of the arithmetic in software: every bit of every result is the same as the Rust gives.");
+}

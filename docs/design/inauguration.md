@@ -1180,6 +1180,59 @@ cargo test -p inuit-core --test inauguration-style -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-style-guest -j 2 -- --nocapture
 ```
 
+### The arithmetic of numbers of 32 bits moved, in software
+
+The layout of a screen adds, multiplies and compares lengths in numbers of 32
+bits, and a guest without vector registers has no instruction for them. So the
+sum, the difference, the product, the larger and the smaller of two numbers are
+written again in [`inaug/soft.in`](../../inaug/soft.in), on the bits of the
+numbers and with whole numbers alone, bound by
+[`soft.rs`](../../crates/inuit-inaug/src/soft.rs) and compared with the Rust by
+[`inauguration-soft.rs`](../../crates/inuit-core/tests/inauguration-soft.rs).
+The file builds with the compiler installed on this Mac and a guest can run it.
+Inuit still computes with the instructions of the machine.
+
+| Function in `inaug/soft.in` | Takes the bits of | Gives the bits of |
+| --- | --- | --- |
+| `inuit-soft-add` | two numbers | Their sum, as `+` gives it in the Rust. |
+| `inuit-soft-take` | two numbers | The first less the second, as `-` gives it. |
+| `inuit-soft-times` | two numbers | Their product, as `*` gives it. |
+| `inuit-soft-larger` | two numbers | The larger, as `max` gives it: the other one when one is not a number. |
+| `inuit-soft-smaller` | two numbers | The smaller, as `min` gives it. |
+
+Each rounds to the nearest value and, halfway between two, to the one whose last
+bit is 0, as IEEE 754 says. A sum keeps three bits more than it needs and one bit
+for what lies below them, which is enough to round it once. A product of two
+numbers of 24 digits takes 48 digits at most, which a whole number of 64 bits
+holds, so it is rounded once from all its digits. A number that is not a number
+comes back with its bit that marks it quiet set, and the one that is not quiet
+wins when both operands are such numbers. Nothing is allocated and nothing is
+written.
+
+**How it is checked.** The Rust's own operators on numbers of 32 bits are the
+measure. The cases are in
+[`soft32.rs`](../../crates/inuit-core/tests/common/soft32.rs): every pair of
+twenty-eight numbers at the edges, every pair of a smaller set around the
+smallest and the largest numbers with a leading one and the two infinities, and
+five million pairs from a fixed seed: patterns of bits, a number with one a few
+steps away of either sign, and numbers whose powers of two lie within thirty of
+each other, where a difference leaves little and a product lands on the
+smallest numbers. The test compares 5,015,184 pairs and 25,075,920 calls, and
+finds no difference in any bit of any result, with the NaNs that operations
+make, since the Rust and the port run here on the same kind of machine. The
+comparison passes with the installed compiler and with the newer one. Without
+the library the test prints one line and passes.
+
+The comparison found four faults in the first writing of the port: the sum was
+counted in the wrong unit, so that one and one gave a very small number; a
+result just above the smallest number with a leading one came out on the grid
+of the numbers below it; a very wide shift took a value at the half for one
+below it; and a NaN that is not quiet did not win over one that is.
+
+```sh
+cargo test -p inuit-core --test inauguration-soft -j 2 -- --nocapture
+```
+
 ### What Inauguration could not do
 
 **For the Mac it cannot load or store one byte.** These two functions are the
@@ -1431,7 +1484,7 @@ of floats.
   makes a NaN quiet. In a function that takes the bits as integers the compiler
   builds the number of 64 bits from them itself, and such a number stays as it
   is. So 83,808 calls are left out on this Mac, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
-- **Every file builds with it and passes.** The fourteen files of `inaug/`
+- **Every file builds with it and passes.** The fifteen files of `inaug/`
   build, and their comparisons pass on this Mac with the counts that their
   sections give. In the code of the guest they pass for every piece that has
   run there.
@@ -1470,7 +1523,10 @@ In the order in which each blocks the work:
    [`inaug/float.in`](../../inaug/float.in): making a float of a whole number,
    multiplying by ten and dividing by ten are written with whole numbers alone,
    to the last bit. That is what the reader of JSON needs for a number. The
-   arithmetic of layout and of the painter is not.
+   sum, the difference, the product, the larger and the smaller of two numbers
+   of 32 bits are written the same way in [`inaug/soft.in`](../../inaug/soft.in).
+   A quotient is not yet, and the arithmetic of layout and of the painter needs
+   more than these.
 4. **Memory the caller lends**: a way to work in a block of memory that the
    caller gives, with no allocator of the language's own, and to say how much
    was needed when it runs out. The editing of a field and the working memory
@@ -1529,8 +1585,10 @@ newer compiler too and pass on this Mac alone, because the object it writes for
 the guest uses the vector registers. The reader of a decimal, which the class
 names of a style in step 3 need before they can move, is written with whole
 numbers and passes in both. So are the class names that name a leading, a
-border and a radius, which stand on that reader and pass on this Mac. With the
-newer compiler all of them pass in both, as [above](#what-a-newer-compiler-gives). Their Rust stays until the check
+border and a radius, which stand on that reader and pass on this Mac. So is
+the arithmetic of numbers of 32 bits in software, which the layout needs for a
+guest. With the newer compiler all of them pass in both, as
+[above](#what-a-newer-compiler-gives). Their Rust stays until the check
 has passed in the guest itself.
 
 ## How a step is checked
