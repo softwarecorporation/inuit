@@ -329,6 +329,13 @@ classes instead, for example `disabled:bg-[#29293c]`. It takes no focus,
 typing or taps. A host can replay `{"press-down":"save"}` and
 `{"press-up":"save"}` with one `inuit::PressScript` per script.
 
+For a joined choice, use an `hstack gap-0` and give the three buttons
+`rounded-l-[5px]`, `rounded-none` and `rounded-r-[5px]`. `rounded-lg`
+sets all four corners of a box. Insert `t`, `r`, `b`, `l`, `tl`, `tr`, `br`
+or `bl` before the size to set one side or corner. The last class that
+names each corner wins, so `rounded-lg rounded-bl-none` squares only the
+bottom left.
+
 ## Consumers
 
 - **Atlas** uses Inuit for its screens on desktops and phones.

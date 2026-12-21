@@ -180,7 +180,7 @@ pub fn build_cached<'a>(
             push(DrawRecord::fill([rect.x, rect.y, rect.w, rect.h], clip, style.border_color))?;
         } else if let Some(background) = style.background {
             let short = rect.w.min(rect.h) / 2.0;
-            let radius = style.corner_radius.min(short).max(0.0);
+            let radii = style.corners.unwrap_or([style.corner_radius; 4]);
             let border = style.border_width.min(short);
             let visible_border = border > 0.0 && style.border_color & 0xff != 0;
             push(DrawRecord {
@@ -188,7 +188,7 @@ pub fn build_cached<'a>(
                 color: background,
                 rect: [rect.x, rect.y, rect.w, rect.h],
                 clip,
-                detail: [radius; 4],
+                detail: radii.map(|radius| radius.min(short).max(0.0)),
                 extra: if visible_border { style.border_color } else { 0 },
                 border: if visible_border { border } else { 0.0 },
             })?;

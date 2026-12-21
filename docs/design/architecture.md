@@ -208,6 +208,14 @@ Every visible thing becomes one `DrawRecord`. A record is one of three kinds.
 - A picture is copied out of a page of pixels into a rectangle, and its corners
   are rounded.
 
+Native 0.7 supplies one `cornerRadius` and keeps `rounded-t-lg` and other
+directional utilities in `style.classes`. The reader applies each style's
+classes in order, starting with the base and then the state overrides. A
+side or corner class leaves the other corners alone. On an otherwise unstyled
+button it leaves them square. Rectangle records store the radii clockwise
+from the top left, each capped at half the shorter side. A picture record
+uses its detail words for source coordinates and keeps one uniform radius.
+
 Each record also names the rectangle it is confined to. Nothing is drawn outside
 it, so a box that cuts off its content is honoured by every backend in the same
 way.

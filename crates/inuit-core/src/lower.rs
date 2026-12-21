@@ -852,11 +852,15 @@ impl<'a> Lower<'a> {
         let Some(number) = value.num() else {
             return Err(ReadError::BadField { at, field: "a length" });
         };
-        let length = (number as f32) * self.scale;
+        self.pixels(number as f32, at).map(Some)
+    }
+
+    fn pixels(&self, points: f32, at: u32) -> Result<f32, ReadError> {
+        let length = points * self.scale;
         if !length.is_finite() || length < 0.0 {
             return Err(ReadError::BadField { at, field: "a length" });
         }
-        Ok(Some(length))
+        Ok(length)
     }
 
     fn factor(&self, value: Json<'a>, field: &'static str, at: u32) -> Result<f32, ReadError> {
@@ -866,6 +870,34 @@ impl<'a> Lower<'a> {
             return Err(ReadError::BadField { at, field });
         }
         Ok(factor)
+    }
+
+    // View IR retains directional utilities only in the ordered class list.
+    // A later uniform utility resets all four, regardless of JSON field order.
+    fn corners(&self, style: &mut Style, source: Json<'a>, at: u32) -> Result<bool, ReadError> {
+        let uniform = self.length(source.field("cornerRadius"), at)?;
+        let mut rounded = uniform.is_some();
+        if let Some(radius) = uniform {
+            style.corner_radius = radius;
+            style.corners = None;
+        }
+        for class in source.field("classes").map(Json::arr).unwrap_or(&[]) {
+            let Some((mask, points)) = class.str().and_then(rounding) else { continue };
+            let radius = self.pixels(points, at)?;
+            rounded = true;
+            if mask == 0b1111 {
+                style.corner_radius = radius;
+                style.corners = None;
+                continue;
+            }
+            let corners = style.corners.get_or_insert([style.corner_radius; 4]);
+            for (i, corner) in corners.iter_mut().enumerate() {
+                if mask & (1 << i) != 0 {
+                    *corner = radius;
+                }
+            }
+        }
+        Ok(rounded)
     }
 
     /// The style of a node, in device pixels, with Inuit's defaults where the
@@ -882,13 +914,16 @@ impl<'a> Lower<'a> {
         let mut named = Inherited::default();
         // Apply host overrides last, before defaults and text inheritance.
         let mut padded = false;
+        let sources = core::iter::once(base).chain(overrides.into_iter().flatten());
         let mut rounded = false;
-        for (source, field) in core::iter::once(base).chain(overrides.into_iter().flatten()).flat_map(|source| {
+        for source in sources.clone() {
+            rounded |= self.corners(&mut style, source, at)?;
+        }
+        for (source, field) in sources.flat_map(|source| {
             source.fields().iter().map(move |field| (source, field))
         }) {
             let name = field.key;
             padded |= name.starts_with("padding");
-            rounded |= name == "cornerRadius";
             let value = field.value;
             let length = |this: &Self, value: Json<'a>| {
                 this.length(Some(value), at).map(|length| length.unwrap_or(0.0))
@@ -979,7 +1014,7 @@ impl<'a> Lower<'a> {
                     named.color = Some(style.color);
                 }
                 b"backgroundColor" => style.background = Some(color(value)?),
-                b"cornerRadius" => style.corner_radius = length(self, value)?,
+                b"cornerRadius" => {}
                 b"borderWidth" => style.border_width = length(self, value)?,
                 b"borderColor" => style.border_color = color(value)?,
                 b"flexGrow" => style.flex_grow = factor(self, value)?,
@@ -1062,6 +1097,40 @@ impl<'a> Lower<'a> {
             None => Err(ReadError::BadField { at, field: "a size" }),
         }
     }
+}
+
+/// Crepuscularity Native 0.7's radius scale. Bit zero is top left, then clockwise.
+fn rounding(class: &str) -> Option<(u8, f32)> {
+    if class == "rounded" {
+        return Some((0b1111, 6.0));
+    }
+    let name = class.strip_prefix("rounded-")?;
+    let (mask, size) = match name.split_once('-') {
+        Some(("t", size)) => (0b0011, size),
+        Some(("r", size)) => (0b0110, size),
+        Some(("b", size)) => (0b1100, size),
+        Some(("l", size)) => (0b1001, size),
+        Some(("tl", size)) => (0b0001, size),
+        Some(("tr", size)) => (0b0010, size),
+        Some(("br", size)) => (0b0100, size),
+        Some(("bl", size)) => (0b1000, size),
+        _ => (0b1111, name),
+    };
+    let radius = match size {
+        "none" => 0.0,
+        "sm" => 2.0,
+        "md" => 6.0,
+        "lg" => 8.0,
+        "xl" => 12.0,
+        "2xl" => 16.0,
+        "3xl" => 24.0,
+        "full" => 9999.0,
+        _ => {
+            let value = size.strip_prefix('[')?.strip_suffix(']')?;
+            value.strip_suffix("px").unwrap_or(value).parse::<f32>().ok().filter(|v| v.is_finite())?
+        }
+    };
+    Some((mask, radius))
 }
 
 /// Writes a whole number as text in the arena.
@@ -1236,6 +1305,27 @@ mod tests {
         assert_eq!(screen.pressable(1), None);
         assert_eq!(screen.nodes[2].style.background, Some(0x333333ff));
         assert_eq!(screen.pressable(2), Some(2));
+    }
+
+    #[test]
+    fn corner_classes_are_applied_in_order_and_scaled_once() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"stack","axis":"row","style":{"classes":["rounded-t-lg","rounded-b-sm","rounded-tr-[3.5px]","rounded-bl-none"]}},
+            {"kind":"button","style":{"classes":["rounded-l-lg"]}},
+            {"kind":"button","style":{"classes":["rounded-none"]}},
+            {"kind":"button","style":{"classes":["rounded-r-lg"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["rounded-tl-xl","rounded-md","rounded-br-none"],"cornerRadius":6}}
+        ]}"#;
+        let screen = read(ir, "{}", 2.0);
+        let radii = |i: usize| {
+            let style = screen.nodes[i].style;
+            style.corners.unwrap_or([style.corner_radius; 4])
+        };
+        assert_eq!(radii(1), [16., 7., 4., 0.]);
+        assert_eq!(radii(2), [16., 0., 0., 16.]);
+        assert_eq!(radii(3), [0.; 4]);
+        assert_eq!(radii(4), [0., 16., 16., 0.]);
+        assert_eq!(radii(5), [12., 12., 0., 12.]);
     }
 
     #[test]

@@ -48,6 +48,16 @@ fn draw(context: &str) -> (Screen<'static>, Layout<'static>, Vec<DrawRecord>) {
 }
 
 #[test]
+fn a_pressed_input_records_corner_radii_clockwise_from_top_left() {
+    let (_, _, records) = draw(r#"{"inuit":{"pressed":{"screen/#0":{
+        "classes":["rounded-tl-[3px]","rounded-tr-md","rounded-br-full","rounded-bl-none"]
+    }}}}"#);
+    let input = &records[1];
+    assert_eq!(input.op, op::RECT);
+    assert_eq!(input.detail, [3.0, 6.0, 15.0, 0.0]);
+}
+
+#[test]
 fn a_caret_and_a_selection_are_drawn_as_records_over_the_field() {
     let (_, layout, records) = draw(r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2,"anchor":0,"marked":[0,2]}}}}"##);
     let caret = layout.nodes[1].caret.unwrap();
