@@ -272,7 +272,9 @@ impl Fields {
             }
             Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_))
             | Input::PressDown(..) | Input::PressUp(..)
-            | Input::Tap(..) | Input::Drag(..) | Input::Hover(_) | Input::Scroll { .. } => return Ok(None),
+            | Input::Tap(..) | Input::Drag(..) | Input::Hover(_) | Input::Scroll { .. } | Input::FingerScroll { .. } => {
+                return Ok(None)
+            }
         }
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
         focused.marked = None;

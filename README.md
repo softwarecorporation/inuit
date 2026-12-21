@@ -387,6 +387,14 @@ must answer the keyboard before then calls `screen.apply(&input)` and reads
 `needs_frame` returns true until the next frame is drawn. A tap, a drag or a
 scroll needs the drawn screen and is refused.
 
+A finger that scrolls sends `Input::FingerScroll { x, y, dx, dy }`, with the
+place of the finger in device pixels and its movement in points. The list under
+the finger scrolls as it does for a wheel, but no row is marked as hovered
+where the finger is, a row that was hovered no longer is, and the press the
+finger began ends without a tap. Lifting the finger after a scroll hovers
+nothing. A finger that holds a row does hover it, as a mouse does, and the view
+clears that row with `Input::Hover(None)`.
+
 To record a shortcut, call `handle.capture_next_key()` when recording starts.
 The next press sends just its key line, for example `{"key":"x","type":"key"}`.
 It neither types nor runs a command. A modifier alone keeps recording armed.

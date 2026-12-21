@@ -73,6 +73,12 @@ pub enum Input {
     Hover(Option<(f32, f32)>),
     /// Device-pixel location and movement of the viewport in points.
     Scroll { x: f32, y: f32, dx: f32, dy: f32 },
+    /// A finger dragged the content under it, as a list scrolls under a finger:
+    /// the place is in device pixels and the movement in points, as for
+    /// [`Self::Scroll`]. A finger is no pointer. No row is marked as hovered
+    /// where it is, a row that was hovered no longer is, and a press the
+    /// finger began ends without a tap.
+    FingerScroll { x: f32, y: f32, dx: f32, dy: f32 },
     /// Text to put in place of the selection, or at the caret: typed on the
     /// keyboard, or confirmed by an input method.
     Text(String),
