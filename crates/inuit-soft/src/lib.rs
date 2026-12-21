@@ -170,26 +170,67 @@ fn inside(clip: [f32; 4], cx: f32, cy: f32) -> bool {
 fn paint_rect(record: &DrawRecord, region: Region, target: &mut Target<'_>) {
     let (x0, y0, x1, y1) = bounds(record, target, region);
     let border = record.border;
-    let [x, _, width, _] = record.rect;
-    let inset = record.detail.into_iter().fold(border.max(0.0), f32::max);
-    let left = x0.max(ceil(x + inset) as i32).max(ceil(record.clip[0]) as i32);
-    let right = x1.min(floor(x + width - inset) as i32).min(floor(record.clip[0] + record.clip[2]) as i32);
-    let opaque = alpha(record.color) == 255 && right.saturating_sub(left) >= 8;
+    let [x, y, width, _] = record.rect;
+    let inset = border.max(0.0);
+    // The widest corner. On a row between the corners the edges of the
+    // rectangle are straight, so the row is solid from one edge to the other
+    // and only a border is drawn pixel by pixel. On a row that meets a corner
+    // the solid part starts a radius in, as it did before.
+    let widest = record.detail.into_iter().fold(0.0, f32::max);
+    let radius = widest.min(width * 0.5).min(record.rect[3] * 0.5).max(0.0);
+    let opaque = alpha(record.color) == 255;
     let pixel = record.color.rotate_right(8).to_le_bytes();
+    let (clip_left, clip_right) = (ceil(record.clip[0]) as i32, floor(record.clip[0] + record.clip[2]) as i32);
     for py in y0..y1 {
+        let cy = py as f32 + 0.5;
+        let straight = cy >= y + radius && cy <= y + record.rect[3] - radius;
+        let reach = if straight { inset } else { inset.max(widest) };
+        let left = x0.max(ceil(x + reach) as i32).max(clip_left);
+        let right = x1.min(floor(x + width - reach) as i32).min(clip_right);
         // Within each half of a row distance decreases towards the centre.
         // Check both ends with the same arithmetic as the edge pixels, even
         // for fractional borders and different radii on the two halves.
         let solid = |px: i32| {
-            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
-            inside(record.clip, cx, cy) && distance(cx, cy, record.rect, record.detail) + border.max(0.0) <= -0.5
+            let cx = px as f32 + 0.5;
+            inside(record.clip, cx, cy) && edge(cx, cy, record.rect, record.detail, inset) == 255
         };
         let mut middle = x1..x1;
-        if opaque && solid(left) && solid(right - 1) {
+        if opaque && right.saturating_sub(left) >= 8 && solid(left) && solid(right - 1) {
+            middle = left..right;
+            if !straight {
+                // The row meets a corner. Nearer the centre than the arc of the
+                // corner the row is solid as well: the arc leaves it solid a
+                // radius in only at the row of the corner's centre.
+                let [left_top, right_top, right_bottom, left_bottom] = record.detail;
+                let upper = cy < y + record.rect[3] * 0.5;
+                let (left_radius, right_radius) = if upper { (left_top, right_top) } else { (left_bottom, right_bottom) };
+                let limit = record.rect[3].min(width) * 0.5;
+                let (left_radius, right_radius) = (left_radius.min(limit).max(0.0), right_radius.min(limit).max(0.0));
+                // Inside a border the solid part ends a border short of the arc.
+                let reach = |radius: f32| {
+                    let centre_y = if upper { y + radius } else { y + record.rect[3] - radius };
+                    let (short, away) = (radius - inset - 0.5, cy - centre_y);
+                    short * short - away * away
+                };
+                let left_reach = reach(left_radius);
+                if left_reach > 0.0 {
+                    // A pixel of margin keeps rounding on the side of the exact path.
+                    let at = ceil(x + left_radius + sqrt(left_reach)) as i32 + 1;
+                    if at < middle.start && solid(at) {
+                        middle.start = at;
+                    }
+                }
+                let right_reach = reach(right_radius);
+                if right_reach > 0.0 {
+                    let at = floor(x + width - right_radius - sqrt(right_reach)) as i32 - 1;
+                    if at > middle.end && solid(at - 1) {
+                        middle.end = at;
+                    }
+                }
+            }
             let row = py as usize * target.stride;
-            if let Some(span) = target.pixels.get_mut(row + left as usize * 4..row + right as usize * 4) {
+            if let Some(span) = target.pixels.get_mut(row + middle.start as usize * 4..row + middle.end as usize * 4) {
                 span.as_chunks_mut::<4>().0.fill(pixel);
-                middle = left..right;
             }
         }
         for px in (x0..middle.start).chain(middle.end..x1) {
@@ -197,21 +238,58 @@ fn paint_rect(record: &DrawRecord, region: Region, target: &mut Target<'_>) {
             if !inside(record.clip, cx, cy) {
                 continue;
             }
-            let d = distance(cx, cy, record.rect, record.detail);
-            let fill = coverage(d);
+            let fill = edge(cx, cy, record.rect, record.detail, 0.0);
             if fill == 0 {
                 continue;
             }
-            let ring = if border > 0.0 { fill - coverage(d + border) } else { 0 };
-            let inner = fill - ring;
-            if inner > 0 {
-                blend(target, px, py, record.color, inner);
+            // The ring is the part that the border covers: the fill shows inside it.
+            let ring = if border > 0.0 { fill - edge(cx, cy, record.rect, record.detail, border) } else { 0 };
+            if ring < fill {
+                blend(target, px, py, record.color, fill - ring);
             }
             if ring > 0 {
                 blend(target, px, py, record.extra, ring);
             }
         }
     }
+}
+
+/// How much of a pixel a surface covers, from 0 to 255, at the point `px` and
+/// `py`: the same number as `coverage` of the `distance` of the point, moved
+/// inwards by `inset` as the inside edge of a border is.
+///
+/// Most pixels beside an edge are surely inside or surely outside. Their
+/// distance is compared through its square, which needs no square root. Only a
+/// pixel that the edge truly cuts is given the square root, by the two public
+/// functions that the shader mirrors.
+fn edge(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4], inset: f32) -> u32 {
+    let [x, y, w, h] = rect;
+    let (half_w, half_h) = (w * 0.5, h * 0.5);
+    let (middle_x, middle_y) = (x + half_w, y + half_h);
+    let radius = if px < middle_x {
+        if py < middle_y { radii[0] } else { radii[3] }
+    } else if py < middle_y {
+        radii[1]
+    } else {
+        radii[2]
+    };
+    let radius = radius.min(half_w).min(half_h).max(0.0);
+    let across = (px - middle_x).abs() - (half_w - radius);
+    let down = (py - middle_y).abs() - (half_h - radius);
+    // The part of the distance that needs no square root, which is never positive.
+    let flat = across.max(down).min(0.0);
+    let squared = across.max(0.0) * across.max(0.0) + down.max(0.0) * down.max(0.0);
+    // A margin keeps a pixel exactly on a threshold on the exact path.
+    const MARGIN: f32 = 0.001;
+    let whole = radius - 0.5 - inset - flat - MARGIN;
+    if whole >= 0.0 && squared <= whole * whole {
+        return 255;
+    }
+    let empty = radius + 0.5 + 0.5 / 255.0 + MARGIN - inset - flat;
+    if squared >= empty * empty {
+        return 0;
+    }
+    coverage(distance(px, py, rect, radii) + inset)
 }
 
 fn paint_blit(record: &DrawRecord, pages: &impl PageSource, region: Region, target: &mut Target<'_>) {
@@ -262,7 +340,7 @@ fn paint_image(record: &DrawRecord, pages: &impl PageSource, region: Region, tar
             }
             let color = (u32::from(red) << 24) | (u32::from(green) << 16) | (u32::from(blue) << 8) | u32::from(alpha);
             // The corners of the picture are rounded like a box's.
-            blend(target, px, py, color, coverage(distance(cx, cy, record.rect, [record.border; 4])));
+            blend(target, px, py, color, edge(cx, cy, record.rect, [record.border; 4], 0.0));
         }
     }
 }
@@ -275,6 +353,11 @@ fn blend(target: &mut Target<'_>, px: i32, py: i32, color: u32, strength: u32) {
     }
     let at = py as usize * target.stride + px as usize * 4;
     let Some(pixel) = target.pixels.get_mut(at..at + 4) else { return };
+    if strength == 255 {
+        // A pixel that the colour covers whole is the colour itself.
+        pixel.copy_from_slice(&color.rotate_right(8).to_le_bytes());
+        return;
+    }
     let keep = 255 - strength;
     let rgb = color & 0xffff_ff00;
     // The bytes of a pixel are blue, green and red; a colour is `0xRRGGBBAA`.

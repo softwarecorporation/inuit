@@ -213,7 +213,10 @@ The processor's painter is the twin of the graphics-processor shader. The
 distance from a point to a rounded rectangle and the coverage of a pixel are
 one function each, written to agree with the same two functions in the shader. A
 test compares the two pictures on the keycap and on the companion screen, and
-allows a difference of four levels in a channel.
+allows a difference of four levels in a channel. [The rules of the
+painter](painter.md) say how it fills a row at once and decides most pixels
+beside an edge without a square root, and a test compares the result with the
+plain formula at every pixel.
 
 The owner asked for the lowest layer that exists on each system, with as few
 abstractions as possible. Inuit follows that rule in this order.
