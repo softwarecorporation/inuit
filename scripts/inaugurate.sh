@@ -17,6 +17,10 @@
 # 0.9.322 has it not: the first that has it is on the branch
 # `inuit-compiler-f32-c-abi` of Inauguration. A compiler that cannot read the
 # type passes such a file over, with a message, and compiles the others.
+#
+# A test calls the functions of `inaug/math.in` with numbers of 32 bits. That
+# needs the revision `cdfa540f` on the same branch, the first that passes such a
+# number to and from C in a register of floats.
 set -eu
 cd "$(dirname "$0")/.."
 

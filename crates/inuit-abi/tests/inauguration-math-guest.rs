@@ -2,9 +2,10 @@
 //! arithmetic of the Rust over the cases that the Mac test reads too.
 //!
 //! `inaug/math.in` needs no memory, no data and nothing lent, except four words
-//! where two of its functions write a rectangle. Each of its eleven functions
-//! takes the 32 bits of its numbers as integers and gives the 32 bits of its
-//! results as integers. The harness calls them on the same bits as the Rust
+//! where two of its functions write a rectangle. The harness calls its eleven
+//! functions whose names end in `-bits`: each takes the 32 bits of its numbers
+//! as integers and gives the 32 bits of its results as integers. It calls them
+//! on the same bits as the Rust
 //! and demands that every bit of every result, and of every word written, is
 //! the same, and that nothing is written when two rectangles do not meet. The
 //! harness loads the object whole, so its fixed-distance calls stay intact.
@@ -44,19 +45,20 @@ fn cases() -> Vec<u8> {
     // The Rust and the guest's code run here on two kinds of machine, which give
     // different bits to a NaN that an operation makes.
     let count = rects::for_each(EVERY, false, |case| {
-        let (ask, inputs): (u8, &[u32]) = match &case.ask {
-            Ask::Clamp(values) => (0, values),
-            Ask::Floor(value) => (1, std::slice::from_ref(value)),
-            Ask::Ceil(value) => (2, std::slice::from_ref(value)),
-            Ask::Round(value) => (3, std::slice::from_ref(value)),
-            Ask::Sqrt(value) => (4, std::slice::from_ref(value)),
-            Ask::Right(values) => (5, values),
-            Ask::Bottom(values) => (6, values),
-            Ask::Empty(values) => (7, values),
-            Ask::Contains(values) => (8, values),
-            Ask::Meet(values) => (9, values),
-            Ask::Inflate(values) => (10, values),
+        let ask = match &case.ask {
+            Ask::Clamp(_) => 0,
+            Ask::Floor(_) => 1,
+            Ask::Ceil(_) => 2,
+            Ask::Round(_) => 3,
+            Ask::Sqrt(_) => 4,
+            Ask::Right(_) => 5,
+            Ask::Bottom(_) => 6,
+            Ask::Empty(_) => 7,
+            Ask::Contains(_) => 8,
+            Ask::Meet(_) => 9,
+            Ask::Inflate(_) => 10,
         };
+        let inputs = case.ask.inputs();
         bytes.push(ask);
         bytes.extend([0; 7]);
         let mut all = [0u64; 8];

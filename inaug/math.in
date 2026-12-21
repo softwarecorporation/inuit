@@ -6,19 +6,19 @@
 // its edges, with a point and with another rectangle. A rectangle is four
 // numbers of 32 bits: the top left corner and the size.
 //
-// This file needs a compiler that has the type `f32`. Inauguration 0.9.322 has
-// it not: the first that has it is on the branch `inuit-compiler-f32-c-abi` of
-// Inauguration. There a number of 32 bits is computed and rounded as the `f32`
-// of the Rust is, to the last bit.
+// This file needs a compiler that has the type `f32` and passes a number of
+// it to and from C in a register of floats. Inauguration 0.9.322 has neither:
+// the first that has both is the revision `cdfa540f` on the branch
+// `inuit-compiler-f32-c-abi` of Inauguration. There a number of 32 bits is
+// computed and rounded as the `f32` of the Rust is, to the last bit.
 //
 // The functions are written as the Rust writes them, with numbers of the type
-// `f32` going in and coming out. That compiler does not yet pass such a number
-// to and from C in a float register. So each function has a second one beside
-// it, whose name ends in `-bits`: it takes the 32 bits of each number as an
-// integer and gives the 32 bits of each result as an integer. Those are the
-// functions a test calls through C. Everything else is an integer of 64 bits,
-// and nothing is allocated or written except through a pointer the caller
-// lends.
+// `f32` going in and coming out, and a test on the Mac calls them through C
+// that way. Each has a second one beside it, whose name ends in `-bits`: it
+// takes the 32 bits of each number as an integer and gives the 32 bits of each
+// result as an integer. The harness of the guest calls those, since it passes
+// whole numbers alone. Everything else is an integer of 64 bits, and nothing is
+// allocated or written except through a pointer the caller lends.
 
 // Clamps `value` between `low` and `high`. A number that is not a number
 // compares with nothing, so it comes back as it is.

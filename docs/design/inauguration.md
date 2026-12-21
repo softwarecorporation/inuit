@@ -122,7 +122,9 @@ A file that uses the type `f32` needs a compiler that has it. Inauguration
 branch `inuit-compiler-f32-c-abi` of Inauguration. A compiler that cannot read
 the type passes such a file over, with a message, and compiles the others. So
 [`inaug/math.in`](../../inaug/math.in) is built only where that compiler, or a
-later one, is on the PATH.
+later one, is on the PATH. Its functions are called with numbers of 32 bits,
+which needs the revision `cdfa540f` on the same branch, the first that passes
+such a number to and from C in a register of floats.
 
 The crate [`inuit-inaug`](../../crates/inuit-inaug/src/lib.rs) binds the
 libraries to Rust. Each file of `inaug/` is one library, and its binding is a
@@ -749,37 +751,43 @@ its edges, with a point and with another rectangle, are written again in
 [`inauguration-math.rs`](../../crates/inuit-core/tests/inauguration-math.rs).
 
 This is the first piece that needs a compiler newer than the one installed on
-this Mac. Inauguration `0.9.322` has no type for a number of 32 bits and refuses
-the file. The revision `0ed6b598`, on the branch `inuit-compiler-f32-c-abi` of
-Inauguration, has the type `f32` and computes with it as the `f32` of the Rust
-does, to the last bit. [`scripts/inaugurate.sh`](../../scripts/inaugurate.sh)
+this Mac, and the first whose functions are called with numbers of 32 bits. On
+this Mac alone it passes: the object the compiler writes for the guest uses the
+vector registers that Space's guest has none of, as below. Inauguration
+`0.9.322` has no type for a number of 32 bits and refuses the file. The
+revision `0ed6b598`, on the branch `inuit-compiler-f32-c-abi` of Inauguration,
+has the type `f32` and computes with it as the `f32` of the Rust does, to the
+last bit. [`scripts/inaugurate.sh`](../../scripts/inaugurate.sh)
 compiles each file with the compiler it finds. When that compiler cannot read
 the type, it passes this file over with a message and compiles the others, so
 the pieces written before still build with `0.9.322`.
 
 The functions are written as the Rust writes them, with numbers of the type
-`f32` going in and coming out. That revision does not yet pass such a number to
-and from C in a float register. So each function has a second one beside it,
-whose name ends in `-bits`: it takes the 32 bits of each number as an integer
-and gives the 32 bits of each result as an integer. These are the functions a
-test calls through C. A rectangle comes out in four words of eight bytes.
+`f32` going in and coming out, and the test on this Mac calls them through C
+that way, with `extern "C"`. That needs the revision `cdfa540f` on the same
+branch, the first that passes such a number to and from C in a register of
+floats. Each function has a second one beside it, whose name ends in `-bits`:
+it takes the 32 bits of each number as an integer and gives the 32 bits of each
+result as an integer. The harness of the guest calls those, because it passes
+whole numbers alone. A rectangle comes out in four words of eight bytes.
 
-| Function in `inaug/math.in` | Takes the bits of | Gives the bits of |
+| Function in `inaug/math.in` | Takes | Gives |
 | --- | --- | --- |
-| `inuit-math-clamp-bits` | a value, a lower and a higher bound | The value between the two bounds. A NaN comes back as it is. |
-| `inuit-math-floor-bits` | a value | The largest whole number not greater than it. |
-| `inuit-math-ceil-bits` | a value | The smallest whole number not less than it. |
-| `inuit-math-round-bits` | a value | The nearest whole number. Halfway cases go away from zero. |
-| `inuit-math-sqrt-bits` | a value | The square root, and zero for a value that is not above zero. |
-| `inuit-math-right-bits`, `inuit-math-bottom-bits` | a corner and a size | The edge on the right, and the edge at the bottom. |
-| `inuit-math-is-empty-bits` | a size | 1 when the rectangle has no area, and 0. |
-| `inuit-math-contains-bits` | a corner, a size and a point | 1 when the point is inside the rectangle, and 0. |
-| `inuit-math-intersect-bits` | two rectangles | 1 and the part they share in four words, or 0 and nothing written. |
-| `inuit-math-inflated-bits` | a rectangle and two amounts | The rectangle grown by the amounts on every side, in four words. |
+| `inuit-math-clamp` | a value, a lower and a higher bound | The value between the two bounds. A NaN comes back as it is. |
+| `inuit-math-floor` | a value | The largest whole number not greater than it. |
+| `inuit-math-ceil` | a value | The smallest whole number not less than it. |
+| `inuit-math-round` | a value | The nearest whole number. Halfway cases go away from zero. |
+| `inuit-math-sqrt` | a value | The square root, and zero for a value that is not above zero. |
+| `inuit-math-right`, `inuit-math-bottom` | a corner and a size | The edge on the right, and the edge at the bottom. |
+| `inuit-math-is-empty` | a size | 1 when the rectangle has no area, and 0. |
+| `inuit-math-contains` | a corner, a size and a point | 1 when the point is inside the rectangle, and 0. |
+| `inuit-math-intersect` | two rectangles | 1 and the part they share in four words, or 0 and nothing written. |
+| `inuit-math-inflated` | a rectangle and two amounts | The rectangle grown by the amounts on every side, in four words. |
 
 **How it is checked.** The Rust's own arithmetic on numbers of 32 bits is the
-measure: each function is called on the same bits and every bit of each result
-must be the same. The test compares 15,719,382 calls and finds no difference:
+measure: each function is called with the same numbers and every bit of each
+result must be the same. The test compares 15,635,574 calls through C and
+finds no difference:
 
 - twenty-eight numbers at the edges: zero of both signs, one, a half, a tenth,
   the numbers around which rounding to a whole number or to 32 bits changes
@@ -804,6 +812,19 @@ when an infinity meets the opposite infinity in a sum or in the steps of the
 square root, is compared only where the Rust and the port run on the same kind of
 machine. A NaN that `clamp` hands back as it is is compared everywhere.
 
+A third kind of case is left out on this Mac alone, and it is a gap in
+Inauguration `cdfa540f`. The entry of a function changes each number of 32 bits
+into one of 64 bits, and its exit changes the result back, and each change
+makes a NaN that is not quiet into one that is quiet. The Rust hands such a
+number back as it is, and makes it the result of an operation on it and another
+number that is not a number. The port has made it quiet before the operation,
+so the operation gives the other number instead. So 83,808 calls are left out:
+those where such a number comes out, and those where one goes in and a number
+that is not a number comes out. The smallest example is under [What a newer
+compiler gives](#what-a-newer-compiler-gives). The test of the guest compares
+them through the functions that take the bits as integers, which keep such a
+number as it is.
+
 The comparison found two faults in the first writing of the port. One was a
 change of sign written as a subtraction from zero, which gives a positive zero
 where the Rust gives a negative one; the sign bit is now turned over. The other
@@ -818,10 +839,11 @@ newer compiler writes them for `x86_64-unknown-none`, in
 It uses the harness under
 [The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
 reads a case of this piece in its kind 14. One case in a hundred of those drawn
-from the seed is read. The harness runs on this Mac through Rosetta, so the Rust
-and the code of the guest run there on two kinds of machine: the cases whose
-result is a NaN that was made are left out, as above. All 223,453 cases run with
-no difference. When the compiler the test finds cannot read the type `f32`, it
+from the seed is read. The harness calls the eleven functions whose names end
+in `-bits`, so no case is left out on that side. It runs on this Mac through
+Rosetta, so the Rust and the code of the guest run there on two kinds of
+machine: the cases whose result is a NaN that was made are left out, as above.
+All 223,453 cases run with no difference. When the compiler the test finds cannot read the type `f32`, it
 prints one line and passes.
 
 This object uses the vector registers, which Space's guest has none of. So this
@@ -1091,7 +1113,32 @@ follows was tried on Inuit's own files with that build.
   objects it writes for `x86_64-unknown-none`, the ten comparisons give the same
   counts and no difference.
 
-Three things are still open in that revision, and none of them is new:
+The revision `cdfa540f`, the second on that branch, was built under the same
+folder. It passes a number of 32 bits between native code and C in a register
+of floats.
+
+- **A function of `inaug/math.in` is called from Rust as the function of the
+  Rust is**, through `extern "C"`, with a number of 32 bits as each argument and
+  as the result. That holds for a function of three numbers, and for
+  `inuit-math-intersect`, which takes eight and a pointer and gives a whole
+  number. The test compares 15,635,574 calls and finds no difference.
+- **A NaN that is not quiet is made quiet on both sides of the call.** This is
+  the smallest example:
+
+  ```in
+  fn probe(value: f32) -> f32 {
+    return value;
+  }
+  ```
+
+  Compiled for `aarch64-apple-darwin` and called from C with the bits
+  `0x7f800001`, it gives `0x7fc00001`. The entry of the function holds
+  `fcvt d0, s0` and its exit holds `fcvt s0, d0`, and each sets the bit that
+  makes a NaN quiet. In a function that takes the bits as integers the compiler
+  builds the number of 64 bits from them itself, and such a number stays as it
+  is. So 83,808 calls are left out on this Mac, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
+
+Three things are still open in both revisions, and none of them is new:
 
 - `aarch64-unknown-none` refuses `load8` and `store8`.
 - A library cannot hold read-only data, as above.
@@ -1116,7 +1163,9 @@ In the order in which each blocks the work:
    The compiler installed on this Mac is still `0.9.322`, which has it not.
 2. **The calling convention of C for floats**, so that a library written in
    Inauguration can be called from Rust, and a Rust library from Inauguration,
-   with a float as an argument and as a result.
+   with a float as an argument and as a result. The revision `cdfa540f` gives
+   this on the Mac, except that a NaN that is not quiet is made quiet on both
+   sides of the call, as [above](#what-a-newer-compiler-gives).
 3. **Floating point in software for a guest with no vector registers**, for
    `x86_64-unknown-none`, and code that can be loaded anywhere in memory and
    run without a table of addresses to repair. A first step is taken in
