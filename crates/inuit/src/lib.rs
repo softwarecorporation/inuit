@@ -20,7 +20,7 @@ use inuit_scene::{build, DrawRecord, ImageSource};
 use inuit_text::RgbaPage;
 use inuit_soft::{paint, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
-pub use fields::{change_line, new_id, replay, Change, Fields};
+pub use fields::{change_line, command_line, new_id, replay, Change, Fields};
 use inuit_window::{Frames, Input};
 use serde_json::{json, Value};
 
@@ -590,14 +590,48 @@ pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32
 
 /// The screen of a program that embeds it: a window of its own, a panel of
 /// another program, or a view on a phone. It is built for every target.
-pub use live::ScreenFrames;
+pub use live::{ScreenFrames, ScreenHandle};
 
 mod live {
     use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    struct Updates {
+        bytes: Vec<u8>,
+        data: Option<Value>,
+    }
+
+    /// Retain this before attaching the screen. Updates are picked up on the
+    /// next frame, including those submitted from an event callback.
+    #[derive(Clone)]
+    pub struct ScreenHandle(Rc<RefCell<Updates>>);
+
+    impl ScreenHandle {
+        /// Queue one JSON object, returning false for byte-identical data.
+        pub fn set_data(&self, data: &[u8]) -> Result<bool, String> {
+            let mut updates = self.0.borrow_mut();
+            if updates.bytes == data {
+                return Ok(false);
+            }
+            updates.data = Some(parse(data)?);
+            updates.bytes = data.to_vec();
+            Ok(true)
+        }
+    }
+
+    fn parse(data: &[u8]) -> Result<Value, String> {
+        let context: Value = serde_json::from_slice(data).map_err(|error| format!("the context is not valid JSON: {error}"))?;
+        if !context.is_object() {
+            return Err("the context must be a JSON object".into());
+        }
+        Ok(context)
+    }
 
     /// The screen of the window: its host, its documents and the state of its
     /// fields, which the screen keeps.
     pub struct ScreenFrames {
+        handle: ScreenHandle,
+        event: Box<dyn FnMut(&str)>,
         autofocus: bool,
         host: Host,
         ir: Vec<u8>,
@@ -614,39 +648,61 @@ mod live {
             Ok(screen)
         }
 
+        pub fn handle(&self) -> ScreenHandle {
+            self.handle.clone()
+        }
+
+        /// Replace stdout with a callback receiving one JSON object per call.
+        pub fn on_event(mut self, event: impl FnMut(&str) + 'static) -> Self {
+            self.event = Box::new(event);
+            self
+        }
+
         pub(super) fn from_ir(host: Host, ir: Vec<u8>, data: &[u8]) -> Result<Self, String> {
-            let context = serde_json::from_slice(data).map_err(|error| format!("the context is not valid JSON: {error}"))?;
-            Ok(Self { host, ir, context, fields: Fields::new(), caret: None, autofocus: false })
+            let handle = ScreenHandle(Rc::new(RefCell::new(Updates { bytes: data.to_vec(), data: None })));
+            Ok(Self { host, ir, context: parse(data)?, fields: Fields::new(), caret: None,
+                handle, event: Box::new(|line| println!("{line}")), autofocus: false })
         }
 
         /// Draws the screen with what came in taken, and draws it again when a
         /// field changed.
         fn show(&mut self, input: &[Input], width: f32, height: f32, scale: f32, draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
-            let context = bound(&self.context, &self.fields);
+            let mut refocus = None;
+            if let Some(data) = self.handle.0.borrow_mut().data.take() {
+                self.context = data;
+                refocus = self.fields.focused_key().map(str::to_owned);
+            }
+            let fresh = refocus.is_some();
+            let context = if fresh { self.context.to_string().into_bytes() } else { bound(&self.context, &self.fields) };
             let frame = self.host.frame(&self.ir, &context, width, height, scale).map_err(|error| error.to_string())?;
             let mut changed = false;
-            if self.autofocus {
+            if self.autofocus || fresh {
+                let field = frame.screen.nodes.iter().find(|node| node.kind == Kind::Input && !node.bind.is_empty()
+                    && refocus.as_deref().is_none_or(|key| key == node.key));
                 self.autofocus = false;
-                if let Some(field) = frame.screen.nodes.iter().find(|node| node.kind == Kind::Input && !node.bind.is_empty()) {
-                    changed = self.fields.focus_key(&frame, field.key)?;
-                }
+                changed = self.fields.sync(field);
             }
             for input in input {
                 match input {
                     Input::Tap(x, y) => {
-                        println!("{}", tap_line(&frame, *x, *y, Value::Null));
+                        (self.event)(&tap_line(&frame, *x, *y, Value::Null).to_string());
+                        self.fields.bind(&mut self.context);
                         changed |= self.fields.focus(&frame, *x, *y);
                     }
                     other => {
+                        if let Input::Key(key) = other {
+                            if let Some(line) = fields::key_line(*key) {
+                                (self.event)(&line.to_string());
+                                continue;
+                            }
+                        }
                         // A key, typed text or a paste changes the field. The
                         // line is printed for a change of its text, and the
                         // screen is read again below to show it.
-                        let Some(change) = self.fields.apply(other)? else {
-                            changed = true;
-                            continue;
-                        };
                         changed = true;
-                        println!("{}", change_line(&change, &new_id()?));
+                        if let Some(change) = self.fields.apply(other)? {
+                            (self.event)(&change_line(&change, &new_id()?).to_string());
+                        }
                     }
                 }
             }
@@ -673,6 +729,10 @@ mod live {
     }
 
     impl Frames for ScreenFrames {
+        fn needs_frame(&self) -> bool {
+            self.handle.0.borrow().data.is_some()
+        }
+
         fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
             self.show(input, width, height, scale, draw)
         }

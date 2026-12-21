@@ -179,6 +179,10 @@ fn render(args: &[String]) -> Result<(), String> {
         let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
         let steps: Vec<serde_json::Value> = serde_json::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
         for step in steps {
+            if let Some(line) = step["press"].as_str().and_then(inuit::command_line) {
+                println!("{line}");
+                continue;
+            }
             if step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some() {
                 // The step types into a field, presses a key or pastes text.
                 let change = inuit::replay(&frame, &mut fields, &step).map_err(|message| format!("{path}: {message}"))?;
