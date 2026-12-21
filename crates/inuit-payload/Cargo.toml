@@ -1,11 +1,16 @@
 [package]
 name = "inuit-payload"
 description = "Packs Inuit's C interface as one static library for a target with no operating system"
-version.workspace = true
-edition.workspace = true
+version = "0.1.0"
+edition = "2024"
+publish = false
 
 [lib]
 crate-type = ["staticlib"]
 
 [dependencies]
 inuit-abi = { path = "../inuit-abi" }
+
+# Its own workspace: the root workspace leaves it out because a static library
+# with an allocator cannot link on a host.
+[workspace]

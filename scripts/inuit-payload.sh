@@ -16,7 +16,8 @@ out=tools/inuit-payload
 # system, its floating point is done in software, and nothing unwinds.
 export RUSTFLAGS="-C relocation-model=pic -C code-model=small -C panic=abort -C debuginfo=0"
 mkdir -p "$out"
-cargo build --locked --release --target "$target" -p inuit-payload
+export CARGO_TARGET_DIR="$PWD/target"
+cargo build --locked --release --target "$target" --manifest-path crates/inuit-payload/Cargo.toml
 archive=$(ls target/$target/release/libinuit_payload.a)
 sysroot=$(rustc --print sysroot)
 host=$(rustc -vV | sed -n 's/^host: //p')

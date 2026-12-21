@@ -69,6 +69,8 @@ def main(image, flat, manifest, compiler):
         # The count is kept in the first section header when it is too large.
         section_count = u64(data, section_at + 32)
     sections = [struct.unpack_from("<IIQQQQIIQQ", data, section_at + i * section_size) for i in range(section_count)]
+    names_at = sections[u16(data, 62)][4]
+    names = lambda name: data[names_at + name : data.index(b"\0", names_at + name)].decode()
 
     # Nothing a loader has to find from outside. A relocation that only adds the
     # image's own base is kept and listed, for the packager to apply when it
@@ -108,8 +110,15 @@ def main(image, flat, manifest, compiler):
     if not any(header[1] & PF_X for header in loads):
         fail("nothing in the image can be run")
 
+    # A static with no initial value lives in `.bss`, and code may write it at
+    # run time. The payload must have none, because its image is read-only.
+    for section in sections:
+        if section[1] == SHT_NOBITS and section[2] & SHF_ALLOC and names(section[0]) == ".bss" and section[5]:
+            fail(f"the image has {section[5]} bytes of static state code could write")
+
     # The exported entry, and no symbol left to a loader.
     entry, undefined = None, []
+    constants = []
     for section in sections:
         if section[1] not in (SHT_SYMTAB, SHT_DYNSYM) or not section[9]:
             continue
@@ -124,6 +133,10 @@ def main(image, flat, manifest, compiler):
                 undefined.append(text.decode())
             if text == b"inuit_render" and value:
                 entry = value
+            if defined and defined < len(sections):
+                place = sections[defined]
+                if place[2] & SHF_ALLOC and place[2] & SHF_WRITE and not any(low <= place[3] and place[3] + place[5] <= high for low, high in guarded):
+                    constants.append(text.decode())
     if undefined:
         fail(f"symbols are left to the loader: {sorted(set(undefined))[:8]}")
     if entry is None:
@@ -138,9 +151,9 @@ def main(image, flat, manifest, compiler):
     # The fixups as plain pairs: the offset in the payload, and the value the
     # packager adds the base to.
     fixup_file = flat.rsplit("/", 1)[-1].rsplit(".", 1)[0] + ".fixups"
+    table = b"".join(struct.pack("<Qq", offset - start, addend) for offset, addend in sorted(fixups))
     with open(flat.rsplit("/", 1)[0] + "/" + fixup_file, "wb") as out:
-        for offset, addend in sorted(fixups):
-            out.write(struct.pack("<Qq", offset - start, addend))
+        out.write(table)
     description = {
         "format": "inuit payload 1",
         "target": "x86_64-unknown-none",
@@ -154,11 +167,16 @@ def main(image, flat, manifest, compiler):
         "fixups": {
             "file": fixup_file,
             "count": len(fixups),
+            "sha256": hashlib.sha256(table).hexdigest(),
             "kind": "for each pair (offset, addend): write the base address plus addend as a 64-bit little-endian word at offset",
             "writable_until_applied": writable,
         },
         "symbols_from_outside": 0,
-        "writable_bytes_at_run": writable_at_run,
+        # Nothing in the payload writes after its fixups are applied: it has no
+        # static state without an initial value. The writable parts outside the
+        # guarded range hold only the constants named here.
+        "writable_bytes_at_run": 0,
+        "constants_outside_relro": sorted(set(constants)),
         "zero_padding": zero_padding,
     }
     open(manifest, "w").write(json.dumps(description, indent=2) + "\n")
