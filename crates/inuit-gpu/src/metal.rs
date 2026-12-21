@@ -41,9 +41,12 @@ pub struct Renderer {
     pictures: RefCell<Vec<Option<Kept>>>,
 }
 
-/// A page's texture, and the mark of the bytes it holds.
+/// A page's texture, and the mark of the bytes it holds, with the shape the
+/// texture was made for.
 struct Kept {
     mark: u64,
+    width: u32,
+    height: u32,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
 }
 
@@ -359,7 +362,7 @@ impl Renderer {
         let mut textures = Vec::with_capacity(pages.len());
         for (at, (page, slot)) in pages.iter().zip(kept.iter_mut()).enumerate() {
             let mark = marks.get(at).copied().filter(|mark| *mark != 0).unwrap_or_else(|| mark(page.bytes()));
-            if slot.as_ref().is_none_or(|kept| kept.mark != mark) {
+            if slot.as_ref().is_none_or(|kept| kept.mark != mark || kept.width != page.width() || kept.height != page.height()) {
                 let descriptor = MTLTextureDescriptor::new();
                 descriptor.setTextureType(MTLTextureType::Type2D);
                 descriptor.setPixelFormat(format);
@@ -381,7 +384,7 @@ impl Renderer {
                         );
                     }
                 }
-                *slot = Some(Kept { mark, texture });
+                *slot = Some(Kept { mark, width: page.width(), height: page.height(), texture });
             }
             let Some(kept) = slot.as_ref() else {
                 return Err("a page has no texture".into());
@@ -490,6 +493,26 @@ mod tests {
         // And the next frame is drawn.
         let plain = Source { records: &[DrawRecord { op: op::RECT, color: 0x0000_ffff, ..PAGELESS[0] }], masks: &[], pictures: &[], marks: &[] };
         renderer.render(&plain, 16, 16).expect("the next frame is drawn");
+    }
+
+    #[test]
+    fn a_picture_of_a_new_shape_loses_its_old_texture() {
+        // The same bytes and the same mark, first across, then down.
+        static ACROSS: [RgbaPage<'static>; 1] = [RgbaPage { width: 2, height: 1, pixels: &[255, 0, 0, 255, 0, 0, 255, 255] }];
+        static DOWN: [RgbaPage<'static>; 1] = [RgbaPage { width: 1, height: 2, pixels: &[255, 0, 0, 255, 0, 0, 255, 255] }];
+        let Some(renderer) = renderer() else {
+            eprintln!("Skipping Metal: no Metal device");
+            return;
+        };
+        let _device = DEVICE.lock().unwrap();
+        let marks = [7u64];
+        let kept = RefCell::default();
+        let first = renderer.textures(&kept, &ACROSS, &marks, MTLPixelFormat::RGBA8Unorm).unwrap();
+        let second = renderer.textures(&kept, &DOWN, &marks, MTLPixelFormat::RGBA8Unorm).unwrap();
+        assert_eq!(first[0].width(), 2);
+        assert_eq!(first[0].height(), 1);
+        assert_eq!(second[0].width(), 1, "a texture of a new shape is made again, not kept by its mark");
+        assert_eq!(second[0].height(), 2);
     }
 }
 
