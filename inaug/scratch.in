@@ -1,0 +1,63 @@
+// The caller lends three words: the base, the end and the next free byte.
+// Only these words and the size needed on failure are ever written.
+fn inuit-scratch-start(arena: Int, base: Int, len: Int) -> Int {
+  arena[0] = base;
+  arena[1] = base + len;
+  arena[2] = base;
+  return 0;
+}
+
+fn inuit-scratch-used(arena: Int) -> Int {
+  return arena[2] - arena[0];
+}
+
+fn inuit-scratch-remaining(arena: Int) -> Int {
+  return arena[1] - arena[2];
+}
+
+fn inuit-scratch-mark(arena: Int) -> Int {
+  return inuit-scratch-used(arena);
+}
+
+fn inuit-scratch-reset-to(arena: Int, mark: Int) -> Int {
+  if mark >= 0 {
+    if mark <= inuit-scratch-used(arena) {
+      arena[2] = arena[0] + mark;
+    }
+  }
+  return 0;
+}
+
+fn inuit-scratch-alloc(arena: Int, len: Int, align: Int, needed: Int) -> Int {
+  if align == 0 {
+    needed[0] = 0 - 1;
+    return 0;
+  }
+  if (align & (align - 1)) != 0 {
+    needed[0] = 0 - 1;
+    return 0;
+  }
+  let next = arena[2];
+  let skip = (0 - next) & (align - 1);
+  // Check the space before adding the length to the address. A Rust
+  // length with its top bit set cannot fit in any slice.
+  let room = arena[1] - next;
+  if len >= 0 {
+    if len <= room - skip {
+      let start = next + skip;
+      arena[2] = start + len;
+      return start;
+    }
+  }
+  // Used and skip each fit in 63 bits, so only the last addition can
+  // wrap. Flip the top bit to compare unsigned sizes as signed Ints.
+  let offset = next - arena[0] + skip;
+  let total = offset + len;
+  let high = 1 << 63;
+  if (total ^ high) < (offset ^ high) {
+    needed[0] = 0 - 1;
+  } else {
+    needed[0] = total;
+  }
+  return 0;
+}
