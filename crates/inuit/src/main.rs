@@ -232,11 +232,14 @@ fn render(args: &[String]) -> Result<(), String> {
                         }
                     }
                     // A step types into a field, presses a key or pastes text
-                    // only when it says so. A step that names a node and says
-                    // none of that is a tap on it, as the companion of Rover
-                    // writes one: `{"type":"tap","key":"items[1]"}`.
-                    let typing = step["type"] != "tap"
-                        && step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some();
+                    // only when it says so. A step that names a node or a
+                    // point and says none of that is a tap on it. The companion
+                    // of Rover writes a tap as `{"type":"tap","key":"items[1]}`:
+                    // a step of that shape is a tap when its key names a node
+                    // that is not an input, and with the key of an input it
+                    // types the word `tap` into the field, as it always did.
+                    let typing = step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some()
+                        && (step["type"] != "tap" || names_input(&frame, &step));
                     if typing {
                         let change = inuit::replay(&frame, &mut fields, &step).map_err(|message| format!("{path}: {message}"))?;
                         changed = true;
@@ -307,6 +310,16 @@ fn load_font(path: Option<String>) -> Result<(Vec<u8>, u32), String> {
         Some(path) => std::fs::read(&path).map(|bytes| (bytes, 0)).map_err(|error| format!("{path}: {error}")),
         None => inuit::system_font(),
     }
+}
+
+/// Whether the key of a step names an input of the screen, which a step that
+/// says `"type":"tap"` types into rather than taps.
+fn names_input(frame: &inuit::Frame<'_>, step: &serde_json::Value) -> bool {
+    step.get("key")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|key| frame.screen.find(key))
+        .and_then(|index| frame.screen.node(index))
+        .is_some_and(|node| node.kind == inuit_core::tree::Kind::Input)
 }
 
 /// Sends one tap of a script to the screen and prints what it reports.
