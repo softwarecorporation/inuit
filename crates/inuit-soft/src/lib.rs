@@ -3,8 +3,8 @@
 //! The painter takes the same [`DrawRecord`]s the graphics processor draws and
 //! fills a picture in memory the caller owns. It is the twin of the shader in
 //! [`inuit-gpu`]: [`distance`] and [`coverage`] here are written to agree with
-//! the same two functions there, function by function. A test in this crate
-//! and one in the window crate compare the two pictures.
+//! the same two functions there, function by function. A test in `inuit-gpu`
+//! compares the two pictures.
 //!
 //! Nothing here calls a global allocator or needs a graphics processor. A
 //! guest with no operating system calls [`paint`] with its own pixel buffer.

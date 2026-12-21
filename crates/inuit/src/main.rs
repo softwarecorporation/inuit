@@ -4,6 +4,7 @@
 //! inuit ir <file.inui> [--context <json>]
 //! inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]
 //!             [--font <file>] [--snap <png>] [--tree <json>] [--script <json>]
+//! inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>]
 //! ```
 
 fn main() {
@@ -40,7 +41,8 @@ fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("ir") => ir(&args[1..]),
         Some("render") => render(&args[1..]),
-        _ => Err("usage: inuit ir <file.inui> [--context <json>]\n       inuit render <file> [--context <json>] [--snap <png>] [--tree <json>] [--script <json>]".into()),
+        Some("window") => window(&args[1..]),
+        _ => Err("usage: inuit ir <file.inui> [--context <json>]\n       inuit render <file> [--context <json>] [--snap <png>] [--tree <json>] [--script <json>]\n       inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>]".into()),
     }
 }
 
@@ -114,10 +116,7 @@ fn render(args: &[String]) -> Result<(), String> {
         return Err("usage: inuit render <file> [--context <json>] [--snap <png>] [--tree <json>] [--script <json>]".into());
     };
     let ir = read_ir(file)?;
-    let (font, index) = match font {
-        Some(path) => (std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?, 0),
-        None => inuit::system_font()?,
-    };
+    let (font, index) = load_font(font)?;
     let mut host = inuit::Host::new(font, index)?;
     host.set_folder(std::path::Path::new(file).parent().unwrap_or(std::path::Path::new(".")));
     let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
@@ -145,6 +144,41 @@ fn render(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Shows a screen in a window, drawn with Metal. The window stays until it
+/// is closed with its close button or with Escape, and a click prints the
+/// line a tap prints headlessly.
+#[cfg(target_os = "macos")]
+fn window(args: &[String]) -> Result<(), String> {
+    let (context, args) = context(args)?;
+    let (font, args) = flag(&args, "--font")?;
+    let (width, args) = number(&args, "--width", 390.0)?;
+    let (height, args) = number(&args, "--height", 844.0)?;
+    let Some(file) = args.first() else {
+        return Err("usage: inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>]".into());
+    };
+    let path = std::path::Path::new(file);
+    let ir = read_ir(file)?;
+    let (font, index) = load_font(font)?;
+    let mut host = inuit::Host::new(font, index)?;
+    host.set_folder(path.parent().unwrap_or(std::path::Path::new(".")));
+    let title = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| file.to_string());
+    inuit::show_in_window(host, ir, context, (width, height), title)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn window(_args: &[String]) -> Result<(), String> {
+    Err("a window is drawn with Metal on macOS. On another system, draw headlessly with `inuit render`".into())
+}
+
+/// The font a screen is drawn with: one a file names, or else the default font
+/// of the machine.
+fn load_font(path: Option<String>) -> Result<(Vec<u8>, u32), String> {
+    match path {
+        Some(path) => std::fs::read(&path).map(|bytes| (bytes, 0)).map_err(|error| format!("{path}: {error}")),
+        None => inuit::system_font(),
+    }
+}
+
 /// Sends one tap of a script to the screen and prints what it reports.
 ///
 /// A tap names a node by its key, or gives a point in points.
@@ -157,14 +191,7 @@ fn tap(frame: &inuit::Frame<'_>, step: &serde_json::Value, scale: f32) -> Result
         let point = |name: &str| step.get(name).and_then(serde_json::Value::as_f64).ok_or_else(|| format!("a tap needs a key or x and y: {step}"));
         (point("x")? as f32 * scale, point("y")? as f32 * scale)
     };
-    let button = frame.layout.hit_pressable(&frame.screen, x, y);
-    let line = match button {
-        Some(index) => {
-            let node = frame.screen.node(index).ok_or("no node")?;
-            serde_json::json!({ "type": "event", "event": node.event, "key": node.key, "path": node.path })
-        }
-        None => serde_json::json!({ "type": "tap", "key": step.get("key"), "hit": false }),
-    };
-    println!("{line}");
+    let key = step.get("key").cloned().unwrap_or(serde_json::Value::Null);
+    println!("{}", inuit::tap_line(frame, x, y, key));
     Ok(())
 }

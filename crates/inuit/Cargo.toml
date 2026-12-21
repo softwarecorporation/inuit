@@ -27,3 +27,7 @@ inuit-text = { path = "../inuit-text", features = ["atlas"] }
 serde_json.workspace = true
 # Compresses the pixel rows of a PNG. The file format itself is written here.
 miniz_oxide = "0.8"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+inuit-gpu = { path = "../inuit-gpu" }
+inuit-window = { path = "../inuit-window" }

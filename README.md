@@ -7,21 +7,24 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
 - **One file format.** `.inui` uses the Crepus format. A `.crepus` template
   renders unchanged, and React is an input, as it is in Crepuscularity.
 - **A renderer of its own.** Inuit draws the screen itself on every platform:
-  Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan do
-  the drawing where they exist, through the lowest layer each system offers,
-  and every target is hardware accelerated. The processor alone draws where no
-  graphics processor exists.
+  Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan
+  do the drawing where they exist, through the lowest layer each system offers.
+  The processor alone draws where no graphics processor exists. Today the
+  processor draws everywhere, and Metal draws on macOS.
 - **Separate from Crepuscularity.** Crepuscularity lowers a template; Inuit
   renders the result.
 
 ## Status
 
-The first milestone is reached with the processor alone: Rover's companion
-screen is drawn from an `.inui` file to a picture and an element tree, and a
-scripted tap prints the JSON line the iOS companion sends. Pictures are drawn
-from PNG and JPEG files, and a C interface and a payload serve a guest with no
-operating system. The screen is drawn in a window with Metal next. [The architecture](docs/design/architecture.md)
-lists the milestones in order and says what is built.
+The first two milestones are reached. Rover's companion screen is drawn from an
+`.inui` file to a picture and an element tree, and a scripted tap prints the
+JSON line the iOS companion sends. Pictures are drawn from PNG and JPEG files,
+and a C interface and a payload serve a guest with no operating system: Space
+ran that payload in such a guest and drew all of its templates with it. The
+same screen now shows in a window on macOS, drawn with Metal, and a test
+compares that picture with the picture of the processor, pixel by pixel.
+[The architecture](docs/design/architecture.md) lists the milestones in order
+and says what is built.
 
 ## Build and run
 
@@ -40,6 +43,11 @@ cargo run -p inuit-companion -- --script examples/companion/tap-items-1.json \
 
 # Any View IR file, with the context that binds it
 cargo run -p inuit -- render screen.json --context context.json --snap screen.png
+
+# The companion screen in a window on macOS, drawn with Metal. A click in the
+# window prints the line a tap prints. Escape closes the window.
+cargo run -p inuit -- window examples/companion/CompanionScreen.inui \\
+  --context examples/companion/context.json
 ```
 
 The core also builds for a target with no operating system:
