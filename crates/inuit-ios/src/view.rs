@@ -20,7 +20,7 @@
 //! view keeps no text of its own: it hands whatever the system gives it to the
 //! program as an [`Input`], and the program keeps the state of the field. The
 //! keyboard asks a text input about its text, and the view answers with what
-//! the screen said about the focused field after the last frame.
+//! the screen says about the focused field immediately after each edit.
 //!
 //! A plain view around it is an accessibility container with one element for
 //! each control of the screen, with the name, the value, the state and the
@@ -28,6 +28,7 @@
 //! says about the controls, and VoiceOver presses a control through the action
 //! of the last frame.
 
+use crate::screen::Screen;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -137,8 +138,7 @@ pub struct Shared {
     /// The delegate the keyboard sets on the view. The system keeps the view
     /// weakly there, and the view keeps the delegate weakly here.
     delegate: ObjcWeak<ProtocolObject<dyn UITextInputDelegate>>,
-    /// The field that has the focus after the last frame, with its text and
-    /// its selection, as the screen reported it.
+    /// The focused field as the screen reported it after the last edit or frame.
     field: Option<Field>,
     /// The path of the control that has the focus after the last frame that
     /// was drawn, or none. VoiceOver is told when the focus moves to another
@@ -434,7 +434,7 @@ define_class!(
 
         #[unsafe(method(deleteBackward))]
         fn delete_backward(&self) {
-            self.push(Input::Key(Key::Backspace));
+            self.edit(Input::Key(Key::Backspace));
         }
     }
 
@@ -457,7 +457,7 @@ define_class!(
         #[unsafe(method(replaceRange:withText:))]
         fn replace_range(&self, range: &UITextRange, text: &NSString) {
             let (start, end) = bounds(range);
-            self.push(Input::Replace { range: start..end, text: text.to_string() });
+            self.edit(Input::Replace { range: start..end, text: text.to_string() });
         }
 
         #[unsafe(method_id(selectedTextRange))]
@@ -469,10 +469,11 @@ define_class!(
         }
 
         #[unsafe(method(setSelectedTextRange:))]
-        fn set_selected_text_range(&self, _selected: Option<&UITextRange>) {
-            // The caret moves with the keys that the vocabulary of `inuit-window`
-            // names, and the program applies them. A range that the keyboard
-            // sets by itself is not one of them.
+        fn set_selected_text_range(&self, selected: Option<&UITextRange>) {
+            if let Some(range) = selected {
+                let (anchor, caret) = bounds(range);
+                self.edit(Input::Select { anchor, caret });
+            }
         }
 
         #[unsafe(method_id(markedTextRange))]
@@ -497,16 +498,16 @@ define_class!(
             if text.is_empty() {
                 // An input method that sets no text stops composing, and what
                 // it composed stays in the field as it is.
-                self.push(Input::Unmarked);
+                self.edit(Input::Unmarked);
                 return;
             }
             let end = selected.location.saturating_add(selected.length);
-            self.push(Input::Marked { text, selected: selected.location..end });
+            self.edit(Input::Marked { text, selected: selected.location..end });
         }
 
         #[unsafe(method(unmarkText))]
         fn unmark_text(&self) {
-            self.push(Input::Unmarked);
+            self.edit(Input::Unmarked);
         }
 
         #[unsafe(method_id(beginningOfDocument))]
@@ -650,7 +651,7 @@ impl InuitView {
         if text == "\n" {
             self.push(Input::Key(Key::Enter));
         } else {
-            self.push(Input::Text(text));
+            self.edit(Input::Text(text));
         }
     }
 
@@ -870,8 +871,28 @@ impl InuitView {
         wake(&self.ivars());
     }
 
-    /// The field that has the focus as the screen reported it after the last
-    /// frame, with its text and its selection.
+    /// Do not overtake a queued tap or key that may change focus. Keep the
+    /// shared state free while the program receives the change callback.
+    fn edit(&self, input: Input) {
+        let state = self.ivars().borrow().drawer.upgrade();
+        let ready = self.ivars().borrow().input.is_empty();
+        if ready
+            && let Some(state) = state
+            && let Ok(mut app) = state.try_borrow_mut()
+            && let Some(result) = app.screen.edit(&input)
+        {
+            match result {
+                Ok(field) => self.ivars().borrow_mut().field = field,
+                Err(error) => eprintln!("inuit: {error}"),
+            }
+            drop(app);
+            wake(self.ivars());
+        } else {
+            self.push(input);
+        }
+    }
+
+    /// The field as the screen reported it after the last edit or frame.
     fn field(&self) -> Option<Field> {
         self.ivars().borrow().field.clone()
     }
@@ -991,7 +1012,7 @@ struct App {
     /// unused byte, the same as a picture of the processor's painter.
     layer: Retained<CAMetalLayer>,
     renderer: inuit_gpu::Renderer,
-    frames: Box<dyn Frames>,
+    screen: Screen,
     /// The size of the view in points and the scale of its screen, as they
     /// were at the last frame.
     size: (f32, f32, f32),
@@ -1028,7 +1049,11 @@ pub struct Attached {
 ///
 /// The view keeps the `frames` object until it is detached.
 pub fn attach(parent: &UIView, frame: CGRect, frames: Box<dyn Frames>) -> Result<Attached, String> {
-    let state = App::new(parent.mtm(), frame, frames)?;
+    attach_screen(parent, frame, Screen::Other(frames))
+}
+
+pub(crate) fn attach_screen(parent: &UIView, frame: CGRect, screen: Screen) -> Result<Attached, String> {
+    let state = App::new(parent.mtm(), frame, screen)?;
     let (holder, shared, link) = {
         let state = state.borrow();
         (state.holder.clone(), Rc::clone(&state.shared), state.link.clone())
@@ -1074,7 +1099,7 @@ impl Drop for Attached {
 
 impl App {
     /// Makes the view over `frame` and what draws into it.
-    fn new(main: MainThreadMarker, frame: CGRect, frames: Box<dyn Frames>) -> Result<Rc<RefCell<Self>>, String> {
+    fn new(main: MainThreadMarker, frame: CGRect, screen: Screen) -> Result<Rc<RefCell<Self>>, String> {
         let renderer = inuit_gpu::Renderer::new()?;
         let shared: Rc<RefCell<Shared>> = Rc::new(RefCell::new(Shared { dirty: true, ..Shared::default() }));
         let holder = UIView::initWithFrame(UIView::alloc(main), frame);
@@ -1116,7 +1141,7 @@ impl App {
             holder,
             layer,
             renderer,
-            frames,
+            screen,
             size: (0.0, 0.0, 0.0),
             shared: Rc::clone(&shared),
             last: None,
@@ -1167,7 +1192,8 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     }
     // A touch or a key is answered on a screen that was just made.
     let input = std::mem::take(&mut app.shared.borrow_mut().input);
-    let dirty = app.shared.borrow_mut().dirty || app.frames.needs_frame();
+    let frames = app.screen.frames();
+    let dirty = app.shared.borrow_mut().dirty || frames.needs_frame();
     if !dirty && input.is_empty() {
         app.shared.borrow_mut().input = input;
         return false;
@@ -1179,30 +1205,9 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         wake(&app.shared);
         return false;
     };
-    // The delegate of the keyboard is told before and after a frame that can
-    // change the text or the selection of the focused field, as UIKit expects
-    // of a text input. The screen changes the field inside the frame, so the
-    // view cannot know beforehand whether it does, and the delegate is told
-    // around every frame that can. It is told outside the frame, with nothing
-    // of the shared state borrowed, so that it can ask the view about the text
-    // while it is told.
-    let pending = app.frames.needs_frame();
-    let (text, selection) = edits(&input);
-    let text = text || pending;
-    let selection = selection || pending;
-    let delegate = app.shared.borrow().delegate.load();
-    let view = ProtocolObject::from_ref(&*app.view);
-    if let Some(delegate) = &delegate {
-        if text {
-            delegate.textWillChange(Some(view));
-        }
-        if selection {
-            delegate.selectionWillChange(Some(view));
-        }
-    }
     let mut failure = None;
     let mut commands = None;
-    let drawn = app.frames.frame(width, height, scale, &input, &mut |source| {
+    let drawn = frames.frame(width, height, scale, &input, &mut |source| {
         match app.renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h) {
             Ok(shown) => commands = Some(shown),
             Err(error) => failure = Some(error),
@@ -1215,19 +1220,37 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         eprintln!("inuit: {error}");
     } else {
         // The controls are those of the frame that was just drawn.
-        app.view.publish_controls(app.frames.accessibility());
+        app.view.publish_controls(frames.accessibility());
     }
     // The caret is told to the view in points of the view, where the keyboard
     // places the candidates of an input method.
-    app.shared.borrow_mut().caret = app.frames.caret_rect().map(|(x, y, w, h)| {
+    app.shared.borrow_mut().caret = frames.caret_rect().map(|(x, y, w, h)| {
         CGRect { origin: CGPoint { x: (x / scale) as f64, y: (y / scale) as f64 }, size: CGSize { width: (w / scale) as f64, height: (h / scale) as f64 } }
     });
     // A program may have queued new data from inside the event callback.
-    if app.frames.needs_frame() {
+    if frames.needs_frame() {
         wake(&app.shared);
     }
-    // The view answers the keyboard with the field the screen reported.
-    app.shared.borrow_mut().field = app.frames.field();
+    // Notify UIKit around changes to the field it can read. Echoing its own
+    // edit as an external change interrupts an input method's composition.
+    let field = frames.field();
+    let (text, selection) = {
+        let shared = app.shared.borrow();
+        let old = shared.field.as_ref();
+        let new = field.as_ref();
+        (old.map(|f| &f.text) != new.map(|f| &f.text), old != new)
+    };
+    let delegate = app.shared.borrow().delegate.load();
+    let view = ProtocolObject::from_ref(&*app.view);
+    if let Some(delegate) = &delegate {
+        if text {
+            delegate.textWillChange(Some(view));
+        }
+        if selection {
+            delegate.selectionWillChange(Some(view));
+        }
+    }
+    app.shared.borrow_mut().field = field;
     if let Some(delegate) = &delegate {
         if selection {
             delegate.selectionDidChange(Some(view));
@@ -1243,20 +1266,4 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         app.link.setPaused(true);
     }
     true
-}
-
-/// Whether a frame that is given these inputs can change the text of the field
-/// that has the focus, and whether it can change its selection or move the
-/// focus to another field.
-fn edits(input: &[Input]) -> (bool, bool) {
-    input.iter().fold((false, false), |(text, selection), input| match input {
-        // The field stays as it is: the pointer or the screen moves, a
-        // composition ends, or a key is told to the program instead.
-        Input::Scroll { .. } | Input::FingerScroll { .. } | Input::Drag(..) | Input::Hover(_) | Input::Unmarked
-        | Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down) => (text, selection),
-        // The caret moves alone.
-        Input::Key(Key::Move { .. } | Key::SelectAll) => (text, true),
-        // Text enters the field, or the focus moves to another field.
-        _ => (true, true),
-    })
 }

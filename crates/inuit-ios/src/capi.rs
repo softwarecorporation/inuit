@@ -154,7 +154,7 @@ pub unsafe extern "C" fn inuit_ios_attach(
         }
     };
     let handle = screen.handle();
-    match view::attach(parent, rect, Box::new(screen)) {
+    match view::attach_screen(parent, rect, crate::screen::Screen::Inuit(Box::new(screen))) {
         Ok(shown) => Box::into_raw(Box::new(View { shown, handle, ended })),
         Err(reason) => {
             fail(error, error_capacity, &reason);

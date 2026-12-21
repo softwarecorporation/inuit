@@ -18,6 +18,9 @@
 
 pub mod interface;
 
+#[cfg(any(target_os = "ios", test))]
+mod screen;
+
 #[cfg(target_os = "ios")]
 mod capi;
 #[cfg(target_os = "ios")]
