@@ -147,13 +147,14 @@ typedef Word MathMeet(Word, Word, Word, Word, Word, Word, Word, Word, Word *);
 typedef Word MathInflate(Word, Word, Word, Word, Word, Word, Word *);
 typedef size_t Hidden(uint32_t *records, size_t count, size_t *starts, size_t runs);
 typedef int64_t Decimal(const uint8_t *text, size_t len, Word *work, size_t room);
+typedef int64_t Style(const uint8_t *text, size_t len, Word *out, Word *work, size_t room);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
-    "inuit-scene-hidden", "inuit-decimal-read"
+    "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -227,6 +228,16 @@ enum { HIDDEN = 15 };
 // in a block that begins at a multiple of eight bytes and 40 words of work. Its
 // case has a loop of its own too.
 enum { DECIMAL = 16 };
+
+// Kind 17 reads a class that names a leading, a border or a radius with one of
+// four functions, which the case names. The harness lends it the class, two
+// words and 40 words of work. Its case has a loop of its own too, and
+// `functions` holds only the first of its names, so that the kind passes the
+// check.
+enum { STYLE = 17 };
+static const char *style_functions[] = {
+    "inuit-style-leading", "inuit-style-border-width", "inuit-style-border", "inuit-style-rounding"
+};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -928,6 +939,55 @@ static int decimal_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Runs the cases of kind 17 and returns 1 when any of them differs. A case
+// gives the reader asked, the length of the class, the class in a block whose
+// size is a multiple of eight bytes, and what the Rust gives: 1 and the two
+// words written, or 0 and nothing. A width is one word, and the second stays as
+// it was. The two words and the words of work beyond the 40 lent hold a mark
+// before the call and must still hold it after, unless the reader writes them.
+static int style_cases(Span object, Span cases, uint32_t count) {
+    Style *asked[4];
+    for (int ask = 0; ask < 4; ++ask) asked[ask] = load(object, style_functions[ask]);
+    const Word MARK = UINT64_C(0xa5a5a5a5a5a5a5a5);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word reader, len, code, first, second;
+        memcpy(&reader, take(&cases, sizeof reader), sizeof reader);
+        memcpy(&len, take(&cases, sizeof len), sizeof len);
+        size_t block = ((size_t)len + 7) & ~(size_t)7;
+        Bytes text = take(&cases, block);
+        memcpy(&code, take(&cases, sizeof code), sizeof code);
+        memcpy(&first, take(&cases, sizeof first), sizeof first);
+        memcpy(&second, take(&cases, sizeof second), sizeof second);
+        if (reader > 3) fail("a case of kind 17 names a reader that is above 3");
+        uint8_t *copy = malloc(block ? block : 8);
+        static Word work[64], out[2];
+        if (!copy) fail("cannot allocate the class");
+        memset(copy, 0, block ? block : 8);
+        memcpy(copy, text, len);
+        for (int w = 0; w < 64; ++w) work[w] = MARK;
+        out[0] = MARK;
+        out[1] = MARK;
+        int64_t got = asked[reader](copy, len, out, work, 40);
+        size_t words = reader == 1 ? 1 : 2;
+        int same = got == (int64_t)code;
+        for (int w = 0; same && w < 2; ++w) {
+            same = out[w] == (code == 1 && (size_t)w < words ? (w == 0 ? first : second) : MARK);
+        }
+        for (int w = 40; same && w < 64; ++w) same = work[w] == MARK;
+        if (!same && ++differed == 1) {
+            fprintf(stderr, "%s case %u (%zu bytes): got %" PRId64 " and %" PRIx64 " %" PRIx64
+                    ", expected %" PRIx64 " and %" PRIx64 " %" PRIx64 "\n",
+                    style_functions[reader], i + 1, (size_t)len, got, out[0], out[1],
+                    (int64_t)code, first, second);
+        }
+        free(copy);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, STYLE, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -946,6 +1006,7 @@ int main(int argc, char **argv) {
     if (kind == MATH) return math_cases(read_file(argv[1]), cases, count);
     if (kind == HIDDEN) return hidden_cases(read_file(argv[1]), cases, count);
     if (kind == DECIMAL) return decimal_cases(read_file(argv[1]), cases, count);
+    if (kind == STYLE) return style_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
