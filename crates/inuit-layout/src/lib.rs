@@ -806,9 +806,17 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 None => {
                     let cross = self.cross(child, node, stack_cross, inner_cross);
                     // A scrolling row measures full widths instead of wrapping
-                    // text to what remains of the viewport.
-                    let left = inner_main.filter(|_| !scrollable)
-                        .map(|room| (room - used - node.spacing * gaps(count)).max(0.0));
+                    // text to what remains of the viewport. So does a row that
+                    // wraps: a child that has no room on its line moves whole
+                    // to the next one, so it is measured against a whole line
+                    // and keeps its own width and height there.
+                    let left = inner_main.filter(|_| !scrollable).map(|room| {
+                        if row && node.style.wrap {
+                            room
+                        } else {
+                            (room - used - node.spacing * gaps(count)).max(0.0)
+                        }
+                    });
                     let main = match axis {
                         Axis::Row => left.map_or(Constraint::Content, Constraint::AtMost),
                         Axis::Column => Constraint::Content,
