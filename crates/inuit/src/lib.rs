@@ -68,6 +68,10 @@ pub struct Frame<'a> {
     pub layout: Layout<'a>,
     pub records: &'a [DrawRecord],
     pub pages: Vec<MaskPage<'a>>,
+    /// For each page of masks, the mark that changes when a glyph is written
+    /// into it. A backend keeps a page it has already given to a graphics
+    /// processor while its mark stays the same.
+    pub marks: Vec<u64>,
     /// The pages of the pictures the frame draws.
     pub images: Vec<RgbaPage<'a>>,
 }
@@ -333,7 +337,8 @@ impl Host {
             .iter()
             .map(|page| MaskPage { width: page.width, height: page.height, pixels: page.data.as_slice() })
             .collect();
-        Ok(Frame { screen, layout, records, pages, images })
+        let marks = self.atlas.pages().iter().map(|page| page.mark).collect();
+        Ok(Frame { screen, layout, records, pages, marks, images })
     }
 }
 
@@ -491,7 +496,7 @@ pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32
             if let Some((x, y)) = tap {
                 println!("{}", tap_line(&frame, x, y, Value::Null));
             }
-            draw(inuit_gpu::Source { records: frame.records, masks: &frame.pages, pictures: &frame.images });
+            draw(inuit_gpu::Source { records: frame.records, masks: &frame.pages, pictures: &frame.images, marks: &frame.marks });
             Ok(())
         }
     }

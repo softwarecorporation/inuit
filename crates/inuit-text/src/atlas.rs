@@ -14,6 +14,9 @@ pub struct AtlasPage {
     pub height: u32,
     /// One byte of coverage for each pixel, a row at a time.
     pub data: Vec<u8>,
+    /// Changed every time a glyph is written into the page, so that a
+    /// backend can tell whether the page changed since the last frame.
+    pub mark: u64,
 }
 
 /// Glyph masks packed into square pages.
@@ -76,6 +79,7 @@ impl<'f> Atlas<'f> {
                 width: self.size,
                 height: self.size,
                 data: vec![0; (self.size * self.size) as usize],
+                mark: 1,
             });
             self.cursor_x = 0;
             self.cursor_y = 0;
@@ -97,6 +101,7 @@ impl<'f> Atlas<'f> {
                 target.copy_from_slice(source);
             }
         }
+        self.pages[page].mark += 1;
         self.cursor_x += mask.width + 1;
         self.row_height = self.row_height.max(mask.height);
         Ok(GlyphMask {

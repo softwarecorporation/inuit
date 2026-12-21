@@ -26,7 +26,7 @@ impl Frames for OneRect {
     fn frame(&mut self, width: f32, height: f32, scale: f32, tap: Option<(f32, f32)>, draw: &mut dyn FnMut(Source<'_>)) -> Result<(), String> {
         self.0.borrow_mut().push((width, height, scale, tap));
         let rect = [0.0, 0.0, width * scale, height * scale];
-        draw(Source { records: &[DrawRecord::fill(rect, rect, 0x3366ccff)], masks: &[], pictures: &[] });
+        draw(Source { records: &[DrawRecord::fill(rect, rect, 0x3366ccff)], masks: &[], pictures: &[], marks: &[] });
         Ok(())
     }
 }
