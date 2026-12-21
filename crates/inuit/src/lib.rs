@@ -1162,6 +1162,31 @@ mod live {
         }
 
         #[test]
+        fn holding_a_bar_row_darkens_its_own_fill_or_its_hover_until_release() {
+            let mut bar = screen(include_str!("../../../examples/bar/bar.inui"),
+                include_bytes!("../../../examples/bar/results.json"));
+            for (event, held, released) in [
+                ("row:1", 0x212124ff, 0x252529ff),
+                ("row:2", 0x27272dff, 0x35353dff),
+            ] {
+                let mut point = (0., 0.);
+                bar.show(&[], 620., 520., 1., &mut |frame| {
+                    let i = frame.screen.nodes.iter().position(|n| n.event == event).unwrap();
+                    let rect = frame.layout.nodes[i].rect;
+                    point = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
+                }).unwrap();
+                let (x, y) = point;
+                for (input, fill) in [(Input::PressDown(x, y), held), (Input::PressUp(x, y), released)] {
+                    bar.show(&[input], 620., 520., 1., &mut |frame| {
+                        let row = frame.screen.nodes.iter().find(|n| n.event == event).unwrap();
+                        assert_eq!(row.style.background, Some(fill));
+                        assert!(frame.records.iter().any(|r| r.color == fill && r.detail[0] > 0.));
+                    }).unwrap();
+                }
+            }
+        }
+
+        #[test]
         fn bar_press_waits_for_release_and_cancels_on_exit() {
             let template = include_str!("../../../examples/bar/bar.inui")
                 .replace(" hover:", " active:bg-[#394665] hover:");

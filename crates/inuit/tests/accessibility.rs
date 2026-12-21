@@ -147,7 +147,11 @@ fn disabled_switch_is_skipped_and_press_needs_no_active_style() {
                 .unwrap()
         );
         let data = serde_json::to_vec(&fields.drawing_context(&context)).unwrap();
-        let tree = tree_json(&host.frame(ir.as_bytes(), &data, 460., 420., 2.).unwrap());
+        let frame = host.frame(ir.as_bytes(), &data, 460., 420., 2.).unwrap();
+        let switch = frame.screen.find("compact-mode").unwrap() as usize;
+        let fill = frame.screen.nodes[switch].style.background.unwrap();
+        assert_eq!(fill, if pressed { 0x00000026 } else { 0 });
+        let tree = tree_json(&frame);
         let disabled = entry(&tree, "launch-at-login");
         assert_eq!(disabled["disabled"], true);
         assert_eq!(disabled["focused"], false);

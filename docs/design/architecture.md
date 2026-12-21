@@ -151,8 +151,12 @@ ancestor with hover utilities, strips the prefix and asks Crepuscularity
 to resolve the remaining classes once per combination. The reader applies
 that style before text inheritance. A press captures the event and full path
 of the hit control. `active:` uses the same cache and `inuit.pressed` by
-path, after hover. A drag off the control, an exit or a different event at
-the same path cancels the press. Only a matching release emits a tap.
+path, after hover and focus. Without that override the reader darkens the
+background of the control at `inuit.pressPath` by 12%, keeping its alpha.
+For a missing or transparent background it darkens the hover fill instead,
+or uses 15% black when both are clear. A drag off the control, an exit or a
+different event at the same path cancels the press. Only a matching release
+emits a tap.
 
 Native 0.7 rejects `disabled` bindings. Inuit keeps `disabled` as a boolean
 or a condition evaluated in the current item scope. The reader uses

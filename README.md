@@ -347,8 +347,10 @@ time. Move the pointer over a row to see `hover:bg-[#354d77]`, scroll with
 the wheel, or use the arrow keys. The host chooses the row and calls
 `handle.scroll_into_view("results[4]")` to reveal it by key.
 
-Use `active:bg-[#394665]` for the time between a mouse press and release
-on a button with `@click`. Leaving the button cancels the click. A button
+A held button or input darkens its background by 12%. A clear control
+darkens its hover fill or uses 15% black if it has none. Use
+`active:bg-[#394665]` to choose the pressed style instead.
+Leaving the button cancels the click. A button
 or input with `disabled` or `disabled={locked}` shows its `disabled:`
 classes instead, for example `disabled:bg-[#29293c]`. It takes no focus,
 typing or taps. A host can replay `{"press-down":"save"}` and
