@@ -146,3 +146,18 @@ fn reports_short_scratch_and_invalid_arguments() {
         assert_eq!(inuit_controls(&req, core::ptr::null_mut(), 0), INVALID);
     }
 }
+
+#[test]
+fn a_control_inside_a_disabled_box_is_disabled_and_the_focus_skips_it() {
+    let mut scratch = vec![0; 128 * 1024];
+    let boxed = SCREEN.replace("\"style\":{\"id\":\"row\",\"width\":200", "\"disabled\":true,\"style\":{\"id\":\"row\",\"width\":200");
+    assert_ne!(boxed, SCREEN);
+    let req = request(&boxed, &mut scratch);
+    let (_, [open, locked, search]) = read(&req, 0);
+    // A control cannot be used while a box above it is disabled, as when it is
+    // disabled itself.
+    assert_eq!((open.flags & 2, locked.flags & 2, search.flags & 2), (2, 2, 0));
+    // The focus moves to the first control that can be used, which is the input.
+    assert_eq!(step(&req, 0, 0, 0), search.id);
+    assert_eq!(step(&req, search.id, 1, 0), 0, "nothing before the input can be used");
+}
