@@ -1,69 +1,81 @@
-# Screen coverage at `e7925e8`
+# Screen coverage at `e7925e8` with Atlas cases checked at `25f69f6`
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 56 | 17 | 44 | 0 |
-| [Rune](../research/rune.md?plain=1#L1) | 19 | 4 | 4 | 90 |
-| [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 90 |
-| [GPUI](../research/gpui.md?plain=1#L3) | 18 | 10 | 3 | 86 |
-| [gpui-ce](../research/gpui.md?plain=1#L208) | 5 | 4 | 0 | 108 |
-| [Fabric](../research/fabric.md?plain=1#L3) | 8 | 5 | 5 | 99 |
-| [Halcyon](../research/halcyon.md?plain=1#L5) | 16 | 9 | 5 | 87 |
-| [Native UI](../research/vercel-native.md?plain=1#L3) | 17 | 26 | 3 | 71 |
-| [Vercel ui](../research/vercel-ui.md?plain=1#L3) | 1 | 4 | 9 | 103 |
-| [Clay](../research/clay.md?plain=1#L3) | 2 | 9 | 6 | 100 |
-| [Ghostty](../research/ghostty.md?plain=1#L3) | 7 | 1 | 3 | 106 |
-| [Slint](../research/supporting-crates-toolkits.md?plain=1#L280) | 14 | 7 | 0 | 96 |
-| [Iced](../research/supporting-crates-toolkits.md?plain=1#L357) | 8 | 1 | 1 | 107 |
-| [Makepad](../research/supporting-crates-toolkits.md?plain=1#L431) | 14 | 0 | 3 | 100 |
-| [Xilem](../research/supporting-crates-toolkits.md?plain=1#L5) | 0 | 2 | 0 | 115 |
-| [Skia](../research/skia.md?plain=1#L3) | 16 | 2 | 8 | 91 |
-| [Impeller](../research/impeller.md?plain=1#L4) | 9 | 6 | 10 | 92 |
-| [Rive Renderer](../research/rive-renderer.md?plain=1#L3) | 9 | 1 | 6 | 101 |
-| [WebRender](../research/webrender.md?plain=1#L3) | 15 | 1 | 4 | 97 |
-| [Vello compute](../research/supporting-crates-drawing.md?plain=1#L92) | 4 | 1 | 2 | 110 |
-| [Vello strips](../research/vello-sparse-strips.md?plain=1#L3) | 9 | 3 | 6 | 99 |
-| [tiny-skia](../research/supporting-crates-drawing.md?plain=1#L302) | 4 | 2 | 6 | 105 |
-| [Slug](../research/slug.md?plain=1#L3) | 7 | 1 | 4 | 105 |
-| [wgpu](../research/supporting-crates-drawing.md?plain=1#L7) | 4 | 0 | 3 | 110 |
-| [AccessKit](../research/supporting-crates-drawing.md?plain=1#L376) | 3 | 0 | 1 | 113 |
-| [Taffy](../research/supporting-crates-toolkits.md?plain=1#L64) | 3 | 1 | 3 | 110 |
-| [Parley](../research/supporting-crates-toolkits.md?plain=1#L146) | 4 | 1 | 1 | 111 |
-| [Fontique](../research/supporting-crates-toolkits.md?plain=1#L216) | 0 | 1 | 2 | 114 |
-| [HarfBuzz](../research/text-input.md?plain=1#L36) | 1 | 0 | 0 | 116 |
-| [HarfRust](../research/supporting-crates-toolkits.md?plain=1#L180) | 1 | 0 | 0 | 116 |
-| [Core Text](../research/text-input.md?plain=1#L58) | 3 | 0 | 0 | 114 |
-| [DirectWrite](../research/windows-graphics.md?plain=1#L176) | 2 | 1 | 0 | 114 |
-| [FreeType](../research/ghostty.md?plain=1#L21) | 1 | 0 | 0 | 116 |
-| [cosmic-text](../research/gpui.md?plain=1#L120) | 2 | 0 | 0 | 115 |
-| [Swash](../research/gpui.md?plain=1#L120) | 1 | 0 | 0 | 116 |
-| [rustybuzz](../research/halcyon.md?plain=1#L28) | 1 | 0 | 0 | 116 |
-| [Yoga](../research/fabric.md?plain=1#L48) | 1 | 1 | 0 | 115 |
-| [Core Animation](../research/core-animation.md?plain=1#L3) | 8 | 2 | 4 | 103 |
-| [Scenic / Flatland](../research/fuchsia-flatland.md?plain=1#L3) | 6 | 1 | 5 | 105 |
-| [Chromium cc / Viz](../research/chromium-viz.md?plain=1#L3) | 9 | 3 | 3 | 102 |
-| [Smithay](../research/linux-drm-compositors.md?plain=1#L5) | 2 | 0 | 3 | 112 |
-| [wlroots](../research/linux-drm-compositors.md?plain=1#L5) | 1 | 0 | 3 | 113 |
-| [DRM / KMS](../research/linux-drm-compositors.md?plain=1#L75) | 2 | 0 | 3 | 112 |
-| [Wayland](../research/presentation.md?plain=1#L49) | 3 | 0 | 0 | 114 |
-| [X11](../research/presentation.md?plain=1#L66) | 1 | 2 | 0 | 114 |
-| [Android / SurfaceFlinger](../research/android-graphics.md?plain=1#L12) | 5 | 4 | 0 | 108 |
-| [Windows / DXGI](../research/windows-graphics.md?plain=1#L16) | 9 | 1 | 0 | 107 |
-| [Embedded GPU stack](../research/embedded-gpus.md?plain=1#L17) | 2 | 2 | 0 | 113 |
-| [LVGL](../research/embedded-gpus.md?plain=1#L169) | 2 | 6 | 0 | 109 |
-| [embedded-graphics](../research/guest-memory.md?plain=1#L44) | 2 | 2 | 0 | 113 |
-| [U8g2](../research/guest-memory.md?plain=1#L50) | 1 | 1 | 0 | 115 |
-| [Crepuscularity](../research/rune.md?plain=1#L321) | 5 | 3 | 0 | 109 |
-| [FemtoVG](../research/supporting-crates-toolkits.md?plain=1#L310) | 4 | 0 | 0 | 113 |
-| [SWGL](../research/webrender.md?plain=1#L195) | 2 | 0 | 0 | 115 |
-| [TextKit](../research/fabric.md?plain=1#L68) | 1 | 0 | 0 | 116 |
-| [Android TextLayout](../research/fabric.md?plain=1#L69) | 1 | 0 | 0 | 116 |
-| [Fantom](../research/fabric.md?plain=1#L142) | 1 | 2 | 0 | 114 |
-| [DirectComposition](../research/windows-graphics.md?plain=1#L150) | 0 | 2 | 0 | 115 |
+| Inuit | 57 | 22 | 48 | 0 |
+| [Rune](../research/rune.md?plain=1#L1) | 19 | 4 | 4 | 100 |
+| [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 100 |
+| [GPUI](../research/gpui.md?plain=1#L3) | 18 | 10 | 3 | 96 |
+| [gpui-ce](../research/gpui.md?plain=1#L208) | 5 | 4 | 0 | 118 |
+| [Fabric](../research/fabric.md?plain=1#L3) | 8 | 6 | 5 | 108 |
+| [Halcyon](../research/halcyon.md?plain=1#L5) | 16 | 9 | 5 | 97 |
+| [Native UI](../research/vercel-native.md?plain=1#L3) | 17 | 27 | 3 | 80 |
+| [Vercel ui](../research/vercel-ui.md?plain=1#L3) | 1 | 4 | 9 | 113 |
+| [Clay](../research/clay.md?plain=1#L3) | 2 | 9 | 6 | 110 |
+| [Ghostty](../research/ghostty.md?plain=1#L3) | 7 | 1 | 3 | 116 |
+| [Slint](../research/supporting-crates-toolkits.md?plain=1#L280) | 14 | 7 | 0 | 106 |
+| [Iced](../research/supporting-crates-toolkits.md?plain=1#L357) | 8 | 1 | 1 | 117 |
+| [Makepad](../research/supporting-crates-toolkits.md?plain=1#L431) | 14 | 0 | 3 | 110 |
+| [Xilem](../research/supporting-crates-toolkits.md?plain=1#L5) | 0 | 2 | 0 | 125 |
+| [Skia](../research/skia.md?plain=1#L3) | 16 | 2 | 8 | 101 |
+| [Impeller](../research/impeller.md?plain=1#L4) | 9 | 6 | 10 | 102 |
+| [Rive Renderer](../research/rive-renderer.md?plain=1#L3) | 9 | 1 | 6 | 111 |
+| [WebRender](../research/webrender.md?plain=1#L3) | 15 | 1 | 4 | 107 |
+| [Vello compute](../research/supporting-crates-drawing.md?plain=1#L92) | 4 | 1 | 2 | 120 |
+| [Vello strips](../research/vello-sparse-strips.md?plain=1#L3) | 9 | 3 | 6 | 109 |
+| [tiny-skia](../research/supporting-crates-drawing.md?plain=1#L302) | 4 | 2 | 6 | 115 |
+| [Slug](../research/slug.md?plain=1#L3) | 7 | 1 | 4 | 115 |
+| [wgpu](../research/supporting-crates-drawing.md?plain=1#L7) | 4 | 0 | 3 | 120 |
+| [AccessKit](../research/supporting-crates-drawing.md?plain=1#L376) | 3 | 0 | 1 | 123 |
+| [Taffy](../research/supporting-crates-toolkits.md?plain=1#L64) | 3 | 1 | 3 | 120 |
+| [Parley](../research/supporting-crates-toolkits.md?plain=1#L146) | 4 | 1 | 1 | 121 |
+| [Fontique](../research/supporting-crates-toolkits.md?plain=1#L216) | 0 | 1 | 2 | 124 |
+| [HarfBuzz](../research/text-input.md?plain=1#L36) | 1 | 0 | 0 | 126 |
+| [HarfRust](../research/supporting-crates-toolkits.md?plain=1#L180) | 1 | 0 | 0 | 126 |
+| [Core Text](../research/text-input.md?plain=1#L58) | 3 | 0 | 0 | 124 |
+| [DirectWrite](../research/windows-graphics.md?plain=1#L176) | 2 | 1 | 0 | 124 |
+| [FreeType](../research/ghostty.md?plain=1#L21) | 1 | 0 | 0 | 126 |
+| [cosmic-text](../research/gpui.md?plain=1#L120) | 2 | 0 | 0 | 125 |
+| [Swash](../research/gpui.md?plain=1#L120) | 1 | 0 | 0 | 126 |
+| [rustybuzz](../research/halcyon.md?plain=1#L28) | 1 | 0 | 0 | 126 |
+| [Yoga](../research/fabric.md?plain=1#L48) | 1 | 1 | 0 | 125 |
+| [Core Animation](../research/core-animation.md?plain=1#L3) | 8 | 2 | 4 | 113 |
+| [Scenic / Flatland](../research/fuchsia-flatland.md?plain=1#L3) | 6 | 1 | 5 | 115 |
+| [Chromium cc / Viz](../research/chromium-viz.md?plain=1#L3) | 9 | 3 | 3 | 112 |
+| [Smithay](../research/linux-drm-compositors.md?plain=1#L5) | 2 | 0 | 3 | 122 |
+| [wlroots](../research/linux-drm-compositors.md?plain=1#L5) | 1 | 0 | 3 | 123 |
+| [DRM / KMS](../research/linux-drm-compositors.md?plain=1#L75) | 2 | 0 | 3 | 122 |
+| [Wayland](../research/presentation.md?plain=1#L49) | 3 | 0 | 0 | 124 |
+| [X11](../research/presentation.md?plain=1#L66) | 1 | 2 | 0 | 124 |
+| [Android / SurfaceFlinger](../research/android-graphics.md?plain=1#L12) | 5 | 4 | 0 | 118 |
+| [Windows / DXGI](../research/windows-graphics.md?plain=1#L16) | 9 | 1 | 0 | 117 |
+| [Embedded GPU stack](../research/embedded-gpus.md?plain=1#L17) | 2 | 2 | 0 | 123 |
+| [LVGL](../research/embedded-gpus.md?plain=1#L169) | 2 | 6 | 0 | 119 |
+| [embedded-graphics](../research/guest-memory.md?plain=1#L44) | 2 | 2 | 0 | 123 |
+| [U8g2](../research/guest-memory.md?plain=1#L50) | 1 | 1 | 0 | 125 |
+| [Crepuscularity](../research/rune.md?plain=1#L321) | 5 | 3 | 0 | 119 |
+| [FemtoVG](../research/supporting-crates-toolkits.md?plain=1#L310) | 4 | 0 | 0 | 123 |
+| [SWGL](../research/webrender.md?plain=1#L195) | 2 | 0 | 0 | 125 |
+| [TextKit](../research/fabric.md?plain=1#L68) | 1 | 0 | 0 | 126 |
+| [Android TextLayout](../research/fabric.md?plain=1#L69) | 1 | 0 | 0 | 126 |
+| [Fantom](../research/fabric.md?plain=1#L142) | 1 | 2 | 0 | 124 |
+| [DirectComposition](../research/windows-graphics.md?plain=1#L150) | 0 | 2 | 0 | 125 |
 
-Each column covers 117 capabilities. [Build order](#build-order) follows the tables.
+Each column covers 127 capabilities. [Build order](#build-order) follows the tables.
 
 **Read across one capability, not down the totals as a ranking.** The [studies](../research/README.md?plain=1#L7) ask different questions. A font library and a window system have little overlap. Each group starts with all its rows. Further tables repeat Inuit beside more references and omit rows where every other cell would be **?**. Count each row ID once per column.
+
+### Phone and layout coverage
+
+Atlas reported these cases against 8666380. The ten open cases below distinguish what the reader accepts from what reaches the screen. The examples and measurements are reported observations, not fresh runs. The eleventh case, [F45](#F45), has a [border-only regression test](../../crates/inuit-scene/tests/border.rs#L37-L48) after the repair in `0a91d89`.
+
+* [F46](#F46), [F47](#F47): the reader [passes the binding through](../../crates/inuit-crepus/src/inuit.rs#L423-L428). Both `disabled` and `if` use the [path test](../../crates/inuit-core/src/lower.rs#L694-L700), so braces inside quotes and method calls reach “[binds with an expression Inuit does not read](../../crates/inuit-core/src/tree.rs#L478)”.
+* [F48](#F48), [F49](#F49): the reader [stores `lineHeight`](../../crates/inuit-core/src/lower.rs#L1137-L1140), but [measurement](../../crates/inuit-layout/src/lib.rs#L521-L522) uses [face metrics](../../crates/inuit-text/src/lib.rs#L588-L600). Atlas saw 1.3 times the font size. That ratio is not universal: [one tested face gives 1.220](../../crates/inuit-text/src/lib.rs#L761). Overflow [can warn](../../crates/inuit-layout/src/lib.rs#L531-L537) without shortening the line or adding an ellipsis.
+* [L10](#L10), [L12](#L12): Atlas reported “the arena is full” at 4,095 letters, short of the roughly 4,700 glyphs in each About licence. The [4,096 slots](../../crates/inuit/src/lib.rs#L58) cover the entire hosted frame, including [one draw per nonempty glyph mask](../../crates/inuit-scene/src/lib.rs#L232-L242) and boxes. This is not a character limit. [Nested measurements](../../crates/inuit-layout/src/lib.rs#L821-L828) also use [frame scratch](../../crates/inuit/src/lib.rs#L646-L667). A failure only after nesting needs a separate check.
+* [L11](#L11), [L13](#L13), [L14](#L14): [bound text](../../crates/inuit-core/src/lower.rs#L845-L865) reaches the [width calculation](../../crates/inuit-layout/src/lib.rs#L509-L522). Atlas saw a full line then a short one in the loop, unlike the literal paragraph. The code also [advances by a gap](../../crates/inuit-layout/src/lib.rs#L975) and [computes scroll range](../../crates/inuit-layout/src/lib.rs#L941-L947). Those paths alone do not establish why the button and column cases failed.
+* [W14](#W14): Atlas reported “Vulkan could not make a surface for the window: `ERROR_NATIVE_WINDOW_IN_USE_KHR`” at [surface creation](../../crates/inuit-gpu/src/android.rs#L224). The [old surface owns the connection](../research/android-graphics.md?plain=1#L57-L61). Showing a second screen on that view differs from [reattaching one screen to a new surface](../../crates/inuit-android/src/screen.rs#L8-L11).
+
+### Reading the matrix
 
 | Mark | Evidence required |
 |---|---|
@@ -78,12 +90,12 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 
 **What reaches a person.** [Fabric](../research/fabric.md?plain=1#L24) mounts views. [Clay](../research/clay.md?plain=1#L37) emits commands. Neither earns a processor painter for that. [Masonry](../research/masonry.md?plain=1#L63) has one in tests. [Rune](../research/rune.md?plain=1#L64) has one for windows but refuses blur there. For W9, `no_std` with an allocator or just one freestanding stage earns at most P. The target is [a guest supplied with storage and no allocator](architecture.md?plain=1#L208).
 
-**Where the format stops.** The [pins](../../Cargo.toml#L15-L18) are Core 0.6.1 and Native 0.7.0. F1–F45 cover the constructs visible at the [parser boundary](../../crates/inuit-crepus/src/inuit.rs#L70-L96) and the [style reader](../../crates/inuit-core/src/lower.rs#L989-L1094). R1–R5 describe the input contract to test. No complete upstream utility catalog, React importer specification or JSX picture suite was established in this checkout. An unlisted class, dynamic class expression, directive, event modifier or React API has unknown compatibility. The [public `lower` helper](../../crates/inuit-crepus/src/lib.rs#L50-L62) evaluates a Native template with context. The [screen command](../../crates/inuit/src/main.rs#L104-L113) instead keeps expressions for the core. Results from one path do not prove the other.
+**Where the format stops.** The [pins](../../Cargo.toml#L15-L18) are Core 0.6.1 and Native 0.7.0. F1–F49 cover the constructs visible at the [parser boundary](../../crates/inuit-crepus/src/inuit.rs#L70-L96) and the [style reader](../../crates/inuit-core/src/lower.rs#L989-L1094). R1–R5 describe the input contract to test. No complete upstream utility catalog, React importer specification or JSX picture suite was established in this checkout. An unlisted class, dynamic class expression, directive, event modifier or React API has unknown compatibility. The [public `lower` helper](../../crates/inuit-crepus/src/lib.rs#L50-L62) evaluates a Native template with context. The [screen command](../../crates/inuit/src/main.rs#L104-L113) instead keeps expressions for the core. Results from one path do not prove the other.
 
 * F13 covers `span text p label caption h1 h2 h3 h4 h5 h6 strong b em i u s small mark code q abbr cite sub sup kbd a`. The [text branch](../../crates/inuit-crepus/src/inuit.rs#L105-L118) joins text parts, rejects child elements and retains the ID. This does not prove link navigation or HTML semantics. The [reader](../../crates/inuit-core/src/lower.rs#L320-L332) also knows the IR kinds `stack` and `listItem`. Unknown kinds fail by name.
 * For F9, compare [`src`, `bind:src` and `:src`](../../crates/inuit-crepus/src/inuit.rs#L122-L142) with [fill, contain and cover](../../crates/inuit-scene/src/lib.rs#L73-L99). For F10–F12, the [emitted flags](../../crates/inuit-crepus/src/inuit.rs#L221-L240) do not change the [visible value](../../crates/inuit-core/src/lower.rs#L469-L483) or [one-line input measure](../../crates/inuit-layout/src/lib.rs#L513-L526). **Do not rely on password masking.** F25's [change line](../../crates/inuit/src/fields.rs#L398-L406) reports a value, key and path, not the two declared handlers.
 * F20–F31 distinguish [missing values](../../crates/inuit-core/src/lower.rs#L1528), [indexed paths](../../crates/inuit-core/src/lower.rs#L1594), [truth and `!`](../../crates/inuit-core/src/lower.rs#L637-L654) and [loop-local substitutions](../../crates/inuit-core/src/lower.rs#L1499). F21 includes `htmlFor`, `formName`, `formValue`, `inputType`, min/max/step, `required`, `ariaLabel`, `cursor` and `userSelect` in the [ignored metadata branch](../../crates/inuit-core/src/lower.rs#L1083-L1086).
-* F32–F45 describe resolved classes. Check [size sentinels](../../crates/inuit-core/src/lower.rs#L1133-L1149), [corner scales and bracket lengths](../../crates/inuit-core/src/lower.rs#L1154), [clamps](../../crates/inuit-layout/src/lib.rs#L487), [inheritance](../../crates/inuit-core/src/lower.rs#L1606), [face line height](../../crates/inuit-text/src/lib.rs#L588), [positive space](../../crates/inuit-layout/src/lib.rs#L853) and [hidden nodes](../../crates/inuit-core/src/lower.rs#L368). A [failed class lookup can return empty style](../../crates/inuit-crepus/src/inuit.rs#L319-L325). D4, D5, D12 and L8 also apply to classes. A [rounded fill](../../crates/inuit-scene/src/lib.rs#L184-L212) does not round its children's clip.
+* F32–F45 and F48–F49 describe resolved classes. Check [size sentinels](../../crates/inuit-core/src/lower.rs#L1133-L1149), [corner scales and bracket lengths](../../crates/inuit-core/src/lower.rs#L1154), [clamps](../../crates/inuit-layout/src/lib.rs#L487), [inheritance](../../crates/inuit-core/src/lower.rs#L1606), [face line height](../../crates/inuit-text/src/lib.rs#L588), [positive space](../../crates/inuit-layout/src/lib.rs#L853) and [hidden nodes](../../crates/inuit-core/src/lower.rs#L368). A [failed class lookup can return empty style](../../crates/inuit-crepus/src/inuit.rs#L319-L325). D4, D5, D12 and L8 also apply to classes. A [rounded fill](../../crates/inuit-scene/src/lib.rs#L184-L212) does not round its children's clip.
 * Parsing [Crepus JSX](logic.md?plain=1#L19) does not mount React. [Fabric](../research/fabric.md?plain=1#L99) receives React operations, not source files. Its [props and children](../research/fabric.md?plain=1#L78) do not establish every JSX spelling. [Native UI](../research/vercel-native.md?plain=1#L141) has its own XML-like grammar. A [WebView](../research/vercel-native.md?plain=1#L10) or a [DOM adapter](../research/vercel-ui.md?plain=1#L14) is not a React renderer input.
 * [Phone trials](phones.md?plain=1#L282) cover Catalyst and a software Android emulator. [Android font selection](../../crates/inuit-android/src/capi.rs#L132-L166) complements the iOS link in W13. [Desktop Vulkan](architecture.md?plain=1#L434) draws offscreen. B2 measures drawing, W5–W7 measure display. [Guest export parity](../../crates/inuit-abi/tests/scene.rs#L82) does not prove [Space compositor integration](architecture.md?plain=1#L452-L458).
 
@@ -188,6 +200,11 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 | <a id="L7"></a>L7 · Intersect nested rectangular clips | [S](../../crates/inuit-layout/src/lib.rs#L989) | ? | [S](../research/masonry.md?plain=1#L31) | ? | ? | ? | [S](../research/halcyon.md?plain=1#L150) | [P](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="L8"></a>L8 · Rounded ancestor clips for descendants | [M](../../crates/inuit-scene/src/lib.rs#L176) | ? | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L152) | ? | ? |
 | <a id="L9"></a>L9 · Retain subtree measurements | [S](../../crates/inuit-layout/src/lib.rs#L202) | ? | ? | ? | ? | [S](../research/fabric.md?plain=1#L52) | ? | ? | ? |
+| <a id="L10"></a>L10 · About licences (reads text, hosted frame caps all draws at 4,096 records) | [P](../../crates/inuit/src/lib.rs#L667) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="L11"></a>L11 · Loop-bound `"{line}"` at 412 pt (reads it, uneven wraps reported versus literal text) | [P](../../crates/inuit-layout/src/lib.rs#L511) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="L12"></a>L12 · Long text in nested stacks (reads it, scratch exhausted where the root case fits) | [P](../../crates/inuit-layout/src/lib.rs#L387) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="L13"></a>L13 · `gap` between two buttons (reads spacing, reported gap lost) | [P](../../crates/inuit-layout/src/lib.rs#L931) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="L14"></a>L14 · Scroll box in a column (reads it, reported height equals content instead of available room) | [P](../../crates/inuit-layout/src/lib.rs#L909) | ? | ? | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -340,6 +357,7 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 | <a id="W11"></a>W11 · Headless picture and element tree | [S](../../crates/inuit/src/main.rs#L260) | [S](../research/rune.md?plain=1#L113) | [S](../research/masonry.md?plain=1#L270) | [P](../research/gpui.md?plain=1#L175) | ? | [P](../research/fabric.md?plain=1#L142) | [M](../research/halcyon.md?plain=1#L332) | [P](../research/vercel-native.md?plain=1#L207) | [M](../research/vercel-ui.md?plain=1#L121) |
 | <a id="W12"></a>W12 · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L199) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="W13"></a>W13 · Host-supplied fonts or system font on a phone | [S](../../crates/inuit-ios/src/capi.rs#L55) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="W14"></a>W14 · Android: replace the screen on one view while the previous Vulkan surface owns the window (second connection refused) | [M](../../crates/inuit-gpu/src/android.rs#L224) | ? | ? | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -497,23 +515,25 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="F19"></a>F19 · IDs and generated row keys for single-child loops | [S](../../crates/inuit-core/src/lower.rs#L334) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F20"></a>F20 · Control `label` and boolean or path `disabled` | [S](../../crates/inuit-crepus/src/inuit.rs#L281) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F20"></a>F20 · Control `label` and boolean or bare path `disabled` (quoted interpolation: F46) | [S](../../crates/inuit-crepus/src/inuit.rs#L419) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F21"></a>F21 · Form and semantic attributes (metadata ignored) | [P](../../crates/inuit-core/src/lower.rs#L1083) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F22"></a>F22 · Dotted and indexed data paths | [S](../../crates/inuit-core/src/lower.rs#L717) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
 | <a id="F23"></a>F23 · Literal and bound text parts | [S](../../crates/inuit-core/src/lower.rs#L757) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F24"></a>F24 · `@click` event strings with interpolation | [S](../../crates/inuit-core/src/lower.rs#L784) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
 | <a id="F25"></a>F25 · `@input` and `@change` (names lowered, generic edit events) | [P](../../crates/inuit-crepus/src/inuit.rs#L236) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
 | <a id="F26"></a>F26 · Generated calls to declared handlers | [M](../../crates/inuit-host/src/lib.rs#L161) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L165) | ? |
-| <a id="F27"></a>F27 · `if` and `else` on a path or its negation | [S](../../crates/inuit-core/src/lower.rs#L289) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
+| <a id="F27"></a>F27 · `if` and `else` on a path or its negation | [S](../../crates/inuit-core/src/lower.rs#L694) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F28"></a>F28 · `for` over arrays with nested item scopes for display | [S](../../crates/inuit-core/src/lower.rs#L300) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F29"></a>F29 · `match` | [M](../../crates/inuit-crepus/src/inuit.rs#L91) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F30"></a>F30 · `let` | [M](../../crates/inuit-crepus/src/inuit.rs#L92) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F31"></a>F31 · Computed expressions beyond paths and negation | [M](../../crates/inuit-core/src/lower.rs#L641) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F31"></a>F31 · Computed expressions beyond paths and negation | [M](../../crates/inuit-core/src/lower.rs#L698) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F46"></a>F46 · Quoted `disabled="{pairing}"` (refused as an expression) | [M](../../crates/inuit-crepus/src/inuit.rs#L423) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F47"></a>F47 · Method call in `if {line.is_empty()}` (refused, not a path) | [M](../../crates/inuit-core/src/lower.rs#L698) | ? | ? | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [F28](#F28) · `for` over arrays with nested item scopes for display | [S](../../crates/inuit-core/src/lower.rs#L300) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L300) | ? | ? | ? |
-| [F31](#F31) · Computed expressions beyond paths and negation | [M](../../crates/inuit-core/src/lower.rs#L641) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L298) | ? | ? | ? |
+| [F31](#F31) · Computed expressions beyond paths and negation | [M](../../crates/inuit-core/src/lower.rs#L698) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L298) | ? | ? | ? |
 
 | Capability | Inuit | Crepuscularity | FemtoVG | SWGL | TextKit | Android TextLayout | Fantom | DirectComposition |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -527,9 +547,9 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="F32"></a>F32 · Padding, margin and directional edges | [S](../../crates/inuit-core/src/lower.rs#L990) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L117) | ? |
 | <a id="F33"></a>F33 · Width, height, min, max, fill and fit | [S](../../crates/inuit-core/src/lower.rs#L1020) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L117) | ? |
-| <a id="F34"></a>F34 · Gap, direction, alignment and justification | [S](../../crates/inuit-crepus/src/inuit.rs#L172) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L117) | ? |
+| <a id="F34"></a>F34 · Gap, direction, alignment and justification (button placement: L13) | [S](../../crates/inuit-crepus/src/inuit.rs#L223) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L117) | ? |
 | <a id="F35"></a>F35 · Self alignment, wrap, hidden and overflow clip | [S](../../crates/inuit-core/src/lower.rs#L1073) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F36"></a>F36 · Typography (size, weight, family and alignment, no line-height override) | [P](../../crates/inuit-core/src/lower.rs#L1049) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F36"></a>F36 · Typography (size, weight, family and alignment, line height stored but not applied) | [P](../../crates/inuit-core/src/lower.rs#L1137) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F37"></a>F37 · Foreground and background colors | [S](../../crates/inuit-core/src/lower.rs#L1063) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F38"></a>F38 · Ordered side and corner radius utilities on boxes | [S](../../crates/inuit-core/src/lower.rs#L928) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F39"></a>F39 · `hover:` styles | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | ? | ? | ? | ? | ? | ? |
@@ -538,7 +558,9 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 | <a id="F42"></a>F42 · `disabled:` styles | [S](../../crates/inuit-crepus/src/inuit.rs#L291) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F43"></a>F43 · Adaptive variants by viewport or theme | [M](../../crates/inuit-crepus/src/inuit.rs#L303) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L123) | ? |
 | <a id="F44"></a>F44 · `flexShrink` affects placement | [M](../../crates/inuit-core/src/lower.rs#L1072) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F45"></a>F45 · Border classes without a background (width read, no box emitted) | [P](../../crates/inuit-scene/src/lib.rs#L184) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F45"></a>F45 · Border classes without a background (repaired: border drawn over transparent fill) | [S](../../crates/inuit-scene/src/lib.rs#L213) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F48"></a>F48 · `leading` (IR `lineHeight` read, ignored when placing lines) | [P](../../crates/inuit-layout/src/lib.rs#L522) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F49"></a>F49 · `truncate` and `line-clamp-1` (no single-line ellipsis) | [M](../../crates/inuit-layout/src/lib.rs#L531) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L68) | ? | [P](../research/vercel-native.md?plain=1#L107) | ? |
 
 ## Format: React as input
 
@@ -560,7 +582,17 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 
 ## Build order
 
-The first six items close the [desktop, phone and guest milestones](architecture.md?plain=1#L434-L458). These are gaps in the target integrations. I could not establish a current outage, an external request queue or which consumer is waiting on a release. Each ID links to the existing implementation or its limit. References supply behavior to compare, not dependencies to add. For every new draw operation compare the same fixture on [both GPU paths](../../crates/inuit-gpu/tests/parity.rs#L48-L82) and [guest replay](../../crates/inuit-abi/tests/scene.rs#L82), including a [short buffer](../../crates/inuit-abi/tests/scene.rs#L136).
+After the Atlas cases, items 1–6 address the [desktop, phone and guest milestones](architecture.md?plain=1#L434-L458). These are gaps in the target integrations. I could not establish a current outage, an external request queue or which consumer is waiting on a release. Each ID links to the existing implementation or its limit. References supply behavior to compare, not dependencies to add. For every new draw operation compare the same fixture on [both GPU paths](../../crates/inuit-gpu/tests/parity.rs#L48-L82) and [guest replay](../../crates/inuit-abi/tests/scene.rs#L82), including a [short buffer](../../crates/inuit-abi/tests/scene.rs#L136).
+
+### Accessibility and layout regressions first
+
+| Case | Done when | Reference |
+|---|---|---|
+| A. Android handoff [W14](#W14) | Switch A → B → A on one live view with a frame outstanding. Each screen presents without a second producer or lost edits. | [Android surface ownership](../research/android-graphics.md?plain=1#L57) |
+| B. About licences [L10](#L10) [L12](#L12) | Draw 4,095 letters and a full licence with surrounding controls, both directly under the root and two stacks deep. Check short storage separately. | [Clay arena lifetime](../research/guest-memory.md?plain=1#L36) |
+| C. Conditions [F46](#F46) [F47](#F47) | Toggle `pairing` both ways and compare quoted and bare bindings. Select the correct branch for empty and nonempty loop lines. | [Crepus evaluator](../../crates/inuit-crepus/src/lib.rs#L50-L62) |
+| D. Column and buttons [L13](#L13) [L14](#L14) | Keep the declared distance between button edges. Constrain the scroll box to the remaining column height and reach the last child without moving its siblings. | [Native UI sizing](../research/vercel-native.md?plain=1#L114-L121) |
+| E. Paragraphs [L11](#L11) [F48](#F48) [F49](#F49) | Compare identical literal and bound text at 412 pt with the same paragraph boundaries. Match line breaks, vary baseline spacing with `leading`, and show an ellipsis only when either one-line utility overflows. | [Native UI overflow](../research/vercel-native.md?plain=1#L107), [Fabric](../research/fabric.md?plain=1#L68) |
 
 ### Consumer integration gates
 
@@ -606,8 +638,8 @@ The first six items close the [desktop, phone and guest milestones](architecture
 | 28. Assistive technology [A3](#A3) [A4](#A4) [F21](#F21) | Expose image alternatives, control relationships, range, required state and edits on each host. Screen-reader activation targets the right row after reorder. | [AccessKit](../research/supporting-crates-drawing.md?plain=1#L394), [UI Automation](../research/windows-graphics.md?plain=1#L237) |
 | 29. Multiline fields [F11](#F11) | Wrap, insert a newline, move vertically and scroll the selection and composing range into view. | [Paragraph reflow](../research/text-input.md?plain=1#L48) |
 | 30. Flex shrink [L1](#L1) [F44](#F44) | Unequal factors distribute a deficit, respect minima and remeasure affected text without overlap. | [Taffy](../research/supporting-crates-toolkits.md?plain=1#L79), [Halcyon](../research/halcyon.md?plain=1#L230) |
-| 31. Inline runs and typography [F14](#F14) [F36](#F36) | Nested weight, family, color and line height survive wrapping with one shared baseline and correct inline bounds. | [Parley](../research/supporting-crates-toolkits.md?plain=1#L161) |
-| 32. Border-only utilities [F45](#F45) | A border on a clear stack leaves its center untouched and matches the filled case at the edges. | [Masonry](../research/masonry.md?plain=1#L27) |
+| 31. Inline runs [F14](#F14) | Nested weight, family and color survive wrapping with one shared baseline and correct inline bounds. | [Parley](../research/supporting-crates-toolkits.md?plain=1#L161) |
+| 32. Inherited typography [F36](#F36) | A child inherits the paragraph line height unless it overrides it. A sibling keeps the parent’s value. | [Style inheritance](../../crates/inuit-core/src/lower.rs#L431-L438) |
 | 33. Adaptive classes [F43](#F43) | Pin the supported variant vocabulary first. Change width and theme independently, then verify precedence with hover and disabled states. | [Native themes](../research/vercel-native.md?plain=1#L123), [class resolution](../../crates/inuit-crepus/src/inuit.rs#L303) |
 | 34. Vector paths [D3](#D3) | Fill holes under both winding rules and stroke curves with joins and caps at multiple scales. | [Impeller](../research/impeller.md?plain=1#L94), [Vello](../research/vello-sparse-strips.md?plain=1#L83) |
 | 35. Grid [L2](#L2) | Resolve fixed and flexible tracks, spanning cells and intrinsic text widths at narrow and wide sizes. | [Taffy](../research/supporting-crates-toolkits.md?plain=1#L79) |
