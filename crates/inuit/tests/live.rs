@@ -303,3 +303,24 @@ fn a_host_is_told_where_the_layout_put_every_node() {
     assert_eq!(seen.borrow().len(), 2);
     assert_eq!(seen.borrow()[1], nodes, "nothing moved between the two frames");
 }
+
+#[test]
+fn a_node_inside_a_scrolled_list_is_given_as_it_is_seen_on_the_screen() {
+    let source = "div p-4\n  scroll #list h-[100px] w-full\n    for row in {rows}\n      div h-[40px] w-full\n        \"{row}\"\n";
+    let data = br#"{"rows":["one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve"]}"#;
+    let mut bar = screen(source, data);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    bar = bar.on_layout(move |nodes| {
+        let row = nodes.iter().find(|node| node.key == "rows[8]");
+        log.borrow_mut().push(row.map(|node| node.rect));
+    });
+    // The box shows two rows and a half, so the ninth lies far below it.
+    bar.frame(300., 300., 1., &[], &mut |_| {}).unwrap();
+    assert_eq!(seen.borrow()[0], Some([16.0, 336.0, 268.0, 40.0]));
+    // Once it is scrolled into view, the rectangle is the one on the screen,
+    // with the scroll of the list applied, inside the box at y 16.
+    bar.handle().scroll_into_view("rows[8]");
+    bar.frame(300., 300., 1., &[], &mut |_| {}).unwrap();
+    assert_eq!(seen.borrow()[1], Some([16.0, 76.0, 268.0, 40.0]));
+}

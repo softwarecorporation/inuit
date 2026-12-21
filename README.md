@@ -386,8 +386,10 @@ as `groups[1].tags[0]` is, because every turn of the outer loop would repeat
 A host that draws into the boxes Inuit places can be told where each one lies.
 `screen.on_layout(callback)` calls the callback after every layout of a frame,
 before the screen is drawn, with every node of the screen: its path, its key
-and its rectangle in points from the top left. A host that sets no callback
-pays nothing for it. A frame drawn without a change lays the screen out again
+and its rectangle in points from the top left. Each rectangle is where the node
+is seen on the screen: the scroll of every box that holds the node is already
+applied, so a row scrolled into view lies inside its box. A host that sets no
+callback pays nothing for it. A frame drawn without a change lays the screen out again
 and calls the callback again with the same places.
 Wrappers around `ScreenFrames` should forward `Frames::accessibility`.
 
