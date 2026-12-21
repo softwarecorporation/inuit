@@ -206,7 +206,49 @@ struct Inherited {
     font_weight: Option<u16>,
     family: Option<Family>,
     color: Option<crate::color::Color>,
-    line_height: Option<f32>,
+    line_height: Option<Leading>,
+}
+
+#[derive(Clone, Copy)]
+enum Leading {
+    Points(f32),
+    Multiple(f32),
+}
+
+impl Leading {
+    // Classless IR loses the unit. Native's named multiples end at loose (2),
+    // while the ordinary spacing scale starts at 4 points.
+    fn numeric(value: f32) -> Self {
+        if value > 2.0 { Self::Points(value) } else { Self::Multiple(value) }
+    }
+}
+
+// Native writes both spacing values and font multiples to the same numeric
+// field. The retained class distinguishes even leading-px from leading-none.
+fn leading(class: &str) -> Option<Leading> {
+    let value = class.strip_prefix("leading-")?;
+    let height = match value {
+        "none" => Leading::Multiple(1.0),
+        "tight" => Leading::Multiple(1.25),
+        "snug" => Leading::Multiple(1.375),
+        "normal" => Leading::Multiple(1.5),
+        "relaxed" => Leading::Multiple(1.625),
+        "loose" => Leading::Multiple(2.0),
+        "px" => Leading::Points(1.0),
+        _ => {
+            if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                if let Some(px) = inner.strip_suffix("px") {
+                    Leading::Points(px.parse().ok()?)
+                } else {
+                    Leading::numeric(inner.parse().ok()?)
+                }
+            } else {
+                Leading::Points(value.parse::<f32>().ok()? * 4.0)
+            }
+        }
+    };
+    let (Leading::Points(n) | Leading::Multiple(n)) = height;
+    n.is_finite().then_some(height)
 }
 
 /// One turn of a `forEach` loop, which says how the nodes of its body are
@@ -428,7 +470,18 @@ impl<'a> Lower<'a> {
             if let Some(color) = named.color.or(outer.color) {
                 style.color = color;
             }
-            style.line_height = named.line_height.or(outer.line_height).or(style.line_height);
+        }
+        if let Some(height) = named.line_height.or(outer.line_height) {
+            style.line_height = Some(match height {
+                Leading::Points(points) => self.pixels(points, at)?,
+                Leading::Multiple(n) => {
+                    let pixels = n * style.font_size;
+                    if !pixels.is_finite() || pixels < 0.0 {
+                        return Err(ReadError::BadField { at, field: "lineHeight" });
+                    }
+                    pixels
+                }
+            });
         }
         self.inherited = Inherited {
             font_size: named.font_size.or(outer.font_size),
@@ -646,6 +699,8 @@ impl<'a> Lower<'a> {
                     style: Style {
                         font_size: style.font_size,
                         font_weight: style.font_weight,
+                        line_height: style.line_height,
+                        line_clamp: style.line_clamp,
                         family: style.family,
                         color: style.color,
                         text_align: if style.text_align == Align::Start {
@@ -1175,8 +1230,35 @@ impl<'a> Lower<'a> {
         let mut padded = false;
         let sources = core::iter::once(base).chain(overrides.into_iter().flatten());
         let mut rounded = false;
+        let mut truncate = false;
         for source in sources.clone() {
             rounded |= self.corners(&mut style, source, at)?;
+            let mut height = None;
+            for class in source.field("classes").map(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str()) {
+                height = leading(class).or(height);
+                if class == "truncate" {
+                    truncate = true;
+                } else if let Some(n) = class.strip_prefix("line-clamp-").and_then(|s| s.parse::<i32>().ok()).filter(|n| *n > 0) {
+                    style.line_clamp = n as u32;
+                }
+            }
+            if height.is_none() && let Some(value) = source.field("lineHeight") {
+                height = Some(Leading::numeric(self.factor(value, "lineHeight", at)?));
+            }
+            named.line_height = height.or(named.line_height);
+            if let Some(value) = source.field("lineClamp") {
+                let n = value.num().ok_or(ReadError::BadField { at, field: "lineClamp" })?;
+                if n != n as i32 as f64 {
+                    return Err(ReadError::BadField { at, field: "lineClamp" });
+                }
+                style.line_clamp = n as u32;
+            }
+            if let Some(value) = source.field("textOverflow") {
+                truncate = value.str() == Some("truncate");
+            }
+        }
+        if truncate {
+            style.line_clamp = 1;
         }
         for (source, field) in sources.flat_map(|source| {
             source.fields().iter().map(move |field| (source, field))
@@ -1254,10 +1336,7 @@ impl<'a> Lower<'a> {
                     };
                     named.family = Some(style.family);
                 }
-                b"lineHeight" => {
-                    style.line_height = Some(factor(self, value)?);
-                    named.line_height = style.line_height;
-                }
+                b"lineHeight" | b"lineClamp" | b"textOverflow" => {}
                 b"textAlign" => style.text_align = self.align_of(source, "textAlign", at, Align::Start)?,
                 b"objectFit" => {
                     style.fit = match value.str() {

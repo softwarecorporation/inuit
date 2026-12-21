@@ -488,6 +488,12 @@ struct Text<'a, 'b> {
 }
 
 impl TextMeasurer for Text<'_, '_> {
+    fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        // The guest's persistent measurement key has no line height or clamp.
+        self.store.stats.measured += 1;
+        inuit_text::layout_styled(self.face, &[], text, style, room, scratch)
+    }
+
     fn measure<'a>(
         &mut self,
         text: &str,
