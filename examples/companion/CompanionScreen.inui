@@ -1,0 +1,32 @@
+# The one screen of the Rover iPhone companion.
+#
+# `scripts/generate-ui.sh` turns this template into
+# RoverCompanion/Generated/CompanionScreen.swift. Edit the template, not the
+# Swift. `context` is a CompanionContext and `eventSink` receives
+# "choose:<item id>" when the reader taps an item. `linkStatus` is one line
+# that says whether Rover is connected.
+list inset
+  section
+    span text-xl font-semibold
+      "{title}"
+    span text-zinc-600
+      "{subtitle}"
+    span text-xs text-zinc-600
+      "{linkStatus}"
+    span text-xs font-semibold text-zinc-600
+      "{itemsTitle}"
+    for item in {items}
+      button @click="choose:{item.id}"
+        hstack gap-3
+          span font-medium text-zinc-900
+            "{item.label}"
+          spacer
+          span text-sm text-zinc-600
+            "{item.tag}"
+  section header="Sent to Rover"
+    for entry in {log}
+      vstack gap-2
+        span text-xs text-zinc-600
+          "{entry.caption}"
+        span text-sm
+          "{entry.json}"

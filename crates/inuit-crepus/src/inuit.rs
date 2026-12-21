@@ -1,0 +1,298 @@
+//! Inuit's own lowering of the Crepus format.
+//!
+//! Crepuscularity's View IR is written for SwiftUI and Compose shells, and it
+//! leaves out things a screen of Inuit's own must keep. A button with elements
+//! inside it becomes a label and nothing else, and the inset of a list is not
+//! written at all. This module lowers a template into the shape of View IR
+//! version 7 with those parts kept, for Inuit alone.
+//!
+//! Crepuscularity still does the work that needs its knowledge of the format.
+//! Its parser reads the template, and for every class it is asked about its
+//! lowering says what the class means. This module adds no class of its own. It
+//! only maps the tags of the format onto kinds of node, and fills in what a
+//! plain `button`, `list` or `section` means on a native screen.
+//!
+//! Nothing here evaluates a binding. A text, an event or a condition keeps its
+//! expression, and the core resolves it with a context.
+
+use std::collections::HashMap;
+
+use crepuscularity_core::ast::{Element, Node, TextPart};
+use crepuscularity_core::context::TemplateContext;
+use crepuscularity_native::{render_template_to_ir, to_json, IR_VERSION};
+use serde_json::{json, Value};
+
+use crate::LowerError;
+
+/// The tags whose content is text.
+const TEXT_TAGS: &[&str] = &[
+    "span", "text", "p", "label", "caption", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b",
+    "em", "i", "u", "s", "small", "mark", "code", "q", "abbr", "cite", "sub", "sup", "kbd", "a",
+];
+
+/// The gap between the parts of a section, in points.
+const SECTION_SPACING: f32 = 8.0;
+
+/// The space around the content of an inset list, in points.
+const LIST_INSET: f32 = 20.0;
+
+/// The colour of a section's header.
+const HEADER_COLOR: &str = "#71717a";
+
+/// Lowers an `.inui` file to the tree Inuit draws.
+///
+/// The result has the shape of View IR version 7, with two additions: a
+/// button's content is kept as its children, and a text may hold parts that
+/// are literal text or a binding. A construct Inuit cannot lower is refused by
+/// name.
+pub fn lower_for_inuit(source: &str) -> Result<String, LowerError> {
+    let nodes = crepuscularity_core::parser::parse_template(source).map_err(|error| LowerError::Template(error.to_string()))?;
+    let mut lower = Lower { oracle: HashMap::new() };
+    let root = lower.nodes(&nodes)?;
+    Ok(json!({ "version": IR_VERSION, "producer": "inuit-crepus", "root": root }).to_string())
+}
+
+struct Lower {
+    /// What Crepuscularity says about a tag with a set of classes, by key.
+    oracle: HashMap<String, Value>,
+}
+
+impl Lower {
+    /// The tree nodes for a list of template nodes.
+    fn nodes(&mut self, nodes: &[Node]) -> Result<Vec<Value>, LowerError> {
+        let mut out = Vec::new();
+        for node in nodes {
+            out.extend(self.node(node)?);
+        }
+        Ok(out)
+    }
+
+    /// The tree nodes for one template node.
+    fn node(&mut self, node: &Node) -> Result<Vec<Value>, LowerError> {
+        match node {
+            Node::Text(parts) => Ok(vec![text_node(parts, &self.ask("span", ""))]),
+            Node::Element(element) => self.element(element),
+            Node::If(block) => {
+                let mut value = json!({
+                    "kind": "if",
+                    "condition": block.condition,
+                    "thenChildren": self.nodes(&block.then_children)?,
+                });
+                if let Some(otherwise) = &block.else_children {
+                    value["elseChildren"] = json!(self.nodes(otherwise)?);
+                }
+                Ok(vec![value])
+            }
+            Node::For(block) => Ok(vec![json!({
+                "kind": "forEach",
+                "bind": block.iterator,
+                "itemName": block.pattern.trim(),
+                "itemBody": self.nodes(&block.body)?,
+            })]),
+            Node::Match(_) => Err(LowerError::Unsupported("match".into())),
+            Node::LetDecl(_) => Err(LowerError::Unsupported("let".into())),
+            Node::Include(_) => Err(LowerError::Unsupported("include".into())),
+            Node::Embed(_) => Err(LowerError::Unsupported("embed".into())),
+            Node::RawText(_) | Node::RawHtml(_) => Err(LowerError::Unsupported("raw text".into())),
+        }
+    }
+
+    /// The tree node for an element and everything inside it.
+    fn element(&mut self, element: &Element) -> Result<Vec<Value>, LowerError> {
+        let tag = element.tag.as_str();
+        let classes = element.classes.join(" ");
+        let known = self.ask(tag, &classes);
+
+        if TEXT_TAGS.contains(&tag) {
+            let mut parts = Vec::new();
+            for child in &element.children {
+                match child {
+                    Node::Text(text) => parts.extend(text.iter().cloned()),
+                    _ => return Err(LowerError::Unsupported(format!("an element inside a {tag}"))),
+                }
+            }
+            let mut node = text_node(&parts, &known);
+            if let Some(id) = &element.id {
+                node["style"]["id"] = json!(id);
+            }
+            return Ok(vec![node]);
+        }
+
+        match tag {
+            "button" => self.button(element, &classes, &known),
+            "spacer" => Ok(vec![json!({ "kind": "spacer" })]),
+            "divider" => Ok(vec![json!({ "kind": "divider", "axis": "column" })]),
+            "hstack" | "vstack" | "section" | "list" | "scroll" => {
+                let mut children = self.nodes(&element.children)?;
+                let axis = if tag == "hstack" { "row" } else { "column" };
+                let mut value = json!({ "kind": if tag == "list" { "list" } else if tag == "scroll" { "scroll" } else { "stack" }, "axis": axis });
+                // A section is a column of rows that each take its full width. A
+                // plain stack keeps each child at its own width.
+                value["alignItems"] = json!(if tag == "section" { "stretch" } else { "start" });
+                value["style"] = known["style"].clone();
+                if tag == "scroll" {
+                    value["style"]["overflowHidden"] = json!(true);
+                }
+                if let Some(spacing) = known.get("spacing").filter(|s| !s.is_null()) {
+                    value["spacing"] = spacing.clone();
+                } else if tag == "section" {
+                    value["spacing"] = json!(SECTION_SPACING);
+                }
+                if let Some(align) = known.get("alignItems").filter(|a| !a.is_null()) {
+                    value["alignItems"] = align.clone();
+                }
+                if let Some(justify) = known.get("justifyContent").filter(|j| !j.is_null()) {
+                    value["justifyContent"] = justify.clone();
+                }
+                if tag == "list" && classes.split_whitespace().any(|class| class == "inset" || class == "inset-grouped") {
+                    value["style"]["padding"] = json!(LIST_INSET);
+                }
+                if let Some(id) = &element.id {
+                    value["style"]["id"] = json!(id);
+                }
+                if tag == "section" {
+                    let header = element.bindings.iter().find(|binding| binding.prop == "header");
+                    if let Some(header) = header {
+                        let text = unquote(&header.value);
+                        if !text.is_empty() {
+                            children.insert(0, json!({
+                                "kind": "text",
+                                "content": text,
+                                "style": { "fontSize": 12.0, "fontWeight": 600, "foregroundColor": HEADER_COLOR },
+                            }));
+                        }
+                    }
+                }
+                value["children"] = json!(children);
+                Ok(vec![value])
+            }
+            _ => {
+                // A tag Inuit does not know is passed on by name, so the core
+                // refuses it and says which tag it was.
+                let children = self.nodes(&element.children)?;
+                let mut value = json!({ "kind": tag, "children": children });
+                if !classes.is_empty() {
+                    value["classes"] = json!(classes);
+                }
+                Ok(vec![value])
+            }
+        }
+    }
+
+    /// A button: its content is kept as its children, and its click handler is
+    /// kept as written.
+    fn button(&mut self, element: &Element, classes: &str, known: &Value) -> Result<Vec<Value>, LowerError> {
+        let mut children = self.nodes(&element.children)?;
+        if children.is_empty() {
+            children.push(text_node(&[], known));
+        }
+        let mut value = json!({ "kind": "button", "style": known["style"].clone(), "children": children });
+        if let Some(handler) = element.event_handlers.iter().find(|handler| handler.event == "click") {
+            value["onClick"] = json!(handler.handler);
+        }
+        if let Some(id) = &element.id {
+            value["style"]["id"] = json!(id);
+        }
+        let _ = classes;
+        Ok(vec![value])
+    }
+
+    /// Asks Crepuscularity what a tag with a set of classes comes to.
+    ///
+    /// A small template with the tag, its classes and one child is lowered,
+    /// and the root of what comes back is the answer. The answer is kept for
+    /// the next element with the same tag and classes.
+    fn ask(&mut self, tag: &str, classes: &str) -> Value {
+        let key = format!("{tag} {classes}");
+        if let Some(known) = self.oracle.get(&key) {
+            return known.clone();
+        }
+        let child = if TEXT_TAGS.contains(&tag) || tag == "button" { "\"x\"" } else { "spacer" };
+        let template = if classes.is_empty() { format!("{tag}\n  {child}\n") } else { format!("{tag} {classes}\n  {child}\n") };
+        let known = match render_template_to_ir(&template, &TemplateContext::new()) {
+            Ok(ir) => to_json(&ir).ok().and_then(|json| serde_json::from_str::<Value>(&json).ok()).and_then(|json| json.get("root").and_then(Value::as_array).and_then(|root| root.first()).cloned()),
+            Err(_) => None,
+        };
+        let known = known.unwrap_or_else(|| json!({ "style": {} }));
+        self.oracle.insert(key, known.clone());
+        known
+    }
+}
+
+/// A text node from the parts of a template's text.
+fn text_node(parts: &[TextPart], known: &Value) -> Value {
+    let mut node = json!({ "kind": "text", "content": "" });
+    if let Some(style) = known.get("style").filter(|style| style.is_object()) {
+        node["style"] = style.clone();
+    }
+    if parts.len() == 1 {
+        match &parts[0] {
+            TextPart::Literal(text) => node["content"] = json!(text),
+            TextPart::Expr(expression) => {
+                node["content"] = json!("");
+                node["bind"] = json!(expression.trim());
+            }
+        }
+    } else if !parts.is_empty() {
+        node["parts"] = json!(parts.iter().map(|part| match part {
+            TextPart::Literal(value) => json!({ "kind": "literal", "value": value }),
+            TextPart::Expr(value) => json!({ "kind": "expr", "value": value.trim() }),
+        }).collect::<Vec<_>>());
+    }
+    node
+}
+
+/// A quoted attribute value without its quotes.
+fn unquote(value: &str) -> String {
+    value.trim().trim_matches('"').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COMPANION: &str = include_str!("../../../examples/companion/CompanionScreen.inui");
+
+    fn tree() -> Value {
+        serde_json::from_str(&lower_for_inuit(COMPANION).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_button_keeps_what_is_inside_it_and_its_handler() {
+        let tree = tree();
+        let list = &tree["root"][0];
+        assert_eq!(list["kind"], "list");
+        assert_eq!(list["style"]["padding"], 20.0);
+        let button = &list["children"][0]["children"][4]["itemBody"][0];
+        assert_eq!(button["kind"], "button");
+        assert_eq!(button["onClick"], "choose:{item.id}");
+        let row = &button["children"][0];
+        assert_eq!(
+            (row["kind"].as_str(), row["axis"].as_str(), row["spacing"].as_f64()),
+            (Some("stack"), Some("row"), Some(12.0))
+        );
+        assert_eq!(row["children"][2]["bind"], "item.tag");
+        assert_eq!(row["children"][1]["kind"], "spacer");
+    }
+
+    #[test]
+    fn a_section_keeps_its_header_and_a_text_its_size() {
+        let tree = tree();
+        let section = &tree["root"][0]["children"][1];
+        assert_eq!(section["kind"], "stack");
+        assert_eq!(section["spacing"], 8.0);
+        assert_eq!(section["children"][0]["content"], "Sent to Rover");
+        assert_eq!(section["children"][0]["style"]["fontSize"], 12.0);
+        let title = &tree["root"][0]["children"][0]["children"][0];
+        assert_eq!(title["bind"], "title");
+        assert_eq!(title["style"]["fontSize"], 20.0);
+        assert_eq!(title["style"]["fontWeight"], 600);
+        let subtitle = &tree["root"][0]["children"][0]["children"][1];
+        assert_eq!(subtitle["style"]["foregroundColor"], "#52525c");
+    }
+
+    #[test]
+    fn a_construct_inuit_cannot_lower_is_refused_by_name() {
+        assert_eq!(lower_for_inuit("include other.crepus\n  div\n").unwrap_err(), LowerError::Unsupported("include".into()));
+    }
+}
