@@ -596,6 +596,9 @@ impl<'a> Lower<'a> {
                 // that is empty. Whoever draws the screen may also say, in the
                 // context, where the caret of the field that has the focus is.
                 let bind = node.field("bind").and_then(Json::str).unwrap_or("");
+                if !bind.is_empty() && !is_path(bind) {
+                    return Err(unsupported_expression(at, bind));
+                }
                 // A binding with no value yet leaves the field empty.
                 let value = self.lookup(bind, scope).unwrap_or(Json::Null);
                 let text = self.value_text(value, scratch)?;
@@ -1020,8 +1023,8 @@ impl<'a> Lower<'a> {
         let binding = binding.trim();
         let mut names = binding.split('.');
         let first = names.next().ok_or(())?;
-        let (name, index) = split_index(first);
-        if !is_name(name) {
+        let (name, index) = parse_step(first).ok_or(())?;
+        if name.is_empty() {
             return Err(());
         }
         let mut value = match scope.and_then(|scope| scope.find(name)) {
@@ -1041,14 +1044,8 @@ impl<'a> Lower<'a> {
     /// `name[position]`, or an item of a list named by its position alone, as
     /// `0` is in `items.0`.
     fn step(&self, value: Json<'a>, step: &str) -> Result<Json<'a>, ()> {
-        let (name, index) = split_index(step);
-        if !is_name(name) {
-            return match numeric_step(step) {
-                Some(at) => item_at(value, at),
-                None => Err(()),
-            };
-        }
-        let value = value.field(name).ok_or(())?;
+        let (name, index) = parse_step(step).ok_or(())?;
+        let value = if name.is_empty() { value } else { value.field(name).ok_or(())? };
         match index {
             Some(position) => item_at(value, position),
             None => Ok(value),
@@ -1571,16 +1568,22 @@ fn unnamed<'a>(scratch: &mut Scratch<'a>, index: u32, turn: Option<Turn<'a>>) ->
     }
 }
 
-/// Splits a step of a binding into its name and the position it may name, as in
-/// `items[1]`.
-fn split_index(step: &str) -> (&str, Option<usize>) {
-    match step.find('[') {
-        None => (step, None),
-        Some(open) => (
-            &step[..open],
-            step[open + 1..].strip_suffix(']').and_then(|digits| digits.parse::<usize>().ok()),
-        ),
+/// A name and its optional position, or an empty name for a position on its own.
+/// A malformed step has no address.
+pub fn parse_step(step: &str) -> Option<(&str, Option<usize>)> {
+    if let Some((name, rest)) = step.split_once('[') {
+        let index = numeric_step(rest.strip_suffix(']')?)?;
+        return is_name(name).then_some((name, Some(index)));
     }
+    if is_name(step) {
+        return Some((step, None));
+    }
+    Some(("", Some(numeric_step(step)?)))
+}
+
+/// When resolving a loop address, leave a non-path expression intact.
+fn split_index(step: &str) -> (&str, Option<usize>) {
+    parse_step(step).unwrap_or((step, None))
 }
 
 /// The item of a list at a position, or an error when the value is no list or
@@ -1594,17 +1597,7 @@ fn item_at(value: Json<'_>, position: usize) -> Result<Json<'_>, ()> {
 /// be followed by a position in square brackets, and a step may be a position
 /// on its own, as in `items.0`.
 fn is_path(path: &str) -> bool {
-    !path.trim().is_empty()
-        && path.trim().split('.').all(|step| {
-            let name = step.split('[').next().unwrap_or("");
-            match step.find('[') {
-                None => is_name(step) || numeric_step(step).is_some(),
-                Some(open) => {
-                    is_name(name)
-                        && step[open + 1..].strip_suffix(']').is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-                }
-            }
-        })
+    path.trim().split('.').all(|step| parse_step(step).is_some())
 }
 
 /// The position that a step of a binding names on its own, as `0` does in
@@ -2037,6 +2030,38 @@ mod tests {
             let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
             assert_eq!(result, Err(unsupported_expression(2, condition)));
         }
+    }
+
+    #[test]
+    fn a_bad_index_does_not_read_the_bare_name() {
+        for bind in ["query[bad]", "query[]", "query[-1]", "query[+1]", "query[1", "query[1]x",
+            "query[0][1]", "query[18446744073709551616]", "nested.query[bad]"] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"text","bind":"{bind}"}}]}}"#);
+            let context = br#"{"query":"files","nested":{"query":"files"}}"#;
+            let result = read_view_ir(ir.as_bytes(), Some(context), 1.0, &mut Scratch::new(arena(16384)));
+            assert_eq!(result, Err(unsupported_expression(1, bind)));
+        }
+    }
+
+    #[test]
+    fn a_text_reads_an_indexed_value() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"text","bind":"rows[1]"},
+            {"kind":"text","bind":"rows[0].1"},
+            {"kind":"text","bind":"groups[1].tags[0].name"}
+        ]}"#;
+        let context = r#"{"rows":[["a","b"],"second"],"groups":[{},{"tags":[{"name":"tag"}]}]}"#;
+        let screen = read(ir, context, 1.0);
+        assert_eq!(screen.nodes[1].text, "second");
+        assert_eq!(screen.nodes[2].text, "b");
+        assert_eq!(screen.nodes[3].text, "tag");
+    }
+
+    #[test]
+    fn an_input_with_a_bad_index_is_refused() {
+        let ir = br#"{"version":7,"root":[{"kind":"input","bind":"query[bad]"}]}"#;
+        let result = read_view_ir(ir, Some(br#"{"query":"files"}"#), 1.0, &mut Scratch::new(arena(16384)));
+        assert_eq!(result, Err(unsupported_expression(1, "query[bad]")));
     }
 
     #[test]
