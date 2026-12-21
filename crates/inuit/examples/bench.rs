@@ -348,42 +348,42 @@ fn chart(rows: &[Measure], title: &str, note: &str) -> String {
     svg + "</svg>"
 }
 
-/// Draws how three stages of the companion screen changed from one revision
-/// of the repository to the next. Each stage is drawn to its own tallest bar,
-/// because the stages differ a hundred times in time, and each bar carries
-/// its time.
+/// Draws how four stages of the companion screen changed between the first
+/// revision that was measured and the latest one. The history keeps every
+/// revision in between.
 fn improvement(entries: &[serde_json::Value]) -> String {
-    let stages = ["paint", "metal", "render"];
+    let stages = ["paint", "metal", "render", "changed"];
+    let screens = ["companion"];
     let of = |stage: &str, revision: &str| {
-        entries.iter().find(|entry| entry["screen"] == "companion" && entry["stage"] == stage && entry["revision"] == revision).and_then(|entry| entry["min_us"].as_f64())
+        entries.iter().find(|entry| entry["screen"] == screens[0] && entry["stage"] == stage && entry["revision"] == revision).and_then(|entry| entry["min_us"].as_f64())
     };
-    let mut revisions: Vec<String> = entries.iter().filter(|entry| entry["screen"] == "companion").filter_map(|entry| entry["revision"].as_str()).map(String::from).collect();
+    // The revisions in the order they were measured.
+    let mut revisions: Vec<String> = entries.iter().filter(|entry| entry["screen"] == screens[0]).filter_map(|entry| entry["revision"].as_str()).map(String::from).collect();
     revisions.dedup();
-    let (left, top, bar, baseline) = (70usize, 64usize, 60usize, 264usize);
-    let group = revisions.len() * bar + 30;
-    let width = (left + stages.len() * group + 20).max(720);
-    let height = baseline + 44 + revisions.len().div_ceil(3) * 22;
-    let mut svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}' viewBox='0 0 {width} {height}' font-family='system-ui, sans-serif' font-size='13'><title>How the companion screen improved</title><rect width='{width}' height='{height}' fill='#fff'/><text x='16' y='24' font-size='16' font-weight='600'>How drawing the companion screen changed from one revision to the next</text><text x='16' y='43' fill='#666'>Shortest of at least 20 frames of the companion screen, in microseconds. Each stage is drawn to its own tallest bar.</text>");
-    if revisions.is_empty() {
-        return svg + "<text x='16' y='90'>No measurements yet.</text></svg>";
-    }
-    for (which, revision) in revisions.iter().enumerate() {
-        let date = entries.iter().find(|entry| entry["revision"] == revision.as_str()).map_or(String::new(), |entry| day(entry["date"].as_str().unwrap_or("")));
-        let x = left + which % 3 * 215;
-        let y = baseline + 34 + which / 3 * 22;
-        svg += &format!("<rect x='{x}' y='{y}' width='12' height='12' fill='{}'/><text x='{}' y='{}' font-size='12'>{} on {date}</text>", shade(which), x + 18, y + 11, escape(revision));
-    }
+    let (Some(first), Some(latest)) = (revisions.first().cloned(), revisions.last().cloned()) else {
+        return "<svg xmlns='http://www.w3.org/2000/svg' width='720' height='60' font-family='system-ui, sans-serif' font-size='13'><text x='16' y='24'>No measurements yet.</text></svg>".into();
+    };
+    let ends = [first.clone(), latest.clone()];
+    let (left, top, group, bar, width, height) = (70usize, 64usize, 250usize, 70usize, 1070usize, 330usize);
+    let baseline = height - 66;
+    let mut svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}' viewBox='0 0 {width} {height}' font-family='system-ui, sans-serif' font-size='13'><title>How the companion screen improved</title><rect width='{width}' height='{height}' fill='#fff'/><text x='16' y='24' font-size='16' font-weight='600'>How drawing the companion screen changed from the first revision measured to the latest</text><text x='16' y='43' fill='#666'>Shortest of at least 20 frames of the companion screen, in microseconds. Each stage is drawn to its own tallest bar.</text>");
     for (at, stage) in stages.iter().enumerate() {
-        let most = revisions.iter().filter_map(|revision| of(stage, revision)).fold(1.0, f64::max);
+        let most = ends.iter().filter_map(|revision| of(stage, revision)).fold(1.0, f64::max);
         let scale = (baseline - top) as f64 / most;
-        for (which, revision) in revisions.iter().enumerate() {
+        for (which, revision) in ends.iter().enumerate() {
             let Some(value) = of(stage, revision) else { continue };
             let tall = (value * scale).max(1.0) as usize;
             let x = left + at * group + which * bar;
-            svg += &format!("<rect x='{x}' y='{}' width='{}' height='{tall}' fill='{}'><title>{} {}</title></rect>", baseline - tall, bar - 4, shade(which), escape(stage), escape(&micros(value)));
-            svg += &format!("<text x='{}' y='{}' text-anchor='middle' fill='#333' font-size='11'>{}</text>", x + bar / 2, baseline - tall - 5, escape(&micros(value)));
+            svg += &format!("<rect x='{x}' y='{}' width='{}' height='{tall}' fill='{}'><title>{} {}</title></rect>", baseline - tall, bar - 6, shade(which), escape(stage), escape(&micros(value)));
+            svg += &format!("<text x='{}' y='{}' text-anchor='middle' fill='#333' font-size='11'>{}</text>", x + bar / 2 - 3, baseline - tall - 5, escape(&micros(value)));
         }
-        svg += &format!("<text x='{}' y='{}' text-anchor='middle'>{}</text>", left + at * group + revisions.len() * bar / 2, baseline + 18, escape(stage));
+        svg += &format!("<text x='{}' y='{}' text-anchor='middle'>{}</text>", left + at * group + bar - 3, baseline + 18, escape(stage));
+    }
+    svg += &format!("<line x1='{left}' y1='{baseline}' x2='{}' y2='{baseline}' stroke='#999'/>", left + stages.len() * group);
+    for (which, revision) in ends.iter().enumerate() {
+        let date = entries.iter().find(|entry| entry["revision"] == revision.as_str()).map_or(String::new(), |entry| day(entry["date"].as_str().unwrap_or("")));
+        let name = if which == 0 { "first" } else { "latest" };
+        svg += &format!("<rect x='{}' y='{}' width='12' height='12' fill='{}'/><text x='{}' y='{}' font-size='12'>{revision} on {date}, the {name}</text>", left + which * 420, height - 32, shade(which), left + which * 420 + 18, height - 21);
     }
     svg + "</svg>"
 }
