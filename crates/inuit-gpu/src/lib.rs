@@ -5,7 +5,7 @@
 //! rectangle, so a test can compare the two pictures pixel by pixel.
 //!
 //! On macOS it calls Metal directly, through bindings to the Metal framework
-//! and no graphics library above it. Other systems are not built yet.
+//! and no graphics library above it. Feature `vulkan` adds direct Vulkan calls.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
@@ -13,4 +13,35 @@
 pub mod metal;
 
 #[cfg(target_os = "macos")]
-pub use metal::{Picture, Renderer, Source, TOLERANCE};
+pub use metal::Renderer;
+
+#[cfg(feature = "vulkan")]
+pub mod vulkan;
+
+#[cfg(any(target_os = "linux", test))]
+pub mod kms;
+
+#[cfg(all(feature = "vulkan", not(target_os = "macos")))]
+pub use vulkan::Renderer;
+
+/// Maximum per-channel difference from the processor in parity tests.
+pub const TOLERANCE: u8 = 4;
+
+/// A picture in rows of blue, green, red and an unused byte.
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// The parts of a screen a backend draws.
+pub struct Source<'a> {
+    pub records: &'a [inuit_scene::DrawRecord],
+    pub masks: &'a [inuit_text::MaskPage<'a>],
+    pub pictures: &'a [inuit_text::RgbaPage<'a>],
+    /// For each page of masks, a mark that changes when the page does, as
+    /// `inuit_text::AtlasPage::mark` gives. A backend keeps a page it has
+    /// already been given while its mark stays the same. A page with no mark,
+    /// or with a zero mark, is told apart from the last frame by its bytes.
+    pub marks: &'a [u64],
+}

@@ -1,0 +1,77 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+// Word offsets, not vec4 fields: rect starts eight bytes into a DrawRecord.
+layout(std430, set = 0, binding = 0) buffer Frame { uint frame[]; };
+
+vec4 floats(uint i) {
+    return uintBitsToFloat(uvec4(frame[i], frame[i+1], frame[i+2], frame[i+3]));
+}
+
+float rounded(vec2 p, vec4 rect, vec4 radii) {
+    vec2 half_size = rect.zw * 0.5;
+    vec2 middle = rect.xy + half_size;
+    vec2 pair = p.y < middle.y ? radii.xy : radii.wz;
+    float r = clamp(p.x < middle.x ? pair.x : pair.y, 0.0, min(half_size.x, half_size.y));
+    vec2 q = abs(p - middle) - (half_size - r);
+    return length(max(q, vec2(0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+uint coverage(float d) {
+    return uint(clamp((0.5 - d) * 255.0 + 0.5, 0.0, 255.0));
+}
+
+uint blend(uint under, uint color, uint strength) {
+    uint a = (color & 255u) * strength / 255u;
+    if (a == 0u) return under;
+    uvec3 shifts = uvec3(0, 8, 16);
+    uvec3 src = (uvec3(color >> 8u) >> shifts) & uvec3(255);
+    uvec3 dst = (uvec3(under) >> shifts) & uvec3(255);
+    uvec3 bgr = (src * a + dst * (255u - a) + uvec3(127)) / uvec3(255);
+    return 0xff000000u | bgr.x | (bgr.y << 8u) | (bgr.z << 16u);
+}
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (id.x >= frame[0] || id.y >= frame[1]) return;
+    vec2 p = vec2(id) + 0.5;
+    uint pixel = 0u;
+    for (uint i = 6u; i < frame[2]; i += 16u) {
+        uint op = frame[i];
+        vec4 rect = floats(i+2u);
+        float margin = op == 1u ? 0.5 : 0.0;
+        if (any(lessThan(vec2(id), floor(rect.xy - margin))) ||
+            any(greaterThanEqual(vec2(id), ceil(rect.xy + rect.zw + margin)))) continue;
+        vec4 clip = floats(i+6u);
+        if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.xy + clip.zw))) continue;
+        uint color = frame[i+1];
+        vec4 detail = floats(i+10u);
+        uint extra = frame[i+14];
+        float border = uintBitsToFloat(frame[i+15]);
+        if (op == 1u) {
+            float d = rounded(p, rect, detail);
+            uint fill = coverage(d);
+            uint inner = coverage(d + max(border, 0.0));
+            pixel = blend(blend(pixel, color, inner), extra, fill - inner);
+        } else if (op == 2u || op == 3u) {
+            bool mask = op == 2u;
+            if (extra >= (mask ? frame[3] : frame[4])) continue;
+            uint page = frame[2] + 3u * (extra + (mask ? 0u : frame[3]));
+            uvec2 size = uvec2(frame[page], frame[page+1]);
+            ivec2 xy = ivec2(detail.xy) + ivec2(id) - ivec2(rect.xy);
+            if (!mask) {
+                if (any(lessThanEqual(rect.zw, vec2(0))) || any(lessThanEqual(detail.zw, vec2(0)))) continue;
+                xy = ivec2(detail.xy + (p - rect.xy) / rect.zw * detail.zw);
+            }
+            if (any(greaterThanEqual(uvec2(xy), size))) continue;
+            uint index = uint(xy.y) * size.x + uint(xy.x);
+            uint base = frame[page+2];
+            if (mask) {
+                uint value = (frame[base + index/4u] >> ((index%4u)*8u)) & 255u;
+                pixel = blend(pixel, color, value * (color & 255u) / 255u);
+            } else {
+                pixel = blend(pixel, frame[base + index], coverage(rounded(p, rect, vec4(border))));
+            }
+        }
+    }
+    frame[frame[5] + id.y * frame[0] + id.x] = pixel;
+}

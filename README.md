@@ -10,7 +10,8 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan
   do the drawing where they exist, through the lowest layer each system offers.
   The processor alone draws where no graphics processor exists. Today the
-  processor draws everywhere, and Metal draws on macOS.
+  processor draws everywhere, Metal draws on macOS, and the optional Vulkan
+  backend draws offscreen.
 - **Separate from Crepuscularity.** Crepuscularity lowers a template; Inuit
   renders the result.
 
@@ -29,6 +30,19 @@ a click on an input gives it the focus and what is typed shows with a caret,
 through the system's own text input, so the input methods of Chinese and
 Japanese work. A script can type into a field headlessly, and each change
 prints a line.
+
+and can paint any list of records with the processor. The
+same screen now shows in a window on macOS, drawn with Metal, and a test
+compares that picture with the picture of the processor, pixel by pixel.
+
+Milestone 3 is in progress. `inuit-gpu` with `--features vulkan` takes the
+same records on Linux and Windows. Both targets have been cross-checked;
+the [pixel tests](crates/inuit-gpu/tests/parity.rs) ran on macOS through
+MoltenVK. Run `cargo test -p inuit-gpu --features vulkan --test parity`
+with a Vulkan driver and loader. Outside macOS set `INUIT_TEST_FONT` to a
+readable TrueType font. The command-line renderer still uses the processor
+for headless output. [Linux display](docs/design/linux-display.md) describes
+the remaining window and direct scanout work.
 [The architecture](docs/design/architecture.md) lists the milestones in order
 and says what is built.
 
@@ -217,4 +231,6 @@ Inuit is built from a study of existing renderers. The studies live under
 Inuit's own code is under the ISC licence, whose text is in [`LICENSE`](LICENSE).
 The same code is also used by Inauguration, under that repository's licence,
 MPL-2.0. Third-party code is listed in `THIRD_PARTY.md`, and each part of it is
-under MIT, Apache-2.0, ISC or BSD.
+under MIT, Apache-2.0, ISC or BSD. When refreshing the list with
+`scripts/third_party.py`, pass `--all-features` to `cargo metadata` to include
+the optional Vulkan bindings and shader compiler.

@@ -20,9 +20,9 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-crepus` | The lowering of an `.inui` file on a host, through Crepuscularity's parser | No: it needs Crepuscularity |
 | `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
-| `inuit-abi` | Four C functions over the five crates above, for a guest that is not written in Rust: draw a screen, describe its scene, paint a list of records, and edit the text of a field | Yes |
-| `inuit-gpu` | The Metal backend, which draws the same records with a graphics processor | No: it needs Metal |
-| `inuit-window` | A window on macOS, made with AppKit, that shows a screen and gives clicks and typing to it | No |
+| `inuit-abi` | Five C functions over the five crates above, for a guest that is not written in Rust: draw a screen, describe its scene, paint a list of records, and edit the text of a field, and keep a frame in a cache the caller owns | Yes |
+| `inuit-gpu` | Metal and optional offscreen Vulkan, both drawing the same records | No: the backends need a host driver |
+| `inuit-window` | A window on macOS, made with AppKit, that shows a screen and gives clicks to it | No |
 
 On macOS, `inuit-gpu` draws the records with Metal and `inuit-window` shows them
 in a window. The system is called through bindings to Metal and to AppKit, and
@@ -103,7 +103,22 @@ The same list feeds three backends.
 | --- | --- | --- |
 | The processor, `inuit-soft` | Everywhere, and alone in Space's guest | Built and tested |
 | Metal | macOS, and iOS to come | Built, and shown in a window |
-| Vulkan | Linux, Windows and Android | Planned |
+| Vulkan | Linux and Windows cross-checked, macOS tested with MoltenVK | Offscreen with feature `vulkan`; Android planned |
+
+[`vulkan::Renderer`](../../crates/inuit-gpu/src/vulkan.rs) calls Vulkan through
+`ash`. One compute invocation owns one pixel and walks the 64-byte records in
+order. That keeps clipping, border composition and integer blending in the
+[shader](../../crates/inuit-gpu/src/paint.comp) without a render pass or
+per-record synchronization. The cost grows with pixels times records. The
+input, pages and BGRX output must fit one host-visible, coherent storage
+buffer. A shader-to-host barrier and a queue wait precede readback. This is
+a synchronous path for pictures, not a window swapchain.
+
+The [build script](../../crates/inuit-gpu/build.rs) uses Naga only as a Rust
+compiler for GLSL. It validates the shader IR and writes SPIR-V into Cargo's
+output directory. This keeps the source reviewable without a separate SDK,
+a checked-in binary or a graphics framework at run time. The default Metal
+build needs neither Naga nor Vulkan.
 
 The processor's painter is the twin of the graphics-processor shader. The
 distance from a point to a rounded rectangle and the coverage of a pixel are
@@ -117,9 +132,9 @@ abstractions as possible. Inuit follows that rule in this order.
 - On macOS and iOS it calls Metal directly and presents through a Metal layer.
 - The window on macOS is made with AppKit directly. No window library sits
   between Inuit and the system.
-- On Linux it draws with Vulkan and, where no compositor is in the way, puts a
-  buffer on the screen with the kernel's own DRM and KMS calls.
-- On Windows and Android it draws with Vulkan.
+- On Linux and Windows Vulkan draws to memory. The [Linux display design](linux-display.md)
+  uses Wayland or X11 for windows and DRM/KMS when the caller owns the display.
+- Android will use Vulkan.
 - A portable graphics library such as wgpu stays an optional fallback for
   machines where the direct route fails. It is not built.
 
@@ -238,7 +253,9 @@ Rover sends: one object, keys sorted, and a new `id` for each.
    client of AppKit, so an input method that composes text from several strokes
    shows what it is composing underlined until it is confirmed.
 3. **Draw on Linux and Windows with Vulkan**, and on a screen without a
-   compositor through DRM and KMS.
+   compositor through DRM and KMS. The offscreen backend and the tested
+   [flip sequence](../../crates/inuit-gpu/src/kms.rs) exist. Native driver
+   tests, Linux host calls and actual scanout remain.
 4. **Reach phones.** The same screen on iOS and Android, with the platform's
    own font service beside Inuit's own.
 5. **Serve Space.** A narrow C interface over the core, a payload and its
