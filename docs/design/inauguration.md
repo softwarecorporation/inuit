@@ -650,6 +650,70 @@ cargo test -p inuit-core --test inauguration-list -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-list-guest -j 2 -- --nocapture
 ```
 
+### The arithmetic of a number of JSON moved, in software
+
+The reader of JSON in [`json.rs`](../../crates/inuit-core/src/json.rs) turns the
+digits of a number into a float of 64 bits. It keeps the first nineteen digits
+as a whole number, makes a float of it, and multiplies or divides that by ten
+for each digit after them and for the power of ten the number names. Inauguration
+has no arithmetic for numbers with a fraction that a guest without vector
+registers can run. So the three operations the reader needs are written in
+Inauguration on the bits of the number, with whole numbers only, in
+[`inaug/float.in`](../../inaug/float.in), bound by
+[`float.rs`](../../crates/inuit-inaug/src/float.rs) and compared with the Rust
+by [`inauguration-float.rs`](../../crates/inuit-core/tests/inauguration-float.rs).
+The reader itself stays Rust until the rest of it can move.
+
+| Function in `inaug/float.in` | Arguments | Returns |
+| --- | --- | --- |
+| `inuit-float-from-word` | `word` | The bits of the number of 64 bits nearest to the whole number `word`. |
+| `inuit-float-times-ten` | `bits` | The bits of ten times the number. |
+| `inuit-float-over-ten` | `bits` | The bits of a tenth of the number. |
+| `inuit-float-lives` | `bits` | 1 when the number is finite, and 0 when it is too large for its exponent or is not a number. |
+
+Every argument and result is the bits of a number as one integer of 64 bits.
+Each operation rounds to the nearest value and, halfway between two, to the one
+whose last bit is 0, as IEEE 754 says and as the arithmetic of the Rust does on
+this machine. A number that is not a number comes back with its bit that marks
+it quiet set and its other bits as they were. The file needs no memory, no data
+and nothing lent: it reads and writes nothing but its arguments and results.
+
+A number is the product of a whole number of 53 bits and a power of two. To
+multiply by ten, the whole number is multiplied by ten and the product is
+rounded to 53 bits. To divide by ten, the whole number is divided by ten and
+what remains is followed for 64 bits, which is enough to round the quotient to
+53 bits. A result smaller than the smallest number with a leading one is
+rounded to the step of the subnormal numbers.
+
+**How it is checked.** The Rust's own arithmetic is the measure: each function
+is called on the same bits and every bit of each result must be the same. The
+test compares 10,382,045 calls and finds no difference:
+
+- every exponent from 0 to 2047 with significands at their edges and from a
+  fixed seed, on both sides of zero: the smallest and the largest subnormal
+  numbers, the smallest and the largest with a leading one, the two infinities,
+  and numbers that are not numbers, quiet and not;
+- the neighbours of every power of ten from 10^-330 to 10^308, and of nine
+  times each, as the reader of JSON reaches them;
+- every whole number up to 65,536, the neighbours of every power of two, and the
+  values that lie halfway between two floats with their neighbours;
+- 2,000 chains of up to four hundred multiplications and divisions by ten, as
+  the reader makes them, which overflow to an infinity, pass through the
+  subnormal numbers and underflow to nothing;
+- 4,000,000 patterns of bits from the seed for each of the multiplication and
+  the division, 1,000,000 whole numbers and 100,000 patterns for whether a
+  number is finite.
+
+The comparison found five faults in the first writing of the port, one after
+another: a hang on a number with its top bit set, a power of two with the wrong
+sign, the wrong count of bits to drop for a subnormal result, an exponent that
+overflowed past its largest value instead of giving an infinity, and an infinity
+taken for a number that is not a number. Without the library the test prints one
+line and passes. The cases are in
+[`floats.rs`](../../crates/inuit-core/tests/common/floats.rs), which the test of
+the guest reads too.
+
+
 ### The entry of the guest moved too
 
 A guest edits a field through `inuit_edit`, which
@@ -889,7 +953,11 @@ In the order in which each blocks the work:
    with a float as an argument and as a result.
 3. **Floating point in software for a guest with no vector registers**, for
    `x86_64-unknown-none`, and code that can be loaded anywhere in memory and
-   run without a table of addresses to repair.
+   run without a table of addresses to repair. A first step is taken in
+   [`inaug/float.in`](../../inaug/float.in): making a float of a whole number,
+   multiplying by ten and dividing by ten are written with whole numbers alone,
+   to the last bit. That is what the reader of JSON needs for a number. The
+   arithmetic of layout and of the painter is not.
 4. **Memory the caller lends**: a way to work in a block of memory that the
    caller gives, with no allocator of the language's own, and to say how much
    was needed when it runs out. The editing of a field and the working memory
@@ -932,14 +1000,15 @@ Space in a guest with no operating system.
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | The pictures of a graphics processor beside the pictures of the processor, with the tolerance of today, on real devices, and what Rover types, focuses and composes. |
 
 The editing of a field, the colours, the working memory, the list that grows in
-an arena, the strings of the JSON reader, the steps of a binding, the addresses
-of the items of a list and the hidden text of a field in step 3 are written in
-Inauguration. In step 6, so are the entry of the guest for the editing and the
-names of the keys, which are the first part of `inuit_key`. They pass the check
-of numbers on the Mac. The editing, its entry, the list that grows in an arena,
-the strings of the JSON reader, the steps of a binding, the addresses of the
-items of a list and the hidden text of a field pass it in the code of the guest
-too. Their Rust stays until the check has passed in the guest itself.
+an arena, the strings of the JSON reader, the arithmetic of a number of JSON,
+the steps of a binding, the addresses of the items of a list and the hidden
+text of a field in step 3 are written in Inauguration. In step 6, so are the
+entry of the guest for the editing and the names of the keys, which are the
+first part of `inuit_key`. They pass the check of numbers on the Mac. The
+editing, its entry, the list that grows in an arena, the strings of the JSON
+reader, the steps of a binding, the addresses of the items of a list and the
+hidden text of a field pass it in the code of the guest too. Their Rust stays
+until the check has passed in the guest itself.
 
 ## How a step is checked
 

@@ -1,0 +1,222 @@
+// The arithmetic of a number of JSON in software, written in Inauguration.
+//
+// The reader of JSON in crates/inuit-core/src/json.rs turns the digits of a
+// number into a float of 64 bits: it keeps the first digits as a whole number,
+// makes a float of it, and multiplies or divides that by ten for each digit
+// after the nineteenth and for the power of ten the number names. Inauguration
+// has no arithmetic for numbers with a fraction that a guest without vector
+// registers can run, so these functions do that arithmetic on the bits of the
+// number with whole numbers only. They give the bits IEEE 754 asks for, to the
+// last bit, which are the bits the Rust gives on this machine.
+//
+// A number of 64 bits has a sign in its top bit, an exponent of 11 bits and a
+// fraction of 52 bits. A number is the product of a whole number of 53 bits,
+// its significand, and a power of two. When the exponent is 0 the number is
+// smaller than the smallest one with a leading one: it is a subnormal number,
+// its significand has no leading one, and its power of two is always the same.
+//
+// Every function takes and returns the bits of a number as one integer of
+// 64 bits. Each rounds to the nearest value and, halfway between two, to the one
+// whose last bit is 0, as IEEE 754 says. Nothing is allocated and nothing is
+// written. A number that is not a number comes back with its bit that marks it
+// quiet set.
+
+// How many bits lie between the highest bit that is set in `value` and its
+// lowest bit. `value` must not be 0.
+fn float-top(value: Int) -> Int {
+  // The top bit is left out after each shift: a shift keeps the sign, so a
+  // number with that bit set would otherwise never shift down to one.
+  let count = 0;
+  let left = value;
+  while left != 1 {
+    left = (left >> 1) & 9223372036854775807;
+    count = count + 1;
+  }
+  return count;
+}
+
+// True when the number is finite: neither too large for its exponent nor not a
+// number.
+fn inuit-float-lives(bits: Int) -> Int {
+  if ((bits >> 52) & 2047) == 2047 {
+    return 0;
+  }
+  return 1;
+}
+
+// The bits of the number nearest to the whole number `word`, as `as` does in
+// the Rust when it makes a float of 64 bits of a whole number.
+fn inuit-float-from-word(word: Int) -> Int {
+  if word == 0 {
+    return 0;
+  }
+  let bits = float-top(word) + 1;
+  if bits <= 53 {
+    // Every bit of the number fits in the significand.
+    let significand = word << (53 - bits);
+    return ((bits + 1022) << 52) | (significand - 4503599627370496);
+  }
+  return float-keep(word, bits, 0);
+}
+
+// Rounds `value`, whose highest set bit makes it `bits` bits long, to the 53
+// bits a significand holds, when it has more than that. Returns the bits of the
+// number that is `value` times two to the power of `shift`.
+fn float-keep(value: Int, bits: Int, shift: Int) -> Int {
+  let drop = bits - 53;
+  let significand = (value >> drop) & 9007199254740991;
+  // The first bit that is dropped says which neighbour is nearer. The ones
+  // below it say whether the value lies exactly between the two.
+  let halfway = (value >> (drop - 1)) & 1;
+  let below = value & ((1 << (drop - 1)) - 1);
+  if halfway == 1 {
+    if below != 0 || (significand & 1) == 1 {
+      significand = significand + 1;
+    }
+  }
+  let power = shift + drop;
+  // A rounding that carried adds a bit.
+  if significand == 9007199254740992 {
+    significand = 4503599627370496;
+    power = power + 1;
+  }
+  // A number too large for the exponent is an infinity, whose exponent field
+  // is the largest there is and whose fraction is 0.
+  let exponent = power + 1075;
+  if exponent >= 2047 {
+    return 2047 << 52;
+  }
+  return (exponent << 52) | (significand - 4503599627370496);
+}
+
+// The bits of ten times the number, as `* 10.0` does in the Rust.
+fn inuit-float-times-ten(bits: Int) -> Int {
+  let sign = bits & (1 << 63);
+  let exponent = (bits >> 52) & 2047;
+  let fraction = bits & 4503599627370495;
+  if exponent == 2047 {
+    // An infinity stays, and a number that is not a number comes back quiet.
+    if fraction != 0 {
+      return bits | 2251799813685248;
+    }
+    return bits;
+  }
+  if fraction == 0 {
+    if exponent == 0 {
+      return bits;
+    }
+  }
+  let significand = fraction;
+  let power = 0 - 1074;
+  if exponent != 0 {
+    significand = fraction | 4503599627370496;
+    power = exponent - 1075;
+  }
+  let ten = significand * 10;
+  // Ten times a subnormal number may still be smaller than the smallest number
+  // with a leading one: then every bit of it is kept.
+  if exponent == 0 {
+    if ten < 4503599627370496 {
+      return sign | ten;
+    }
+  }
+  let size = float-top(ten) + 1;
+  if size > 53 {
+    // When the number is too large for the exponent, the rounding gives an
+    // infinity.
+    return sign | float-keep(ten, size, power);
+  }
+  let significand = ten << (53 - size);
+  let exponent = power + size + 1022;
+  return sign | (exponent << 52) | (significand - 4503599627370496);
+}
+
+// The bits of a tenth of the number, as `/ 10.0` does in the Rust.
+fn inuit-float-over-ten(bits: Int) -> Int {
+  let sign = bits & (1 << 63);
+  let exponent = (bits >> 52) & 2047;
+  let fraction = bits & 4503599627370495;
+  if exponent == 2047 {
+    // An infinity stays, and a number that is not a number comes back quiet.
+    if fraction != 0 {
+      return bits | 2251799813685248;
+    }
+    return bits;
+  }
+  if fraction == 0 {
+    if exponent == 0 {
+      return bits;
+    }
+  }
+  let significand = fraction;
+  let power = 0 - 1074;
+  if exponent != 0 {
+    significand = fraction | 4503599627370496;
+    power = exponent - 1075;
+  }
+  // The significand is divided by ten: the whole part is `whole` and what
+  // remains is `rest`, from 0 to 9. The rest is followed for 64 bits: `tail`
+  // holds them, and `more` says that something remains below them.
+  let whole = significand / 10;
+  let rest = significand % 10;
+  let tail = rest * 1844674407370955161 + (6 * rest) / 10;
+  let more = (6 * rest) % 10;
+  let size = 0;
+  if whole != 0 {
+    size = float-top(whole) + 1;
+  }
+  // The quotient is `whole`, then the 64 bits of `tail`, times two to the power
+  // of `power` minus 64.
+  let exponent = power + size + 1022;
+  if exponent >= 1 {
+    // The result has a leading one: the 53 bits below the highest are kept.
+    let drop = size + 11;
+    let significand = (whole << (64 - drop)) | ((tail >> drop) & ((1 << (64 - drop)) - 1));
+    let halfway = (tail >> (drop - 1)) & 1;
+    let below = (tail & ((1 << (drop - 1)) - 1)) | more;
+    if halfway == 1 {
+      if below != 0 || (significand & 1) == 1 {
+        significand = significand + 1;
+      }
+    }
+    let exponent = power + size + 1022;
+    if significand == 9007199254740992 {
+      significand = 4503599627370496;
+      exponent = exponent + 1;
+    }
+    return sign | (exponent << 52) | (significand - 4503599627370496);
+  }
+
+  // The result is smaller than the smallest number with a leading one: it is
+  // rounded to the step of the subnormal numbers. The quotient is `whole`,
+  // then the 64 bits of `tail`, times two to the power of `power` minus 64,
+  // and the step is two to the power of minus 1074: so `drop` bits of the
+  // quotient are below the step, from 62 to 65.
+  let drop = 0 - 1010 - power;
+  let significand = 0;
+  let halfway = 0;
+  let below = 0;
+  if drop == 65 {
+    significand = whole >> 1;
+    halfway = whole & 1;
+    below = tail | more;
+  } else if drop == 64 {
+    significand = whole;
+    halfway = (tail >> 63) & 1;
+    below = (tail & ((1 << 63) - 1)) | more;
+  } else {
+    significand = (whole << (64 - drop)) | ((tail >> drop) & ((1 << (64 - drop)) - 1));
+    halfway = (tail >> (drop - 1)) & 1;
+    below = (tail & ((1 << (drop - 1)) - 1)) | more;
+  }
+  if halfway == 1 {
+    if below != 0 || (significand & 1) == 1 {
+      significand = significand + 1;
+    }
+  }
+  if significand >= 4503599627370496 {
+    // The rounding reached the smallest number with a leading one.
+    return sign | 4503599627370496;
+  }
+  return sign | significand;
+}
