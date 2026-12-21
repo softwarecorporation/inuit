@@ -202,7 +202,12 @@ pub struct Style {
     pub corner_radius: f32,
     /// Rectangle overrides in clockwise order from the top left.
     pub corners: Option<[f32; 4]>,
+    /// The width of the border on every side that names none of its own, in
+    /// device pixels.
     pub border_width: f32,
+    /// The width of the border on one side alone, at the top, the right, the
+    /// bottom and the left, in device pixels, as `border-b` names it.
+    pub border_sides: Option<[f32; 4]>,
     pub border_color: Color,
     pub flex_grow: f32,
     pub flex_shrink: f32,
@@ -237,6 +242,7 @@ impl Style {
             corner_radius: 0.0,
             corners: None,
             border_width: 0.0,
+            border_sides: None,
             border_color: 0,
             flex_grow: 0.0,
             flex_shrink: 0.0,
@@ -244,6 +250,12 @@ impl Style {
             clip: false,
             hidden: false,
         }
+    }
+
+    /// The width of the border on the top, the right, the bottom and the left
+    /// edge, in device pixels.
+    pub fn borders(&self) -> [f32; 4] {
+        self.border_sides.unwrap_or([self.border_width; 4])
     }
 }
 

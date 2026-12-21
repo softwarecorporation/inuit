@@ -511,7 +511,9 @@ it needs.
    child fills the stack only where the stack's own size is fixed. A button
    lays its content out in a row, with the gap its classes name, so a button
    is as wide as its label and its padding until the template asks for more.
-   Text wraps at the
+   The border of a box lies inside its rectangle and takes room from it: what
+   a box holds starts inside its border, and a box as large as its content is
+   larger by its border. Text wraps at the
    width offered to it, wherever it lies, and breaks inside a word only when
    the word is longer than a whole line. A row that is told to wrap continues
    on a second line when it has no room. Each child of such a row is measured
