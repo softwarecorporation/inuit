@@ -15,6 +15,8 @@ struct InuitHostApp: App {
         WindowGroup {
             HostScreen()
                 .environment(\.colorScheme, .light)
+                // The window opens at the size of both screens side by side and can be made narrower, as a phone in portrait is.
+                .frame(minWidth: 620, idealWidth: 1180, maxWidth: .infinity, minHeight: 620, idealHeight: 940, maxHeight: .infinity)
         }
         .defaultSize(width: 1180, height: 940)
     }
@@ -44,33 +46,49 @@ struct HostScreen: View {
     @State private var shown: RoverScreen = .companion
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 16) {
-                ForEach(RoverScreen.allCases, id: \.self) { screen in
-                    InuitScreen(screen: screen.rawValue, data: Log.data(screen.data), onEvent: log.receive)
-                        .frame(width: 390, height: 844)
-                }
-                EventLog(lines: log.lines)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(16)
-            ScrollView {
-                VStack(spacing: 16) {
-                    Picker("Screen", selection: $shown) {
-                        ForEach(RoverScreen.allCases, id: \.self) { screen in
-                            Text(screen.title).tag(screen)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    InuitScreen(screen: shown.rawValue, data: Log.data(shown.data), onEvent: log.receive)
-                        .frame(height: 844)
-                    EventLog(lines: log.lines)
-                        .frame(minHeight: 240)
-                }
-                .padding(16)
+        // Both screens fit side by side in a window at least 1180 points wide.
+        // A narrower window, as a phone in portrait is, shows one screen at a
+        // time above the log.
+        GeometryReader { bounds in
+            if bounds.size.width >= 1180 {
+                wide
+            } else {
+                narrow
             }
         }
         .background(Color(white: 0.93))
+    }
+
+    private var wide: some View {
+        HStack(alignment: .top, spacing: 16) {
+            ForEach(RoverScreen.allCases, id: \.self) { screen in
+                InuitScreen(screen: screen.rawValue, data: Log.data(screen.data), onEvent: log.receive)
+                    .frame(width: 390, height: 844)
+            }
+            EventLog(lines: log.lines)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(16)
+    }
+
+    private var narrow: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Picker("Screen", selection: $shown) {
+                    ForEach(RoverScreen.allCases, id: \.self) { screen in
+                        Text(screen.title).tag(screen)
+                    }
+                }
+                .pickerStyle(.segmented)
+                // A screen of its own for each choice, so that the screen is shown again when the choice changes.
+                InuitScreen(screen: shown.rawValue, data: Log.data(shown.data), onEvent: log.receive)
+                    .id(shown)
+                    .frame(height: 844)
+                EventLog(lines: log.lines)
+                    .frame(minHeight: 240)
+            }
+            .padding(16)
+        }
     }
 }
 
@@ -79,15 +97,29 @@ struct HostScreen: View {
 final class Log: ObservableObject {
     @Published var lines: [String] = []
 
-    /// Receives one JSON object on one line from Inuit, on the main thread.
+    /// Receives one JSON object on one line from Inuit, on the main thread. It is shown in the log and written to the output of the app.
     func receive(_ line: String) {
         lines.insert(line, at: 0)
+        print("inuit-host: event \(line)")
     }
 
-    /// The data a screen starts with, read from the bundle.
+    /// The data a screen starts with, read from the bundle. With `-rows 24` on
+    /// the command line, the companion screen has that many rows, so that it is
+    /// longer than the window and a drag can scroll it.
     static func data(_ name: String) -> Data {
         let url = Bundle.main.url(forResource: name, withExtension: "json")!
-        return try! Data(contentsOf: url)
+        let data = try! Data(contentsOf: url)
+        let arguments = CommandLine.arguments
+        guard name == "context", let at = arguments.firstIndex(of: "-rows"), at + 1 < arguments.count, let rows = Int(arguments[at + 1]) else { return data }
+        var json = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let items = json["items"] as! [[String: Any]]
+        json["items"] = (0..<rows).map { index -> [String: Any] in
+            var item = items[index % items.count]
+            item["id"] = index
+            item["label"] = "\(item["label"] ?? "") \(index + 1)"
+            return item
+        }
+        return try! JSONSerialization.data(withJSONObject: json)
     }
 }
 

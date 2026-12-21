@@ -147,8 +147,8 @@ pixel exchanged on the processor between the drawing and the copy.
   - a key that gives no text of its own, such as enter, escape, tab, up and
     down: `{"key":"enter","type":"key"}`
 
-**Scrolling.** A box of a screen that can scroll scrolls as it does when a
-wheel turns on a Mac: the screen is given the
+**Scrolling.** A box of a screen that can scroll scrolls the same way on both
+phones, and as it does when a wheel turns on a Mac: the screen is given the
 `Input::Scroll` of `inuit-window`, the box under the point moves by the distance
 given, and it stops at its ends. A drag up the screen shows what lies below.
 
@@ -158,6 +158,11 @@ given, and it stops at its ends. A drag up the screen shows what lies below.
   then no tap. When the finger leaves with speed, the view continues the scroll
   with the fling of the system until the fling ends, and stops it at once when
   a new touch begins.
+- On iOS the view receives the touches itself, so the program calls nothing. A
+  drag of a finger, a drag of a mouse and the wheel or trackpad of a Mac scroll
+  the screen through one gesture recognizer of UIKit. A drag that ends with
+  speed goes on as a fling until it slows down or a new touch begins. A touch
+  that moved is no tap.
 
 **The keyboard.** Whoever draws a screen keeps the state of its fields. The
 view of Inuit keeps no text of its own: it hands whatever the system gives it to
@@ -279,7 +284,9 @@ gradle -p examples/phone/android :app:assembleDebug
   screen from their `.inui` files, in Geist. A click on a row and real keystrokes
   typed into the two fields of the pairing screen reached the app as the lines
   above, through `inuit_ios_attach` and `inuit_ios_set_data`. The Tab key is
-  reported as well.
+  reported as well. The companion screen with 24 rows, which is longer than the
+  window, was scrolled by a drag of the mouse, which went on as a fling, and
+  by the wheel of the mouse in both directions.
 - **iOS, linked but not run.** The host app was built and linked against
   `Inuit.xcframework` for a phone and for the simulator. Nothing has run on
   them. The software keyboard of a phone and an input method that composes text
