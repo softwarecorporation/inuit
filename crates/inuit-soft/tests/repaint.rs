@@ -1,5 +1,5 @@
 use inuit_scene::{DrawRecord, op};
-use inuit_soft::{Target, paint, repaint};
+use inuit_soft::{Target, paint, paint_from, repaint};
 use inuit_text::{MaskPage, RgbaPage};
 
 #[test]
@@ -45,4 +45,24 @@ fn movement_removal_overlap_and_new_image_bytes_match_full_replay() {
         assert!(pixels == expected, "step {step}");
         old = Some(records);
     }
+}
+
+#[test]
+fn a_repaint_changes_no_pixel_outside_the_damage() {
+    // An opaque box of 100 by 40 with corners of radius 10. On row 5, white
+    // marks at x=25 and x=75 do not change, and the mark between them does.
+    let screen = [0.0, 0.0, 100.0, 40.0];
+    let background = DrawRecord { detail: [10.0; 4], ..DrawRecord::fill(screen, screen, 0x0000_00ff) };
+    let mark = |x: f32, width: f32, color: u32| DrawRecord { rect: [x, 5.0, width, 1.0], detail: [0.0; 4], color, ..background };
+    let frame = |color| [background, mark(25.0, 1.0, 0xffff_ffff), mark(75.0, 1.0, 0xffff_ffff), mark(41.0, 18.0, color)];
+    let (old, new) = (frame(0xff00_00ff), frame(0x00ff_00ff));
+    let pages: (&[MaskPage<'_>], &[RgbaPage<'_>]) = (&[], &[]);
+    let mut pixels = vec![0; 400 * 40];
+    let mut target = Target { pixels: &mut pixels, stride: 400, width: 100, height: 40 };
+    paint_from(&old, &pages, &mut target);
+    // The damage holds the mark that changed, with the margin of a rectangle.
+    assert_eq!(repaint(Some(&old), &new, &pages, &mut target), 20 * 3);
+    let mut fresh = vec![0; 400 * 40];
+    paint_from(&new, &pages, &mut Target { pixels: &mut fresh, stride: 400, width: 100, height: 40 });
+    assert_eq!(pixels, fresh, "a target painted again must equal one painted fresh");
 }

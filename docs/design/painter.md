@@ -11,7 +11,9 @@ pictures the rules gave before they came.
 
 1. **A record touches only what it can reach.** The rows and columns a record
    can touch are found first, cut to the rectangle it is confined to. A pixel
-   whose centre is outside that rectangle is never drawn.
+   whose centre is outside that rectangle is never drawn. When only part of
+   the target is painted again, they are cut to that part as well, so nothing
+   is drawn outside it.
 2. **A rectangle fills each solid part of a row at once.** An opaque rectangle
    fills the solid part of a row in one span, instead of deciding each pixel.
    - On a row between the rounded corners of the rectangle, the edges are
@@ -39,7 +41,9 @@ pictures the rules gave before they came.
 6. **Only what changed is painted again.** [`repaint`](../crates/inuit-soft/src/lib.rs)
    finds the records that differ from the list of the frame before, clears the
    rectangle that holds them all, and draws every record that meets that
-   rectangle again, in order.
+   rectangle again, in order. A pixel outside that rectangle keeps what it
+   had. When the records of the frame before describe the pixels of the
+   target, the result equals a picture painted fresh.
 7. **A record of a kind the painter does not know is skipped.**
 
 ## What it costs

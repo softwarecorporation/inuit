@@ -214,15 +214,17 @@ fn paint_rect(record: &DrawRecord, region: Region, target: &mut Target<'_>) {
                 };
                 let left_reach = reach(left_radius);
                 if left_reach > 0.0 {
-                    // A pixel of margin keeps rounding on the side of the exact path.
-                    let at = ceil(x + left_radius + sqrt(left_reach)) as i32 + 1;
+                    // A pixel of margin keeps rounding on the side of the exact
+                    // path, and the span stays inside the rows and columns
+                    // the record was limited to.
+                    let at = x0.max(ceil(x + left_radius + sqrt(left_reach)) as i32 + 1);
                     if at < middle.start && solid(at) {
                         middle.start = at;
                     }
                 }
                 let right_reach = reach(right_radius);
                 if right_reach > 0.0 {
-                    let at = floor(x + width - right_radius - sqrt(right_reach)) as i32 - 1;
+                    let at = x1.min(floor(x + width - right_radius - sqrt(right_reach)) as i32 - 1);
                     if at > middle.end && solid(at - 1) {
                         middle.end = at;
                     }
