@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 /// Why a frame could not be made.
 #[derive(Debug)]
 pub enum FrameError {
+    Size,
     Read(ReadError),
     Full(Full),
 }
@@ -36,6 +37,7 @@ pub enum FrameError {
 impl std::fmt::Display for FrameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Size => write!(f, "the size of the screen is not a usable number of pixels"),
             Self::Read(error) => write!(f, "{error}"),
             Self::Full(full) => write!(f, "the arena is full: it needed at least {} bytes", full.needed),
         }
@@ -219,13 +221,26 @@ fn read_system_face(path: &str) -> Option<(Vec<u8>, u32)> {
     None
 }
 
+/// The size rule shared with `inuit-host`: scale must be positive and the
+/// scaled screen finite, at least one device pixel on each side and at most
+/// 64 million pixels in all. NaN fails the comparisons and infinity exceeds
+/// the limit on the product.
+pub fn valid_size(width: f32, height: f32, scale: f32) -> bool {
+    let w = width * scale;
+    let h = height * scale;
+    scale > 0.0 && w >= 1.0 && h >= 1.0 && w * h <= 67_108_864.0
+}
+
 /// Paints a frame with the processor and gives the picture, a row at a time.
 ///
 /// A pixel is blue, green, red and an unused byte.
 pub fn software(frame: &Frame<'_>) -> Vec<u8> {
     let width = frame.layout.width as usize;
     let height = frame.layout.height as usize;
-    let mut pixels = vec![0u8; width * height * 4];
+    let Some(bytes) = width.checked_mul(4).and_then(|stride| stride.checked_mul(height)) else {
+        return Vec::new();
+    };
+    let mut pixels = vec![0u8; bytes];
     paint(
         frame.records,
         &frame.pages,
@@ -644,6 +659,9 @@ impl<'f> BorrowedHost<'f> {
         scale: f32,
         mut cache: Option<&mut Retained>,
     ) -> Result<Frame<'a>, FrameError> {
+        if !valid_size(width, height, scale) {
+            return Err(FrameError::Size);
+        }
         let scratch = &mut Scratch::new(&mut *self.arena);
         let screen = read_view_ir(ir, Some(context), scale, scratch)?;
         let mut measurer = Measurer {

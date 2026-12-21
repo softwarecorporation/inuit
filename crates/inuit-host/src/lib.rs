@@ -85,9 +85,7 @@ unsafe fn draw(r: &Request) -> Result<(Vec<u8>, Vec<u8>), String> {
             return Err("missing output buffer".into());
         }
     }
-    let w = r.width * r.scale;
-    let h = r.height * r.scale;
-    if !(r.scale > 0.0 && w >= 1.0 && h >= 1.0 && w * h <= 67_108_864.0) {
+    if !inuit::valid_size(r.width, r.height, r.scale) {
         return Err("invalid screen dimensions or scale".into());
     }
 
