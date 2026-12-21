@@ -272,3 +272,32 @@ fn a_region_of_composition_outside_the_field_commits_at_the_caret() {
     assert_eq!(screen.selection(), Some(([6, 6], None)));
     assert!(!screen.pending());
 }
+
+#[test]
+fn commits_keep_their_order_while_the_caret_of_a_replacement_waits() {
+    let mut window = ANativeWindow::default();
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = changes.clone();
+    let mut screen = attach(&raw mut window, 1.0, b"div\n  input #search bind=query w-full h-10\n", Some(&fonts()), move |line| {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        if let Some(change) = event["change"].as_str() {
+            log.borrow_mut().push(change.to_owned());
+        }
+    })
+    .unwrap();
+    screen.set_data(br#"{"query":"abcd"}"#.as_slice()).unwrap();
+    assert!(screen.frame());
+    screen.tap(10.0, 10.0);
+    assert!(screen.frame());
+
+    // The first text waits for the caret of the replacement, and the second waits for the first.
+    screen.replace(1, 3, 0, b"X");
+    screen.text(b"Y");
+    assert!(screen.frame());
+    screen.text(b"Z");
+    assert!(screen.frame());
+    assert!(screen.frame());
+    assert_eq!(changes.borrow().last().unwrap(), "aYZXd");
+    assert_eq!(screen.selection(), Some(([3, 3], None)));
+    assert!(!screen.pending());
+}
