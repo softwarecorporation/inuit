@@ -147,6 +147,25 @@ fn a_scroll_box_in_a_column_is_no_taller_than_the_room_left() {
 }
 
 #[test]
+fn a_text_keeps_one_copy_of_its_glyphs_however_deep_it_lies() {
+    // The same long text under the root and inside two stacks. Each stack
+    // around a text measures it again, and that must not lay it out again.
+    let text = "a".repeat(2000);
+    let under = format!(r#"{{"version":7,"root":[{{"kind":"text","content":"{text}"}}]}}"#);
+    let deep = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column","children":[{{"kind":"stack","axis":"column","children":[{{"kind":"text","content":"{text}"}}]}}]}}]}}"#);
+    let used = |ir: &str| {
+        let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+        let face = Box::leak(Box::new(Face::new(font, 0, 400).unwrap()));
+        let scratch = Box::leak(Box::new(Scratch::new(leak(vec![0u8; 4 * 1024 * 1024]))));
+        let screen = read_view_ir(leak(ir.as_bytes().to_vec()), Some(leak(b"{}".to_vec())), 1.0, scratch).unwrap();
+        layout(&screen, 200.0, 400.0, &mut SingleFace(face), scratch).unwrap();
+        scratch.used()
+    };
+    let (under, deep) = (used(&under), used(&deep));
+    assert!(deep <= under + 4096, "under the root {under} bytes, inside two stacks {deep} bytes");
+}
+
+#[test]
 fn scroll_offsets_scale_and_clamp_without_moving_the_hit_clip() {
     struct NoText;
     impl inuit_text::TextMeasurer for NoText {

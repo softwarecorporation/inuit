@@ -31,6 +31,8 @@
 //! axis, and it lays each child out at its final size and position. A size
 //! that was measured for a node is remembered for the constraints it was
 //! measured with, so a node is measured once for each size it is offered.
+//! The text of a node is laid out once for each room it is offered: the stacks
+//! above it take those glyphs and lay it out no second time.
 //!
 //! Every rectangle is in device pixels, measured from the top left of the
 //! screen. Nothing here calls a global allocator: all memory comes from the
@@ -223,8 +225,11 @@ pub fn layout_cached<'a>(
         text: None, text_origin: (0.0, 0.0), caret: None,
     })?;
     let cache = scratch.filled(count, None)?;
+    // The text of each node as it was last laid out in this pass, with the
+    // room it was laid out for.
+    let texts = scratch.filled(count, None)?;
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
-    let mut placer = Placer { screen, nodes: &mut *nodes, cache, warnings: &mut warnings, text, measuring: false, memo, previous };
+    let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, warnings: &mut warnings, text, measuring: false, memo, previous };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
     Ok(Layout { nodes, warnings: warnings.into_slice(), width, height })
@@ -252,6 +257,9 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     screen: &'p Screen<'p>,
     nodes: &'p mut [LayoutNode<'a>],
     cache: &'p mut [Option<Cached>],
+    /// The text of each node as it was last laid out in this pass, and the
+    /// room it was laid out for.
+    texts: &'p mut [Option<(f32, TextLayout<'a>)>],
     memo: &'p mut [Memo],
     previous: &'p [LayoutNode<'p>],
     warnings: &'p mut ScratchVec<'a, Warning>,
@@ -559,10 +567,26 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             }
             self.previous.get(index as usize).filter(|_| same)?.text
         });
+        // A text that was laid out in this pass for this room keeps its glyphs.
+        // Each stack around it measures it again, and that lays it out no
+        // second time.
+        let kept = self.texts.get(index as usize).copied().flatten().filter(|(kept, _)| *kept == room).map(|(_, laid)| laid);
         let laid = match old {
             Some(t) => TextLayout { glyphs: scratch.put_slice(t.glyphs)?, ..t },
-            None if style.line_height.is_some() || style.line_clamp != 0 => self.text.measure_styled(node.text, &style, room, scratch)?,
-            None => self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?,
+            None => match kept {
+                Some(laid) => laid,
+                None => {
+                    let laid = if style.line_height.is_some() || style.line_clamp != 0 {
+                        self.text.measure_styled(node.text, &style, room, scratch)?
+                    } else {
+                        self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?
+                    };
+                    if let Some(slot) = self.texts.get_mut(index as usize) {
+                        *slot = Some((room, laid));
+                    }
+                    laid
+                }
+            },
         };
         // The longest word is independent of the width used to break lines.
         if let Some(entry) = self.memo.get_mut(index as usize) {
