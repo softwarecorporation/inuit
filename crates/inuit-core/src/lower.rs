@@ -46,6 +46,11 @@ pub fn read_view_ir<'a>(
         }
         _ => Json::Null,
     };
+    // The data of a screen is one JSON object. A screen is refused for
+    // anything else; a binding it lacks only draws nothing.
+    if !matches!(context, Json::Obj(_) | Json::Null) {
+        return Err(ReadError::NotAnObject);
+    }
 
     let mut lower = Lower {
         nodes: ScratchVec::with_capacity(scratch, root.len().saturating_add(1))?,
@@ -262,10 +267,11 @@ impl<'a> Lower<'a> {
         if kind == "forEach" {
             let bind = node.field("bind").and_then(Json::str).unwrap_or("");
             let item_name = node.field("itemName").and_then(Json::str).unwrap_or("item");
-            let items = match self.lookup(bind, scope) {
-                Ok(Json::Arr(items)) => items,
-                Ok(_) => return Err(unsupported_expression(at, bind)),
-                Err(()) => return Err(unsupported_expression(at, bind)),
+            // A loop over a list the data does not hold has no items.
+            let items = match self.held(bind, scope, at)? {
+                Some(Json::Arr(items)) => items,
+                Some(_) => return Err(unsupported_expression(at, bind)),
+                None => &[],
             };
             let body = node.field("itemBody").map(Json::arr).unwrap_or(&[]);
             for (position, item) in items.iter().enumerate() {
@@ -434,10 +440,11 @@ impl<'a> Lower<'a> {
             Kind::Image => {
                 // A picture comes from a file, or from pixels the context holds.
                 let name = node.field("srcBind").and_then(Json::str).unwrap_or("");
+                // A picture the data does not hold is not drawn.
                 let from = if name.is_empty() {
                     Json::Null
                 } else {
-                    self.lookup(name, scope).map_err(|()| unsupported_expression(at, name))?
+                    self.held(name, scope, at)?.unwrap_or(Json::Null)
                 };
                 if from.field("rgba").is_some() {
                     self.picture(name, from, scratch)?;
@@ -570,6 +577,18 @@ impl<'a> Lower<'a> {
         Ok(truth != negated)
     }
 
+    /// The value a binding names, or `None` when the data holds nothing at
+    /// that path. The node that reads it then draws nothing, as a screen may
+    /// be shown with data that lacks a binding its template names. A binding
+    /// that is not a plain path is still refused.
+    fn held(&self, bind: &str, scope: Option<&Scope<'a, '_>>, at: u32) -> Result<Option<Json<'a>>, ReadError> {
+        match self.lookup(bind, scope) {
+            Ok(value) => Ok(Some(value)),
+            Err(()) if is_path(bind) => Ok(None),
+            Err(()) => Err(unsupported_expression(at, bind)),
+        }
+    }
+
     fn state(&self, group: &str, key: &str) -> Option<Json<'a>> {
         self.context.field("inuit")?.field(group)?.field(key)
     }
@@ -667,7 +686,8 @@ impl<'a> Lower<'a> {
         if bind.is_empty() {
             return Ok(node.field("content").and_then(Json::str).unwrap_or(""));
         }
-        let value = self.lookup(bind, scope).map_err(|()| unsupported_expression(at, bind))?;
+        // A text bound to a value the data does not hold is empty.
+        let value = self.held(bind, scope, at)?.unwrap_or(Json::Null);
         if value == Json::Null {
             self.warn_around(at, "binding `", bind, "` has no value, so an empty text is drawn", scratch)?;
         }
@@ -694,7 +714,7 @@ impl<'a> Lower<'a> {
             let after = &rest[start + 1..];
             let end = after.find('}').ok_or_else(|| unsupported_expression(at, handler))?;
             let name = after[..end].trim();
-            let value = self.lookup(name, scope).map_err(|()| unsupported_expression(at, handler))?;
+            let value = self.held(name, scope, at)?.unwrap_or(Json::Null);
             let text = self.value_text(value, scratch)?;
             push(&mut out, text, scratch)?;
             rest = &after[end + 1..];
@@ -721,8 +741,7 @@ impl<'a> Lower<'a> {
             let text = match part.field("kind").and_then(Json::str) {
                 Some("literal") => value,
                 Some("expr") => {
-                    let found =
-                        self.lookup(value, scope).map_err(|()| unsupported_expression(at, value))?;
+                    let found = self.held(value, scope, at)?.unwrap_or(Json::Null);
                     self.value_text(found, scratch)?
                 }
                 _ => return Err(ReadError::BadField { at, field: "labelParts" }),
@@ -1299,8 +1318,23 @@ mod tests {
         let ir = r#"{"version":7,"root":[{"kind":"text","content":"","bind":"count + 1"}]}"#;
         let error = read_view_ir(ir.as_bytes(), Some(br#"{"count":1}"#), 1.0, &mut Scratch::new(arena(4096)));
         assert_eq!(error, Err(unsupported_expression(1, "count + 1")));
-        let ir = r#"{"version":7,"root":[{"kind":"text","content":"","bind":"missing"}]}"#;
-        assert!(matches!(read_view_ir(ir.as_bytes(), None, 1.0, &mut Scratch::new(arena(4096))), Err(ReadError::UnsupportedExpression { .. })));
+    }
+
+    #[test]
+    fn a_binding_the_data_lacks_draws_nothing_and_does_not_refuse_the_screen() {
+        // A bar before its first search: no rows, no note and no picture.
+        let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column","children":[{"kind":"text","content":"","bind":"note"},{"kind":"forEach","bind":"rows","itemBody":[{"kind":"text","content":"","bind":"row.label"}]},{"kind":"image","srcBind":"lens","style":{"width":8.0,"height":8.0}},{"kind":"button","onClick":"pick:{choice}","children":[{"kind":"text","content":"Go"}]}]}]}"#;
+        let screen = read_view_ir(ir.as_bytes(), Some(br#"{"other":1}"#), 1.0, &mut Scratch::new(arena(64 * 1024))).expect("the screen is read");
+        let texts: Vec<&str> = screen.nodes.iter().filter(|node| node.kind == Kind::Text).map(|node| node.text).collect();
+        assert_eq!(texts, ["", "Go"], "an empty text, no rows from the loop, and the label of the button: {texts:?}");
+        let picture = screen.nodes.iter().find(|node| node.kind == Kind::Image).expect("the picture node is there");
+        assert!(picture.src.is_empty(), "the picture the data does not hold is not drawn");
+        let button = screen.nodes.iter().find(|node| node.kind == Kind::Button).expect("the button is there");
+        assert_eq!(button.event, "pick:", "an event that names a value the data lacks keeps its own name and adds nothing: `{}`", button.event);
+        // The data of a screen is one JSON object. Anything else is refused.
+        for data in [br#"[]"#.as_slice(), br#""text""#, b"3"] {
+            assert_eq!(read_view_ir(ir.as_bytes(), Some(data), 1.0, &mut Scratch::new(arena(4096))), Err(ReadError::NotAnObject));
+        }
     }
 
     #[test]

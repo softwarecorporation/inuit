@@ -394,6 +394,8 @@ pub enum ReadError {
     OtherVersion(f64),
     /// The document has no `root` list.
     NoRoot,
+    /// The data of the screen is not one JSON object.
+    NotAnObject,
     /// The scale is not a number above zero and up to [`MAX_SCALE`].
     BadScale(f32),
     /// A node has no `kind`.
@@ -441,6 +443,7 @@ impl core::fmt::Display for ReadError {
                 write!(f, "the View IR is version {version}, and Inuit reads version {VIEW_IR_VERSION}")
             }
             Self::NoRoot => write!(f, "the View IR has no root list"),
+            Self::NotAnObject => write!(f, "the data of the screen is not one JSON object"),
             Self::BadScale(scale) => write!(f, "scale {scale} is not above zero and up to {MAX_SCALE}"),
             Self::NoKind { at } => write!(f, "node {at} has no kind"),
             Self::UnknownKind { at, .. } => {
