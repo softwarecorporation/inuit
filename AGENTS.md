@@ -13,7 +13,8 @@ Inuit is a custom, hardware-accelerated renderer for every platform: Linux, macO
 - Use original, self-contained renderer examples. Keep private consumers, their assets, fixtures, links and integration details out of this public project, including commit messages, benchmarks and previews. Test private integrations in the consumer's checkout.
 - The same scene must render on every consumer. A change that breaks one consumer's build is not finished.
 - Dependencies need a permissive licence: MIT, Apache-2.0, ISC or BSD. Record every dependency and its licence in `THIRD_PARTY.md`, which `scripts/third_party.py` rewrites from `cargo metadata`.
-- Use Rust only, with no telemetry and no network access at run time.
+- Inuit is written in Inauguration: that is the point of `.inui`. It can use a crate or library written in another language only as Inauguration handles it, so that Inauguration owns every binding to that language. Inuit began in Rust, and its code today is Rust. It moves in steps: a part is written again in Inauguration, bound there to the Rust it replaces, and checked against it by the tests and by the pictures before the Rust is removed. Until a part has moved, a change that a consumer needs is still made where the part is.
+- No telemetry and no network access at run time.
 - Headless rendering is part of every milestone. An app can render to a PNG, print its element tree and replay scripted input.
 - Support every claim with evidence: a file and line, a command and its output, or a link.
 - Keep the documentation up to date as the work goes: `README.md`, this file and the design under `docs/`. When a part, a rule or a decision changes, change the document that describes it in the same step and include it in the commit that makes the change.

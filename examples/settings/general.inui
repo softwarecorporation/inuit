@@ -1,0 +1,46 @@
+div p-6 w-[460px] font-sans bg-#1e1e2e
+  div border-b border-#313244 mb-1 pb-3
+    span leading-6 font-semibold text-base text-white "Desktop shelf"
+  button #launch-at-login bg-transparent w-full p-0 @click="toggle:launch_at_login"
+    hstack h-[54px] items-center w-full
+      vstack flex-1 gap-1
+        span text-sm text-white "Start at sign-in"
+        span text-xs text-zinc-300 "Open the shelf with the desktop"
+      if {launch_at_login}
+        div rounded w-5 h-5 p-1 bg-[#a4dabb]
+          div w-3 h-3 bg-[#16231f]
+      else
+        div rounded w-5 h-5 border border-zinc-400
+  div h-px bg-#313244
+  button #show-recent-apps bg-transparent w-full p-0 @click="toggle:show_recent_apps"
+    hstack h-[54px] items-center w-full
+      vstack flex-1 gap-1
+        span text-sm text-white "Recent tools"
+        span text-xs text-zinc-300 "Keep the last three tools on the shelf"
+      if {show_recent_apps}
+        div rounded w-5 h-5 p-1 bg-[#a4dabb]
+          div w-3 h-3 bg-[#16231f]
+      else
+        div rounded w-5 h-5 border border-zinc-400
+  div h-px bg-#313244
+  hstack h-[52px] w-full items-center justify-between
+    span text-sm text-white "Shelf alignment"
+    hstack gap-1 items-center
+      for choice in {positions}
+        if {choice.selected}
+          button rounded px-[10px] py-1 border border-[#a4dabb] bg-[#a4dabb] @click="{choice.event}"
+            span leading-4 text-xs text-[#16231f] "{choice.label}"
+        else
+          button rounded px-[10px] py-1 border border-zinc-400 bg-transparent @click="{choice.event}"
+            span leading-4 text-xs text-white "{choice.label}"
+  div h-px bg-#313244
+  button #compact-mode bg-transparent w-full p-0 @click="toggle:compact_mode"
+    hstack h-[54px] items-center w-full
+      vstack flex-1 gap-1
+        span text-sm text-white "Small icons"
+        span text-xs text-zinc-300 "Fit more tools on one shelf"
+      if {compact_mode}
+        div rounded w-5 h-5 p-1 bg-[#a4dabb]
+          div w-3 h-3 bg-[#16231f]
+      else
+        div rounded w-5 h-5 border border-zinc-400

@@ -1,0 +1,70 @@
+div border border-[#465950] rounded-xl bg-[#16231f] font-sans
+  hstack py-4 px-5 items-center gap-3
+    div w-4 h-4 rounded bg-[#a4dabb]
+    input #search bind=query :placeholder="{placeholder}" leading-5 text-[15px] text-white bg-[#283b34] rounded px-3 py-2 flex-1
+  scroll #body h-[358px]
+    if {progress}
+      vstack p-5 gap-2
+        span text-white text-base "{progress}"
+        span text-[#a4dabb] text-sm "{detail}"
+    for request in {approvals}
+      div mx-3 mb-1
+        hstack items-center gap-2
+          button flex-1 rounded bg-[#355244] py-2 px-3 items-center @click="{request.event}"
+            span text-white text-sm "{request.question}"
+            spacer
+            span text-[#a4dabb] text-xs "Allow"
+          button bg-transparent rounded py-2 px-2 @click="{request.deny}"
+            span text-white text-xs "Deny"
+    for trail in {rows}
+      if {trail.region}
+        span pt-3 pb-1 px-5 text-xs font-medium text-[#a4dabb] "{trail.region}"
+      else
+        div mb-1 mx-3
+          if {trail.selected}
+            button items-center gap-3 rounded w-full py-2 px-3 bg-[#2c2c33] hover:bg-[#35353d] @click="{trail.event}"
+              div h-6 w-6 rounded bg-[#a4dabb] justify-center items-center
+                span text-xs text-[#16231f] "{trail.number}"
+              span text-white text-sm "{trail.name}"
+              if {trail.via}
+                span text-xs text-zinc-300 "{trail.via}"
+              for shortcut in {trail.shortcuts}
+                div h-5 w-12 rounded bg-[#355244] justify-center items-center
+                  span text-xs text-white "{shortcut}"
+              spacer
+              span text-xs text-[#a4dabb] "{trail.length}"
+          else
+            button items-center gap-3 rounded w-full py-2 px-3 bg-transparent hover:bg-[#252529] @click="{trail.event}"
+              div h-6 w-6 rounded bg-[#355244] justify-center items-center
+                span text-xs text-white "{trail.number}"
+              span text-white text-sm "{trail.name}"
+              if {trail.via}
+                span text-xs text-zinc-300 "{trail.via}"
+              for shortcut in {trail.shortcuts}
+                div h-5 w-12 rounded bg-[#355244] justify-center items-center
+                  span text-xs text-white "{shortcut}"
+              spacer
+              span text-xs text-zinc-300 "{trail.length}"
+    if {actions}
+      spacer
+      hstack justify-end px-3 pb-2 w-full
+        vstack w-[272px] gap-1 p-2 rounded-lg bg-[#283b34]
+          for option in {actions}
+            button w-full h-8 rounded px-3 items-center bg-[#355244] hover:bg-[#476858] @click="{option.event}"
+              span text-sm text-white "{option.label}"
+              spacer
+              span text-xs text-[#a4dabb] "{option.key}"
+    if {guide}
+      hstack px-4 py-3 gap-4 items-start
+        for card in {guide}
+          vstack w-[280px] p-4 gap-3 rounded-lg bg-[#283b34]
+            span text-base text-white font-semibold "{card.title}"
+            span text-sm leading-5 text-zinc-300 "{card.description}"
+            for stop in {card.stops}
+              button w-full rounded p-2 bg-[#355244] @click="{stop.event}"
+                span text-sm text-white "{stop.name}"
+  div h-px bg-[#465950]
+  hstack px-5 py-3 items-center
+    span text-xs text-[#a4dabb] "{note}"
+    spacer
+    span text-xs leading-5 text-zinc-300 "{hint}"

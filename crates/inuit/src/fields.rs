@@ -52,6 +52,7 @@ struct Focused {
 #[derive(Debug, Default)]
 pub struct Fields {
     focused: Option<Focused>,
+    keyboard: Option<(String, Value)>,
     /// The memory the edits of the core write into.
     scratch: Vec<u8>,
 }
@@ -65,6 +66,75 @@ impl Fields {
     /// The key of the input that has the focus, when one does.
     pub fn focused_key(&self) -> Option<&str> {
         self.focused.as_ref().map(|focused| focused.key.as_str())
+    }
+
+    // Siblings are contiguous in storage, but Tab visits their subtrees in order.
+    fn controls(frame: &Frame<'_>, index: u32, order: &mut Vec<u32>) {
+        let node = &frame.screen.nodes[index as usize];
+        if !node.disabled && matches!(node.kind, Kind::Button | Kind::Input) {
+            order.push(index);
+        }
+        for child in node.children() {
+            Self::controls(frame, child, order);
+        }
+    }
+
+    pub(crate) fn advance(&mut self, frame: &Frame<'_>, backward: bool) -> Result<Option<(u32, Value)>, String> {
+        let mut controls = Vec::new();
+        Self::controls(frame, 0, &mut controls);
+        if backward {
+            controls.reverse();
+        }
+        let path = self.keyboard.as_ref().map(|(path, _)| path.as_str())
+            .or_else(|| self.focused.as_ref().map(|field| field.path.as_str()));
+        let current = controls.iter().position(|&i| Some(frame.screen.nodes[i as usize].path) == path);
+        let next = current.and_then(|at| controls.get(at + 1)).or_else(|| controls.first());
+        let Some(&i) = next else { return Ok(None) };
+        let node = &frame.screen.nodes[i as usize];
+        let classes = node.classes.iter().filter_map(|c| c.str()?.strip_prefix("focus:"))
+            .collect::<Vec<_>>().join(" ");
+        let style = if classes.is_empty() {
+            json!({"borderWidth": 2, "borderColor": "#3b82f6"})
+        } else {
+            crate::pointer::resolve(&classes)?
+        };
+        self.focus_node(Some(node));
+        self.keyboard = Some((node.path.to_owned(), style));
+        let focus = if node.key.starts_with('#') { node.path.to_owned() } else { format!("#{}", node.key) };
+        Ok(Some((i, json!({"focus": focus, "type": "focus"}))))
+    }
+
+    pub(crate) fn bind_focus(&self, context: &mut Value) {
+        if let Some(path) = self.keyboard.as_ref().map(|(path, _)| path)
+            .or_else(|| self.focused.as_ref().map(|field| &field.path))
+        {
+            context["inuit"]["focusPath"] = json!(path);
+        }
+        if let Some((path, style)) = &self.keyboard {
+            let target = &mut context["inuit"]["hover"][path];
+            if let (Some(base), Some(style)) = (target.as_object_mut(), style.as_object()) {
+                base.extend(style.clone());
+            } else {
+                *target = style.clone();
+            }
+        }
+    }
+
+    /// Move focus in a script and prepare the context for its next frame.
+    pub fn focus_step(&mut self, frame: &Frame<'_>, context: &mut Value, backward: bool) -> Result<Option<Value>, String> {
+        self.bind(context);
+        let Some((index, line)) = self.advance(frame, backward)? else { return Ok(None) };
+        let mut scroll = crate::pointer::Pointer::default();
+        scroll.reveal_index(frame, frame.screen.scale, index);
+        scroll.bind(context);
+        Ok(Some(line))
+    }
+
+    pub fn drawing_context(&self, context: &Value) -> Value {
+        let mut context = context.clone();
+        self.bind(&mut context);
+        self.bind_focus(&mut context);
+        context
     }
 
     /// A host may echo a change while updating the results. Keep the caret
@@ -85,7 +155,12 @@ impl Fields {
     /// nothing. Says whether the focus changed, so the caller knows to draw.
     pub fn focus(&mut self, frame: &Frame<'_>, x: f32, y: f32) -> bool {
         let hit = frame.layout.hit(x, y).and_then(|index| frame.screen.node(index));
-        self.focus_node(hit)
+        self.tap(hit)
+    }
+
+    pub(crate) fn tap(&mut self, hit: Option<&inuit_core::Node<'_>>) -> bool {
+        let had_ring = self.keyboard.take().is_some();
+        self.focus_node(hit) || had_ring
     }
 
     /// Gives the focus to the input a key names, as a script does. The node
@@ -96,6 +171,7 @@ impl Fields {
         if node.kind != Kind::Input {
             return Err(format!("the node `{key}` is a {}, not an input", crate::kind_name(node.kind)));
         }
+        self.keyboard = None;
         Ok(self.focus_node(Some(node)))
     }
 
@@ -176,7 +252,8 @@ impl Fields {
             Input::Unmarked => {
                 focused.marked = None;
             }
-            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down)
+            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_))
+            | Input::PressDown(..) | Input::PressUp(..)
             | Input::Tap(..) | Input::Drag(..) | Input::Hover(_) | Input::Scroll { .. } => return Ok(None),
         }
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
@@ -333,19 +410,69 @@ pub fn change_line(change: &Change, id: &str) -> Value {
     json!({ "type": "change", "change": change.value, "key": change.key, "path": change.path, "id": id })
 }
 
-/// Commands that belong to the host rather than the text editor.
-const COMMANDS: [(&str, Key); 5] = [
+/// The keys a program is told about by name: the keys that give no text of
+/// their own, which belong to the host rather than to the text editor.
+const COMMANDS: [(&str, Key); 8] = [
     ("enter", Key::Enter), ("escape", Key::Escape), ("tab", Key::Tab),
+    ("shift+tab", Key::BackTab),
     ("up", Key::Up), ("down", Key::Down),
+    ("left", Key::Move { to: Move::Backward, extend: false }),
+    ("right", Key::Move { to: Move::Forward, extend: false }),
 ];
 
-pub fn command_line(name: &str) -> Option<Value> {
-    let (_, key) = COMMANDS.iter().find(|(command, _)| *command == name)?;
-    key_line(*key)
+fn shortcut(mut name: &str) -> Option<String> {
+    let (mut ctrl, mut alt, mut shift, mut cmd) = (false, false, false, false);
+    while name != "+" && let Some((part, rest)) = name.split_once('+') {
+        match part {
+            "ctrl" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "cmd" | "command" => cmd = true,
+            _ => return None,
+        }
+        name = rest;
+    }
+    (!name.is_empty() && (ctrl || alt || cmd)).then(|| Key::chord(name, ctrl, alt, shift, cmd))
 }
 
-pub(crate) fn key_line(key: Key) -> Option<Value> {
-    let (name, _) = COMMANDS.iter().find(|(_, command)| *command == key)?;
+pub fn command_line(name: &str) -> Option<Value> {
+    if let Some(chord) = shortcut(name) {
+        return key_line(&Key::Command(chord));
+    }
+    let (_, key) = COMMANDS.iter().find(|(command, _)| *command == name)?;
+    key_line(key)
+}
+
+/// Direct frame input has no native key down. Use the key or single typed
+/// character, leaving paste, composition and pointer events alone.
+pub(crate) fn captured_line(input: &Input) -> Option<Value> {
+    let name = match input {
+        Input::Text(text) if text == " " => "space".to_owned(),
+        Input::Text(text) if text.chars().count() == 1 => text.to_lowercase(),
+        Input::Key(Key::Backspace) => "backspace".to_owned(),
+        Input::Key(Key::Delete) => "delete".to_owned(),
+        Input::Key(Key::SelectAll) => "cmd+a".to_owned(),
+        Input::Key(Key::Move { to, extend }) => {
+            let left = matches!(to, Move::Backward | Move::Start);
+            let command = matches!(to, Move::Start | Move::End);
+            Key::chord(if left { "left" } else { "right" }, false, false, *extend, command)
+        }
+        Input::Key(key) => return key_line(key),
+        _ => return None,
+    };
+    key_line(&Key::Command(name))
+}
+
+/// The line for a key that is not text. An arrow is named the same whether
+/// Shift extends the selection or not.
+pub(crate) fn key_line(key: &Key) -> Option<Value> {
+    if let Key::Command(name) = key {
+        return Some(json!({ "type": "key", "key": name }));
+    }
+    let (name, _) = COMMANDS.iter().find(|(_, command)| match (command, key) {
+        (Key::Move { to, .. }, Key::Move { to: other, .. }) => to == other,
+        _ => *command == *key,
+    })?;
     Some(json!({ "type": "key", "key": name }))
 }
 
@@ -354,8 +481,8 @@ pub(crate) fn key_line(key: Key) -> Option<Value> {
 ///
 /// A step names the input by its key and does one of three things: `"type"`
 /// puts its text in the field, `"press"` presses a key, written as `backspace`,
-/// `delete`, `left`, `right` or `a` with `shift` and `cmd` or `command` joined
-/// by `+`, such as `shift+left`, and `"paste"` puts its text in the field from
+/// `delete`, `up`, `down`, `left`, `right` or `a` with `ctrl`, `alt`, `shift`, `cmd` or
+/// `command` joined by `+`, such as `shift+left`, and `"paste"` puts its text in the field from
 /// the clipboard. The step gives the field the focus first, as a click on it
 /// would.
 pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Option<Change>, String> {
@@ -371,23 +498,19 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
     let Some(press) = step.get("press").and_then(Value::as_str) else {
         return Err(format!("a step that types says `type`, `press` or `paste`: {step}"));
     };
-    let mut parts = press.split('+').collect::<Vec<&str>>();
-    let Some(name) = parts.pop() else { return Err(format!("`press` names a key: {step}")) };
-    let extend = parts.contains(&"shift");
-    let command = parts.contains(&"cmd") || parts.contains(&"command");
-    if parts.iter().any(|part| !matches!(*part, "shift" | "cmd" | "command")) {
-        return Err(format!("`{press}` is not a key a script can press: modifiers are `shift`, `cmd` and `command`"));
-    }
-    // An arrow moves by a character, or to an end of the text with Command,
-    // and Shift keeps the anchor so that the selection grows.
-    let key = match (name, parts.is_empty()) {
-        ("backspace", true) => Key::Backspace,
-        ("delete", true) => Key::Delete,
-        ("a" | "select-all", false) if command && !extend => Key::SelectAll,
-        ("left", false) => Key::Move { to: if command { Move::Start } else { Move::Backward }, extend },
-        ("right", false) => Key::Move { to: if command { Move::End } else { Move::Forward }, extend },
-        ("left", true) => Key::Move { to: Move::Backward, extend },
-        ("right", true) => Key::Move { to: Move::Forward, extend },
+    let chord = shortcut(press);
+    let name = chord.as_deref().unwrap_or(press);
+    let extend = name.starts_with("shift+");
+    let key = match name.strip_prefix("shift+").unwrap_or(name) {
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "up" | "down" | "enter" | "escape" => return Ok(None),
+        "cmd+a" | "cmd+select-all" if !extend => Key::SelectAll,
+        "cmd+left" | "cmd+up" => Key::Move { to: Move::Start, extend },
+        "cmd+right" | "cmd+down" => Key::Move { to: Move::End, extend },
+        "left" => Key::Move { to: Move::Backward, extend },
+        "right" => Key::Move { to: Move::Forward, extend },
+        _ if chord.is_some() => return Ok(None),
         _ => return Err(format!("`{press}` is not a key a script can press")),
     };
     fields.apply(&Input::Key(key))
@@ -396,13 +519,41 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
 /// A new identifier for a message: four random words in the shape of a UUID,
 /// as the iOS companion makes them.
 pub fn new_id() -> Result<String, String> {
-    use std::io::Read;
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes)).map_err(|error| error.to_string())?;
+    let mut bytes = random_bytes()?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let text: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(format!("{}-{}-{}-{}-{}", &text[..8], &text[8..12], &text[12..16], &text[16..20], &text[20..]))
+}
+
+/// Sixteen random bytes of the system, read from the device every Unix system has.
+#[cfg(not(windows))]
+fn random_bytes() -> Result<[u8; 16], String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+/// Sixteen random bytes of Windows, from the generator of the system.
+#[cfg(windows)]
+fn random_bytes() -> Result<[u8; 16], String> {
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(algorithm: *mut core::ffi::c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
+    }
+    // The flag names the generator the system prefers, which needs no handle.
+    const SYSTEM_PREFERRED: u32 = 0x2;
+    let mut bytes = [0u8; 16];
+    // SAFETY: the buffer is valid for as many bytes of writing as it is long,
+    // and a null handle is what the flag asks for.
+    let status = unsafe { BCryptGenRandom(core::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, SYSTEM_PREFERRED) };
+    if status < 0 {
+        return Err(format!("Windows gave no random bytes: {status:#x}"));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]

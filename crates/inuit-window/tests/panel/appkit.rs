@@ -9,11 +9,13 @@ use inuit_scene::DrawRecord;
 use inuit_window::{Frames, Input, Key, attach};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
+use objc2::{DefinedClass, define_class, msg_send};
+use objc2_app_kit::NSTextInputClient;
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPanel,
+    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPanel, NSView,
     NSWindow, NSWindowStyleMask,
 };
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
 
 type Asked = (f32, f32, f32, Vec<Input>);
 
@@ -42,9 +44,9 @@ impl Frames for Panel {
     }
 }
 
-fn click(window: &NSWindow, x: f64, y: f64) -> Retained<NSEvent> {
+fn mouse(window: &NSWindow, kind: NSEventType, x: f64, y: f64) -> Retained<NSEvent> {
     NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-        NSEventType::LeftMouseDown,
+        kind,
         NSPoint { x, y },
         NSEventModifierFlags(0),
         0.0,
@@ -74,7 +76,41 @@ fn key(window: &NSWindow, code: u16, characters: &str) -> Retained<NSEvent> {
     .expect("AppKit makes a key event")
 }
 
-fn main() {
+/// A key event with the modifiers named.
+fn pressed(kind: NSEventType, flags: NSEventModifierFlags, window: &NSWindow, code: u16, characters: &str) -> Retained<NSEvent> {
+    let characters = NSString::from_str(characters);
+    NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        kind,
+        NSPoint { x: 0.0, y: 0.0 },
+        flags,
+        0.0,
+        window.windowNumber(),
+        None,
+        &characters,
+        &characters,
+        false,
+        code,
+    )
+    .expect("AppKit makes a key event")
+}
+
+// A view of the program that holds the panel. It counts the key releases it
+// is given.
+define_class!(
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Rc<RefCell<usize>>]
+    struct HostView;
+
+    impl HostView {
+        #[unsafe(method(keyUp:))]
+        fn key_up(&self, _event: &NSEvent) {
+            *self.ivars().borrow_mut() += 1;
+        }
+    }
+);
+
+pub(super) fn run() {
     let main = MainThreadMarker::new().expect("AppKit runs on the main thread");
     let _app = NSApplication::sharedApplication(main);
     let window = NSPanel::initWithContentRect_styleMask_backing_defer(
@@ -105,32 +141,36 @@ fn main() {
     assert!(attached.draw(), "resizing redraws the panel");
     assert!(!attached.draw());
 
-    // The panel's top left is now (50, 160) in window points. Interleave two
-    // clicks with keys before drawing so a lost or reordered tap is visible.
+    // The panel's top left is now (50, 160) in window points. Interleave a
+    // direct click and a relayed drag with keys to check event order.
     assert!(window.makeFirstResponder(None));
-    view.mouseDown(&click(&window, 65.0, 135.0));
+    view.mouseDown(&mouse(&window, NSEventType::LeftMouseDown, 65.0, 135.0));
     let responder = window.firstResponder().expect("a click gives focus");
     assert!(std::ptr::eq(&*responder, &**view));
+    view.mouseUp(&mouse(&window, NSEventType::LeftMouseUp, 65.0, 135.0));
     responder.keyDown(&key(&window, 0, "a"));
     responder.keyDown(&key(&window, 36, "\r"));
-    view.mouseDown(&click(&window, 90.0, 70.0));
+    attached.handle(&mouse(&window, NSEventType::LeftMouseDown, 90.0, 70.0));
+    attached.handle(&mouse(&window, NSEventType::LeftMouseDragged, 80., 130.));
+    attached.handle(&mouse(&window, NSEventType::LeftMouseUp, 80., 130.));
     responder.keyDown(&key(&window, 53, "\x1b"));
     responder.keyDown(&key(&window, 48, "\t"));
     assert_eq!(view.trackingAreas().count(), 1);
-    view.mouseMoved(&click(&window, 70., 140.));
-    view.mouseDragged(&click(&window, 80., 130.));
-    view.mouseExited(&click(&window, 40., 40.));
+    view.mouseMoved(&mouse(&window, NSEventType::MouseMoved, 70., 140.));
+    view.mouseExited(&mouse(&window, NSEventType::MouseMoved, 40., 40.));
     assert!(attached.draw(), "input draws one frame");
     assert!(!attached.draw(), "consumed input does not draw again");
     let input = vec![
-        Input::Tap(15.0 * scale, 25.0 * scale),
+        Input::PressDown(15.0 * scale, 25.0 * scale),
+        Input::PressUp(15.0 * scale, 25.0 * scale),
         Input::Text("a".into()),
         Input::Key(Key::Enter),
-        Input::Tap(40.0 * scale, 90.0 * scale),
+        Input::PressDown(40.0 * scale, 90.0 * scale),
+        Input::Drag(30. * scale, 30. * scale),
+        Input::PressUp(30. * scale, 30. * scale),
         Input::Key(Key::Escape),
         Input::Key(Key::Tab),
         Input::Hover(Some((20. * scale, 20. * scale))),
-        Input::Drag(30. * scale, 30. * scale),
         Input::Hover(None),
     ];
     assert_eq!(
@@ -142,7 +182,39 @@ fn main() {
         ]
     );
 
+    // A key that gives no text is read from its place on the keyboard. The
+    // characters of an arrow key can come back from the system's text input
+    // as a control character, as they do in a panel of another program: the
+    // key is still a key event and never text.
+    responder.keyDown(&key(&window, 125, "\u{1f}"));
+    // Command with another key is reported to the program as a key event.
+    assert!(attached.key_equivalent(&pressed(NSEventType::KeyDown, NSEventModifierFlags::Command, &window, 40, "k")), "Inuit takes a key held with Command");
+    assert!(!attached.key_equivalent(&key(&window, 40, "k")), "and no other key");
+    // What the system's text input hands over as a control character is not
+    // text.
+    let text_input = view.downcast_ref::<inuit_window::InputView>().expect("the view is Inuit's");
+    unsafe { text_input.insertText_replacementRange(&NSString::from_str("\u{1e}"), NSRange::new(0, 0)) };
+    assert!(attached.draw());
+    assert!(!attached.draw(), "a control character drew nothing");
+    let last = asked.borrow().last().cloned().expect("a frame was asked for");
+    assert_eq!(last.3, vec![Input::Key(Key::Down), Input::Key(Key::Command("cmd+k".into()))]);
+
     attached.detach();
     assert_eq!(parent.subviews().count(), 0);
     assert!(view.window().is_none());
+
+    // The release of a key is taken by Inuit's view and reaches no view above
+    // it, so the program that holds the panel does not act on it.
+    let releases = Rc::new(RefCell::new(0usize));
+    let host: Retained<HostView> = unsafe {
+        // SAFETY: the class is made for the main thread, and the frame is finite.
+        msg_send![super(HostView::alloc(main).set_ivars(Rc::clone(&releases))), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(100.0, 100.0))]
+    };
+    parent.addSubview(&host);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let second = attach(&host, host.frame(), Box::new(Panel(Rc::clone(&asked)))).unwrap();
+    let view = host.subviews().objectAtIndex(0);
+    view.keyUp(&pressed(NSEventType::KeyUp, NSEventModifierFlags(0), &window, 0, "a"));
+    assert_eq!(*releases.borrow(), 0, "the release reaches no view above Inuit's");
+    second.detach();
 }

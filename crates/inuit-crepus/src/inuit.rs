@@ -41,9 +41,8 @@ const HEADER_COLOR: &str = "#71717a";
 
 /// Lowers an `.inui` file to the tree Inuit draws.
 ///
-/// The result has the shape of View IR version 7, with two additions: a
-/// button's content is kept as its children, and a text may hold parts that
-/// are literal text or a binding. A construct Inuit cannot lower is refused by
+/// Inuit extends View IR version 7 with button children, disabled controls
+/// and text parts that are literal text or a binding. A construct it cannot lower is refused by
 /// name.
 pub fn lower_for_inuit(source: &str) -> Result<String, LowerError> {
     let nodes = crepuscularity_core::parser::parse_template(source).map_err(|error| LowerError::Template(error.to_string()))?;
@@ -222,8 +221,16 @@ impl Lower {
     fn field(&mut self, tag: &str, element: &Element, classes: &str, known: &Value) -> Result<Value, LowerError> {
         let binding = |name: &str| element.bindings.iter().find(|binding| binding.matches_prop(name));
         let mut value = json!({ "kind": "input", "style": known["style"].clone() });
+        self.control_state(element, &mut value);
         value["bind"] = json!(binding("bind").map(|binding| unquote(&binding.value)).unwrap_or_default());
         value["placeholder"] = json!(binding("placeholder").map(|binding| unquote(&binding.value)).unwrap_or_default());
+        // The parser can keep :placeholder among the classes. Keep its spoken
+        // fallback without changing what the field paints.
+        if value.get("label").is_none() && value["placeholder"] == ""
+            && let Some(placeholder) = attribute(element, "placeholder")
+        {
+            value["label"] = json!(placeholder);
+        }
         value["multiline"] = json!(tag == "textarea" || classes.split_whitespace().any(|class| class == "multiline"));
         value["secure"] = json!(binding("type").is_some_and(|binding| binding.value.trim_matches('"') == "password") || classes.split_whitespace().any(|class| class == "secure"));
         for (event, name) in [("change", "onChange"), ("input", "onInput")] {
@@ -250,6 +257,7 @@ impl Lower {
             children.push(text_node(&[], known));
         }
         let mut value = json!({ "kind": "button", "style": known["style"].clone(), "children": children });
+        self.control_state(element, &mut value);
         let hints = self.ask("div", classes);
         for name in ["justifyContent", "alignItems"] {
             if let Some(hint) = hints.get(name).filter(|hint| !hint.is_null()) {
@@ -266,6 +274,25 @@ impl Lower {
             value["style"]["id"] = json!(id);
         }
         Ok(vec![value])
+    }
+
+    // Native 0.7 rejects disabled bindings. Keep the condition for each loop
+    // instance and resolve its utilities once, even for a single headless frame.
+    fn control_state(&mut self, element: &Element, node: &mut Value) {
+        if let Some(label) = attribute(element, "label").filter(|label| !label.trim().is_empty()) {
+            node["label"] = json!(label);
+        }
+        let Some(binding) = element.bindings.iter().find(|b| b.matches_prop("disabled")) else { return };
+        node["disabled"] = match binding.value.as_str() {
+            "\"\"" | "true" => json!(true),
+            "false" => json!(false),
+            path => json!(path),
+        };
+        let classes = element.classes.iter().filter_map(|c| c.strip_prefix("disabled:"))
+            .collect::<Vec<_>>().join(" ");
+        if !classes.is_empty() {
+            node["disabledStyle"] = self.ask("div", &classes)["style"].take();
+        }
     }
 
     /// Asks Crepuscularity what a tag with a set of classes comes to.
@@ -323,6 +350,14 @@ fn text_node(parts: &[TextPart], known: &Value) -> Value {
 }
 
 /// A quoted attribute value without its quotes.
+fn attribute(element: &Element, name: &str) -> Option<String> {
+    element.bindings.iter().find(|b| b.matches_prop(name)).map(|b| unquote(&b.value))
+        .or_else(|| element.classes.iter().find_map(|class| {
+            let (key, value) = class.split_once('=')?;
+            (key.trim_start_matches(':') == name).then(|| unquote(value))
+        }))
+}
+
 fn unquote(value: &str) -> String {
     value.trim().trim_matches('"').to_string()
 }

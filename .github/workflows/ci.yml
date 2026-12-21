@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# All three hosts check every feature and run the default workspace tests.
+# Windows and macOS runners may have no graphics device. A green job does
+# not guarantee GPU drawing: Vulkan is compile-checked, and Metal tests skip
+# without a device. Linux also builds the guest crates without an OS.
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo check --workspace --all-targets --all-features -j 2
+      - run: cargo test --workspace -j 2 -- --show-output
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-none
+      - if: runner.os == 'Linux'
+        run: cargo build --target x86_64-unknown-none -p inuit-abi -p inuit-soft -j 2

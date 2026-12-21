@@ -1,0 +1,6 @@
+[package]
+name = "inuit-anim"
+description = "Springs on a caller's clock in caller-owned storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true

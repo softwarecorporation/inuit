@@ -298,6 +298,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "inuit-anim"
+version = "0.1.0"
+
+[[package]]
 name = "inuit-core"
 version = "0.1.0"
 

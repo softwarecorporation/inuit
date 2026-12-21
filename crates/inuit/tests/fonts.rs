@@ -12,6 +12,98 @@ const GEIST_REGULAR: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regul
 const GEIST_BOLD: &[u8] = include_bytes!("../../../examples/fonts/Geist-Bold.ttf");
 const GEIST_MONO: &[u8] = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
 
+#[cfg(target_os = "macos")]
+#[test]
+fn each_missing_keycap_draws_its_own_fallback_mask() {
+    use inuit_text::raster;
+
+    let keys = "⌘⌥⌃⎋⏎";
+    let source = format!("vstack\n  span text-[40px]\n    \"{keys}\"\n");
+    let ir = inuit_crepus::lower_for_inuit(&source).unwrap();
+    let geist = Face::new(GEIST, 0, 400).unwrap();
+    let mut host = Host::new(GEIST.to_vec(), 0).unwrap();
+    let fonts = inuit::system_fallbacks();
+    for (data, index) in &fonts {
+        host.add_fallback(data.clone(), *index).unwrap();
+    }
+    let frame = host.frame(ir.as_bytes(), b"{}", 390., 100., 1.).unwrap();
+    let blits: Vec<_> = frame.records.iter().filter(|r| r.op == inuit_scene::op::BLIT).collect();
+    assert_eq!(blits.len(), keys.chars().count());
+    let mut masks = Vec::new();
+    for (ch, blit) in keys.chars().zip(blits) {
+        assert_eq!(geist.glyph(ch), 0);
+        let face = fonts.iter().map(|(data, index)| Face::new(data, *index, 400).unwrap())
+            .find(|face| face.glyph(ch) != 0).expect("a system font covers the key");
+        let mut buffer = vec![0; 128 * 1024];
+        let mut scratch = inuit_core::scratch::Scratch::new(&mut buffer);
+        let outline = raster::outline(&face, face.glyph(ch), 40., &mut scratch).unwrap();
+        let expected = raster::rasterize(&outline, &mut scratch).unwrap();
+        let page = frame.pages[blit.extra as usize];
+        let [x, y, w, h] = blit.detail.map(|n| n as usize);
+        assert_eq!((w, h), (expected.width as usize, expected.height as usize));
+        let mut pixels = Vec::new();
+        for row in y..y + h {
+            let start = row * page.width as usize + x;
+            pixels.extend_from_slice(&page.pixels[start..start + w]);
+        }
+        assert!(pixels.iter().any(|&n| n > 0) && !masks.contains(&pixels), "{ch}");
+        assert_eq!(pixels, expected.pixels, "{ch}");
+        masks.push(pixels);
+    }
+}
+
+#[test]
+fn geist_keeps_its_own_letters_and_only_return_uses_mono() {
+    let ir = inuit_crepus::lower_for_inuit("vstack\n  span text-[20px]\n    \"i⏎i\"\n").unwrap();
+    let mut host = Host::new(GEIST.to_vec(), 0).unwrap();
+    host.add_fallback(GEIST_MONO.to_vec(), 0).unwrap();
+    host.set_bold_font(GEIST_BOLD.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 390., 100., 1.).unwrap();
+    let text = frame.layout.nodes.iter().find_map(|node| node.text).unwrap();
+    let geist = Face::new(GEIST, 0, 400).unwrap();
+    let mono = Face::new(GEIST_MONO, 0, 400).unwrap();
+    let letter = geist.glyph('i');
+    let advance = geist.advance(letter) * 20.;
+    assert_eq!(text.glyphs.iter().map(|g| (g.fallback, g.glyph)).collect::<Vec<_>>(),
+        [(0, letter), (1, mono.glyph('⏎')), (0, letter)]);
+    assert!((text.width - (2. * advance + 12.)).abs() < 0.01);
+    assert!((text.glyphs[2].x - (advance + 12.)).abs() < 0.01);
+    assert_eq!(frame.records.iter().filter(|r| r.op == inuit_scene::op::BLIT).count(), 3);
+}
+
+#[test]
+fn the_first_matching_fallback_sets_the_wrap_point() {
+    let geist = Face::new(GEIST, 0, 400).unwrap();
+    let fonts = [Face::new(GEIST_REGULAR, 0, 400).unwrap(), Face::new(GEIST_MONO, 0, 400).unwrap(),
+        Face::new(GEIST_MONO, 0, 700).unwrap()];
+    let mut buffer = [0; 4096];
+    let mut scratch = inuit_core::scratch::Scratch::new(&mut buffer);
+    for (width, lines) in [(24., 1), (23., 2)] {
+        let text = inuit_text::layout_with_fallbacks(&geist, &fonts, "⏎⏎", 20., width, &mut scratch).unwrap();
+        assert_eq!(text.lines, lines);
+        assert!((text.min_width - 24.).abs() < 0.01);
+        assert!(text.glyphs.iter().all(|g| g.fallback == 2));
+    }
+}
+
+#[test]
+fn equal_glyph_numbers_in_two_fonts_do_not_share_a_mask() {
+    use inuit_core::tree::Family;
+    use inuit_text::{Atlas, MaskSource, Placed};
+
+    let mut atlas = Atlas::new(GEIST, 0, 256);
+    atlas.add_fallback(GEIST_MONO, 0).unwrap();
+    let mut buffer = vec![0; 128 * 1024];
+    let mut scratch = inuit_core::scratch::Scratch::new(&mut buffer);
+    let glyph = Face::new(GEIST, 0, 400).unwrap().glyph('A');
+    let placed = Placed { glyph, fallback: 1, x: 0., baseline: 0. };
+    let main = atlas.mask(glyph, 32., 400, Family::Sans, &mut scratch).unwrap();
+    let other = atlas.placed_mask(&placed, 32., 400, Family::Sans, &mut scratch).unwrap();
+    assert!(!main.is_empty() && !other.is_empty());
+    assert_ne!(main, other);
+    assert_eq!(main, atlas.mask(glyph, 32., 400, Family::Sans, &mut scratch).unwrap());
+}
+
 /// The width of a word laid out with one face at 20 pixels to the em, which
 /// is 10 points at the scale the screen is drawn in.
 fn width_of(face: &Face<'_>, text: &str) -> f32 {

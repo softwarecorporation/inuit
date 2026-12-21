@@ -1,6 +1,4 @@
-//! An input with a caret and a selection draws the records expected of it. The
-//! font is Arial from the machine the tests run on, and the test does nothing
-//! where it is not installed.
+//! An input with a caret and a selection draws the records expected of it.
 
 use inuit_core::scratch::Scratch;
 use inuit_core::{read_view_ir, Screen};
@@ -14,10 +12,6 @@ fn leak<T>(value: T) -> &'static mut T {
 
 fn leak_bytes(bytes: Vec<u8>) -> &'static mut [u8] {
     Box::leak(bytes.into_boxed_slice())
-}
-
-fn arial() -> Option<&'static [u8]> {
-    Some(leak_bytes(std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").ok()?))
 }
 
 /// A mask source that gives every glyph the same mask of 2 by 2 covered pixels,
@@ -41,8 +35,8 @@ impl ImageSource for NoPictures {
 const INPUT: &str = r##"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search","style":{"width":80.0,"height":30.0,"padding":4.0,"backgroundColor":"#ffffffff","foregroundColor":"#000000ff"}}]}"##;
 
 /// Reads and lays out the input, and gives the screen, the layout and its records.
-fn draw(context: &str) -> Option<(Screen<'static>, Layout<'static>, Vec<DrawRecord>)> {
-    let font = arial()?;
+fn draw(context: &str) -> (Screen<'static>, Layout<'static>, Vec<DrawRecord>) {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let scratch = leak(Scratch::new(leak_bytes(vec![0u8; 256 * 1024])));
     let screen: Screen<'static> = read_view_ir(leak_bytes(INPUT.as_bytes().to_vec()), Some(leak_bytes(context.as_bytes().to_vec())), 1.0, scratch).unwrap();
     let face = leak(Face::new(font, 0, 400).unwrap());
@@ -50,12 +44,22 @@ fn draw(context: &str) -> Option<(Screen<'static>, Layout<'static>, Vec<DrawReco
     let mut records = vec![DrawRecord::fill([0.0; 4], [0.0; 4], 0); 64];
     let count = build(&screen, &layout, &mut Blocks, &mut NoPictures, scratch, &mut records).unwrap();
     records.truncate(count);
-    Some((screen, layout, records))
+    (screen, layout, records)
+}
+
+#[test]
+fn a_pressed_input_records_corner_radii_clockwise_from_top_left() {
+    let (_, _, records) = draw(r#"{"inuit":{"pressed":{"screen/#0":{
+        "classes":["rounded-tl-[3px]","rounded-tr-md","rounded-br-full","rounded-bl-none"]
+    }}}}"#);
+    let input = &records[1];
+    assert_eq!(input.op, op::RECT);
+    assert_eq!(input.detail, [3.0, 6.0, 15.0, 0.0]);
 }
 
 #[test]
 fn a_caret_and_a_selection_are_drawn_as_records_over_the_field() {
-    let Some((_, layout, records)) = draw(r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2,"anchor":0,"marked":[0,2]}}}}"##) else { return };
+    let (_, layout, records) = draw(r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2,"anchor":0,"marked":[0,2]}}}}"##);
     let caret = layout.nodes[1].caret.unwrap();
     // The screen and the field, the highlight of the selection, five glyphs,
     // the underline of the text being composed and the caret.
@@ -74,11 +78,30 @@ fn a_caret_and_a_selection_are_drawn_as_records_over_the_field() {
     assert!((bar.rect[0] - 4.0).abs() < 20.0 && bar.rect[0] > 4.0, "the caret follows the padding and the width of `fi`: {:?}", bar.rect);
 
     // Without a selection only the caret is drawn, and without composed text no underline.
-    let Some((_, layout, records)) = draw(r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2}}}}"##) else { return };
+    let (_, layout, records) = draw(r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2}}}}"##);
     let caret = layout.nodes[1].caret.unwrap();
     assert_eq!(records.len(), 2 + 5 + 1, "{:?}", records.iter().map(|record| record.rect).collect::<Vec<_>>());
     assert_eq!(records.last().unwrap().rect, [caret.x.round(), caret.top.round(), 1.0, caret.bottom.round() - caret.top.round()]);
-    let Some((_, layout, records)) = draw(r#"{"query":"files"}"#) else { return };
+    let (_, layout, records) = draw(r#"{"query":"files"}"#);
     assert_eq!(layout.nodes[1].caret, None);
     assert_eq!(records.len(), 2 + 5, "no caret is drawn for an input that has not the focus");
+}
+
+/// The caret after a character stands where the glyph of the character after
+/// it starts. A font kerns some pairs, so that place is not the advance of the
+/// character alone.
+#[test]
+fn a_caret_stands_where_the_next_glyph_starts() {
+    // Geist kerns the pair of A and V, so V starts before one A after the left.
+    let (_, layout, _) = draw(r##"{"query":"AV", "inuit":{"fields":{"#0":{"caret":1,"anchor":0}}}}"##);
+    let node = &layout.nodes[1];
+    let text = node.text.as_ref().unwrap();
+    assert_eq!(node.caret.unwrap().x, node.text_origin.0 + text.glyphs[1].x, "the caret after f stands where i starts");
+    // At the end of the text the caret stands after the last glyph.
+    let (_, layout, _) = draw(r##"{"query":"fi","inuit":{"fields":{"#0":{"caret":2,"anchor":0}}}}"##);
+    let node = &layout.nodes[1];
+    let text = node.text.as_ref().unwrap();
+    let last = text.glyphs[1];
+    let after = node.caret.unwrap().x - node.text_origin.0;
+    assert!(after > last.x, "the caret stands past the last glyph: {after}");
 }

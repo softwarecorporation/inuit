@@ -134,19 +134,41 @@ pub fn build<'a>(
     scratch: &mut Scratch<'a>,
     out: &mut [DrawRecord],
 ) -> Result<usize, Full> {
+    build_cached(screen, layout, masks, images, scratch, out, &[], &mut [])
+}
+
+/// Reuse records from the same viewport and atlas for unchanged nodes.
+/// `starts` receives each node's first record, including for empty runs.
+#[allow(clippy::too_many_arguments)]
+pub fn build_cached<'a>(
+    screen: &Screen<'_>,
+    layout: &Layout<'_>,
+    masks: &mut impl MaskSource<'a>,
+    images: &mut impl ImageSource,
+    scratch: &mut Scratch<'a>,
+    out: &mut [DrawRecord],
+    previous: &[Option<&[DrawRecord]>],
+    starts: &mut [usize],
+) -> Result<usize, Full> {
     let whole = [0.0, 0.0, layout.width, layout.height];
     let mut written = 0usize;
-    let mut push = |record: DrawRecord| -> Result<(), Full> {
-        match out.get_mut(written) {
-            Some(slot) => {
-                *slot = record;
-                written += 1;
-                Ok(())
-            }
-            None => Err(Full { needed: (written + 1) * core::mem::size_of::<DrawRecord>() }),
-        }
-    };
     for (index, node) in screen.nodes.iter().enumerate() {
+        if let Some(start) = starts.get_mut(index) {
+            *start = written;
+        }
+        if let Some(Some(run)) = previous.get(index) {
+            let end = written + run.len();
+            let dest = out.get_mut(written..end).ok_or(Full { needed: end * core::mem::size_of::<DrawRecord>() })?;
+            dest.copy_from_slice(run);
+            written = end;
+            continue;
+        }
+        let mut push = |record: DrawRecord| -> Result<(), Full> {
+            let slot = out.get_mut(written).ok_or(Full { needed: (written + 1) * core::mem::size_of::<DrawRecord>() })?;
+            *slot = record;
+            written += 1;
+            Ok(())
+        };
         let Some(laid) = layout.nodes.get(index) else { continue };
         let clip = laid.clip.map_or(whole, |clip| [clip.x, clip.y, clip.w, clip.h]);
         let rect = laid.rect;
@@ -158,7 +180,7 @@ pub fn build<'a>(
             push(DrawRecord::fill([rect.x, rect.y, rect.w, rect.h], clip, style.border_color))?;
         } else if let Some(background) = style.background {
             let short = rect.w.min(rect.h) / 2.0;
-            let radius = style.corner_radius.min(short).max(0.0);
+            let radii = style.corners.unwrap_or([style.corner_radius; 4]);
             let border = style.border_width.min(short);
             let visible_border = border > 0.0 && style.border_color & 0xff != 0;
             push(DrawRecord {
@@ -166,7 +188,7 @@ pub fn build<'a>(
                 color: background,
                 rect: [rect.x, rect.y, rect.w, rect.h],
                 clip,
-                detail: [radius; 4],
+                detail: radii.map(|radius| radius.min(short).max(0.0)),
                 extra: if visible_border { style.border_color } else { 0 },
                 border: if visible_border { border } else { 0.0 },
             })?;
@@ -188,7 +210,7 @@ pub fn build<'a>(
         }
         if let Some(text) = laid.text {
             for glyph in text.glyphs {
-                let mask = masks.mask(glyph.glyph, style.font_size, style.font_weight, style.family, scratch)?;
+                let mask = masks.placed_mask(glyph, style.font_size, style.font_weight, style.family, scratch)?;
                 if mask.is_empty() {
                     continue;
                 }

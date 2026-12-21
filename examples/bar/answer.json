@@ -1,0 +1,13 @@
+{
+  "placeholder":"Find a trail…",
+  "guide":[
+    {"title":"Sandy Point","description":"Follow the boardwalk from the ferry to the dunes. Turn inland at the lighthouse for the return path.","stops":[{"name":"Start at the pier","event":"start:pier"}]},
+    {"title":"Along the way","description":"Distances from the pier","stops":[
+      {"name":"Bird hide · 1 km","event":"stop:hide"},
+      {"name":"Dunes · 2 km","event":"stop:dunes"},
+      {"name":"Lighthouse · 3 km","event":"stop:light"}
+    ]}
+  ],
+  "note":"Lakeside",
+  "hint":"5 km loop"
+}

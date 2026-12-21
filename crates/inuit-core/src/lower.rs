@@ -28,6 +28,18 @@ pub fn read_view_ir<'a>(
     scale: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<Screen<'a>, ReadError> {
+    read_for_cache(ir, context, scale, scratch).map(|(screen, _)| screen)
+}
+
+/// Also report whether replacing a nonempty string with another nonempty
+/// string can affect drawing only through directly bound text. Conditions
+/// see the same truth value and events do not participate in drawing.
+pub fn read_for_cache<'a>(
+    ir: &'a [u8],
+    context: Option<&'a [u8]>,
+    scale: f32,
+    scratch: &mut Scratch<'a>,
+) -> Result<(Screen<'a>, bool), ReadError> {
     if !(scale > 0.0 && scale <= MAX_SCALE) {
         return Err(ReadError::BadScale(scale));
     }
@@ -46,6 +58,11 @@ pub fn read_view_ir<'a>(
         }
         _ => Json::Null,
     };
+    // The data of a screen is one JSON object. A screen is refused for
+    // anything else; a binding it lacks only draws nothing.
+    if !matches!(context, Json::Obj(_) | Json::Null) {
+        return Err(ReadError::NotAnObject);
+    }
 
     let mut lower = Lower {
         nodes: ScratchVec::with_capacity(scratch, root.len().saturating_add(1))?,
@@ -53,7 +70,8 @@ pub fn read_view_ir<'a>(
         pictures: ScratchVec::new(scratch)?,
         context,
         scale,
-    inherited: Inherited::default(),
+        inherited: Inherited::default(),
+        direct: context.field("inuit").is_none(),
     };
     lower.nodes.push(scratch, root_node(scale))?;
     for (index, node) in root.iter().enumerate() {
@@ -62,7 +80,8 @@ pub fn read_view_ir<'a>(
     // A node lowered inside another is appended after it, so the root's own
     // children are found by their parent rather than counted.
     let source = lower.nodes.into_slice();
-    Ok(Screen { nodes: group_children(source, scratch)?, images: lower.pictures.into_slice(), warnings: lower.warnings.into_slice(), scale })
+    let screen = Screen { nodes: group_children(source, scratch)?, images: lower.pictures.into_slice(), warnings: lower.warnings.into_slice(), scale };
+    Ok((screen, lower.direct))
 }
 
 /// Puts the children of every node next to each other.
@@ -133,6 +152,10 @@ fn root_node(scale: f32) -> Node<'static> {
             ..Style::plain_text(scale)
         },
         classes: &[],
+        disabled: false,
+        name: "",
+        focused: false,
+        pressed: false,
         scroll: 0.0,
         text: "",
         muted: false,
@@ -157,6 +180,7 @@ struct Lower<'a> {
     /// What the nodes around this one have said about text, which reaches the
     /// text inside them as a stylesheet's do.
     inherited: Inherited,
+    direct: bool,
 }
 
 /// What a node's style names about text. A child that names nothing about one
@@ -262,10 +286,11 @@ impl<'a> Lower<'a> {
         if kind == "forEach" {
             let bind = node.field("bind").and_then(Json::str).unwrap_or("");
             let item_name = node.field("itemName").and_then(Json::str).unwrap_or("item");
-            let items = match self.lookup(bind, scope) {
-                Ok(Json::Arr(items)) => items,
-                Ok(_) => return Err(unsupported_expression(at, bind)),
-                Err(()) => return Err(unsupported_expression(at, bind)),
+            // A loop over a list the data does not hold has no items.
+            let items = match self.held(bind, scope, at)? {
+                Some(Json::Arr(items)) => items,
+                Some(_) => return Err(unsupported_expression(at, bind)),
+                None => &[],
             };
             let body = node.field("itemBody").map(Json::arr).unwrap_or(&[]);
             for (position, item) in items.iter().enumerate() {
@@ -308,7 +333,17 @@ impl<'a> Lower<'a> {
         let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
         let path = concat(scratch, &[parent_path, "/", key])?;
         let base = node.field("style").unwrap_or(Json::Null);
-        let (mut style, named) = self.style(base, path, at, kind, scratch)?;
+        let disabled = match node.field("disabled") {
+            Some(Json::Bool(flag)) => flag,
+            Some(Json::Str(condition)) => self.condition(condition, scope, at)?,
+            _ => false,
+        };
+        let overrides = if disabled {
+            [None, self.state("disabled", path).or_else(|| node.field("disabledStyle"))]
+        } else {
+            [self.state("hover", path), self.state("pressed", path)]
+        };
+        let (mut style, named) = self.style(base, overrides, at, kind, scratch)?;
         if style.hidden {
             return Ok(());
         }
@@ -335,6 +370,8 @@ impl<'a> Lower<'a> {
             line_height: named.line_height.or(outer.line_height),
         };
 
+        let control = matches!(kind, Kind::Input | Kind::Button);
+        let state = self.context.field("inuit").unwrap_or(Json::Null);
         let mut out = Node {
             kind,
             role,
@@ -344,6 +381,10 @@ impl<'a> Lower<'a> {
             justify: Justify::Start,
             style,
             classes: base.field("classes").map(Json::arr).unwrap_or(&[]),
+            disabled,
+            name: "",
+            focused: control && !disabled && state.field("focusPath").and_then(Json::str) == Some(path),
+            pressed: control && !disabled && state.field("pressPath").and_then(Json::str) == Some(path),
             scroll: 0.0,
             text: "",
             muted: false,
@@ -392,9 +433,16 @@ impl<'a> Lower<'a> {
             }
             Kind::Text => {
                 out.text = self.text(node, scope, at, scratch)?;
+                out.name = out.text;
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Input => {
+                self.direct = false;
+                let placeholder = self.attribute(node, "placeholder", scope);
+                out.name = self.attribute(node, "label", scope);
+                if out.name.is_empty() {
+                    out.name = if placeholder.is_empty() { key } else { placeholder };
+                }
                 // An input shows what it is bound to, or its placeholder when
                 // that is empty. Whoever draws the screen may also say, in the
                 // context, where the caret of the field that has the focus is.
@@ -402,12 +450,15 @@ impl<'a> Lower<'a> {
                 // A binding with no value yet leaves the field empty.
                 let value = self.lookup(bind, scope).unwrap_or(Json::Null);
                 out.text = self.value_text(value, scratch)?;
-                out.bind = bind;
                 out.muted = out.text.is_empty();
                 if out.muted {
                     out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
                 }
-                out.caret = self.caret(out.key, out.text);
+                if !disabled {
+                    out.bind = bind;
+                    out.caret = self.caret(out.key, out.text);
+                    out.focused |= out.caret.is_some() && state.field("focusPath").is_none();
+                }
                 out.style.clip = true;
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
@@ -424,20 +475,27 @@ impl<'a> Lower<'a> {
                 out.align = self.align_of(node, "alignItems", at, Align::Center)?;
                 out.justify = self.justify_of(node, at)?;
                 let content = node.field("children").map(Json::arr).is_some_and(|children| !children.is_empty());
+                if content {
+                    out.name = self.attribute(node, "label", scope);
+                }
                 if !content && node.field("justifyContent").is_none() {
                     out.justify = Justify::Center;
                 }
-                out.event = self.event(node, scope, at, scratch)?;
+                if !disabled {
+                    out.event = self.event(node, scope, at, scratch)?;
+                }
                 self.nodes.push(scratch, out)?;
                 self.button_content(node, scope, at, depth, scratch)
             }
             Kind::Image => {
+                self.direct = false;
                 // A picture comes from a file, or from pixels the context holds.
                 let name = node.field("srcBind").and_then(Json::str).unwrap_or("");
+                // A picture the data does not hold is not drawn.
                 let from = if name.is_empty() {
                     Json::Null
                 } else {
-                    self.lookup(name, scope).map_err(|()| unsupported_expression(at, name))?
+                    self.held(name, scope, at)?.unwrap_or(Json::Null)
                 };
                 if from.field("rgba").is_some() {
                     self.picture(name, from, scratch)?;
@@ -496,7 +554,8 @@ impl<'a> Lower<'a> {
         } else {
             let label = self.label(node, scope, at, scratch)?;
             if !label.is_empty() {
-                let parent = self.nodes.as_slice().get(at as usize).ok_or(ReadError::NoKind { at })?;
+                let parent = self.nodes.as_mut_slice().get_mut(at as usize).ok_or(ReadError::NoKind { at })?;
+                parent.name = label;
                 let style = parent.style;
                 let path = parent.path;
                 let text = Node {
@@ -522,6 +581,10 @@ impl<'a> Lower<'a> {
                     align: Align::Start,
                     justify: Justify::Start,
                     classes: &[],
+                    disabled: false,
+                    name: label,
+                    focused: false,
+                    pressed: false,
                     scroll: 0.0,
                     muted: false,
                     src: "",
@@ -568,6 +631,26 @@ impl<'a> Lower<'a> {
             Json::Obj(_) => true,
         };
         Ok(truth != negated)
+    }
+
+    /// The value a binding names, or `None` when the data holds nothing at
+    /// that path. The node that reads it then draws nothing, as a screen may
+    /// be shown with data that lacks a binding its template names. A binding
+    /// that is not a plain path is still refused.
+    fn held(&self, bind: &str, scope: Option<&Scope<'a, '_>>, at: u32) -> Result<Option<Json<'a>>, ReadError> {
+        match self.lookup(bind, scope) {
+            Ok(value) => Ok(Some(value)),
+            Err(()) if is_path(bind) => Ok(None),
+            Err(()) => Err(unsupported_expression(at, bind)),
+        }
+    }
+
+    fn attribute(&self, node: Json<'a>, field: &str, scope: Option<&Scope<'a, '_>>) -> &'a str {
+        let text = node.field(field).and_then(Json::str).unwrap_or("");
+        match text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            Some(path) => self.lookup(path.trim(), scope).ok().and_then(Json::str).unwrap_or(""),
+            None => text,
+        }
     }
 
     fn state(&self, group: &str, key: &str) -> Option<Json<'a>> {
@@ -667,7 +750,8 @@ impl<'a> Lower<'a> {
         if bind.is_empty() {
             return Ok(node.field("content").and_then(Json::str).unwrap_or(""));
         }
-        let value = self.lookup(bind, scope).map_err(|()| unsupported_expression(at, bind))?;
+        // A text bound to a value the data does not hold is empty.
+        let value = self.held(bind, scope, at)?.unwrap_or(Json::Null);
         if value == Json::Null {
             self.warn_around(at, "binding `", bind, "` has no value, so an empty text is drawn", scratch)?;
         }
@@ -694,7 +778,7 @@ impl<'a> Lower<'a> {
             let after = &rest[start + 1..];
             let end = after.find('}').ok_or_else(|| unsupported_expression(at, handler))?;
             let name = after[..end].trim();
-            let value = self.lookup(name, scope).map_err(|()| unsupported_expression(at, handler))?;
+            let value = self.held(name, scope, at)?.unwrap_or(Json::Null);
             let text = self.value_text(value, scratch)?;
             push(&mut out, text, scratch)?;
             rest = &after[end + 1..];
@@ -715,14 +799,14 @@ impl<'a> Lower<'a> {
         if parts.is_empty() {
             return Ok(scratch.put_str(node.field("label").and_then(Json::str).unwrap_or(""))?);
         }
+        self.direct = false;
         let mut out = ScratchVec::<u8>::new(scratch)?;
         for part in parts {
             let value = part.field("value").and_then(Json::str).unwrap_or("");
             let text = match part.field("kind").and_then(Json::str) {
                 Some("literal") => value,
                 Some("expr") => {
-                    let found =
-                        self.lookup(value, scope).map_err(|()| unsupported_expression(at, value))?;
+                    let found = self.held(value, scope, at)?.unwrap_or(Json::Null);
                     self.value_text(found, scratch)?
                 }
                 _ => return Err(ReadError::BadField { at, field: "labelParts" }),
@@ -735,7 +819,7 @@ impl<'a> Lower<'a> {
     /// A value as the text that stands in its place.
     fn value_text(&mut self, value: Json<'a>, scratch: &mut Scratch<'a>) -> Result<&'a str, ReadError> {
         match value {
-            Json::Str(text) => Ok(scratch.put_str(text)?),
+            Json::Str(text) => Ok(text),
             Json::Bool(true) => Ok("true"),
             Json::Bool(false) => Ok("false"),
             Json::Num(number) => {
@@ -798,11 +882,15 @@ impl<'a> Lower<'a> {
         let Some(number) = value.num() else {
             return Err(ReadError::BadField { at, field: "a length" });
         };
-        let length = (number as f32) * self.scale;
+        self.pixels(number as f32, at).map(Some)
+    }
+
+    fn pixels(&self, points: f32, at: u32) -> Result<f32, ReadError> {
+        let length = points * self.scale;
         if !length.is_finite() || length < 0.0 {
             return Err(ReadError::BadField { at, field: "a length" });
         }
-        Ok(Some(length))
+        Ok(length)
     }
 
     fn factor(&self, value: Json<'a>, field: &'static str, at: u32) -> Result<f32, ReadError> {
@@ -814,28 +902,58 @@ impl<'a> Lower<'a> {
         Ok(factor)
     }
 
+    // View IR retains directional utilities only in the ordered class list.
+    // A later uniform utility resets all four, regardless of JSON field order.
+    fn corners(&self, style: &mut Style, source: Json<'a>, at: u32) -> Result<bool, ReadError> {
+        let uniform = self.length(source.field("cornerRadius"), at)?;
+        let mut rounded = uniform.is_some();
+        if let Some(radius) = uniform {
+            style.corner_radius = radius;
+            style.corners = None;
+        }
+        for class in source.field("classes").map(Json::arr).unwrap_or(&[]) {
+            let Some((mask, points)) = class.str().and_then(rounding) else { continue };
+            let radius = self.pixels(points, at)?;
+            rounded = true;
+            if mask == 0b1111 {
+                style.corner_radius = radius;
+                style.corners = None;
+                continue;
+            }
+            let corners = style.corners.get_or_insert([style.corner_radius; 4]);
+            for (i, corner) in corners.iter_mut().enumerate() {
+                if mask & (1 << i) != 0 {
+                    *corner = radius;
+                }
+            }
+        }
+        Ok(rounded)
+    }
+
     /// The style of a node, in device pixels, with Inuit's defaults where the
     /// node is silent.
     fn style(
         &mut self,
         base: Json<'a>,
-        path: &str,
+        overrides: [Option<Json<'a>>; 2],
         at: u32,
         kind: Kind,
         scratch: &mut Scratch<'a>,
     ) -> Result<(Style, Inherited), ReadError> {
         let mut style = Style::plain_text(self.scale);
-        let hover = self.state("hover", path).unwrap_or(Json::Null);
         let mut named = Inherited::default();
         // Apply host overrides last, before defaults and text inheritance.
         let mut padded = false;
+        let sources = core::iter::once(base).chain(overrides.into_iter().flatten());
         let mut rounded = false;
-        for (source, field) in [base, hover].into_iter().flat_map(|source| {
+        for source in sources.clone() {
+            rounded |= self.corners(&mut style, source, at)?;
+        }
+        for (source, field) in sources.flat_map(|source| {
             source.fields().iter().map(move |field| (source, field))
         }) {
             let name = field.key;
             padded |= name.starts_with("padding");
-            rounded |= name == "cornerRadius";
             let value = field.value;
             let length = |this: &Self, value: Json<'a>| {
                 this.length(Some(value), at).map(|length| length.unwrap_or(0.0))
@@ -926,7 +1044,7 @@ impl<'a> Lower<'a> {
                     named.color = Some(style.color);
                 }
                 b"backgroundColor" => style.background = Some(color(value)?),
-                b"cornerRadius" => style.corner_radius = length(self, value)?,
+                b"cornerRadius" => {}
                 b"borderWidth" => style.border_width = length(self, value)?,
                 b"borderColor" => style.border_color = color(value)?,
                 b"flexGrow" => style.flex_grow = factor(self, value)?,
@@ -1009,6 +1127,40 @@ impl<'a> Lower<'a> {
             None => Err(ReadError::BadField { at, field: "a size" }),
         }
     }
+}
+
+/// Crepuscularity Native 0.7's radius scale. Bit zero is top left, then clockwise.
+fn rounding(class: &str) -> Option<(u8, f32)> {
+    if class == "rounded" {
+        return Some((0b1111, 6.0));
+    }
+    let name = class.strip_prefix("rounded-")?;
+    let (mask, size) = match name.split_once('-') {
+        Some(("t", size)) => (0b0011, size),
+        Some(("r", size)) => (0b0110, size),
+        Some(("b", size)) => (0b1100, size),
+        Some(("l", size)) => (0b1001, size),
+        Some(("tl", size)) => (0b0001, size),
+        Some(("tr", size)) => (0b0010, size),
+        Some(("br", size)) => (0b0100, size),
+        Some(("bl", size)) => (0b1000, size),
+        _ => (0b1111, name),
+    };
+    let radius = match size {
+        "none" => 0.0,
+        "sm" => 2.0,
+        "md" => 6.0,
+        "lg" => 8.0,
+        "xl" => 12.0,
+        "2xl" => 16.0,
+        "3xl" => 24.0,
+        "full" => 9999.0,
+        _ => {
+            let value = size.strip_prefix('[')?.strip_suffix(']')?;
+            value.strip_suffix("px").unwrap_or(value).parse::<f32>().ok().filter(|v| v.is_finite())?
+        }
+    };
+    Some((mask, radius))
 }
 
 /// Writes a whole number as text in the arena.
@@ -1171,6 +1323,42 @@ mod tests {
     }
 
     #[test]
+    fn disabled_style_wins_over_pressed_and_hover_for_one_loop_item() {
+        let ir = r#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemBody":[
+            {"kind":"button","disabled":"item.locked","onClick":"open"}]}]}"#;
+        let context = r##"{"rows":[{"locked":true},{"locked":false}],"inuit":{
+            "hover":{"screen/rows[0]":{"backgroundColor":"#111111"}},
+            "pressed":{"screen/rows[0]":{"backgroundColor":"#222222"},"screen/rows[1]":{"backgroundColor":"#333333"}},
+            "disabled":{"screen/rows[0]":{"backgroundColor":"#444444"}}}}"##;
+        let screen = read(ir, context, 1.0);
+        assert_eq!(screen.nodes[1].style.background, Some(0x444444ff));
+        assert_eq!(screen.pressable(1), None);
+        assert_eq!(screen.nodes[2].style.background, Some(0x333333ff));
+        assert_eq!(screen.pressable(2), Some(2));
+    }
+
+    #[test]
+    fn corner_classes_are_applied_in_order_and_scaled_once() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"stack","axis":"row","style":{"classes":["rounded-t-lg","rounded-b-sm","rounded-tr-[3.5px]","rounded-bl-none"]}},
+            {"kind":"button","style":{"classes":["rounded-l-lg"]}},
+            {"kind":"button","style":{"classes":["rounded-none"]}},
+            {"kind":"button","style":{"classes":["rounded-r-lg"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["rounded-tl-xl","rounded-md","rounded-br-none"],"cornerRadius":6}}
+        ]}"#;
+        let screen = read(ir, "{}", 2.0);
+        let radii = |i: usize| {
+            let style = screen.nodes[i].style;
+            style.corners.unwrap_or([style.corner_radius; 4])
+        };
+        assert_eq!(radii(1), [16., 7., 4., 0.]);
+        assert_eq!(radii(2), [16., 0., 0., 16.]);
+        assert_eq!(radii(3), [0.; 4]);
+        assert_eq!(radii(4), [0., 16., 16., 0.]);
+        assert_eq!(radii(5), [12., 12., 0., 12.]);
+    }
+
+    #[test]
     fn the_keycap_shows_the_branch_that_is_selected() {
         for (selected, background, ink) in [(true, 0xe4e4e7ff, 0x18181bff), (false, 0x414147ff, 0xededf0ff)] {
             let screen = read(KEYCAP, &format!("{{\"selected\":{selected},\"title\":\"Ctrl\"}}"), 1.0);
@@ -1299,8 +1487,23 @@ mod tests {
         let ir = r#"{"version":7,"root":[{"kind":"text","content":"","bind":"count + 1"}]}"#;
         let error = read_view_ir(ir.as_bytes(), Some(br#"{"count":1}"#), 1.0, &mut Scratch::new(arena(4096)));
         assert_eq!(error, Err(unsupported_expression(1, "count + 1")));
-        let ir = r#"{"version":7,"root":[{"kind":"text","content":"","bind":"missing"}]}"#;
-        assert!(matches!(read_view_ir(ir.as_bytes(), None, 1.0, &mut Scratch::new(arena(4096))), Err(ReadError::UnsupportedExpression { .. })));
+    }
+
+    #[test]
+    fn a_binding_the_data_lacks_draws_nothing_and_does_not_refuse_the_screen() {
+        // A bar before its first search: no rows, no note and no picture.
+        let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column","children":[{"kind":"text","content":"","bind":"note"},{"kind":"forEach","bind":"rows","itemBody":[{"kind":"text","content":"","bind":"row.label"}]},{"kind":"image","srcBind":"lens","style":{"width":8.0,"height":8.0}},{"kind":"button","onClick":"pick:{choice}","children":[{"kind":"text","content":"Go"}]}]}]}"#;
+        let screen = read_view_ir(ir.as_bytes(), Some(br#"{"other":1}"#), 1.0, &mut Scratch::new(arena(64 * 1024))).expect("the screen is read");
+        let texts: Vec<&str> = screen.nodes.iter().filter(|node| node.kind == Kind::Text).map(|node| node.text).collect();
+        assert_eq!(texts, ["", "Go"], "an empty text, no rows from the loop, and the label of the button: {texts:?}");
+        let picture = screen.nodes.iter().find(|node| node.kind == Kind::Image).expect("the picture node is there");
+        assert!(picture.src.is_empty(), "the picture the data does not hold is not drawn");
+        let button = screen.nodes.iter().find(|node| node.kind == Kind::Button).expect("the button is there");
+        assert_eq!(button.event, "pick:", "an event that names a value the data lacks keeps its own name and adds nothing: `{}`", button.event);
+        // The data of a screen is one JSON object. Anything else is refused.
+        for data in [br#"[]"#.as_slice(), br#""text""#, b"3"] {
+            assert_eq!(read_view_ir(ir.as_bytes(), Some(data), 1.0, &mut Scratch::new(arena(4096))), Err(ReadError::NotAnObject));
+        }
     }
 
     #[test]
