@@ -89,10 +89,13 @@ selected.
 The three functions that write a new text return 0 once it is written. When
 the room lent is too small, they write nothing and return the room they needed,
 as [`Scratch`](../../crates/inuit-core/src/scratch.rs) gives `Full` in Rust.
-The room is counted in words of eight bytes, for the first reason under [What
-Inauguration could not do](#what-inauguration-could-not-do): a new text needs
-its length rounded up to eight bytes, and the rest of its last word is filled
-with zero.
+
+The room is counted in words of eight bytes: a new text needs its length
+rounded up to eight bytes, and the rest of its last word is filled with zero.
+This is a limit of the compiler and not a choice about the editing. Inauguration
+`0.9.322` cannot store one byte for the Mac, the first reason under [What
+Inauguration could not do](#what-inauguration-could-not-do). It stays the
+contract until a compiler that can is installed here.
 
 ### How it is built and checked
 
@@ -152,10 +155,10 @@ fn poke(addr: Int, value: Int) -> Int {
 }
 ```
 
-Compiled for the Mac with the command above, the compiler exits with 0 and
-reports `"success": true` and `"reason_code": "native-object-subset"`. The
-object it writes does not contain a load or a store: `nm` shows `U _load8` and
-`U _store8`, and each call is a branch to a symbol that nothing provides. A
+Compiled for the Mac with the command above, Inauguration `0.9.322` exits
+with 0 and reports `"success": true` and `"reason_code": "native-object-subset"`.
+The object it writes does not contain a load or a store: `nm` shows `U _load8`
+and `U _store8`, and each call is a branch to a symbol that nothing provides. A
 program in C that calls `peek` cannot be linked:
 
 ```text
@@ -277,7 +280,7 @@ In the order in which each blocks the work:
    was needed when it runs out. The editing of a field shows that this works on
    the Mac when the block is given as a pointer and a length and the function
    returns the room it needed. It has not been tried for the guest.
-5. **A load and a store of one byte on the targets of Arm**: on
+5. **A load and a store of one byte on the targets of Arm**: in `0.9.322`, on
    `aarch64-apple-darwin`, `load8` and `store8` must load and store a byte, and
    not call two functions that do not exist. On `aarch64-unknown-none` the
    compiler must accept them at all. `x86_64-unknown-none` has them. Until
