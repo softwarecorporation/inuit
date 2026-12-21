@@ -1,11 +1,18 @@
 [package]
 name = "inuit-gpu"
-description = "Draws an Inuit scene with Metal, from the same records the processor draws"
+description = "Draws an Inuit scene with Metal or Vulkan from the processor's records"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+vulkan = ["dep:ash", "dep:naga"]
+
+[build-dependencies]
+naga = { version = "24", optional = true, features = ["glsl-in", "spv-out"] }
+
 [dependencies]
+ash = { version = "0.38", optional = true }
 inuit-scene = { path = "../inuit-scene" }
 inuit-text = { path = "../inuit-text" }
 

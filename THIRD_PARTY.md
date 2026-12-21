@@ -14,12 +14,18 @@ whose licence is none of the four would be listed at the end.
 | --- | --- | --- | --- |
 | `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | through miniz_oxide |
 | `ar_archive_writer` | 0.5.5 | Apache-2.0 WITH LLVM-exception | through psm |
-| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | through objc2-foundation |
+| `arrayvec` | 0.7.9 | MIT OR Apache-2.0 | through naga |
+| `ash` | 0.38.0+1.3.281 | MIT OR Apache-2.0 | inuit-gpu |
+| `bit-set` | 0.8.0 | Apache-2.0 OR MIT | through naga |
+| `bit-vec` | 0.8.0 | Apache-2.0 OR MIT | through bit-set |
+| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | through naga |
 | `block-buffer` | 0.12.3 | MIT OR Apache-2.0 | through digest |
 | `block2` | 0.6.2 | MIT | inuit-window |
 | `caseless` | 0.2.2 | MIT | through crepuscularity-core |
 | `cc` | 1.15.0 | MIT OR Apache-2.0 | through stacker |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | through sha2 |
+| `cfg_aliases` | 0.2.2 | MIT | through naga |
+| `codespan-reporting` | 0.11.1 | Apache-2.0 | through naga |
 | `const-oid` | 0.10.3 | Apache-2.0 OR MIT | through digest |
 | `core_maths` | 0.1.1 | MIT | through ttf-parser |
 | `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 | through sha2 |
@@ -32,13 +38,17 @@ whose licence is none of the four would be listed at the end.
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | through indexmap |
 | `find-msvc-tools` | 0.1.18 | MIT OR Apache-2.0 | through cc |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | through indexmap |
+| `heck` | 0.5.0 | MIT OR Apache-2.0 | through strum_macros |
 | `hybrid-array` | 0.4.16 | MIT OR Apache-2.0 | through block-buffer |
 | `indexmap` | 2.15.0 | Apache-2.0 OR MIT | through serde_json |
 | `itoa` | 1.0.19 | MIT OR Apache-2.0 | through serde_json |
 | `libc` | 0.2.192 | MIT OR Apache-2.0 | through objc2-foundation |
+| `libloading` | 0.8.9 | ISC | through ash |
 | `libm` | 0.2.16 | MIT | through core_maths |
+| `log` | 0.4.35 | MIT OR Apache-2.0 | through naga |
 | `memchr` | 2.8.4 | Unlicense OR MIT | through serde_json |
 | `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | inuit |
+| `naga` | 24.0.0 | MIT OR Apache-2.0 | inuit-gpu |
 | `objc2` | 0.6.5 | MIT | inuit-gpu |
 | `objc2-app-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-window |
 | `objc2-cloud-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-app-kit |
@@ -55,9 +65,12 @@ whose licence is none of the four would be listed at the end.
 | `objc2-quartz-core` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-window |
 | `object` | 0.39.1 | Apache-2.0 OR MIT | through ar_archive_writer |
 | `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT | through tracing |
+| `pp-rs` | 0.2.1 | BSD-3-Clause | through naga |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | through serde_derive |
 | `psm` | 0.1.32 | MIT OR Apache-2.0 | through stacker |
 | `quote` | 1.0.47 | MIT OR Apache-2.0 | through serde_derive |
+| `rustc-hash` | 1.1.0 | Apache-2.0/MIT | through naga |
+| `rustversion` | 1.0.23 | MIT OR Apache-2.0 | through strum_macros |
 | `serde` | 1.0.230 | MIT OR Apache-2.0 | through miniz_oxide |
 | `serde_core` | 1.0.230 | MIT OR Apache-2.0 | through serde_json |
 | `serde_derive` | 1.0.230 | MIT OR Apache-2.0 | through serde |
@@ -65,8 +78,12 @@ whose licence is none of the four would be listed at the end.
 | `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 | through toml |
 | `sha2` | 0.11.3 | MIT OR Apache-2.0 | through crepuscularity-core |
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 | through cc |
+| `spirv` | 0.3.0+sdk-1.3.268.0 | Apache-2.0 | through naga |
 | `stacker` | 0.1.25 | MIT OR Apache-2.0 | through crepuscularity-core |
+| `strum` | 0.26.3 | MIT | through naga |
+| `strum_macros` | 0.26.4 | MIT | through strum |
 | `syn` | 3.0.10 | MIT OR Apache-2.0 | through serde_derive |
+| `termcolor` | 1.4.1 | Unlicense OR MIT | through naga |
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 | through crepuscularity-core |
 | `thiserror-impl` | 2.0.21 | MIT OR Apache-2.0 | through thiserror |
 | `tinyvec` | 1.13.3 | Zlib OR Apache-2.0 OR MIT | through unicode-normalization |
@@ -81,7 +98,10 @@ whose licence is none of the four would be listed at the end.
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | through hybrid-array |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | through proc-macro2 |
 | `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | through crepuscularity-core |
-| `windows-link` | 0.2.1 | MIT OR Apache-2.0 | through windows-sys |
+| `unicode-width` | 0.1.14 | MIT OR Apache-2.0 | through codespan-reporting |
+| `unicode-xid` | 0.2.6 | MIT OR Apache-2.0 | through naga |
+| `winapi-util` | 0.1.11 | Unlicense OR MIT | through termcolor |
+| `windows-link` | 0.2.1 | MIT OR Apache-2.0 | through libloading |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | through stacker |
 | `winnow` | 1.0.5 | MIT | through toml |
 | `zmij` | 1.0.23 | MIT | through serde_json |

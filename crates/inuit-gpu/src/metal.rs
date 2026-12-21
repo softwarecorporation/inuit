@@ -131,8 +131,7 @@ fragment float4 inuit_fragment(
 }
 "#;
 
-/// How far apart the pictures of Metal and of the processor may be.
-pub const TOLERANCE: u8 = 4;
+pub use crate::{Picture, Source, TOLERANCE};
 
 /// Draws records with Metal.
 pub struct Renderer {
@@ -168,25 +167,6 @@ struct Records {
 
 /// The smallest buffer for records.
 const RECORDS_ROOM: usize = 64 * 1024;
-
-/// A picture drawn with Metal.
-pub struct Picture {
-    pub width: u32,
-    pub height: u32,
-    /// Blue, green, red and an unused byte for each pixel, a row at a time.
-    pub pixels: Vec<u8>,
-}
-
-/// The parts of a screen a backend draws.
-pub struct Source<'a> {
-    pub records: &'a [DrawRecord],
-    pub masks: &'a [MaskPage<'a>],
-    pub pictures: &'a [RgbaPage<'a>],
-    /// For each page of masks, a mark that changes when the page does, as
-    /// `inuit_text::AtlasPage::mark` gives. A page with no mark, or with a
-    /// zero mark, is told apart from the last frame by its bytes.
-    pub marks: &'a [u64],
-}
 
 /// What Metal says about a failure.
 fn message(error: &objc2_foundation::NSError) -> String {
