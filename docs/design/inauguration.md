@@ -908,6 +908,65 @@ the binding gives Rust the name with `#[link_name]`. The compiler also accepts a
 name with an underscore in `0.9.322`, although the language says that names have
 none, so nothing depends on it.
 
+### The draws that a later rectangle hides moved too, on the newer compiler
+
+A screen is a list of records, and each is drawn over the ones before it. At
+the end of `build` in [`inuit-scene`](../../crates/inuit-scene/src/lib.rs),
+`compact` in [`hidden.rs`](../../crates/inuit-scene/src/hidden.rs) takes out
+the records that a later solid rectangle overwrites. It is written again in
+[`inaug/hidden.in`](../../inaug/hidden.in), bound by
+[`hidden.rs`](../../crates/inuit-inaug/src/hidden.rs) and compared with the
+Rust by
+[`inauguration-hidden.rs`](../../crates/inuit-scene/tests/inauguration-hidden.rs).
+The Rust stays where it is and Inuit still uses it.
+
+This is the first piece outside `inuit-core` and `inuit-abi`, and the first that
+works on a structure of the Rust. A record is 64 bytes, as
+[`DrawRecord`](../../crates/inuit-scene/src/lib.rs) says: sixteen words of 32
+bits and no pointer. The function reads and writes one word at a time, so it
+needs to know only where each word lies in a record, and not how the Rust lays
+out its types. It compares numbers of 32 bits, so it needs the compiler that has
+the type `f32`, and it passes on this Mac alone, as [the arithmetic of
+rectangles](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler)
+does.
+
+`inuit-scene-hidden` takes `count` records at `records` and `runs` words of eight
+bytes at `starts`. Each word is the place where a run of records begins: the
+records that one node drew, which a cache keeps together. The words must be in
+draw order. The function marks every record that a later solid rectangle hides,
+and then takes the marked ones out. A run is kept while one of its records is
+still drawn, and a hidden glyph is taken out on its own. It returns how many
+records are left, which are the first ones at `records`, and it rewrites each
+word of `starts` to the place where its run begins among them. When nothing is
+hidden it writes nothing and returns `count`. Nothing is allocated.
+
+**How it is checked.** The Rust's own `compact` is the measure. The cases are in
+[`hidden.rs`](../../crates/inuit-scene/tests/common/hidden.rs), drawn from a
+fixed seed. Half of the lists are shaped like a screen: small draws with large
+solid covers among them, and rows stacked one over another. There a later record
+often hides an earlier one, so that whole runs disappear and a run keeps records
+that were hidden. The other lists take their numbers from a small grid and from
+the edges of what a solid rectangle may have, with the two infinities and numbers
+that are not numbers, and they hold records that draw no rectangle, glyph or
+picture. The starts are none, one for each record, or a few of different lengths,
+some of them empty.
+
+The test compares 162,000 lists with 752,277 records. How many records are
+left, every word of every record and every start are the same as the Rust gives.
+In 35,804 of the lists a draw was hidden. Without the library the test prints
+one line and passes.
+
+The comparison found no fault in the port, and two in its own first test. The
+Rust says that two records which hold the same number that is not a number
+differ, because such a number does not equal itself. So the test compares the
+sixteen words of each record, and it counts a list with a hidden draw by its
+words. With the clip of a cover left out of the port, the test fails on the
+first list where a draw lies inside the rectangle and outside the clip.
+
+```sh
+cargo test -p inuit-scene --test inauguration-hidden -j 2 -- --nocapture
+```
+
 ### What Inauguration could not do
 
 **For the Mac it cannot load or store one byte.** These two functions are the
@@ -1225,9 +1284,12 @@ the keys, which are the first part of `inuit_key`. They pass the check of
 numbers on the Mac. With the compiler installed on this Mac, the editing, its
 entry, the list that grows in an arena, the strings and the arithmetic of a
 number of the JSON reader, the steps of a binding, the addresses of the items of
-a list and the hidden text of a field pass it in the code of the guest too. With
-the newer compiler all of them pass in both, as [above](#what-a-newer-compiler-gives).
-Their Rust stays until the check has passed in the guest itself.
+a list and the hidden text of a field pass it in the code of the guest too. In
+step 5, so are the draws that a later solid rectangle hides, which need the
+newer compiler too and pass on this Mac alone, because the object it writes for
+the guest uses the vector registers. With the newer compiler all of them pass in
+both, as [above](#what-a-newer-compiler-gives). Their Rust stays until the check
+has passed in the guest itself.
 
 ## How a step is checked
 

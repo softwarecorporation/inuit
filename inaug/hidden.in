@@ -1,0 +1,197 @@
+// The draws that a later solid rectangle hides, written in Inauguration.
+//
+// This is `compact` in crates/inuit-scene/src/hidden.rs, written again in
+// Inauguration so that Rust can call it through C and compare every byte it
+// writes. A screen is a list of records, each drawn over the ones before it.
+// A record that fills a rectangle with a colour that hides everything under
+// it, at whole pixels near the origin, with no border and no rounded corner,
+// overwrites every record before it that lies whole inside its rectangle and
+// inside its clip. Such a record is marked, and then the marked ones are taken
+// out.
+//
+// This file needs a compiler that has the type `f32`, as `inaug/math.in` does.
+//
+// A record is 64 bytes: sixteen words of 32 bits, with no pointer in it, as
+// the layout of a C structure gives them. In order, they are:
+//
+//   0   what the record draws: 1 for a rectangle, 2 for a glyph and 3 for a
+//       picture
+//   1   the fill of a rectangle or the colour of a glyph
+//   2   to 5    where the record draws: `x`, `y`, `width` and `height`
+//   6   to 9    the rectangle the record is confined to
+//   10  to 13   the radius of each corner, or the place of a glyph in its page
+//   14  the colour of a border, or the page of a picture
+//   15  the width of a border, or the radius of the corner of a picture
+//
+// Every number of a record is a number of 32 bits, and every other word is a
+// whole number of 32 bits. Each is read and written as one word, so a record
+// needs to be aligned to four bytes alone, as the Rust asks of it.
+//
+// `inuit-scene-hidden` takes the `count` records at `records` and the `runs`
+// words of eight bytes at `starts`. Each word is the place where a run of
+// records begins: the records a node drew, which the caller keeps together so
+// that a cache can tell a missing glyph from a kept one. The words must be in
+// draw order, none smaller than the one before it and none beyond `count`.
+// It returns how many records are left, which are the first ones at
+// `records`. Every word of `starts` is rewritten to the place where its run
+// begins among the records that are left. When nothing is hidden, the records
+// and the words of `starts` are not written and `count` is returned.
+//
+// A record that is hidden is kept with the rest of its run when another record
+// of the run is still drawn, and its mark is taken off it. A glyph that is
+// hidden is taken out on its own, because the layout says how many glyphs a
+// node draws and a cache counts them. Nothing is allocated.
+
+// What the record draws, with the bit that marks it as hidden when it is set:
+// the first word of the record.
+fn hidden-op(record: Int) -> Int {
+  return load32(record);
+}
+
+// The number of 32 bits at word `word`.
+fn hidden-number(word: Int) -> f32 {
+  return f32_from_bits(load32(word));
+}
+
+// True when the rectangle at `outer` holds the rectangle at `inner` whole. A
+// rectangle is four words: its corner and its size.
+fn hidden-holds(outer: Int, inner: Int) -> Int {
+  let x = hidden-number(outer);
+  let y = hidden-number(outer + 4);
+  let w = hidden-number(outer + 8);
+  let h = hidden-number(outer + 12);
+  let a = hidden-number(inner);
+  let b = hidden-number(inner + 4);
+  let width = hidden-number(inner + 8);
+  let height = hidden-number(inner + 12);
+  if x <= a && y <= b && x + w >= a + width && y + h >= b + height {
+    return 1;
+  }
+  return 0;
+}
+
+// True when a record hides everything under it: a rectangle of a colour that is
+// not transparent, with no border and no rounded corner, whose edges lie on
+// whole pixels not far from the origin. The edges may then blend with a record
+// under them.
+fn hidden-solid(record: Int) -> Int {
+  if hidden-op(record) == 1 && (load32(record + 4) & 255) == 255 && hidden-number(record + 60) == 0.0 {
+    let corners = 0;
+    let word = 40;
+    while word < 56 {
+      if hidden-number(record + word) != 0.0 {
+        corners = 1;
+      }
+      word = word + 4;
+    }
+    if corners == 0 {
+      let edges = 0;
+      let word = 8;
+      while word < 24 {
+        let value = hidden-number(record + word);
+        let whole: f32 = value.to_i32();
+        if value.abs() > 1048576.0 || whole != value {
+          edges = 1;
+        }
+        word = word + 4;
+      }
+      if edges == 0 {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+// Copies a record of sixteen words from `from` to `to`.
+fn hidden-copy(to: Int, from: Int) -> Int {
+  let word = 0;
+  while word < 64 {
+    // The word is read into its own place before the store.
+    let value = load32(from + word);
+    store32(to + word, value);
+    word = word + 4;
+  }
+  return 0;
+}
+
+// Takes out of the `count` records at `records` the ones that a later record
+// hides, and rewrites the `runs` words at `starts` to the records that are
+// left. Returns how many are left.
+fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
+  // The bit that marks a record as hidden, and a glyph that carries it.
+  let mark = 2147483648;
+  let lost-glyph = 2147483650;
+  // The smallest number there is: the bits 0xff800000.
+  let lowest = f32_from_bits(0xff800000);
+  let changed = 0;
+  let i = 0;
+  while i < count {
+    let cover = records + 64 * i;
+    let top = hidden-number(cover + 12);
+    // A fill that starts below every earlier top edge cannot hold a draw.
+    if top <= lowest && hidden-solid(cover) == 1 {
+      let j = 0;
+      while j < i {
+        let draw = records + 64 * j;
+        let op = hidden-op(draw);
+        if (op == 1 || op == 2 || op == 3) && hidden-holds(cover + 8, draw + 8) == 1 && hidden-holds(cover + 24, draw + 8) == 1 {
+          store32(draw, op | mark);
+          changed = 1;
+        }
+        j = j + 1;
+      }
+    }
+    lowest = lowest.max(top);
+    i = i + 1;
+  }
+  if changed == 0 {
+    return count;
+  }
+
+  // The layout says how many glyphs a node draws, so a cache can tell a missing
+  // one. The other records of a run are kept together unless the whole run
+  // disappears.
+  let kept = 0;
+  let from = 0;
+  let run = 0;
+  let again = 1;
+  while again == 1 {
+    let end = from + 1;
+    if run < runs {
+      starts[run] = kept;
+      run = run + 1;
+      end = count;
+      if run < runs {
+        end = starts[run];
+      }
+    }
+    let drawn = 0;
+    let i = from;
+    while i < end {
+      if (hidden-op(records + 64 * i) & mark) == 0 {
+        drawn = 1;
+      }
+      i = i + 1;
+    }
+    if drawn == 1 {
+      let i = from;
+      while i < end {
+        let at = records + 64 * i;
+        let op = hidden-op(at);
+        if op != lost-glyph {
+          hidden-copy(records + 64 * kept, at);
+          store32(records + 64 * kept, op & 2147483647);
+          kept = kept + 1;
+        }
+        i = i + 1;
+      }
+    }
+    from = end;
+    again = 0;
+    if from < count || run < runs {
+      again = 1;
+    }
+  }
+  return kept;
+}
