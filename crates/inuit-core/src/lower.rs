@@ -17,6 +17,19 @@ use crate::tree::{
     Role, Screen, Selection, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
 };
 
+fn pressed_fill(base: Json<'_>, hover: Option<Json<'_>>) -> color::Color {
+    let background = |style: Json<'_>| {
+        style.field("backgroundColor")?.str().and_then(color::from_hex)
+            .filter(|&c| color::alpha(c) != 0)
+    };
+    let Some(fill) = background(base).or_else(|| hover.and_then(background)) else {
+        return color::rgba(0, 0, 0, 38);
+    };
+    let [r, g, b, a] = fill.to_be_bytes();
+    let darken = |v: u8| ((u16::from(v) * 88 + 50) / 100) as u8;
+    color::rgba(darken(r), darken(g), darken(b), a)
+}
+
 /// Reads View IR version 7 with the context that binds it.
 ///
 /// `context` is a JSON object, or `None`. `scale` is the number of device
@@ -340,13 +353,18 @@ impl<'a> Lower<'a> {
             _ => false,
         };
         let control = matches!(kind, Kind::Input | Kind::Button);
+        let state = self.context.field("inuit").unwrap_or(Json::Null);
+        let pressed = control && !disabled && state.field("pressPath").and_then(Json::str) == Some(path);
         let focus = if control && !disabled { self.state("focus", path) } else { None };
-        let overrides = if disabled {
-            [None, None, self.state("disabled", path).or_else(|| node.field("disabledStyle"))]
+        let (hover, active) = if disabled {
+            (None, self.state("disabled", path).or_else(|| node.field("disabledStyle")))
         } else {
-            [self.state("hover", path), focus, self.state("pressed", path)]
+            (self.state("hover", path), self.state("pressed", path))
         };
-        let (mut style, named) = self.style(base, overrides, at, kind, scratch)?;
+        let (mut style, named) = self.style(base, [hover, focus, active], at, kind, scratch)?;
+        if pressed && active.is_none() {
+            style.background = Some(pressed_fill(base, hover));
+        }
         if style.hidden {
             return Ok(());
         }
@@ -373,7 +391,6 @@ impl<'a> Lower<'a> {
             line_height: named.line_height.or(outer.line_height),
         };
 
-        let state = self.context.field("inuit").unwrap_or(Json::Null);
         let mut out = Node {
             kind,
             role,
@@ -387,7 +404,7 @@ impl<'a> Lower<'a> {
             name: "",
             focused: control && !disabled && state.field("focusPath").and_then(Json::str) == Some(path),
             focus_ring: focus.is_some(),
-            pressed: control && !disabled && state.field("pressPath").and_then(Json::str) == Some(path),
+            pressed,
             scroll: 0.0,
             text: "",
             muted: false,
@@ -1324,6 +1341,20 @@ mod tests {
         assert_eq!(screen.nodes[2].style.font_size, 24.0);
         assert_eq!(screen.nodes[2].style.color, 0x112233ff);
         assert_eq!(screen.nodes[3].style.color, 0xabcdefff);
+    }
+
+    #[test]
+    fn press_preserves_alpha_border_and_corners_and_respects_an_explicit_style() {
+        let ir = r##"{"version":7,"root":[{"kind":"button","style":{"id":"save",
+            "backgroundColor":"#c8643280","borderWidth":2,"borderColor":"#123456","cornerRadius":7}}]}"##;
+        let mut expected = read(ir, "{}", 2.0).nodes[1].style;
+        let held = read(ir, r#"{"inuit":{"pressPath":"screen/save"}}"#, 2.0);
+        expected.background = Some(0xb0582c80);
+        assert_eq!(held.nodes[1].style, expected);
+        let custom = read(ir, r##"{"inuit":{"pressPath":"screen/save",
+            "pressed":{"screen/save":{"borderColor":"#abcdef"}}}}"##, 2.0);
+        assert_eq!(custom.nodes[1].style.background, Some(0xc8643280));
+        assert_eq!(custom.nodes[1].style.border_color, 0xabcdefff);
     }
 
     #[test]

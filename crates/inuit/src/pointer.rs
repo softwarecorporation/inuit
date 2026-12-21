@@ -99,7 +99,7 @@ impl Pointer {
             ancestors(frame, hit).take_while(|&i| !frame.screen.nodes[i].disabled)
                 .find_map(|i| utilities(&frame.screen.nodes[i], "hover:"))
         });
-        let pressed = self.down.as_ref().filter(|(_, event)| !event.is_empty())
+        let pressed = self.down.as_ref()
             .and_then(|_| utilities(target(frame, point)?, "active:"));
         if self.hover == next && self.pressed == pressed {
             let drawn = frame.screen.nodes.iter().find(|n| n.pressed).map(|n| n.path);
