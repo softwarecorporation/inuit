@@ -16,23 +16,6 @@ const FUNCTIONS: usize = 13;
 /// called inside the library.
 const GIVEN: usize = 7;
 
-// Inauguration 0.9.322 emits calls for one-byte loads and stores on the Mac.
-// The guest gets instructions instead. Lend the Mac both calls so the same
-// source serves both targets until the compiler emits them on the Mac too.
-#[cfg(inauguration_edit)]
-#[unsafe(no_mangle)]
-extern "C" fn load8(at: *const u8) -> i64 {
-    // SAFETY: the caller lends a readable byte.
-    unsafe { i64::from(*at) }
-}
-
-#[cfg(inauguration_edit)]
-#[unsafe(no_mangle)]
-extern "C" fn store8(at: *mut u8, value: i64) {
-    // SAFETY: the caller lends a writable byte.
-    unsafe { *at = value as u8 };
-}
-
 /// Writes `inserted` in place of the selection, or at the caret when nothing
 /// is selected, into `out`, and the new caret and anchor. Both are the caret
 /// after what was written.

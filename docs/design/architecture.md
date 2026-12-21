@@ -533,7 +533,9 @@ it needs.
 5. **Text.** `inuit-text` works in two stages. Shaping turns each character into
    a glyph and an advance, and moves it by the pair kerning the font holds for
    it and the glyph before it, read from `GPOS` or from the `kern` table. Line
-   breaking decides where each line ends. `leading-4` sets a 16-point line,
+   breaking decides where each line ends. In each lookup of `GPOS`, only the
+   first pair subtable that holds a pair counts, so a pair is kerned once.
+   `leading-4` sets a 16-point line,
    `leading-[19px]` sets 19 points and `leading-tight` uses 1.25 times the
    inherited or explicit font size. Without units or a class, `lineHeight`
    through 2 is a font multiple and larger values are points. Without a
