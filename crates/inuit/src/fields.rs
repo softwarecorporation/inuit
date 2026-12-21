@@ -228,9 +228,10 @@ impl Fields {
     ///
     /// The keyboard of a phone counts in UTF-16 units of the text: a
     /// [`Input::Replace`] puts its text in place of the range it names, and a
-    /// [`Input::Select`] moves the selection and changes no text. A position
-    /// inside a character or past the end is the start of the character before
-    /// it, or the end of the text.
+    /// [`Input::Select`] moves the selection and changes no text, and keeps a
+    /// composition that holds the new selection. A position inside a character
+    /// is the start of that character, and one past the end is the end of the
+    /// text.
     pub fn apply(&mut self, input: &Input) -> Result<Option<Change>, String> {
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
         let marked = focused.marked;
@@ -381,11 +382,13 @@ fn fields_of(context: &mut Value) -> Option<&mut serde_json::Map<String, Value>>
 }
 
 /// The byte offset in `text` of the `units`-th UTF-16 unit of it, or the end of
-/// the text. The system counts positions in UTF-16 units.
+/// the text. The system counts positions in UTF-16 units. A position inside a
+/// character, such as the second of the two units a smiley takes, is the start
+/// of that character.
 fn utf8_offset(text: &str, units: usize) -> usize {
     let mut seen = 0;
     for (at, ch) in text.char_indices() {
-        if seen >= units {
+        if seen >= units || seen + ch.len_utf16() > units {
             return at;
         }
         seen += ch.len_utf16();
@@ -643,6 +646,8 @@ mod tests {
     fn utf16_positions_become_bytes_and_ids_differ() {
         assert_eq!(utf8_offset("你a", 1), 3);
         assert_eq!(utf8_offset("a", 9), 1);
+        assert_eq!(utf8_offset("a😀b", 2), 1, "the second unit of a smiley is inside it, so it is the start of the smiley");
+        assert_eq!(utf8_offset("a😀b", 3), 5);
         assert_ne!(new_id().unwrap(), new_id().unwrap());
     }
 
