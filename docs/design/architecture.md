@@ -477,7 +477,10 @@ it needs.
    inside it, as `font-semibold` or `text-red-500` on a box does in a
    stylesheet, unless the text names its own.
    An empty input shows its placeholder also when the lowering keeps a
-   placeholder bound to the data as the label of the field.
+   placeholder bound to the data as the label of the field. A colour the
+   template names for the placeholder, as `placeholder:text-[#a6adc8]` does,
+   is kept as `placeholderColor` and drawn with it. A placeholder that names
+   no colour is drawn in the colour of the text at half its strength.
    An input that has the focus also shows its caret, its selection and the
    text an input method is composing. Whoever draws the screen keeps that state,
    and says where the caret is through the context, which the reader already

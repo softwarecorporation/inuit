@@ -172,6 +172,7 @@ fn root_node(scale: f32) -> Node<'static> {
         scroll: 0.0,
         text: "",
         muted: false,
+        placeholder_color: None,
         src: "",
         bind: "",
         event: "",
@@ -533,6 +534,7 @@ impl<'a> Lower<'a> {
             scroll: 0.0,
             text: "",
             muted: false,
+            placeholder_color: None,
             src: "",
             bind: "",
             event: "",
@@ -611,6 +613,7 @@ impl<'a> Lower<'a> {
                     // keeps `:placeholder` among the classes.
                     out.text = if placeholder.is_empty() { label } else { placeholder };
                 }
+                out.placeholder_color = node.field("placeholderColor").and_then(Json::str).and_then(color::from_hex);
                 if !disabled {
                     // Whoever keeps the state of the field writes its text back
                     // through the binding, so an input inside a loop keeps the
@@ -760,6 +763,7 @@ impl<'a> Lower<'a> {
                     pressed: false,
                     scroll: 0.0,
                     muted: false,
+                    placeholder_color: None,
                     src: "",
                     bind: "",
                     event: "",
@@ -1878,6 +1882,14 @@ mod tests {
         assert_eq!((screen.nodes[1].text, screen.nodes[1].muted), ("files", false), "a value is shown in place of the placeholder");
         let screen = read(ir, "{}", 1.0);
         assert_eq!((screen.nodes[1].text, screen.nodes[1].name), ("", "#0"), "a placeholder the data does not hold draws nothing");
+    }
+
+    #[test]
+    fn an_input_keeps_the_colour_its_placeholder_is_given() {
+        let ir = r##"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search","placeholderColor":"#a6adc8","style":{"fontSize":12.0}},{"kind":"input","bind":"other","placeholder":"Search","style":{"fontSize":12.0}}]}"##;
+        let screen = read(ir, "{}", 1.0);
+        assert_eq!((screen.nodes[1].placeholder_color, screen.nodes[2].placeholder_color), (Some(0xa6adc8ff), None), "a colour named for the placeholder is kept, and one that is not named is not");
+        assert!(screen.warnings.is_empty(), "{:?}", screen.warnings);
     }
 
     #[test]
