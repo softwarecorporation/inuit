@@ -312,7 +312,7 @@ impl<'a> Lower<'a> {
 
         if kind == "if" {
             let condition = node.field("condition").and_then(Json::str).unwrap_or("");
-            let chosen = self.condition(condition, scope, at)?;
+            let chosen = self.condition(condition, scope, at, scratch)?;
             let branches = if chosen { "thenChildren" } else { "elseChildren" };
             let children = node.field(branches).map(Json::arr).unwrap_or(&[]);
             // A conditional leaves its children where it stood. Each takes the
@@ -351,7 +351,7 @@ impl<'a> Lower<'a> {
             let bind = node.field("bind").and_then(Json::str).unwrap_or("");
             let item_name = node.field("itemName").and_then(Json::str).unwrap_or("item");
             // A loop over a list the data does not hold has no items.
-            let items = match self.held(bind, scope, at)? {
+            let items = match self.held(bind, scope, at, scratch)? {
                 Some(Json::Arr(items)) => items,
                 Some(_) => return Err(unsupported_expression(at, bind)),
                 None => &[],
@@ -360,7 +360,7 @@ impl<'a> Lower<'a> {
             // Each item is named by where its list lies in the context and by
             // its position in it, so that a binding inside the loop can be
             // written to: `rows[1]` for the second item of `rows`.
-            let list = self.address(bind, scope, scratch)?;
+            let list = self.address(bind.strip_suffix(".iter()").unwrap_or(bind), scope, scratch)?;
             for (position, item) in items.iter().enumerate() {
                 let at = decimal(scratch, position)?;
                 let path = concat(scratch, &[list, "[", at, "]"])?;
@@ -396,7 +396,7 @@ impl<'a> Lower<'a> {
         let base = node.field("style").unwrap_or(Json::Null);
         let disabled = match node.field("disabled") {
             Some(Json::Bool(flag)) => flag,
-            Some(Json::Str(condition)) => self.condition(condition, scope, at)?,
+            Some(Json::Str(condition)) => self.condition(condition, scope, at, scratch)?,
             _ => false,
         };
         let control = matches!(kind, Kind::Input | Kind::Button);
@@ -574,7 +574,7 @@ impl<'a> Lower<'a> {
                 let from = if name.is_empty() {
                     Json::Null
                 } else {
-                    self.held(name, scope, at)?.unwrap_or(Json::Null)
+                    self.held(name, scope, at, scratch)?.unwrap_or(Json::Null)
                 };
                 if from.field("rgba").is_some() {
                     self.picture(name, from, scratch)?;
@@ -692,44 +692,131 @@ impl<'a> Lower<'a> {
         })
     }
 
-    /// The truth of an `if` condition. A condition is a name, or a name with
-    /// `!` in front of it.
+    /// Check every term, even after a false one, so unsupported syntax is
+    /// reported with the whole condition regardless of the current data.
     fn condition(
-        &self,
+        &mut self,
         condition: &'a str,
         scope: Option<&Scope<'a, '_>>,
         at: u32,
+        scratch: &mut Scratch<'a>,
     ) -> Result<bool, ReadError> {
-        let (negated, name) = match condition.strip_prefix('!') {
-            Some(name) => (true, name),
-            None => (false, condition),
-        };
-        if !is_path(name) {
-            return Err(unsupported_expression(at, condition));
+        let mut result = true;
+        for term in condition.split("&&").map(str::trim) {
+            let mut operand = |name: &'a str| {
+                if let Some(number) = numeric_step(name.trim()) {
+                    return Ok(Json::Num(number as f64));
+                }
+                self.held(name.trim(), scope, at, scratch)
+                    .map(|value| value.unwrap_or(Json::Null))
+                    .map_err(|error| match error {
+                        ReadError::UnsupportedExpression { .. } => unsupported_expression(at, condition),
+                        _ => error,
+                    })
+            };
+            if let Some((left, right)) = term.split_once("==") {
+                result &= operand(left)? == operand(right)?;
+                self.direct = false;
+            } else if let Some((left, right)) = term.split_once("!=") {
+                result &= operand(left)? != operand(right)?;
+                self.direct = false;
+            } else if let Some((left, right)) = term.split_once('>') {
+                let (Json::Num(a), Json::Num(b)) = (operand(left)?, operand(right)?) else {
+                    return Err(unsupported_expression(at, condition));
+                };
+                result &= a > b;
+            } else {
+                let name = term.strip_prefix('!').unwrap_or(term);
+                let truth = match operand(name)? {
+                    Json::Null => false,
+                    Json::Bool(flag) => flag,
+                    Json::Num(number) => number != 0.0,
+                    Json::Str(text) => !text.is_empty(),
+                    Json::Arr(items) => !items.is_empty(),
+                    Json::Obj(_) => true,
+                };
+                result &= truth != term.starts_with('!');
+            }
         }
-        // A binding that has no value yet makes the condition false.
-        let value = self.lookup(name, scope).unwrap_or(Json::Null);
-        let truth = match value {
-            Json::Null => false,
-            Json::Bool(flag) => flag,
-            Json::Num(number) => number != 0.0,
-            Json::Str(text) => !text.is_empty(),
-            Json::Arr(items) => !items.is_empty(),
-            Json::Obj(_) => true,
-        };
-        Ok(truth != negated)
+        Ok(result)
     }
 
-    /// The value a binding names, or `None` when the data holds nothing at
-    /// that path. The node that reads it then draws nothing, as a screen may
-    /// be shown with data that lacks a binding its template names. A binding
-    /// that is not a plain path is still refused.
-    fn held(&self, bind: &str, scope: Option<&Scope<'a, '_>>, at: u32) -> Result<Option<Json<'a>>, ReadError> {
-        match self.lookup(bind, scope) {
-            Ok(value) => Ok(Some(value)),
-            Err(()) if is_path(bind) => Ok(None),
-            Err(()) => Err(unsupported_expression(at, bind)),
+    /// Resolve the receiver in the current loop before applying calls. A
+    /// missing path still draws nothing, but never hides an unknown method.
+    fn held(
+        &mut self,
+        bind: &'a str,
+        scope: Option<&Scope<'a, '_>>,
+        at: u32,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<Option<Json<'a>>, ReadError> {
+        let bind = bind.trim();
+        let refused = || unsupported_expression(at, bind);
+        let Some((head, _)) = bind.split_once('(') else {
+            return match self.lookup(bind, scope) {
+                Ok(value) => Ok(Some(value)),
+                Err(()) if is_path(bind) => Ok(None),
+                Err(()) => Err(refused()),
+            };
+        };
+        let (path, _) = head.rsplit_once('.').ok_or_else(refused)?;
+        // Derived text and line boundaries can change even when a string
+        // stays nonempty. The guest must resolve the screen again.
+        self.direct = false;
+        let mut value = if path.starts_with(['[', '"']) {
+            Some(json::parse(path.as_bytes(), scratch).map_err(|error| match error {
+                JsonError::Full(full) => ReadError::Scratch(full),
+                _ => refused(),
+            })?)
+        } else if is_path(path) {
+            self.lookup(path, scope).ok()
+        } else {
+            return Err(refused());
+        };
+        let calls = bind.strip_prefix(path).and_then(|s| s.strip_prefix('.')).ok_or_else(refused)?;
+        for (depth, method) in calls.split('.').enumerate() {
+            if depth == usize::from(json::MAX_DEPTH) {
+                return Err(refused());
+            }
+            value = Some(match (method.trim(), value) {
+                ("is_some()", v) => Json::Bool(!matches!(v, None | Some(Json::Null))),
+                ("unwrap_or_default()", None | Some(Json::Null)) => Json::Str(""),
+                ("unwrap_or_default()", Some(v)) => v,
+                ("is_empty()", Some(Json::Str(s))) => Json::Bool(s.is_empty()),
+                ("is_empty()", Some(Json::Arr(a))) => Json::Bool(a.is_empty()),
+                ("len()", Some(Json::Str(s))) => Json::Num(s.len() as f64),
+                ("len()", Some(Json::Arr(a))) => Json::Num(a.len() as f64),
+                ("iter()", Some(v @ Json::Arr(_))) => v,
+                ("enumerate()", Some(Json::Arr(items))) => {
+                    let mut pairs = ScratchVec::with_capacity(scratch, items.len())?;
+                    for (index, item) in items.iter().enumerate() {
+                        let pair = scratch.put_slice(&[Json::Num(index as f64), *item])?;
+                        pairs.push(scratch, Json::Arr(pair))?;
+                    }
+                    Json::Arr(pairs.into_slice())
+                }
+                ("lines()", Some(Json::Str(s))) => {
+                    let mut lines = ScratchVec::new(scratch)?;
+                    for line in s.lines() {
+                        lines.push(scratch, Json::Str(line))?;
+                    }
+                    Json::Arr(lines.into_slice())
+                }
+                ("to_lowercase()", Some(Json::Str(s))) => {
+                    let mut bytes = ScratchVec::with_capacity(scratch, s.len())?;
+                    for c in s.chars().flat_map(char::to_lowercase) {
+                        push(&mut bytes, c.encode_utf8(&mut [0; 4]), scratch)?;
+                    }
+                    Json::Str(core::str::from_utf8(bytes.into_slice()).map_err(|_| refused())?)
+                }
+                ("to_string()", Some(v @ (Json::Str(_) | Json::Num(_) | Json::Bool(_)))) => {
+                    Json::Str(self.value_text(v, scratch)?)
+                }
+                ("is_empty()" | "len()" | "iter()" | "enumerate()" | "lines()" | "to_lowercase()" | "to_string()", None) => continue,
+                _ => return Err(refused()),
+            });
         }
+        Ok(value)
     }
 
     fn attribute(&self, node: Json<'a>, field: &str, scope: Option<&Scope<'a, '_>>) -> &'a str {
@@ -893,7 +980,7 @@ impl<'a> Lower<'a> {
             return Ok(node.field("content").and_then(Json::str).unwrap_or(""));
         }
         // A text bound to a value the data does not hold is empty.
-        let value = self.held(bind, scope, at)?.unwrap_or(Json::Null);
+        let value = self.held(bind, scope, at, scratch)?.unwrap_or(Json::Null);
         if value == Json::Null {
             self.warn_around(at, "binding `", bind, "` has no value, so an empty text is drawn", scratch)?;
         }
@@ -920,7 +1007,7 @@ impl<'a> Lower<'a> {
             let after = &rest[start + 1..];
             let end = after.find('}').ok_or_else(|| unsupported_expression(at, handler))?;
             let name = after[..end].trim();
-            let value = self.held(name, scope, at)?.unwrap_or(Json::Null);
+            let value = self.held(name, scope, at, scratch)?.unwrap_or(Json::Null);
             let text = self.value_text(value, scratch)?;
             push(&mut out, text, scratch)?;
             rest = &after[end + 1..];
@@ -948,7 +1035,7 @@ impl<'a> Lower<'a> {
             let text = match part.field("kind").and_then(Json::str) {
                 Some("literal") => value,
                 Some("expr") => {
-                    let found = self.held(value, scope, at)?.unwrap_or(Json::Null);
+                    let found = self.held(value, scope, at, scratch)?.unwrap_or(Json::Null);
                     self.value_text(found, scratch)?
                 }
                 _ => return Err(ReadError::BadField { at, field: "labelParts" }),
@@ -1680,6 +1767,56 @@ mod tests {
         let error = read_view_ir(ir.as_bytes(), None, 1.0, &mut Scratch::new(arena(4096))).unwrap_err();
         assert_eq!(error, unknown_kind(1, "slider"));
         assert!(error.to_string().contains("slider"), "{}", error);
+    }
+
+    #[test]
+    fn a_picker_compares_lowercase_items_of_a_literal_list() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"forEach","bind":"[\"Top\", \"Center\", \"Bottom\"].iter()","itemName":"pos","itemBody":[
+                {"kind":"if","condition":"self.picker_position == pos.to_lowercase()",
+                 "thenChildren":[{"kind":"text","bind":"pos"}]}
+            ]}
+        ]}"#;
+        let screen = read(ir, r#"{"self":{"picker_position":"center"}}"#, 1.0);
+        assert_eq!(screen.nodes.len(), 2);
+        assert_eq!(screen.nodes[1].text, "Center");
+    }
+
+    #[test]
+    fn methods_read_the_current_item_and_its_position() {
+        let ir = br#"{"version":7,"root":[
+            {"kind":"forEach","bind":"themes.iter().enumerate()","itemName":"theme","itemBody":[
+                {"kind":"if","condition":"theme.0 == selected && !theme.1.is_empty()","thenChildren":[
+                    {"kind":"text","bind":"theme.1.to_lowercase()"},
+                    {"kind":"text","bind":"theme.0.to_string()"}
+                ]}
+            ]}
+        ]}"#;
+        let data = r#"{"themes":["Other","ÉTÉ"],"selected":1}"#;
+        let (screen, direct) = read_for_cache(ir, Some(data.as_bytes()), 1.0, &mut Scratch::new(arena(65536))).unwrap();
+        assert!(!direct);
+        assert_eq!(screen.nodes.len(), 3);
+        assert_eq!(screen.nodes[1].text, "été");
+        assert_eq!(screen.nodes[2].text, "1");
+    }
+
+    #[test]
+    fn an_empty_list_is_distinct_from_a_missing_list() {
+        let ir = r#"{"version":7,"root":[{"kind":"if","condition":"!waiting && data.rows.is_empty() && !data.check",
+            "thenChildren":[{"kind":"text","content":"empty"}]}]}"#;
+        assert_eq!(read(ir, r#"{"data":{"rows":[]}}"#, 1.0).nodes[1].text, "empty");
+        for data in [r#"{}"#, r#"{"data":{"rows":[1]}}"#, r#"{"waiting":true,"data":{"rows":[]}}"#] {
+            assert_eq!(read(ir, data, 1.0).nodes.len(), 1);
+        }
+    }
+
+    #[test]
+    fn refused_calls_keep_the_node_and_whole_condition() {
+        for condition in ["!line.unknown()", "line.is_empty(1)", "off && missing.bad()", "count.is_empty()"] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"text"}},{{"kind":"if","condition":"{condition}"}}]}}"#);
+            let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
+            assert_eq!(result, Err(unsupported_expression(2, condition)));
+        }
     }
 
     #[test]
