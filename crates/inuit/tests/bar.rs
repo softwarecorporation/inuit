@@ -8,6 +8,7 @@ use serde_json::Value;
 
 const GEIST: &[u8] = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
 const BAR: &str = include_str!("../../../examples/bar/bar.inui");
+const GENERAL: &str = include_str!("../../../examples/settings/general.inui");
 
 /// A screen drawn by a host: its element tree in points and its drawing records in device pixels.
 struct Drawn {
@@ -110,4 +111,18 @@ fn an_approval_row_leaves_deny_the_width_of_its_label() {
     // which takes its room on the right as on the top.
     assert!((deny[0] + deny[2] - 607.0).abs() < 0.01, "and it ends the row, inside the 12 points of its margin: {deny:?}");
     assert!((allow[0] + allow[2] + 8.0 - deny[0]).abs() < 0.01, "the button that grows fills the room up to `Deny`: {allow:?}");
+}
+
+#[test]
+fn the_title_of_a_section_draws_its_rule_on_its_bottom_alone() {
+    let screen = drawn(GENERAL, include_bytes!("../../../examples/settings/default.json"), 460.0, 420.0);
+    // The title stands in the box that starts where the padding of the page ends.
+    let [x, y, w, h] = rect(elements(&screen.tree).into_iter().find(|e| e["kind"] == "stack" && rect(e)[0] == 24.0 && rect(e)[1] == 24.0).unwrap());
+    // A line of 24 points, 12 points of padding under it and a rule of one point.
+    assert!((h - 37.0).abs() < 0.01, "{x} {y} {w} {h}");
+    let box_rect = [x * 2.0, y * 2.0, w * 2.0, h * 2.0];
+    let rules: Vec<inuit_scene::DrawRecord> = screen.records.iter().copied().filter(|record| record.op == op::RECT && record.rect == box_rect && record.border > 0.0).collect();
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    assert_eq!((rules[0].extra, rules[0].border), (0x313244ff, 2.0), "the rule is one point wide and in the colour its class names");
+    assert_eq!(rules[0].clip, [x * 2.0, (y + h) * 2.0 - 2.0, w * 2.0, 2.0], "and covers the bottom of the box alone");
 }

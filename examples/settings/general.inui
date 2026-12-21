@@ -26,8 +26,8 @@
 # setting and gives the screen its new data.
 #
 # A button does not space what is inside it, so each row is a row of its own inside its
-# button. Inuit cannot draw a line under one side of a box, so the rule under a row is a
-# line of its own.
+# button, and the rule between two rows is a line of its own. The rule under the title is
+# the border of the bottom of its box.
 
 div bg-#1e1e2e font-sans w-[460px] p-6
   # The title of the section.

@@ -1257,6 +1257,30 @@ impl<'a> Lower<'a> {
         Ok(rounded)
     }
 
+    // View IR retains a border on one side only in the ordered class list.
+    // A later uniform utility sets all four, regardless of JSON field order.
+    fn borders(&self, style: &mut Style, source: Json<'a>, at: u32) -> Result<(), ReadError> {
+        if let Some(width) = self.length(source.field("borderWidth"), at)? {
+            style.border_width = width;
+            style.border_sides = None;
+        }
+        for class in source.field("classes").map(Json::arr).unwrap_or(&[]) {
+            let Some((mask, points)) = class.str().and_then(border) else { continue };
+            let width = self.pixels(points, at)?;
+            if mask == 0b1111 {
+                style.border_width = width;
+                style.border_sides = None;
+                continue;
+            }
+            for (side, edge) in style.border_sides.get_or_insert([style.border_width; 4]).iter_mut().enumerate() {
+                if mask & (1 << side) != 0 {
+                    *edge = width;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The style of a node, in device pixels, with Inuit's defaults where the
     /// node is silent.
     fn style(
@@ -1281,6 +1305,7 @@ impl<'a> Lower<'a> {
         let mut truncate = false;
         for source in sources.clone() {
             rounded |= self.corners(&mut style, source, at)?;
+            self.borders(&mut style, source, at)?;
             let mut height = None;
             for class in source.field("classes").map(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str()) {
                 height = leading(class).or(height);
@@ -1401,7 +1426,7 @@ impl<'a> Lower<'a> {
                 }
                 b"backgroundColor" => style.background = Some(color(value)?),
                 b"cornerRadius" => {}
-                b"borderWidth" => style.border_width = length(self, value)?,
+                b"borderWidth" => {}
                 b"borderColor" => style.border_color = color(value)?,
                 b"flexGrow" => style.flex_grow = factor(self, value)?,
                 b"flexShrink" => style.flex_shrink = factor(self, value)?,
@@ -1483,6 +1508,45 @@ impl<'a> Lower<'a> {
             None => Err(ReadError::BadField { at, field: "a size" }),
         }
     }
+}
+
+/// A border utility of a width: the sides it names, as a bit each, and its
+/// width in points. A colour or a style of border names no width.
+fn border(class: &str) -> Option<(u8, f32)> {
+    if class == "border" {
+        return Some((0b1111, 1.0));
+    }
+    let name = class.strip_prefix("border-")?;
+    let (sides, size) = name.split_once('-').unwrap_or((name, ""));
+    let mask = match sides {
+        "t" => 0b0001,
+        "r" => 0b0010,
+        "b" => 0b0100,
+        "l" => 0b1000,
+        "x" => 0b1010,
+        "y" => 0b0101,
+        "s" => 0b1000,
+        "e" => 0b0010,
+        // `border-2` and `border-[2px]` name every side.
+        _ => return border_width(name).map(|width| (0b1111, width)),
+    };
+    border_width(size).map(|width| (mask, width))
+}
+
+/// The width a border utility names, in points.
+fn border_width(size: &str) -> Option<f32> {
+    let points = match size {
+        "" => 1.0,
+        "0" => 0.0,
+        "2" => 2.0,
+        "4" => 4.0,
+        "8" => 8.0,
+        _ => {
+            let value = size.strip_prefix('[')?.strip_suffix(']')?;
+            value.strip_suffix("px").unwrap_or(value).parse::<f32>().ok().filter(|value| value.is_finite() && *value >= 0.0)?
+        }
+    };
+    Some(points)
 }
 
 /// Crepuscularity Native 0.7's radius scale. Bit zero is top left, then clockwise.
@@ -1787,6 +1851,30 @@ mod tests {
         assert_eq!(radii(3), [0.; 4]);
         assert_eq!(radii(4), [0., 16., 16., 0.]);
         assert_eq!(radii(5), [12., 12., 0., 12.]);
+    }
+
+    #[test]
+    fn border_classes_name_their_sides_in_order_and_are_scaled_once() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"stack","axis":"row","style":{"classes":["border-b","border-#313244"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["border","border-t-4"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["border-t-4","border"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["border-x-2","border-b-[3.5px]","border-l-0"]}},
+            {"kind":"stack","axis":"row","style":{"classes":["border-b-0","border-red-500","border-dashed"],"borderWidth":2}},
+            {"kind":"stack","axis":"row","style":{"classes":["border-b"],"borderWidth":2}},
+            {"kind":"stack","axis":"row","style":{"classes":["flex-1","px-3","py-2","rounded-lg","bg-[#27272a]","text-zinc-100"]}},
+            {"kind":"stack","axis":"row","style":{"borderWidth":0}}
+        ]}"#;
+        let screen = read(ir, "{}", 2.0);
+        let borders = |i: usize| screen.nodes[i].style.borders();
+        assert_eq!(borders(1), [0.0, 0.0, 2.0, 0.0], "a rule under a title is one point at the bottom");
+        assert_eq!(borders(2), [8.0, 2.0, 2.0, 2.0], "a side named after a uniform border keeps its own width");
+        assert_eq!(borders(3), [2.0; 4], "a uniform border named later sets every side");
+        assert_eq!(borders(4), [0.0, 4.0, 7.0, 0.0]);
+        assert_eq!(borders(5), [4.0, 4.0, 0.0, 4.0], "a colour and a style of border name no width");
+        assert_eq!(borders(6), [4.0, 4.0, 2.0, 4.0], "a class names one side of a width written as a field");
+        assert_eq!(borders(7), [0.0; 4], "a class that names no border draws none, as on the search field of the bar");
+        assert_eq!(borders(8), [0.0; 4]);
     }
 
     #[test]

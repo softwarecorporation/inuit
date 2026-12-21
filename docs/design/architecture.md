@@ -487,6 +487,9 @@ it needs.
    A size, a weight, a family or a colour named on a box reaches the text
    inside it, as `font-semibold` or `text-red-500` on a box does in a
    stylesheet, unless the text names its own.
+   A border named for one side, as `border-b` names one under a box, belongs
+   to that side alone: it takes room there and is drawn there. A border named
+   for every side after it, as `border` does, sets every side.
    An empty input shows its placeholder also when the lowering keeps a
    placeholder bound to the data as the label of the field. A colour the
    template names for the placeholder, as `placeholder:text-[#a6adc8]` does,
@@ -559,7 +562,8 @@ it needs.
 7. **The scene.** `inuit-scene` writes the drawing records, a box before
    everything inside it. A box is filled first and its border is drawn over
    the fill, so a border that is translucent, as `border-[#ffffff1f]` is, shows
-   the box under it and not what lies behind the box. For an input that has
+   the box under it and not what lies behind the box. A border named for one
+   side is drawn on that side alone. For an input that has
    the focus it writes a
    translucent highlight under the selected characters before their glyphs, and
    after them an underline under the text being composed and the caret as a bar
