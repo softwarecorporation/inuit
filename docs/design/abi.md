@@ -172,9 +172,10 @@ A guest lends the stack out of its own. On a 64-bit target with hardware
 floating point, in a release build, the least stack that drew and exported the
 companion screen, the keycap, the fixture under `examples/scene` and a screen
 nested 22 levels deep was 20,480 bytes, and 16,384 bytes overflowed. The
-reader refuses a document nested deeper than 48 levels, and the lowering of a
-tree is written on an explicit stack, so no screen makes the need grow further.
-The face of a font alone takes 6,784 bytes of that.
+reader refuses a document nested deeper than 48 levels, and the lowering calls
+itself for the children of a node, so a screen nested more deeply needs more
+stack, and no more than that limit allows. The face of a font alone takes
+6,784 bytes of that.
 
 The payload for x86_64 does its floating point in software and has not been
 measured. Lend it 64 KiB until it has been measured in the guest where it
