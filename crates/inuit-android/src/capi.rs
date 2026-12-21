@@ -213,7 +213,7 @@ unsafe fn fail(error: *mut c_char, capacity: usize, reason: &str) {
     }
     // SAFETY: the caller promises that `capacity` bytes start at `error`.
     unsafe {
-        core::ptr::copy_nonoverlapping(reason.as_ptr(), error as *mut u8, end);
+        core::ptr::copy_nonoverlapping(reason.as_ptr(), error.cast::<u8>(), end);
         error.add(end).write(0);
     }
 }

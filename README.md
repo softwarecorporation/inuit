@@ -57,8 +57,13 @@ describes. Rover's companion screen and pairing screen were drawn by Inuit in a
 host app for Mac Catalyst, in Geist, and a click and real typing reached the app
 as event lines. The Android library drew the same two screens in a host app on
 the Android emulator, and a tap, the keys of its keyboard and a hardware
-keyboard reached the app as event lines. Nothing has run on a phone or in a
-simulator yet.
+keyboard reached the app as event lines. The views also give the controls of a
+screen to its screen readers. In the host for Mac Catalyst the accessibility
+interface of the system listed each control of both screens, and a control
+pressed through it, and typing into a field chosen through it, reached the app
+as event lines. On the Android emulator TalkBack put its focus on the buttons
+and the fields of both screens, and a double tap pressed a button. Nothing has
+run on a phone or in a simulator yet.
 
 Milestone 3 is in progress. `inuit-gpu` with `--features vulkan` takes the
 same records on Linux and Windows. Both targets have been cross-checked;
@@ -364,7 +369,8 @@ label, Inuit joins the text inside a button in reading order or uses an
 input's placeholder. The key is the last fallback. The `accessibility` list
 in `--tree` and `--after-tree` reports names, paths, rectangles in points,
 focus, disabled and pressed states, and each input's value. On macOS the
-view exposes the controls to AppKit. `handle.activate("launch-at-login")`
+view exposes the controls to AppKit, and on iOS and Android the views expose
+them to VoiceOver and to TalkBack. `handle.activate("launch-at-login")`
 queues a tap for the next frame. Pass the full path when keys repeat.
 
 Every node has a key and a path of its own. A child of a loop whose body has

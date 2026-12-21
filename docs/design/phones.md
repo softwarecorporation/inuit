@@ -191,6 +191,50 @@ the last frame.
   view, which commits its character when it is released or forwards it as a key
   when it is pressed.
 
+## What a screen reader reads
+
+VoiceOver and TalkBack read the controls of a screen through its view. After
+each frame the screen gives its controls through `Frames::accessibility()` of
+`inuit-window`: one for every button, every input and every text of the last
+drawing, with its path, its role, its name, its rectangle in points, whether it
+has the focus, whether it is disabled or pressed, and the text of an input. A
+new frame replaces them and their actions. The view on macOS answers the
+accessibility of AppKit with the same controls.
+
+A text inside a button or an input is not listed: the name of the control joins
+the text inside it, and an element of its own would take the touch from the
+control, where pressing it would do nothing. An element stays while the screen
+draws a control at the same path with the same name, and it presses the control
+as the screen has it now. A control that is gone, or one whose place now holds
+a control with another name, takes its element with it, so an element that a
+screen reader still holds presses nothing. A path is all a control is known by:
+one with another name at the same path is taken for a replacement, and one with
+the same name is not.
+
+- **On iOS** a plain view around the view that draws is an accessibility
+  container of UIKit with one element for each control. UIKit takes the view
+  that draws, which is a text input, for an element of its own, and an element
+  holds no elements. A button has the trait of a button and a text the trait of
+  static text; an input carries its value, because UIKit has no trait for a text
+  field that an element of this kind can carry. A disabled control is not
+  enabled, which VoiceOver reads as dimmed. Pressing an element starts the frame
+  in which the screen presses the control, and an input that is pressed takes
+  the keyboard, as it does after a tap. VoiceOver is told that the layout changed
+  when a control appears or goes away, and it is told to move to a control that
+  the focus comes to. It is told nothing after a frame that changed neither.
+- **On Android** the view has one virtual child for each control, which keeps
+  its number while the screen draws a control with the same path and the same
+  name. A button is a button of
+  Android, an input is an edit box with its value, and a text is a text view.
+  In touch exploration the finger hovers over a child to hear it, and a double
+  tap presses the child that has the accessibility focus. Pressing activates
+  the control of the last drawing at the path of the child; a control that is
+  gone or disabled is not activated. The screen reader is told when the
+  controls change, and nothing is sent while no screen reader runs. The Kotlin
+  view reaches the controls through two functions of its own layer, which are
+  not in the header: one returns the controls of the last drawing as JSON, and
+  one activates the control whose path is given.
+
 ## How fonts are found
 
 A program gives the screen up to three font files in an `inuit_fonts`: the sans
