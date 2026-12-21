@@ -9,6 +9,10 @@
 //! anew when the window returns. A screen that loses its surface is kept, with
 //! its data and the text of its fields, and is given the new surface: it is not
 //! built again from the source, and the program does not give the data again.
+//!
+//! After each frame the screen also tells what it drew to the screen reader of
+//! Android: the buttons, the inputs and the texts, each with its name, and a
+//! button or an input can be activated from there.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,6 +24,19 @@ use crate::tests::{ANativeWindow, Outcome, Presenter};
 use inuit::ScreenHandle;
 use inuit_core::edit::Move;
 use inuit_window::{Frames, Input, Key};
+
+/// The caret and the start of the selection of a field, in UTF-16 units from
+/// the start of its text, and where the text an input method is composing in it
+/// starts and ends.
+pub type Selection = ([i32; 2], Option<(usize, usize)>);
+
+/// Whether the rectangle `outer` holds the rectangle `inner`, with a point to
+/// spare for the rounding of either.
+fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
+    let [x, y, w, h] = outer;
+    let [ix, iy, iw, ih] = inner;
+    ix >= x - 1.0 && iy >= y - 1.0 && ix + iw <= x + w + 1.0 && iy + ih <= y + h + 1.0
+}
 
 /// A screen that has no surface: what is kept between two surfaces of one view.
 pub struct Kept {
@@ -166,9 +183,58 @@ impl Kept {
     /// The caret and the start of the selection of the field that has the
     /// focus, in UTF-16 units from the start of its text, and the text an input
     /// method is composing in it. `None` when no field has the focus.
-    pub fn selection(&self) -> Option<([i32; 2], Option<(usize, usize)>)> {
+    pub fn selection(&self) -> Option<Selection> {
         let field = self.frames.field()?;
         Some(([field.caret as i32, field.anchor as i32], field.marked))
+    }
+
+    /// What the last drawing holds for the screen reader, as a string of JSON:
+    /// an array with one object for each button, input and text, in reading
+    /// order, with `path`, `role` as [`inuit::role_name`] spells it, `name`,
+    /// `rect` in points from the top left, `focused`, `disabled`, `pressed` and
+    /// `value`: the text of an input, or null.
+    ///
+    /// A text inside a button or an input is left out: the name of the control
+    /// joins the text inside it, and a child of its own would take the touch
+    /// from the control, and pressing it would do nothing.
+    pub fn controls(&self) -> String {
+        let all = self.frames.accessibility();
+        let controls: Vec<serde_json::Value> = all
+            .iter()
+            .filter(|control| control.role != inuit_core::tree::Role::Text || !all.iter().any(|other| other.path != control.path && holds(other.rect, control.rect)))
+            .map(|control| {
+                serde_json::json!({
+                    "path": control.path,
+                    "role": inuit::role_name(control.role),
+                    "name": control.name,
+                    "rect": control.rect,
+                    "focused": control.focused,
+                    "disabled": control.disabled,
+                    "pressed": control.pressed,
+                    "value": control.value,
+                })
+            })
+            .collect();
+        serde_json::to_string(&controls).unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    /// Activates the button or the input whose path is `path`: the next frame
+    /// presses it, as a tap on it does. Returns false when the last drawing has
+    /// no control there that can be pressed, because it is gone or disabled: an
+    /// element the screen reader keeps from an earlier frame then presses
+    /// nothing. The action is always the one of the last drawing, never the one
+    /// of an earlier frame.
+    pub fn activate(&self, path: &str) -> bool {
+        let Some(control) = self
+            .frames
+            .accessibility()
+            .iter()
+            .find(|control| control.path == path && !control.disabled && matches!(control.role, inuit_core::tree::Role::Button | inuit_core::tree::Role::Input))
+        else {
+            return false;
+        };
+        (control.activate)();
+        true
     }
 }
 
@@ -242,8 +308,20 @@ impl Screen {
     /// The caret and the start of the selection of the field that has the
     /// focus, in UTF-16 units from the start of its text, and the text an input
     /// method is composing in it. `None` when no field has the focus.
-    pub fn selection(&self) -> Option<([i32; 2], Option<(usize, usize)>)> {
+    pub fn selection(&self) -> Option<Selection> {
         self.kept.selection()
+    }
+
+    /// What the last drawing holds for the screen reader, as a string of JSON.
+    /// See [`Kept::controls`].
+    pub fn controls(&self) -> String {
+        self.kept.controls()
+    }
+
+    /// Activates the button or the input whose path is given, as
+    /// [`Kept::activate`] does.
+    pub fn activate(&self, path: &str) -> bool {
+        self.kept.activate(path)
     }
 
     /// Takes the surface away and keeps the screen, with its data, the text of
@@ -332,5 +410,67 @@ impl Screen {
         self.kept.dirty = true;
         self.kept.failed = true;
         false
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+
+    /// A screen reader reads the controls of the last drawing, and presses a
+    /// button or an input by its path.
+    #[test]
+    fn the_screen_reader_reads_the_controls_and_presses_a_button_or_an_input() {
+        let lines = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = Rc::clone(&lines);
+        let font = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let screen = inuit::ScreenFrames::new(
+            host,
+            include_str!("../../../examples/phone/shared/PairingScreen.inui"),
+            include_bytes!("../../../examples/phone/shared/pairing.json"),
+        )
+        .unwrap()
+        .on_event(move |line| sink.borrow_mut().push(line.to_owned()));
+        let handle = screen.handle();
+        let mut kept = Kept::new(2.0, Box::new(screen), handle, Rc::new(Cell::new(false))).unwrap();
+        // Nothing was drawn yet, so there is nothing to read or to press.
+        assert_eq!(kept.controls(), "[]");
+        assert!(!kept.activate("screen/#0/#0/#7"));
+
+        kept.frames.frame(390., 760., 2., &[], &mut |_| {}).unwrap();
+        let list = serde_json::from_str::<serde_json::Value>(&kept.controls()).unwrap();
+        let list = list.as_array().unwrap();
+        let read = |at: usize, field: &str| list[at][field].clone();
+        let paths = |role: &str| {
+            list.iter()
+                .filter(|control| control["role"] == role)
+                .map(|control| control["path"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        // Every button, input and text outside a control is listed, and a text inside one is not.
+        assert_eq!(paths("input"), ["screen/#0/#0/#4", "screen/#0/#0/#6"]);
+        assert_eq!(paths("button"), ["screen/#0/#0/#7", "screen/#0/#0/#8"]);
+        assert_eq!(paths("text"), ["screen/#0/#0/#0", "screen/#0/#0/#1", "screen/#0/#0/#2", "screen/#0/#0/#3", "screen/#0/#0/#5"]);
+        // The name of a button joins the text inside it, and an input is named by its placeholder.
+        assert_eq!(read(7, "name"), "Pair Check Atlas's code and pair");
+        assert!(read(4, "name").as_str().unwrap().starts_with("192.168.1.5"));
+        assert_eq!(read(4, "focused"), true);
+        assert_eq!(read(4, "value"), "");
+        assert_eq!((read(4, "rect").as_array().unwrap().len(), read(6, "disabled").as_bool()), (4, Some(false)));
+
+        // A text, a control that is gone and a control that is disabled are not pressed.
+        assert!(!kept.activate("screen/#0/#0/#0"));
+        assert!(!kept.activate("screen/#0/#0/missing"));
+        assert!(kept.activate("screen/#0/#0/#7"));
+        kept.frames.frame(390., 760., 2., &[], &mut |_| {}).unwrap();
+        assert_eq!(lines.take(), [r##"{"event":"pair","key":"#7","path":"screen/#0/#0/#7","type":"event"}"##]);
+
+        kept.set_data(br#"{"status":"Draft menu for Saturday","tea":"","dessert":"","pairing":true,"buttonTitle":"Pair"}"#).unwrap();
+        kept.frames.frame(390., 760., 2., &[], &mut |_| {}).unwrap();
+        let list = serde_json::from_str::<serde_json::Value>(&kept.controls()).unwrap();
+        assert_eq!(list[7]["disabled"], true);
+        assert!(!kept.activate("screen/#0/#0/#7"));
+        assert!(lines.borrow().is_empty());
     }
 }

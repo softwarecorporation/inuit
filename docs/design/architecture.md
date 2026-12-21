@@ -188,9 +188,12 @@ the style overrides. A placeholder never counts as an input's value.
 readers), `rect`, `focused`, `disabled` and `pressed` in `accessibility`.
 Inputs also report `value`. Rectangles are `[x, y, width, height]` in points
 from the top left. `Frames::accessibility` gives a bridge the last frame's
-buttons and inputs. Its default is empty. A wrapper must forward this method.
+buttons, inputs and texts. Its default is empty. A wrapper must forward this method.
 AppKit receives a new element per control with the frame in the parent's
 bottom-left coordinates. Its press action borrows the frame's action weakly.
+The views on iOS and Android keep one element per control across frames, and
+leave out a text inside a button or an input, whose name the control joins.
+`docs/design/phones.md` says what each does.
 `ScreenHandle::activate` resolves the key or full path on the next frame,
 ignores disabled and missing controls and uses the pointer's event format.
 
