@@ -1,7 +1,7 @@
 //! An Inuit panel in an AppKit host window. A standalone main keeps AppKit on
 //! the main thread and lets the test drive each draw without running the timer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use inuit_gpu::Source;
@@ -40,6 +40,24 @@ impl Frames for Panel {
             pictures: &[],
             marks: &[],
         });
+        Ok(())
+    }
+}
+
+/// A screen of one rectangle, which can be told to refuse to make a frame.
+struct Refusing {
+    asked: Rc<RefCell<Vec<Asked>>>,
+    refuse: Rc<Cell<bool>>,
+}
+
+impl Frames for Refusing {
+    fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(Source<'_>)) -> Result<(), String> {
+        self.asked.borrow_mut().push((width, height, scale, input.to_vec()));
+        if self.refuse.replace(false) {
+            return Err("the screen refused to make a frame".into());
+        }
+        let rect = [0.0, 0.0, width * scale, height * scale];
+        draw(Source { records: &[DrawRecord::fill(rect, rect, 0x3366ccff)], masks: &[], pictures: &[], marks: &[] });
         Ok(())
     }
 }
@@ -217,4 +235,35 @@ pub(super) fn run() {
     view.keyUp(&pressed(NSEventType::KeyUp, NSEventModifierFlags(0), &window, 0, "a"));
     assert_eq!(*releases.borrow(), 0, "the release reaches no view above Inuit's");
     second.detach();
+
+    // A frame that fails is not drawn, in an attached panel as elsewhere. A
+    // frame the screen refuses is not asked for again. A frame that was made
+    // and not presented is tried again on the next tick, and the input it
+    // carried is not given to the screen a second time.
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let refuse = Rc::new(Cell::new(false));
+    let third = attach(&parent, frame, Box::new(Refusing { asked: Rc::clone(&asked), refuse: Rc::clone(&refuse) })).unwrap();
+    assert!(third.draw(), "the first frame is drawn");
+    assert!(!third.draw(), "nothing changed");
+    let frames = asked.borrow().len();
+
+    refuse.set(true);
+    third.handle(&key(&window, 0, "a"));
+    assert!(!third.draw(), "a frame the screen refused is not drawn");
+    let refused = asked.borrow().clone();
+    assert_eq!(refused.len(), frames + 1, "the screen was asked for the frame once");
+    assert_eq!(refused.last().unwrap().3, vec![Input::Text("a".into())]);
+    assert!(!third.draw(), "a frame the screen refused is not asked for again");
+    assert_eq!(asked.borrow().len(), frames + 1);
+
+    third.fail_next_presentation("Metal made no command buffer");
+    third.handle(&key(&window, 0, "b"));
+    assert!(!third.draw(), "a frame that was not presented is not drawn");
+    let unpresented = asked.borrow().last().unwrap().clone();
+    assert_eq!(unpresented.3, vec![Input::Text("b".into())]);
+    assert!(third.draw(), "the frame is presented on the next tick");
+    let again = asked.borrow().last().unwrap().clone();
+    assert!(again.3.is_empty(), "the key is not given to the screen again: {again:?}");
+    assert!(!third.draw(), "nothing is left to draw");
+    third.detach();
 }

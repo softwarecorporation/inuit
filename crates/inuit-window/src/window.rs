@@ -587,6 +587,9 @@ struct App {
     shared: Rc<RefCell<Shared>>,
     /// The commands of the last frame, which may still be running.
     last: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    /// Why the next presentation fails, when a test chose a reason with
+    /// [`Attached::fail_next_presentation`].
+    failure: Option<String>,
 }
 
 /// An open window that shows a screen.
@@ -658,6 +661,7 @@ impl App {
             dirty: true,
             shared,
             last: None,
+            failure: None,
         })))
     }
 }
@@ -717,8 +721,19 @@ impl Attached {
     }
 
 
+    /// Draws the screen if something changed since the last draw, and says
+    /// whether it did: a frame that the screen refused or that was not
+    /// presented is not drawn.
     pub fn draw(&self) -> bool {
         draw(&self.state)
+    }
+
+    /// Makes the next presentation of a frame fail with `error` as the reason,
+    /// as it does when Metal gives no command buffer. A test uses it to see
+    /// that a frame which was not presented is not drawn and is tried again
+    /// without the input being given to the screen twice.
+    pub fn fail_next_presentation(&self, error: &str) {
+        self.state.borrow_mut().failure = Some(error.to_owned());
     }
 
     pub fn detach(self) {
@@ -852,24 +867,30 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         app.shared.borrow_mut().input = input;
         return false;
     };
-    let mut failure = None;
+    let mut failure = app.failure.take();
     let mut commands = None;
+    let renderer = &app.renderer;
     let drawn = app.frames.frame(width, height, scale, &input, &mut |source| {
-        match app.renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h) {
+        // A test can choose the error of a presentation in place of Metal's.
+        match failure.take().map_or_else(|| renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h), Err) {
             Ok(shown) => commands = Some(shown),
             Err(error) => failure = Some(error),
         }
     });
     // The commands may still be running when the next frame is made.
     app.last = commands;
-    if let Some(error) = failure.or(drawn.err()) {
+    if let Some(error) = failure.clone().or(drawn.err()) {
         eprintln!("inuit: {error}");
         if app.shared.borrow().standalone {
             NSApplication::sharedApplication(app.view.mtm()).terminate(None);
         }
-    } else {
-        app.view.publish_controls(app.frames.accessibility());
+        // The program was given the input, so the input is not given again.
+        // A frame that was made and not presented is tried again on the next
+        // tick; a frame the program refused is not.
+        app.dirty = failure.is_some();
+        return false;
     }
+    app.view.publish_controls(app.frames.accessibility());
     // The caret is told to the view in the coordinates of the screen, where
     // an input method places its candidates.
     app.shared.borrow_mut().caret = app.frames.caret_rect().map(|(x, y, w, h)| {
