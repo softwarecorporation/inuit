@@ -351,7 +351,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // stretched to fill it.
         // An input keeps its text on one line and cuts off what does not fit.
         let room = if node.kind == Kind::Input { f32::INFINITY } else { limit_width.map_or(f32::INFINITY, |value| (value - padding.horizontal()).max(0.0)) };
-        let laid = self.text.measure(node.text, style.font_size, style.font_weight, room, scratch)?;
+        let laid = self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?;
         let w = sized(style.width, width, limit_width, laid.width + padding.horizontal());
         let h = sized(style.height, height, limit_height, laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();

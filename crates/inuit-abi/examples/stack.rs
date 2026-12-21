@@ -10,19 +10,19 @@ use inuit_abi::{inuit_render, inuit_export_scene, RenderRequest, RenderReport, S
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let size: usize = args.first().map_or(262_144, |size| size.parse().expect("a number of bytes"));
-    let deep = args.get(1).map_or(false, |arg| arg == "deep");
+    let levels: usize = args.get(1).map_or(0, |arg| arg.parse().expect("a number of levels"));
     let (font, index) = match std::fs::read("examples/fonts/Geist-Regular.ttf") {
         Ok(bytes) => (bytes, 0),
         Err(_) => (std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").expect("a font"), 0),
     };
-    // A screen nested as deeply as the reader accepts: 23 stacks inside one
-    // another, each holding a text.
+    // A screen nested `levels` deep: that many stacks inside one another,
+    // each holding a text.
     let mut nested = r#"{"kind":"text","content":"x"}"#.to_string();
-    for _ in 0..23 {
+    for _ in 0..levels {
         nested = format!(r#"{{"kind":"stack","axis":"column","style":{{"padding":1.0}},"children":[{nested}]}}"#);
     }
     let nested = format!(r#"{{"version":7,"root":[{nested}]}}"#);
-    let screens: Vec<(String, String)> = if deep {
+    let screens: Vec<(String, String)> = if levels > 0 {
         vec![(nested, "{}".to_string())]
     } else {
         vec![

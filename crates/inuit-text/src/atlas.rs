@@ -1,11 +1,12 @@
 //! An atlas that keeps glyph masks for a host with `alloc`.
 
 use crate::raster::{self, Mask};
-use crate::{Face, FontError, GlyphMask, MaskSource};
+use crate::{Face, FontError, GlyphMask, MaskSource, BOLD_FROM};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 use inuit_core::scratch::{Full, Scratch};
+use inuit_core::tree::Family;
 
 /// One page of an atlas.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,24 +22,54 @@ pub struct AtlasPage {
 
 /// Glyph masks packed into square pages.
 ///
-/// Each mask is kept once for a glyph, a size and a weight. Masks go into
-/// pages from left to right in rows, in the order they are first drawn.
+/// Each mask is kept once for a glyph, a size, a weight and a family. Masks
+/// go into pages from left to right in rows, in the order they are first
+/// drawn. The sans font draws every text, and the monospace font draws the
+/// text of the monospace family when one was given.
 pub struct Atlas<'f> {
     pages: Vec<AtlasPage>,
     size: u32,
     cursor_x: u32,
     cursor_y: u32,
     row_height: u32,
-    cache: BTreeMap<(u16, u16, u16), GlyphMask>,
-    data: &'f [u8],
-    index: u32,
-    faces: Vec<(u16, Face<'f>)>,
+    cache: BTreeMap<(Family, u16, u16, u16), GlyphMask>,
+    /// The sans font and the face of it that is drawn. A variable font gives
+    /// every weight from here.
+    sans: (&'f [u8], u32),
+    /// The bold weight of the sans family and the face of it. It is read for
+    /// the weights of [`BOLD_FROM`] and above when the sans font is not variable.
+    bold: Option<(&'f [u8], u32)>,
+    /// True when the sans font is variable and gives every weight itself.
+    sans_variable: bool,
+    /// The monospace font and the face of it, when one was given.
+    mono: Option<(&'f [u8], u32)>,
+    /// A face for each family and weight asked for so far.
+    faces: Vec<(Family, u16, Face<'f>)>,
 }
 
 impl<'f> Atlas<'f> {
     /// An atlas that draws from face number `index` of a font file, with pages
-    /// `size` pixels wide and high.
+    /// `size` pixels wide and high. Every text and every weight is drawn with
+    /// that font.
     pub fn new(data: &'f [u8], index: u32, size: u32) -> Self {
+        Self::with_fonts(data, index, None, None, size)
+    }
+
+    /// An atlas with a sans font, its bold weight and its monospace font.
+    ///
+    /// Each is a font file and the face of it that is drawn. For a sans font
+    /// that is not variable, `bold` is read for the weights of [`BOLD_FROM`]
+    /// and above, and the sans font for the others. A variable sans font
+    /// gives every weight itself, whichever bold file is named. Text of the
+    /// serif family is drawn with the sans font, and text of the monospace
+    /// family with the monospace font, or with the sans font when there is none.
+    pub fn with_fonts(
+        data: &'f [u8],
+        index: u32,
+        bold: Option<(&'f [u8], u32)>,
+        mono: Option<(&'f [u8], u32)>,
+        size: u32,
+    ) -> Self {
         Self {
             pages: Vec::new(),
             size,
@@ -46,8 +77,10 @@ impl<'f> Atlas<'f> {
             cursor_y: 0,
             row_height: 0,
             cache: BTreeMap::new(),
-            data,
-            index,
+            sans: (data, index),
+            bold,
+            sans_variable: Face::new(data, index, 400).is_ok_and(|face| face.is_variable()),
+            mono,
             faces: Vec::new(),
         }
     }
@@ -57,15 +90,27 @@ impl<'f> Atlas<'f> {
         &self.pages
     }
 
-    /// The face for a weight, read from the font the first time it is asked for.
-    fn face(&mut self, weight: u16) -> Result<&Face<'f>, FontError> {
-        if let Some(position) = self.faces.iter().position(|(held, _)| *held == weight) {
-            return Ok(&self.faces[position].1);
+    /// The face of a family for a weight, read from its font the first time
+    /// it is asked for. A weight of a variable font gives a face of its own.
+    fn face(&mut self, family: Family, weight: u16) -> Result<&Face<'f>, FontError> {
+        let found = self.faces.iter().position(|(held_family, held_weight, _)| *held_family == family && *held_weight == weight);
+        if let Some(position) = found {
+            return Ok(&self.faces[position].2);
         }
-        let face = Face::new(self.data, self.index, weight)?;
-        self.faces.push((weight, face));
+        let (data, index) = self.font_of(family, weight);
+        let face = Face::new(data, index, weight)?;
+        self.faces.push((family, weight, face));
         let last = self.faces.len() - 1;
-        Ok(&self.faces[last].1)
+        Ok(&self.faces[last].2)
+    }
+
+    /// The font file and the face of it that draws a family at a weight.
+    fn font_of(&self, family: Family, weight: u16) -> (&'f [u8], u32) {
+        match family {
+            Family::Mono => self.mono.unwrap_or(self.sans),
+            Family::Sans | Family::Serif if weight >= BOLD_FROM && !self.sans_variable => self.bold.unwrap_or(self.sans),
+            Family::Sans | Family::Serif => self.sans,
+        }
     }
 
     /// Finds room for a mask in the pages and copies it there.
@@ -117,14 +162,14 @@ impl<'f> Atlas<'f> {
 }
 
 impl<'a> MaskSource<'a> for Atlas<'_> {
-    fn mask(&mut self, glyph: u16, px: f32, weight: u16, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+    fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         // A size is kept to a sixteenth of a pixel, which is finer than any
         // mask differs by.
-        let key = (glyph, (px * 16.0 + 0.5) as u16, weight);
+        let key = (family, glyph, (px * 16.0 + 0.5) as u16, weight);
         if let Some(found) = self.cache.get(&key) {
             return Ok(*found);
         }
-        let face = self.face(weight).map_err(|_| Full { needed: 0 })?;
+        let face = self.face(family, weight).map_err(|_| Full { needed: 0 })?;
         let outline = raster::outline(face, glyph, px, scratch)?;
         if outline.width == 0 || outline.height == 0 {
             self.cache.insert(key, GlyphMask::EMPTY);

@@ -1,0 +1,83 @@
+//! The layout of the structures of the interface, as `docs/design/abi.md`
+//! publishes them. A guest that is not written in Rust reads them at these
+//! places, so a change here is a change of the interface.
+
+use core::mem::{align_of, offset_of, size_of};
+
+use inuit_abi::{PageExport, PaintRequest, RenderReport, RenderRequest, SceneExport, SCENE_VERSION};
+
+#[test]
+fn the_structures_have_the_published_size_and_alignment() {
+    assert_eq!(size_of::<RenderRequest>(), 88);
+    assert_eq!(align_of::<RenderRequest>(), 8);
+    assert_eq!(size_of::<RenderReport>(), 20);
+    assert_eq!(align_of::<RenderReport>(), 4);
+    assert_eq!(size_of::<SceneExport>(), 68);
+    assert_eq!(align_of::<SceneExport>(), 4);
+    assert_eq!(size_of::<PageExport>(), 32);
+    assert_eq!(align_of::<PageExport>(), 4);
+    assert_eq!(size_of::<PaintRequest>(), 72);
+    assert_eq!(align_of::<PaintRequest>(), 8);
+    assert_eq!(SCENE_VERSION, 1);
+}
+
+#[test]
+fn every_field_is_at_the_place_the_document_names() {
+    assert_eq!(offset_of!(RenderRequest, view_ir), 0);
+    assert_eq!(offset_of!(RenderRequest, view_ir_len), 8);
+    assert_eq!(offset_of!(RenderRequest, context), 16);
+    assert_eq!(offset_of!(RenderRequest, context_len), 24);
+    assert_eq!(offset_of!(RenderRequest, width), 28);
+    assert_eq!(offset_of!(RenderRequest, height), 32);
+    assert_eq!(offset_of!(RenderRequest, scale), 36);
+    assert_eq!(offset_of!(RenderRequest, font), 40);
+    assert_eq!(offset_of!(RenderRequest, font_len), 48);
+    assert_eq!(offset_of!(RenderRequest, font_index), 52);
+    assert_eq!(offset_of!(RenderRequest, scratch), 56);
+    assert_eq!(offset_of!(RenderRequest, scratch_len), 64);
+    assert_eq!(offset_of!(RenderRequest, pixels), 72);
+    assert_eq!(offset_of!(RenderRequest, stride), 80);
+
+    assert_eq!(offset_of!(RenderReport, code), 0);
+    assert_eq!(offset_of!(RenderReport, node), 4);
+    assert_eq!(offset_of!(RenderReport, needed), 8);
+    assert_eq!(offset_of!(RenderReport, records), 12);
+    assert_eq!(offset_of!(RenderReport, warnings), 16);
+
+    assert_eq!(offset_of!(SceneExport, size), 0);
+    assert_eq!(offset_of!(SceneExport, version), 4);
+    assert_eq!(offset_of!(SceneExport, code), 8);
+    assert_eq!(offset_of!(SceneExport, node), 12);
+    assert_eq!(offset_of!(SceneExport, needed), 16);
+    assert_eq!(offset_of!(SceneExport, width), 20);
+    assert_eq!(offset_of!(SceneExport, height), 24);
+    assert_eq!(offset_of!(SceneExport, scale), 28);
+    assert_eq!(offset_of!(SceneExport, records), 32);
+    assert_eq!(offset_of!(SceneExport, record_offset), 36);
+    assert_eq!(offset_of!(SceneExport, record_size), 40);
+    assert_eq!(offset_of!(SceneExport, masks), 44);
+    assert_eq!(offset_of!(SceneExport, pictures), 48);
+    assert_eq!(offset_of!(SceneExport, page_offset), 52);
+    assert_eq!(offset_of!(SceneExport, page_size), 56);
+    assert_eq!(offset_of!(SceneExport, used), 60);
+    assert_eq!(offset_of!(SceneExport, warnings), 64);
+
+    assert_eq!(offset_of!(PageExport, format), 0);
+    assert_eq!(offset_of!(PageExport, width), 4);
+    assert_eq!(offset_of!(PageExport, height), 8);
+    assert_eq!(offset_of!(PageExport, stride), 12);
+    assert_eq!(offset_of!(PageExport, offset), 16);
+    assert_eq!(offset_of!(PageExport, length), 20);
+
+    assert_eq!(offset_of!(PaintRequest, records), 0);
+    assert_eq!(offset_of!(PaintRequest, records_len), 8);
+    assert_eq!(offset_of!(PaintRequest, pages), 16);
+    assert_eq!(offset_of!(PaintRequest, masks), 24);
+    assert_eq!(offset_of!(PaintRequest, pictures), 28);
+    assert_eq!(offset_of!(PaintRequest, base), 32);
+    assert_eq!(offset_of!(PaintRequest, base_len), 40);
+    assert_eq!(offset_of!(PaintRequest, pixels), 48);
+    assert_eq!(offset_of!(PaintRequest, stride), 56);
+    assert_eq!(offset_of!(PaintRequest, width), 60);
+    assert_eq!(offset_of!(PaintRequest, height), 64);
+}

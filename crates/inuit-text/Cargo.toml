@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-ttf-parser = { version = "0.25.1", default-features = false, features = ["no-std-float", "variable-fonts"] }
+ttf-parser = { version = "0.25.1", default-features = false, features = ["no-std-float", "variable-fonts", "opentype-layout"] }
 
 [features]
 # An atlas of glyph masks that grows with `alloc`. A host uses it. A guest

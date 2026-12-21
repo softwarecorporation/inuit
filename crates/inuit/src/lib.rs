@@ -6,7 +6,7 @@
 //! frame to the next. The commands of the `inuit` program and the window use it.
 
 use inuit_core::scratch::{Full, Scratch};
-use inuit_core::tree::{Kind, Role, Screen};
+use inuit_core::tree::{Family, Kind, Role, Screen};
 use inuit_core::{read_view_ir, ReadError};
 use inuit_layout::{layout, Layout};
 use inuit_core::tree::Image as ScreenImage;
@@ -49,17 +49,65 @@ pub const MAX_RECORDS: usize = 4096;
 
 /// The font a host draws with, its glyph masks, and the memory frames use.
 pub struct Host {
-    font: &'static [u8],
-    /// The faces of a font collection that stand upright, with whether each
-    /// is bold.
-    upright: Vec<(u32, bool)>,
-    faces: Vec<(u16, Face<'static>)>,
+    /// The sans font. Every text is drawn with it that no other font of the
+    /// host names, and every weight of it when the font is variable.
+    sans: Font,
+    /// The bold weight of the sans family, for a sans font that is not variable.
+    bold: Option<Font>,
+    /// The font of the monospace family, when one was given.
+    mono: Option<Font>,
     atlas: Atlas<'static>,
     /// Pictures read from files, each with the name it was asked for by.
     pictures: Vec<(String, inuit_image::Image)>,
     /// The folder a screen's picture names are read beside.
     folder: std::path::PathBuf,
     arena: &'static mut [u8],
+}
+
+/// A font of a host: its bytes, the faces of it that stand upright, and a face
+/// for each weight drawn so far.
+struct Font {
+    data: &'static [u8],
+    /// The face of the file that is drawn.
+    index: u32,
+    /// True when the font is variable and gives every weight itself.
+    variable: bool,
+    /// The faces of a font collection that stand upright, with whether each
+    /// is bold.
+    upright: Vec<(u32, bool)>,
+    faces: Vec<(u16, Face<'static>)>,
+}
+
+impl Font {
+    /// Reads face number `index` of a font file.
+    fn new(data: &'static [u8], index: u32) -> Result<Self, String> {
+        let face = Face::new(data, index, 400).map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
+        let variable = face.is_variable();
+        let mut upright = Vec::new();
+        for at in index..index + 16 {
+            let Ok(face) = Face::new(data, at, 400) else { break };
+            if !face.is_italic() {
+                upright.push((at, face.is_bold()));
+            }
+        }
+        Ok(Self { data, index, variable, upright, faces: Vec::new() })
+    }
+
+    /// The face for a weight, read the first time the weight is asked for.
+    fn face(&mut self, bucket: u16) -> &Face<'static> {
+        if let Some(position) = self.faces.iter().position(|(held, _)| *held == bucket) {
+            return &self.faces[position].1;
+        }
+        // A variable font gives each weight its own face. A collection of
+        // plain faces gives a bold face to the heavier weights.
+        let bold = bucket >= 600;
+        let index = self.upright.iter().find(|(_, is)| *is == bold).or(self.upright.first()).map_or(self.index, |(index, _)| *index);
+        let fallback = Face::new(self.data, index, 400).expect("the font was readable when the host was made");
+        let face = Face::new(self.data, index, bucket).unwrap_or(fallback);
+        self.faces.push((bucket, face));
+        let last = self.faces.len() - 1;
+        &self.faces[last].1
+    }
 }
 
 /// One frame of a screen.
@@ -87,9 +135,11 @@ impl Frame<'_> {
 
 /// The default font of the machine, when one can be found.
 ///
-/// A font is taken only when its outlines can be read: the system font of
-/// macOS in its variable form has outlines that the font reader does not
-/// unlock, so the next font is taken instead.
+/// A font is taken only when its outlines can be read. The system font of
+/// macOS, `SFNS.ttf`, is variable and each of its glyphs holds more tuple
+/// variations than the font reader keeps without a heap, so its outlines do
+/// not open here and the next font is taken instead. A font named with
+/// `--font` is drawn as it is, Geist and Instrument Sans among others.
 pub fn system_font() -> Result<(Vec<u8>, u32), String> {
     for path in ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"] {
         let Ok(bytes) = std::fs::read(path) else { continue };
@@ -282,23 +332,50 @@ impl Host {
     /// A host that draws with face number `index` of a font file.
     pub fn new(font: Vec<u8>, index: u32) -> Result<Self, String> {
         let font: &'static [u8] = Box::leak(font.into_boxed_slice());
-        Face::new(font, index, 400).map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
-        let mut upright = Vec::new();
-        for at in index..index + 16 {
-            let Ok(face) = Face::new(font, at, 400) else { break };
-            if !face.is_italic() {
-                upright.push((at, face.is_bold()));
-            }
-        }
+        let sans = Font::new(font, index)?;
         Ok(Self {
-            font,
-            upright,
-            faces: Vec::new(),
             atlas: Atlas::new(font, index, 1024),
+            sans,
+            bold: None,
+            mono: None,
             pictures: Vec::new(),
             folder: std::path::PathBuf::from("."),
             arena: Box::leak(vec![0u8; 4 * 1024 * 1024].into_boxed_slice()),
         })
+    }
+
+    /// Gives the sans family its bold weight: face number `index` of a font file.
+    ///
+    /// A text of weight [`inuit_text::BOLD_FROM`] or more is drawn with it from
+    /// the next frame on, and the other weights with the font of [`Self::new`].
+    /// A variable font needs no bold file: it gives every weight itself.
+    pub fn set_bold_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
+        let font: &'static [u8] = Box::leak(font.into_boxed_slice());
+        let bold = Font::new(font, index)?;
+        self.bold = Some(bold);
+        self.renew_atlas();
+        Ok(())
+    }
+
+    /// Gives the host a monospace font: face number `index` of a font file.
+    ///
+    /// Text of the monospace family is drawn with it from the next frame on,
+    /// and the other text with the sans font. The masks drawn so far are
+    /// made again.
+    pub fn set_mono_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
+        let font: &'static [u8] = Box::leak(font.into_boxed_slice());
+        let mono = Font::new(font, index)?;
+        self.mono = Some(mono);
+        self.renew_atlas();
+        Ok(())
+    }
+
+    /// Makes the atlas anew with the fonts the host has. The masks drawn so
+    /// far are made again on the next frame.
+    fn renew_atlas(&mut self) {
+        let bold = self.bold.as_ref().map(|font| (font.data, font.index));
+        let mono = self.mono.as_ref().map(|font| (font.data, font.index));
+        self.atlas = Atlas::with_fonts(self.sans.data, self.sans.index, bold, mono, 1024);
     }
 
     /// Reads View IR with its context, lays it out and writes its records.
@@ -316,9 +393,9 @@ impl Host {
         let scratch = &mut Scratch::new(&mut *self.arena);
         let screen = read_view_ir(ir, Some(context), scale, scratch)?;
         let layout = layout(&screen, width * scale, height * scale, &mut Measurer {
-            font: self.font,
-            upright: &self.upright,
-            faces: &mut self.faces,
+            sans: &mut self.sans,
+            bold: self.bold.as_mut(),
+            mono: self.mono.as_mut(),
             pictures: &mut self.pictures,
             held: screen.images,
             folder: &self.folder,
@@ -437,9 +514,9 @@ fn unbase64(text: &str) -> Vec<u8> {
 /// The part of a host that measures text. It is separate so that it can be
 /// lent to the layout engine while the arena is lent too.
 struct Measurer<'h> {
-    font: &'static [u8],
-    upright: &'h [(u32, bool)],
-    faces: &'h mut Vec<(u16, Face<'static>)>,
+    sans: &'h mut Font,
+    bold: Option<&'h mut Font>,
+    mono: Option<&'h mut Font>,
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
     held: &'h [ScreenImage<'h>],
     folder: &'h std::path::Path,
@@ -451,24 +528,14 @@ impl TextMeasurer for Measurer<'_> {
         text: &str,
         px: f32,
         weight: u16,
+        family: Family,
         max_width: f32,
         scratch: &mut Scratch<'a>,
     ) -> Result<TextLayout<'a>, Full> {
         let bucket = weight.max(100).min(900);
-        let position = match self.faces.iter().position(|(held, _)| *held == bucket) {
-            Some(position) => position,
-            None => {
-                // A variable font gives each weight its own face. A collection
-                // of plain faces gives a bold face to the heavier weights.
-                let bold = bucket >= 600;
-                let index = self.upright.iter().find(|(_, is)| *is == bold).or(self.upright.first()).map_or(0, |(index, _)| *index);
-                let fallback = Face::new(self.font, index, 400).expect("the font was readable when the host was made");
-                let face = Face::new(self.font, index, bucket).unwrap_or(fallback);
-                self.faces.push((bucket, face));
-                self.faces.len() - 1
-            }
-        };
-        inuit_text::layout(&self.faces[position].1, text, px, max_width, scratch)
+        let font = self.font(family, bucket);
+        let face = font.face(bucket);
+        inuit_text::layout(face, text, px, max_width, scratch)
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
@@ -502,4 +569,21 @@ pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32
     }
     let screen = Box::new(Screen { host, ir, context });
     inuit_window::show(inuit_window::Options { size, title }, screen)
+}
+
+impl Measurer<'_> {
+    /// The font that draws a family at a weight: the monospace font for the
+    /// monospace family, and the sans font otherwise, unless the weight is
+    /// [`inuit_text::BOLD_FROM`] or more and a bold font was given for a sans
+    /// font that is not variable. A font the host has not been given gives way
+    /// to the sans font, which draws a serif family too.
+    fn font(&mut self, family: Family, bucket: u16) -> &mut Font {
+        match family {
+            Family::Mono => self.mono.as_deref_mut().unwrap_or(&mut *self.sans),
+            Family::Sans | Family::Serif if bucket >= inuit_text::BOLD_FROM && !self.sans.variable => {
+                self.bold.as_deref_mut().unwrap_or(&mut *self.sans)
+            }
+            Family::Sans | Family::Serif => &mut *self.sans,
+        }
+    }
 }

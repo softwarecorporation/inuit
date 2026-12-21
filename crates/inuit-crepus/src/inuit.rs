@@ -386,4 +386,14 @@ mod tests {
         assert!(button.get("justifyContent").is_none() && button.get("alignItems").is_none() && button.get("axis").is_none(), "a button whose classes say nothing about its content gets nothing: {button}");
         assert_eq!(button["style"]["backgroundColor"], "#ffffff");
     }
+
+    #[test]
+    fn a_text_keeps_the_family_its_class_names() {
+        // Crepuscularity names the family in the style, and Inuit's reader
+        // marks the text as monospace from it.
+        for (classes, family) in [("font-mono", "mono"), ("font-sans", "sans"), ("font-serif", "serif")] {
+            let tree: Value = serde_json::from_str(&lower_for_inuit(&format!("span {classes}\n  \"x\"\n")).unwrap()).unwrap();
+            assert_eq!(tree["root"][0]["style"]["fontFamily"], family, "{classes}");
+        }
+    }
 }
