@@ -134,11 +134,14 @@ typedef size_t AddressConcat(size_t *, const size_t *, size_t, size_t *);
 typedef size_t AddressItem(size_t *, const uint8_t *, size_t, size_t, size_t *);
 typedef size_t AddressUnnamed(size_t *, size_t, size_t, const uint8_t *, size_t, size_t, size_t,
                               size_t *);
+typedef size_t MaskText(size_t *, const uint8_t *, size_t, size_t *);
+typedef size_t MaskCaret(const uint8_t *, size_t, size_t, size_t, size_t, size_t, size_t, size_t *);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
-    "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal"
+    "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
+    "inuit-mask-text"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -166,6 +169,13 @@ enum { ADDRESS = 10 };
 static const char *address_functions[] = {
     "inuit-address-decimal", "inuit-address-concat", "inuit-address-item", "inuit-address-unnamed"
 };
+
+// Kind 11 writes the hidden text of a field into an arena that the harness
+// lends, or places a caret among its bullets, with one of two functions, which
+// the case names. Its case has a loop of its own too, and `functions` holds
+// only the first of its names, so that the kind passes the check.
+enum { MASK = 11 };
+static const char *mask_functions[] = {"inuit-mask-text", "inuit-mask-caret"};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -496,6 +506,92 @@ static int address_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// A case of kind 11. `which` names the call: 0 for inuit-mask-text, which writes
+// the hidden text of the `len` bytes of text into an arena of `room` bytes, and
+// 1 for inuit-mask-caret, which places a caret and an anchor among the bullets
+// of the text, and a range being composed when `marked` is 1. The numbers a
+// call does not take are 0.
+typedef struct {
+    Word which, room, len, caret, anchor, marked, start, end;
+} MaskCase;
+_Static_assert(sizeof(MaskCase) == 64, "guest mask case layout");
+
+// What the call must give: 0 or 3, where the text lies in the arena, its length
+// or the size needed, and the bytes handed out. Then what the four words lent
+// to the call must hold, a word of UINT64_MAX being one that nothing was
+// written to.
+typedef struct {
+    int64_t status;
+    Word place, length, used;
+    Word words[4];
+} MaskResult;
+_Static_assert(sizeof(MaskResult) == 64, "guest mask result layout");
+
+// Runs the cases of kind 11 and returns 1 when any of them differs. The four
+// words lent to a call hold UINT64_MAX before it. An arena is a block of `room`
+// bytes, as malloc aligns it, filled with 0xa5, under three words that the
+// harness sets up itself: its first byte, the byte after its last, and its
+// first byte, since nothing was handed out before the call.
+static int mask_cases(Span object, Span cases, uint32_t count) {
+    MaskText *mask_text = (MaskText *)load(object, mask_functions[0]);
+    MaskCaret *mask_caret = (MaskCaret *)load(object, mask_functions[1]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        MaskCase c;
+        MaskResult expected;
+        memcpy(&c, take(&cases, sizeof c), sizeof c);
+        Bytes source = take(&cases, c.len);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        Bytes after = take(&cases, c.room);
+        if (c.which > 1) fail("a case of kind 11 names a call that is above 1");
+        size_t out[4] = {UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
+        size_t status = 0, used = 0, at = 0;
+        uint8_t *block = NULL;
+        int same;
+        if (c.which == 0) {
+            block = malloc(c.room ? c.room : 1);
+            if (!block) fail("cannot allocate the arena");
+            memset(block, 0xa5, c.room ? c.room : 1);
+            size_t arena[3] = {(size_t)block, (size_t)block + c.room, (size_t)block};
+            status = mask_text(arena, source, c.len, out);
+            used = arena[2] - arena[0];
+            size_t place = expected.status == 0 ? (size_t)block + expected.place : 0;
+            while (at < c.room && block[at] == after[at]) ++at;
+            // Only the two words of the address and the length are written.
+            same = status == (size_t)expected.status && out[0] == place &&
+                   out[1] == expected.length && out[2] == UINT64_MAX && out[3] == UINT64_MAX &&
+                   used == expected.used && at == c.room;
+        } else {
+            if (expected.place || expected.length || expected.used)
+                fail("a case of kind 11 for a caret gives a place, a length or bytes handed out that are not 0");
+            status = mask_caret(source, c.len, c.caret, c.anchor, c.marked, c.start, c.end, out);
+            same = status == 0 && out[0] == expected.words[0] && out[1] == expected.words[1] &&
+                   out[2] == expected.words[2] && out[3] == expected.words[3];
+        }
+        if (!same) {
+            if (++differed == 1) {
+                fprintf(stderr, "%s case %u (which %" PRIu64 ", room %" PRIu64 ", len %" PRIu64
+                        ", caret %" PRIu64 ", anchor %" PRIu64 ", marked %" PRIu64 ", start %" PRIu64
+                        ", end %" PRIu64 ", text ",
+                        mask_functions[c.which], i + 1, c.which, c.room, c.len, c.caret, c.anchor,
+                        c.marked, c.start, c.end);
+                show_text(source, c.len);
+                fprintf(stderr, "): got (%zu, out %zu, %zu, %zu and %zu, used %zu), expected (%" PRId64
+                        ", place %" PRIu64 ", length %" PRIu64 ", used %" PRIu64 ", words %" PRIu64
+                        ", %" PRIu64 ", %" PRIu64 " and %" PRIu64 ")\n",
+                        status, out[0], out[1], out[2], out[3], used, expected.status, expected.place,
+                        expected.length, expected.used, expected.words[0], expected.words[1],
+                        expected.words[2], expected.words[3]);
+                if (at < c.room) fprintf(stderr, "arena[%zu] was %02x, expected %02x\n", at, block[at], after[at]);
+            }
+        }
+        free(block);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, MASK, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -508,6 +604,7 @@ int main(int argc, char **argv) {
     if (kind == KEYS) return key_cases(read_file(argv[1]), cases, count);
     if (kind == BINDING) return binding_cases(read_file(argv[1]), cases, count);
     if (kind == ADDRESS) return address_cases(read_file(argv[1]), cases, count);
+    if (kind == MASK) return mask_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
