@@ -403,7 +403,8 @@ field's text and leaves the caret after what it wrote, and with
 `Input::Select { caret, anchor }`, which moves the selection and changes no
 text. A position inside a character is the start of that character, and one
 past the end is the end of the text. Each change of the text prints the line
-that typing prints.
+that typing prints. A selection that stays inside the text an input method is
+composing keeps the composition; one outside it ends the composition.
 
 A screen applies the inputs it is given when it draws a frame, so a view that
 must answer the keyboard before then calls `screen.apply(&input)` and reads

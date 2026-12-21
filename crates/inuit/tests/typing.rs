@@ -250,3 +250,26 @@ fn a_view_applies_one_input_at_once_and_reads_the_field_back_before_the_frame() 
     assert_eq!(lines.borrow().len(), 2);
     assert_eq!(lines.borrow()[1]["change"], "a");
 }
+
+#[test]
+fn a_selection_inside_text_being_composed_keeps_the_composition() {
+    use inuit_window::Input;
+    let (mut host, ir) = host();
+    let context = json!({ "query": "", "results": [] });
+    let bound = bytes(&context);
+    let frame = host.frame(&ir, &bound, 400.0, 100.0, 2.0).unwrap();
+    let mut fields = Fields::new();
+    let index = frame.screen.nodes.iter().position(|node| node.kind == inuit_core::tree::Kind::Input).unwrap() as u32;
+    let rect = frame.layout.nodes[index as usize].rect;
+    assert!(fields.focus(&frame, rect.x + 10.0, rect.y + rect.h / 2.0));
+    fields.apply(&Input::Text("n".into())).unwrap();
+    assert_eq!(fields.apply(&Input::Marked { text: "你".into(), selected: 1..1 }), Ok(None));
+    // The keyboard moves the selection inside the text being composed. The
+    // composition stands, and nothing is reported.
+    assert_eq!(fields.apply(&Input::Select { caret: 2, anchor: 1 }), Ok(None));
+    let field = fields.field().unwrap();
+    assert_eq!((field.text, field.caret, field.anchor, field.marked), ("n你".into(), 2, 1, Some((1, 2))));
+    // A selection outside that text ends the composition, and what it composed is reported as a change.
+    assert_eq!(fields.apply(&Input::Select { caret: 0, anchor: 0 }).unwrap().map(|change| change.value), Some("n你".into()));
+    assert_eq!(fields.field().unwrap().marked, None);
+}

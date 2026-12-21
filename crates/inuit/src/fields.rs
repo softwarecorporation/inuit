@@ -229,7 +229,8 @@ impl Fields {
     /// The keyboard of a phone counts in UTF-16 units of the text: a
     /// [`Input::Replace`] puts its text in place of the range it names, and a
     /// [`Input::Select`] moves the selection and changes no text, and keeps a
-    /// composition that holds the new selection. A position inside a character
+    /// composition that holds the new selection; a selection outside it ends
+    /// the composition. A position inside a character
     /// is the start of that character, and one past the end is the end of the
     /// text.
     pub fn apply(&mut self, input: &Input) -> Result<Option<Change>, String> {
@@ -283,6 +284,13 @@ impl Fields {
             Input::Select { caret, anchor } => {
                 let text = &focused.text;
                 focused.selection = Selection { caret: utf8_offset(text, *caret), anchor: utf8_offset(text, *anchor) };
+                // A selection that lies inside the text an input method is
+                // composing leaves the composition standing. One that reaches
+                // outside it ends the composition, as a key does.
+                let (from, to) = (focused.selection.caret.min(focused.selection.anchor), focused.selection.caret.max(focused.selection.anchor));
+                if focused.marked.is_some_and(|(start, end)| start <= from && to <= end) {
+                    return Ok(None);
+                }
             }
             Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_) | Key::Modifier { .. })
             | Input::PressDown(..) | Input::PressUp(..)
