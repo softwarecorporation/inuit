@@ -118,7 +118,13 @@ impl Kept {
 
     /// Puts one thing the view forwarded on the list the next frame is given.
     fn push(&mut self, input: Input) {
-        self.input.push(input);
+        // What waits for the caret of a replacement keeps its order: what is
+        // forwarded after it waits too.
+        if self.waiting.is_empty() {
+            self.input.push(input);
+        } else {
+            self.waiting.push(input);
+        }
         self.failed = false;
     }
 
