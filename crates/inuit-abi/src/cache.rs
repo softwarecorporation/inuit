@@ -193,7 +193,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     let mut text = Text { face: &face, store: &mut store };
     let laid = layout_cached(&screen, req.width * req.scale, req.height * req.scale, &mut text, scratch, memo, prior)
         .map_err(|e| no_room(e, report))?;
-    let out = record_buffer(count, scratch).map_err(|e| no_room(e, report))?;
+    let out = record_buffer(&screen, &laid, scratch).map_err(|e| no_room(e, report))?;
     let starts = scratch.alloc_slice::<usize>(count).map_err(|e| no_room(e, report))?;
     // Sizes sharing a mask bucket must be visited in drawing order.
     let runs = if reuse_runs {
@@ -488,6 +488,12 @@ struct Text<'a, 'b> {
 }
 
 impl TextMeasurer for Text<'_, '_> {
+    fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        // The guest's persistent measurement key has no line height or clamp.
+        self.store.stats.measured += 1;
+        inuit_text::layout_styled(self.face, &[], text, style, room, scratch)
+    }
+
     fn measure<'a>(
         &mut self,
         text: &str,

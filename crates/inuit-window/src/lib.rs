@@ -41,7 +41,13 @@ pub enum Key {
     SelectAll,
     /// A named shortcut, such as `shift+cmd+k`. This event changes no text.
     /// The view sends any resulting edit separately.
-    Command(String),
+    Command(Chord),
+    /// A modifier key pressed on its own, or released on its own. `modifier`
+    /// is one of `ctrl`, `alt`, `shift`, `cmd`, `caps-lock` and `fn`. A
+    /// modifier on its own is never text, changes no field and does not end
+    /// a capture of a key. For `caps-lock`, `pressed` says whether Caps Lock
+    /// is on.
+    Modifier { modifier: &'static str, pressed: bool },
 }
 
 impl Key {
@@ -55,6 +61,29 @@ impl Key {
         }
         chord.push_str(&name.to_lowercase());
         chord
+    }
+}
+
+/// A shortcut by two names, so that it survives a change of keyboard layout.
+///
+/// `name` is what the key gives in the keyboard layout that is active, so it
+/// changes with the layout: on a Russian layout it is `shift+к` where the
+/// layout of the United States gives `shift+k`. `physical` is the same key by
+/// its place on the keyboard, with the same modifiers, and it is the name a
+/// program keeps, as a hotkey does. It is `None` for a key whose place the
+/// layout of the United States has no name for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chord {
+    pub name: String,
+    pub physical: Option<String>,
+}
+
+impl Chord {
+    /// A shortcut that a script names. A script writes a name that needs no
+    /// keyboard layout, so the key has that name by its place as well.
+    pub fn named(name: impl Into<String>) -> Self {
+        let name = name.into();
+        Self { physical: Some(name.clone()), name }
     }
 }
 
@@ -73,6 +102,12 @@ pub enum Input {
     Hover(Option<(f32, f32)>),
     /// Device-pixel location and movement of the viewport in points.
     Scroll { x: f32, y: f32, dx: f32, dy: f32 },
+    /// A finger dragged the content under it, as a list scrolls under a finger:
+    /// the place is in device pixels and the movement in points, as for
+    /// [`Self::Scroll`]. A finger is no pointer. No row is marked as hovered
+    /// where it is, a row that was hovered no longer is, and a press the
+    /// finger began ends without a tap.
+    FingerScroll { x: f32, y: f32, dx: f32, dy: f32 },
     /// Text to put in place of the selection, or at the caret: typed on the
     /// keyboard, or confirmed by an input method.
     Text(String),
@@ -83,6 +118,16 @@ pub enum Input {
     /// An input method's composition ended without new text, and what it was
     /// composing stays in the field as it is.
     Unmarked,
+    /// Text to put in place of a range of the text of the field that has the
+    /// focus, as the keyboard of a phone gives it. `range` is in UTF-16 units
+    /// of that text, counted from its start, as the keyboard counts them. What
+    /// the field has selected does not matter. The caret stands after the new
+    /// text.
+    Replace { range: std::ops::Range<usize>, text: String },
+    /// Put the selection of the field that has the focus from `anchor` to
+    /// `caret`, in UTF-16 units of its text, as the keyboard of a phone asks.
+    /// The text does not change.
+    Select { caret: usize, anchor: usize },
     /// A key that gives no text of its own.
     Key(Key),
     /// Text to put in place of the selection, read from the clipboard.
@@ -149,7 +194,7 @@ pub trait Frames {
 /// The state of the field that has the focus, for the keyboard of a phone,
 /// which asks a view that is a text input of the system for it. Every position
 /// is in UTF-16 units of `text`, as the keyboard counts them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Field {
     pub text: String,
     /// The caret, and the start of the selection when text is selected.

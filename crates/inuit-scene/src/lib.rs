@@ -27,6 +27,8 @@ use inuit_core::tree::{Fit, Kind, Screen};
 use inuit_layout::Layout;
 use inuit_text::MaskSource;
 
+mod hidden;
+
 /// Space in points outside a keyboard target, including when scrolling to it.
 pub const FOCUS_WIDTH: f32 = 1.5;
 
@@ -124,6 +126,23 @@ pub trait ImageSource {
     fn image(&mut self, name: &str) -> Option<(u32, u32, u32)>;
 }
 
+/// Reserves room for every placed glyph, even those whose mask turns out empty.
+/// A node can also draw one box, a focus ring, a picture and, for a field,
+/// the selection, composition underline and caret.
+pub fn record_buffer<'a>(
+    screen: &Screen<'_>,
+    layout: &Layout<'_>,
+    scratch: &mut Scratch<'a>,
+) -> Result<&'a mut [DrawRecord], Full> {
+    let count = screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
+        let box_record = node.kind == Kind::Divider || node.style.background.is_some() || node.style.border_width > 0.0;
+        let extras = usize::from(box_record) + usize::from(node.focus_ring)
+            + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
+        total.checked_add(extras)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
+    }).ok_or(Full { needed: usize::MAX })?;
+    scratch.alloc_slice(count)
+}
+
 /// Turns a laid-out screen into drawing records.
 ///
 /// The records go into `out`, in the order they are drawn: a box before what
@@ -159,7 +178,11 @@ pub fn build_cached<'a>(
         if let Some(start) = starts.get_mut(index) {
             *start = written;
         }
-        if let Some(Some(run)) = previous.get(index) {
+        let Some(laid) = layout.nodes.get(index) else { continue };
+        // A cover that moved may reveal a whole node or just a few glyphs.
+        if let Some(Some(run)) = previous.get(index) && !run.is_empty()
+            && laid.text.is_none_or(|text| run.iter().filter(|r| r.op == op::BLIT).count() == text.glyphs.len())
+        {
             let end = written + run.len();
             let dest = out.get_mut(written..end).ok_or(Full { needed: end * core::mem::size_of::<DrawRecord>() })?;
             dest.copy_from_slice(run);
@@ -167,24 +190,28 @@ pub fn build_cached<'a>(
             continue;
         }
         let mut push = |record: DrawRecord| -> Result<(), Full> {
+            if record.op == op::RECT && alpha(record.color) == 0 && record.border == 0.0 {
+                return Ok(());
+            }
             let slot = out.get_mut(written).ok_or(Full { needed: (written + 1) * core::mem::size_of::<DrawRecord>() })?;
             *slot = record;
             written += 1;
             Ok(())
         };
-        let Some(laid) = layout.nodes.get(index) else { continue };
         let clip = laid.clip.map_or(whole, |clip| [clip.x, clip.y, clip.w, clip.h]);
         let rect = laid.rect;
         let style = node.style;
         if rect.w <= 0.0 || rect.h <= 0.0 {
             continue;
         }
+        let short = rect.w.min(rect.h) / 2.0;
+        let radii = style.corners.unwrap_or([style.corner_radius; 4])
+            .map(|radius| radius.min(short).max(0.0));
+        let border = style.border_width.min(short);
+        let visible_border = border > 0.0 && style.border_color & 0xff != 0;
         if node.kind == Kind::Divider {
             push(DrawRecord::fill([rect.x, rect.y, rect.w, rect.h], clip, style.border_color))?;
         } else if let Some(background) = style.background {
-            let short = rect.w.min(rect.h) / 2.0;
-            let radii = style.corners.unwrap_or([style.corner_radius; 4])
-                .map(|radius| radius.min(short).max(0.0));
             if node.focus_ring {
                 let width = FOCUS_WIDTH * screen.scale;
                 // A field clips its own text, but only ancestors clip the outline.
@@ -199,8 +226,6 @@ pub fn build_cached<'a>(
                     border: width,
                 })?;
             }
-            let border = style.border_width.min(short);
-            let visible_border = border > 0.0 && style.border_color & 0xff != 0;
             push(DrawRecord {
                 op: op::RECT,
                 color: background,
@@ -210,6 +235,9 @@ pub fn build_cached<'a>(
                 extra: if visible_border { style.border_color } else { 0 },
                 border: if visible_border { border } else { 0.0 },
             })?;
+        } else if visible_border {
+            // A box without a fill still draws its border, over a fill that shows nothing.
+            push(DrawRecord { op: op::RECT, color: 0, rect: [rect.x, rect.y, rect.w, rect.h], clip, detail: radii, extra: style.border_color, border })?;
         }
         if node.kind == Kind::Image && !node.src.is_empty() {
             if let Some((page, width, height)) = images.image(node.src) {
@@ -257,5 +285,6 @@ pub fn build_cached<'a>(
             push(DrawRecord::fill([round(caret.x), round(caret.top), thickness, bottom - round(caret.top)], clip, style.color))?;
         }
     }
-    Ok(written)
+    let runs = starts.len().min(screen.nodes.len());
+    Ok(hidden::compact(out.split_at_mut(written).0, starts.split_at_mut(runs).0))
 }

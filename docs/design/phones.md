@@ -204,9 +204,12 @@ accessibility of AppKit with the same controls.
 A text inside a button or an input is not listed: the name of the control joins
 the text inside it, and an element of its own would take the touch from the
 control, where pressing it would do nothing. An element stays while the screen
-draws a control at the same path, and it presses the control as the screen has
-it now. A control that is gone takes its element with it, so an element that a
-screen reader still holds presses nothing.
+draws a control at the same path with the same name, and it presses the control
+as the screen has it now. A control that is gone, or one whose place now holds
+a control with another name, takes its element with it, so an element that a
+screen reader still holds presses nothing. A path is all a control is known by:
+one with another name at the same path is taken for a replacement, and one with
+the same name is not.
 
 - **On iOS** a plain view around the view that draws is an accessibility
   container of UIKit with one element for each control. UIKit takes the view
@@ -220,7 +223,8 @@ screen reader still holds presses nothing.
   when a control appears or goes away, and it is told to move to a control that
   the focus comes to. It is told nothing after a frame that changed neither.
 - **On Android** the view has one virtual child for each control, which keeps
-  its number while its control is on the screen. A button is a button of
+  its number while the screen draws a control with the same path and the same
+  name. A button is a button of
   Android, an input is an edit box with its value, and a text is a text view.
   In touch exploration the finger hovers over a child to hear it, and a double
   tap presses the child that has the accessibility focus. Pressing activates

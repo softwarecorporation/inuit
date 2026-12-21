@@ -58,7 +58,7 @@ fn panel_events_and_data_updates() {
     assert_eq!(events[0]["key"], "search");
     assert_eq!(events[0]["type"], "change");
     assert_ne!(events[0]["id"], events[2]["id"]);
-    assert_eq!(events[1], json!({"key":"enter","type":"key"}));
+    assert_eq!(events[1], json!({"key":"enter","physical":"enter","type":"key"}));
     assert_eq!(events[2]["change"], "newb");
     assert_eq!(events[3]["type"], "event");
     assert_eq!(events[3]["event"], "open");
@@ -168,3 +168,84 @@ fn the_focused_field_is_reported_to_a_keyboard_in_utf16_units() {
     assert_eq!(field.marked, None, "a key ends the composition");
 }
 
+
+#[test]
+fn a_finger_that_scrolls_marks_no_row_as_hovered_and_taps_nothing() {
+    let tapped = Rc::new(RefCell::new(Vec::new()));
+    let log = tapped.clone();
+    let mut panel = screen(
+        include_str!("../../../examples/panel/Panel.inui"),
+        include_bytes!("../../../examples/panel/data.json"),
+    )
+    .on_event(move |line| {
+        let event: Value = serde_json::from_str(line).unwrap();
+        log.borrow_mut().push(event["key"].as_str().unwrap().to_owned());
+    });
+    let mut show = |inputs: &[Input]| {
+        let mut hover = None;
+        panel.frame(376., 192., 2., inputs, &mut |source| {
+            hover = source
+                .records
+                .iter()
+                .find(|r| r.color == 0x354d77ff)
+                .map(|r| r.rect);
+        })
+        .unwrap();
+        hover
+    };
+    let finger = |dy| Input::FingerScroll {
+        x: 80.,
+        y: 240.,
+        dx: 0.,
+        dy,
+    };
+    assert_eq!(show(&[]), None);
+    // A finger touches a row and drags. The list scrolls, no row is marked as
+    // hovered, and the touch is no tap when the finger lifts: the release
+    // hovers nothing either.
+    assert_eq!(show(&[Input::PressDown(80., 240.), finger(40.)]), None);
+    assert_eq!(show(&[Input::PressUp(80., 240.)]), None);
+    assert!(tapped.borrow().is_empty(), "a drag that scrolls taps nothing");
+    // The drag moved the list as a wheel at the same place moves it: the row
+    // that was second is now under the point a tap names.
+    show(&[Input::Tap(80., 160.)]);
+    assert_eq!(&*tapped.borrow(), &["results[1]"]);
+    // A wheel keeps the row under the pointer hovered, as it does on a Mac.
+    assert!(show(&[Input::Scroll { x: 80., y: 240., dx: 0., dy: 40. }]).is_some());
+    // A finger that holds a row hovers it, and the view clears that row when
+    // the finger lifts.
+    show(&[Input::Hover(None)]);
+    show(&[Input::PressDown(80., 240.), Input::PressUp(80., 240.)]);
+    assert!(show(&[]).is_some(), "the row a finger holds stays hovered");
+    assert_eq!(show(&[Input::Hover(None)]), None);
+}
+
+#[test]
+fn enter_presses_the_button_that_had_the_focus_when_enter_and_tab_come_together() {
+    let source = r#"div
+  button #first @click="one" w-full h-10
+    "One"
+  button #second @click="two" w-full h-10
+    "Two"
+"#;
+    let mut bar = screen(source, b"{}");
+    let lines = Rc::new(RefCell::new(Vec::new()));
+    let log = lines.clone();
+    bar = bar.on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    let focused = |bar: &ScreenFrames| bar.accessibility().iter().find(|control| control.focused).map(|control| control.path.clone());
+    bar.frame(300., 100., 1., &[], &mut |_| {}).unwrap();
+    assert!(focused(&bar).is_none(), "no control has the focus of the keyboard before a move");
+    bar.frame(300., 100., 1., &[Input::Key(Key::Tab)], &mut |_| {}).unwrap();
+    let first = focused(&bar);
+    assert!(first.is_some(), "Tab gives the first button the focus of the keyboard");
+    // Enter and Tab arrive in one batch: the button that had the focus is
+    // pressed on the screen it had the focus on, and the ring moves on.
+    bar.frame(300., 100., 1., &[Input::Key(Key::Enter), Input::Key(Key::Tab)], &mut |_| {}).unwrap();
+    let events = lines.borrow();
+    assert_eq!(
+        events.iter().filter(|line| line["type"] == "event").map(|line| line["event"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["one"]
+    );
+    assert!(events.iter().all(|line| line["key"] != "enter"), "Enter is not a key for the program while it presses a control: {events:?}");
+    assert_ne!(focused(&bar), first, "the ring moves on to the second button");
+}

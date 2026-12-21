@@ -1,0 +1,3 @@
+# A component that passes its own prop on to the component it includes.
+vstack gap-1
+  include badge.crepus label={label}

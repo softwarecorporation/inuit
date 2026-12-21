@@ -14,7 +14,10 @@ use std::rc::Rc;
 use inuit::ScreenFrames;
 use inuit_core::scratch::Scratch;
 use inuit_core::{ReadError, read_view_ir};
+#[cfg(target_os = "android")]
 use inuit_gpu::ANativeWindow;
+#[cfg(not(target_os = "android"))]
+use crate::tests::ANativeWindow;
 
 use crate::interface::{BAD_DATA, DRAWN, Event, Font, Fonts, UNCHANGED};
 use crate::screen::{Kept, Screen};
@@ -86,15 +89,10 @@ pub(crate) fn frame_of(pointer: *mut Screen) -> i32 {
     if outermost {
         for ended in ENDED.with_borrow_mut(std::mem::take) {
             // SAFETY: the pointer was made by `Box::into_raw` for a screen of Inuit, and it is released once, here.
-            unsafe { Box::from_raw(ended) }.release();
+            drop(unsafe { Box::from_raw(ended) });
         }
     }
     drawn as i32
-}
-
-/// True while a frame is being drawn on this thread.
-pub(crate) fn drawing() -> bool {
-    DRAWING.with(|drawing| drawing.get() != 0)
 }
 
 /// Ends the screen a pointer names, as `inuit_android_detach` does. No event is
@@ -107,7 +105,7 @@ pub(crate) fn end_of(pointer: *mut Screen) {
     let drawing = DRAWING.with(Cell::get);
     if drawing == 0 {
         // SAFETY: the pointer was made by `Box::into_raw` for a screen of Inuit, and it is released once, here.
-        unsafe { Box::from_raw(pointer) }.release();
+        drop(unsafe { Box::from_raw(pointer) });
     } else {
         ENDED.with_borrow_mut(|ended| ended.push(pointer));
     }

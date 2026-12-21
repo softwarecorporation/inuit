@@ -279,10 +279,15 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private var controls: List<Child> = emptyList()
 
     /** The number of the virtual child of each control on the screen. A control
-     * keeps its number while it is on the screen, and a number is never given
-     * to another control: an element the screen reader kept from an earlier
-     * frame stands for the same control or for none. */
+     * keeps its number while the screen draws a control with the same path and
+     * the same name, and a number is never given to another control: an
+     * element the screen reader kept from an earlier frame stands for the same
+     * control or for none. A path that now holds a control with another name
+     * is another control. */
     private val numbers = HashMap<String, Int>()
+
+    /** What a control is known by in that map: its path and its name. */
+    private fun number(control: Control) = control.path + "\n" + control.name
 
     /** The number the next control gets, which no control had before. */
     private var nextNumber = 1
@@ -326,8 +331,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         val screen = handle
         val fresh = if (screen == 0L) emptyList() else read(nativeControls(screen))
         if (fresh == controls.map { it.control }) return
-        controls = fresh.map { control -> Child(numbers.getOrPut(control.path) { nextNumber++ }, control) }
-        numbers.keys.retainAll(fresh.mapTo(HashSet()) { it.path })
+        controls = fresh.map { control -> Child(numbers.getOrPut(number(control)) { nextNumber++ }, control) }
+        numbers.keys.retainAll(fresh.mapTo(HashSet(), ::number))
         if (child(focusedChild) == null) clearAccessibilityFocus()
         if (child(hoveredChild) == null) hoverLeave()
         if (!accessibility.isEnabled) return
@@ -433,19 +438,24 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         return when (action) {
             AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> requestAccessibilityFocus(number)
             AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> number == focusedChild && clearAccessibilityFocus()
-            AccessibilityNodeInfo.ACTION_CLICK -> activate(child.control) && sendEvent(number, AccessibilityEvent.TYPE_VIEW_CLICKED)
+            // What is returned says whether the control was activated. The event that says it was clicked is sent after, and the screen reader is told nothing when the system takes no event.
+            AccessibilityNodeInfo.ACTION_CLICK -> activate(child.control).also { if (it) sendEvent(number, AccessibilityEvent.TYPE_VIEW_CLICKED) }
             else -> false
         }
     }
 
     /** Activates a control as a tap on it does: the next frame presses it, and
      * the keyboard comes up when an input gives a field the focus, as it does
-     * after a tap on one. Returns false when the screen has no such control
+     * after a tap on one. The view takes the input focus of Android for that,
+     * as it does for a touch. Returns false when the screen has no such control
      * anymore or it is disabled. */
     private fun activate(control: Control): Boolean {
         val screen = handle
         if (screen == 0L || !nativeActivate(screen, control.path)) return false
-        if (control.role == "input") tapped = true
+        if (control.role == "input") {
+            requestFocus()
+            tapped = true
+        }
         draw()
         return true
     }

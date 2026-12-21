@@ -149,3 +149,104 @@ fn marked_text_is_shown_underlined_until_it_is_confirmed() {
     assert_eq!(fields.apply(&Input::Key(Key::Backspace)).unwrap(), None, "the composed `x` goes with the backspace, leaving the reported text");
     assert_eq!(fields.apply(&Input::Key(Key::Backspace)).unwrap().map(|change| change.value), Some("n你ha".into()));
 }
+
+#[test]
+fn the_keyboard_of_a_phone_replaces_a_range_and_sets_a_selection_in_utf16_units() {
+    use inuit_window::{Frames, Input};
+    let (mut host, ir) = host();
+    let mut context = json!({ "query": "a😀b", "results": [] });
+    let bound = bytes(&context);
+    let frame = host.frame(&ir, &bound, 400.0, 100.0, 2.0).unwrap();
+    let mut fields = Fields::new();
+    let index = frame.screen.nodes.iter().position(|node| node.kind == inuit_core::tree::Kind::Input).unwrap() as u32;
+    let rect = frame.layout.nodes[index as usize].rect;
+    assert!(fields.focus(&frame, rect.x + 10.0, rect.y + rect.h / 2.0));
+    // The keyboard replaces the second and third units, which the smiley takes,
+    // and the caret stands after what it wrote: after `a你` are two units.
+    assert_eq!(
+        fields.apply(&Input::Replace { range: 1..3, text: "你".into() }).unwrap().map(|change| change.value),
+        Some("a你b".into())
+    );
+    assert_eq!((fields.field().unwrap().caret, fields.field().unwrap().anchor), (2, 2));
+    // It then selects from the first unit to the end of the text, as a long
+    // press on a word does, and that is reported as no change.
+    assert_eq!(fields.apply(&Input::Select { caret: 3, anchor: 1 }), Ok(None));
+    let field = fields.field().unwrap();
+    assert_eq!((field.text, field.caret, field.anchor), ("a你b".into(), 3, 1));
+    // A range that runs backwards and past the end names the characters
+    // between its ends, each taken as the nearest one.
+    assert_eq!(
+        fields.apply(&Input::Replace { range: 9..2, text: String::new() }).unwrap().map(|change| change.value),
+        Some("a你".into())
+    );
+    fields.bind(&mut context);
+    assert_eq!(context["query"], "a你", "the text is written where the field is bound");
+    assert_eq!(context["inuit"]["fields"]["search"], json!({ "caret": 4, "anchor": 4 }), "and the reader is told the caret in bytes: the selection went with what it covered");
+    drop(frame);
+    let bound = bytes(&context);
+    let frame = host.frame(&ir, &bound, 400.0, 100.0, 2.0).unwrap();
+    let tree = inuit::tree_json(&frame);
+    let input = input_of(&tree);
+    assert_eq!(input["text"], "a你", "the field shows what the keyboard wrote");
+
+    // A view that answers the keyboard takes the same inputs with a frame.
+    let lines = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = lines.clone();
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut bar = inuit::ScreenFrames::new(inuit::Host::new(font.to_vec(), 0).unwrap(), BAR, &bytes(&json!({ "query": "a😀b", "results": [] })))
+        .unwrap()
+        .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    bar.frame(
+        400.0,
+        100.0,
+        2.0,
+        &[
+            Input::Replace { range: 0..4, text: "文件".into() },
+            Input::Select { caret: 0, anchor: 2 },
+        ],
+        &mut |_| {},
+    )
+    .unwrap();
+    let field = Frames::field(&bar).unwrap();
+    assert_eq!((field.text, field.caret, field.anchor), ("文件".into(), 0, 2));
+    assert_eq!(lines.borrow().len(), 1, "the replacement is reported once and the selection not at all: {:?}", lines.borrow());
+    assert_eq!(lines.borrow()[0]["change"], "文件");
+}
+
+#[test]
+fn a_view_applies_one_input_at_once_and_reads_the_field_back_before_the_frame() {
+    use inuit_window::{Frames, Input, Key};
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let lines = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = lines.clone();
+    let data = || bytes(&json!({ "query": "a😀b", "results": [] }));
+    let mut bar = inuit::ScreenFrames::new(inuit::Host::new(font.to_vec(), 0).unwrap(), BAR, &data())
+        .unwrap()
+        .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    let show = |bar: &mut inuit::ScreenFrames, input: &[Input]| bar.frame(400.0, 100.0, 2.0, input, &mut |_| {}).unwrap();
+    show(&mut bar, &[]);
+    assert!(!bar.needs_frame());
+    // A tap needs the drawn screen and is refused, and nothing is left for a frame to do.
+    let refused = bar.apply(&Input::Tap(10.0, 10.0)).unwrap_err();
+    assert!(refused.contains("needs the drawn screen"), "{refused}");
+    assert!(!bar.needs_frame());
+    // The keyboard replaces a range and asks for the field before any frame is drawn.
+    bar.apply(&Input::Replace { range: 1..3, text: "你".into() }).unwrap();
+    let field = Frames::field(&bar).unwrap();
+    assert_eq!((field.text, field.caret, field.anchor), ("a你b".into(), 2, 2), "the keyboard reads what it just wrote");
+    bar.apply(&Input::Select { caret: 3, anchor: 1 }).unwrap();
+    let field = Frames::field(&bar).unwrap();
+    assert_eq!((field.caret, field.anchor), (3, 1));
+    assert!(bar.needs_frame(), "a frame must show what the keyboard did");
+    assert_eq!(lines.borrow().len(), 1, "the replacement is reported once, as a frame reports it, and the selection not at all");
+    assert_eq!(lines.borrow()[0]["change"], "a你b");
+    // The frame that follows shows the field and does not apply the input again.
+    show(&mut bar, &[]);
+    assert_eq!(Frames::field(&bar).unwrap().text, "a你b");
+    assert!(!bar.needs_frame());
+    // A key is applied the same way, and reports its change.
+    bar.apply(&Input::Key(Key::Backspace)).unwrap();
+    assert_eq!(Frames::field(&bar).unwrap().text, "a", "the selection went with the backspace");
+    assert_eq!(lines.borrow().len(), 2);
+    assert_eq!(lines.borrow()[1]["change"], "a");
+}

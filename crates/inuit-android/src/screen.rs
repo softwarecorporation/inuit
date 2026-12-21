@@ -17,12 +17,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use inuit_gpu::{Outcome, Presenter};
+#[cfg(target_os = "android")]
+use inuit_gpu::{ANativeWindow, Outcome, Presenter};
+#[cfg(not(target_os = "android"))]
+use crate::tests::{ANativeWindow, Outcome, Presenter};
 use inuit::ScreenHandle;
 use inuit_core::edit::Move;
 use inuit_window::{Frames, Input, Key};
-
-use inuit_gpu::ANativeWindow;
 
 /// The caret and the start of the selection of a field, in UTF-16 units from
 /// the start of its text, and where the text an input method is composing in it
@@ -75,7 +76,8 @@ impl Kept {
 
     /// Gives the screen the surface of `window`, which is kept alive until the
     /// screen is parked again or dropped.
-    pub fn attach(self, window: *mut ANativeWindow) -> Result<Screen, String> {
+    pub fn attach(mut self, window: *mut ANativeWindow) -> Result<Screen, String> {
+        self.changed();
         Ok(Screen { presenter: Presenter::new(window)?, kept: self })
     }
 
@@ -251,14 +253,6 @@ impl Screen {
         self.kept.ended.set(true);
     }
 
-    /// Ends the screen. The surface is let go on a thread of its own, so that
-    /// the thread of the program does not wait for the graphics processor.
-    pub fn release(self) {
-        let Self { presenter, kept } = self;
-        presenter.retire();
-        drop(kept);
-    }
-
     /// Gives the surface a new size. The swapchain is made again for it when
     /// the screen is next drawn.
     pub fn set_frame(&mut self) {
@@ -337,11 +331,10 @@ impl Screen {
     /// Takes the surface away and keeps the screen, with its data, the text of
     /// its fields and their focus, for another surface of the same view.
     pub fn park(self) -> Kept {
-        let Self { presenter, kept } = self;
-        // The queue may still be drawing: the surface is let go when it has
-        // finished, on a thread of its own.
-        presenter.retire();
-        kept
+        // VK_KHR_android_surface allows only one surface per window. As on
+        // detach, drop the presenter here: its destructor waits for the device
+        // and destroys the swapchain and surface before the view can reuse it.
+        self.kept
     }
 
     /// Hands the surface the picture of a frame that was drawn, and draws the
@@ -405,6 +398,10 @@ impl Screen {
         !self.kept.ended.get() && !self.kept.failed && (self.kept.dirty() || self.presenter.busy())
     }
 
+    pub fn failed(&self) -> bool {
+        self.kept.failed
+    }
+
     /// Reports a frame that failed. Nothing is tried again until something
     /// changes, and then the screen is drawn again.
     fn fail(&mut self, error: String) -> bool {
@@ -412,5 +409,67 @@ impl Screen {
         self.kept.dirty = true;
         self.kept.failed = true;
         false
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+
+    /// A screen reader reads the controls of the last drawing, and presses a
+    /// button or an input by its path.
+    #[test]
+    fn the_screen_reader_reads_the_controls_and_presses_a_button_or_an_input() {
+        let lines = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = Rc::clone(&lines);
+        let font = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let screen = inuit::ScreenFrames::new(
+            host,
+            include_str!("../../../examples/phone/shared/PairingScreen.inui"),
+            include_bytes!("../../../examples/phone/shared/pairing.json"),
+        )
+        .unwrap()
+        .on_event(move |line| sink.borrow_mut().push(line.to_owned()));
+        let handle = screen.handle();
+        let mut kept = Kept::new(2.0, Box::new(screen), handle, Rc::new(Cell::new(false))).unwrap();
+        // Nothing was drawn yet, so there is nothing to read or to press.
+        assert_eq!(kept.controls(), "[]");
+        assert!(!kept.activate("screen/#0/#0/#7"));
+
+        kept.frames.frame(390., 760., 2., &[], &mut |_| {}).unwrap();
+        let list = serde_json::from_str::<serde_json::Value>(&kept.controls()).unwrap();
+        let list = list.as_array().unwrap();
+        let read = |at: usize, field: &str| list[at][field].clone();
+        let paths = |role: &str| {
+            list.iter()
+                .filter(|control| control["role"] == role)
+                .map(|control| control["path"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        // Every button, input and text outside a control is listed, and a text inside one is not.
+        assert_eq!(paths("input"), ["screen/#0/#0/#4", "screen/#0/#0/#6"]);
+        assert_eq!(paths("button"), ["screen/#0/#0/#7", "screen/#0/#0/#8"]);
+        assert_eq!(paths("text"), ["screen/#0/#0/#0", "screen/#0/#0/#1", "screen/#0/#0/#2", "screen/#0/#0/#3", "screen/#0/#0/#5"]);
+        // The name of a button joins the text inside it, and an input is named by its placeholder.
+        assert_eq!(read(7, "name"), "Pair Check Atlas's code and pair");
+        assert!(read(4, "name").as_str().unwrap().starts_with("192.168.1.5"));
+        assert_eq!(read(4, "focused"), true);
+        assert_eq!(read(4, "value"), "");
+        assert_eq!((read(4, "rect").as_array().unwrap().len(), read(6, "disabled").as_bool()), (4, Some(false)));
+
+        // A text, a control that is gone and a control that is disabled are not pressed.
+        assert!(!kept.activate("screen/#0/#0/#0"));
+        assert!(!kept.activate("screen/#0/#0/missing"));
+        assert!(kept.activate("screen/#0/#0/#7"));
+        kept.frames.frame(390., 760., 2., &[], &mut |_| {}).unwrap();
+        assert_eq!(lines.take(), [r##"{"event":"pair","key":"#7","path":"screen/#0/#0/#7","type":"event"}"##]);
+
+        kept.set_data(br#"{"status":"Draft menu for Saturday","tea":"","dessert":"","pairing":true,"buttonTitle":"Pair"}"#).unwrap();
+        kept.frames.frame(390., 760., 2., &[], &mut |_| {}).unwrap();
+        let list = serde_json::from_str::<serde_json::Value>(&kept.controls()).unwrap();
+        assert_eq!(list[7]["disabled"], true);
+        assert!(!kept.activate("screen/#0/#0/#7"));
+        assert!(lines.borrow().is_empty());
     }
 }

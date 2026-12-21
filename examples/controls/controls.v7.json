@@ -1,0 +1,8 @@
+{"version":7,"root":[
+  {"kind":"stack","axis":"row","style":{"id":"row","width":200,"height":40,"overflowHidden":true},"children":[
+    {"kind":"button","style":{"id":"open","width":100,"height":32,"padding":4},"onClick":"open","children":[
+      {"kind":"text","content":" Open"},{"kind":"text","content":"file"}]},
+    {"kind":"button","disabled":true,"label":"Locked","style":{"id":"locked","width":100,"height":32,"padding":4},"onClick":"locked"}
+  ]},
+  {"kind":"input","placeholder":"Search","bind":"query","style":{"id":"search","width":160,"height":32,"paddingVertical":4}}
+]}

@@ -29,7 +29,7 @@ extern crate alloc;
 
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
-use inuit_core::tree::Family;
+use inuit_core::tree::{Family, Style};
 use ttf_parser::gpos::{PairAdjustment, PositioningSubtable, ValueRecord};
 use ttf_parser::opentype_layout::LayoutTable;
 use ttf_parser::GlyphId;
@@ -444,6 +444,21 @@ pub fn layout_with_fallbacks<'a>(
     max_width: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
+    layout_lines(face, fallbacks, text, px, max_width, None, 0, scratch)
+}
+
+/// Measures a node with the resolved line height and visible line limit.
+pub fn layout_styled<'a>(
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, style: &Style,
+    max_width: f32, scratch: &mut Scratch<'a>,
+) -> Result<TextLayout<'a>, Full> {
+    layout_lines(face, fallbacks, text, style.font_size, max_width, style.line_height, style.line_clamp, scratch)
+}
+
+fn layout_lines<'a>(
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, max_width: f32,
+    height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>,
+) -> Result<TextLayout<'a>, Full> {
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
@@ -517,6 +532,7 @@ pub fn layout_with_fallbacks<'a>(
     for index in 0..shaped.len() {
         let item = shaped.as_slice()[index];
         if item.newline {
+            shaped.as_mut_slice()[index].line = line;
             widest = widest.max(ink);
             ink = 0.0;
             line += 1;
@@ -585,10 +601,50 @@ pub fn layout_with_fallbacks<'a>(
     }
     widest = widest.max(ink);
 
-    let line_height = face.line_height() * px;
-    let ascent = face.ascent() * px;
-    let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, shaped.len())?;
-    for item in shaped.into_slice() {
+    let natural = face.line_height() * px;
+    let line_height = height.unwrap_or(natural);
+    let ascent = face.ascent() * px + (line_height - natural) * 0.5;
+    let mut visible = shaped.len();
+    let mut suffix = None;
+    if clamp > 0 && (line >= clamp || (line + 1 == clamp && ink > max_width + FITS)) {
+        line = clamp - 1;
+        visible = shaped.as_slice().partition_point(|item| item.line < line);
+        let (before, last) = shaped.as_mut_slice().split_at_mut(visible);
+        widest = before.iter().filter(|item| !item.space && !item.newline)
+            .map(|item| item.x + item.advance).fold(0.0, f32::max);
+        let ellipsis = face.glyph('…');
+        let (mark, count) = if ellipsis == 0 { (face.glyph('.'), 3) } else { (ellipsis, 1) };
+        let advance = face.advance(mark) * px;
+        let step = if count == 1 { advance } else { advance + face.kerning(mark, mark) * px };
+        let width = advance + (count - 1) as f32 * step;
+        let mut end = 0.0;
+        // Fill the last line up to the marker, even if wrapping moved the
+        // next word whole. Replace the last kept glyph's old pair adjustment.
+        let mut x = 0.0;
+        for (i, item) in last.iter_mut().enumerate() {
+            if item.newline || x + width > max_width + FITS { break; }
+            item.line = line;
+            item.x = x;
+            if !item.space {
+                let advance = if item.fallback == 0 {
+                    face.advance(item.glyph) + face.kerning(item.glyph, mark)
+                } else {
+                    fallbacks[usize::from(item.fallback - 1)].advance(item.glyph)
+                };
+                let next = x + advance * px;
+                if next + width > max_width + FITS { break; }
+                visible = before.len() + i + 1;
+                end = next;
+            }
+            x += item.advance;
+        }
+        if width <= max_width + FITS {
+            suffix = Some((mark, count, end, step));
+            widest = widest.max(end + width);
+        }
+    }
+    let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.1))?;
+    for item in shaped.as_slice().iter().take(visible) {
         if item.space || item.newline {
             continue;
         }
@@ -597,11 +653,22 @@ pub fn layout_with_fallbacks<'a>(
             Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline: item.line as f32 * line_height + ascent },
         )?;
     }
+    if let Some((glyph, count, end, step)) = suffix {
+        let baseline = line as f32 * line_height + ascent;
+        for i in 0..count {
+            glyphs.push(scratch, Placed { glyph, fallback: 0, x: end + i as f32 * step, baseline })?;
+        }
+    }
     Ok(TextLayout { width: widest, min_width, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice() })
 }
 
 /// Something that measures text for the layout engine.
 pub trait TextMeasurer {
+    /// Measures a node. Plain text probes still use `measure`.
+    fn measure_styled<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        self.measure(text, style.font_size, style.font_weight, style.family, room, scratch)
+    }
+
     /// Lays out text of `px` device pixels per em in the weight `weight` and
     /// the family `family`.
     fn measure<'a>(
@@ -624,6 +691,10 @@ pub trait TextMeasurer {
 pub struct SingleFace<'a, 'f>(pub &'f Face<'a>);
 
 impl TextMeasurer for SingleFace<'_, '_> {
+    fn measure_styled<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        layout_styled(self.0, &[], text, style, room, scratch)
+    }
+
     fn measure<'a>(
         &mut self,
         text: &str,
@@ -748,6 +819,30 @@ mod tests {
 
     fn font() -> Face<'static> {
         Face::new(FONT, 0, 400).unwrap()
+    }
+
+    #[test]
+    fn a_font_without_an_ellipsis_reserves_three_dots() {
+        let original = font();
+        let dot = original.glyph('.');
+        let mut bytes = FONT.to_vec();
+        let cmap = original.face.raw_face().table_records.into_iter()
+            .find(|r| r.tag == ttf_parser::Tag::from_bytes(b"cmap")).unwrap();
+        // A format 6 Unicode map with only the period from the original face.
+        let table = &mut bytes[cmap.offset as usize..];
+        for (out, value) in table.chunks_exact_mut(2).zip([0, 1, 3, 1, 0, 12, 6, 12, 0, 46, 1, dot]) {
+            out.copy_from_slice(&value.to_be_bytes());
+        }
+        let face = Face::new(&bytes, 0, 400).unwrap();
+        assert_eq!((face.glyph('…'), face.glyph('.')), (0, dot));
+        let mut buffer = [0; 4096];
+        let mut scratch = Scratch::new(&mut buffer);
+        let dots = layout(&face, "...", 16., f32::INFINITY, &mut scratch).unwrap();
+        let style = Style { line_clamp: 1, font_size: 16., ..Style::plain_text(1.) };
+        let cut = layout_styled(&face, &[], "\n.", &style, dots.width, &mut scratch).unwrap();
+        assert_eq!(cut.lines, 1);
+        assert_eq!(cut.glyphs, dots.glyphs);
+        assert!((cut.width - dots.width).abs() < 0.01);
     }
 
     #[test]

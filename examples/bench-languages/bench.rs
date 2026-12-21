@@ -1,6 +1,31 @@
+mod data;
+mod edit;
+mod springs;
+
+use inuit_core::scratch::Scratch;
 use inuit_scene::DrawRecord;
 use inuit_soft::{Target, coverage, distance, paint};
+use inuit_text::{Face, MaskPage, SingleFace};
 use std::{hint::black_box, time::Instant};
+
+// Native static libraries at b77db352 leave these memory primitives to
+// the host. All addresses point into the caller's input, scratch or output.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn load8(p: *const u8) -> u64 {
+    unsafe { p.read() as u64 }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn store8(p: *mut u8, value: u64) {
+    unsafe { p.write(value as u8) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn load64(p: *const u64) -> u64 {
+    unsafe { p.read_unaligned() }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn store64(p: *mut u64, value: u64) {
+    unsafe { p.write_unaligned(value) }
+}
 
 #[repr(C)]
 struct Point {
@@ -15,17 +40,23 @@ struct Shape {
 }
 unsafe extern "C" {
     fn zig_points(p: *const Point, n: usize, shapes: *const Shape, out: *mut u64);
-    fn zig_paint(records: *const DrawRecord, n: usize, pixels: *mut u32);
+    fn zig_paint(
+        records: *const DrawRecord,
+        n: usize,
+        pixels: *mut u32,
+        masks: *const u8,
+        side: usize,
+    );
 }
 
-fn inputs() -> (Vec<Shape>, Vec<Point>) {
+fn inputs(count: usize) -> (Vec<Shape>, Vec<Point>) {
     let mut state = 177013u32;
     let mut random = || {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
         (state >> 8) as f32 / 16777216.0
     };
     let mut shapes = Vec::new();
-    let mut points = Vec::with_capacity(10_000_000);
+    let mut points = Vec::with_capacity(count);
     for shape in 0..1024u32 {
         let x = (shape % 17) as f32 - 8.75;
         let y = (shape % 37) as f32 - 16.375;
@@ -42,7 +73,7 @@ fn inputs() -> (Vec<Shape>, Vec<Point>) {
             radii,
         });
     }
-    for i in 0..10_000_000 {
+    for i in 0..count {
         let shape = (random() * 1024.) as u32;
         let [x, y, w, h] = shapes[shape as usize].rect;
         let (x, y) = match i % 32 {
@@ -77,9 +108,20 @@ fn batch(zig: bool, points: &[Point], shapes: &[Shape], out: &mut [u64]) {
     }
 }
 
-fn draw(zig: bool, records: &[DrawRecord], pixels: &mut [u32]) {
+const SIDE: usize = 256;
+const MASKS: &[u8] = include_bytes!("companion.masks");
+
+fn draw(zig: bool, records: &[DrawRecord], pages: &[MaskPage], pixels: &mut [u32]) {
     if zig {
-        unsafe { zig_paint(records.as_ptr(), records.len(), pixels.as_mut_ptr()) }
+        unsafe {
+            zig_paint(
+                records.as_ptr(),
+                records.len(),
+                pixels.as_mut_ptr(),
+                MASKS.as_ptr(),
+                SIDE,
+            )
+        }
     } else {
         let bytes = unsafe {
             std::slice::from_raw_parts_mut(
@@ -89,7 +131,7 @@ fn draw(zig: bool, records: &[DrawRecord], pixels: &mut [u32]) {
         };
         paint(
             records,
-            &[],
+            pages,
             &[],
             &mut Target {
                 pixels: bytes,
@@ -101,82 +143,230 @@ fn draw(zig: bool, records: &[DrawRecord], pixels: &mut [u32]) {
     }
 }
 
-fn main() {
-    let records: [DrawRecord; 6] = include!("records.rs");
-    let (shapes, points) = inputs();
-    let mut expected = vec![0; points.len()];
-    let mut out = vec![u64::MAX; points.len()];
-    batch(false, &points, &shapes, &mut expected);
-    batch(true, &points, &shapes, &mut out);
-    let diff = |mask| {
-        expected
-            .iter()
-            .zip(&out)
-            .filter(|(a, b)| (*a ^ *b) & mask != 0)
-            .count()
-    };
-    println!(
-        "points={} distance_bit_mismatches={} coverage_mismatches={}",
-        points.len(),
-        diff(0xffffffff00000000u64),
-        diff(0xffffffffu64)
-    );
-    assert!(out == expected);
-    let mut image = vec![0; 780 * 1688];
-    let mut pixels = image.clone();
-    draw(false, &records, &mut image);
-    draw(true, &records, &mut pixels);
-    println!(
-        "rectangles={} pixels={} different_pixels={} nonzero={}",
-        records.len(),
-        image.len(),
-        image.iter().zip(&pixels).filter(|(a, b)| a != b).count(),
-        image.iter().filter(|v| **v != 0).count()
-    );
-    assert!(image == pixels && image.iter().any(|&v| v != 0));
-    let mut samples = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
-    for round in 0..12 {
-        for lang in [round % 2, 1 - round % 2] {
-            let zig = lang == 1;
-            out.fill(u64::MAX);
-            let start = Instant::now();
-            batch(
-                zig,
-                black_box(&points),
-                black_box(&shapes),
-                black_box(&mut out),
-            );
-            let pts = start.elapsed().as_secs_f64() * 1000.;
-            assert!(out == expected);
-            pixels.fill(0);
-            let start = Instant::now();
-            for _ in 0..100 {
-                draw(zig, black_box(&records), black_box(&mut pixels));
-                black_box(&pixels);
-            }
-            let frames = start.elapsed().as_secs_f64() * 1000.;
-            assert!(pixels == image);
+const LANGS: [&str; 3] = ["Rust", "Zig", "Inauguration"];
+
+fn rounds(
+    n: usize,
+    name: &str,
+    languages: usize,
+    mut measure: impl FnMut(usize) -> (f64, usize),
+) -> String {
+    let mut samples = vec![vec![0.; n]; 3];
+    for round in 0..n {
+        for offset in 0..languages {
+            let lang = (round + offset) % languages;
+            let (ms, differences) = measure(lang);
             println!(
-                "{} round={} points_ms={pts:.4} paint_ms={frames:.4}",
-                ["Rust", "Zig"][lang],
+                "{name} {} round={} ms={ms:.4} differences={differences}",
+                LANGS[lang],
                 round + 1
             );
-            samples[0][lang].push(pts);
-            samples[1][lang].push(frames);
+            assert_eq!(differences, 0);
+            samples[lang][round] = ms;
         }
     }
-    for (case, mut times) in ["points", "paint"].into_iter().zip(samples) {
-        for t in &mut times {
-            t.sort_by(f64::total_cmp);
-        }
-        for (lang, t) in ["Rust", "Zig"].into_iter().zip(&times) {
+    let mut row = format!("| {name} |");
+    for (lang, t) in samples.iter_mut().enumerate() {
+        t.sort_by(f64::total_cmp);
+        if lang < languages {
             println!(
-                "{case} {lang} min={:.4} median={:.4} max={:.4} ms relative={:.3}",
+                "{name} {} min={:.4} median={:.4} max={:.4} ms",
+                LANGS[lang],
                 t[0],
-                (t[5] + t[6]) / 2.,
-                t[11],
-                t[0] / times[0][0]
+                (t[(n - 1) / 2] + t[n / 2]) / 2.,
+                t[n - 1]
             );
         }
     }
+    for (lang, t) in samples.iter().enumerate() {
+        if lang < languages {
+            row.push_str(&format!(" {:.2} ms ({:.2}×) |", t[0], t[0] / samples[0][0]));
+        } else if lang == 2 {
+            row.push_str(" — `in: .in: unknown type in fn half_width parameter w` |");
+        } else {
+            row.push_str(" — No layout port |");
+        }
+    }
+    row
+}
+
+fn checked<T: Copy + Eq>(
+    n: usize,
+    name: &str,
+    languages: usize,
+    count: usize,
+    poison: T,
+    mut run: impl FnMut(usize, &mut [T]),
+) -> String {
+    let mut expected = vec![poison; count];
+    run(0, &mut expected);
+    assert!(expected.iter().any(|&v| v != poison));
+    let mut out = vec![poison; count];
+    rounds(n, name, languages, |lang| {
+        out.fill(poison);
+        let start = Instant::now();
+        run(lang, black_box(&mut out));
+        let ms = start.elapsed().as_secs_f64() * 1000.;
+        let differences = expected.iter().zip(&out).filter(|(a, b)| a != b).count();
+        (ms, differences)
+    })
+}
+
+fn layout(n: usize, frames: usize) -> String {
+    let mut arena = vec![0; 4 << 20];
+    let screen = inuit_core::read_view_ir(
+        include_bytes!("companion.ir"),
+        Some(include_bytes!("../companion/context.json")),
+        2.,
+        &mut Scratch::new(&mut arena),
+    )
+    .unwrap();
+    assert_eq!(screen.nodes.len(), 37);
+    let face = Face::new(include_bytes!("../fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut memory = vec![0; 4 << 20];
+    checked(
+        n,
+        &format!("37-node layout × {frames}"),
+        1,
+        37 * frames,
+        [u32::MAX; 4],
+        |_, out| {
+            for frame in out.chunks_exact_mut(37) {
+                let layout = inuit_layout::layout(
+                    black_box(&screen),
+                    780.,
+                    1688.,
+                    &mut SingleFace(&face),
+                    &mut Scratch::new(&mut memory),
+                )
+                .unwrap();
+                for (node, dest) in layout.nodes.iter().zip(frame) {
+                    let r = node.rect;
+                    *dest = [r.x, r.y, r.w, r.h].map(f32::to_bits);
+                }
+            }
+        },
+    )
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    let n: usize = args[1].parse().expect("rounds: 1–12");
+    let percent: usize = args[2].parse().expect("work percentage: 1–100");
+    assert!((1..=12).contains(&n) && (1..=100).contains(&percent));
+    let rects: [DrawRecord; 6] = include!("records.rs");
+    let bytes = include_bytes!("companion.records");
+    assert_eq!(bytes.len() % 64, 0);
+    // All bit patterns are valid in the sixteen words of a DrawRecord.
+    let records: Vec<DrawRecord> = bytes
+        .chunks_exact(64)
+        .map(|b| unsafe { b.as_ptr().cast::<DrawRecord>().read_unaligned() })
+        .collect();
+    assert_eq!(MASKS.len() % (SIDE * SIDE), 0);
+    let pages: Vec<_> = MASKS
+        .chunks_exact(SIDE * SIDE)
+        .map(|pixels| MaskPage {
+            width: SIDE as u32,
+            height: SIDE as u32,
+            pixels,
+        })
+        .collect();
+    assert!(
+        records
+            .iter()
+            .all(|r| r.op == 1 || (r.op == 2 && (r.extra as usize) < pages.len()))
+    );
+    assert!(records.iter().filter(|r| r.op == 1).eq(&rects));
+    let mut plain = vec![0; 780 * 1688];
+    let mut full = plain.clone();
+    draw(false, &rects, &pages, &mut plain);
+    draw(false, &records, &pages, &mut full);
+    let ink = plain.iter().zip(&full).filter(|(a, b)| a != b).count();
+    assert!(ink > 0);
+    println!(
+        "records={} pages={} glyph_pixels={ink}",
+        records.len(),
+        pages.len()
+    );
+    let paint_row = |name: &str, scene: &[DrawRecord]| {
+        checked(
+            n,
+            &format!("{name} × {percent}"),
+            2,
+            780 * 1688,
+            0,
+            |lang, pixels| {
+                for _ in 0..percent {
+                    draw(lang == 1, black_box(scene), &pages, black_box(pixels));
+                    black_box(&*pixels);
+                }
+            },
+        )
+    };
+    let bindings = checked(
+        n,
+        &format!("Companion data × {}", 100 * percent),
+        3,
+        data::SIZE * 100 * percent,
+        255,
+        |lang, out| {
+            for dst in out.chunks_exact_mut(data::SIZE) {
+                data::run(lang, dst);
+            }
+        },
+    );
+    let editing = checked(
+        n,
+        &format!("Field edit × {}", 1000 * percent),
+        3,
+        edit::SIZE * 1000 * percent,
+        255,
+        |lang, out| {
+            for dst in out.chunks_exact_mut(edit::SIZE) {
+                edit::run(lang, dst);
+            }
+        },
+    );
+    let springs = springs::measure(n, 1000 * percent);
+    let points_row = {
+        let (shapes, points) = inputs(100_000 * percent);
+        checked(
+            n,
+            &format!("{} points", points.len()),
+            2,
+            points.len(),
+            u64::MAX,
+            |lang, out| batch(lang == 1, black_box(&points), black_box(&shapes), out),
+        )
+    };
+    let table = [
+        bindings,
+        editing,
+        springs,
+        points_row,
+        paint_row("Six rectangles", &rects),
+        paint_row("Whole companion", &records),
+        layout(n, percent),
+    ]
+    .join("\n");
+    let report = format!(
+        include_str!("report.md"),
+        rounds = n,
+        percent = percent,
+        mode = if n == 12 && percent == 100 {
+            "Full run"
+        } else {
+            "Short run, provisional timings"
+        },
+        table = table,
+        rust = args[3],
+        zig = args[4],
+        compiler = args[5],
+        load = args[6],
+        records = records.len(),
+        pages = pages.len(),
+        ink = ink
+    );
+    std::fs::write("../../docs/benchmarks/languages.md", report).unwrap();
+    println!("{table}\nAll comparisons matched. Wrote docs/benchmarks/languages.md");
 }

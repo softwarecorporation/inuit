@@ -57,16 +57,39 @@ fn solid(r: *const Record, px: usize, cy: f32, inset: f32) bool {
     return cx >= r.clip[0] and cx < r.clip[0] + r.clip[2] and edge(cx, cy, r, inset) == 255;
 }
 
-export fn zig_paint(records: [*]const Record, count: usize, pixels: [*]u32) void {
+export fn zig_paint(records: [*]const Record, count: usize, pixels: [*]u32, masks: [*]const u8, side: usize) void {
     for (records[0..count]) |*r| {
-        if (r.op != 1) continue;
+        if (r.op != 1 and r.op != 2) continue;
         const x, const y, const w, const h = r.rect;
         const cl, const ct, const cw, const ch = r.clip;
-        const x0: usize = @intFromFloat(@min(780, @max(0, x - 0.5, cl)));
-        const y0: usize = @intFromFloat(@min(1688, @max(0, y - 0.5, ct)));
-        const x1: usize = @intFromFloat(@ceil(@max(0, @min(780, x + w + 0.5, cl + cw))));
-        const y1: usize = @intFromFloat(@ceil(@max(0, @min(1688, y + h + 0.5, ct + ch))));
+        const margin: f32 = if (r.op == 1) 0.5 else 0;
+        const x0: usize = @intFromFloat(@min(780, @max(0, x - margin, cl)));
+        const y0: usize = @intFromFloat(@min(1688, @max(0, y - margin, ct)));
+        const x1: usize = @intFromFloat(@ceil(@max(0, @min(780, x + w + margin, cl + cw))));
+        const y1: usize = @intFromFloat(@ceil(@max(0, @min(1688, y + h + margin, ct + ch))));
         if (x0 >= x1 or y0 >= y1) continue;
+        if (r.op == 2) {
+            const page = masks + r.extra * side * side;
+            const dx = @as(isize, @intFromFloat(r.detail[0])) - @as(isize, @intFromFloat(x));
+            const dy = @as(isize, @intFromFloat(r.detail[1])) - @as(isize, @intFromFloat(y));
+            for (y0..y1) |py| {
+                const cy = centreOf(py);
+                const sy = dy + @as(isize, @intCast(py));
+                if (cy < ct or cy >= ct + ch or sy < 0 or sy >= side) continue;
+                const src = page + @as(usize, @intCast(sy)) * side;
+                const row = pixels + py * 780;
+                for (x0..x1) |px| {
+                    const cx = centreOf(px);
+                    const sx = dx + @as(isize, @intCast(px));
+                    if (cx < cl or cx >= cl + cw or sx < 0 or sx >= side) continue;
+                    const mask: u32 = src[@intCast(sx)];
+                    if (mask == 0) continue;
+                    // inuit-soft scales the mask by alpha before blend applies alpha again.
+                    blend(&row[px], r.color, mask * (r.color & 255) / 255);
+                }
+            }
+            continue;
+        }
         const inset = @max(0, r.border);
         const d = r.detail;
         const widest = @max(0, d[0], d[1], d[2], d[3]);

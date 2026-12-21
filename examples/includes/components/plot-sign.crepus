@@ -1,0 +1,4 @@
+hstack gap-2
+  vstack py-1
+    "{title}"
+  "Nursery"

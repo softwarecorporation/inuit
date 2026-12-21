@@ -54,11 +54,46 @@ impl From<Full> for FrameError {
     }
 }
 
-/// Room for the drawing records of one frame.
+/// Historical buffer size for callers with fixed storage. Hosted frames size
+/// their records from the layout instead.
 pub const MAX_RECORDS: usize = 4096;
 
 /// The font a host draws with, its glyph masks, and the memory frames use.
 pub type Host = BorrowedHost<'static>;
+
+/// The bytes of a font that a host owns. They are lent to the faces of the
+/// host for as long as it lives, and given back when it is dropped.
+struct FontBytes(*mut [u8]);
+
+// SAFETY: the bytes are plain data that stay at one address and are never
+// written, so the owner can be moved to another thread and shared.
+unsafe impl Send for FontBytes {}
+unsafe impl Sync for FontBytes {}
+
+impl FontBytes {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self(Box::into_raw(bytes.into_boxed_slice()))
+    }
+
+    /// The bytes, lent for as long as their owner lives.
+    ///
+    /// # Safety
+    ///
+    /// Every borrow of the slice must end before the owner is dropped. A host
+    /// keeps its owners in its last field, so everything that borrows from
+    /// them is dropped first, and no borrow leaves the host.
+    unsafe fn lend<'f>(&self) -> &'f [u8] {
+        unsafe { &*self.0 }
+    }
+}
+
+impl Drop for FontBytes {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from `Box::into_raw`, and each owner is
+        // dropped once.
+        unsafe { drop(Box::from_raw(self.0)) }
+    }
+}
 
 /// A host whose fonts need only live as long as the host itself.
 pub struct BorrowedHost<'f> {
@@ -75,6 +110,9 @@ pub struct BorrowedHost<'f> {
     /// The folder a screen's picture names are read beside.
     folder: std::path::PathBuf,
     arena: Box<[u8]>,
+    /// The font bytes the host owns, which its faces borrow. They come after
+    /// the fields that borrow from them, so they are dropped last.
+    owned: Vec<FontBytes>,
 }
 
 /// A font of a host: its bytes, the faces of it that stand upright, and a face
@@ -319,6 +357,18 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
     })
 }
 
+/// The line a program prints when the button that has the focus of the
+/// keyboard is pressed. Enter and Space press it, in a window and in a script.
+///
+/// `None` when the control that has the focus is not a button that can be
+/// pressed: a disabled one is pressed nowhere. The line is the event of that
+/// button alone, whoever lies over its middle.
+pub fn focused_press(frame: &Frame<'_>, fields: &Fields) -> Option<Value> {
+    let path = fields.keyboard_focus()?;
+    let node = frame.screen.nodes.iter().find(|node| node.path == path)?;
+    (node.role == Role::Button && !node.disabled && node.is_pressable()).then(|| event_line(node))
+}
+
 /// What a tap at a point reports, as the line a program prints.
 ///
 /// `x` and `y` are in device pixels. A tap on a node that reports an event
@@ -477,11 +527,20 @@ impl<'f> BorrowedHost<'f> {
     }
 
     /// A host that draws with face number `index` of a font file.
+    ///
+    /// The host owns the bytes of the font and gives them back when it is
+    /// dropped.
     pub fn new(font: Vec<u8>, index: u32) -> Result<Self, String> {
-        Self::from_font(Box::leak(font.into_boxed_slice()), index)
+        let owned = FontBytes::new(font);
+        // SAFETY: the bytes are lent to the host alone, which keeps them in
+        // its last field.
+        let mut host = Self::from_font(unsafe { owned.lend() }, index)?;
+        host.owned.push(owned);
+        Ok(host)
     }
 
-    /// Borrows a face without keeping its file for the life of the process.
+    /// A host that draws with face number `index` of a font file it borrows
+    /// for as long as the host lives.
     pub fn from_font(font: &'f [u8], index: u32) -> Result<Self, String> {
         let sans = Font::new(font, index)?;
         Ok(Self {
@@ -492,7 +551,20 @@ impl<'f> BorrowedHost<'f> {
             pictures: Vec::new(),
             folder: std::path::PathBuf::from("."),
             arena: vec![0u8; 4 * 1024 * 1024].into_boxed_slice(),
+            owned: Vec::new(),
         })
+    }
+
+    /// Keeps the bytes of a font the host is given, and lends them to
+    /// `install`, which makes the host draw with them from now on.
+    fn keep(&mut self, font: Vec<u8>, install: impl FnOnce(&mut Self, &'f [u8]) -> Result<(), String>) -> Result<(), String> {
+        let owned = FontBytes::new(font);
+        // SAFETY: the bytes are lent to the host alone, which keeps them in
+        // its last field.
+        let lent = unsafe { owned.lend() };
+        install(self, lent)?;
+        self.owned.push(owned);
+        Ok(())
     }
 
     /// Gives the sans family its bold weight: face number `index` of a font file.
@@ -501,7 +573,7 @@ impl<'f> BorrowedHost<'f> {
     /// the next frame on, and the other weights with the font of [`Self::new`].
     /// A variable font needs no bold file: it gives every weight itself.
     pub fn set_bold_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
-        self.borrow_bold_font(Box::leak(font.into_boxed_slice()), index)
+        self.keep(font, |host, font| host.borrow_bold_font(font, index))
     }
 
     pub fn borrow_bold_font(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
@@ -517,7 +589,7 @@ impl<'f> BorrowedHost<'f> {
     /// and the other text with the sans font. The masks drawn so far are
     /// made again.
     pub fn set_mono_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
-        self.borrow_mono_font(Box::leak(font.into_boxed_slice()), index)
+        self.keep(font, |host, font| host.borrow_mono_font(font, index))
     }
 
     pub fn borrow_mono_font(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
@@ -529,21 +601,13 @@ impl<'f> BorrowedHost<'f> {
 
     /// Tries this face after the text's own font and all earlier fallbacks.
     pub fn add_fallback(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
-        self.install_fallback(std::borrow::Cow::Owned(font), index)
+        self.keep(font, |host, font| host.borrow_fallback(font, index))
     }
 
     pub fn borrow_fallback(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
-        self.install_fallback(std::borrow::Cow::Borrowed(font), index)
-    }
-
-    fn install_fallback(&mut self, font: std::borrow::Cow<'f, [u8]>, index: u32) -> Result<(), String> {
-        if !Face::new(&font, index, 400).is_ok_and(|face| face.has_outlines()) {
+        if !Face::new(font, index, 400).is_ok_and(|face| face.has_outlines()) {
             return Err("the fallback font has no readable outlines".into());
         }
-        let font = match font {
-            std::borrow::Cow::Owned(bytes) => Box::leak(bytes.into_boxed_slice()),
-            std::borrow::Cow::Borrowed(bytes) => bytes,
-        };
         self.atlas.add_fallback(font, index)
             .map_err(|_| "too many fallback fonts".into())
     }
@@ -601,7 +665,7 @@ impl<'f> BorrowedHost<'f> {
         } else {
             inuit_layout::layout(&screen, width * scale, height * scale, &mut measurer, scratch)?
         };
-        let records = scratch.alloc_slice::<DrawRecord>(MAX_RECORDS)?;
+        let records = inuit_scene::record_buffer(&screen, &layout, scratch)?;
         // Layout has read every picture a node names, so the pages can be made now.
         let images = pages(screen.images, &self.pictures);
         let mut pictures = Pictures { held: screen.images, read: &self.pictures };
@@ -736,6 +800,12 @@ thread_local! {
 }
 
 impl TextMeasurer for Measurer<'_, '_> {
+    fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        let bucket = style.font_weight.clamp(100, 900);
+        let (font, atlas) = self.font_and_atlas(style.family, bucket);
+        inuit_text::layout_styled(font.face(bucket), atlas.fallback_faces(style.font_weight), text, style, room, scratch)
+    }
+
     fn measure<'a>(
         &mut self,
         text: &str,
@@ -800,6 +870,9 @@ mod live {
         has_controls: bool,
         focus: Vec<Input>,
         activations: Vec<String>,
+        /// An input was applied to a field before the frame, which must now
+        /// be drawn to show it.
+        edited: bool,
         capture: Rc<Cell<bool>>,
     }
 
@@ -905,6 +978,7 @@ mod live {
                 has_controls: false,
                 focus: Vec::new(),
                 activations: Vec::new(),
+                edited: false,
                 capture: Rc::default(),
             })));
             Ok(Self {
@@ -930,6 +1004,94 @@ mod live {
             self
         }
 
+        /// Applies one input to the field that has the focus at once, before
+        /// the next frame is drawn, and reports what it did as a frame does: a
+        /// change of the text calls the event callback with its line.
+        ///
+        /// The keyboard of a phone asks for the text of the field right after it
+        /// gives new text, and a view cannot wait for a frame to answer. It
+        /// calls this and then [`inuit_window::Frames::field`], which gives the
+        /// field as it stands. The input is not kept for the next frame, so
+        /// do not give it to `frame` as well. `needs_frame` then says a frame is
+        /// needed until one is drawn.
+        ///
+        /// The input must be one that acts on the field that has the focus:
+        /// text, a composition, a replacement, a selection, or a key other than
+        /// Tab and Shift+Tab. A tap, a drag or a scroll needs the drawn screen,
+        /// and is refused: give it to the next frame.
+        pub fn apply(&mut self, input: &Input) -> Result<(), String> {
+            let acts_on_field = match input {
+                Input::Text(_) | Input::Pasted(_) | Input::Marked { .. } | Input::Unmarked
+                | Input::Replace { .. } | Input::Select { .. } => true,
+                Input::Key(key) => !matches!(key, Key::Tab | Key::BackTab),
+                Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..) | Input::Drag(..) | Input::Hover(_)
+                | Input::Scroll { .. } | Input::FingerScroll { .. } => false,
+            };
+            if !acts_on_field {
+                return Err(format!("{input:?} needs the drawn screen: give it to the next frame"));
+            }
+            // Enter and Space press the button that has the focus of the keyboard
+            // when the next frame is drawn, as they do in a frame, and reach no
+            // field.
+            let press = matches!(input, Input::Key(Key::Enter)) || matches!(input, Input::Text(text) if text == " ");
+            if press && let Some(path) = self.focused_button() {
+                self.handle.0.borrow_mut().activations.push(path);
+                return Ok(());
+            }
+            let capture = self.handle.0.borrow().capture.clone();
+            let mut edited = false;
+            // The one-shot flag of `capture_next_key` is read as a frame reads
+            // it: the next key is reported and edits nothing.
+            if !self.native_keyboard && capture.get() && let Some(line) = fields::captured_line(input) {
+                capture.set(false);
+                (self.event)(&line.to_string());
+            } else {
+                edited = Self::edit(&mut self.fields, &mut self.event, input)?;
+            }
+            self.handle.0.borrow_mut().edited |= edited;
+            Ok(())
+        }
+
+        /// The path of the button that has the focus of the keyboard, when the
+        /// screen drawn last has one there that can be pressed.
+        fn focused_button(&self) -> Option<String> {
+            let path = self.fields.keyboard_focus()?;
+            self.retained.as_ref()?.nodes.iter().find(|saved| saved.input.path == path).filter(|saved| {
+                saved.input.role == Role::Button && !saved.input.disabled && saved.input.is_pressable()
+            })?;
+            Some(path.to_owned())
+        }
+
+        /// Applies an input to the field that has the focus and reports its
+        /// lines: the line of a key that gives no text, then the line of a
+        /// change. Says whether the field may have changed: a key that is the
+        /// host's alone, such as Enter, reports its line and changes nothing.
+        ///
+        /// The fields and the callback are taken one by one, because a frame
+        /// borrows the rest of the screen while its inputs are applied.
+        fn edit(fields: &mut Fields, event: &mut dyn FnMut(&str), input: &Input) -> Result<bool, String> {
+            if let Input::Key(key) = input {
+                // An arrow key is a key event for the program and never text.
+                if let Some(line) = fields::key_line(key) {
+                    event(&line.to_string());
+                }
+                // Enter, Escape, up, down, a key held with Command and a
+                // modifier pressed or released alone are the host's alone. Left and right
+                // also move the caret of the field that has the focus, as
+                // Backspace, Delete and SelectAll do their work.
+                let hosts = matches!(key, Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Command(_) | Key::Modifier { .. });
+                let caret = matches!(key, Key::Move { .. }) && fields.focused_key().is_some();
+                if hosts || (matches!(key, Key::Move { .. }) && !caret) {
+                    return Ok(false);
+                }
+            }
+            let change = fields.apply(input)?;
+            if let Some(change) = change {
+                event(&change_line(&change, &new_id()?).to_string());
+            }
+            Ok(true)
+        }
+
         /// Draws the screen with what came in taken, and draws it again when a
         /// field changed.
         fn show(
@@ -943,7 +1105,9 @@ mod live {
             let mut refocus = None;
             if let Some(data) = self.handle.0.borrow_mut().data.take() {
                 self.context = data;
-                refocus = self.fields.focused_key().map(str::to_owned);
+                // The field that had the focus is found again by its path,
+                // because two inputs can share a key.
+                refocus = self.fields.focused_path().map(str::to_owned);
             }
             let mut reveal = self.handle.0.borrow_mut().reveal.take();
             let focus = std::mem::take(&mut self.handle.0.borrow_mut().focus);
@@ -976,7 +1140,7 @@ mod live {
                     let field = frame.screen.nodes.iter().find(|node| {
                         node.kind == Kind::Input
                             && !node.bind.is_empty()
-                            && refocus.as_deref().is_none_or(|key| key == node.key)
+                            && refocus.as_deref().is_none_or(|path| path == node.path)
                     });
                     self.autofocus = false;
                     refocus = None;
@@ -1016,6 +1180,9 @@ mod live {
                         Input::Scroll { x, y, dx, dy } => {
                             changed |= self.pointer.wheel(&frame, scale, *x, *y, *dx, *dy);
                         }
+                        Input::FingerScroll { x, y, dx, dy } => {
+                            changed |= self.pointer.finger_scroll(&frame, scale, *x, *y, *dx, *dy);
+                        }
                         Input::PressUp(x, y) => {
                             if let Some(line) = self.pointer.up(&frame, *x, *y, scale) {
                                 (self.event)(&line.to_string());
@@ -1046,29 +1213,26 @@ mod live {
                                 (self.event)(&line.to_string());
                             }
                         }
-                        input @ Input::Key(key) => {
-                            // An arrow key is a key event for the program and never text.
-                            if let Some(line) = fields::key_line(key) {
+                        // A key that is not Tab, or text, a composition, or a
+                        // replacement or a selection that the keyboard of a
+                        // phone sends.
+                        input => {
+                            // Enter presses the control that has the focus of the
+                            // keyboard, as a tap on it does. Space does the same
+                            // there and is not text.
+                            let press = matches!(input, Input::Key(Key::Enter))
+                                || matches!(&input, Input::Text(text) if text == " ");
+                            if press && let Some(line) = focused_press(&frame, &self.fields) {
+                                // The button is pressed now, on the screen that was
+                                // drawn, and the ring of the keyboard stays on it.
                                 (self.event)(&line.to_string());
+                                changed = true;
+                                continue;
                             }
-                            // Enter, Escape, up, down and a key held with Command are the
-                            // host's alone. Left and right also move the caret of the field
-                            // that has the focus, as Backspace, Delete and SelectAll do their work.
-                            let hosts = matches!(key, Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Command(_));
-                            let caret = matches!(key, Key::Move { .. }) && self.fields.focused_key().is_some();
-                            if hosts || (matches!(key, Key::Move { .. }) && !caret) {
+                            if !Self::edit(&mut self.fields, &mut self.event, input)? {
                                 continue;
                             }
                             changed = true;
-                            if let Some(change) = self.fields.apply(input)? {
-                                (self.event)(&change_line(&change, &new_id()?).to_string());
-                            }
-                        }
-                        other => {
-                            changed = true;
-                            if let Some(change) = self.fields.apply(other)? {
-                                (self.event)(&change_line(&change, &new_id()?).to_string());
-                            }
                         }
                     }
                     // A click after a wheel event must hit the newly visible row.
@@ -1084,6 +1248,7 @@ mod live {
                     continue;
                 }
                 self.caret = caret_rect(&frame);
+                self.handle.0.borrow_mut().edited = false;
                 self.controls.clear();
                 // Text is listed with the controls, so that a screen reader can
                 // read it. It has no action.
@@ -1124,7 +1289,11 @@ mod live {
 
         fn needs_frame(&self) -> bool {
             let updates = self.handle.0.borrow();
-            updates.data.is_some() || updates.reveal.is_some() || !updates.focus.is_empty() || !updates.activations.is_empty()
+            updates.data.is_some()
+                || updates.reveal.is_some()
+                || !updates.focus.is_empty()
+                || !updates.activations.is_empty()
+                || updates.edited
         }
 
         fn field(&self) -> Option<inuit_window::Field> {
@@ -1308,13 +1477,30 @@ mod live {
         }
 
         #[test]
+        fn the_focus_utilities_of_a_control_are_resolved_once() {
+            let template = include_str!("../../../examples/settings/general.inui")
+                .replace("button #launch-at-login", "button #launch-at-login focus:bg-[#123456]");
+            let mut settings = screen(&template, include_bytes!("../../../examples/settings/default.json"));
+            pointer::RESOLVED.with(|count| count.set(0));
+            // The ring leaves the control on a Tab and comes back on a BackTab,
+            // however many controls stand between.
+            for (outlined, key) in [(true, Key::Tab), (false, Key::Tab), (true, Key::BackTab), (false, Key::Tab)] {
+                settings.frame(460., 420., 1., &[Input::Key(key)], &mut |source| {
+                    assert!(source.records.iter().any(|r| r.color == 0x123456ff) == outlined, "the control with the utility is outlined while the ring is on it");
+                }).unwrap();
+            }
+            assert_eq!(pointer::RESOLVED.get(), 1, "the focus utilities are resolved once, not on every Tab");
+        }
+
+        #[test]
         fn failed_frame_does_not_publish_partial_layout() {
             let template = "div\n  span h-1\n    \"{label}\"\n  span\n    \"{other}\"\n";
             let data = br#"{"label":"tiny","other":"before"}"#;
             let (mut live, mut full) = (screen(template, data), screen(template, data));
             let size = (120., 80., 1.);
             compare(&mut live, &mut full, &[], size);
-            let too_many = json!({"label":"tiny", "other":"x".repeat(MAX_RECORDS + 1)});
+            // The records alone must exceed the host's arena.
+            let too_many = json!({"label":"tiny", "other":"x".repeat(70_000)});
             for s in [&mut live, &mut full] {
                 s.handle().set_data(&serde_json::to_vec(&too_many).unwrap()).unwrap();
                 let error = s.frame(120., 80., 1., &[], &mut |_| panic!("partial draw")).unwrap_err();

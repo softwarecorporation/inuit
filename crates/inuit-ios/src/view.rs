@@ -29,7 +29,6 @@
 //! of the last frame.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use inuit_core::edit::Move;
@@ -138,9 +137,10 @@ pub struct Shared {
     /// control.
     focused: Option<String>,
     /// One element for each control of the last frame that was drawn, in
-    /// reading order with the path of its control. An element stays while the
-    /// screen draws a control with the same path.
-    elements: Vec<(String, Retained<Element>)>,
+    /// reading order with the path and the name of its control. An element
+    /// stays while the screen draws a control with the same path and the same
+    /// name.
+    elements: Vec<(String, String, Retained<Element>)>,
     /// Whether a touch landed on the view since the last frame that was drawn.
     /// The software keyboard comes up after such a frame and not when a screen
     /// opens with a field already focused.
@@ -697,12 +697,13 @@ impl InuitView {
     /// drawn, and tells VoiceOver what changed.
     ///
     /// An element stays the same object while the screen draws a control with
-    /// the same path, and it is given what the last frame says about the
-    /// control: its name, its value, its state, its place and its action. So
-    /// VoiceOver keeps its place on a control while the screen is drawn again,
-    /// and an element presses the control as the screen has it now. A control
-    /// that is gone takes its action with it, so an element that VoiceOver still
-    /// holds presses nothing. VoiceOver is told that the layout changed when a
+    /// the same path and the same name, and it is given what the last frame
+    /// says about the control: its value, its state, its place and its action.
+    /// So VoiceOver keeps its place on a control while the screen is drawn
+    /// again, and an element presses the control as the screen has it now. A
+    /// control that is gone, or one whose place now holds a control with
+    /// another name, takes its action with it, so an element that VoiceOver
+    /// still holds presses nothing. VoiceOver is told that the layout changed when a
     /// control appeared or went away, and it is told to move to a control that
     /// the focus came to. It is told nothing after a frame that changed neither.
     ///
@@ -715,13 +716,13 @@ impl InuitView {
         // the plain view around it, which fills the same rectangle.
         let Some(holder) = self.superview() else { return };
         let mut shared = self.ivars().borrow_mut();
-        let mut kept: HashMap<String, Retained<Element>> = std::mem::take(&mut shared.elements).into_iter().collect();
-        let mut children: Vec<(String, Retained<Element>)> = Vec::with_capacity(controls.len());
+        let mut kept = std::mem::take(&mut shared.elements);
+        let mut children: Vec<(String, String, Retained<Element>)> = Vec::with_capacity(controls.len());
         let mut focused = None;
         let mut changed = false;
         for control in controls.iter().filter(|control| control.role != Role::Text || !controls.iter().any(|other| other.path != control.path && holds(other.rect, control.rect))) {
-            let element = match kept.remove(&control.path) {
-                Some(element) => element,
+            let element = match kept.iter().position(|(path, name, _)| path == &control.path && name == &control.name) {
+                Some(at) => kept.swap_remove(at).2,
                 None => {
                     changed = true;
                     let allocated = Element::alloc(self.mtm()).set_ivars((RefCell::new(None), Cell::new(false)));
@@ -773,18 +774,19 @@ impl InuitView {
             if control.focused {
                 focused = Some(element.clone());
             }
-            children.push((control.path.clone(), element));
+            children.push((control.path.clone(), control.name.clone(), element));
         }
-        // The elements that are left stand for controls that are gone.
+        // The elements that are left stand for controls that are gone or were
+        // replaced by one with another name.
         changed |= !kept.is_empty();
-        for (_, element) in kept {
+        for (_, _, element) in kept {
             element.ivars().0.borrow_mut().take();
         }
         let path = controls.iter().find(|control| control.focused).map(|control| control.path.as_str());
         let moved = focused.is_some() && shared.focused.as_deref() != path;
         shared.focused = path.map(str::to_owned);
         shared.elements = children;
-        let children: Vec<&AnyObject> = shared.elements.iter().map(|(_, element)| -> &AnyObject { element }).collect();
+        let children: Vec<&AnyObject> = shared.elements.iter().map(|(_, _, element)| -> &AnyObject { element }).collect();
         // SAFETY: every element was made for this view, and the argument of a
         // notification is one of them or none.
         unsafe {
@@ -943,6 +945,10 @@ struct App {
 /// also detaches it.
 pub struct Attached {
     state: Rc<RefCell<App>>,
+    /// What wakes the screen. It is held here, so that waking takes no borrow
+    /// of the state: a program may give the screen data from inside an event,
+    /// while a frame holds that state.
+    shared: Rc<RefCell<Shared>>,
     /// The view that was added to the view of the program. It holds the view
     /// that draws, and the elements a screen reader reads.
     holder: Retained<UIView>,
@@ -958,26 +964,28 @@ pub struct Attached {
 /// The view keeps the `frames` object until it is detached.
 pub fn attach(parent: &UIView, frame: CGRect, frames: Box<dyn Frames>) -> Result<Attached, String> {
     let state = App::new(parent.mtm(), frame, frames)?;
-    let holder = state.borrow().holder.clone();
+    let (holder, shared, link) = {
+        let state = state.borrow();
+        (state.holder.clone(), Rc::clone(&state.shared), state.link.clone())
+    };
     parent.addSubview(&holder);
     // The first frame is drawn as soon as the view is in a window.
-    wake(&state.borrow().shared);
-    let link = state.borrow().link.clone();
-    Ok(Attached { state, holder, link })
+    wake(&shared);
+    Ok(Attached { state, shared, holder, link })
 }
 
 impl Attached {
     /// Says that the screen has to be drawn again. A program calls it after it
     /// has given the screen new data.
     pub fn wake(&self) {
-        wake(&self.state.borrow().shared);
+        wake(&self.shared);
     }
 
     /// Moves the view to another rectangle of its parent, in points. The screen
     /// is laid out again at the new size by the next draw.
     pub fn set_frame(&self, frame: CGRect) {
         self.holder.setFrame(frame);
-        wake(&self.state.borrow().shared);
+        wake(&self.shared);
     }
 
     /// Draws the screen if something changed since the last draw, and says
