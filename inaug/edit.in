@@ -1,0 +1,226 @@
+// The editing of the text of a field, written in Inauguration.
+//
+// These are the functions of crates/inuit-core/src/edit.rs, written again in
+// Inauguration so that Rust can call them through C and compare every byte of
+// every result. scripts/inaugurate.sh compiles this file into a static library,
+// and docs/design/inauguration.md says what moved and what Inauguration could
+// not do.
+//
+// A character is one Unicode scalar value and a position is a byte offset in
+// the UTF-8 text. Each function takes the text as a pointer and a length, the
+// caret and the anchor as byte offsets, and the text to insert as a pointer
+// and a length. It writes the new text into `out`, which has `room` bytes,
+// and the new caret and anchor through `new-caret` and `new-anchor`, all of
+// which the caller lends. Nothing is allocated.
+//
+// `out` must not overlap the text or the text to insert: the new text is read
+// out of both while it is written.
+//
+// A function returns 0 when it has written its result. When the room is too
+// small it writes nothing and returns the room it needed.
+//
+// The room is counted in words of eight bytes, because Inauguration has no
+// store of one byte for this target (see `byte-at`). A function needs the
+// length of the new text rounded up to eight bytes, and it fills the rest of
+// the last word with zero.
+
+// The byte at `p`, which must lie inside memory the caller lent.
+//
+// `load8` is compiled for this target into a call to a function that nothing
+// provides, and the library cannot be linked. What the compiler has is a load
+// of eight bytes at `base + 8 * index`, so the word aligned to `p` is loaded
+// and the byte is shifted out of it. An aligned word never crosses the end of
+// a page, so the load cannot fail, but it reads up to seven bytes beside the
+// memory that was lent. Those bytes are only read.
+fn byte-at(p: Int) -> Int {
+  let word = p - (p & 7);
+  return (word[0] >> ((p & 7) * 8)) & 255;
+}
+
+// The position in the text nearest to `at` that starts a character, or the
+// end of the text.
+fn inuit-edit-boundary(text: Int, len: Int, at: Int) -> Int {
+  if at >= len {
+    return len;
+  }
+  let found = at;
+  // A byte from 0x80 to 0xBF continues the character before it.
+  while (byte-at(text + found) & 192) == 128 {
+    found = found - 1;
+  }
+  return found;
+}
+
+// The start of the character before the one that starts at `at`, or the start
+// of the text when `at` is.
+fn start-before(text: Int, len: Int, at: Int) -> Int {
+  let caret = at;
+  if caret > len {
+    caret = len;
+  }
+  if caret == 0 {
+    return 0;
+  }
+  caret = caret - 1;
+  while (byte-at(text + caret) & 192) == 128 {
+    caret = caret - 1;
+  }
+  return caret;
+}
+
+// The start of the character after the one that starts at `at`, or the end of
+// the text.
+fn start-after(text: Int, len: Int, at: Int) -> Int {
+  if at >= len {
+    return len;
+  }
+  // The first byte of a character says how long it is.
+  let lead = byte-at(text + at);
+  let size = 4;
+  if lead < 128 {
+    size = 1;
+  } else if lead < 224 {
+    size = 2;
+  } else if lead < 240 {
+    size = 3;
+  }
+  let stop = at + size;
+  if stop > len {
+    stop = len;
+  }
+  return stop;
+}
+
+// Writes `inserted` in place of `from..to` of the text and puts the caret
+// after what was written.
+//
+// The ends of the range are taken as the positions nearest to them that start
+// a character, so a caller holding an old position cannot split one.
+fn replace(text: Int, len: Int, from: Int, to: Int, inserted: Int, inserted-len: Int, out: Int, room: Int, new-caret: Int, new-anchor: Int) -> Int {
+  let start = inuit-edit-boundary(text, len, from);
+  let stop = inuit-edit-boundary(text, len, to);
+  let length = len - stop + start + inserted-len;
+  let needed = ((length + 7) / 8) * 8;
+  if room < needed {
+    return needed;
+  }
+
+  // The new text is the text up to `start`, then what is inserted, then the
+  // text from `stop`. It is written one word at a time.
+  let split = start + inserted-len;
+  let at = 0;
+  let word = 0;
+  let count = 0;
+  while at < length {
+    let byte = 0;
+    if at < start {
+      byte = byte-at(text + at);
+    } else if at < split {
+      byte = byte-at(inserted + at - start);
+    } else {
+      byte = byte-at(text + at + stop - split);
+    }
+    word = word | (byte << (count * 8));
+    count = count + 1;
+    if count == 8 {
+      let dst = out + at - 7;
+      dst[0] = word;
+      word = 0;
+      count = 0;
+    }
+    at = at + 1;
+  }
+  if count > 0 {
+    // The last word is short. The bytes after the new text are still zero.
+    let dst = out + at - count;
+    dst[0] = word;
+  }
+
+  let caret = start + inserted-len;
+  new-caret[0] = caret;
+  new-anchor[0] = caret;
+  return 0;
+}
+
+// Puts `inserted` in place of the selection, or at the caret when nothing is
+// selected, and puts the caret after it.
+fn inuit-edit-insert(text: Int, len: Int, caret: Int, anchor: Int, inserted: Int, inserted-len: Int, out: Int, room: Int, new-caret: Int, new-anchor: Int) -> Int {
+  let from = caret;
+  let to = anchor;
+  if anchor < caret {
+    from = anchor;
+    to = caret;
+  }
+  return replace(text, len, from, to, inserted, inserted-len, out, room, new-caret, new-anchor);
+}
+
+// Removes the selection, or when nothing is selected the character before the
+// caret. Nothing changes at the start of the text.
+fn inuit-edit-delete-backward(text: Int, len: Int, caret: Int, anchor: Int, out: Int, room: Int, new-caret: Int, new-anchor: Int) -> Int {
+  let at = inuit-edit-boundary(text, len, caret);
+  let from = 0;
+  let to = 0;
+  if caret == anchor {
+    from = start-before(text, len, at);
+    to = at;
+  } else if anchor < caret {
+    from = anchor;
+    to = caret;
+  } else {
+    from = caret;
+    to = anchor;
+  }
+  return replace(text, len, from, to, text, 0, out, room, new-caret, new-anchor);
+}
+
+// Removes the selection, or when nothing is selected the character at the
+// caret. Nothing changes at the end of the text.
+fn inuit-edit-delete-forward(text: Int, len: Int, caret: Int, anchor: Int, out: Int, room: Int, new-caret: Int, new-anchor: Int) -> Int {
+  let at = inuit-edit-boundary(text, len, caret);
+  let from = 0;
+  let to = 0;
+  if caret == anchor {
+    from = at;
+    to = start-after(text, len, at);
+  } else if anchor < caret {
+    from = anchor;
+    to = caret;
+  } else {
+    from = caret;
+    to = anchor;
+  }
+  return replace(text, len, from, to, text, 0, out, room, new-caret, new-anchor);
+}
+
+// Moves the caret to where `direction` says: 0 is one character back, 1 is one
+// character forward, 2 is the start of the text and 3 is its end.
+//
+// With `extend` the anchor stays where it was, so the selection grows or
+// shrinks as the caret moves. Without it the anchor follows the caret and
+// nothing is selected.
+fn inuit-edit-move-caret(text: Int, len: Int, caret: Int, anchor: Int, direction: Int, extend: Int, new-caret: Int, new-anchor: Int) -> Int {
+  let at = inuit-edit-boundary(text, len, caret);
+  if direction == 0 {
+    at = start-before(text, len, at);
+  } else if direction == 1 {
+    at = start-after(text, len, at);
+  } else if direction == 2 {
+    at = 0;
+  } else {
+    at = len;
+  }
+  let stays = at;
+  if extend != 0 {
+    stays = inuit-edit-boundary(text, len, anchor);
+  }
+  new-caret[0] = at;
+  new-anchor[0] = stays;
+  return 0;
+}
+
+// Selects all the text: the anchor at the start and the caret at the end.
+fn inuit-edit-select-all(text: Int, len: Int, caret: Int, anchor: Int, new-caret: Int, new-anchor: Int) -> Int {
+  new-caret[0] = len;
+  new-anchor[0] = 0;
+  return 0;
+}
