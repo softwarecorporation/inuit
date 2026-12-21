@@ -12,6 +12,11 @@
 //! only where the stack's own size is fixed; under a limit the child is as
 //! large as its content and wraps there.
 //!
+//! In a column of a fixed height, a box that scrolls is no taller than the
+//! room that is left in it, and scrolls what does not fit. A child of a column
+//! that asks for all the room takes the room that is left, as it does in a
+//! row.
+//!
 //! A word is never broken unless it is longer than a whole line. A text in a
 //! row whose longest word does not fit in the room that is left for it keeps
 //! its words and moves to a new line of the row, whole, as a row that is told
@@ -857,6 +862,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     });
                     let main = match axis {
                         Axis::Row => left.map_or(Constraint::Content, Constraint::AtMost),
+                        // In a column, a child that asks for all the room takes
+                        // the room that is left, as it does in a row.
+                        Axis::Column if child.style.height == Size::Fill => left.map_or(Constraint::Content, Constraint::AtMost),
                         Axis::Column => Constraint::Content,
                     };
                     let mut size = self.measure(child_index, width_of(axis, main, cross), height_of(axis, main, cross), scratch)?;
@@ -869,7 +877,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         size = self.measure(child_index, width_of(axis, whole, cross), height_of(axis, whole, cross), scratch)?;
                         continues = true;
                     }
-                    along(size, axis)
+                    let main = along(size, axis);
+                    // A box that scrolls is no taller than the room that is left
+                    // in the column, and scrolls what does not fit.
+                    if !row && matches!(child.kind, Kind::Scroll | Kind::List) {
+                        left.map_or(main, |left| main.min(left))
+                    } else {
+                        main
+                    }
                 }
             };
             let grow = if child.style.flex_grow > 0.0 { child.style.flex_grow } else { 0.0 };

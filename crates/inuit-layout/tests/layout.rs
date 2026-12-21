@@ -126,6 +126,27 @@ fn a_box_that_cuts_its_content_off_confines_what_is_inside() {
 }
 
 #[test]
+fn a_scroll_box_in_a_column_is_no_taller_than_the_room_left() {
+    // A column 100 points tall holds a title of 20 points and a scroll box
+    // whose rows are each 20 points tall.
+    let column = |style: &str, rows: usize| {
+        let rows = (0..rows).map(|_| r#"{"kind":"stack","axis":"column","style":{"height":20}}"#).collect::<Vec<_>>().join(",");
+        format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column","style":{{"height":100.0}},"children":[
+            {{"kind":"stack","axis":"column","style":{{"height":20}}}},
+            {{"kind":"scroll","axis":"column","style":{{{style}}},"children":[{rows}]}}
+        ]}}]}}"#)
+    };
+    // Ten rows do not fit under the title: the box is as tall as the room that
+    // is left and scrolls the rest.
+    let (_, layout) = laid(&column("", 10), "{}", 120.0, 100.0);
+    assert_eq!((layout.nodes[3].rect.h, layout.nodes[3].scroll_max), (80.0, 120.0));
+    // A box that asks for all the room of the column is as tall as the room,
+    // also when its rows fit in it.
+    let (_, layout) = laid(&column(r#""height":-1.0"#, 2), "{}", 120.0, 100.0);
+    assert_eq!((layout.nodes[3].rect.h, layout.nodes[3].scroll_max), (80.0, 0.0));
+}
+
+#[test]
 fn scroll_offsets_scale_and_clamp_without_moving_the_hit_clip() {
     struct NoText;
     impl inuit_text::TextMeasurer for NoText {
