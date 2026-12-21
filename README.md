@@ -162,11 +162,11 @@ frame on a screen, animation and memory in a guest. All of it is kept under
 | [Rune](docs/research/rune.md) | Every visible thing is one plain record in a flat list. One shader draws the list, and a painter on the processor reads the same list. | `inuit-scene`, `inuit-soft`, `inuit-gpu` |
 | [GPUI](docs/research/gpui.md) | Each effect is a short formula evaluated for every pixel, the same on a graphics processor and on the processor. | `distance` and `coverage` in the painter, and the same two in the shader |
 | [Halcyon](docs/research/halcyon.md) | The renderer reads only a list built on the processor, and the list holds no handle to a graphics processor. | `inuit_scene::build` |
-| [Native SDK from Vercel Labs](docs/research/vercel-native.md) | A renderer on the processor that allocates nothing and draws into buffers the caller supplies. | `inuit_soft::paint` |
+| [Native UI and the Native SDK from Vercel Labs](docs/research/vercel-native.md) | A renderer on the processor that allocates nothing and draws into buffers the caller supplies. | `inuit_soft::paint` |
 | [Clay](docs/research/clay.md) | A layout engine that works in one block of memory the caller supplies. | `Scratch` in `inuit-core` |
 | [Masonry](docs/research/masonry.md) | Each node carries its role for a person who cannot see the screen. | `Role` on every node |
 | [Vello](docs/research/vello-sparse-strips.md) | A twin of each stage that runs on the processor, so a test can compare the two pictures. | The parity test in `inuit-gpu` |
-| [UI SDK from Vercel Labs](docs/research/vercel-ui.md) | One list of the live components, which a program reads to drive the page. | `tree_json`, and scripts of taps |
+| [The `ui` library of Vercel Labs](docs/research/vercel-ui.md) | One list of the live components, which a program reads to drive the page. | `tree_json`, and scripts of taps |
 | [Vulkan and the kernel's display calls](docs/design/linux-display.md) | The same records drawn with Vulkan, and a design for a frame that reaches a screen through DRM and KMS. | `inuit-gpu` with the feature `vulkan`, and its module `kms` |
 
 Inuit goes further than Halcyon, which has no painter on the processor to read

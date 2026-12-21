@@ -13,8 +13,8 @@ design decisions to Inuit's milestones. Each row links to its sources.
 | [Skia](../research/skia.md) | A drawing library in C++ | BSD-3-Clause | Its raster backend for the processor and Ganesh or Graphite for the graphics processor | Yes | No |
 | [Fabric](../research/fabric.md) | React Native's renderer | MIT | Nothing: it mounts platform views | Not applicable | No |
 | [Halcyon](../research/halcyon.md) | A retained widget framework | MIT | wgpu, from a plan built on the processor | No | No |
-| [Native SDK from Vercel Labs](../research/vercel-native.md) | A Zig toolkit with its own renderer | Apache-2.0 | Metal, Direct2D with a software fallback, or a processor renderer | Yes, into buffers the caller provides, without allocating | No |
-| [UI SDK from Vercel Labs](../research/vercel-ui.md) | A library of behaviours for the browser | Apache-2.0 | Nothing: it is not a renderer | Not applicable | No |
+| [Native UI and the Native SDK from Vercel Labs](../research/vercel-native.md) | A Zig toolkit with its own renderer | Apache-2.0 | Metal, Direct2D with a software fallback, or a processor renderer | Yes, into buffers the caller provides, without allocating | No |
+| [The `ui` library of Vercel Labs](../research/vercel-ui.md) | A library of behaviours for the browser | Apache-2.0 | Nothing: it is not a renderer | Not applicable | No |
 | [Core Animation](../research/core-animation.md) | Apple's compositor | Proprietary | A render server in its own process | Not applicable | No |
 | [Fuchsia Flatland](../research/fuchsia-flatland.md) | Fuchsia's compositor | BSD-3-Clause | Vulkan and its own display compositor | Not applicable | No |
 | [Chromium's compositor](../research/chromium-viz.md) | The compositor of Chrome | BSD-3-Clause | The graphics processor, with surfaces shown straight from a display plane | A C++ fallback (SWGL) | No |

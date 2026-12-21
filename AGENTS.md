@@ -6,7 +6,7 @@ Inuit is a custom, hardware-accelerated renderer for every platform: Linux, macO
 
 ## Rules
 
-- `.inui` has the Crepus format. A `.crepus` template must render unchanged, and React is an input. Reuse the Crepuscularity parser where it can be used without pulling in a UI toolkit. Nothing in Inuit may depend on GPUI.
+- `.inui` keeps the syntax of templates of Crepus, in its form like HTML and in its indented form: it describes a screen. A `.crepus` template must render unchanged, and React is an input. Inuit's own code is not written in `.inui`: it is written in `.in`, the language of Inauguration. Reuse the Crepuscularity parser where it can be used without pulling in a UI toolkit. Nothing in Inuit may depend on GPUI.
 - Inuit renders on its own. It does not wrap a platform UI toolkit or another framework's renderer.
 - Hardware acceleration comes first, with the lowest layer each system offers. Metal and Vulkan are called directly where they exist, and on Linux a buffer goes to the screen through the kernel's DRM and KMS calls where no compositor is in the way. The software path is for devices without a GPU and is mandatory.
 - Inuit runs on desktops, phones and a freestanding Inauguration x86_64 guest that consumes Crepuscularity View IR without an operating system. The core, the layout engine, the scene and the software path must build without the Rust standard library, using only memory the caller owns: no global allocator, no unwind, and an explicit error when memory runs out.
