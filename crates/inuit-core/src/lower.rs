@@ -469,14 +469,22 @@ impl<'a> Lower<'a> {
                 let bind = node.field("bind").and_then(Json::str).unwrap_or("");
                 // A binding with no value yet leaves the field empty.
                 let value = self.lookup(bind, scope).unwrap_or(Json::Null);
-                out.text = self.value_text(value, scratch)?;
-                out.muted = out.text.is_empty();
+                let text = self.value_text(value, scratch)?;
+                out.muted = text.is_empty();
+                // A field that hides its text, as one for a password does, draws
+                // a mark for each unit of its text, as a keyboard counts them,
+                // so that the caret keeps its place. The text itself is kept by
+                // the program behind the screen and is drawn nowhere.
+                let secure = node.field("secure").and_then(Json::bool).unwrap_or(false);
+                out.text = if secure && !out.muted { self.masked(text, scratch)? } else { text };
                 if out.muted {
                     out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
                 }
                 if !disabled {
                     out.bind = bind;
-                    out.caret = self.caret(out.key, out.text);
+                    // The caret stands in the text itself, and is placed among
+                    // the marks that a field which hides it draws for it.
+                    out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| Self::in_mask(caret, text));
                     out.focused |= out.caret.is_some() && state.field("focusPath").is_none();
                 }
                 out.style.clip = true;
@@ -705,6 +713,30 @@ impl<'a> Lower<'a> {
             (start < end).then_some((start, end))
         });
         Some(Caret { selection: Selection { caret, anchor }, marked })
+    }
+
+    /// The text of a field that hides its text: one bullet for each unit of the
+    /// text in the way a keyboard counts, so that the caret is drawn where it
+    /// stands in the text itself.
+    fn masked(&mut self, text: &str, scratch: &mut Scratch<'a>) -> Result<&'a str, ReadError> {
+        let mut out = ScratchVec::<u8>::new(scratch)?;
+        for _ in 0..text.encode_utf16().count() {
+            for byte in "•".bytes() {
+                out.push(scratch, byte).map_err(ReadError::from)?;
+            }
+        }
+        Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
+    }
+
+    /// A caret of the text of a field, placed among the marks that stand for
+    /// its characters when the field hides it: each unit of the text is one
+    /// mark of three bytes. For a field that shows its text, nothing moves.
+    fn in_mask(caret: Caret, text: &str) -> Caret {
+        let units = |end: usize| text.get(..end).map_or(text, |before| before).encode_utf16().count() * 3;
+        Caret {
+            selection: Selection { caret: units(caret.selection.caret), anchor: units(caret.selection.anchor) },
+            marked: caret.marked.map(|(start, end)| (units(start), units(end))),
+        }
     }
 
     /// The value that a binding names.
@@ -1327,6 +1359,28 @@ mod tests {
     fn read(ir: &str, context: &str, scale: f32) -> Screen<'static> {
         read_view_ir(owned(ir), Some(owned(context)), scale, &mut Scratch::new(arena(64 * 1024)))
             .unwrap()
+    }
+
+    #[test]
+    fn a_field_that_hides_its_text_draws_a_mark_for_each_unit_of_it() {
+        let field = r##"{"kind":"input","bind":"secret","secure":true,"placeholder":"A secret"}"##;
+        let ir = format!(r#"{{"version":7,"root":[{field},{{"kind":"input","bind":"secret"}}]}}"#);
+        // The second field is not secure and shows the text; the first draws a mark for each of its units.
+        let shown = read(&ir, r##"{"secret":"hunter2"}"##, 1.0);
+        assert_eq!((shown.nodes[1].text, shown.nodes[1].muted), ("•••••••", false));
+        assert_eq!((shown.nodes[2].text, shown.nodes[2].muted), ("hunter2", false));
+        // A mark for each unit, so that a character of two units keeps the caret where it stands.
+        let emoji = read(&ir, r##"{"secret":"a😀b"}"##, 1.0);
+        assert_eq!(emoji.nodes[1].text, "••••");
+        // With the focus on the field, the caret and the selection are drawn in the marks.
+        // The caret is given in bytes of the text and lands after as many marks.
+        let focused = read(&ir, r##"{"secret":"hunter2","inuit":{"fields":{"#0":{"caret":5,"anchor":1}},"focusPath":"screen/#0"}}"##, 1.0);
+        let caret = focused.nodes[1].caret.expect("the field that has the focus has a caret");
+        assert_eq!((caret.selection.caret, caret.selection.anchor), (15, 3));
+        assert_eq!(caret.marked, None);
+        // An empty field shows its placeholder, and a field that hides nothing is not marked.
+        let empty = read(&ir, "{}", 1.0);
+        assert_eq!((empty.nodes[1].text, empty.nodes[1].muted), ("A secret", true));
     }
 
     #[test]

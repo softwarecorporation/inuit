@@ -36,7 +36,9 @@ picture of the processor, pixel by pixel. A field takes typing: in the window
 a click on an input gives it the focus and what is typed shows with a caret,
 through the system's own text input, so the input methods of Chinese and
 Japanese work. A script can type into a field headlessly, and each change
-prints a line.
+prints a line. A field written `type=password` or `secure` draws a bullet for
+each character in place of its text, with the focus and without it; the text
+itself goes to the program alone.
 
 Milestone 4, reaching phones, has begun. The same screen is drawn on a phone:
 `inuit-ios` shows it in a view of a UIKit program, on iOS and Mac Catalyst, and
