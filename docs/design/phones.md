@@ -80,8 +80,25 @@ screen.setData(json)
 The functions after `inuit_android_set_data` in the list above are what
 `InuitView` forwards: a touch, the text the keyboard commits, the text an input
 method is composing, a key that gives no text, and the questions the input
-method asks about the caret and the selection. `inuit_android_frame` draws the
-screen when something changed, and is called once for each frame of the display.
+method asks about the caret and the selection.
+
+`inuit_android_frame` draws the screen when something changed since the last
+one, and hands the surface the picture of a frame that was drawn. It returns 1
+when it drew. It returns 0 when nothing changed, and also when the graphics
+processor still has a frame or the surface gave no image at that moment: the
+screen is drawn again on a later call. Nothing waits for the processor, so the
+main thread of the program answers the system while a picture is drawn. Call
+the function on each frame of the display while something changed, until it
+returns 0.
+
+The surface of a view goes away when its window is hidden and is made anew when
+the window returns. `InuitView` then gives the same screen to the new surface,
+so the screen keeps its data, the text of its fields and their focus. When the
+view leaves its window for good, as when its activity is made again as the
+phone turns, the screen ends with it: the program shows the screen again and
+gives the data again, and the text of the fields is lost. A program in C has
+`inuit_android_detach` and `inuit_android_attach`, which end the screen and make
+a new one, and gives the data again.
 
 ## The place to draw in, and its size
 
