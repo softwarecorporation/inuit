@@ -392,6 +392,11 @@ impl Lower {
                 value[name] = hint.clone();
             }
         }
+        // A gap between the content of a button, as `gap-3` names it, is the
+        // gap of a row with the same classes.
+        if let Some(spacing) = hints.get("spacing").filter(|spacing| !spacing.is_null()) {
+            value["spacing"] = spacing.clone();
+        }
         if let Some(direction) = hints.get("style").and_then(|style| style.get("flexDirection")).and_then(Value::as_str) {
             value["axis"] = json!(direction);
         }
@@ -849,6 +854,13 @@ mod tests {
         let button = &plain["root"][0];
         assert!(button.get("justifyContent").is_none() && button.get("alignItems").is_none() && button.get("axis").is_none(), "a button whose classes say nothing about its content gets nothing: {button}");
         assert_eq!(button["style"]["backgroundColor"], "#ffffff");
+    }
+
+    #[test]
+    fn a_button_keeps_the_gap_between_what_it_holds() {
+        let tree: Value = serde_json::from_str(&lower_for_inuit("button gap-3 items-center\n  span\n    \"x\"\n  spacer\n").unwrap()).unwrap();
+        assert_eq!(tree["root"][0]["spacing"], 12.0, "the gap of a row with the same classes: {}", tree["root"][0]);
+        assert_eq!(tree["root"][0]["alignItems"], "center");
     }
 
     #[test]

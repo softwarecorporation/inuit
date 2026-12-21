@@ -1,0 +1,66 @@
+//! Rover's command bar and the General section of its Settings, read from
+//! their templates and drawn by a host, keep the room and the lines their
+//! classes name.
+
+use inuit::Host;
+use inuit_scene::op::RECT;
+use serde_json::Value;
+
+const GEIST: &[u8] = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+const BAR: &str = include_str!("../../../examples/bar/bar.inui");
+
+/// A screen drawn by a host: its element tree in points and its drawing records in device pixels.
+struct Drawn {
+    tree: Value,
+    records: Vec<inuit_scene::DrawRecord>,
+}
+
+fn drawn(template: &str, context: &[u8], width: f32, height: f32) -> Drawn {
+    let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+    let mut host = Host::new(GEIST.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), context, width, height, 2.0).unwrap();
+    // Inuit does not make a child of a row shrink yet and says so for every
+    // `flex-1`. That warning names a gap and is not a fault of the picture.
+    let warnings: Vec<_> = frame.warnings().into_iter().filter(|warning| !warning.1.contains("flexShrink")).collect();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    Drawn { tree: inuit::tree_json(&frame), records: frame.records.to_vec() }
+}
+
+fn elements(tree: &Value) -> Vec<&Value> {
+    tree["elements"].as_array().unwrap().iter().collect()
+}
+
+/// The rectangle of an element, as `x`, `y`, `width` and `height` in points.
+fn rect(element: &Value) -> [f32; 4] {
+    let mut r = element["rect"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap() as f32);
+    [r.next().unwrap(), r.next().unwrap(), r.next().unwrap(), r.next().unwrap()]
+}
+
+/// The first element that holds `text`.
+fn holding<'a>(tree: &'a Value, text: &str) -> &'a Value {
+    elements(tree).into_iter().find(|e| e["text"] == text).unwrap()
+}
+
+#[test]
+fn a_row_of_the_bar_keeps_a_gap_between_its_title_and_its_keys() {
+    let tree = drawn(BAR, include_bytes!("../../../examples/bar/results.json"), 620.0, 520.0).tree;
+    // The first row under its heading: a badge, the title `Left Half`, then its keycaps.
+    let (x, y, w) = (rect(holding(&tree, "Left Half"))[0], rect(holding(&tree, "Left Half"))[1], rect(holding(&tree, "Left Half"))[2]);
+    let key = elements(&tree)
+        .into_iter()
+        .filter(|e| e["kind"] == "stack" && rect(e)[2] == 48.0 && (rect(e)[1] - y).abs() < 4.0)
+        .min_by(|a, b| rect(a)[0].total_cmp(&rect(b)[0]))
+        .unwrap();
+    assert!((rect(key)[0] - (x + w) - 12.0).abs() < 0.01, "the first keycap starts a gap of 12 points after the title: {} against {}", rect(key)[0], x + w);
+}
+
+#[test]
+fn the_search_field_is_as_tall_as_its_padding_and_its_line() {
+    let tree = drawn(BAR, include_bytes!("../../../examples/bar/results.json"), 620.0, 520.0).tree;
+    let field = elements(&tree).into_iter().find(|e| e["key"] == "search").unwrap();
+    // `py-2` is 8 points on every side, and `leading-5` makes the line 20 points tall.
+    assert!((rect(field)[3] - 36.0).abs() < 0.01, "{:?}", rect(field));
+    // So the scroll box under it starts a padding of 16 points below the search field.
+    let body = elements(&tree).into_iter().find(|e| e["key"] == "body").unwrap();
+    assert!((rect(body)[1] - 68.0).abs() < 0.01 && (rect(body)[3] - 358.0).abs() < 0.01, "{:?}", rect(body));
+}

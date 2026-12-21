@@ -490,8 +490,9 @@ it needs.
    caller only limits is not filled: a stack that is limited is as large as its
    content unless it asks for all the room, as `w-full` does, and a stretched
    child fills the stack only where the stack's own size is fixed. A button
-   lays its content out in a row, so a button is as wide as its label and its
-   padding until the template asks for more. Text wraps at the
+   lays its content out in a row, with the gap its classes name, so a button
+   is as wide as its label and its padding until the template asks for more.
+   Text wraps at the
    width offered to it, wherever it lies, and breaks inside a word only when
    the word is longer than a whole line. A row that is told to wrap continues
    on a second line when it has no room. Each child of such a row is measured

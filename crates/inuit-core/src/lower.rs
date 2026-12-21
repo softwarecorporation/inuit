@@ -636,6 +636,9 @@ impl<'a> Lower<'a> {
                 };
                 out.align = self.align_of(node, "alignItems", at, Align::Center)?;
                 out.justify = self.justify_of(node, at)?;
+                // A gap named for what the button holds, as `gap-3` is, keeps
+                // its content apart, as it does in a row.
+                out.spacing = self.spacing(node, at)?.unwrap_or(0.0);
                 let content = node.field("children").map(Json::arr).is_some_and(|children| !children.is_empty());
                 if content {
                     out.name = self.attribute(node, "label", scope);
@@ -1856,6 +1859,13 @@ mod tests {
         let mut scratch = Scratch::new(arena(4));
         let text = lower.value_text(Json::Num(12345.0), &mut scratch);
         assert_eq!(text, Err(ReadError::Scratch(Full { needed: 12 })));
+    }
+
+    #[test]
+    fn a_button_keeps_the_gap_between_what_it_holds() {
+        let ir = r##"{"version":7,"root":[{"kind":"button","spacing":12.0,"alignItems":"center","style":{"width":300.0,"height":20.0,"padding":0.0},"children":[{"kind":"text","content":"Left Half"},{"kind":"stack","axis":"column","style":{"width":20.0,"height":20.0},"children":[]}]}]}"##;
+        let screen = read(ir, "{}", 1.0);
+        assert_eq!((screen.nodes[1].spacing, screen.nodes[1].axis), (12.0, Axis::Row), "the gap of the button reaches the layout");
     }
 
     #[test]
