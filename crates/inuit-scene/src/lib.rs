@@ -264,7 +264,11 @@ pub fn build_cached<'a>(
                 }
                 let x = round(laid.text_origin.0 + glyph.x) as i32 + mask.left;
                 let y = round(laid.text_origin.1 + glyph.baseline) as i32 - mask.top;
-                let color = if node.muted { (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1) } else { style.color };
+                let color = match node.placeholder_color {
+                    Some(color) if node.muted => color,
+                    _ if node.muted => (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1),
+                    _ => style.color,
+                };
                 push(DrawRecord {
                     op: op::BLIT,
                     color,

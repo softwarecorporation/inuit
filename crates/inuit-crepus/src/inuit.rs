@@ -359,6 +359,18 @@ impl Lower {
         {
             value["label"] = json!(placeholder);
         }
+        // A colour named for the placeholder of the field, as
+        // `placeholder:text-[#a6adc8]` does, is kept for the reader. The
+        // last one named wins.
+        if let Some(colour) = element
+            .classes
+            .iter()
+            .filter_map(|class| class.strip_prefix("placeholder:"))
+            .filter_map(|class| self.ask("span", class)["style"]["foregroundColor"].as_str().map(str::to_owned))
+            .last()
+        {
+            value["placeholderColor"] = json!(colour);
+        }
         value["multiline"] = json!(tag == "textarea" || classes.split_whitespace().any(|class| class == "multiline"));
         value["secure"] = json!(binding("type").is_some_and(|binding| binding.value.trim_matches('"') == "password") || classes.split_whitespace().any(|class| class == "secure"));
         for (event, name) in [("change", "onChange"), ("input", "onInput")] {
@@ -854,6 +866,14 @@ mod tests {
         let button = &plain["root"][0];
         assert!(button.get("justifyContent").is_none() && button.get("alignItems").is_none() && button.get("axis").is_none(), "a button whose classes say nothing about its content gets nothing: {button}");
         assert_eq!(button["style"]["backgroundColor"], "#ffffff");
+    }
+
+    #[test]
+    fn a_field_keeps_the_colour_its_class_names_for_its_placeholder() {
+        let tree: Value = serde_json::from_str(&lower_for_inuit("input bind=query :placeholder=\"{placeholder}\" placeholder:text-[#a6adc8]\ninput bind=q placeholder:text-zinc-400 placeholder:text-red-500\ninput bind=r placeholder:italic\n").unwrap()).unwrap();
+        assert_eq!(tree["root"][0]["placeholderColor"], "#a6adc8", "{}", tree["root"][0]);
+        assert_eq!(tree["root"][1]["placeholderColor"], "#fb2c36", "the last colour named wins");
+        assert!(tree["root"][2].get("placeholderColor").is_none(), "a class that names no colour gives none");
     }
 
     #[test]

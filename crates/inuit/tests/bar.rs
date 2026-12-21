@@ -3,7 +3,7 @@
 //! classes name.
 
 use inuit::Host;
-use inuit_scene::op::RECT;
+use inuit_scene::op;
 use serde_json::Value;
 
 const GEIST: &[u8] = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
@@ -73,4 +73,16 @@ fn an_empty_search_field_shows_the_placeholder_its_data_holds() {
     let tree = drawn(BAR, include_bytes!("../../../examples/bar/actions.json"), 620.0, 520.0).tree;
     let field = elements(&tree).into_iter().find(|e| e["key"] == "search").unwrap();
     assert_eq!(field["text"], "sa", "a query is shown in place of the placeholder");
+}
+
+#[test]
+fn a_placeholder_is_drawn_in_the_colour_its_class_names() {
+    // A colour named for the placeholder is drawn as it is; one that is not
+    // named is drawn in the colour of the text at half its strength.
+    let screen = drawn("vstack\n  input bind=query :placeholder=\"{hint}\" placeholder:text-[#a6adc8] text-[15px]\n", br#"{"hint":"Search"}"#, 200.0, 60.0);
+    let colours: Vec<u32> = screen.records.iter().filter(|record| record.op == op::BLIT).map(|record| record.color).collect();
+    assert!(!colours.is_empty() && colours.iter().all(|color| *color == 0xa6adc8ff), "{colours:x?}");
+    let plain = drawn("vstack\n  input bind=query :placeholder=\"{hint}\" text-[15px] text-[#a6adc8]\n", br#"{"hint":"Search"}"#, 200.0, 60.0);
+    let colours: Vec<u32> = plain.records.iter().filter(|record| record.op == op::BLIT).map(|record| record.color).collect();
+    assert!(!colours.is_empty() && colours.iter().all(|color| *color == 0xa6adc87f), "{colours:x?}");
 }

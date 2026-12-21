@@ -315,6 +315,10 @@ pub struct Node<'a> {
     pub text: &'a str,
     /// True when the text is an input's placeholder, which is drawn fainter.
     pub muted: bool,
+    /// The colour a template gives the placeholder of an input, as
+    /// `placeholder:text-[#a6adc8]` does. `None` draws it in the colour of the
+    /// text at half its strength.
+    pub placeholder_color: Option<Color>,
     /// Where a picture comes from: a file, or the binding that named it.
     pub src: &'a str,
     /// The binding an input is bound to, such as `query`. It is empty for a
