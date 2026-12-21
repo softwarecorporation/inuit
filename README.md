@@ -536,6 +536,17 @@ or `bl` before the size to set one side or corner. The last class that
 names each corner wins, so `rounded-lg rounded-bl-none` squares only the
 bottom left.
 
+Give a box or button `bg-gradient-to-r from-blue-500 to-red-500` for a
+two-colour linear gradient. Replace `r` with `l`, `t`, `b`, `tr`, `tl`, `br`
+or `bl` to run towards another edge or corner. Crepus also accepts literal
+colours such as `from-[#ec565c] to-[#ffc65e]`. All three classes are needed.
+Clipping, rounded corners and borders work as they do on solid fills.
+Draw the [example](examples/effects/Gradient.inui) with:
+
+```sh
+cargo run -p inuit -- render examples/effects/Gradient.inui --width 320 --height 240 --scale 2 --font examples/fonts/Geist-Regular.ttf --snap sunset.png
+```
+
 ## Consumers
 
 - **Rover** uses Inuit for its screens on desktops and phones.

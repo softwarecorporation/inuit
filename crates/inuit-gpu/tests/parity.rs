@@ -202,6 +202,18 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
         assert_eq!(beyond, 0);
     };
     let mut host = host();
+    let clipped = include_str!("../../../examples/effects/clipped.v7.json");
+    for (ir, w, h) in [
+        (clipped.to_owned(), 160, 140),
+        // A retained frame first changes only the table, then only geometry.
+        (clipped.replace("#302080", "#fff080"), 160, 140),
+        (clipped.replace("#302080", "#fff080").replace("\"cornerRadius\":20", "\"cornerRadius\":4"), 160, 140),
+        (inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/Gradient.inui")).unwrap(), 320, 240),
+    ] {
+        let frame = host.frame(ir.as_bytes(), b"{}", w as f32, h as f32, 1.).unwrap();
+        assert_eq!(inuit_scene::split_effects(frame.records).1.len(), 2);
+        check(&frame, w, h);
+    }
     let ir = std::fs::read_to_string(example("examples/keycap/keycap.v7.json")).unwrap();
     for context in [
         example("examples/keycap/selected.json"),
