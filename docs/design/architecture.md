@@ -345,6 +345,19 @@ the caller's buffer in place. A cached frame can omit a whole node or individual
 glyph masks. It rebuilds empty runs and runs with fewer masks than laid-out
 glyphs next time, so moving a cover reveals the text again.
 
+On the shared Mac at `e68b429`, the pass paid for itself only where a sheet
+hid rows. The times below are microseconds, the median of five release runs
+of 100 alternating software paints per side. Each pair drew identical bytes.
+The pass alone excludes copying the input. These are not guest timings.
+
+| Screen | Records before → after | Paint before → after | Pass alone |
+| --- | ---: | ---: | ---: |
+| Rover companion, 780 × 1688 | 253 → 253 | 528 → 534 | 0.67 |
+| 200 rows, 320 × 32 each, nine glyphs per row | 2000 → 2000 | 1673 → 1724 | 2.92 |
+| Same list, opaque sheet over the last 100 rows | 2001 → 1001 | 1764 → 851 | 10.96 |
+
+The first two lists did not change. Their paint differences are timing noise.
+
 The same list feeds three backends.
 
 | Backend | Where it runs | State |
