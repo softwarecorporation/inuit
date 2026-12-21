@@ -2,12 +2,18 @@ package software.corporation.inuit
 
 import android.content.Context
 import android.graphics.Matrix
+import android.graphics.Rect
+import android.os.Bundle
 import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
@@ -15,6 +21,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.OverScroller
 import kotlin.math.hypot
+import org.json.JSONArray
 
 /**
  * A screen that Inuit draws with Vulkan on the surface of this view.
@@ -27,6 +34,13 @@ import kotlin.math.hypot
  * A finger that drags the screen scrolls it, as a wheel scrolls a box on a
  * Mac, and a fling continues the scroll until it slows down or a new touch
  * begins. A touch that moved is no tap.
+ *
+ * The screen reader of Android reads the screen through this view: each button,
+ * input and text of the last frame that drew, outside any other control, is one
+ * virtual child of the view,
+ * with its name and its state, and the screen reader can activate a button or
+ * an input. In touch exploration the finger hovers over a child to hear it, and
+ * a double tap activates the child that has the accessibility focus.
  *
  * The view keeps the screen clear of the bars of the system, so that the screen
  * starts below the status bar and ends above the bar of the gestures. An app
@@ -51,6 +65,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private var kept = 0L
     private var shown: Shown? = null
     private val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    private val accessibility = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
 
     private class Shown(
         val source: ByteArray,
@@ -64,6 +79,10 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         holder.addCallback(this)
         isFocusable = true
         isFocusableInTouchMode = true
+        // The view draws its controls itself, so the system cannot see that
+        // they are there: left to itself it leaves the view and its children
+        // out of the tree that a screen reader reads.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
     /** Gives Inuit the screen to draw: an `.inui` file or View IR as JSON.
@@ -118,6 +137,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             nativeRelease(kept)
             kept = 0L
         }
+        // The screen ended, so it holds no control for the screen reader.
+        readControls()
     }
 
     /** Receives one JSON object on one line for each event of the screen. The
@@ -153,6 +174,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private external fun nativeKey(handle: Long, key: Int)
     private external fun nativeSelection(handle: Long, selection: IntArray, composing: IntArray): Boolean
     private external fun nativeCaret(handle: Long, rect: FloatArray): Boolean
+    private external fun nativeControls(handle: Long): String
+    private external fun nativeActivate(handle: Long, path: String): Boolean
 
     /** Shows the screen on the surface of this view: the screen that was kept
      * when the last surface went away, or a new one. */
@@ -182,6 +205,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             if (handle == screen) {
                 val drew = nativeFrame(screen)
                 tellKeyboard(drew != 0)
+                // Each frame that drew replaces the controls and their actions.
+                if (drew != 0) readControls()
                 if (nativePending(screen)) draw()
             }
         }
@@ -228,6 +253,274 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         val show = tapped
         tapped = false
         if (hasFocus && show) keyboard.showSoftInput(this, 0)
+    }
+
+    /** A button, an input or a text of the screen as the screen reader reads
+     * it, from the last frame that drew. Its rectangle is in points, as the
+     * native layer reports it. Two frames that drew the same controls read the
+     * same, and the screen reader is told nothing. */
+    private data class Control(
+        val path: String,
+        val role: String,
+        val name: String,
+        val value: String?,
+        val focused: Boolean,
+        val disabled: Boolean,
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+    )
+
+    /** A virtual child of the view: the control it stands for and its number. */
+    private class Child(val number: Int, val control: Control)
+
+    /** The virtual children of the last frame that drew, in reading order. */
+    private var controls: List<Child> = emptyList()
+
+    /** The number of the virtual child of each control on the screen. A control
+     * keeps its number while it is on the screen, and a number is never given
+     * to another control: an element the screen reader kept from an earlier
+     * frame stands for the same control or for none. */
+    private val numbers = HashMap<String, Int>()
+
+    /** The number the next control gets, which no control had before. */
+    private var nextNumber = 1
+
+    /** The virtual child that has the accessibility focus, and the one under
+     * the finger in touch exploration: its number, or HOST when there is none. */
+    private var focusedChild = HOST
+    private var hoveredChild = HOST
+
+    /** The tree the screen reader reads: the view itself, and under it one
+     * virtual child for each control of the last frame that drew. */
+    private val provider = object : AccessibilityNodeProvider() {
+        override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? =
+            if (virtualViewId == HOST) hostNode() else child(virtualViewId)?.let(::node)
+
+        override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean =
+            if (virtualViewId == HOST) performAccessibilityAction(action, arguments) else perform(virtualViewId, action)
+
+        override fun findFocus(focus: Int): AccessibilityNodeInfo? {
+            // The system asks the view that has a focus for the child that has it.
+            val child = when (focus) {
+                AccessibilityNodeInfo.FOCUS_ACCESSIBILITY -> child(focusedChild)
+                AccessibilityNodeInfo.FOCUS_INPUT -> controls.firstOrNull { it.control.focused }
+                else -> null
+            }
+            return child?.let(::node)
+        }
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = provider
+
+    /** The virtual child that has a number, or none when no control has it anymore. */
+    private fun child(number: Int): Child? = controls.firstOrNull { it.number == number }
+
+    /** Reads the controls of the frame that drew last and makes the virtual
+     * children anew: each frame replaces the controls, even those whose path
+     * stayed. When they changed, the screen reader is told that the content of
+     * the window changed. A control that is gone takes the accessibility focus
+     * and the hover with it. */
+    private fun readControls() {
+        val screen = handle
+        val fresh = if (screen == 0L) emptyList() else read(nativeControls(screen))
+        if (fresh == controls.map { it.control }) return
+        controls = fresh.map { control -> Child(numbers.getOrPut(control.path) { nextNumber++ }, control) }
+        numbers.keys.retainAll(fresh.mapTo(HashSet()) { it.path })
+        if (child(focusedChild) == null) clearAccessibilityFocus()
+        if (child(hoveredChild) == null) hoverLeave()
+        if (!accessibility.isEnabled) return
+        val parent = parent ?: return
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        onInitializeAccessibilityEvent(event)
+        event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+        parent.requestSendAccessibilityEvent(this, event)
+    }
+
+    /** Reads what the native layer reports about the controls: one JSON array. */
+    private fun read(json: String): List<Control> {
+        val array = JSONArray(json)
+        return List(array.length()) { at ->
+            val entry = array.getJSONObject(at)
+            val rect = entry.getJSONArray("rect")
+            val left = rect.getDouble(0).toFloat()
+            val top = rect.getDouble(1).toFloat()
+            Control(
+                path = entry.getString("path"),
+                role = entry.getString("role"),
+                name = entry.getString("name"),
+                value = if (entry.isNull("value")) null else entry.getString("value"),
+                focused = entry.getBoolean("focused"),
+                disabled = entry.getBoolean("disabled"),
+                left = left,
+                top = top,
+                right = left + rect.getDouble(2).toFloat(),
+                bottom = top + rect.getDouble(3).toFloat(),
+            )
+        }
+    }
+
+    /** The class the screen reader names a control by, which gives it its role. */
+    private fun className(role: String): String = when (role) {
+        "button" -> "android.widget.Button"
+        "input" -> "android.widget.EditText"
+        else -> "android.widget.TextView"
+    }
+
+    /** The node of the view itself, with one virtual child for each control.
+     * Its bounds, that it is visible and its class are set here as they are
+     * set for a child: the system leaves a node with no bounds or with no
+     * visibility out of the tree that a screen reader reads. */
+    @Suppress("DEPRECATION")
+    private fun hostNode(): AccessibilityNodeInfo {
+        val node = AccessibilityNodeInfo.obtain(this)
+        for (child in controls) node.addChild(this, child.number)
+        val at = IntArray(2)
+        getLocationOnScreen(at)
+        node.setBoundsInParent(Rect(0, 0, width, height))
+        node.setBoundsInScreen(Rect(at[0], at[1], at[0] + width, at[1] + height))
+        node.isVisibleToUser = true
+        node.className = android.view.View::class.java.name
+        return node
+    }
+
+    /** The node the screen reader reads for a control. A button or an input is
+     * named by its content description and can be clicked, which activates it; an
+     * input also carries its value as its text. A text carries its name as its
+     * text and is only read. */
+    @Suppress("DEPRECATION")
+    private fun node(child: Child): AccessibilityNodeInfo {
+        val control = child.control
+        val number = child.number
+        val node = AccessibilityNodeInfo.obtain()
+        val pressable = control.role == "button" || control.role == "input"
+        node.className = className(control.role)
+        node.setPackageName(context.packageName)
+        node.setViewIdResourceName(control.path)
+        node.setSource(this, number)
+        node.setParent(this)
+        node.isVisibleToUser = true
+        node.isEnabled = !control.disabled
+        node.isFocusable = pressable
+        node.isFocused = control.focused
+        node.isClickable = pressable
+        if (pressable) {
+            node.contentDescription = control.name
+            node.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } else {
+            node.text = control.name
+        }
+        if (control.role == "input") {
+            node.text = control.value
+            node.isEditable = true
+        }
+        node.isAccessibilityFocused = number == focusedChild
+        node.addAction(if (number == focusedChild) AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS else AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        // A point of the screen is that many pixels, in the coordinates of the view.
+        val rect = Rect((control.left * density).toInt(), (control.top * density).toInt(), (control.right * density).toInt(), (control.bottom * density).toInt())
+        node.setBoundsInParent(rect)
+        val at = IntArray(2)
+        getLocationOnScreen(at)
+        node.setBoundsInScreen(rect.apply { offset(at[0], at[1]) })
+        return node
+    }
+
+    /** Performs an action the screen reader asks for on a virtual child. A
+     * click activates its control and is reported as a view reports it. */
+    private fun perform(number: Int, action: Int): Boolean {
+        val child = child(number) ?: return false
+        return when (action) {
+            AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> requestAccessibilityFocus(number)
+            AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> number == focusedChild && clearAccessibilityFocus()
+            AccessibilityNodeInfo.ACTION_CLICK -> activate(child.control) && sendEvent(number, AccessibilityEvent.TYPE_VIEW_CLICKED)
+            else -> false
+        }
+    }
+
+    /** Activates a control as a tap on it does: the next frame presses it, and
+     * the keyboard comes up when an input gives a field the focus, as it does
+     * after a tap on one. Returns false when the screen has no such control
+     * anymore or it is disabled. */
+    private fun activate(control: Control): Boolean {
+        val screen = handle
+        if (screen == 0L || !nativeActivate(screen, control.path)) return false
+        if (control.role == "input") tapped = true
+        draw()
+        return true
+    }
+
+    /** Gives the accessibility focus to a virtual child, as the system gives it
+     * to a view. The child that had it loses it first. */
+    private fun requestAccessibilityFocus(number: Int): Boolean {
+        if (number == focusedChild) return false
+        clearAccessibilityFocus()
+        focusedChild = number
+        sendEvent(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+        return true
+    }
+
+    /** Takes the accessibility focus away from the child that has it. */
+    private fun clearAccessibilityFocus(): Boolean {
+        val number = focusedChild
+        if (number == HOST) return false
+        focusedChild = HOST
+        return sendEvent(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
+    }
+
+    /** Tells the screen reader about a virtual child, or about the view itself
+     * when the number is HOST. Returns whether the event was sent. The system
+     * takes no event while accessibility is off, and throws when one is sent. */
+    private fun sendEvent(number: Int, type: Int): Boolean {
+        if (!accessibility.isEnabled) return false
+        val parent = parent ?: return false
+        val event = AccessibilityEvent.obtain(type)
+        if (number == HOST) {
+            onInitializeAccessibilityEvent(event)
+        } else {
+            val control = child(number)?.control ?: return false
+            event.setSource(this, number)
+            event.setPackageName(context.packageName)
+            event.className = className(control.role)
+            event.setContentDescription(control.name)
+            event.setEnabled(!control.disabled)
+        }
+        return parent.requestSendAccessibilityEvent(this, event)
+    }
+
+    /** In touch exploration the finger hovers over the screen, and the screen
+     * reader hears the control under it. The control the finger enters and the
+     * one it leaves are reported as they are for a view of the system. */
+    override fun dispatchHoverEvent(event: android.view.MotionEvent): Boolean {
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_HOVER_ENTER, android.view.MotionEvent.ACTION_HOVER_MOVE -> {
+                val to = under(event.x, event.y)
+                val from = hoveredChild
+                if (to == from) return to != HOST
+                hoveredChild = to
+                // The system reports the view that is entered before the view that is left.
+                if (to != HOST) sendEvent(to, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER)
+                if (from != HOST) sendEvent(from, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT)
+                return true
+            }
+            android.view.MotionEvent.ACTION_HOVER_EXIT -> return hoverLeave() || super.dispatchHoverEvent(event)
+            else -> return super.dispatchHoverEvent(event)
+        }
+    }
+
+    /** Reports that the finger left the control it hovered, if it hovered one. */
+    private fun hoverLeave(): Boolean {
+        val from = hoveredChild
+        hoveredChild = HOST
+        return from != HOST && sendEvent(from, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT)
+    }
+
+    /** The virtual child at a point of the view, in pixels: the last in reading
+     * order whose rectangle holds the point, as what is drawn last lies above. */
+    private fun under(x: Float, y: Float): Int {
+        val px = x / density
+        val py = y / density
+        return controls.lastOrNull { with(it.control) { px >= left && px < right && py >= top && py < bottom } }?.number ?: HOST
     }
 
     /** The bars of the system that the view keeps clear of, in pixels: the
@@ -498,6 +791,10 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         init {
             System.loadLibrary("inuit_android")
         }
+
+        /** The number of the view itself in its provider, as the system asks for
+         * it. A virtual child has a number from 1. */
+        const val HOST = android.view.View.NO_ID
 
         // The values of INUIT_KEY_ in inuit_android.h.
         const val KEY_BACKSPACE = 1
