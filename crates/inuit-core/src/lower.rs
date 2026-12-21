@@ -69,7 +69,7 @@ pub fn read_view_ir<'a>(
 /// engine wants the children of a node in one run, so they are written again:
 /// the children of a node as one run, and under each of them its own children.
 fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Result<&'a [Node<'a>], ReadError> {
-    let mut map = scratch.alloc_slice::<u32>(source.len())?;
+    let map = scratch.alloc_slice::<u32>(source.len())?;
     map.fill(u32::MAX);
     let mut out: ScratchVec<'a, Node<'a>> = ScratchVec::with_capacity(scratch, source.len())?;
     let Some(root) = source.first().copied() else { return Err(ReadError::NoRoot) };
@@ -130,6 +130,7 @@ fn root_node(scale: f32) -> Node<'static> {
             ..Style::plain_text(scale)
         },
         text: "",
+        muted: false,
         event: "",
         key: "screen",
         path: "screen",
@@ -240,6 +241,7 @@ impl<'a> Lower<'a> {
             b"scroll" => (Kind::Scroll, Role::List),
             b"list" => (Kind::List, Role::List),
             b"listItem" => (Kind::ListItem, Role::ListItem),
+            b"input" => (Kind::Input, Role::Input),
             _ => return Err(unknown_kind(at, kind)),
         };
 
@@ -276,6 +278,7 @@ impl<'a> Lower<'a> {
             justify: Justify::Start,
             style,
             text: "",
+            muted: false,
             event: "",
             key,
             path,
@@ -316,8 +319,22 @@ impl<'a> Lower<'a> {
                 return Ok(());
             }
             Kind::Text => {
-                let text = self.text(node, scope, at, scratch)?;
-                out.text = text;
+                out.text = self.text(node, scope, at, scratch)?;
+                self.nodes.push(scratch, out).map_err(ReadError::from)
+            }
+            Kind::Input => {
+                // An input shows what it is bound to, or its placeholder when
+                // that is empty. Typing into it needs a keyboard, which the
+                // window layer has not brought yet.
+                let bind = node.field("bind").and_then(Json::str).unwrap_or("");
+                // A binding with no value yet leaves the field empty.
+                let value = self.lookup(bind, scope).unwrap_or(Json::Null);
+                out.text = self.value_text(value, scratch)?;
+                out.muted = out.text.is_empty();
+                if out.muted {
+                    out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
+                }
+                out.style.clip = true;
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Button => {
@@ -393,6 +410,7 @@ impl<'a> Lower<'a> {
                     spacing: 0.0,
                     align: Align::Start,
                     justify: Justify::Start,
+                    muted: false,
                     event: "",
                     key: "",
                     first_child: 0,
@@ -725,7 +743,18 @@ impl<'a> Lower<'a> {
 
     /// Fills in what a kind of node needs and its style does not say.
     fn finish_style(&self, mut style: Style, kind: Kind) -> Style {
-        if kind == Kind::Text {
+        if kind == Kind::Input {
+            if style.padding == Edges::ZERO {
+                style.padding = Edges { left: 12.0 * self.scale, right: 12.0 * self.scale, top: 8.0 * self.scale, bottom: 8.0 * self.scale };
+            }
+            if style.background.is_none() {
+                style.background = Some(theme::BUTTON_BACKGROUND);
+            }
+            if style.corner_radius == 0.0 {
+                style.corner_radius = theme::INPUT_RADIUS * self.scale;
+            }
+        }
+        if matches!(kind, Kind::Text | Kind::Input) {
             if !(style.font_size > 0.0) {
                 style.font_size = theme::FONT_SIZE * self.scale;
             }
@@ -911,6 +940,19 @@ mod tests {
         assert_eq!(screen.node(1).unwrap().children(), 2..6);
         assert_eq!(screen.node(1).unwrap().child_count, 4);
         assert_eq!(screen.nodes.len(), 6);
+    }
+
+    #[test]
+    fn an_input_shows_its_value_or_its_placeholder() {
+        let ir = r##"{"version":7,"root":[{"kind":"input","placeholder":"Search","bind":"query","secure":false,"multiline":false,"style":{"inputType":"search","fontSize":12.0,"foregroundColor":"#18181b"}}]}"##;
+        let filled = read(ir, r#"{"query":"files"}"#, 1.0);
+        let input = filled.node(1).unwrap();
+        assert_eq!((input.kind, input.text, input.muted), (Kind::Input, "files", false));
+        assert!(input.style.clip && input.style.background.is_some());
+        let empty = read(ir, "{}", 1.0);
+        let input = empty.node(1).unwrap();
+        assert_eq!((input.text, input.muted), ("Search", true));
+        assert!(empty.warnings.is_empty(), "{:?}", empty.warnings);
     }
 
     #[test]

@@ -25,6 +25,9 @@ pub const BUTTON_RADIUS: f32 = 12.0;
 /// The space between a button's edge and its content when it names none.
 pub const BUTTON_PADDING: f32 = 16.0;
 
+/// The corner radius of an input that names none.
+pub const INPUT_RADIUS: f32 = 10.0;
+
 /// The gap between the sections of a list that names none.
 pub const LIST_SPACING: f32 = 24.0;
 

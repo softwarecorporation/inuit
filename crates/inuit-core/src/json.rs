@@ -176,6 +176,7 @@ impl<'a> Reader<'a> {
             let key = self.string(scratch)?;
             self.space();
             self.expect(b':')?;
+            self.space();
             let value = self.value(depth + 1, scratch)?;
             fields.push(scratch, Field { key, value })?;
             self.space();
@@ -432,6 +433,14 @@ mod tests {
             assert!(read(source, &mut []).is_err(), "{source}");
         }
         assert!(matches!(err("1 2"), JsonError::Trailing));
+    }
+
+    #[test]
+    fn spaces_are_allowed_around_colons_and_commas() {
+        let mut buffer = [0u8; 1024];
+        let value = read(r#"{ "a" : [ 1 , 2 ] , "b" : "x y" }"#, &mut buffer).unwrap();
+        assert_eq!(value.field("a").unwrap().arr().len(), 2);
+        assert_eq!(value.field("b").unwrap().str(), Some("x y"));
     }
 
     #[test]
