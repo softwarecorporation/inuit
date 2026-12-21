@@ -65,7 +65,7 @@ Inuit is a line of small crates, and one shape passes through all of them.
   is made with AppKit directly, with no window library between. Vulkan is
   next, and on Linux a frame will also reach a screen through the kernel's
   own calls.
-- **Nothing is allocated behind the caller's back.** The five crates at the
+- **Nothing is allocated behind the caller's back.** The six crates at the
   core build without the Rust standard library and work only in memory the
   caller lends them. A call that runs out of room says how much it needed.
   This is what lets the same renderer run in a guest with no operating system.
@@ -151,6 +151,7 @@ frame on a screen, animation and memory in a guest. All of it is kept under
 
 | Renderer | What Inuit takes from it | Where it is in Inuit |
 | --- | --- | --- |
+| [Core Animation](docs/research/core-animation.md) and [Rune](docs/research/animation.md) | A spring keeps the target separate from the value on screen and carries speed through a change of target. | [`inuit-anim`](docs/design/animation.md), not yet connected to nodes |
 | [Rune](docs/research/rune.md) | Every visible thing is one plain record in a flat list. One shader draws the list, and a painter on the processor reads the same list. | `inuit-scene`, `inuit-soft`, `inuit-gpu` |
 | [GPUI](docs/research/gpui.md) | Each effect is a short formula evaluated for every pixel, the same on a graphics processor and on the processor. | `distance` and `coverage` in the painter, and the same two in the shader |
 | [Halcyon](docs/research/halcyon.md) | The renderer reads only a list built on the processor, and the list holds no handle to a graphics processor. | `inuit_scene::build` |

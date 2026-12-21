@@ -6,7 +6,7 @@ lists the milestones in order.
 
 ## The parts
 
-Inuit is a set of small crates. The five in the first group build without the
+Inuit is a set of small crates. The six in the first group build without the
 Rust standard library, use only memory the caller owns, and never call a global
 allocator. They are the parts Space runs inside its guest.
 
@@ -17,6 +17,7 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-layout` | A rectangle and a clip for every node | Yes |
 | `inuit-scene` | The drawing records, 64 bytes each with no pointer in them | Yes |
 | `inuit-soft` | The painter that fills pixels with the processor alone | Yes |
+| `inuit-anim` | Springs that keep the target of a number apart from its value on screen, in slots the caller lends | Yes |
 | `inuit-crepus` | The lowering of an `.inui` file on a host, through Crepuscularity's parser | No: it needs Crepuscularity |
 | `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
@@ -380,6 +381,7 @@ with sorted keys and a new `id` for each change.
    The guest reuses an unchanged frame, keeps the layout and the records of
    unchanged subtrees when its data changes, and repaints only the damaged
    region. A window drawn with Metal still draws every record of every frame.
+   [Springs](animation.md) keep time across missed frames, but no node uses one yet.
 
 ## Decisions and open questions
 
