@@ -1,0 +1,14 @@
+[package]
+name = "inuit-soft"
+description = "Draws an Inuit scene with the processor alone, into memory the caller owns"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+inuit-core = { path = "../inuit-core" }
+inuit-scene = { path = "../inuit-scene" }
+inuit-text = { path = "../inuit-text" }
+
+[dev-dependencies]
+inuit-layout = { path = "../inuit-layout" }
+inuit-text = { path = "../inuit-text", features = ["atlas"] }
