@@ -129,6 +129,8 @@ static const char *functions[] = {
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry"
 };
 
+// A flag of 1 passes a null output. For kind 6, 2 passes a null request,
+// 4 a null report, 8 null text and 16 null text to insert.
 typedef struct {
     uint32_t op, extend, caret, anchor, len, inserted_len, room, flags;
 } Case;
@@ -154,8 +156,8 @@ static int64_t call(void *fn, uint32_t kind, Case c, Bytes text, Bytes inserted,
     case 5:
         return ((Boundary *)fn)(text, c.len, c.caret);
     case 6: {
-        Request request = {text, c.len, c.caret, c.anchor, c.op, inserted, c.inserted_len,
-                           c.extend, out, c.room};
+        Request request = {c.flags & 8 ? NULL : text, c.len, c.caret, c.anchor, c.op,
+                           c.flags & 16 ? NULL : inserted, c.inserted_len, c.extend, out, c.room};
         Word report[2] = {0};
         uint32_t code = ((Entry *)fn)(c.flags & 2 ? NULL : &request, c.flags & 4 ? NULL : report);
         *first = report[0];
