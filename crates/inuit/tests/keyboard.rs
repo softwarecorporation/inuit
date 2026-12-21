@@ -256,3 +256,22 @@ fn focus_utilities_accompany_the_ring_and_tab_falls_through_without_controls() {
     assert!(!plain.handle().focus_next(false));
     assert_eq!(lines.take(), [r#"{"key":"tab","type":"key"}"#]);
 }
+
+#[test]
+fn enter_and_space_press_the_control_that_has_the_focus() {
+    // The focus moves to the first switch, Enter presses it, the focus moves on
+    // and Space presses the next switch.
+    let lines = script(
+        "settings/general.inui",
+        "settings/default.json",
+        json!([{"focus":"next"},{"press":"enter"},{"focus":"next"},{"press":"space"},{"focus":"next"},{"press":"enter"}]),
+    );
+    let events: Vec<&Value> = lines.iter().filter(|line| line["type"] == "event").collect();
+    assert_eq!(events.len(), 3, "{lines:?}");
+    assert_eq!(events.iter().map(|line| line["event"].as_str().unwrap()).collect::<Vec<_>>(), [
+        "toggle:launch_at_login", "toggle:show_recent_apps", "position:top"
+    ]);
+    // Enter and Space are not reported as keys while they press a control.
+    assert!(lines.iter().all(|line| line["key"] != "enter" && line["key"] != "space"), "{lines:?}");
+    assert!(lines.iter().all(|line| line["type"] != "change"), "nothing was typed: {lines:?}");
+}

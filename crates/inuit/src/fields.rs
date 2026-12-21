@@ -104,6 +104,11 @@ impl Fields {
         Ok(Some((i, json!({"focus": focus, "type": "focus"}))))
     }
 
+    /// The path of the control that has the focus of the keyboard, when one does.
+    pub fn keyboard_focus(&self) -> Option<&str> {
+        self.keyboard.as_ref().map(|(path, _)| path.as_str())
+    }
+
     pub(crate) fn bind_focus(&self, context: &mut Value) {
         if let Some(path) = self.keyboard.as_ref().map(|(path, _)| path)
             .or_else(|| self.focused.as_ref().map(|field| &field.path))

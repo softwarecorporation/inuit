@@ -1046,7 +1046,19 @@ mod live {
                                 (self.event)(&line.to_string());
                             }
                         }
+                        // Space presses the control that has the focus of the keyboard,
+                        // as Enter does, and is not text.
+                        Input::Text(text) if text == " " && self.activate_focused(&frame) => {
+                            changed = true;
+                            continue;
+                        }
                         input @ Input::Key(key) => {
+                            // Enter presses the control that has the focus of the
+                            // keyboard, as a tap on it does.
+                            if *key == Key::Enter && self.activate_focused(&frame) {
+                                changed = true;
+                                continue;
+                            }
                             // An arrow key is a key event for the program and never text.
                             if let Some(line) = fields::key_line(key) {
                                 (self.event)(&line.to_string());
@@ -1109,6 +1121,20 @@ mod live {
                 draw(&frame);
                 return Ok(());
             }
+        }
+    }
+
+    impl ScreenFrames {
+        /// Queues the press of the button that has the focus of the keyboard, as
+        /// a tap on it. Says whether there was one that can be pressed.
+        fn activate_focused(&self, frame: &Frame<'_>) -> bool {
+            let Some(path) = self.fields.keyboard_focus() else { return false };
+            let Some(node) = frame.screen.nodes.iter().find(|node| node.path == path) else { return false };
+            if node.role != Role::Button || node.disabled || !node.is_pressable() {
+                return false;
+            }
+            self.handle.0.borrow_mut().activations.push(path.to_owned());
+            true
         }
     }
 

@@ -223,6 +223,17 @@ fn render(args: &[String]) -> Result<(), String> {
                 }
                 continue;
             }
+            // Enter, and Space on a button, press the control that has the focus
+            // of the keyboard, as a tap on it.
+            if matches!(presses, Some("enter" | "space")) && let Some(path) = fields.keyboard_focus() {
+                let button = frame.screen.nodes.iter().position(|node| node.path == path && node.role == inuit_core::tree::Role::Button);
+                if let Some(index) = button {
+                    let rect = frame.layout.nodes[index].rect;
+                    println!("{}", inuit::tap_line(&frame, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, serde_json::Value::Null));
+                    changed = true;
+                    continue;
+                }
+            }
             if let Some(line) = presses.and_then(inuit::command_line) {
                 println!("{line}");
                 if !names_field {
