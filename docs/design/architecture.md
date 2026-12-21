@@ -557,7 +557,10 @@ it needs.
    enlarged to cover the box with its middle kept, or shrunk to fit inside the
    box and centred. Its corners are rounded when the node names a radius.
 7. **The scene.** `inuit-scene` writes the drawing records, a box before
-   everything inside it. For an input that has the focus it writes a
+   everything inside it. A box is filled first and its border is drawn over
+   the fill, so a border that is translucent, as `border-[#ffffff1f]` is, shows
+   the box under it and not what lies behind the box. For an input that has
+   the focus it writes a
    translucent highlight under the selected characters before their glyphs, and
    after them an underline under the text being composed and the caret as a bar
    one device pixel wide.
