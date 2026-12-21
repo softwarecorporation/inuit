@@ -116,7 +116,7 @@ pub fn measure(n: usize, moments: usize) -> String {
     crate::rounds(
         n,
         &format!("1,000 springs × {moments} moments"),
-        3,
+        crate::ALL,
         |lang| {
             let start = Instant::now();
             for chunk in times.chunks(CHUNK) {

@@ -7,25 +7,29 @@
 # Needs Zig 0.17 or later. Zig is found through `ZIG`, or at ~/.local/bin/zig.
 set -eu
 cd "$(dirname "$0")"
-slot=${INUIT_SLOT:-$HOME/projects/inuit/scripts/build-slot.sh}
-[ -f "$slot" ] || slot=../../scripts/build-slot.sh
+slot=${INUIT_SLOT:-../../scripts/build-slot.sh}
 build() { INUIT_SLOT_MAX=180 sh "$slot" "$@"; }
 export SDKROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export ZIG_GLOBAL_CACHE_DIR="$PWD/zig-cache" ZIG_LOCAL_CACHE_DIR="$PWD/.zig-cache"
-export CARGO_TARGET_DIR="$PWD/target"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+mkdir -p "$CARGO_TARGET_DIR"
+export BENCH_NATIVE="$(cd "$CARGO_TARGET_DIR" && pwd)/native"
+mkdir -p "$BENCH_NATIVE"
 export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$PATH"
 zig=${ZIG:-$HOME/.local/bin/zig}
-compiler=${IN:-$HOME/.cargo/bin/in}
-mkdir -p target
+compiler=${IN:-$(/usr/bin/which in || echo "$HOME/.cargo/bin/in")}
 if [ "${1:-}" = --extract ]; then
     build cargo run --locked --offline -j 2 --features inuit-crepus --bin extract
     exit
 fi
-for part in edit data springs; do
-    build "$compiler" compile --path "$part.in" --target native --target-triple aarch64-apple-darwin \
-        --linkage static-lib --profile lean --entry "in_$part" --out "target/lib$part.a"
+cat points.in paint.in > "$BENCH_NATIVE/paint.in"
+for part in edit data springs paint layout; do
+    source="$part.in"
+    if [ "$part" = paint ]; then source="$BENCH_NATIVE/paint.in"; fi
+    build "$compiler" compile --path "$source" --target native --target-triple aarch64-apple-darwin \
+        --linkage static-lib --profile lean --entry "in_$part" --out "$BENCH_NATIVE/lib$part.a"
 done
-build "$zig" build-obj bench.zig -O ReleaseFast -fllvm -mcpu=native -j2 -femit-bin=bench.o
+build "$zig" build-obj bench.zig -O ReleaseFast -fllvm -mcpu=native -j2 -femit-bin="$BENCH_NATIVE/bench.o"
 export RUSTFLAGS='-C target-cpu=native'
 # b77db352 resolves calls within each object by offset, without relocations.
 # Removing or folding a helper would leave those branches pointing elsewhere.
@@ -41,4 +45,4 @@ if sysctl -n vm.loadavg | awk '{exit !($2 >= 10)}'; then
 else
     rounds=${1:-12}; percent=${2:-100}
 fi
-./target/release/bench-languages "$rounds" "$percent" "$(rustc --version)" "$("$zig" version)" "$("$compiler" --version)" "$(uptime)"
+"$CARGO_TARGET_DIR/release/bench-languages" "$rounds" "$percent" "$(rustc --version)" "$("$zig" version)" "$("$compiler" --version)${IN_REVISION:+ at $IN_REVISION}" "$(uptime)"

@@ -24,7 +24,7 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   passing and every picture the same. A crate or library in another language is
   used only as Inauguration handles it. The code is Rust today.
   [Inuit in Inauguration](docs/design/inauguration.md) says what Inauguration
-  still lacks, 32-bit floats among it, and the order in which the parts move.
+  still lacks and the order in which the parts move.
   The [hosted C interface](docs/design/hosted.md) draws a screen without starting a child process.
 
 ## Status
@@ -258,7 +258,7 @@ The best parts not taken yet are these, in the order they matter:
 The [language benchmark](docs/benchmarks/languages.md) compares Inauguration
 and Zig with Rust on Inuit’s work, from reading the companion data to painting
 the screen. It checks results before reporting times. [Inuit in Inauguration](docs/design/inauguration.md)
-explains which parts still need 32-bit floats.
+explains how the benchmark passes 32-bit floats in memory.
 
 ## Build and run
 

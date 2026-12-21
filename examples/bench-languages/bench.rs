@@ -1,5 +1,6 @@
 mod data;
 mod edit;
+mod layout;
 mod springs;
 
 use inuit_core::scratch::Scratch;
@@ -7,25 +8,6 @@ use inuit_scene::DrawRecord;
 use inuit_soft::{Target, coverage, distance, paint};
 use inuit_text::{Face, MaskPage, SingleFace};
 use std::{hint::black_box, time::Instant};
-
-// Native static libraries at b77db352 leave these memory primitives to
-// the host. All addresses point into the caller's input, scratch or output.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn load8(p: *const u8) -> u64 {
-    unsafe { p.read() as u64 }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn store8(p: *mut u8, value: u64) {
-    unsafe { p.write(value as u8) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn load64(p: *const u64) -> u64 {
-    unsafe { p.read_unaligned() }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn store64(p: *mut u64, value: u64) {
-    unsafe { p.write_unaligned(value) }
-}
 
 #[repr(C)]
 struct Point {
@@ -39,6 +21,14 @@ struct Shape {
     radii: [f32; 4],
 }
 unsafe extern "C" {
+    fn in_points(p: *const Point, n: usize, shapes: *const Shape, out: *mut u64);
+    fn in_paint(
+        records: *const DrawRecord,
+        n: usize,
+        pixels: *mut u32,
+        masks: *const u8,
+        side: usize,
+    );
     fn zig_points(p: *const Point, n: usize, shapes: *const Shape, out: *mut u64);
     fn zig_paint(
         records: *const DrawRecord,
@@ -89,10 +79,11 @@ fn inputs(count: usize) -> (Vec<Shape>, Vec<Point>) {
     (shapes, points)
 }
 
-fn batch(zig: bool, points: &[Point], shapes: &[Shape], out: &mut [u64]) {
-    if zig {
+fn batch(lang: usize, points: &[Point], shapes: &[Shape], out: &mut [u64]) {
+    if lang != 0 {
+        let run = if lang == 1 { zig_points } else { in_points };
         unsafe {
-            zig_points(
+            run(
                 points.as_ptr(),
                 points.len(),
                 shapes.as_ptr(),
@@ -111,10 +102,11 @@ fn batch(zig: bool, points: &[Point], shapes: &[Shape], out: &mut [u64]) {
 const SIDE: usize = 256;
 const MASKS: &[u8] = include_bytes!("companion.masks");
 
-fn draw(zig: bool, records: &[DrawRecord], pages: &[MaskPage], pixels: &mut [u32]) {
-    if zig {
+fn draw(lang: usize, records: &[DrawRecord], pages: &[MaskPage], pixels: &mut [u32]) {
+    if lang != 0 {
+        let run = if lang == 1 { zig_paint } else { in_paint };
         unsafe {
-            zig_paint(
+            run(
                 records.as_ptr(),
                 records.len(),
                 pixels.as_mut_ptr(),
@@ -144,17 +136,18 @@ fn draw(zig: bool, records: &[DrawRecord], pages: &[MaskPage], pixels: &mut [u32
 }
 
 const LANGS: [&str; 3] = ["Rust", "Zig", "Inauguration"];
+const ALL: &[usize] = &[0, 1, 2];
 
 fn rounds(
     n: usize,
     name: &str,
-    languages: usize,
+    languages: &[usize],
     mut measure: impl FnMut(usize) -> (f64, usize),
 ) -> String {
     let mut samples = vec![vec![0.; n]; 3];
     for round in 0..n {
-        for offset in 0..languages {
-            let lang = (round + offset) % languages;
+        for offset in 0..languages.len() {
+            let lang = languages[(round + offset) % languages.len()];
             let (ms, differences) = measure(lang);
             println!(
                 "{name} {} round={} ms={ms:.4} differences={differences}",
@@ -168,7 +161,7 @@ fn rounds(
     let mut row = format!("| {name} |");
     for (lang, t) in samples.iter_mut().enumerate() {
         t.sort_by(f64::total_cmp);
-        if lang < languages {
+        if languages.contains(&lang) {
             println!(
                 "{name} {} min={:.4} median={:.4} max={:.4} ms",
                 LANGS[lang],
@@ -179,10 +172,8 @@ fn rounds(
         }
     }
     for (lang, t) in samples.iter().enumerate() {
-        if lang < languages {
+        if languages.contains(&lang) {
             row.push_str(&format!(" {:.2} ms ({:.2}×) |", t[0], t[0] / samples[0][0]));
-        } else if lang == 2 {
-            row.push_str(" — `in: .in: unknown type in fn half_width parameter w` |");
         } else {
             row.push_str(" — No layout port |");
         }
@@ -193,7 +184,7 @@ fn rounds(
 fn checked<T: Copy + Eq>(
     n: usize,
     name: &str,
-    languages: usize,
+    languages: &[usize],
     count: usize,
     poison: T,
     mut run: impl FnMut(usize, &mut [T]),
@@ -227,11 +218,15 @@ fn layout(n: usize, frames: usize) -> String {
     checked(
         n,
         &format!("37-node layout × {frames}"),
-        1,
+        &[0, 2],
         37 * frames,
         [u32::MAX; 4],
-        |_, out| {
+        |lang, out| {
             for frame in out.chunks_exact_mut(37) {
+                if lang == 2 {
+                    layout::run(black_box(&screen), &face, frame);
+                    continue;
+                }
                 let layout = inuit_layout::layout(
                     black_box(&screen),
                     780.,
@@ -279,8 +274,8 @@ fn main() {
     assert!(records.iter().filter(|r| r.op == 1).eq(&rects));
     let mut plain = vec![0; 780 * 1688];
     let mut full = plain.clone();
-    draw(false, &rects, &pages, &mut plain);
-    draw(false, &records, &pages, &mut full);
+    draw(0, &rects, &pages, &mut plain);
+    draw(0, &records, &pages, &mut full);
     let ink = plain.iter().zip(&full).filter(|(a, b)| a != b).count();
     assert!(ink > 0);
     println!(
@@ -292,12 +287,12 @@ fn main() {
         checked(
             n,
             &format!("{name} × {percent}"),
-            2,
+            ALL,
             780 * 1688,
             0,
             |lang, pixels| {
                 for _ in 0..percent {
-                    draw(lang == 1, black_box(scene), &pages, black_box(pixels));
+                    draw(lang, black_box(scene), &pages, black_box(pixels));
                     black_box(&*pixels);
                 }
             },
@@ -306,7 +301,7 @@ fn main() {
     let bindings = checked(
         n,
         &format!("Companion data × {}", 100 * percent),
-        3,
+        ALL,
         data::SIZE * 100 * percent,
         255,
         |lang, out| {
@@ -318,7 +313,7 @@ fn main() {
     let editing = checked(
         n,
         &format!("Field edit × {}", 1000 * percent),
-        3,
+        ALL,
         edit::SIZE * 1000 * percent,
         255,
         |lang, out| {
@@ -333,10 +328,10 @@ fn main() {
         checked(
             n,
             &format!("{} points", points.len()),
-            2,
+            ALL,
             points.len(),
             u64::MAX,
-            |lang, out| batch(lang == 1, black_box(&points), black_box(&shapes), out),
+            |lang, out| batch(lang, black_box(&points), black_box(&shapes), out),
         )
     };
     let table = [

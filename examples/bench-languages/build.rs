@@ -1,12 +1,15 @@
 fn main() {
-    let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    println!("cargo:rerun-if-env-changed=BENCH_NATIVE");
+    let dir = std::env::var("BENCH_NATIVE").expect("build with run.sh");
     for file in [
         "bench.o",
-        "target/libedit.a",
-        "target/libdata.a",
-        "target/libsprings.a",
+        "libedit.a",
+        "libdata.a",
+        "libsprings.a",
+        "libpaint.a",
+        "liblayout.a",
     ] {
-        println!("cargo:rerun-if-changed={file}");
+        println!("cargo:rerun-if-changed={dir}/{file}");
         println!("cargo:rustc-link-arg-bin=bench-languages={dir}/{file}");
     }
 }
