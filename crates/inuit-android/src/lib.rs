@@ -13,4 +13,25 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
-// The drawing code of this crate comes with its first build for Android.
+pub mod interface;
+
+/// Writes one line to the log of the system, where `adb logcat -s inuit` shows
+/// it. The error output of Rust does not reach the log of Android.
+#[cfg(target_os = "android")]
+pub(crate) fn log(message: &str) {
+    // SAFETY: These are the functions of `liblog`.
+    #[link(name = "log")]
+    unsafe extern "C" {
+        fn __android_log_write(priority: i32, tag: *const core::ffi::c_char, text: *const core::ffi::c_char) -> i32;
+    }
+    let Ok(text) = std::ffi::CString::new(message) else { return };
+    // SAFETY: the tag and the text end with a zero byte.
+    unsafe { __android_log_write(6, c"inuit".as_ptr(), text.as_ptr()) };
+}
+
+#[cfg(target_os = "android")]
+mod capi;
+#[cfg(target_os = "android")]
+mod jni;
+#[cfg(target_os = "android")]
+mod screen;
