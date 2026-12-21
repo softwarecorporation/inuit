@@ -1,0 +1,12 @@
+{
+  "placeholder":"Find a trail…",
+  "approvals":[{"question":"Replace the saved map?","event":"approve:map","deny":"deny:map"}],
+  "rows":[
+    {"region":"Saved trails"},
+    {"number":"01","name":"Reed Walk","via":"via the pier","length":"2 km","shortcuts":[],"event":"row:1"},
+    {"number":"02","name":"Pine Bank","via":"via the ferry","length":"4 km","shortcuts":[],"event":"row:2"},
+    {"number":"03","name":"Sandy Point and the lighthouse","via":"via the old boathouse and the beach footbridge","length":"5 km","shortcuts":[],"selected":true,"event":"row:3"}
+  ],
+  "note":"Map update",
+  "hint":"One change pending"
+}

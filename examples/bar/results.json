@@ -1,0 +1,21 @@
+{
+  "placeholder": "Find a trail…",
+  "rows": [
+    {"region":"Lakeside"},
+    {"number":"01","name":"Reed Walk","shortcuts":["Alt","1"],"length":"2 km","event":"row:0"},
+    {"number":"02","name":"Pine Bank","shortcuts":["Alt","2"],"length":"4 km","event":"row:1"},
+    {"number":"03","name":"Sandy Point","shortcuts":["Alt","3"],"length":"5 km","event":"row:2","selected":true},
+    {"number":"04","name":"Heron Pool","shortcuts":["Alt","4"],"length":"3 km","event":"row:3"},
+    {"number":"05","name":"Mill Race","shortcuts":["Alt","5"],"length":"6 km","event":"row:4"},
+    {"region":"Meadows"},
+    {"number":"06","name":"Sage Hill","shortcuts":["Alt","6"],"length":"7 km","event":"row:5"},
+    {"number":"07","name":"Fox Lane","shortcuts":["Alt","7"],"length":"1 km","event":"row:6"},
+    {"number":"08","name":"West Orchard","shortcuts":["Alt","8"],"length":"2 km","event":"row:7"},
+    {"region":"Highlands"},
+    {"number":"09","name":"Saddle Pass","shortcuts":[],"length":"9 km","event":"row:8"},
+    {"number":"10","name":"North Ridge","shortcuts":[],"length":"12 km","event":"row:9"},
+    {"number":"11","name":"Granite Steps","shortcuts":[],"length":"8 km","event":"row:10"}
+  ],
+  "note": "11 trails",
+  "hint": "Tab to browse"
+}

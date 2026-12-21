@@ -1,0 +1,8 @@
+{
+  "launch_at_login": false, "show_recent_apps": true, "compact_mode": false,
+  "positions": [
+    {"label":"Top","selected":false,"event":"position:top"},
+    {"label":"Center","selected":true,"event":"position:center"},
+    {"label":"Bottom","selected":false,"event":"position:bottom"}
+  ]
+}

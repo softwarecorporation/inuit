@@ -1,0 +1,17 @@
+{
+  "query":"sa",
+  "placeholder":"Find a trail…",
+  "rows":[
+    {"region":"Matches"},
+    {"number":"03","name":"Sandy Point","length":"5 km","shortcuts":[],"selected":true,"event":"row:0"},
+    {"number":"06","name":"Sage Hill","length":"7 km","shortcuts":[],"event":"row:1"},
+    {"number":"09","name":"Saddle Pass","length":"9 km","shortcuts":[],"event":"row:2"}
+  ],
+  "actions":[
+    {"label":"View map","event":"run:0","key":"M"},
+    {"label":"Save trail","event":"run:1","key":"S"},
+    {"label":"Print guide","event":"run:2","key":"P"}
+  ],
+  "note":"3 trails",
+  "hint":"Sandy Point"
+}
