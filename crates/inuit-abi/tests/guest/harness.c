@@ -138,12 +138,13 @@ typedef size_t MaskText(size_t *, const uint8_t *, size_t, size_t *);
 typedef size_t MaskCaret(const uint8_t *, size_t, size_t, size_t, size_t, size_t, size_t, size_t *);
 typedef size_t ListOpen(size_t *, size_t *, size_t, size_t, size_t, size_t *);
 typedef size_t ListPush(size_t *, size_t *, const uint8_t *, size_t *);
+typedef Word FloatBits(Word);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
     "inuit-edit-move-caret", "inuit-edit-select-all", "inuit-edit-boundary", "inuit-edit-entry",
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
-    "inuit-mask-text", "inuit-list-open"
+    "inuit-mask-text", "inuit-list-open", "inuit-float-from-word"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -185,6 +186,15 @@ static const char *mask_functions[] = {"inuit-mask-text", "inuit-mask-caret"};
 // kind passes the check.
 enum { LIST = 12 };
 static const char *list_functions[] = {"inuit-list-open", "inuit-list-push"};
+
+// Kind 13 works on the bits of a number with one of four functions, which the
+// case names, and lends nothing. Its case has a loop of its own too, and
+// `functions` holds only the first of its names, so that the kind passes the
+// check.
+enum { FLOAT = 13 };
+static const char *float_functions[] = {
+    "inuit-float-from-word", "inuit-float-times-ten", "inuit-float-over-ten", "inuit-float-lives"
+};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -701,6 +711,39 @@ static int list_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// A case of kind 13. `ask` names one of the four functions, which takes the bits
+// of a number of 64 bits in `input` and gives the bits of its result. The other
+// seven bytes of the header are 0.
+typedef struct {
+    uint8_t ask, reserved[7];
+    Word input, expected;
+} FloatCase;
+_Static_assert(sizeof(FloatCase) == 24, "guest float case layout");
+
+// Runs the cases of kind 13 and returns 1 when any of them differs. Nothing is
+// lent: every call takes and returns the bits of a number.
+static int float_cases(Span object, Span cases, uint32_t count) {
+    FloatBits *asked[4];
+    for (int ask = 0; ask < 4; ++ask) asked[ask] = (FloatBits *)load(object, float_functions[ask]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        FloatCase c;
+        memcpy(&c, take(&cases, sizeof c), sizeof c);
+        if (c.ask > 3) fail("a case of kind 13 names a function that is above 3");
+        Word got = asked[c.ask](c.input);
+        if (got != c.expected) {
+            if (++differed == 1) {
+                fprintf(stderr, "%s case %u: the bits %016" PRIx64 " in, got %016" PRIx64
+                        ", expected %016" PRIx64 "\n",
+                        float_functions[c.ask], i + 1, c.input, got, c.expected);
+            }
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, FLOAT, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -715,6 +758,7 @@ int main(int argc, char **argv) {
     if (kind == ADDRESS) return address_cases(read_file(argv[1]), cases, count);
     if (kind == MASK) return mask_cases(read_file(argv[1]), cases, count);
     if (kind == LIST) return list_cases(read_file(argv[1]), cases, count);
+    if (kind == FLOAT) return float_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
