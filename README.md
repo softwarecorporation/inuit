@@ -161,6 +161,15 @@ paint and presentation. The shortest time fell from **264 to 23 µs** on
 the companion and **48 to 17 µs** on the panel (`5c5061f` and `95f40c1` in the
 history). Reading the documents still costs time on every changed frame.
 
+**Inuit against two other renderers.** The same screen was drawn by GPUI 0.2.2
+and by Rune on the same Mac. At its shortest, a steady frame cost the processor
+420 µs in Inuit, 267 µs in GPUI and 81 µs in Rune; after one row changed, 81 µs
+in Inuit, 364 µs in GPUI and 230 µs in Rune. [Benchmarks of Inuit against GPUI
+and Rune](docs/benchmarks/renderers.md) gives every measure, says how each
+number was taken and under what load, and how the three pictures differ.
+
+![Time of a frame of the companion screen in Inuit, GPUI and Rune](docs/benchmarks/renderers.svg)
+
 To measure again and add a revision to the history:
 
 ```sh
