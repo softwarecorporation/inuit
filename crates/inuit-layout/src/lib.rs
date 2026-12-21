@@ -883,6 +883,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             if let Some(only) = plan.first_mut() {
                 if self.node(only.index).is_some_and(|child| fixed_main_of(&child, axis).is_none()) {
                     if let Some(room) = inner_main {
+                        // The view takes the room, so none of it is left to
+                        // share out among children that grow.
+                        used += room - only.main;
                         only.main = room;
                     }
                 }
