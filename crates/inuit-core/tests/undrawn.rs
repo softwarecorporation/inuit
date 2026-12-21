@@ -20,10 +20,10 @@ fn warnings(extra: &str) -> Vec<&'static str> {
 }
 
 #[test]
-fn nonzero_flex_shrink_warns() {
+fn only_the_undrawn_style_warns() {
     assert_eq!(
-        warnings(r#", "flexShrink":0.5"#),
-        ["style `flexShrink` is not drawn yet and is ignored"]
+        warnings(r#", "flexShrink":0.5, "opacity":0.5"#),
+        ["style `opacity` is not drawn yet and is ignored"]
     );
 }
 

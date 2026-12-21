@@ -17,9 +17,7 @@ fn drawn(template: &str, context: &[u8], width: f32, height: f32) -> Drawn {
     let ir = inuit_crepus::lower_for_inuit(template).unwrap();
     let mut host = Host::new(GEIST.to_vec(), 0).unwrap();
     let frame = host.frame(ir.as_bytes(), context, width, height, 2.0).unwrap();
-    // Inuit does not make a child of a row shrink yet and says so for every
-    // `flex-1`. That warning names a gap and is not a fault of the picture.
-    let warnings: Vec<_> = frame.warnings().into_iter().filter(|warning| !warning.1.contains("flexShrink")).collect();
+    let warnings = frame.warnings();
     assert!(warnings.is_empty(), "{warnings:?}");
     Drawn { tree: inuit::tree_json(&frame), records: frame.records.to_vec() }
 }
@@ -84,6 +82,17 @@ fn a_placeholder_is_drawn_in_the_colour_its_class_names() {
     let plain = drawn("vstack\n  input bind=query :placeholder=\"{hint}\" text-[15px] text-[#a6adc8]\n", br#"{"hint":"Search"}"#, 200.0, 60.0);
     let colours: Vec<u32> = plain.records.iter().filter(|record| record.op == op::BLIT).map(|record| record.color).collect();
     assert!(!colours.is_empty() && colours.iter().all(|color| *color == 0xa6adc87f), "{colours:x?}");
+}
+
+#[test]
+fn the_third_trail_keeps_its_distance_on_the_row() {
+    let tree = drawn(BAR, include_bytes!("../../../examples/bar/approval.json"), 620.0, 520.0).tree;
+    let title = rect(holding(&tree, "Sandy Point and the lighthouse"));
+    let kind = rect(elements(&tree).into_iter().find(|e| e["path"] == "screen/#0/body/rows[3]/#0/#5").unwrap());
+    assert!((title[1] + title[3] / 2.0 - kind[1] - kind[3] / 2.0).abs() < 0.01, "{title:?} {kind:?}");
+    // One point of that room is the border of the box that holds the screen,
+    // which takes its room on the right as on the top.
+    assert!((kind[0] + kind[2] - 595.0).abs() < 0.01, "the margin and padding leave 24 points: {kind:?}");
 }
 
 #[test]
