@@ -9,6 +9,9 @@ thread_local! {
     /// How many nodes `clamp` has looked at, for the test that it walks the
     /// nodes once.
     static CLAMPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times `resolve` has lowered a template, for the test that a
+    /// screen resolves each group of classes once.
+    pub(super) static RESOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Default)]
@@ -31,7 +34,7 @@ fn ancestors(frame: &Frame<'_>, start: u32) -> impl Iterator<Item = usize> {
     })
 }
 
-fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(String, String)> {
+pub(super) fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(String, String)> {
     let classes = node.classes.iter().filter_map(|c| c.str()?.strip_prefix(prefix))
         .collect::<Vec<_>>().join(" ");
     (!classes.is_empty()).then(|| (node.path.to_owned(), classes))
@@ -54,10 +57,21 @@ pub(super) fn disabled(frame: &Frame<'_>, x: f32, y: f32) -> bool {
 }
 
 pub(super) fn resolve(classes: &str) -> Result<Value, String> {
+    #[cfg(test)]
+    RESOLVED.with(|count| count.set(count.get() + 1));
     let ir = inuit_crepus::lower(&format!("div {classes}\n  spacer\n"), &json!({}))
         .map_err(|e| e.to_string())?;
     let mut ir: Value = serde_json::from_str(&ir).map_err(|e| e.to_string())?;
     Ok(ir["root"][0]["style"].take())
+}
+
+/// The style of a group of utility classes, which a screen resolves the first
+/// time it asks for them and then keeps.
+pub(super) fn style(styles: &mut HashMap<String, Value>, classes: &str) -> Result<Value, String> {
+    if !styles.contains_key(classes) {
+        styles.insert(classes.to_owned(), resolve(classes)?);
+    }
+    Ok(styles[classes].clone())
 }
 
 impl Pointer {
@@ -121,12 +135,10 @@ impl Pointer {
             let drawn = frame.screen.nodes.iter().find(|n| n.pressed).map(|n| n.path);
             return Ok(drawn != self.down.as_ref().map(|(path, _)| path.as_str()));
         }
+        // Native preserves pseudo-classes but skips their effects, so the
+        // underlying utilities are resolved with its normal style rules once.
         for (_, classes) in next.iter().chain(&pressed) {
-            // Native preserves pseudo-classes but skips their effects. Resolve
-            // the underlying utilities with its normal style rules once.
-            if !self.styles.contains_key(classes) {
-                self.styles.insert(classes.clone(), resolve(classes)?);
-            }
+            style(&mut self.styles, classes)?;
         }
         self.hover = next;
         self.pressed = pressed;

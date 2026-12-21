@@ -53,6 +53,8 @@ struct Focused {
 pub struct Fields {
     focused: Option<Focused>,
     keyboard: Option<(String, Value)>,
+    /// The styles of the `focus:` utilities of the screen, each resolved once.
+    styles: std::collections::HashMap<String, Value>,
     /// The memory the edits of the core write into.
     scratch: Vec<u8>,
 }
@@ -97,12 +99,14 @@ impl Fields {
         let next = current.and_then(|at| controls.get(at + 1)).or_else(|| controls.first());
         let Some(&i) = next else { return Ok(None) };
         let node = &frame.screen.nodes[i as usize];
-        let classes = node.classes.iter().filter_map(|c| c.str()?.strip_prefix("focus:"))
-            .collect::<Vec<_>>().join(" ");
+        // The `focus:` utilities of the control are extracted as its `hover:`
+        // and `active:` utilities are, and resolved once for the screen. A
+        // control with none keeps the focus border the scene draws by default.
+        let classes = crate::pointer::utilities(node, "focus:").map_or_else(String::new, |(_, classes)| classes);
         let style = if classes.is_empty() {
             json!({})
         } else {
-            crate::pointer::resolve(&classes)?
+            crate::pointer::style(&mut self.styles, &classes)?
         };
         self.focus_node(Some(node));
         self.keyboard = Some((node.path.to_owned(), style));
