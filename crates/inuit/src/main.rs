@@ -189,74 +189,73 @@ fn render(args: &[String]) -> Result<(), String> {
     }
     let mut context: serde_json::Value = serde_json::from_slice(&context).map_err(|error| format!("the context is not valid JSON: {error}"))?;
     let mut fields = inuit::Fields::new();
-    let mut changed = false;
+    let mut pointer = inuit::PressScript::default();
+    let mut redrawn = false;
     if let Some(path) = script {
         let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
         let steps: Vec<serde_json::Value> = serde_json::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
-        let mut pointer = inuit::PressScript::default();
         for step in steps {
+            // The text of the field that has the focus is written into the
+            // context before a step can move the focus to another field, so
+            // that the edit of the first is kept.
+            fields.bind(&mut context);
+            let mut changed = false;
             // A step that presses the pointer button on a control, or releases
             // it, draws that control in its pressed style and gives the lines
             // of what happened.
             if pointer.replay(&frame, &step, &mut context, |line| println!("{line}")).map_err(|message| format!("{path}: {message}"))? {
                 changed = true;
-                continue;
-            }
-            // A key that gives no text prints its line, whether the step
-            // names a field or not.
-            let presses = step["press"].as_str();
-            let names_field = step.get("key").is_some();
-            let backward = match (step["focus"].as_str(), presses) {
-                (Some("next"), _) | (None, Some("tab")) => Some(false),
-                (Some("back"), _) | (None, Some("shift+tab")) => Some(true),
-                _ => None,
-            };
-            if let Some(backward) = backward {
-                if let Some(line) = fields.focus_step(&frame, &mut context, backward)? {
-                    println!("{line}");
-                    changed = true;
-                    drop(frame);
-                    bound = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|e| e.to_string())?;
-                    frame = host.frame(&ir, &bound, width, height, scale).map_err(|e| e.to_string())?;
-                } else if let Some(line) = presses.and_then(inuit::command_line) {
-                    println!("{line}");
-                }
-                continue;
-            }
-            // Enter, and Space on a button, press the control that has the focus
-            // of the keyboard, as a tap on it.
-            if matches!(presses, Some("enter" | "space")) && let Some(path) = fields.keyboard_focus() {
-                let button = frame.screen.nodes.iter().position(|node| node.path == path && node.role == inuit_core::tree::Role::Button);
-                if let Some(index) = button {
-                    let rect = frame.layout.nodes[index].rect;
-                    println!("{}", inuit::tap_line(&frame, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, serde_json::Value::Null));
-                    changed = true;
-                    continue;
-                }
-            }
-            if let Some(line) = presses.and_then(inuit::command_line) {
-                println!("{line}");
-                if !names_field {
-                    continue;
-                }
-            }
-            if names_field || step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some() {
-                // The step types into a field, presses a key or pastes text.
-                let change = inuit::replay(&frame, &mut fields, &step).map_err(|message| format!("{path}: {message}"))?;
-                changed = true;
-                if let Some(change) = change {
-                    println!("{}", inuit::change_line(&change, &inuit::new_id()?));
-                }
             } else {
-                tap(&frame, &step, scale).map_err(|message| format!("{path}: {message}"))?;
+                // A key that gives no text prints its line, whether the step
+                // names a field or not.
+                let presses = step["press"].as_str();
+                let names_field = step.get("key").is_some();
+                let backward = match (step["focus"].as_str(), presses) {
+                    (Some("next"), _) | (None, Some("tab")) => Some(false),
+                    (Some("back"), _) | (None, Some("shift+tab")) => Some(true),
+                    _ => None,
+                };
+                if let Some(backward) = backward {
+                    if let Some(line) = fields.focus_step(&frame, &mut context, backward)? {
+                        println!("{line}");
+                        changed = true;
+                    } else if let Some(line) = presses.and_then(inuit::command_line) {
+                        println!("{line}");
+                    }
+                } else if activate(&frame, &fields, presses) {
+                    // Enter, and Space on a button, press the control that has the
+                    // focus of the keyboard, as a tap on it.
+                    changed = true;
+                } else {
+                    if let Some(line) = presses.and_then(inuit::command_line) {
+                        println!("{line}");
+                        if !names_field {
+                            continue;
+                        }
+                    }
+                    if names_field || step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some() {
+                        // The step types into a field, presses a key or pastes text.
+                        let change = inuit::replay(&frame, &mut fields, &step).map_err(|message| format!("{path}: {message}"))?;
+                        changed = true;
+                        if let Some(change) = change {
+                            println!("{}", inuit::change_line(&change, &inuit::new_id()?));
+                        }
+                    } else {
+                        tap(&frame, &step, scale).map_err(|message| format!("{path}: {message}"))?;
+                    }
+                }
+            }
+            if changed {
+                // The next step is taken on the screen as it stands after this
+                // one, with the edit, the focus or the press in its context.
+                drop(frame);
+                bound = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|e| e.to_string())?;
+                frame = host.frame(&ir, &bound, width, height, scale).map_err(|e| e.to_string())?;
+                redrawn = true;
             }
         }
     }
-    if changed {
-        // The screen is read again with the state of the fields in the context.
-        let context = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|error| error.to_string())?;
-        drop(frame);
-        let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
+    if redrawn {
         if let Some(path) = after {
             save(&frame, &path)?;
         }
@@ -322,4 +321,20 @@ fn tap(frame: &inuit::Frame<'_>, step: &serde_json::Value, scale: f32) -> Result
     let key = step.get("key").cloned().unwrap_or(serde_json::Value::Null);
     println!("{}", inuit::tap_line(frame, x, y, key));
     Ok(())
+}
+
+/// Presses the control that has the focus of the keyboard, as a tap on it, when
+/// a step presses Enter or Space and that control is a button. Prints the line
+/// of the tap and says whether a control was pressed.
+fn activate(frame: &inuit::Frame<'_>, fields: &inuit::Fields, presses: Option<&str>) -> bool {
+    if !matches!(presses, Some("enter" | "space")) {
+        return false;
+    }
+    let Some(path) = fields.keyboard_focus() else { return false };
+    let Some(index) = frame.screen.nodes.iter().position(|node| node.path == path && node.role == inuit_core::tree::Role::Button) else {
+        return false;
+    };
+    let rect = frame.layout.nodes[index].rect;
+    println!("{}", inuit::tap_line(frame, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, serde_json::Value::Null));
+    true
 }
