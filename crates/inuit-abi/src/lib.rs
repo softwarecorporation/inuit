@@ -447,6 +447,7 @@ pub unsafe extern "C" fn inuit_export_scene(request: *const RenderRequest, expor
     };
     export.code = code;
     export.node = report.node;
+    export.warnings = report.warnings;
     // The reading of the screen reports the room it needed first. The export
     // itself can run out of room after that, and then its own number stands.
     if report.needed != 0 {

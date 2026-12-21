@@ -79,6 +79,40 @@ fn the_fixture_is_drawn_through_the_c_interface() {
 }
 
 #[test]
+fn the_export_reports_the_warnings_of_the_screen_as_its_render_does() {
+    // A style Inuit does not draw is a warning, and the export says so as many
+    // times as the render does.
+    let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"width":48.0,"height":32.0,"unknownStyle":1}}]}"##;
+    let context = b"{}";
+    let mut scratch = vec![0u8; 512 * 1024];
+    let mut pixels = vec![0u8; 160 * 140 * 4];
+    let request = RenderRequest {
+        view_ir: ir.as_ptr(),
+        view_ir_len: ir.len() as u32,
+        context: context.as_ptr(),
+        context_len: context.len() as u32,
+        width: 160.0,
+        height: 140.0,
+        scale: 1.0,
+        font: FONT.as_ptr(),
+        font_len: FONT.len() as u32,
+        font_index: 0,
+        scratch: scratch.as_mut_ptr(),
+        scratch_len: scratch.len() as u32,
+        pixels: pixels.as_mut_ptr(),
+        stride: 160 * 4,
+    };
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    // SAFETY: every buffer is alive and as long as its length says.
+    assert_eq!(unsafe { inuit_render(&request, &mut report) }, OK);
+    assert_eq!(report.warnings, 1);
+    let mut export = empty();
+    // SAFETY: every buffer is alive and as long as its length says.
+    assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, OK);
+    assert_eq!(export.warnings, report.warnings, "the export of a scene counts the warnings of the screen as its render does");
+}
+
+#[test]
 fn the_exported_scene_is_painted_to_the_same_pixels() {
     let mut fixture = Fixture::new(512 * 1024);
     let (code, _, drawn) = fixture.draw();
