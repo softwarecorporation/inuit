@@ -70,9 +70,10 @@ Inuit is a line of small crates, and one shape passes through all of them.
   core build without the Rust standard library and work only in memory the
   caller lends them. A call that runs out of room says how much it needed.
   This is what lets the same renderer run in a guest with no operating system.
-- **Two consumers, one scene.** Atlas draws the records with Metal. Space draws
-  them with the processor inside its guest, and can also hand them to a device
-  of its own through the scene export.
+- **Several consumers, one scene.** Atlas draws the records with Metal on a
+  desktop and will draw them on its phones. Space draws them with the processor
+  inside its guest, and can also hand them to a device of its own through the
+  scene export.
 
 ## Benchmarks
 
@@ -87,31 +88,40 @@ on a machine that other projects were building on. The companion screen is
 
 | Stage of the companion screen | Time | What it does |
 | --- | --- | --- |
-| lower | 108 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
-| read | 29 µs | Reads View IR with its context and resolves every binding. |
-| layout | 216 µs | Gives every node a rectangle. |
-| records | 867 µs | Writes the drawing records, and makes a mask for every glyph because the frame starts from empty working memory. |
-| paint | 11.0 ms | Fills the pixels with the processor alone. |
-| render | 11.9 ms | A whole frame of a guest: read, layout, records and paint. |
-| frame | 191 µs | A whole frame on a host, where the glyph masks of the last frame are kept. |
-| metal | 26 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
-| gpu | 468 µs | The wait for the graphics processor to finish. A window does not wait, because it makes the next frame meanwhile. |
+| lower | 130 µs | Turns the `.inui` file into View IR. A host does this with Crepuscularity's parser. A guest receives View IR. |
+| read | 17 µs | Reads View IR with its context and resolves every binding. |
+| layout | 259 µs | Gives every node a rectangle. |
+| records | 970 µs | Writes the drawing records, and makes a mask for every glyph because the frame starts from empty working memory. |
+| paint | 556 µs | Fills the pixels with the processor alone. |
+| render | 1.90 ms | A whole frame of a guest: read, layout, records and paint. |
+| frame | 263 µs | A whole frame on a host, where the glyph masks of the last frame are kept. |
+| metal | 22 µs | The processor's part of a frame drawn with Metal: it gives the records to the graphics processor. |
+| gpu | 0.3 ms | The wait for the graphics processor to finish, at most in these runs. A window does not wait, because it makes the next frame meanwhile. |
 
-**The processor's painter is the slow part.** It takes 11.0 of the 11.9
-milliseconds a guest needs for one frame of the companion screen, because it
-computes the coverage of every pixel of every rectangle, even the opaque
-middle of one. That is the next thing to change.
+![How drawing the companion screen changed from one revision to the next](docs/benchmarks/improvement.svg)
+
+**The painter of the processor was the slow part, and is no longer.** It took
+11.0 of the 11.9 milliseconds a guest needed for one frame of the companion
+screen, because it computed the coverage of every pixel of every rectangle,
+even the opaque middle of one. It now fills that middle in whole spans and
+leaves the per-pixel work to the edges. Painting fell from 11.0 milliseconds to
+0.56, and a whole frame of a guest from 11.9 to 1.9.
 
 **Keeping pages saved most of Metal's time.** The Metal backend used to make a
 new texture for every page of glyph masks and every picture on each frame, and
 to upload it again. A page now keeps its texture while its content does not
-change. The processor's part of a Metal frame fell from 410 to 26 microseconds
-for the companion screen, and from 367 to 13 for the keycap.
+change. The processor's part of a Metal frame fell from 410 to 22 microseconds
+for the companion screen, and from 367 to 14 for the keycap.
 
-![How drawing the companion screen changed from one revision to the next](docs/benchmarks/improvement.svg)
+**An unchanged frame costs almost nothing.** A guest that keeps a cache between
+frames, as [`guest-cache.md`](docs/design/guest-cache.md) describes, does not
+read or lay out a screen again when its data has not changed: 33 microseconds
+for the companion screen, against 1.9 milliseconds for a frame built from empty
+memory. The program `crates/inuit-abi/examples/frame.rs` measures these.
 
-The bars for the painter did not change between these two revisions, because
-the painter was not touched: what differs is the noise of the machine.
+**What is slow now.** Making a mask for every glyph is the largest part of a
+frame built from empty memory, at 1.0 of its 1.9 milliseconds. The cache removes
+it on later frames, and the next step is to lay out only the nodes that changed.
 
 To measure again and add a revision to the history:
 
