@@ -85,3 +85,60 @@ fn a_screen_is_made_from_view_ir_as_well_as_from_a_template() {
     assert!(!from_json.handle().set_data(data).unwrap(), "the data it already has draws nothing new");
 }
 
+#[test]
+fn hover_and_scroll_follow_visible_rows() {
+    let mut bar = screen(
+        include_str!("../../../examples/panel/Panel.inui"),
+        include_bytes!("../../../examples/panel/data.json"),
+    );
+    let handle = bar.handle();
+    let tapped = Rc::new(RefCell::new(Vec::new()));
+    let log = tapped.clone();
+    bar = bar.on_event(move |line| {
+        let event: Value = serde_json::from_str(line).unwrap();
+        log.borrow_mut()
+            .push(event["key"].as_str().unwrap().to_owned());
+    });
+    let mut frame = |inputs: &[Input]| {
+        let mut hover = None;
+        bar.frame(376., 192., 2., inputs, &mut |source| {
+            hover = source
+                .records
+                .iter()
+                .find(|r| r.color == 0x354d77ff)
+                .map(|r| r.rect);
+        })
+        .unwrap();
+        hover
+    };
+    let tap = || Input::Tap(80., 160.);
+    let wheel = |dy| Input::Scroll {
+        x: 80.,
+        y: 160.,
+        dx: 0.,
+        dy,
+    };
+    assert_eq!(frame(&[]), None);
+    assert_eq!(
+        frame(&[Input::Hover(Some((80., 240.)))]),
+        Some([24., 200., 704., 80.])
+    );
+    assert_eq!(frame(&[wheel(40.), tap()]), Some([24., 120., 704., 80.]));
+    frame(&[wheel(999.), tap()]);
+    frame(&[wheel(-999.), tap()]);
+    handle.scroll_into_view("results[4]");
+    frame(&[tap()]);
+    handle.scroll_into_view("results[1]");
+    frame(&[tap()]);
+    assert_eq!(frame(&[Input::Hover(None)]), None);
+    assert_eq!(
+        &*tapped.borrow(),
+        &[
+            "results[1]",
+            "results[3]",
+            "results[0]",
+            "results[2]",
+            "results[1]"
+        ]
+    );
+}

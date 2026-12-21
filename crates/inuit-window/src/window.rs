@@ -24,7 +24,8 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use inuit_core::edit::Move;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
+use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadOnly};
+use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions as Tracking};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard,
     NSPasteboardTypeString, NSTextInputClient, NSView, NSWindow, NSWindowStyleMask,
@@ -88,6 +89,29 @@ define_class!(
         fn mouse_dragged(&self, event: &NSEvent) {
             let (x, y) = self.point(event);
             self.push(Input::Drag(x, y));
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.push(Input::Hover(Some(self.point(event))));
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, event: &NSEvent) {
+            self.push(Input::Hover(Some(self.point(event))));
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.push(Input::Hover(None));
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let (x, y) = self.point(event);
+            // A trackpad reports points; a conventional wheel reports lines.
+            let unit = if event.hasPreciseScrollingDeltas() { 1.0 } else { 16.0 };
+            self.push(Input::Scroll { x, y, dx: -event.scrollingDeltaX() as f32 * unit, dy: -event.scrollingDeltaY() as f32 * unit });
         }
 
         #[unsafe(method(keyDown:))]
@@ -340,6 +364,15 @@ impl App {
         let view: Retained<InputView> = unsafe { msg_send![super(allocated), initWithFrame: content] };
         view.setLayer(Some(&layer));
         view.setWantsLayer(true);
+        // SAFETY: the view owns the area and implements all three tracking selectors.
+        let tracking = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(), view.bounds(),
+                Tracking::MouseMoved | Tracking::MouseEnteredAndExited | Tracking::ActiveInKeyWindow | Tracking::InVisibleRect,
+                Some(&view), None,
+            )
+        };
+        view.addTrackingArea(&tracking);
         Ok(Rc::new(RefCell::new(App {
             view,
             layer,

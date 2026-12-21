@@ -80,6 +80,10 @@ pub struct LayoutNode<'a> {
     /// The part of the screen the node and its children are confined to, from
     /// the nearest box that cuts its content off. `None` means the whole screen.
     pub clip: Option<Rect>,
+    /// Main-axis offset applied to the children, in device pixels.
+    pub scroll: f32,
+    /// Largest allowed offset in device pixels. Zero for non-scrolling nodes.
+    pub scroll_max: f32,
     /// The text of a text node and where each of its glyphs goes.
     pub text: Option<TextLayout<'a>>,
     /// The top left of the text's own box, in device pixels from the top left
@@ -165,7 +169,10 @@ pub fn layout<'a>(
     let count = screen.nodes.len();
     let nodes = scratch.alloc_slice::<LayoutNode<'_>>(count)?;
     for node in nodes.iter_mut() {
-        *node = LayoutNode { rect: Rect::ZERO, clip: None, text: None, text_origin: (0.0, 0.0), caret: None };
+        *node = LayoutNode {
+            rect: Rect::ZERO, clip: None, scroll: 0.0, scroll_max: 0.0,
+            text: None, text_origin: (0.0, 0.0), caret: None,
+        };
     }
     let cache = scratch.alloc_slice::<Option<Cached>>(count)?;
     cache.fill(None);
@@ -627,6 +634,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let padding = style.padding;
         let axis = node.axis;
         let row = axis == Axis::Row;
+        let scrollable = matches!(node.kind, Kind::Scroll | Kind::List);
         let inner_w = limit_width.map(|value| (value - padding.horizontal()).max(0.0));
         let inner_h = limit_height.map(|value| (value - padding.vertical()).max(0.0));
         // The size the caller fixed for the stack along each axis, inside its
@@ -659,9 +667,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 Some(size) => size,
                 None => {
                     let cross = self.cross(child, node, stack_cross, inner_cross);
-                    // A row gives a child the room that is left in it, so that text
-                    // wraps inside a row as it does inside a column.
-                    let left = inner_main.map(|room| (room - used - node.spacing * gaps(count)).max(0.0));
+                    // A scrolling row measures full widths instead of wrapping
+                    // text to what remains of the viewport.
+                    let left = inner_main.filter(|_| !scrollable)
+                        .map(|room| (room - used - node.spacing * gaps(count)).max(0.0));
                     let main = match axis {
                         Axis::Row => left.map_or(Constraint::Content, Constraint::AtMost),
                         Axis::Column => Constraint::Content,
@@ -728,7 +737,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         // A row that has no room continues on a second line: one that is told
         // to wrap, and one where a word would otherwise have to be broken.
-        if row && (node.style.wrap || continues) {
+        if row && !scrollable && (node.style.wrap || continues) {
             if let Some(room) = inner_main {
                 let (fixed_w, fixed_h) = (width.unwrap_or(room + padding.horizontal()), height);
                 let size = self.wrapped(node, index, plan, sizes, room, inner_cross, (fixed_w, fixed_h), x, y, clip, scratch)?;
@@ -754,7 +763,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             width.filter(|_| style.width != Size::Fit).unwrap_or(w),
             height.filter(|_| style.height != Size::Fit).unwrap_or(h),
         );
-        let _ = (limit_width, limit_height);
+        let (w, h, main) = if scrollable {
+            let w = clamp(w, style.min_width, style.max_width);
+            let h = clamp(h, style.min_height, style.max_height);
+            let room = if row { w - padding.horizontal() } else { h - padding.vertical() };
+            (w, h, room.max(0.0))
+        } else {
+            (w, h, main)
+        };
         let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
         let children_clip =
             if style.clip { clipped(clip, rect) } else { clip };
@@ -776,6 +792,15 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             Justify::Center => leftover / 2.0,
             Justify::End => leftover,
         };
+        if scrollable && !self.measuring {
+            let scroll_max = (content_main - main).max(0.0);
+            let scroll = clamp(node.scroll, 0.0, scroll_max);
+            if let Some(entry) = self.nodes.get_mut(index as usize) {
+                entry.scroll = scroll;
+                entry.scroll_max = scroll_max;
+            }
+            cursor -= scroll;
+        }
         for (position, child) in plan.iter().enumerate() {
             let Some(child_node) = self.node(child.index) else { continue };
             let size = sizes[position];

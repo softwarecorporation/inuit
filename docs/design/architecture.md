@@ -43,6 +43,20 @@ therefore update data without borrowing the renderer during drawing. A host
 that echoes a field's confirmed text keeps its selection and composition.
 The callback and headless script share the change, tap and command lines.
 
+The view tracks its visible rectangle and passes pointer locations in device
+pixels and wheel motion in points. `ScreenFrames` owns offsets and hover state.
+It writes offsets in points under `inuit.scroll` and style overrides under
+`inuit.hover`, both by full path because sibling groups reuse local keys.
+Layout clamps each offset to the excess content size, translates children
+and keeps the clip fixed. `scroll_into_view` looks up the row by key and
+moves its scroll ancestors just enough to show it.
+
+Crepuscularity Native 0.7 preserves `hover:` utilities in `style.classes`
+but skips their effects. The host walks from the hit node to the nearest
+ancestor with hover utilities, strips the prefix and asks Crepuscularity
+to resolve the remaining classes once per combination. The reader applies
+that style before text inheritance. Neither the template nor View IR changes.
+
 A guest calls the core through `inuit-abi`. The crate `inuit-payload` packs it
 as one static library, and `scripts/inuit-payload.sh` turns that into a flat
 payload with a manifest. The payload needs nothing from outside: it has no

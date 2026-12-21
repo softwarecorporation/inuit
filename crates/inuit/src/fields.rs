@@ -177,7 +177,7 @@ impl Fields {
                 focused.marked = None;
             }
             Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::Up | Key::Down)
-            | Input::Tap(..) | Input::Drag(..) => return Ok(None),
+            | Input::Tap(..) | Input::Drag(..) | Input::Hover(_) | Input::Scroll { .. } => return Ok(None),
         }
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
         focused.marked = None;
