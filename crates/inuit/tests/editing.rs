@@ -60,3 +60,39 @@ fn tab_between_two_inputs_that_share_a_key_edits_the_second() {
     assert_eq!(focused(&screen), second, "the focus returns to the input at the same path, not to the first input with the same key");
     assert_eq!(Frames::field(&screen).unwrap().text, if second == "screen/#0/#0" { "FIRST" } else { "SECOND" });
 }
+
+#[test]
+fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
+    let mut host = host();
+    // An input in a loop is bound to the item of its turn, as `item.label` is.
+    // Its binding says where that item lies in the context, so that its text is
+    // written there and not to a field called `item` of the context.
+    let rows = "div\n  for row in {rows}\n    input bind=row.label\n";
+    let mut context = json!({ "rows": [{ "label": "One" }, { "label": "Two" }] });
+    let frame = host.frame(&inuit_crepus::lower_for_inuit(rows).unwrap().into_bytes(), context.to_string().as_bytes(), 300.0, 120.0, 1.0).unwrap();
+    let bound: Vec<(String, String)> = frame.screen.nodes.iter().filter(|node| node.kind == inuit_core::tree::Kind::Input)
+        .map(|node| (node.key.to_owned(), node.bind.to_owned())).collect();
+    assert_eq!(bound, [("rows[0]".to_owned(), "rows[0].label".to_owned()), ("rows[1]".to_owned(), "rows[1].label".to_owned())]);
+    let mut fields = Fields::new();
+    assert!(fields.focus_key(&frame, "rows[1]").unwrap());
+    assert_eq!(fields.apply(&Input::Text("!".into())).unwrap().map(|change| change.value), Some("Two!".into()));
+    fields.bind(&mut context);
+    assert_eq!(context["rows"], json!([{ "label": "One" }, { "label": "Two!" }]));
+
+    // A loop inside a loop: the item is named through the outer item.
+    let groups = "div\n  for group in {groups}\n    for tag in {group.tags}\n      input bind=tag.name\n";
+    let mut context = json!({ "groups": [{ "tags": [{ "name": "a" }] }, { "tags": [{ "name": "b" }, { "name": "c" }] }] });
+    let frame = host.frame(&inuit_crepus::lower_for_inuit(groups).unwrap().into_bytes(), context.to_string().as_bytes(), 300.0, 160.0, 1.0).unwrap();
+    let bound: Vec<(String, String)> = frame.screen.nodes.iter().filter(|node| node.kind == inuit_core::tree::Kind::Input)
+        .map(|node| (node.key.to_owned(), node.bind.to_owned())).collect();
+    assert_eq!(bound, [
+        ("group.tags[0]".to_owned(), "groups[0].tags[0].name".to_owned()),
+        ("group.tags[0]".to_owned(), "groups[1].tags[0].name".to_owned()),
+        ("group.tags[1]".to_owned(), "groups[1].tags[1].name".to_owned()),
+    ]);
+    let mut fields = Fields::new();
+    assert!(fields.focus_key(&frame, "group.tags[1]").unwrap());
+    fields.apply(&Input::Text("!".into())).unwrap();
+    fields.bind(&mut context);
+    assert_eq!(context["groups"], json!([{ "tags": [{ "name": "a" }] }, { "tags": [{ "name": "b" }, { "name": "c!" }] }]));
+}
