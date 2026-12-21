@@ -119,13 +119,26 @@ file of the same name in `crates/inuit-inaug/src/`, as
 [`edit.rs`](../../crates/inuit-inaug/src/edit.rs) is for this one. The build
 script of the crate links a library into the tests and sets the configuration
 `inauguration_<name>` when the library exists for the machine and is newer than
-its source; otherwise it links nothing. It lists the bindings itself, so a new
-piece needs no change to any other file. A binding also names every function of
-its library, for the second reason under [What Inauguration could not
-do](#what-inauguration-could-not-do). One library cannot call another, and the
-functions of all the libraries need different names, because the tests link
-them into one program. No other build of Inuit changes, so a guest, another
-machine and CI build as before.
+every file whose functions it holds; otherwise it links nothing. It lists the
+bindings itself, so a new piece needs no change to any other file. A binding
+also names every function of its library, for the second reason under [What
+Inauguration could not do](#what-inauguration-could-not-do). One library
+cannot call another, and the functions of all the libraries need different
+names, because the tests link them into one program. No other build of Inuit
+changes, so a guest, another machine and CI build as before.
+
+A file can import another with `import "./name.in";`. The compiler then puts the
+functions of both into the library of the first. A file that another file
+imports is not linked on its own,
+because its functions are then in the library of the file that imports it and
+linking both would define them twice. The configuration of such a file is set
+when a library that holds it is linked, so its binding gives the functions from
+that library.
+
+The build script also sets the configuration `inauguration_bytes` when a linked
+library calls `load8` or `store8`. The crate then lends it the two functions,
+for the first reason under [What Inauguration could not
+do](#what-inauguration-could-not-do).
 
 [`crates/inuit-core/tests/inauguration.rs`](../../crates/inuit-core/tests/inauguration.rs)
 calls every function through C beside the Rust function, with the same inputs:
@@ -297,10 +310,10 @@ What the compiler has for this target is a load and a store of eight bytes at
 an address. The functions of `edit.in` that write a new text use that store and
 write in words of eight bytes, which is why the room is counted in words. To
 read a byte, and to write the new text of the entry of the guest, `edit.in`
-calls `load8` and `store8`. On the Mac the binding lends it these two functions
-from Rust, in
-[`edit.rs`](../../crates/inuit-inaug/src/edit.rs), until the compiler has them.
-For `x86_64-unknown-none` they are instructions and nothing is lent.
+calls `load8` and `store8`. On the Mac the crate `inuit-inaug` lends these two
+functions from Rust, from its root, to every library that calls them, until the
+compiler has them. For `x86_64-unknown-none` they are instructions and nothing
+is lent.
 
 **A call from one function to another does not survive every linking.** The
 compiler writes a call between two functions of the library as a branch at a
