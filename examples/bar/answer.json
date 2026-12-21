@@ -1,0 +1,81 @@
+{
+  "cards": {
+    "answer": {
+      "title": "Auckland this afternoon",
+      "text": "18° and clear. The harbour bridge stays closed until Thursday, so allow 20 minutes more over the upper harbour route.",
+      "image_url": "../results/images/auckland-afternoon.png",
+      "sources": [
+        {
+          "name": "Example Weather"
+        },
+        {
+          "name": "Example Traffic"
+        }
+      ],
+      "actions": [
+        {
+          "label": "Open the forecast",
+          "event": "action:0:0"
+        },
+        {
+          "label": "Directions",
+          "event": "action:0:1"
+        }
+      ]
+    },
+    "list": {
+      "title": "New seasons this year",
+      "subtitle": "Three shows with a new season this month.",
+      "items": [
+        {
+          "title": "Severance",
+          "subtitle": "Season 3",
+          "url": "https://example.com/severance",
+          "image_url": "../results/images/severance.png",
+          "event": "open:https://example.com/severance"
+        },
+        {
+          "title": "The Bear",
+          "subtitle": "Season 5",
+          "url": "https://example.com/the-bear",
+          "image_url": "../results/images/the-bear.png",
+          "event": "open:https://example.com/the-bear"
+        },
+        {
+          "title": "Slow Horses",
+          "subtitle": "Season 6",
+          "url": "https://example.com/slow-horses",
+          "image_url": "../results/images/slow-horses.png",
+          "event": "open:https://example.com/slow-horses"
+        }
+      ],
+      "sources": [
+        {
+          "name": "Example Listings"
+        }
+      ],
+      "actions": [
+        {
+          "label": "Open the listing",
+          "event": "action:1:0"
+        }
+      ]
+    }
+  },
+  "placeholder": "Search for apps and commands…",
+  "note": "An answer with two cards",
+  "hints": [
+    {
+      "keys": [
+        {
+          "label": "Cmd",
+          "wide": true
+        },
+        {
+          "label": "K"
+        }
+      ],
+      "label": "Actions"
+    }
+  ]
+}

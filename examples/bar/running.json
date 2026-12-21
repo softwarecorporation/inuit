@@ -1,0 +1,21 @@
+{
+  "status": {
+    "state": "Running",
+    "tool": "get_weather",
+    "arguments": "{\"location\": \"Auckland\"}"
+  },
+  "progress": "Checking the forecast for Auckland…",
+  "placeholder": "Search for apps and commands…",
+  "note": "The call is running",
+  "hints": [
+    {
+      "keys": [
+        {
+          "label": "Esc",
+          "wide": true
+        }
+      ],
+      "label": "Stop"
+    }
+  ]
+}

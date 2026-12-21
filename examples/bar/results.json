@@ -1,0 +1,208 @@
+{
+  "rows": [
+    {
+      "heading": "Window"
+    },
+    {
+      "title": "Left Half",
+      "mark": "←",
+      "window": true,
+      "keys": [
+        {
+          "label": "Ctrl",
+          "wide": true
+        },
+        {
+          "label": "Opt",
+          "wide": true
+        },
+        {
+          "label": "←"
+        }
+      ],
+      "kind": "Window",
+      "event": "row:0"
+    },
+    {
+      "title": "Right Half",
+      "mark": "→",
+      "window": true,
+      "keys": [
+        {
+          "label": "Ctrl",
+          "wide": true
+        },
+        {
+          "label": "Opt",
+          "wide": true
+        },
+        {
+          "label": "→"
+        }
+      ],
+      "kind": "Window",
+      "event": "row:1"
+    },
+    {
+      "title": "Maximize",
+      "mark": "↔",
+      "window": true,
+      "keys": [
+        {
+          "label": "Ctrl",
+          "wide": true
+        },
+        {
+          "label": "Opt",
+          "wide": true
+        },
+        {
+          "label": "↵"
+        }
+      ],
+      "kind": "Window",
+      "selected": true,
+      "event": "row:2"
+    },
+    {
+      "title": "Center",
+      "mark": "C",
+      "window": true,
+      "keys": [
+        {
+          "label": "Ctrl",
+          "wide": true
+        },
+        {
+          "label": "Opt",
+          "wide": true
+        },
+        {
+          "label": "C"
+        }
+      ],
+      "kind": "Window",
+      "event": "row:3"
+    },
+    {
+      "title": "Switch Room",
+      "mark": "R",
+      "window": true,
+      "keys": [
+        {
+          "label": "Cmd",
+          "wide": true
+        },
+        {
+          "label": "Space",
+          "wide": true
+        }
+      ],
+      "kind": "Window",
+      "event": "row:4"
+    },
+    {
+      "heading": "Suggestions"
+    },
+    {
+      "title": "Clipboard History",
+      "mark": "H",
+      "keys": [
+        {
+          "label": "Cmd",
+          "wide": true
+        },
+        {
+          "label": "⇧"
+        },
+        {
+          "label": "V"
+        }
+      ],
+      "kind": "Command",
+      "event": "row:5"
+    },
+    {
+      "title": "File Search",
+      "mark": "F",
+      "keys": [
+        {
+          "label": "Cmd",
+          "wide": true
+        },
+        {
+          "label": "F"
+        }
+      ],
+      "kind": "Command",
+      "event": "row:6"
+    },
+    {
+      "title": "Open Terminal",
+      "mark": "T",
+      "application": true,
+      "keys": [
+        {
+          "label": "Cmd",
+          "wide": true
+        },
+        {
+          "label": "J"
+        }
+      ],
+      "kind": "Application",
+      "event": "row:7"
+    },
+    {
+      "heading": "Applications"
+    },
+    {
+      "title": "Safari",
+      "mark": "S",
+      "application": true,
+      "keys": [],
+      "kind": "Application",
+      "event": "row:8"
+    },
+    {
+      "title": "Terminal",
+      "mark": ">",
+      "application": true,
+      "keys": [],
+      "kind": "Application",
+      "event": "row:9"
+    },
+    {
+      "title": "Zed",
+      "mark": "Z",
+      "application": true,
+      "keys": [],
+      "kind": "Application",
+      "event": "row:10"
+    }
+  ],
+  "placeholder": "Search for apps and commands…",
+  "note": "11 results",
+  "hints": [
+    {
+      "keys": [
+        {
+          "label": "↵"
+        }
+      ],
+      "label": "Open"
+    },
+    {
+      "keys": [
+        {
+          "label": "Cmd",
+          "wide": true
+        },
+        {
+          "label": "K"
+        }
+      ],
+      "label": "Actions"
+    }
+  ]
+}

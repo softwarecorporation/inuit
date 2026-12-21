@@ -1,0 +1,271 @@
+# Rover's command bar, drawn by Inuit.
+#
+# The context says what the bar shows. README.md lists every field, and the
+# five fixtures next to this file are its screens: the empty bar, a list of
+# results, a running call, an approval row and an answer with cards.
+#
+# The search field takes typing. It is bound to `query` and named `search`, so
+# that a script can type into it by that key, as Inuit's examples/field does.
+#
+# Keycaps spell out Command, Option, Control and Escape, because Geist has no
+# glyphs for them. It does have the glyphs of Shift, Return and the arrows.
+#
+# Every row keeps to one line of nodes, with a spacer before what belongs at
+# its right end. A group of nodes inside a row, such as its keycaps, makes
+# Inuit lay the row out wrongly. A keycap is a box of a fixed width with the
+# key's name centred in it, because a text that carries its own padding wraps
+# inside a row. So is the label of a hint in the footer, which would wrap after
+# a keycap.
+#
+# A row and an approval are buttons with a style for the pointer over them.
+# Their `event` is what Inuit reports when the reader taps them, and Rover runs
+# what Enter runs on that row.
+
+div bg-[#1b1b1f] rounded-[20px] border border-[#ffffff1f] font-sans
+  hstack gap-3 items-center px-5 py-4
+    img src="images/search-lens.png" w-4 h-4
+    input #search bind=query :placeholder="{placeholder}" flex-1 px-3 py-2 rounded-lg bg-[#27272a] text-[15px] leading-5 text-zinc-100
+
+  # Everything between the search field and the footer is one scroll box, as
+  # tall as the room the launcher's window leaves it: it scrolls with the wheel
+  # when its content is taller, and the chosen row is scrolled into view by its
+  # key.
+  scroll #body h-[358px]
+    # A tap on an approval approves it, and Deny refuses it, as the actions menu
+    # of the bar does. A wrapper carries the margins, because a button is as wide
+    # as its content unless a class says otherwise.
+    if {approvals}
+      span text-xs font-medium text-zinc-500 px-5 pt-1 pb-1
+        "Approval"
+      for approval in {approvals}
+        div mx-3 mb-1
+          hstack gap-2 items-center
+            button flex-1 px-3 py-2 rounded-lg bg-[#2a2416] items-center @click="{approval.event}"
+              div w-6 h-6 rounded-md bg-[#e6b450] items-center justify-center
+                span text-xs font-bold text-[#1b1b1f]
+                  "!"
+              span text-sm text-zinc-100
+                "Allow {approval.tool} to run?"
+              spacer
+              span text-xs text-zinc-400
+                "{approval.args}"
+              span text-xs text-zinc-500
+                "Approve ↵"
+            button px-2 py-2 rounded-lg bg-transparent @click="{approval.deny}"
+              span text-xs text-zinc-400
+                "Deny"
+
+    if {status}
+      div mx-3 px-3 py-2 rounded-lg
+        hstack gap-3 items-center
+          div w-6 h-6 rounded-md bg-[#e6b450] items-center justify-center
+            span text-xs font-bold text-[#1b1b1f]
+              "…"
+          span text-sm text-zinc-100
+            "{status.state} {status.tool}"
+          spacer
+          span text-xs text-zinc-400
+            "{status.arguments}"
+          span text-xs text-zinc-500
+            "Tool"
+
+    if {progress}
+      div mx-3 px-3 py-2 rounded-lg
+        hstack gap-3 items-center
+          div w-6 h-6 rounded-md bg-[#7c5cff] items-center justify-center
+            span text-xs font-bold text-white
+              "*"
+          span text-sm text-zinc-100
+            "{progress}"
+
+
+    # The rows of the bar come under the headings that the bar GPUI draws
+    # gives them, in one list, so that each row has a key of its own and the
+    # chosen row can be scrolled into view by it. A row is a button with a
+    # style for the pointer over it: a tap chooses the row, and a tap on the
+    # chosen row opens it. A wrapper carries the margins, because a button is
+    # as wide as its content unless a class says otherwise.
+    for entry in {rows}
+      if {entry.heading}
+        span text-xs font-medium text-zinc-500 px-5 pt-3 pb-1
+          "{entry.heading}"
+      else
+        div mx-3 mb-1
+          if {entry.selected}
+            button w-full px-3 py-2 rounded-lg bg-[#2c2c33] hover:bg-[#35353d] gap-3 items-center @click="{entry.event}"
+              if {entry.window}
+                div w-6 h-6 rounded-md bg-[#e6b450] items-center justify-center
+                  span text-xs font-bold text-[#1b1b1f]
+                    "{entry.mark}"
+              else
+                if {entry.application}
+                  div w-6 h-6 rounded-md bg-[#2563eb] items-center justify-center
+                    span text-xs font-bold text-white
+                      "{entry.mark}"
+                else
+                  div w-6 h-6 rounded-md bg-[#3f3f46] items-center justify-center
+                    span text-xs font-bold text-zinc-100
+                      "{entry.mark}"
+              span text-sm text-zinc-100
+                "{entry.title}"
+              if {entry.subtitle}
+                span text-xs text-zinc-400
+                  "{entry.subtitle}"
+              for key in {entry.keys}
+                if {key.wide}
+                  div w-12 h-5 rounded border border-[#3f3f46] bg-[#27272a] items-center justify-center
+                    span text-xs text-zinc-300
+                      "{key.label}"
+                else
+                  div w-5 h-5 rounded border border-[#3f3f46] bg-[#27272a] items-center justify-center
+                    span text-xs text-zinc-300
+                      "{key.label}"
+              spacer
+              span text-xs text-zinc-500
+                "{entry.kind}"
+          else
+            button w-full px-3 py-2 rounded-lg bg-transparent hover:bg-[#252529] gap-3 items-center @click="{entry.event}"
+              if {entry.window}
+                div w-6 h-6 rounded-md bg-[#e6b450] items-center justify-center
+                  span text-xs font-bold text-[#1b1b1f]
+                    "{entry.mark}"
+              else
+                if {entry.application}
+                  div w-6 h-6 rounded-md bg-[#2563eb] items-center justify-center
+                    span text-xs font-bold text-white
+                      "{entry.mark}"
+                else
+                  div w-6 h-6 rounded-md bg-[#3f3f46] items-center justify-center
+                    span text-xs font-bold text-zinc-100
+                      "{entry.mark}"
+              span text-sm text-zinc-100
+                "{entry.title}"
+              if {entry.subtitle}
+                span text-xs text-zinc-400
+                  "{entry.subtitle}"
+              for key in {entry.keys}
+                if {key.wide}
+                  div w-12 h-5 rounded border border-[#3f3f46] bg-[#27272a] items-center justify-center
+                    span text-xs text-zinc-300
+                      "{key.label}"
+                else
+                  div w-5 h-5 rounded border border-[#3f3f46] bg-[#27272a] items-center justify-center
+                    span text-xs text-zinc-300
+                      "{key.label}"
+              spacer
+              span text-xs text-zinc-500
+                "{entry.kind}"
+
+    # The cards of an answer: its own text and its carousel, each when the answer
+    # has it. Inuit cannot include another file yet, so the two cards are written
+    # here again from assets/results. A tap on an action runs it, and a tap on an
+    # item of the list opens its address.
+    if {cards}
+      div gap-4 px-4 pt-3 pb-4
+        hstack gap-4 items-start
+          if {cards.answer}
+            div w-[351px] bg-white rounded-xl border border-[#18181b1a] p-5 gap-4 font-sans
+              if {cards.answer.image_url}
+                img :src="{cards.answer.image_url}" object-cover h-36 rounded-xl
+              div gap-1
+                span text-base font-bold leading-6 text-zinc-900
+                  "{cards.answer.title}"
+                span text-sm leading-5 text-zinc-600
+                  "{cards.answer.text}"
+              if {cards.answer.sources}
+                hstack gap-2 items-center
+                  span text-xs font-medium text-zinc-500
+                    "Sources"
+                  for source in {cards.answer.sources}
+                    span text-xs text-zinc-600
+                      "{source.name}"
+              div gap-2 items-center
+                for action in {cards.answer.actions}
+                  button rounded-md border border-zinc-200 bg-white px-4 py-[11px] @click="{action.event}"
+                    span text-sm font-medium text-zinc-900
+                      "{action.label}"
+          if {cards.list}
+            div w-[351px] bg-white rounded-xl border border-[#18181b1a] overflow-hidden font-sans
+              div gap-1 px-5 pt-5 pb-4
+                span text-base font-bold leading-6 text-zinc-900
+                  "{cards.list.title}"
+                if {cards.list.subtitle}
+                  span text-sm leading-5 text-zinc-600
+                    "{cards.list.subtitle}"
+              for item in {cards.list.items}
+                div h-px bg-zinc-200
+                button w-full p-4 bg-transparent items-center @click="{item.event}"
+                  hstack gap-4 items-center
+                    if {item.image_url}
+                      img :src="{item.image_url}" object-cover w-16 h-16 rounded-lg
+                    vstack gap-1 flex-1
+                      span text-sm font-medium leading-5 text-zinc-900
+                        "{item.title}"
+                      if {item.subtitle}
+                        span text-xs text-zinc-500
+                          "{item.subtitle}"
+            div gap-4 px-5 pt-4 pb-5
+              if {cards.list.sources}
+                hstack gap-2 items-center
+                  span text-xs font-medium text-zinc-500
+                    "Sources"
+                  for source in {cards.list.sources}
+                    span text-xs text-zinc-600
+                      "{source.name}"
+              div gap-2 items-center
+                for action in {cards.list.actions}
+                  button rounded-md border border-zinc-200 bg-white px-4 py-[11px] @click="{action.event}"
+                    span text-sm font-medium text-zinc-900
+                      "{action.label}"
+
+    # The list of actions of the chosen row, which Command-K opens. Inuit
+    # cannot place a box over another, so the list is the last thing in the
+    # scroll box, at its right: a spacer keeps it at the bottom, above the
+    # footer, where the bar GPUI draws shows it. An action is a button with a style for the
+    # pointer over it, and its shortcut is a keycap at the right.
+    if {actions}
+      spacer
+      hstack w-full justify-end px-3 pb-2
+        div w-[272px] rounded-[18px] bg-[#1f1f24] border border-[#3e3e46] p-[6px] gap-[2px]
+          for action in {actions.items}
+            if {action.selected}
+              button w-full h-[32px] px-[10px] rounded-[10px] bg-[#2a2a30] hover:bg-[#323239] items-center @click="{action.event}"
+                span text-[13px] text-[#ffffff]
+                  "{action.label}"
+                spacer
+                for key in {action.keys}
+                  div w-5 h-5 rounded border border-[#3e3e46] bg-[#242429] items-center justify-center
+                    span text-xs text-[#9a9aa0]
+                      "{key.label}"
+            else
+              button w-full h-[32px] px-[10px] rounded-[10px] bg-transparent hover:bg-[#26262b] items-center @click="{action.event}"
+                span text-[13px] text-[#ffffff]
+                  "{action.label}"
+                spacer
+                for key in {action.keys}
+                  div w-5 h-5 rounded border border-[#3e3e46] bg-[#242429] items-center justify-center
+                    span text-xs text-[#9a9aa0]
+                      "{key.label}"
+          div h-px bg-[#2b2b31] my-[4px]
+          hstack h-[26px] px-[10px] items-center
+            span text-xs text-[#68686e]
+              "Search for actions..."
+
+  div h-px bg-[#ffffff14]
+  hstack gap-2 items-center px-5 py-3
+    span text-xs text-zinc-500
+      "{note}"
+    spacer
+    for hint in {hints}
+      for key in {hint.keys}
+        if {key.wide}
+          div w-12 h-5 rounded border border-[#3f3f46] bg-[#27272a] items-center justify-center
+            span text-xs text-zinc-300
+              "{key.label}"
+        else
+          div w-5 h-5 rounded border border-[#3f3f46] bg-[#27272a] items-center justify-center
+            span text-xs text-zinc-300
+              "{key.label}"
+      div w-16 h-5 items-center
+        span text-xs text-zinc-400
+          "{hint.label}"

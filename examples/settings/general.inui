@@ -1,0 +1,100 @@
+# Rover's `assets/settings-inui/general.inui` as Inuit reads it: the colours of the
+# dark theme of `default.json` are written into the classes, because Inuit asks
+# what a class means with an empty context and a colour named by a binding is
+# lost. The other fixtures next to this file change only the switches and the
+# chosen position, so one screen serves them all.
+# The General section of Rover's Settings, drawn by Inuit.
+#
+# The context says what the section shows. README.md lists every field, and the six
+# fixtures next to this file are its states: the section as Rover sets it up, each of its
+# three switches the other way, and each choice of where the bar appears.
+#
+# The section fills the pane of the Settings window beside its list of sections, which
+# leaves it 460 points wide. Its room of 24 points on every side is the pane's own.
+#
+# The colours come from the `theme` of the context, which names the page, a surface, a
+# border, the rule between two rows, the text, the muted text, the accent and the colour of
+# what is chosen. Inuit asks what a class means with an empty context, so a colour that a
+# class takes from the context is lost: Rover writes the colours into this file before
+# Inuit reads it, and so does render.sh.
+#
+# Inuit has no switch and no choice of its own. A switch is a button for its whole row,
+# with a track and a knob that are two boxes. The knob stands at the right of the track
+# while the setting is on and at its left while it is off, which is one branch or the
+# other. A choice is a row of buttons, one for each choice, and the one that is chosen is
+# drawn in the colours of the accent. A tap reports an event, and Rover changes the
+# setting and gives the screen its new data.
+#
+# A button does not space what is inside it, so each row is a row of its own inside its
+# button. Inuit cannot draw a line under one side of a box, so the rule under a row is a
+# line of its own.
+
+div bg-#1e1e2e font-sans w-[460px] p-6
+  # The title of the section.
+  div pb-3 mb-1 border-b border-#313244
+    span text-base font-semibold text-#cdd6f4 leading-6
+      "General"
+
+  button #launch-at-login w-full p-0 bg-transparent @click="toggle:launch_at_login"
+    hstack w-full items-center py-[10px]
+      vstack gap-[2px] flex-1
+        span text-[13px] text-#cdd6f4 leading-4
+          "Launch at Login"
+        span text-[11px] text-#a6adc8 leading-4
+          "Automatically start Rover when you log in"
+      if {launch_at_login}
+        div w-8 h-[18px] rounded-[9px] bg-#89b4fa items-center justify-end px-[2px]
+          div w-[14px] h-[14px] rounded-[7px] bg-white
+      else
+        div w-8 h-[18px] rounded-[9px] bg-#313244 items-center px-[2px]
+          div w-[14px] h-[14px] rounded-[7px] bg-white
+  div h-px bg-#282839
+
+  button #show-recent-apps w-full p-0 bg-transparent @click="toggle:show_recent_apps"
+    hstack w-full items-center py-[10px]
+      vstack gap-[2px] flex-1
+        span text-[13px] text-#cdd6f4 leading-4
+          "Show Recent Apps"
+        span text-[11px] text-#a6adc8 leading-4
+          "Display recently used applications at the top of results"
+      if {show_recent_apps}
+        div w-8 h-[18px] rounded-[9px] bg-#89b4fa items-center justify-end px-[2px]
+          div w-[14px] h-[14px] rounded-[7px] bg-white
+      else
+        div w-8 h-[18px] rounded-[9px] bg-#313244 items-center px-[2px]
+          div w-[14px] h-[14px] rounded-[7px] bg-white
+  div h-px bg-#282839
+
+  # Where the bar appears. The row itself takes no tap: each choice is a button.
+  hstack w-full items-center justify-between py-[10px]
+    vstack gap-[2px]
+      span text-[13px] text-#cdd6f4 leading-4
+        "Picker Position"
+      span text-[11px] text-#a6adc8 leading-4
+        "Where the picker appears on screen"
+    hstack gap-1 items-center
+      for choice in {positions}
+        if {choice.selected}
+          button px-[10px] py-1 rounded-[5px] border bg-#585b70 border-#89b4fa @click="{choice.event}"
+            span text-[12px] text-#89b4fa leading-4
+              "{choice.label}"
+        else
+          button px-[10px] py-1 rounded-[5px] border bg-#181825 border-#313244 @click="{choice.event}"
+            span text-[12px] text-#a6adc8 leading-4
+              "{choice.label}"
+  div h-px bg-#282839
+
+  button #compact-mode w-full p-0 bg-transparent @click="toggle:compact_mode"
+    hstack w-full items-center py-[10px]
+      vstack gap-[2px] flex-1
+        span text-[13px] text-#cdd6f4 leading-4
+          "Compact Mode"
+        span text-[11px] text-#a6adc8 leading-4
+          "Hide suggestions until you start typing, show as pills"
+      if {compact_mode}
+        div w-8 h-[18px] rounded-[9px] bg-#89b4fa items-center justify-end px-[2px]
+          div w-[14px] h-[14px] rounded-[7px] bg-white
+      else
+        div w-8 h-[18px] rounded-[9px] bg-#313244 items-center px-[2px]
+          div w-[14px] h-[14px] rounded-[7px] bg-white
+  div h-px bg-#282839
