@@ -22,7 +22,7 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit` | The commands `inuit` and `inuit-companion`, and the code a host needs to make a frame | No |
 | `inuit-host` | [One C call](hosted.md) to draw a template or View IR into a PNG and an element tree in memory | No |
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
-| `inuit-abi` | Five C functions over the five crates above, for a guest that is not written in Rust: draw a screen, describe its scene, paint a list of records, and edit the text of a field, and keep a frame in a cache the caller owns | Yes |
+| `inuit-abi` | Seven C functions to draw, export a scene, paint records, edit text, cache a frame, describe controls and find the next control | Yes |
 | `inuit-gpu` | Metal and optional offscreen Vulkan, both drawing the same records | No: the backends need a host driver |
 | `inuit-window` | An AppKit view that draws with Metal in a host panel or a window Inuit opens | No |
 | `inuit-ios` | A UIKit view that draws with Metal in a view of a program on iOS and Mac Catalyst, and a C interface to it | No |
@@ -174,13 +174,13 @@ A guest calls the core through `inuit-abi`. The crate `inuit-payload` packs it
 as one static library, and `scripts/inuit-payload.sh` turns that into a flat
 payload with a manifest. The payload needs nothing from outside: it has no
 undefined symbol. It is not free of relocations, though. Rust keeps tables of
-pointers in its data, so the payload built on 2026-12-21 holds 1,360 words that
-must be set to the payload's base address plus an addend. The manifest lists
-them in a file of pairs for the packager to apply where the payload is bound.
+pointers in its data. The manifest gives each build's entry offsets and the
+count of words to set to the payload's base address plus an addend. It names
+a file of pairs for the packager to apply where the payload is bound.
 After that every byte of the payload can be read-only: the manifest of the
 payload built on 2026-12-21 counts no byte that is written at run time.
 
-Five functions form the interface of a guest, and [`abi.md`](abi.md) publishes
+Seven functions form the interface of a guest, and [`abi.md`](abi.md) publishes
 it: the version, the size and the place of every field, the stack a guest must
 lend, and the working memory the screens need. One of them, `inuit_render`, takes
 a structure in the layout of a C structure: the View IR and the JSON object that
@@ -198,6 +198,12 @@ the working memory of the edit. A buffer too small is reported with the room
 needed, as a full arena is. A guest keeps the state of its fields itself, edits
 them with this function, and puts the state into the context before it calls
 `inuit_render` again. The request of `inuit_render` did not change.
+
+`inuit_controls` and `inuit_focus_next` share the render layout and stop
+before building the scene. Both walk child ranges in document order and
+climb parent links without recursion. The guest owns window focus, keyboard
+shortcuts and action dispatch. A step at the end of a subtree returns
+unhandled, even when another control exists outside that subtree.
 
 ## The rules of the core
 

@@ -35,8 +35,11 @@ JSON line the iOS companion sends. Pictures are drawn from PNG and JPEG files,
 and a C interface and a payload serve a guest with no operating system: Space
 ran that payload in such a guest and drew all of its templates with it. A
 guest can also have the scene of a screen described for a device of its own,
-and can paint any list of records with the processor. The same screen shows in
-a window on macOS, drawn with Metal, and a test compares that picture with the
+and can paint any list of records with the processor. The optional
+[guest queries](docs/design/abi.md#controls-and-focus) list the controls of a
+screen and find the next control that can be used and is on the screen, without
+handling a key or wrapping around. The same screen shows in a window on macOS,
+drawn with Metal, and a test compares that picture with the
 picture of the processor, pixel by pixel. A field takes typing: in the window
 a click on an input gives it the focus and what is typed shows with a caret,
 through the system's own text input, so the input methods of Chinese and

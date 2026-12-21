@@ -3,6 +3,7 @@
 //! places, so a change here is a change of the interface.
 
 use core::mem::{align_of, offset_of, size_of};
+use inuit_abi::{ControlExport, ControlRecord, FocusReport, CONTROL_VERSION};
 
 use inuit_abi::{EditReport, EditRequest, PageExport, PaintRequest, RenderCache, RenderReport, RenderRequest, SceneExport, SCENE_VERSION};
 
@@ -25,6 +26,10 @@ fn the_structures_have_the_published_size_and_alignment() {
     assert_eq!(size_of::<RenderCache>(), 48);
     assert_eq!(align_of::<RenderCache>(), 8);
     assert_eq!(SCENE_VERSION, 1);
+    assert_eq!(CONTROL_VERSION, 1);
+    assert_eq!((size_of::<ControlExport>(), align_of::<ControlExport>()), (44, 4));
+    assert_eq!((size_of::<ControlRecord>(), align_of::<ControlRecord>()), (64, 4));
+    assert_eq!((size_of::<FocusReport>(), align_of::<FocusReport>()), (20, 4));
 }
 
 #[test]
@@ -110,4 +115,39 @@ fn every_field_is_at_the_place_the_document_names() {
     assert_eq!(offset_of!(RenderCache, needed), 36);
     assert_eq!(offset_of!(RenderCache, rasterized), 40);
     assert_eq!(offset_of!(RenderCache, measured), 44);
+
+    assert_eq!(offset_of!(ControlExport, size), 0);
+    assert_eq!(offset_of!(ControlExport, version), 4);
+    assert_eq!(offset_of!(ControlExport, code), 8);
+    assert_eq!(offset_of!(ControlExport, node), 12);
+    assert_eq!(offset_of!(ControlExport, needed), 16);
+    assert_eq!(offset_of!(ControlExport, records), 20);
+    assert_eq!(offset_of!(ControlExport, record_offset), 24);
+    assert_eq!(offset_of!(ControlExport, record_size), 28);
+    assert_eq!(offset_of!(ControlExport, text_offset), 32);
+    assert_eq!(offset_of!(ControlExport, text_len), 36);
+    assert_eq!(offset_of!(ControlExport, used), 40);
+
+    assert_eq!(offset_of!(ControlRecord, version), 0);
+    assert_eq!(offset_of!(ControlRecord, id), 4);
+    assert_eq!(offset_of!(ControlRecord, path_offset), 8);
+    assert_eq!(offset_of!(ControlRecord, path_len), 12);
+    assert_eq!(offset_of!(ControlRecord, key_offset), 16);
+    assert_eq!(offset_of!(ControlRecord, key_len), 20);
+    assert_eq!(offset_of!(ControlRecord, role), 24);
+    assert_eq!(offset_of!(ControlRecord, name_offset), 28);
+    assert_eq!(offset_of!(ControlRecord, name_len), 32);
+    assert_eq!(offset_of!(ControlRecord, flags), 36);
+    assert_eq!(offset_of!(ControlRecord, x), 40);
+    assert_eq!(offset_of!(ControlRecord, y), 44);
+    assert_eq!(offset_of!(ControlRecord, w), 48);
+    assert_eq!(offset_of!(ControlRecord, h), 52);
+    assert_eq!(offset_of!(ControlRecord, action_offset), 56);
+    assert_eq!(offset_of!(ControlRecord, action_len), 60);
+
+    assert_eq!(offset_of!(FocusReport, code), 0);
+    assert_eq!(offset_of!(FocusReport, node), 4);
+    assert_eq!(offset_of!(FocusReport, needed), 8);
+    assert_eq!(offset_of!(FocusReport, handled), 12);
+    assert_eq!(offset_of!(FocusReport, id), 16);
 }
