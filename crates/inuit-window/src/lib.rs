@@ -87,6 +87,13 @@ pub enum Input {
 
 /// What a program does when its window needs a frame.
 pub trait Frames {
+    /// Connect a native keyboard before it starts delivering input. A wrapper
+    /// around another screen should forward this call along with `frame`.
+    /// The keyboard consumes the flag once, before interpreting a key down.
+    fn key_capture(&mut self) -> Option<std::rc::Rc<std::cell::Cell<bool>>> {
+        None
+    }
+
     /// True when the host queued a change without a resize or input event.
     fn needs_frame(&self) -> bool {
         false

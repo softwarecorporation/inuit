@@ -734,7 +734,7 @@ pub use live::{ScreenFrames, ScreenHandle};
 
 mod live {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::{Cell, RefCell}, rc::Rc};
 
     struct Updates {
         bytes: Vec<u8>,
@@ -742,6 +742,7 @@ mod live {
         reveal: Option<String>,
         has_controls: bool,
         focus: Vec<Input>,
+        capture: Rc<Cell<bool>>,
     }
 
     /// Retain this before attaching the screen. Updates are picked up on the
@@ -750,6 +751,11 @@ mod live {
     pub struct ScreenHandle(Rc<RefCell<Updates>>);
 
     impl ScreenHandle {
+        /// Report the next key instead of typing it or running its command.
+        pub fn capture_next_key(&self) {
+            self.0.borrow().capture.set(true);
+        }
+
         /// Queue a Tab step if the last frame contained a button or input.
         pub fn focus_next(&self, backward: bool) -> bool {
             let mut updates = self.0.borrow_mut();
@@ -793,6 +799,7 @@ mod live {
         handle: ScreenHandle,
         event: Box<dyn FnMut(&str)>,
         autofocus: bool,
+        native_keyboard: bool,
         host: Host,
         ir: Vec<u8>,
         context: Value,
@@ -832,6 +839,7 @@ mod live {
                 reveal: None,
                 has_controls: false,
                 focus: Vec::new(),
+                capture: Rc::default(),
             })));
             Ok(Self {
                 retained: Some(Retained::default()),
@@ -843,6 +851,7 @@ mod live {
                 handle,
                 event: Box::new(|line| println!("{line}")),
                 autofocus: false,
+                native_keyboard: false,
                 pointer: pointer::Pointer::default(),
             })
         }
@@ -871,7 +880,8 @@ mod live {
             }
             let mut reveal = self.handle.0.borrow_mut().reveal.take();
             let focus = std::mem::take(&mut self.handle.0.borrow_mut().focus);
-            let mut events = focus.iter().chain(input).peekable();
+            let capture = self.handle.0.borrow().capture.clone();
+            let mut events = focus.iter().chain(input).enumerate().peekable();
             let mut hovered = false;
             loop {
                 let mut context = self.context.clone();
@@ -908,7 +918,16 @@ mod live {
                         continue;
                     }
                 }
-                while let Some(input) = events.next() {
+                while let Some((position, input)) = events.next() {
+                    // Native views already consumed capture at key down. Do not
+                    // intercept earlier input still waiting for this frame.
+                    if !self.native_keyboard && position >= focus.len() && capture.get()
+                        && let Some(line) = fields::captured_line(input)
+                    {
+                        capture.set(false);
+                        (self.event)(&line.to_string());
+                        continue;
+                    }
                     match input {
                         Input::Hover(point) => self.pointer.track(*point, scale),
                         Input::Drag(x, y) => self.pointer.track(Some((*x, *y)), scale),
@@ -958,7 +977,7 @@ mod live {
                         }
                     }
                     // A click after a wheel event must hit the newly visible row.
-                    if changed && matches!(events.peek(), Some(Input::Tap(..))) {
+                    if changed && matches!(events.peek(), Some((_, Input::Tap(..)))) {
                         break;
                     }
                 }
@@ -977,6 +996,11 @@ mod live {
     }
 
     impl Frames for ScreenFrames {
+        fn key_capture(&mut self) -> Option<Rc<Cell<bool>>> {
+            self.native_keyboard = true;
+            Some(self.handle.0.borrow().capture.clone())
+        }
+
         fn needs_frame(&self) -> bool {
             let updates = self.handle.0.borrow();
             updates.data.is_some() || updates.reveal.is_some() || !updates.focus.is_empty()
