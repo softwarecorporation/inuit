@@ -1158,8 +1158,26 @@ branch to a fixed distance ended in other code. The binding now names all 23
 functions that its library holds, and gives the reader of decimals from the
 same library.
 
+**In the code of the guest.** The same cases are given to
+[`inauguration-style-guest.rs`](../../crates/inuit-abi/tests/inauguration-style-guest.rs)
+in `inuit-abi`, which compares them as the compiler writes them for
+`x86_64-unknown-none`. `inaug/style.in` and `inaug/decimal.in` are compiled into
+one object, with the installed compiler and with the newer one. The harness
+reads a case of this piece in its kind 17: it lends a reader the class, two
+words and 40 words of work, and compares whether the class is read and every
+word written. One case in ten is read: 281,840 cases.
+
+**This comparison has not run in the code of the guest.** Rosetta on this Mac
+has hung on every freshly built program for x86_64 since the morning of 22
+December, so the harness could not be started. What was checked instead: the
+same loop of the harness, run on this Mac with the library it builds for this
+machine and the same file of 281,840 cases, finds no difference. The object for
+the guest was built and not run. Without the compiler `in`, without `clang` or
+without an x86_64 runtime the test prints one line and passes.
+
 ```sh
 cargo test -p inuit-core --test inauguration-style -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-style-guest -j 2 -- --nocapture
 ```
 
 ### What Inauguration could not do
