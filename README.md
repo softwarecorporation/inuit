@@ -62,5 +62,5 @@ Inuit is built from a study of existing renderers. The studies live under
 
 ## Repository
 
-`softwarecorporation/inuit`, a private repository. Third-party code is listed
-in `THIRD_PARTY.md`.
+`softwarecorporation/inuit`, a public repository. Third-party code is listed
+in `THIRD_PARTY.md`. Inuit declares no licence of its own yet.
