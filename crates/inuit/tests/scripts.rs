@@ -59,7 +59,7 @@ fn a_script_keeps_the_edit_of_a_field_when_it_moves_to_another() {
     );
     let tree = tree.unwrap();
     assert_eq!(
-        (element(&tree, "search")["value"].clone(), element(&tree, "other")["value"].clone()),
+        (element(&tree, "search")["text"].clone(), element(&tree, "other")["text"].clone()),
         (json!("one"), json!("two")),
         "the edit of the first field is still there after the second was edited"
     );
@@ -86,10 +86,10 @@ fn a_tap_that_names_a_node_by_its_key_reaches_that_node() {
 #[test]
 fn a_tap_after_an_edit_is_taken_where_the_edit_drew_the_screen() {
     let long = "a query long enough to wrap over several lines and move the button below it";
-    let rect = |tree: &Value, key: &str| element(tree, key)["rect"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect::<Vec<_>>();
-    let [x, y, w, h] = rect(&script("moved", json!([{ "key": "search", "type": long }])).1.unwrap(), "save")[..] {
-        [x, y, w, h]
+    let rect = |tree: &Value, key: &str| -> [f64; 4] {
+        element(tree, key)["rect"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect::<Vec<_>>().try_into().unwrap()
     };
+    let [x, y, w, h] = rect(&script("moved", json!([{ "key": "search", "type": long }])).1.unwrap(), "save");
     let (lines, _) = script(
         "tap",
         json!([{ "key": "search", "type": long }, { "x": x + w / 2.0, "y": y + h / 2.0 }]),

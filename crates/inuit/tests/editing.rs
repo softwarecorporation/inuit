@@ -18,7 +18,8 @@ fn tab_between_two_inputs_that_share_a_key_edits_the_second() {
     let mut host = host();
     let ir = inuit_crepus::lower_for_inuit(GROUPS).unwrap().into_bytes();
     let mut context = json!({ "first": "one", "second": "two" });
-    let frame = host.frame(&ir, context.to_string().as_bytes(), 300.0, 80.0, 1.0).unwrap();
+    let bound = context.to_string();
+    let frame = host.frame(&ir, bound.as_bytes(), 300.0, 80.0, 1.0).unwrap();
     // Children of later siblings are stored first, so the inputs are put in the order of their paths.
     let mut inputs: Vec<(u32, &inuit_core::Node<'_>)> = frame.screen.nodes.iter().enumerate()
         .filter(|(_, node)| node.kind == inuit_core::tree::Kind::Input)
@@ -43,7 +44,8 @@ fn tab_between_two_inputs_that_share_a_key_edits_the_second() {
     // is replaced.
     let lines = Rc::new(RefCell::new(Vec::new()));
     let log = lines.clone();
-    let mut screen = ScreenFrames::new(host(), GROUPS, br#"{"first":"one","second":"two"}"#)
+    drop(frame);
+    let mut screen = ScreenFrames::new(host, GROUPS, br#"{"first":"one","second":"two"}"#)
         .unwrap()
         .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
     let show = |screen: &mut ScreenFrames, input: &[Input]| screen.frame(300.0, 80.0, 1.0, input, &mut |_| {}).unwrap();
@@ -54,7 +56,8 @@ fn tab_between_two_inputs_that_share_a_key_edits_the_second() {
     let second = focused(&screen);
     assert_ne!(first, second, "the ring moves on to the other input, which has the same key");
     show(&mut screen, &[Input::Text("!".into())]);
-    assert_eq!(lines.borrow()[0]["path"], json!(second), "typing goes to the input the ring is on");
+    let change = lines.borrow().iter().find(|line| line["type"] == "change").unwrap().clone();
+    assert_eq!(change["path"], json!(second), "typing goes to the input the ring is on");
     screen.handle().set_data(br#"{"first":"FIRST","second":"SECOND"}"#).unwrap();
     show(&mut screen, &[]);
     assert_eq!(focused(&screen), second, "the focus returns to the input at the same path, not to the first input with the same key");
@@ -69,7 +72,9 @@ fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
     // written there and not to a field called `item` of the context.
     let rows = "div\n  for row in {rows}\n    input bind=row.label\n";
     let mut context = json!({ "rows": [{ "label": "One" }, { "label": "Two" }] });
-    let frame = host.frame(&inuit_crepus::lower_for_inuit(rows).unwrap().into_bytes(), context.to_string().as_bytes(), 300.0, 120.0, 1.0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(rows).unwrap().into_bytes();
+    let bound = context.to_string();
+    let frame = host.frame(&ir, bound.as_bytes(), 300.0, 120.0, 1.0).unwrap();
     let bound: Vec<(String, String)> = frame.screen.nodes.iter().filter(|node| node.kind == inuit_core::tree::Kind::Input)
         .map(|node| (node.key.to_owned(), node.bind.to_owned())).collect();
     assert_eq!(bound, [("rows[0]".to_owned(), "rows[0].label".to_owned()), ("rows[1]".to_owned(), "rows[1].label".to_owned())]);
@@ -82,7 +87,10 @@ fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
     // A loop inside a loop: the item is named through the outer item.
     let groups = "div\n  for group in {groups}\n    for tag in {group.tags}\n      input bind=tag.name\n";
     let mut context = json!({ "groups": [{ "tags": [{ "name": "a" }] }, { "tags": [{ "name": "b" }, { "name": "c" }] }] });
-    let frame = host.frame(&inuit_crepus::lower_for_inuit(groups).unwrap().into_bytes(), context.to_string().as_bytes(), 300.0, 160.0, 1.0).unwrap();
+    drop(frame);
+    let ir = inuit_crepus::lower_for_inuit(groups).unwrap().into_bytes();
+    let bound = context.to_string();
+    let frame = host.frame(&ir, bound.as_bytes(), 300.0, 160.0, 1.0).unwrap();
     let bound: Vec<(String, String)> = frame.screen.nodes.iter().filter(|node| node.kind == inuit_core::tree::Kind::Input)
         .map(|node| (node.key.to_owned(), node.bind.to_owned())).collect();
     assert_eq!(bound, [
