@@ -193,7 +193,15 @@ fn render(args: &[String]) -> Result<(), String> {
     if let Some(path) = script {
         let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
         let steps: Vec<serde_json::Value> = serde_json::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
+        let mut pointer = inuit::PressScript::default();
         for step in steps {
+            // A step that presses the pointer button on a control, or releases
+            // it, draws that control in its pressed style and gives the lines
+            // of what happened.
+            if pointer.replay(&frame, &step, &mut context, |line| println!("{line}")).map_err(|message| format!("{path}: {message}"))? {
+                changed = true;
+                continue;
+            }
             // A key that gives no text prints its line, whether the step
             // names a field or not.
             let presses = step["press"].as_str();
