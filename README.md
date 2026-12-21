@@ -304,6 +304,13 @@ shortcuts always send a key line, even without a field. Modifiers appear in
 `ctrl+alt+shift+cmd` order, as in `{"key":"shift+cmd+k","type":"key"}`.
 Replay `{"press":"ctrl+space"}` for Control-Space. Option can also type the
 text AppKit supplies. Command arrows still move the caret.
+
+To record a shortcut, call `handle.capture_next_key()` when recording starts.
+The next press sends just its key line, for example `{"key":"x","type":"key"}`.
+It neither types nor runs a command. A modifier alone keeps recording armed.
+If you wrap `ScreenFrames`, forward `Frames::key_capture` to the screen along
+with `frame` so the view can intercept the key before AppKit interprets it.
+
 Inuit's view takes the release of every key and passes none to the view above
 it. Where the program that holds the panel is given an event first, it hands
 the event to Inuit: `attached.handle(event)` for a click, a drag or a key

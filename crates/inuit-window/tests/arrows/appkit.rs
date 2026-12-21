@@ -19,10 +19,10 @@ use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 /// A key pressed in the window, as the keyboard makes it. An arrow key carries
 /// the function flag and one of the function-key characters, U+F700 to U+F703.
 fn key(window: &NSWindow, code: u16, characters: &str, flags: NSEventModifierFlags) -> Retained<NSEvent> {
-    modified_key(window, code, characters, characters, flags)
+    key_event(window, NSEventType::KeyDown, code, characters, characters, flags)
 }
 
-fn modified_key(window: &NSWindow, code: u16, characters: &str, ignoring_modifiers: &str, flags: NSEventModifierFlags) -> Retained<NSEvent> {
+fn key_event(window: &NSWindow, kind: NSEventType, code: u16, characters: &str, ignoring_modifiers: &str, flags: NSEventModifierFlags) -> Retained<NSEvent> {
     let flags = if ARROWS.iter().any(|arrow| arrow.0 == code) {
         flags.union(NSEventModifierFlags::Function)
     } else {
@@ -30,7 +30,7 @@ fn modified_key(window: &NSWindow, code: u16, characters: &str, ignoring_modifie
     };
     let characters = NSString::from_str(characters);
     NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-        NSEventType::KeyDown,
+        kind,
         NSPoint::new(0.0, 0.0),
         flags,
         0.0,
@@ -68,14 +68,15 @@ pub(super) fn run() {
             .expect("the screen of the panel");
         let lines = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&lines);
+        let handle = screen.handle();
         let screen = screen.on_event(move |line| sink.borrow_mut().push(line.to_owned()));
         let attached = inuit_window::attach(&parent, NSRect::new(NSPoint::new(12.0, 12.0), size), Box::new(screen))
             .expect("Inuit attaches to the panel");
         assert!(attached.draw(), "the panel is drawn once");
         lines.borrow_mut().clear();
-        (attached, lines)
+        (attached, lines, handle)
     };
-    let (attached, lines) = attach(
+    let (attached, lines, _) = attach(
         include_str!("../../../../examples/panel/Panel.inui"),
         include_bytes!("../../../../examples/panel/data.json"),
         NSSize::new(376.0, 192.0),
@@ -126,7 +127,7 @@ pub(super) fn run() {
     assert!(says(6, r#""change":"xacb""#), "Command-Left moved the caret before x was typed: {typed:?}");
     lines.borrow_mut().clear();
 
-    attached.handle(&modified_key(&window, 49, "\0", " ", NSEventModifierFlags::Control));
+    attached.handle(&key_event(&window, NSEventType::KeyDown, 49, "\0", " ", NSEventModifierFlags::Control));
     assert!(attached.draw());
     assert_eq!(lines.take(), [key_line("ctrl+space")]);
 
@@ -136,7 +137,8 @@ pub(super) fn run() {
     assert_eq!(lines.take(), [key_line("shift+cmd+k")]);
 
     // Option-K names the unmodified key, but AppKit inserts the typed character.
-    attached.handle(&modified_key(&window, 40, "˚", "k", NSEventModifierFlags::Option));
+    let option_k = key_event(&window, NSEventType::KeyDown, 40, "˚", "k", NSEventModifierFlags::Option);
+    attached.handle(&option_k);
     assert!(attached.draw());
     let option = lines.take();
     assert_eq!(option.len(), 2, "{option:?}");
@@ -144,15 +146,52 @@ pub(super) fn run() {
     assert!(option[1].contains(r#""change":"x˚acb""#), "{option:?}");
     attached.detach();
 
-    let (attached, lines) = attach("div bg-[#1b1b1f] h-10\n", b"{}", NSSize::new(376.0, 192.0));
+    let (attached, lines, _) = attach("div bg-[#1b1b1f] h-10\n", b"{}", NSSize::new(376.0, 192.0));
     attached.handle(&key(&window, 40, "k", NSEventModifierFlags::Command));
     assert!(attached.draw());
     assert_eq!(lines.take(), [key_line("cmd+k")], "a chord needs no text field");
     attached.detach();
 
+    let (attached, lines, handle) = attach(
+        include_str!("../../../../examples/bar/bar.inui"),
+        include_bytes!("../../../../examples/bar/empty.json"),
+        NSSize::new(620.0, 520.0),
+    );
+    handle.capture_next_key();
+    attached.handle(&key(&window, 7, "x", plain));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [key_line("x")]);
+    attached.handle(&key(&window, 16, "y", plain));
+    assert!(attached.draw());
+    let resumed = lines.take();
+    assert_eq!(resumed.len(), 1, "{resumed:?}");
+    assert!(resumed[0].contains(r#""change":"y""#), "typing resumes after one key: {resumed:?}");
+
+    handle.capture_next_key();
+    attached.handle(&key_event(&window, NSEventType::FlagsChanged, 58, "", "", NSEventModifierFlags::Option));
+    attached.handle(&option_k);
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [key_line("alt+k")], "Option alone does not consume capture, and Option-K inserts no text");
+
+    handle.capture_next_key();
+    attached.handle(&key(&window, 48, "\t", plain));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [key_line("tab")], "captured Tab reports no focus change");
+
+    handle.capture_next_key();
+    assert!(attached.key_equivalent(&key(&window, 0, "a", NSEventModifierFlags::Command)));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [key_line("cmd+a")]);
+    attached.handle(&key(&window, 6, "z", plain));
+    assert!(attached.draw());
+    let after_command = lines.take();
+    assert_eq!(after_command.len(), 1, "{after_command:?}");
+    assert!(after_command[0].contains(r#""change":"yz""#), "captured Command-A did not select the text: {after_command:?}");
+    attached.detach();
+
     for handed in [false, true] {
         let check_tabs = |template: &str, data: &[u8], size, steps: &[(bool, &str)]| {
-            let (attached, lines) = attach(template, data, size);
+            let (attached, lines, _) = attach(template, data, size);
             for &(backward, target) in steps {
                 let (characters, flags) = if backward { ("\u{19}", NSEventModifierFlags::Shift) } else { ("\t", plain) };
                 let event = key(&window, 48, characters, flags);

@@ -50,6 +50,7 @@ const TICK: f64 = 1.0 / 60.0;
 #[derive(Default)]
 pub struct Shared {
     standalone: bool,
+    capture: Option<Rc<std::cell::Cell<bool>>>,
     /// What came in through the view since the last frame.
     input: Vec<Input>,
     /// Where the caret was at the last frame, in the coordinates of the
@@ -133,10 +134,6 @@ define_class!(
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             trace(event);
-            if self.ivars().borrow().standalone && event.keyCode() == ESCAPE && !modified(event) {
-                NSApplication::sharedApplication(self.mtm()).terminate(None);
-                return;
-            }
             self.key(event);
         }
     }
@@ -258,6 +255,19 @@ impl InputView {
     /// bindings of the program Inuit is embedded in: there an arrow key can
     /// come back from the system's text input as a control character.
     fn key(&self, event: &NSEvent) {
+        // Modifiers normally arrive as flagsChanged, but a host can also
+        // forward a synthetic key down for one of their physical keys.
+        if event.r#type() != NSEventType::KeyDown || matches!(event.keyCode(), 54..=63) {
+            return;
+        }
+        if self.ivars().borrow().capture.as_ref().is_some_and(|flag| flag.replace(false)) {
+            self.push(Input::Key(Key::Command(chord(event))));
+            return;
+        }
+        if self.ivars().borrow().standalone && event.keyCode() == ESCAPE && !modified(event) {
+            NSApplication::sharedApplication(self.mtm()).terminate(None);
+            return;
+        }
         let flags = event.modifierFlags();
         if modified(event) {
             let name = chord(event);
@@ -469,14 +479,14 @@ impl Window {
 }
 
 impl App {
-    fn new(main: MainThreadMarker, content: NSRect, frames: Box<dyn Frames>) -> Result<Rc<RefCell<Self>>, String> {
+    fn new(main: MainThreadMarker, content: NSRect, mut frames: Box<dyn Frames>) -> Result<Rc<RefCell<Self>>, String> {
         let renderer = inuit_gpu::Renderer::new()?;
         // The layer Metal draws into. Its pixels are blue, green, red and an
         // unused byte, the same as a picture of the processor's painter.
         let layer = CAMetalLayer::new();
         layer.setDevice(Some(renderer.device()));
         layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        let shared = Rc::new(RefCell::new(Shared::default()));
+        let shared = Rc::new(RefCell::new(Shared { capture: frames.key_capture(), ..Shared::default() }));
         let allocated = InputView::alloc(main).set_ivars(Rc::clone(&shared));
         // SAFETY: the rectangle is finite, this is the main thread, and the
         // signature is that of NSView's initializer.

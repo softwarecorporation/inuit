@@ -433,6 +433,26 @@ pub fn command_line(name: &str) -> Option<Value> {
     key_line(key)
 }
 
+/// Direct frame input has no native key down. Use the key or single typed
+/// character, leaving paste, composition and pointer events alone.
+pub(crate) fn captured_line(input: &Input) -> Option<Value> {
+    let name = match input {
+        Input::Text(text) if text == " " => "space".to_owned(),
+        Input::Text(text) if text.chars().count() == 1 => text.to_lowercase(),
+        Input::Key(Key::Backspace) => "backspace".to_owned(),
+        Input::Key(Key::Delete) => "delete".to_owned(),
+        Input::Key(Key::SelectAll) => "cmd+a".to_owned(),
+        Input::Key(Key::Move { to, extend }) => {
+            let left = matches!(to, Move::Backward | Move::Start);
+            let command = matches!(to, Move::Start | Move::End);
+            Key::chord(if left { "left" } else { "right" }, false, false, *extend, command)
+        }
+        Input::Key(key) => return key_line(key),
+        _ => return None,
+    };
+    key_line(&Key::Command(name))
+}
+
 /// The line for a key that is not text. An arrow is named the same whether
 /// Shift extends the selection or not.
 pub(crate) fn key_line(key: &Key) -> Option<Value> {

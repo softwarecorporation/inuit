@@ -58,6 +58,13 @@ to no view above it. A program that is given an event before Inuit's view is,
 because it holds the panel, hands it over with `handle`, or with
 `key_equivalent` for Command with another key.
 
+At attachment, `Frames::key_capture` connects the view to the screen's
+one-shot flag. Its default returns `None`. `ScreenHandle::capture_next_key`
+sets the flag, and the next non-modifier key down clears it before text
+interpretation, focus traversal, clipboard commands or Escape handling.
+The view queues only a named key. Without a native keyboard, the screen
+consumes a direct key or single typed character at frame time instead.
+
 A rectangle with a border keeps its fill on every backend: the shader fills
 the inside of the border with the fill colour and the border itself with the
 border colour, and the parity test draws a bordered box.

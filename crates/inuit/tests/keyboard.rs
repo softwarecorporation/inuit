@@ -43,6 +43,33 @@ fn script(screen: &str, fixture: &str, steps: Value) -> Vec<Value> {
 }
 
 #[test]
+fn capture_reports_one_key_without_editing_the_bar() {
+    let lines = Rc::new(RefCell::new(Vec::new()));
+    let sink = lines.clone();
+    let mut bar = screen(
+        include_str!("../../../examples/bar/bar.inui"),
+        include_bytes!("../../../examples/bar/empty.json"),
+    )
+    .on_event(move |line| sink.borrow_mut().push(line.to_owned()));
+    let draw = |bar: &mut ScreenFrames, input: &[Input]| {
+        bar.frame(620., 520., 1., input, &mut |_| {}).unwrap();
+    };
+    draw(&mut bar, &[Input::Text("bar".into())]);
+    let before = bar.field().unwrap();
+    lines.take();
+    bar.handle().capture_next_key();
+    draw(&mut bar, &[Input::Hover(None), Input::Text("x".into())]);
+    assert_eq!(lines.take(), [r#"{"key":"x","type":"key"}"#]);
+    assert_eq!(bar.field().unwrap(), before);
+    draw(&mut bar, &[Input::Text("y".into())]);
+    assert_eq!(bar.field().unwrap().text, "bary");
+    assert_eq!(
+        serde_json::from_str::<Value>(&lines.take()[0]).unwrap()["change"],
+        "bary"
+    );
+}
+
+#[test]
 fn scripts_report_shortcuts_with_or_without_a_field() {
     let steps = json!([
         {"press":"ctrl+space"}, {"press":"shift+cmd+K"}, {"press":"alt+k"},
