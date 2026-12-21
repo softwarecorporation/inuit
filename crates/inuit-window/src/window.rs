@@ -12,9 +12,11 @@
 //! Typing goes through the system's own text input. The view of a window is a
 //! text input client of AppKit, so a keyboard that composes text from several
 //! strokes, as the Chinese and Japanese input methods do, shows what it is
-//! composing in the field until the text is confirmed. The view keeps no text
-//! of its own: it hands whatever the system gives it to the program as an
-//! [`Input`], and the program keeps the state of the field.
+//! composing in the field until the text is confirmed. The view decides nothing
+//! about the text: it hands whatever the system gives it to the program as an
+//! [`Input`], and the program keeps the state of the field. To answer what the
+//! system asks about the field, the view repeats what the program reported of
+//! it at the last frame, with what the system's text input changed since.
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -40,10 +42,13 @@ use objc2_foundation::{
 use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
-use crate::{Frames, Input, Key};
+use crate::{Chord, Field, Frames, Input, Key};
 
 /// The key code of Escape on every keyboard Apple lists.
 const ESCAPE: u16 = 53;
+
+/// Where AppKit puts a range it does not have: `NSNotFound`.
+const NOT_FOUND: usize = isize::MAX as usize;
 
 /// How often an open window looks for a reason to draw, in seconds.
 const TICK: f64 = 1.0 / 60.0;
@@ -62,6 +67,82 @@ pub struct Shared {
     /// An input method is composing text in the view: it was given marked
     /// text and no confirmed text since.
     composing: bool,
+    /// What the system's text input is told about the field that has the
+    /// focus: the text the program reported at the last frame, with what the
+    /// system's text input changed since.
+    editing: Editing,
+}
+
+/// What the system's text input is told about the field that has the focus:
+/// its text in UTF-16 units, as AppKit counts positions, where its selection
+/// is, and what is being composed in it.
+///
+/// The program reports the field with each frame. What the system's text
+/// input changes is reflected at once, before the next frame, so that it is
+/// never told a state that contradicts what it was just given.
+#[derive(Default)]
+struct Editing {
+    text: Vec<u16>,
+    caret: usize,
+    anchor: usize,
+    marked: Option<(usize, usize)>,
+}
+
+/// The range of the field's text, in UTF-16 units, that the system's text
+/// input named when it named one. It names none with `NSNotFound`.
+fn range_of(replacement: NSRange) -> Option<std::ops::Range<usize>> {
+    (replacement.location != NOT_FOUND).then(|| replacement.location..replacement.location.saturating_add(replacement.length))
+}
+
+impl Editing {
+    /// The field as the program reported it, with every position kept inside
+    /// the text.
+    fn reported(field: Field) -> Self {
+        let text: Vec<u16> = field.text.encode_utf16().collect();
+        let inside = |at: usize| at.min(text.len());
+        Self {
+            caret: inside(field.caret),
+            anchor: inside(field.anchor),
+            marked: field.marked.map(|(start, end)| (inside(start), inside(end))),
+            text,
+        }
+    }
+
+    /// The selection, from its start to its end.
+    fn selection(&self) -> NSRange {
+        NSRange::new(self.caret.min(self.anchor), self.caret.abs_diff(self.anchor))
+    }
+
+    /// The range of the text that new text goes in: the one the system names
+    /// when it names one, and otherwise what is being composed, or else the
+    /// selection. The system names none with `NSNotFound`.
+    fn replaced(&self, replacement: NSRange) -> (usize, usize) {
+        let end = self.text.len();
+        if replacement.location != NOT_FOUND {
+            let end = replacement.location.saturating_add(replacement.length).min(end);
+            return (replacement.location.min(end), end);
+        }
+        self.marked.unwrap_or((self.caret.min(self.anchor), self.caret.max(self.anchor)))
+    }
+
+    /// Puts text in place of a range of the text. With `selected`, the text
+    /// is a composition and `selected` is the part of it that is selected;
+    /// without it, nothing stays composed and the selection stands after the
+    /// text.
+    fn replace(&mut self, text: &str, range: (usize, usize), selected: Option<NSRange>) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let length = units.len();
+        let end = range.0 + length;
+        self.text.splice(range.0..range.1, units);
+        let (marked, caret, anchor) = match selected {
+            Some(selected) => {
+                let within = |at: usize| range.0 + at.min(length);
+                (Some((range.0, end)), within(selected.location), within(selected.location.saturating_add(selected.length)))
+            }
+            None => (None, end, end),
+        };
+        (self.marked, self.caret, self.anchor) = (marked, caret, anchor);
+    }
 }
 
 // AppKit can retain an element after a redraw. Only the current frame owns
@@ -171,15 +252,21 @@ define_class!(
             trace(event);
             self.key(event);
         }
+
+        /// The system reports a modifier key pressed or released on its own
+        /// as a change of flags.
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            trace(event);
+            self.modifier(event);
+        }
     }
 
     // SAFETY: `NSTextInputClient` has no safety requirements beyond those of
     // the methods, each of which checks what it is given.
     unsafe impl NSTextInputClient for InputView {
         #[unsafe(method(insertText:replacementRange:))]
-        unsafe fn insert_text(&self, string: &AnyObject, _replacement: NSRange) {
-            // The text replaces the selection of the field, which the program
-            // keeps, so the replacement range the system names is not needed.
+        unsafe fn insert_text(&self, string: &AnyObject, replacement: NSRange) {
             if let Some(text) = text_of(string) {
                 self.ivars().borrow_mut().composing = false;
                 // The system's text input hands over a control character for
@@ -188,7 +275,19 @@ define_class!(
                 // program. Such a character is never text.
                 let text: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t')).collect();
                 if !text.is_empty() {
-                    self.push(Input::Text(text));
+                    // The text goes where the system says, or in place of the
+                    // selection, which the program keeps. What the system is
+                    // told of the field changes at once.
+                    let mut shared = self.ivars().borrow_mut();
+                    let range = shared.editing.replaced(replacement);
+                    shared.editing.replace(&text, range, None);
+                    drop(shared);
+                    // A range the system names goes to the program as well.
+                    let input = match range_of(replacement) {
+                        Some(range) => Input::Replace { range, text },
+                        None => Input::Text(text),
+                    };
+                    self.push(input);
                 }
             }
         }
@@ -201,11 +300,23 @@ define_class!(
         }
 
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
-        unsafe fn set_marked(&self, string: &AnyObject, selected: NSRange, _replacement: NSRange) {
+        unsafe fn set_marked(&self, string: &AnyObject, selected: NSRange, replacement: NSRange) {
             if let Some(text) = text_of(string) {
                 // An input method clears what it composed with empty marked
-                // text, which is no composition.
-                self.ivars().borrow_mut().composing = !text.is_empty();
+                // text, which is no composition. The composition goes where
+                // the system says, or in place of what was being composed, or
+                // else of the selection. What the system is told of the field
+                // changes at once.
+                let mut shared = self.ivars().borrow_mut();
+                shared.composing = !text.is_empty();
+                let range = shared.editing.replaced(replacement);
+                shared.editing.replace(&text, range, Some(selected));
+                drop(shared);
+                // A range the system names goes to the program as well: the
+                // selection moves there and the composition takes its place.
+                if let Some(range) = range_of(replacement) {
+                    self.push(Input::Select { caret: range.end, anchor: range.start });
+                }
                 let end = selected.location.saturating_add(selected.length);
                 self.push(Input::Marked { text, selected: selected.location..end });
             }
@@ -213,30 +324,43 @@ define_class!(
 
         #[unsafe(method(unmarkText))]
         fn unmark_text(&self) {
-            self.ivars().borrow_mut().composing = false;
+            let mut shared = self.ivars().borrow_mut();
+            shared.composing = false;
+            shared.editing.marked = None;
+            drop(shared);
             self.push(Input::Unmarked);
         }
 
-        // The program keeps the text of the field, so the view answers the
-        // questions of an input method about it with nothing.
+        // The program keeps the text of the field and reports it with each
+        // frame. An input method is told that, and what it changed since.
         #[unsafe(method(selectedRange))]
         fn selected_range(&self) -> NSRange {
-            NSRange::new(0, 0)
+            self.ivars().borrow().editing.selection()
         }
 
         #[unsafe(method(markedRange))]
         fn marked_range(&self) -> NSRange {
-            NSRange::new(usize::MAX, 0)
+            let editing = &self.ivars().borrow().editing;
+            editing.marked.map(|(start, end)| NSRange::new(start, end - start)).unwrap_or(NSRange::new(NOT_FOUND, 0))
         }
 
         #[unsafe(method(hasMarkedText))]
         fn has_marked_text(&self) -> bool {
-            false
+            self.ivars().borrow().editing.marked.is_some()
         }
 
         #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
-        unsafe fn attributed_substring(&self, _range: NSRange, _actual: objc2_foundation::NSRangePointer) -> Option<Retained<NSAttributedString>> {
-            None
+        unsafe fn attributed_substring(&self, range: NSRange, actual: objc2_foundation::NSRangePointer) -> Option<Retained<NSAttributedString>> {
+            let editing = &self.ivars().borrow().editing;
+            // The system asks with NSNotFound when it has no range to propose.
+            let proposed = range.location != NOT_FOUND;
+            let end = range.location.saturating_add(range.length).min(editing.text.len());
+            let start = range.location.min(end);
+            if proposed && !actual.is_null() {
+                // SAFETY: AppKit passes room for a range, or no pointer.
+                unsafe { *actual = NSRange::new(start, end - start) };
+            }
+            (proposed && start < end).then(|| NSAttributedString::from_nsstring(&NSString::from_str(&String::from_utf16_lossy(&editing.text[start..end]))))
         }
 
         #[unsafe(method_id(validAttributesForMarkedText))]
@@ -340,9 +464,13 @@ impl InputView {
     /// bindings of the program Inuit is embedded in: there an arrow key can
     /// come back from the system's text input as a control character.
     fn key(&self, event: &NSEvent) {
+        if event.r#type() != NSEventType::KeyDown {
+            return;
+        }
         // Modifiers normally arrive as flagsChanged, but a host can also
-        // forward a synthetic key down for one of their physical keys.
-        if event.r#type() != NSEventType::KeyDown || matches!(event.keyCode(), 54..=63) {
+        // forward a key down for one of their physical keys.
+        if modifier_of(event.keyCode()).is_some() {
+            self.modifier(event);
             return;
         }
         if self.ivars().borrow().capture.as_ref().is_some_and(|flag| flag.replace(false)) {
@@ -355,9 +483,9 @@ impl InputView {
         }
         let flags = event.modifierFlags();
         if modified(event) {
-            let name = chord(event);
-            self.push(Input::Key(Key::Command(name.clone())));
-            match name.as_str() {
+            let shortcut = chord(event);
+            self.push(Input::Key(Key::Command(shortcut.clone())));
+            match shortcut.name.as_str() {
                 "cmd+a" => self.push(Input::Key(Key::SelectAll)),
                 "cmd+v" => {
                     let text = unsafe {
@@ -389,6 +517,16 @@ impl InputView {
         self.interpret_key(event);
     }
 
+    /// Reports a modifier key pressed on its own or released on its own. The
+    /// event holds the flags as they are after the change, so the flag of the
+    /// modifier says whether it is now held. A modifier alone is never text
+    /// and does not end a capture of a key.
+    fn modifier(&self, event: &NSEvent) {
+        if let Some((modifier, flag)) = modifier_of(event.keyCode()) {
+            self.push(Input::Key(Key::Modifier { modifier, pressed: event.modifierFlags().contains(flag) }));
+        }
+    }
+
     /// Hands a key to the system's text input, which gives back text, a
     /// command for a key that is not text, or the composition of an input
     /// method.
@@ -396,6 +534,22 @@ impl InputView {
         let events = NSArray::from_slice(&[event]);
         self.interpretKeyEvents(&events);
     }
+}
+
+/// A modifier key by its key codes, on every keyboard Apple lists, and the
+/// flag that is set while the key is held. The flag of Caps Lock is set while
+/// Caps Lock is on, so pressing that key again reports it released.
+fn modifier_of(code: u16) -> Option<(&'static str, NSEventModifierFlags)> {
+    use NSEventModifierFlags as Flags;
+    Some(match code {
+        59 | 62 => ("ctrl", Flags::Control),
+        58 | 61 => ("alt", Flags::Option),
+        56 | 60 => ("shift", Flags::Shift),
+        54 | 55 => ("cmd", Flags::Command),
+        57 => ("caps-lock", Flags::CapsLock),
+        63 => ("fn", Flags::Function),
+        _ => return None,
+    })
 }
 
 /// A key that gives no text of its own, read from its place on the
@@ -422,12 +576,13 @@ fn plain_key(event: &NSEvent) -> Option<Key> {
     }
 }
 
-/// Says each key the view is given when `INUIT_TRACE_KEYS` is set, so that a
-/// program that holds a panel can find where a key is lost on its way to
-/// Inuit.
+/// Says each key and each change of the modifiers the view is given when
+/// `INUIT_TRACE_KEYS` is set, so that a program that holds a panel can find
+/// where a key is lost on its way to Inuit.
 fn trace(event: &NSEvent) {
     if std::env::var_os("INUIT_TRACE_KEYS").is_some() {
-        eprintln!("inuit: key down, code {}, modifiers {:#x}", event.keyCode(), event.modifierFlags().0);
+        let kind = if event.r#type() == NSEventType::KeyDown { "down" } else { "flags changed" };
+        eprintln!("inuit: key {kind}, code {}, modifiers {:#x}", event.keyCode(), event.modifierFlags().0);
     }
 }
 
@@ -436,15 +591,17 @@ fn modified(event: &NSEvent) -> bool {
     event.modifierFlags().intersects(Flags::Control | Flags::Option | Flags::Command)
 }
 
-fn chord(event: &NSEvent) -> String {
+fn chord(event: &NSEvent) -> Chord {
     use NSEventModifierFlags as Flags;
     let flags = event.modifierFlags();
+    let (ctrl, alt, shift, cmd) = (flags.contains(Flags::Control), flags.contains(Flags::Option), flags.contains(Flags::Shift), flags.contains(Flags::Command));
     let name = special(event.keyCode()).map(str::to_owned).unwrap_or_else(|| {
         event.charactersIgnoringModifiers().map(|s| s.to_string()).filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("key-{}", event.keyCode()))
     });
-    Key::chord(&name, flags.contains(Flags::Control), flags.contains(Flags::Option),
-        flags.contains(Flags::Shift), flags.contains(Flags::Command))
+    let name = Key::chord(&name, ctrl, alt, shift, cmd);
+    let physical = place(event.keyCode()).map(|place| Key::chord(place, ctrl, alt, shift, cmd));
+    Chord { name, physical }
 }
 
 fn special(code: u16) -> Option<&'static str> {
@@ -457,6 +614,27 @@ fn special(code: u16) -> Option<&'static str> {
         96 => "f5", 97 => "f6", 98 => "f7", 100 => "f8",
         101 => "f9", 109 => "f10", 103 => "f11", 111 => "f12",
         _ => return None,
+    })
+}
+
+/// The name of a key by its place on the keyboard: the key codes of Apple,
+/// read as the layout of the United States names them. The places are the same
+/// on every keyboard layout, so a program keeps this name where the character
+/// a key gives changes with the layout.
+///
+/// A letter, a digit or a sign is the character the layout of the United
+/// States gives it, whatever Shift gives: Shift and the key `7` are named
+/// `shift+7`, where a German layout gives `/`. The keys of the numeric pad,
+/// other than its Enter, are not named.
+fn place(code: u16) -> Option<&'static str> {
+    Some(match code {
+        0 => "a", 1 => "s", 2 => "d", 3 => "f", 4 => "h", 5 => "g", 6 => "z", 7 => "x", 8 => "c", 9 => "v", 11 => "b",
+        12 => "q", 13 => "w", 14 => "e", 15 => "r", 16 => "y", 17 => "t",
+        18 => "1", 19 => "2", 20 => "3", 21 => "4", 22 => "6", 23 => "5", 24 => "=", 25 => "9", 26 => "7", 27 => "-",
+        28 => "8", 29 => "0", 30 => "]", 31 => "o", 32 => "u", 33 => "[", 34 => "i", 35 => "p",
+        37 => "l", 38 => "j", 39 => "'", 40 => "k", 41 => ";", 42 => "\\", 43 => ",", 44 => "/", 45 => "n", 46 => "m",
+        47 => ".", 50 => "`",
+        _ => return special(code),
     })
 }
 
@@ -525,6 +703,9 @@ struct App {
     shared: Rc<RefCell<Shared>>,
     /// The commands of the last frame, which may still be running.
     last: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    /// Why the next presentation fails, when a test chose a reason with
+    /// [`Attached::fail_next_presentation`].
+    failure: Option<String>,
 }
 
 /// An open window that shows a screen.
@@ -596,6 +777,7 @@ impl App {
             dirty: true,
             shared,
             last: None,
+            failure: None,
         })))
     }
 }
@@ -633,8 +815,8 @@ impl Attached {
     }
 
     /// Gives Inuit an event that the system delivered to another view: a
-    /// mouse press, drag, release or key press. A key reaches the view as
-    /// if it were the first responder. Use it
+    /// mouse press, drag, release, key press or change of the modifiers. A
+    /// key reaches the view as if it were the first responder. Use it
     /// where the program that holds the panel keeps events for itself.
     pub fn handle(&self, event: &NSEvent) {
         match event.r#type() {
@@ -642,6 +824,7 @@ impl Attached {
             NSEventType::LeftMouseUp => self.view.mouseUp(event),
             NSEventType::LeftMouseDragged => self.view.mouseDragged(event),
             NSEventType::KeyDown => self.view.keyDown(event),
+            NSEventType::FlagsChanged => self.view.flagsChanged(event),
             _ => {}
         }
     }
@@ -654,8 +837,19 @@ impl Attached {
     }
 
 
+    /// Draws the screen if something changed since the last draw, and says
+    /// whether it did: a frame that the screen refused or that was not
+    /// presented is not drawn.
     pub fn draw(&self) -> bool {
         draw(&self.state)
+    }
+
+    /// Makes the next presentation of a frame fail with `error` as the reason,
+    /// as it does when Metal gives no command buffer. A test uses it to see
+    /// that a frame which was not presented is not drawn and is tried again
+    /// without the input being given to the screen twice.
+    pub fn fail_next_presentation(&self, error: &str) {
+        self.state.borrow_mut().failure = Some(error.to_owned());
     }
 
     pub fn detach(self) {
@@ -719,8 +913,9 @@ impl Window {
     }
 
     /// Gives an event to the window as a running window receives it: mouse
-    /// presses and releases arrive separately, and a key reaches the view that
-    /// is the first responder, where the system's text input reads it.
+    /// presses and releases arrive separately, a key reaches the view that
+    /// is the first responder, where the system's text input reads it, and a
+    /// change of the modifiers reaches it as well.
     pub fn handle(&self, event: &NSEvent) {
         let view = self.text_input();
         match event.r#type() {
@@ -728,6 +923,7 @@ impl Window {
             NSEventType::LeftMouseUp => view.mouseUp(event),
             NSEventType::LeftMouseDragged => view.mouseDragged(event),
             NSEventType::KeyDown => view.keyDown(event),
+            NSEventType::FlagsChanged => view.flagsChanged(event),
             _ => {}
         }
     }
@@ -787,24 +983,34 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         app.shared.borrow_mut().input = input;
         return false;
     };
-    let mut failure = None;
+    let mut failure = app.failure.take();
     let mut commands = None;
+    let renderer = &app.renderer;
     let drawn = app.frames.frame(width, height, scale, &input, &mut |source| {
-        match app.renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h) {
+        // A test can choose the error of a presentation in place of Metal's.
+        match failure.take().map_or_else(|| renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h), Err) {
             Ok(shown) => commands = Some(shown),
             Err(error) => failure = Some(error),
         }
     });
     // The commands may still be running when the next frame is made.
     app.last = commands;
-    if let Some(error) = failure.or(drawn.err()) {
+    // The program has applied the input. What it now reports of its field is
+    // what the system's text input is told, in place of what the view said
+    // would change.
+    app.shared.borrow_mut().editing = Editing::reported(app.frames.field().unwrap_or_default());
+    if let Some(error) = failure.clone().or(drawn.err()) {
         eprintln!("inuit: {error}");
         if app.shared.borrow().standalone {
             NSApplication::sharedApplication(app.view.mtm()).terminate(None);
         }
-    } else {
-        app.view.publish_controls(app.frames.accessibility());
+        // The program was given the input, so the input is not given again.
+        // A frame that was made and not presented is tried again on the next
+        // tick; a frame the program refused is not.
+        app.dirty = failure.is_some();
+        return false;
     }
+    app.view.publish_controls(app.frames.accessibility());
     // The caret is told to the view in the coordinates of the screen, where
     // an input method places its candidates.
     app.shared.borrow_mut().caret = app.frames.caret_rect().map(|(x, y, w, h)| {

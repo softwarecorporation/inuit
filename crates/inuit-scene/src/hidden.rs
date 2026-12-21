@@ -1,0 +1,76 @@
+//! Remove draws that a later solid rectangle overwrites on every backend.
+
+use super::{DrawRecord, alpha, op};
+
+// Fractional edges can blend with the record below. Keep the coordinates
+// small enough that the distance calculation represents half pixels exactly.
+fn solid(record: &DrawRecord) -> bool {
+    record.op == op::RECT
+        && alpha(record.color) == 255
+        && record.border == 0.0
+        && record.detail == [0.0; 4]
+        && record
+            .rect
+            .iter()
+            .all(|&v| v.abs() <= 1_048_576.0 && v == v as i32 as f32)
+}
+
+fn contains([x, y, w, h]: [f32; 4], [a, b, width, height]: [f32; 4]) -> bool {
+    x <= a && y <= b && x + w >= a + width && y + h >= b + height
+}
+
+pub(super) fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
+    // A fill starting below every earlier top edge cannot contain a draw.
+    // This keeps a stack of opaque rows linear even with many glyphs per row.
+    const HIDDEN: u32 = 1 << 31;
+    let mut lowest_top = f32::NEG_INFINITY;
+    let mut changed = false;
+    for i in 0..records.len() {
+        let (earlier, rest) = records.split_at_mut(i);
+        let Some(cover) = rest.first() else { break };
+        let top = cover.rect[1];
+        if top <= lowest_top && solid(cover) {
+            for draw in earlier {
+                if matches!(draw.op, op::RECT | op::BLIT | op::IMAGE)
+                    && contains(cover.rect, draw.rect)
+                    && contains(cover.clip, draw.rect)
+                {
+                    draw.op |= HIDDEN;
+                    changed = true;
+                }
+            }
+        }
+        lowest_top = lowest_top.max(top);
+    }
+    if !changed {
+        return records.len();
+    }
+
+    // The layout gives the glyph count, so the cache can recognise missing
+    // blits. Keep other records together unless the whole run disappears.
+    let mut starts = starts.iter_mut().peekable();
+    let mut kept = 0;
+    let mut from = 0;
+    while from < records.len() || starts.peek().is_some() {
+        let end = if let Some(start) = starts.next() {
+            *start = kept;
+            starts.peek().map_or(records.len(), |next| **next)
+        } else {
+            from + 1
+        };
+        let run = records.get(from..end).expect("runs are in draw order");
+        if run.iter().any(|r| r.op & HIDDEN == 0) {
+            for i in from..end {
+                let mut draw = *records.get(i).expect("record in run");
+                if draw.op == (HIDDEN | op::BLIT) {
+                    continue;
+                }
+                draw.op &= !HIDDEN;
+                *records.get_mut(kept).expect("compaction only moves left") = draw;
+                kept += 1;
+            }
+        }
+        from = end;
+    }
+    kept
+}

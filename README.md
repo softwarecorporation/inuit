@@ -5,7 +5,12 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
 ## What it is
 
 - **One file format.** `.inui` uses the Crepus format. A `.crepus` template
-  renders unchanged, and React is an input, as it is in Crepuscularity.
+  renders unchanged, and React is an input, as it is in Crepuscularity. A
+  template is made of parts, the way the web is: an `include` names a
+  component in a file beside the template, and a tag that is not one of the
+  tags of the format names one in a file of the same name, as
+  `kbd-badge key="⌘K"` includes `kbd-badge.crepus`. The attributes of the
+  include or of the tag are the props of the component.
 - **A renderer of its own.** Inuit draws the screen itself on every platform:
   Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan
   do the drawing where they exist, through the lowest layer each system offers.
@@ -30,12 +35,16 @@ JSON line the iOS companion sends. Pictures are drawn from PNG and JPEG files,
 and a C interface and a payload serve a guest with no operating system: Space
 ran that payload in such a guest and drew all of its templates with it. A
 guest can also have the scene of a screen described for a device of its own,
-and can paint any list of records with the processor. The same screen shows in
-a window on macOS, drawn with Metal, and a test compares that picture with the
+and can paint any list of records with the processor. The optional
+[guest queries](docs/design/abi.md#controls-and-focus) list the controls of a
+screen and find the next control that can be used and is on the screen, without
+handling a key or wrapping around. The same screen shows in a window on macOS,
+drawn with Metal, and a test compares that picture with the
 picture of the processor, pixel by pixel. A field takes typing: in the window
 a click on an input gives it the focus and what is typed shows with a caret,
 through the system's own text input, so the input methods of Chinese and
-Japanese work. A script can type into a field headlessly, and each change
+Japanese work. An input method is told what the field holds, as the program
+reports it at each frame. A script can type into a field headlessly, and each change
 prints a line. A field written `type=password` or `secure` draws a bullet for
 each character in place of its text, with the focus and without it; the text
 itself goes to the program alone.
@@ -211,10 +220,10 @@ The best parts not taken yet are these, in the order they matter:
    [study of the kernel's display calls](docs/research/linux-drm-compositors.md)
    describes, where Inuit meets a screen without a compositor.
 
-The same two pieces of the painter were also written in Zig and measured
-against Rust on the same work: [Benchmarks of languages](docs/benchmarks/languages.md).
-Inauguration could not take part yet, for the reason that
-[Inuit in Inauguration](docs/design/inauguration.md) gives.
+The [language benchmark](docs/benchmarks/languages.md) compares Inauguration
+and Zig with Rust on Inuit’s work, from reading the companion data to painting
+the screen. It checks results before reporting times. [Inuit in Inauguration](docs/design/inauguration.md)
+explains which parts still need 32-bit floats.
 
 ## Build and run
 
@@ -242,6 +251,10 @@ cargo run -p inuit -- render screen.json --context context.json --snap screen.pn
 # A screen with a field, with typing replayed and the result drawn
 cargo run -p inuit -- render examples/field/Search.inui --context examples/field/context.json \
   --script examples/field/type-files.json --after field-after.png --after-tree field-after.json
+
+# A tap in a script names its node by key, as the iOS companion sends it
+echo '[{"type":"tap","key":"items[1]"}]' > tap.json
+cargo run -p inuit -- render examples/companion/CompanionScreen.inui --context examples/companion/context.json --script tap.json
 
 # The companion screen in a window on macOS, drawn with Metal. A click in the
 # window prints the line a tap prints. A click on an input gives it the focus,
@@ -281,6 +294,12 @@ for (bytes, index) in inuit::system_fallbacks() {
     host.add_fallback(bytes, index)?;
 }
 ```
+
+A host that takes a font with `Host::new`, `set_bold_font`, `set_mono_font` or
+`add_fallback` owns its bytes. It gives them, and the four megabytes of memory
+its frames lay out in, back when it is dropped. A host that borrows fonts with
+`BorrowedHost::from_font` and the `borrow_` methods keeps them only for as long
+as it lives.
 
 The core also builds for a target with no operating system:
 
@@ -336,16 +355,25 @@ focus, disabled and pressed states, and each input's value. On macOS the
 view exposes the controls to AppKit, and on iOS and Android the views expose
 them to VoiceOver and to TalkBack. `handle.activate("launch-at-login")`
 queues a tap for the next frame. Pass the full path when keys repeat.
+
+Every node has a key and a path of its own. A child of a loop whose body has
+several children is named from the item of its turn and its place in the body,
+as `rows[1].#0` is. A child of a conditional that would share a name with a
+sibling is named from the conditional's place and its own, as `#1.#0` is. A
+loop inside the body of another loop names its items from where its list lies,
+as `groups[1].tags[0]` is, because every turn of the outer loop would repeat
+`group.tags[0]`.
 Wrappers around `ScreenFrames` should forward `Frames::accessibility`.
 
 Enter, Escape and the four arrows give lines like
-`{"key":"enter","type":"key"}`. An arrow key is always a key event and never
+`{"key":"enter","physical":"enter","type":"key"}`. An arrow key is always a key event and never
 text, in a panel of another program as well as in a window of Inuit's own.
 Left and right also move the caret of the field that has the focus. Replay
 one with `{"press":"enter"}` or `{"press":"left"}`.
 To find where a key is lost on its way to Inuit's view, run the program with
-`INUIT_TRACE_KEYS` set: the view then writes each key it is given, with its
-key code and modifiers, to its error output.
+`INUIT_TRACE_KEYS` set: the view then writes each key, and each change of the
+modifiers, that it is given, with its key code and modifiers, to its error
+output.
 Call `handle.set_data(bytes)` with a replacement JSON object. Identical
 bytes return `Ok(false)` without parsing the data or requesting a frame.
 For new data or typing, `ScreenFrames` resolves bindings again, then reuses
@@ -358,21 +386,67 @@ A key that gives no text of its own is read from its place on the keyboard,
 so an arrow key is always a key event and never text, in a panel of another
 program as well as in a window of Inuit's own. Control, Option and Command
 shortcuts always send a key line, even without a field. Modifiers appear in
-`ctrl+alt+shift+cmd` order, as in `{"key":"shift+cmd+k","type":"key"}`.
+`ctrl+alt+shift+cmd` order, as in `{"key":"shift+cmd+k","physical":"shift+cmd+k","type":"key"}`.
 Replay `{"press":"ctrl+space"}` for Control-Space. Option can also type the
-text AppKit supplies. Command arrows still move the caret.
+text AppKit supplies, so Option-Space is the key event `alt+space` and puts a
+no-break space in the field, unless a key is being captured.
+Command arrows still move the caret.
+
+The keyboard of a phone counts positions in UTF-16 units. `Frames::field`
+gives the text of the field that has the focus, its selection and what an
+input method is composing in it, in these units. A view answers it with
+`Input::Replace { range, text }`, which puts `text` in place of `range` of the
+field's text and leaves the caret after what it wrote, and with
+`Input::Select { caret, anchor }`, which moves the selection and changes no
+text. A position inside a character or past the end is the start of the
+character before it, or the end of the text. Each change of the text prints
+the line that typing prints.
+
+A screen applies the inputs it is given when it draws a frame, so a view that
+must answer the keyboard before then calls `screen.apply(&input)` and reads
+`Frames::field` straight after. The input is applied once: do not give it to
+`frame` again. Each change calls the event callback as a frame does, and
+`needs_frame` returns true until the next frame is drawn. A tap, a drag or a
+scroll needs the drawn screen and is refused.
+
+A finger that scrolls sends `Input::FingerScroll { x, y, dx, dy }`, with the
+place of the finger in device pixels and its movement in points. The list under
+the finger scrolls as it does for a wheel, but no row is marked as hovered
+where the finger is, a row that was hovered no longer is, and the press the
+finger began ends without a tap. Lifting the finger after a scroll hovers
+nothing. A finger that holds a row does hover it, as a mouse does, and the view
+clears that row with `Input::Hover(None)`.
+
+Every line of a key also names the key by its place on the keyboard, under
+`physical`, with the same modifiers. The places are the key codes of Apple,
+read as the layout of the United States names them: letters, digits,
+punctuation, `space`, `tab`, `enter`, `escape`, `backspace`, `delete`, the
+arrows and the function keys. The `key` name is the character that the layout
+in use gives, so on a Russian layout the same line is
+`{"key":"shift+к","physical":"shift+k","type":"key"}`. A program that keeps a
+shortcut, such as a hotkey, keeps the `physical` name, which is the same on
+every layout. A key that has no name in that layout, such as a key of the
+numeric pad other than Enter, has no `physical`.
+
+A modifier pressed on its own and released on its own is its own event,
+`{"modifier":"shift","pressed":true,"type":"modifier"}` and the same line with
+`pressed` false. The modifiers are `ctrl`, `alt`, `shift`, `cmd`, `caps-lock`
+and `fn`. A modifier alone is never text and does not end a capture of a key.
+Where the program that holds the panel is given a change of the modifiers
+before Inuit's view, it hands the event over with `attached.handle(event)`, as
+it does a key press.
 
 To record a shortcut, call `handle.capture_next_key()` when recording starts.
-The next press sends just its key line, for example `{"key":"x","type":"key"}`.
+The next press sends just its key line, for example `{"key":"x","physical":"x","type":"key"}`.
 It neither types nor runs a command. A modifier alone keeps recording armed.
 If you wrap `ScreenFrames`, forward `Frames::key_capture` to the screen along
 with `frame` so the view can intercept the key before AppKit interprets it.
 
 Inuit's view takes the release of every key and passes none to the view above
 it. Where the program that holds the panel is given an event first, it hands
-the event to Inuit: `attached.handle(event)` for a click, a drag or a key
-press, and `attached.key_equivalent(event)` for Command with another key, which
-returns whether Inuit took it.
+the event to Inuit: `attached.handle(event)` for a click, a drag, a key press
+or a change of the modifiers, and `attached.key_equivalent(event)` for Command
+with another key, which returns whether Inuit took it.
 
 The [panel example](examples/panel/Panel.inui) shows three commands at a
 time. Move the pointer over a row to see `hover:bg-[#354d77]`, scroll with
@@ -387,6 +461,12 @@ or input with `disabled` or `disabled={locked}` shows its `disabled:`
 classes instead, for example `disabled:bg-[#29293c]`. It takes no focus,
 typing or taps. A host can replay `{"press-down":"save"}` and
 `{"press-up":"save"}` with one `inuit::PressScript` per script.
+
+An input that names no background is filled with `#f4f4f5`. When its text is
+light and it sits on a dark surface, give it `bg-transparent`: nothing is then
+filled over the surface inside it. The
+[dark field example](examples/dark-field/README.md) shows it with a
+placeholder and with a query.
 
 For a joined choice, use an `hstack gap-0` and give the three buttons
 `rounded-l-[5px]`, `rounded-none` and `rounded-r-[5px]`. `rounded-lg`

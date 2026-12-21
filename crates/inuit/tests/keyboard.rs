@@ -59,7 +59,7 @@ fn capture_reports_one_key_without_editing_the_bar() {
     lines.take();
     bar.handle().capture_next_key();
     draw(&mut bar, &[Input::Hover(None), Input::Text("x".into())]);
-    assert_eq!(lines.take(), [r#"{"key":"x","type":"key"}"#]);
+    assert_eq!(lines.take(), [r#"{"key":"x","physical":"x","type":"key"}"#]);
     assert_eq!(bar.field().unwrap(), before);
     draw(&mut bar, &[Input::Text("y".into())]);
     assert_eq!(bar.field().unwrap().text, "bary");
@@ -85,10 +85,64 @@ fn scripts_report_shortcuts_with_or_without_a_field() {
         "ctrl+space",
         "enter",
     ];
+    // A key a script names needs no keyboard layout, so its two names are the same.
     assert_eq!(
         script("bar/bar.inui", "bar/empty.json", steps),
-        names.map(|key| json!({"key": key, "type":"key"}))
+        names.map(|key| json!({"key": key, "physical": key, "type":"key"}))
     );
+}
+
+#[test]
+fn a_modifier_alone_is_its_own_event_and_changes_no_text() {
+    let lines = Rc::new(RefCell::new(Vec::new()));
+    let sink = lines.clone();
+    let mut bar = screen(
+        include_str!("../../../examples/bar/bar.inui"),
+        include_bytes!("../../../examples/bar/empty.json"),
+    )
+    .on_event(move |line| sink.borrow_mut().push(line.to_owned()));
+    let draw = |bar: &mut ScreenFrames, input: &[Input]| {
+        bar.frame(620., 520., 1., input, &mut |_| {}).unwrap();
+    };
+    draw(&mut bar, &[Input::Text("bar".into())]);
+    lines.take();
+    draw(
+        &mut bar,
+        &[
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+        ],
+    );
+    assert_eq!(
+        lines.take(),
+        [
+            r#"{"modifier":"shift","pressed":true,"type":"modifier"}"#,
+            r#"{"modifier":"shift","pressed":false,"type":"modifier"}"#,
+        ]
+    );
+    assert_eq!(bar.field().unwrap().text, "bar", "a modifier alone is never text");
+
+    // A modifier alone does not end a capture of a key: it is reported, the
+    // key that follows is taken, and neither is typed.
+    bar.handle().capture_next_key();
+    draw(
+        &mut bar,
+        &[
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Text("x".into()),
+            Input::Text("y".into()),
+        ],
+    );
+    let captured = lines.take();
+    assert_eq!(
+        captured[..2],
+        [
+            r#"{"modifier":"shift","pressed":true,"type":"modifier"}"#,
+            r#"{"key":"x","physical":"x","type":"key"}"#,
+        ]
+    );
+    assert_eq!(captured.len(), 3, "{captured:?}");
+    assert_eq!(serde_json::from_str::<Value>(&captured[2]).unwrap()["change"], "bary", "the key that was captured typed nothing, and the one after it typed");
 }
 
 #[test]
@@ -127,18 +181,19 @@ fn tab_outlines_one_switch_without_filling_it() {
         let mut outline = None;
         settings
             .frame(460., 420., 1., &[Input::Key(Key::Tab)], &mut |source| {
-                for pair in source
-                    .records
-                    .windows(2)
-                    .filter(|p| p[0].extra == 0x3b82f6ff)
-                {
-                    let [x, y, w, h] = pair[1].rect;
-                    assert_eq!(pair[1].color & 255, 0);
-                    assert_eq!(pair[0].border, 1.5);
-                    assert_eq!(pair[0].color, 0);
-                    assert_eq!(pair[0].rect, [x - 1.5, y - 1.5, w + 3., h + 3.]);
-                    assert_eq!(pair[0].detail, pair[1].detail.map(|r| r + 1.5));
-                    assert!(outline.replace(pair[1].rect).is_none());
+                for ring in source.records.iter().filter(|r| r.extra == 0x3b82f6ff) {
+                    let [x, y, w, h] = ring.rect;
+                    assert_eq!(ring.border, 1.5);
+                    assert_eq!(ring.color, 0);
+                    let control = [x + 1.5, y + 1.5, w - 3., h - 3.];
+                    // The ring stands outside the control, and nothing fills the
+                    // control it outlines: a fill that shows nothing is left
+                    // out of the scene.
+                    assert!(
+                        source.records.iter().filter(|r| r.rect == control).all(|r| r.extra == 0x3b82f6ff || r.color & 255 == 0),
+                        "the switch is outlined and not filled"
+                    );
+                    assert!(outline.replace(control).is_none());
                 }
             })
             .unwrap();
@@ -254,5 +309,24 @@ fn focus_utilities_accompany_the_ring_and_tab_falls_through_without_controls() {
         .frame(100., 100., 1., &[Input::Key(Key::Tab)], &mut |_| {})
         .unwrap();
     assert!(!plain.handle().focus_next(false));
-    assert_eq!(lines.take(), [r#"{"key":"tab","type":"key"}"#]);
+    assert_eq!(lines.take(), [r#"{"key":"tab","physical":"tab","type":"key"}"#]);
+}
+
+#[test]
+fn enter_and_space_press_the_control_that_has_the_focus() {
+    // The focus moves to the first switch, Enter presses it, the focus moves on
+    // and Space presses the next switch.
+    let lines = script(
+        "settings/general.inui",
+        "settings/default.json",
+        json!([{"focus":"next"},{"press":"enter"},{"focus":"next"},{"press":"space"},{"focus":"next"},{"press":"enter"}]),
+    );
+    let events: Vec<&Value> = lines.iter().filter(|line| line["type"] == "event").collect();
+    assert_eq!(events.len(), 3, "{lines:?}");
+    assert_eq!(events.iter().map(|line| line["event"].as_str().unwrap()).collect::<Vec<_>>(), [
+        "toggle:launch_at_login", "toggle:show_recent_apps", "position:top"
+    ]);
+    // Enter and Space are not reported as keys while they press a control.
+    assert!(lines.iter().all(|line| line["key"] != "enter" && line["key"] != "space"), "{lines:?}");
+    assert!(lines.iter().all(|line| line["type"] != "change"), "nothing was typed: {lines:?}");
 }

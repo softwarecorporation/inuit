@@ -38,6 +38,29 @@ fn the_keycap_fills_its_viewport_and_its_text_is_centred() {
     assert_eq!(screen.find("screen/#0"), None);
 }
 
+/// Lays out a wrapping row whose children are `children`, with nothing bound
+/// to `rows`. The row has nothing to place: it fills the screen, as the one
+/// view of a screen does, and it warns of nothing.
+fn empty_wrapping_row(children: &str) {
+    let ir = format!(r#"{{"version":7,"root":[
+        {{"kind":"stack","axis":"row","style":{{"flexWrap":true}},"children":[{children}]}}
+    ]}}"#);
+    let (_, layout) = laid(&ir, r#"{"rows":[]}"#, 120.0, 100.0);
+    assert_eq!(layout.nodes.len(), 2, "{:?}", layout.nodes);
+    assert_eq!((layout.nodes[1].rect.w, layout.nodes[1].rect.h), (120.0, 100.0));
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+}
+
+#[test]
+fn a_wrapping_row_with_no_children_draws_nothing() {
+    empty_wrapping_row("");
+}
+
+#[test]
+fn a_wrapping_row_whose_loop_has_no_rows_draws_nothing() {
+    empty_wrapping_row(r#"{"kind":"forEach","bind":"rows","itemBody":[{"kind":"text","content":"item"}]}"#);
+}
+
 #[test]
 fn a_column_stacks_stretched_children_with_a_gap() {
     let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column","spacing":8.0,"style":{"padding":20.0},"children":[{"kind":"text","content":"One"},{"kind":"text","content":"Two"}]}]}"##;

@@ -1,0 +1,104 @@
+// At b77db352 the Mach-O writer emits these declarations as identity
+// functions (x0 in, x0 out). Both types use the same register. This is
+// specific to that backend, not a portable C floating-point interface.
+extern c fn as_double(bits: Int) -> Float;
+extern c fn as_bits(x: Float) -> Int;
+
+// Counts here are nonnegative and smaller than 1024. Shift out the
+// fractional bits, or encode a count as the low bits of 2^52 + count.
+fn truncate_count(x: Float) -> Int {
+  let bits = as_bits(x);
+  let exponent = bits >> 52;
+  if exponent < 1023 { return 0; }
+  return ((bits & 4503599627370495) + 4503599627370496) >> (1075 - exponent);
+}
+
+fn double_count(n: Int) -> Float {
+  return as_double((1075 << 52) + n) - 4503599627370496.0;
+}
+
+fn decay(x: Float) -> Float {
+  let ln2: Float = 0.6931471805599453;
+  let n: Int = truncate_count(x / ln2 + 0.5);
+  let r: Float = double_count(n) * ln2 - x;
+  let sum: Float = 1.0;
+  let i: Float = 13.0;
+  while i > 0.0 {
+    sum = 1.0 + r * sum / i;
+    i = i - 1.0;
+  }
+  return as_double((1023 - n) << 52) * sum;
+}
+
+// All samples are in flight, outside the repeated-root series threshold.
+fn sample_spring(p: Int, time: Float, dst: Int) -> void {
+  let target: Float = as_double(load64(p + 16));
+  let x: Float = as_double(load64(p)) - target;
+  let v: Float = as_double(load64(p + 8));
+  let k: Float = as_double(load64(p + 24));
+  let a: Float = as_double(load64(p + 32));
+  let b: Float = as_double(load64(p + 40));
+  let t: Float = time - as_double(load64(p + 56));
+  let c: Float = 0.0;
+  let s: Float = 0.0;
+  if b == 0.0 {
+    c = decay(a * t);
+    s = t * c;
+  } else if k < a * a {
+    let slow: Float = decay(k / (a + b) * t);
+    let fast: Float = decay((a + b) * t);
+    c = (slow + fast) * 0.5;
+    s = (slow - fast) * 0.5 / b;
+  } else {
+    let half_pi: Float = 1.5707963267948966;
+    let angle: Float = b * t;
+    let quadrant: Int = truncate_count(angle / half_pi + 0.5);
+    let z: Float = angle - double_count(quadrant) * half_pi;
+    let sin: Float = 1.0;
+    let cos: Float = 1.0;
+    let n: Float = 16.0;
+    while n > 0.0 {
+      sin = 1.0 - z * z * sin / (n * (n + 1.0));
+      cos = 1.0 - z * z * cos / (n * (n - 1.0));
+      n = n - 2.0;
+    }
+    sin = z * sin;
+    let q: Int = quadrant % 4;
+    if q == 0 {
+      s = sin;
+      c = cos;
+    } else if q == 1 {
+      s = cos;
+      c = 0.0 - sin;
+    } else if q == 2 {
+      s = 0.0 - sin;
+      c = 0.0 - cos;
+    } else {
+      s = 0.0 - cos;
+      c = sin;
+    }
+    let e: Float = decay(a * t);
+    c = e * c;
+    s = e * s / b;
+  }
+  let d: Float = a * s;
+  let value = as_bits(target + (c + d) * x + s * v);
+  let velocity = as_bits((c - d) * v - k * s * x);
+  store64(dst, value);
+  store64(dst + 8, velocity);
+  return;
+}
+
+fn in_springs(segments: Int, times: Int, count: Int, dst: Int) -> void {
+  let i: Int = 0;
+  while i < count {
+    let time: Float = as_double(load64(times + i * 8));
+    let j: Int = 0;
+    while j < 1000 {
+      sample_spring(segments + j * 64, time, dst + (i * 1000 + j) * 16);
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return;
+}

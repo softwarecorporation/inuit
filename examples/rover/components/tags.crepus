@@ -1,0 +1,3 @@
+# A tag of its own: `kbd-badge` names kbd-badge.crepus beside this template.
+vstack gap-2
+  kbd-badge key="⌘K"

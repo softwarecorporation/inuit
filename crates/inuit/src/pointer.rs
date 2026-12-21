@@ -4,9 +4,22 @@ use inuit_core::tree::{Axis, Kind};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+#[cfg(test)]
+thread_local! {
+    /// How many nodes `clamp` has looked at, for the test that it walks the
+    /// nodes once.
+    static CLAMPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times `resolve` has lowered a template, for the test that a
+    /// screen resolves each group of classes once.
+    pub(super) static RESOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Default)]
 pub(super) struct Pointer {
     position: Option<(f32, f32)>,
+    /// The pointer is a finger that scrolled. A finger is no pointer: it marks
+    /// no row as hovered until a pointer says where it is.
+    finger: bool,
     offsets: HashMap<String, f32>,
     hover: Option<(String, String)>,
     down: Option<(String, String)>,
@@ -21,7 +34,7 @@ fn ancestors(frame: &Frame<'_>, start: u32) -> impl Iterator<Item = usize> {
     })
 }
 
-fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(String, String)> {
+pub(super) fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(String, String)> {
     let classes = node.classes.iter().filter_map(|c| c.str()?.strip_prefix(prefix))
         .collect::<Vec<_>>().join(" ");
     (!classes.is_empty()).then(|| (node.path.to_owned(), classes))
@@ -44,10 +57,21 @@ pub(super) fn disabled(frame: &Frame<'_>, x: f32, y: f32) -> bool {
 }
 
 pub(super) fn resolve(classes: &str) -> Result<Value, String> {
+    #[cfg(test)]
+    RESOLVED.with(|count| count.set(count.get() + 1));
     let ir = inuit_crepus::lower(&format!("div {classes}\n  spacer\n"), &json!({}))
         .map_err(|e| e.to_string())?;
     let mut ir: Value = serde_json::from_str(&ir).map_err(|e| e.to_string())?;
     Ok(ir["root"][0]["style"].take())
+}
+
+/// The style of a group of utility classes, which a screen resolves the first
+/// time it asks for them and then keeps.
+pub(super) fn style(styles: &mut HashMap<String, Value>, classes: &str) -> Result<Value, String> {
+    if !styles.contains_key(classes) {
+        styles.insert(classes.to_owned(), resolve(classes)?);
+    }
+    Ok(styles[classes].clone())
 }
 
 impl Pointer {
@@ -69,12 +93,15 @@ impl Pointer {
     }
 
     pub fn down(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) {
+        self.finger = false;
         self.position = Some((x / scale, y / scale));
         self.down = target(frame, Some((x, y))).map(|n| (n.path.to_owned(), n.event.to_owned()));
     }
 
     pub fn up(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) -> Option<Value> {
-        self.track(frame, Some((x, y)), scale);
+        // A finger that scrolled lifts over no row. A mouse that releases
+        // hovers where it is.
+        self.track(frame, (!self.finger).then_some((x, y)), scale);
         if self.down.take()?.1.is_empty() {
             return None;
         }
@@ -82,6 +109,9 @@ impl Pointer {
     }
 
     pub fn track(&mut self, frame: &Frame<'_>, point: Option<(f32, f32)>, scale: f32) {
+        if point.is_some() {
+            self.finger = false;
+        }
         self.position = point.map(|(x, y)| (x / scale, y / scale));
         if let Some((path, event)) = &self.down {
             if target(frame, point).is_none_or(|n| n.path != path || n.event != event) {
@@ -105,26 +135,35 @@ impl Pointer {
             let drawn = frame.screen.nodes.iter().find(|n| n.pressed).map(|n| n.path);
             return Ok(drawn != self.down.as_ref().map(|(path, _)| path.as_str()));
         }
+        // Native preserves pseudo-classes but skips their effects, so the
+        // underlying utilities are resolved with its normal style rules once.
         for (_, classes) in next.iter().chain(&pressed) {
-            // Native preserves pseudo-classes but skips their effects. Resolve
-            // the underlying utilities with its normal style rules once.
-            if !self.styles.contains_key(classes) {
-                self.styles.insert(classes.clone(), resolve(classes)?);
-            }
+            style(&mut self.styles, classes)?;
         }
         self.hover = next;
         self.pressed = pressed;
         Ok(true)
     }
 
+    /// Keeps an offset while its node is in the screen and the layout leaves
+    /// it scrolled, clamped to what the layout allows. The nodes are walked
+    /// once, however many offsets there are.
     pub fn clamp(&mut self, frame: &Frame<'_>, scale: f32) {
-        self.offsets.retain(|path, offset| {
-            let Some(i) = frame.screen.nodes.iter().position(|node| node.path == path) else {
-                return false;
-            };
-            *offset = frame.layout.nodes[i].scroll / scale;
-            *offset > 0.0
-        });
+        if self.offsets.is_empty() {
+            return;
+        }
+        let mut kept = HashMap::with_capacity(self.offsets.len());
+        for (node, laid) in frame.screen.nodes.iter().zip(frame.layout.nodes.iter()) {
+            #[cfg(test)]
+            CLAMPED.with(|visited| visited.set(visited.get() + 1));
+            if self.offsets.contains_key(node.path) {
+                let offset = laid.scroll / scale;
+                if offset > 0.0 {
+                    kept.insert(node.path.to_owned(), offset);
+                }
+            }
+        }
+        self.offsets = kept;
     }
 
     pub fn wheel(
@@ -137,6 +176,37 @@ impl Pointer {
         dy: f32,
     ) -> bool {
         self.track(frame, Some((x, y)), scale);
+        self.scroll(frame, scale, x, y, dx, dy)
+    }
+
+    /// Scrolls as a wheel does where a finger dragged. A finger is no pointer:
+    /// no row is marked as hovered where it is, a row that was hovered no
+    /// longer is, and the press the finger began ends without a tap, as a drag
+    /// that scrolls a list is no tap.
+    pub fn finger_scroll(
+        &mut self,
+        frame: &Frame<'_>,
+        scale: f32,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    ) -> bool {
+        self.finger = true;
+        self.track(frame, None, scale);
+        self.scroll(frame, scale, x, y, dx, dy)
+    }
+
+    /// Moves the content of the first scrollable node under a point.
+    fn scroll(
+        &mut self,
+        frame: &Frame<'_>,
+        scale: f32,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    ) -> bool {
         let Some(hit) = frame.layout.hit(x, y) else {
             return false;
         };
@@ -233,5 +303,43 @@ impl PressScript {
         }
         self.0.bind(context);
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn clamping_the_scroll_offsets_walks_the_nodes_once() {
+        let template = "div\n  scroll #first h-[40px] w-full\n    for row in {rows}\n      span h-10\n        \"{row}\"\n  scroll #second h-[40px] w-full\n    for row in {rows}\n      span h-10\n        \"{row}\"\n  scroll #third h-[40px] w-full\n    for row in {rows}\n      span h-10\n        \"{row}\"\n";
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut host = crate::Host::new(font.to_vec(), 0).unwrap();
+        let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+        let context = json!({ "rows": ["a", "b", "c", "d"], "inuit": { "scroll": { "screen/#0/first": 30.0 } } });
+        let bound = context.to_string();
+        let frame = host.frame(ir.as_bytes(), bound.as_bytes(), 200.0, 300.0, 1.0).unwrap();
+        let mut pointer = Pointer::default();
+        for key in ["first", "second", "third", "missing"] {
+            if let Some(index) = frame.screen.find(key) {
+                pointer.offsets.insert(frame.screen.nodes[index as usize].path.to_owned(), 30.0);
+            }
+        }
+        pointer.offsets.insert("screen/#0/gone".to_owned(), 30.0);
+        let (offsets, nodes) = (pointer.offsets.len(), frame.screen.nodes.len());
+        CLAMPED.with(|visited| visited.set(0));
+        pointer.clamp(&frame, 1.0);
+        assert!(offsets >= 4 && nodes > offsets, "{offsets} offsets among {nodes} nodes");
+        let visited = CLAMPED.get();
+        assert!(visited <= nodes, "{offsets} offsets looked at {visited} paths among {nodes} nodes");
+        assert_eq!(
+            pointer.offsets,
+            HashMap::from([("screen/#0/first".to_owned(), 30.0)]),
+            "an offset stays while the layout leaves its node scrolled, and the others go"
+        );
+        CLAMPED.with(|visited| visited.set(0));
+        pointer.clamp(&frame, 1.0);
+        assert_eq!(CLAMPED.get(), nodes, "one offset is as cheap as many");
     }
 }

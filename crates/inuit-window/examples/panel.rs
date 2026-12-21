@@ -32,8 +32,8 @@ fn main() -> Result<(), String> {
     let screen = screen.on_event(move |line| {
         println!("{line}");
         match line {
-            r#"{"key":"down","type":"key"}"# => row = (row + 1).min(5),
-            r#"{"key":"up","type":"key"}"# => row = row.saturating_sub(1),
+            r#"{"key":"down","physical":"down","type":"key"}"# => row = (row + 1).min(5),
+            r#"{"key":"up","physical":"up","type":"key"}"# => row = row.saturating_sub(1),
             _ => return,
         }
         handle.scroll_into_view(&format!("results[{row}]"));

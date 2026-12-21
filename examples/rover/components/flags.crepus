@@ -1,0 +1,3 @@
+# A binding of this template fills the condition of the `if` in flag.crepus.
+vstack
+  include flag.crepus on={open}

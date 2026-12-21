@@ -14,7 +14,7 @@
 use inuit_core::edit::{self, Field, Move};
 use inuit_core::scratch::Scratch;
 use inuit_core::tree::{Kind, Selection};
-use inuit_window::{Input, Key};
+use inuit_window::{Chord, Input, Key};
 use serde_json::{json, Value};
 
 use crate::Frame;
@@ -53,6 +53,8 @@ struct Focused {
 pub struct Fields {
     focused: Option<Focused>,
     keyboard: Option<(String, Value)>,
+    /// The styles of the `focus:` utilities of the screen, each resolved once.
+    styles: std::collections::HashMap<String, Value>,
     /// The memory the edits of the core write into.
     scratch: Vec<u8>,
 }
@@ -66,6 +68,12 @@ impl Fields {
     /// The key of the input that has the focus, when one does.
     pub fn focused_key(&self) -> Option<&str> {
         self.focused.as_ref().map(|focused| focused.key.as_str())
+    }
+
+    /// The path of the input that has the focus, when one does. Two inputs
+    /// can share a key, under two groups, but no two share a path.
+    pub fn focused_path(&self) -> Option<&str> {
+        self.focused.as_ref().map(|focused| focused.path.as_str())
     }
 
     // Siblings are contiguous in storage, but Tab visits their subtrees in order.
@@ -91,17 +99,24 @@ impl Fields {
         let next = current.and_then(|at| controls.get(at + 1)).or_else(|| controls.first());
         let Some(&i) = next else { return Ok(None) };
         let node = &frame.screen.nodes[i as usize];
-        let classes = node.classes.iter().filter_map(|c| c.str()?.strip_prefix("focus:"))
-            .collect::<Vec<_>>().join(" ");
+        // The `focus:` utilities of the control are extracted as its `hover:`
+        // and `active:` utilities are, and resolved once for the screen. A
+        // control with none keeps the focus border the scene draws by default.
+        let classes = crate::pointer::utilities(node, "focus:").map_or_else(String::new, |(_, classes)| classes);
         let style = if classes.is_empty() {
             json!({})
         } else {
-            crate::pointer::resolve(&classes)?
+            crate::pointer::style(&mut self.styles, &classes)?
         };
         self.focus_node(Some(node));
         self.keyboard = Some((node.path.to_owned(), style));
         let focus = if node.key.starts_with('#') { node.path.to_owned() } else { format!("#{}", node.key) };
         Ok(Some((i, json!({"focus": focus, "type": "focus"}))))
+    }
+
+    /// The path of the control that has the focus of the keyboard, when one does.
+    pub fn keyboard_focus(&self) -> Option<&str> {
+        self.keyboard.as_ref().map(|(path, _)| path.as_str())
     }
 
     pub(crate) fn bind_focus(&self, context: &mut Value) {
@@ -175,7 +190,10 @@ impl Fields {
         let input = node.filter(|node| node.kind == Kind::Input && !node.bind.is_empty());
         match input {
             Some(input) => {
-                if self.focused_key() == Some(input.key) {
+                // The editor is told from another by the path of its input,
+                // not by its key: two inputs under two groups can share a key,
+                // and each keeps its own text and binding.
+                if self.focused_path() == Some(input.path) {
                     return false;
                 }
                 // The field shows its text, or its placeholder when it has no
@@ -207,6 +225,12 @@ impl Fields {
     /// character. Marked text stands in the place of the selection until the
     /// input method confirms it or drops it, and a change is reported when the
     /// text it leaves is confirmed, not while it is being composed.
+    ///
+    /// The keyboard of a phone counts in UTF-16 units of the text: a
+    /// [`Input::Replace`] puts its text in place of the range it names, and a
+    /// [`Input::Select`] moves the selection and changes no text. A position
+    /// inside a character or past the end is the start of the character before
+    /// it, or the end of the text.
     pub fn apply(&mut self, input: &Input) -> Result<Option<Change>, String> {
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
         let marked = focused.marked;
@@ -247,9 +271,23 @@ impl Fields {
             Input::Unmarked => {
                 focused.marked = None;
             }
-            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_))
+            Input::Replace { range, text } => {
+                // The keyboard counts the range in UTF-16 units of the text as
+                // it stands, and says which characters go, whatever is selected.
+                let (start, end) = (utf8_offset(&focused.text, range.start), utf8_offset(&focused.text, range.end));
+                self.edit(move |field, scratch| {
+                    edit::insert(&Field { text: field.text, selection: Selection { caret: start, anchor: end } }, text, scratch)
+                })?;
+            }
+            Input::Select { caret, anchor } => {
+                let text = &focused.text;
+                focused.selection = Selection { caret: utf8_offset(text, *caret), anchor: utf8_offset(text, *anchor) };
+            }
+            Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_) | Key::Modifier { .. })
             | Input::PressDown(..) | Input::PressUp(..)
-            | Input::Tap(..) | Input::Drag(..) | Input::Hover(_) | Input::Scroll { .. } => return Ok(None),
+            | Input::Tap(..) | Input::Drag(..) | Input::Hover(_) | Input::Scroll { .. } | Input::FingerScroll { .. } => {
+                return Ok(None)
+            }
         }
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
         focused.marked = None;
@@ -433,7 +471,7 @@ fn shortcut(mut name: &str) -> Option<String> {
 
 pub fn command_line(name: &str) -> Option<Value> {
     if let Some(chord) = shortcut(name) {
-        return key_line(&Key::Command(chord));
+        return key_line(&Key::Command(Chord::named(chord)));
     }
     let (_, key) = COMMANDS.iter().find(|(command, _)| *command == name)?;
     key_line(key)
@@ -453,23 +491,45 @@ pub(crate) fn captured_line(input: &Input) -> Option<Value> {
             let command = matches!(to, Move::Start | Move::End);
             Key::chord(if left { "left" } else { "right" }, false, false, *extend, command)
         }
+        // A modifier alone does not end a capture of a key: it is reported
+        // and the capture goes on.
+        Input::Key(Key::Modifier { .. }) => return None,
         Input::Key(key) => return key_line(key),
         _ => return None,
     };
-    key_line(&Key::Command(name))
+    key_line(&Key::Command(Chord::named(name)))
 }
 
 /// The line for a key that is not text. An arrow is named the same whether
-/// Shift extends the selection or not.
+/// Shift extends the selection or not. A modifier pressed or released on its
+/// own is an event of its own, which changes no text.
+///
+/// The line names the key by its place on the keyboard as well, when it has
+/// such a name, so that a program keeps a shortcut through a change of
+/// keyboard layout. A key that a script names, or that has no other name than
+/// its place, has the same name by its place.
 pub(crate) fn key_line(key: &Key) -> Option<Value> {
-    if let Key::Command(name) = key {
-        return Some(json!({ "type": "key", "key": name }));
+    if let Key::Command(chord) = key {
+        return Some(key_line_of(&chord.name, chord.physical.as_deref()));
+    }
+    if let Key::Modifier { modifier, pressed } = key {
+        return Some(json!({ "type": "modifier", "modifier": modifier, "pressed": pressed }));
     }
     let (name, _) = COMMANDS.iter().find(|(_, command)| match (command, key) {
         (Key::Move { to, .. }, Key::Move { to: other, .. }) => to == other,
         _ => *command == *key,
     })?;
-    Some(json!({ "type": "key", "key": name }))
+    Some(key_line_of(name, Some(name)))
+}
+
+/// The line of a key: its name, and the name of its place on the keyboard
+/// when the key has one.
+fn key_line_of(name: &str, physical: Option<&str>) -> Value {
+    let mut line = json!({ "type": "key", "key": name });
+    if let Some(physical) = physical {
+        line["physical"] = json!(physical);
+    }
+    line
 }
 
 /// Replays one step of a script that types into a field, and gives the change
@@ -482,8 +542,17 @@ pub(crate) fn key_line(key: &Key) -> Option<Value> {
 /// the clipboard. The step gives the field the focus first, as a click on it
 /// would.
 pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Option<Change>, String> {
-    let key = step.get("key").and_then(Value::as_str).ok_or_else(|| format!("a step that types names the field by its key: {step}"))?;
-    fields.focus_key(frame, key)?;
+    match step.get("key").and_then(Value::as_str) {
+        Some(key) => fields.focus_key(frame, key)?,
+        // A step that names no field edits the input that has the focus of the keyboard.
+        None => {
+            let path = fields.keyboard_focus().ok_or_else(|| format!("a step that types names the field by its key: {step}"))?;
+            let Some(node) = frame.screen.nodes.iter().find(|node| node.path == path && node.kind == Kind::Input) else {
+                return Err(format!("a step that types names the field by its key: {step}"));
+            };
+            fields.focus_node(Some(node))
+        }
+    };
     let text = |name: &str| step.get(name).and_then(Value::as_str).map(str::to_string);
     if let Some(text) = text("type") {
         return fields.apply(&Input::Text(text));
@@ -500,6 +569,8 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
     let key = match name.strip_prefix("shift+").unwrap_or(name) {
         "backspace" => Key::Backspace,
         "delete" => Key::Delete,
+        // Space is a character of the text, not a key the host keeps alone.
+        "space" => return fields.apply(&Input::Text(" ".into())),
         "up" | "down" | "enter" | "escape" => return Ok(None),
         "cmd+a" | "cmd+select-all" if !extend => Key::SelectAll,
         "cmd+left" | "cmd+up" => Key::Move { to: Move::Start, extend },

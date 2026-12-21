@@ -1,0 +1,4 @@
+# A badge that lives beside pane.crepus, not beside the template that
+# includes pane. Its `label` comes from pane, which read it from its caller.
+div px-2 py-1 rounded bg-[#313244] text-[11px]
+  "{label}"

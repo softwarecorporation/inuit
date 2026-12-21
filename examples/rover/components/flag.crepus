@@ -1,0 +1,5 @@
+# A component whose binding fills the condition of an `if`.
+div
+  if {on}
+    span text-xs
+      "shown"

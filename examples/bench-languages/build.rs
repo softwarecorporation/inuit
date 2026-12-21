@@ -1,5 +1,12 @@
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    println!("cargo:rerun-if-changed=bench.o");
-    println!("cargo:rustc-link-arg={dir}/bench.o");
+    for file in [
+        "bench.o",
+        "target/libedit.a",
+        "target/libdata.a",
+        "target/libsprings.a",
+    ] {
+        println!("cargo:rerun-if-changed={file}");
+        println!("cargo:rustc-link-arg-bin=bench-languages={dir}/{file}");
+    }
 }

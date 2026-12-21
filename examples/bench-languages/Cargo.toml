@@ -10,7 +10,17 @@ publish = false
 name = "bench-languages"
 path = "bench.rs"
 
+[[bin]]
+name = "extract"
+path = "extract.rs"
+required-features = ["inuit-crepus"]
+
 [dependencies]
+inuit-core = { path = "../../crates/inuit-core" }
+inuit-anim = { path = "../../crates/inuit-anim" }
+inuit-layout = { path = "../../crates/inuit-layout" }
+inuit-text = { path = "../../crates/inuit-text", features = ["atlas"] }
+inuit-crepus = { path = "../../crates/inuit-crepus", optional = true }
 inuit-soft = { path = "../../crates/inuit-soft" }
 inuit-scene = { path = "../../crates/inuit-scene" }
 

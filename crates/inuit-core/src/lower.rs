@@ -88,7 +88,7 @@ pub fn read_for_cache<'a>(
     };
     lower.nodes.push(scratch, root_node(scale))?;
     for (index, node) in root.iter().enumerate() {
-        lower.node(*node, None, ROOT, 1, index as u32, None, scratch)?;
+        lower.node(*node, None, ROOT, 1, index as u32, None, None, root, scratch)?;
     }
     // A node lowered inside another is appended after it, so the root's own
     // children are found by their parent rather than counted.
@@ -206,24 +206,86 @@ struct Inherited {
     font_weight: Option<u16>,
     family: Option<Family>,
     color: Option<crate::color::Color>,
-    line_height: Option<f32>,
+    line_height: Option<Leading>,
 }
 
-/// One turn of a `forEach` loop: the name the loop gives its item and the item
-/// itself. Scopes nest, and an inner name hides an outer one of the same name.
+#[derive(Clone, Copy)]
+enum Leading {
+    Points(f32),
+    Multiple(f32),
+}
+
+impl Leading {
+    // Classless IR loses the unit. Native's named multiples end at loose (2),
+    // while the ordinary spacing scale starts at 4 points.
+    fn numeric(value: f32) -> Self {
+        if value > 2.0 { Self::Points(value) } else { Self::Multiple(value) }
+    }
+}
+
+// Native writes both spacing values and font multiples to the same numeric
+// field. The retained class distinguishes even leading-px from leading-none.
+fn leading(class: &str) -> Option<Leading> {
+    let value = class.strip_prefix("leading-")?;
+    let height = match value {
+        "none" => Leading::Multiple(1.0),
+        "tight" => Leading::Multiple(1.25),
+        "snug" => Leading::Multiple(1.375),
+        "normal" => Leading::Multiple(1.5),
+        "relaxed" => Leading::Multiple(1.625),
+        "loose" => Leading::Multiple(2.0),
+        "px" => Leading::Points(1.0),
+        _ => {
+            if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                if let Some(px) = inner.strip_suffix("px") {
+                    Leading::Points(px.parse().ok()?)
+                } else {
+                    Leading::numeric(inner.parse().ok()?)
+                }
+            } else {
+                Leading::Points(value.parse::<f32>().ok()? * 4.0)
+            }
+        }
+    };
+    let (Leading::Points(n) | Leading::Multiple(n)) = height;
+    n.is_finite().then_some(height)
+}
+
+/// One turn of a `forEach` loop, which says how the nodes of its body are
+/// named. `alone` says that the node is the only child of the body, which
+/// then takes the name of the item itself, as `rows[1]` is. The other children
+/// of a body are named from the item and their own place in it, as
+/// `rows[1].#0` is.
+#[derive(Clone, Copy)]
+struct Turn<'a> {
+    /// The binding of the list the loop runs over, as the template writes it.
+    list: &'a str,
+    position: usize,
+    alone: bool,
+}
+
+/// One turn of a `forEach` loop: the name the loop gives its item, the item
+/// itself, and where the item lies in the context, as `rows[1]` does. Scopes
+/// nest, and an inner name hides an outer one of the same name.
 struct Scope<'a, 'p> {
     name: &'a str,
     value: Json<'a>,
+    path: &'a str,
     parent: Option<&'p Scope<'a, 'p>>,
 }
 
 impl<'a, 'p> Scope<'a, 'p> {
-    fn find(&self, name: &str) -> Option<Json<'a>> {
+    /// The scope that gives `name` its meaning: the nearest one that has it.
+    fn holding(&self, name: &str) -> Option<&Scope<'a, 'p>> {
         if self.name == name {
-            Some(self.value)
+            Some(self)
         } else {
-            self.parent.and_then(|parent| parent.find(name))
+            self.parent.and_then(|parent| parent.holding(name))
         }
+    }
+
+    fn find(&self, name: &str) -> Option<Json<'a>> {
+        self.holding(name).map(|scope| scope.value)
     }
 }
 
@@ -266,9 +328,11 @@ impl<'a> Lower<'a> {
 
     /// Reads one View IR node and everything under it into the screen.
     ///
-    /// `index` is the node's place among its siblings. `instance` is the list
-    /// and position of the repeated item that holds the node, when the node
-    /// is that item's only child; the node then takes the item's name.
+    /// `index` is the node's place among `siblings`, the children it is read
+    /// with. `turn` is the turn of a loop that stands over the node.
+    /// `named` is the key a conditional over the node chose for it, which
+    /// comes before the name the node would otherwise take, and after an `id`
+    /// of its own.
     #[allow(clippy::too_many_arguments)]
     fn node(
         &mut self,
@@ -277,7 +341,9 @@ impl<'a> Lower<'a> {
         parent: u32,
         depth: u8,
         index: u32,
-        instance: Option<(&'a str, usize)>,
+        turn: Option<Turn<'a>>,
+        named: Option<&'a str>,
+        siblings: &'a [Json<'a>],
         scratch: &mut Scratch<'a>,
     ) -> Result<(), ReadError> {
         if depth >= json::MAX_DEPTH {
@@ -288,11 +354,37 @@ impl<'a> Lower<'a> {
 
         if kind == "if" {
             let condition = node.field("condition").and_then(Json::str).unwrap_or("");
-            let chosen = self.condition(condition, scope, at)?;
+            let chosen = self.condition(condition, scope, at, scratch)?;
             let branches = if chosen { "thenChildren" } else { "elseChildren" };
             let children = node.field(branches).map(Json::arr).unwrap_or(&[]);
-            for (index, child) in children.iter().enumerate() {
-                self.node(*child, scope, parent, depth + 1, index as u32, instance, scratch)?;
+            // A conditional leaves its children where it stood. Each takes the
+            // name of a direct child at its place in the branch, and the only
+            // child of a loop's only child takes the name of the item. A name
+            // is not free when a direct sibling has it, or when a node already
+            // read under the same parent took it. The child then takes the
+            // name of the conditional's own place, a dot, and its own, as
+            // `#1.#0` does for the first child of a conditional that is the
+            // second child of its parent.
+            let alone = children.len() == 1 && turn.is_some_and(|turn| turn.alone);
+            for (position, child) in children.iter().enumerate() {
+                let turn = if children.len() == 1 { turn } else { turn.map(|turn| Turn { alone: false, ..turn }) };
+                let direct = siblings.get(position).is_some_and(|sibling| {
+                    position != index as usize
+                        && !matches!(sibling.field("kind").and_then(Json::str), Some("if" | "forEach"))
+                        && id_of(*sibling).is_none()
+                });
+                let named = if alone {
+                    None
+                } else {
+                    let plain = unnamed(scratch, position as u32, turn)?;
+                    let taken = direct || self.taken(parent, plain);
+                    taken.then(|| {
+                        let own = unnamed(scratch, index, turn)?;
+                        let plain = unnamed(scratch, position as u32, None)?;
+                        concat(scratch, &[own, ".", plain])
+                    }).transpose()?
+                };
+                self.node(*child, scope, parent, depth + 1, position as u32, turn, named, children, scratch)?;
             }
             return Ok(());
         }
@@ -301,17 +393,39 @@ impl<'a> Lower<'a> {
             let bind = node.field("bind").and_then(Json::str).unwrap_or("");
             let item_name = node.field("itemName").and_then(Json::str).unwrap_or("item");
             // A loop over a list the data does not hold has no items.
-            let items = match self.held(bind, scope, at)? {
+            let items = match self.held(bind, scope, at, scratch)? {
                 Some(Json::Arr(items)) => items,
                 Some(_) => return Err(unsupported_expression(at, bind)),
                 None => &[],
             };
             let body = node.field("itemBody").map(Json::arr).unwrap_or(&[]);
+            // Each item is named by where its list lies in the context and by
+            // its position in it, so that a binding inside the loop can be
+            // written to: `rows[1]` for the second item of `rows`.
+            let list = self.address(bind.strip_suffix(".iter()").unwrap_or(bind), scope, scratch)?;
+            // The keys of the body name the list as the template writes it,
+            // as `rows[1]` does, and that name is unique under the parent while
+            // no other loop stands over this one. A loop read in the body of
+            // another loop lands under a parent that every turn of that loop
+            // shares, so `group.tags[0]` would come back for every group. Its
+            // keys then name the list by where it lies in the context, as
+            // `groups[1].tags[0]` does, or by the item of the outer loop when
+            // the list is the context's own.
+            let named = match turn {
+                None => bind,
+                Some(_) if list != bind => list,
+                Some(_) => match scope.map(|scope| scope.path) {
+                    Some(outer) => concat(scratch, &[outer, ".", bind])?,
+                    None => bind,
+                },
+            };
             for (position, item) in items.iter().enumerate() {
-                let scope = Scope { name: item_name, value: *item, parent: scope };
+                let at = decimal(scratch, position)?;
+                let path = concat(scratch, &[list, "[", at, "]"])?;
+                let scope = Scope { name: item_name, value: *item, path, parent: scope };
+                let turn = Turn { list: named, position, alone: body.len() == 1 };
                 for (index, child) in body.iter().enumerate() {
-                    let instance = if body.len() == 1 { Some((bind, position)) } else { None };
-                    self.node(*child, Some(&scope), parent, depth + 1, index as u32, instance, scratch)?;
+                    self.node(*child, Some(&scope), parent, depth + 1, index as u32, Some(turn), None, body, scratch)?;
                 }
             }
             return Ok(());
@@ -331,25 +445,16 @@ impl<'a> Lower<'a> {
             _ => return Err(unknown_kind(at, kind)),
         };
 
-        let key = match id_of(node) {
+        let key = match id_of(node).or(named) {
             Some(id) => id,
-            None => match instance {
-                Some((bind, position)) => {
-                    let position = decimal(scratch, position)?;
-                    concat(scratch, &[bind, "[", position, "]"])?
-                }
-                None => {
-                    let index = decimal(scratch, index as usize)?;
-                    concat(scratch, &["#", index])?
-                }
-            },
+            None => unnamed(scratch, index, turn)?,
         };
         let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
         let path = concat(scratch, &[parent_path, "/", key])?;
         let base = node.field("style").unwrap_or(Json::Null);
         let disabled = match node.field("disabled") {
             Some(Json::Bool(flag)) => flag,
-            Some(Json::Str(condition)) => self.condition(condition, scope, at)?,
+            Some(Json::Str(condition)) => self.condition(condition, scope, at, scratch)?,
             _ => false,
         };
         let control = matches!(kind, Kind::Input | Kind::Button);
@@ -381,7 +486,18 @@ impl<'a> Lower<'a> {
             if let Some(color) = named.color.or(outer.color) {
                 style.color = color;
             }
-            style.line_height = named.line_height.or(outer.line_height).or(style.line_height);
+        }
+        if let Some(height) = named.line_height.or(outer.line_height) {
+            style.line_height = Some(match height {
+                Leading::Points(points) => self.pixels(points, at)?,
+                Leading::Multiple(n) => {
+                    let pixels = n * style.font_size;
+                    if !pixels.is_finite() || pixels < 0.0 {
+                        return Err(ReadError::BadField { at, field: "lineHeight" });
+                    }
+                    pixels
+                }
+            });
         }
         self.inherited = Inherited {
             font_size: named.font_size.or(outer.font_size),
@@ -441,7 +557,7 @@ impl<'a> Lower<'a> {
                 // nodes, so the children are counted after they are read.
                 let first = self.nodes.len() as u32;
                 for (index, child) in children.iter().enumerate() {
-                    self.node(*child, scope, at, depth + 1, index as u32, None, scratch)?;
+                    self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
                 }
                 let count = nodes_with_parent(self.nodes.as_slice(), first, at);
                 let Some(stack) = self.nodes.as_mut_slice().get_mut(at as usize) else {
@@ -482,7 +598,10 @@ impl<'a> Lower<'a> {
                     out.text = node.field("placeholder").and_then(Json::str).unwrap_or("");
                 }
                 if !disabled {
-                    out.bind = bind;
+                    // Whoever keeps the state of the field writes its text back
+                    // through the binding, so an input inside a loop keeps the
+                    // path of its value, as `rows[1].label`, and not `item.label`.
+                    out.bind = self.address(bind, scope, scratch)?;
                     // The caret stands in the text itself, and is placed among
                     // the marks that a field which hides it draws for it.
                     out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| if hidden { Self::in_mask(caret, text) } else { caret });
@@ -524,7 +643,7 @@ impl<'a> Lower<'a> {
                 let from = if name.is_empty() {
                     Json::Null
                 } else {
-                    self.held(name, scope, at)?.unwrap_or(Json::Null)
+                    self.held(name, scope, at, scratch)?.unwrap_or(Json::Null)
                 };
                 if from.field("rgba").is_some() {
                     self.picture(name, from, scratch)?;
@@ -578,7 +697,7 @@ impl<'a> Lower<'a> {
         let first = self.nodes.len() as u32;
         if !children.is_empty() {
             for (index, child) in children.iter().enumerate() {
-                self.node(*child, scope, at, depth + 1, index as u32, None, scratch)?;
+                self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
             }
         } else {
             let label = self.label(node, scope, at, scratch)?;
@@ -596,6 +715,8 @@ impl<'a> Lower<'a> {
                     style: Style {
                         font_size: style.font_size,
                         font_weight: style.font_weight,
+                        line_height: style.line_height,
+                        line_clamp: style.line_clamp,
                         family: style.family,
                         color: style.color,
                         text_align: if style.text_align == Align::Start {
@@ -635,44 +756,138 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    /// The truth of an `if` condition. A condition is a name, or a name with
-    /// `!` in front of it.
+    /// Whether a node already read under `parent` has the key `key`.
+    fn taken(&self, parent: u32, key: &str) -> bool {
+        self.nodes.as_slice().get(parent as usize + 1..).is_some_and(|nodes| {
+            nodes.iter().any(|node| node.parent == parent && node.key == key)
+        })
+    }
+
+    /// Check every term, even after a false one, so unsupported syntax is
+    /// reported with the whole condition regardless of the current data.
     fn condition(
-        &self,
+        &mut self,
         condition: &'a str,
         scope: Option<&Scope<'a, '_>>,
         at: u32,
+        scratch: &mut Scratch<'a>,
     ) -> Result<bool, ReadError> {
-        let (negated, name) = match condition.strip_prefix('!') {
-            Some(name) => (true, name),
-            None => (false, condition),
-        };
-        if !is_path(name) {
-            return Err(unsupported_expression(at, condition));
+        let mut result = true;
+        for term in condition.split("&&").map(str::trim) {
+            let mut operand = |name: &'a str| {
+                if let Some(number) = numeric_step(name.trim()) {
+                    return Ok(Json::Num(number as f64));
+                }
+                self.held(name.trim(), scope, at, scratch)
+                    .map(|value| value.unwrap_or(Json::Null))
+                    .map_err(|error| match error {
+                        ReadError::UnsupportedExpression { .. } => unsupported_expression(at, condition),
+                        _ => error,
+                    })
+            };
+            if let Some((left, right)) = term.split_once("==") {
+                result &= operand(left)? == operand(right)?;
+                self.direct = false;
+            } else if let Some((left, right)) = term.split_once("!=") {
+                result &= operand(left)? != operand(right)?;
+                self.direct = false;
+            } else if let Some((left, right)) = term.split_once('>') {
+                let (Json::Num(a), Json::Num(b)) = (operand(left)?, operand(right)?) else {
+                    return Err(unsupported_expression(at, condition));
+                };
+                result &= a > b;
+            } else {
+                let name = term.strip_prefix('!').unwrap_or(term);
+                let truth = match operand(name)? {
+                    Json::Null => false,
+                    Json::Bool(flag) => flag,
+                    Json::Num(number) => number != 0.0,
+                    Json::Str(text) => !text.is_empty(),
+                    Json::Arr(items) => !items.is_empty(),
+                    Json::Obj(_) => true,
+                };
+                result &= truth != term.starts_with('!');
+            }
         }
-        // A binding that has no value yet makes the condition false.
-        let value = self.lookup(name, scope).unwrap_or(Json::Null);
-        let truth = match value {
-            Json::Null => false,
-            Json::Bool(flag) => flag,
-            Json::Num(number) => number != 0.0,
-            Json::Str(text) => !text.is_empty(),
-            Json::Arr(items) => !items.is_empty(),
-            Json::Obj(_) => true,
-        };
-        Ok(truth != negated)
+        Ok(result)
     }
 
-    /// The value a binding names, or `None` when the data holds nothing at
-    /// that path. The node that reads it then draws nothing, as a screen may
-    /// be shown with data that lacks a binding its template names. A binding
-    /// that is not a plain path is still refused.
-    fn held(&self, bind: &str, scope: Option<&Scope<'a, '_>>, at: u32) -> Result<Option<Json<'a>>, ReadError> {
-        match self.lookup(bind, scope) {
-            Ok(value) => Ok(Some(value)),
-            Err(()) if is_path(bind) => Ok(None),
-            Err(()) => Err(unsupported_expression(at, bind)),
+    /// Resolve the receiver in the current loop before applying calls. A
+    /// missing path still draws nothing, but never hides an unknown method.
+    fn held(
+        &mut self,
+        bind: &'a str,
+        scope: Option<&Scope<'a, '_>>,
+        at: u32,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<Option<Json<'a>>, ReadError> {
+        let bind = bind.trim();
+        let refused = || unsupported_expression(at, bind);
+        let Some((head, _)) = bind.split_once('(') else {
+            return match self.lookup(bind, scope) {
+                Ok(value) => Ok(Some(value)),
+                Err(()) if is_path(bind) => Ok(None),
+                Err(()) => Err(refused()),
+            };
+        };
+        let (path, _) = head.rsplit_once('.').ok_or_else(refused)?;
+        // Derived text and line boundaries can change even when a string
+        // stays nonempty. The guest must resolve the screen again.
+        self.direct = false;
+        let mut value = if path.starts_with(['[', '"']) {
+            Some(json::parse(path.as_bytes(), scratch).map_err(|error| match error {
+                JsonError::Full(full) => ReadError::Scratch(full),
+                _ => refused(),
+            })?)
+        } else if is_path(path) {
+            self.lookup(path, scope).ok()
+        } else {
+            return Err(refused());
+        };
+        let calls = bind.strip_prefix(path).and_then(|s| s.strip_prefix('.')).ok_or_else(refused)?;
+        for (depth, method) in calls.split('.').enumerate() {
+            if depth == usize::from(json::MAX_DEPTH) {
+                return Err(refused());
+            }
+            value = Some(match (method.trim(), value) {
+                ("is_some()", v) => Json::Bool(!matches!(v, None | Some(Json::Null))),
+                ("unwrap_or_default()", None | Some(Json::Null)) => Json::Str(""),
+                ("unwrap_or_default()", Some(v)) => v,
+                ("is_empty()", Some(Json::Str(s))) => Json::Bool(s.is_empty()),
+                ("is_empty()", Some(Json::Arr(a))) => Json::Bool(a.is_empty()),
+                ("len()", Some(Json::Str(s))) => Json::Num(s.len() as f64),
+                ("len()", Some(Json::Arr(a))) => Json::Num(a.len() as f64),
+                ("iter()", Some(v @ Json::Arr(_))) => v,
+                ("enumerate()", Some(Json::Arr(items))) => {
+                    let mut pairs = ScratchVec::with_capacity(scratch, items.len())?;
+                    for (index, item) in items.iter().enumerate() {
+                        let pair = scratch.put_slice(&[Json::Num(index as f64), *item])?;
+                        pairs.push(scratch, Json::Arr(pair))?;
+                    }
+                    Json::Arr(pairs.into_slice())
+                }
+                ("lines()", Some(Json::Str(s))) => {
+                    let mut lines = ScratchVec::new(scratch)?;
+                    for line in s.lines() {
+                        lines.push(scratch, Json::Str(line))?;
+                    }
+                    Json::Arr(lines.into_slice())
+                }
+                ("to_lowercase()", Some(Json::Str(s))) => {
+                    let mut bytes = ScratchVec::with_capacity(scratch, s.len())?;
+                    for c in s.chars().flat_map(char::to_lowercase) {
+                        push(&mut bytes, c.encode_utf8(&mut [0; 4]), scratch)?;
+                    }
+                    Json::Str(core::str::from_utf8(bytes.into_slice()).map_err(|_| refused())?)
+                }
+                ("to_string()", Some(v @ (Json::Str(_) | Json::Num(_) | Json::Bool(_)))) => {
+                    Json::Str(self.value_text(v, scratch)?)
+                }
+                ("is_empty()" | "len()" | "iter()" | "enumerate()" | "lines()" | "to_lowercase()" | "to_string()", None) => continue,
+                _ => return Err(refused()),
+            });
         }
+        Ok(value)
     }
 
     fn attribute(&self, node: Json<'a>, field: &str, scope: Option<&Scope<'a, '_>>) -> &'a str {
@@ -680,6 +895,37 @@ impl<'a> Lower<'a> {
         match text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
             Some(path) => self.lookup(path.trim(), scope).ok().and_then(Json::str).unwrap_or(""),
             None => text,
+        }
+    }
+
+    /// Where a binding names its value in the context, as whoever keeps the
+    /// state of a field can write to it.
+    ///
+    /// The first name of the binding is looked up in the open scopes, as
+    /// [`Self::lookup`] does. When a scope holds it, the value is an item of a
+    /// loop, and is named by where that item lies in the context, as
+    /// `groups[0].rows[1]` is; the rest of the binding follows it. A binding
+    /// that no scope holds is already such a path.
+    fn address(
+        &self,
+        binding: &'a str,
+        scope: Option<&Scope<'a, '_>>,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<&'a str, ReadError> {
+        let Some(scope) = scope else { return Ok(binding) };
+        let (first, rest) = binding.split_once('.').map_or((binding, None), |(first, rest)| (first, Some(rest)));
+        let (name, index) = split_index(first);
+        let Some(item) = scope.holding(name) else { return Ok(binding) };
+        let path = match index {
+            Some(position) => {
+                let position = decimal(scratch, position)?;
+                concat(scratch, &[item.path, "[", position, "]"])?
+            }
+            None => item.path,
+        };
+        match rest {
+            Some(rest) => Ok(concat(scratch, &[path, ".", rest])?),
+            None => Ok(path),
         }
     }
 
@@ -805,7 +1051,7 @@ impl<'a> Lower<'a> {
             return Ok(node.field("content").and_then(Json::str).unwrap_or(""));
         }
         // A text bound to a value the data does not hold is empty.
-        let value = self.held(bind, scope, at)?.unwrap_or(Json::Null);
+        let value = self.held(bind, scope, at, scratch)?.unwrap_or(Json::Null);
         if value == Json::Null {
             self.warn_around(at, "binding `", bind, "` has no value, so an empty text is drawn", scratch)?;
         }
@@ -832,7 +1078,7 @@ impl<'a> Lower<'a> {
             let after = &rest[start + 1..];
             let end = after.find('}').ok_or_else(|| unsupported_expression(at, handler))?;
             let name = after[..end].trim();
-            let value = self.held(name, scope, at)?.unwrap_or(Json::Null);
+            let value = self.held(name, scope, at, scratch)?.unwrap_or(Json::Null);
             let text = self.value_text(value, scratch)?;
             push(&mut out, text, scratch)?;
             rest = &after[end + 1..];
@@ -860,7 +1106,7 @@ impl<'a> Lower<'a> {
             let text = match part.field("kind").and_then(Json::str) {
                 Some("literal") => value,
                 Some("expr") => {
-                    let found = self.held(value, scope, at)?.unwrap_or(Json::Null);
+                    let found = self.held(value, scope, at, scratch)?.unwrap_or(Json::Null);
                     self.value_text(found, scratch)?
                 }
                 _ => return Err(ReadError::BadField { at, field: "labelParts" }),
@@ -1000,8 +1246,35 @@ impl<'a> Lower<'a> {
         let mut padded = false;
         let sources = core::iter::once(base).chain(overrides.into_iter().flatten());
         let mut rounded = false;
+        let mut truncate = false;
         for source in sources.clone() {
             rounded |= self.corners(&mut style, source, at)?;
+            let mut height = None;
+            for class in source.field("classes").map(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str()) {
+                height = leading(class).or(height);
+                if class == "truncate" {
+                    truncate = true;
+                } else if let Some(n) = class.strip_prefix("line-clamp-").and_then(|s| s.parse::<i32>().ok()).filter(|n| *n > 0) {
+                    style.line_clamp = n as u32;
+                }
+            }
+            if height.is_none() && let Some(value) = source.field("lineHeight") {
+                height = Some(Leading::numeric(self.factor(value, "lineHeight", at)?));
+            }
+            named.line_height = height.or(named.line_height);
+            if let Some(value) = source.field("lineClamp") {
+                let n = value.num().ok_or(ReadError::BadField { at, field: "lineClamp" })?;
+                if n != n as i32 as f64 {
+                    return Err(ReadError::BadField { at, field: "lineClamp" });
+                }
+                style.line_clamp = n as u32;
+            }
+            if let Some(value) = source.field("textOverflow") {
+                truncate = value.str() == Some("truncate");
+            }
+        }
+        if truncate {
+            style.line_clamp = 1;
         }
         for (source, field) in sources.flat_map(|source| {
             source.fields().iter().map(move |field| (source, field))
@@ -1079,10 +1352,7 @@ impl<'a> Lower<'a> {
                     };
                     named.family = Some(style.family);
                 }
-                b"lineHeight" => {
-                    style.line_height = Some(factor(self, value)?);
-                    named.line_height = style.line_height;
-                }
+                b"lineHeight" | b"lineClamp" | b"textOverflow" => {}
                 b"textAlign" => style.text_align = self.align_of(source, "textAlign", at, Align::Start)?,
                 b"objectFit" => {
                     style.fit = match value.str() {
@@ -1232,6 +1502,25 @@ fn decimal<'a>(scratch: &mut Scratch<'a>, value: usize) -> Result<&'a str, Full>
     }
     let out = scratch.put_slice(&digits[20 - len..])?;
     core::str::from_utf8(out).map_err(|_| Full { needed: len })
+}
+
+/// The name a node takes when it has none of its own: `#` and its index among
+/// the children it is read with; the name of the item of a loop when the node
+/// is the only child of the body; or else the name of the item, a dot, `#` and
+/// its index in the body.
+fn unnamed<'a>(scratch: &mut Scratch<'a>, index: u32, turn: Option<Turn<'a>>) -> Result<&'a str, Full> {
+    let Some(Turn { list, position, alone }) = turn else {
+        let index = decimal(scratch, index as usize)?;
+        return concat(scratch, &["#", index]);
+    };
+    let position = decimal(scratch, position)?;
+    let item = concat(scratch, &[list, "[", position, "]"])?;
+    if alone {
+        Ok(item)
+    } else {
+        let index = decimal(scratch, index as usize)?;
+        concat(scratch, &[item, ".#", index])
+    }
 }
 
 /// Splits a step of a binding into its name and the position it may name, as in
@@ -1573,6 +1862,56 @@ mod tests {
         let error = read_view_ir(ir.as_bytes(), None, 1.0, &mut Scratch::new(arena(4096))).unwrap_err();
         assert_eq!(error, unknown_kind(1, "slider"));
         assert!(error.to_string().contains("slider"), "{}", error);
+    }
+
+    #[test]
+    fn a_picker_compares_lowercase_items_of_a_literal_list() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"forEach","bind":"[\"Top\", \"Center\", \"Bottom\"].iter()","itemName":"pos","itemBody":[
+                {"kind":"if","condition":"self.picker_position == pos.to_lowercase()",
+                 "thenChildren":[{"kind":"text","bind":"pos"}]}
+            ]}
+        ]}"#;
+        let screen = read(ir, r#"{"self":{"picker_position":"center"}}"#, 1.0);
+        assert_eq!(screen.nodes.len(), 2);
+        assert_eq!(screen.nodes[1].text, "Center");
+    }
+
+    #[test]
+    fn methods_read_the_current_item_and_its_position() {
+        let ir = br#"{"version":7,"root":[
+            {"kind":"forEach","bind":"themes.iter().enumerate()","itemName":"theme","itemBody":[
+                {"kind":"if","condition":"theme.0 == selected && !theme.1.is_empty()","thenChildren":[
+                    {"kind":"text","bind":"theme.1.to_lowercase()"},
+                    {"kind":"text","bind":"theme.0.to_string()"}
+                ]}
+            ]}
+        ]}"#;
+        let data = r#"{"themes":["Other","ÉTÉ"],"selected":1}"#;
+        let (screen, direct) = read_for_cache(ir, Some(data.as_bytes()), 1.0, &mut Scratch::new(arena(65536))).unwrap();
+        assert!(!direct);
+        assert_eq!(screen.nodes.len(), 3);
+        assert_eq!(screen.nodes[1].text, "été");
+        assert_eq!(screen.nodes[2].text, "1");
+    }
+
+    #[test]
+    fn an_empty_list_is_distinct_from_a_missing_list() {
+        let ir = r#"{"version":7,"root":[{"kind":"if","condition":"!waiting && data.rows.is_empty() && !data.check",
+            "thenChildren":[{"kind":"text","content":"empty"}]}]}"#;
+        assert_eq!(read(ir, r#"{"data":{"rows":[]}}"#, 1.0).nodes[1].text, "empty");
+        for data in [r#"{}"#, r#"{"data":{"rows":[1]}}"#, r#"{"waiting":true,"data":{"rows":[]}}"#] {
+            assert_eq!(read(ir, data, 1.0).nodes.len(), 1);
+        }
+    }
+
+    #[test]
+    fn refused_calls_keep_the_node_and_whole_condition() {
+        for condition in ["!line.unknown()", "line.is_empty(1)", "off && missing.bad()", "count.is_empty()"] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"text"}},{{"kind":"if","condition":"{condition}"}}]}}"#);
+            let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
+            assert_eq!(result, Err(unsupported_expression(2, condition)));
+        }
     }
 
     #[test]

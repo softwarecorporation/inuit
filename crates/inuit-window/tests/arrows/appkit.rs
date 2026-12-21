@@ -48,7 +48,24 @@ fn key_event(window: &NSWindow, kind: NSEventType, code: u16, characters: &str, 
 const ARROWS: [(u16, &str, &str); 4] = [(125, "\u{f701}", "down"), (126, "\u{f700}", "up"), (123, "\u{f702}", "left"), (124, "\u{f703}", "right")];
 
 fn key_line(name: &str) -> String {
-    format!(r#"{{"key":"{name}","type":"key"}}"#)
+    placed(name, name)
+}
+
+/// The line of a key whose character in the layout that is active differs
+/// from the name of its place on the keyboard.
+fn placed(key: &str, physical: &str) -> String {
+    format!(r#"{{"key":"{key}","physical":"{physical}","type":"key"}}"#)
+}
+
+/// The line of a modifier pressed on its own, or released on its own.
+fn modifier_line(modifier: &str, pressed: bool) -> String {
+    format!(r#"{{"modifier":"{modifier}","pressed":{pressed},"type":"modifier"}}"#)
+}
+
+/// The event the system sends when a modifier key is pressed or released. Its
+/// flags are those after the change.
+fn flags_changed(window: &NSWindow, code: u16, flags: NSEventModifierFlags) -> Retained<NSEvent> {
+    key_event(window, NSEventType::FlagsChanged, code, "", "", flags)
 }
 
 fn controls(
@@ -191,12 +208,67 @@ pub(super) fn run() {
     assert_eq!(option.len(), 2, "{option:?}");
     assert_eq!(option[0], key_line("alt+k"));
     assert!(option[1].contains(r#""change":"x˚acb""#), "{option:?}");
+
+    // Option-Space reaches the program as the key event `alt+space`, and AppKit
+    // then inserts the character that Option and Space give, a no-break space.
+    // The event is made to order, with the key code of Space and the flag of
+    // Option: it is never sent to the screen, where another program may hold
+    // that key.
+    for handed in [false, true] {
+        let option_space = key_event(&window, NSEventType::KeyDown, 49, "\u{a0}", " ", NSEventModifierFlags::Option);
+        if handed {
+            attached.handle(&option_space);
+        } else {
+            window.sendEvent(&option_space);
+        }
+        assert!(attached.draw());
+        let got = lines.take();
+        assert_eq!(got.len(), 2, "handed={handed}: {got:?}");
+        assert_eq!(got[0], key_line("alt+space"), "handed={handed}");
+        // The caret stands after what Option-K typed, and the no-break space goes in there.
+        let spaces = "\u{a0}".repeat(usize::from(handed) + 1);
+        assert!(got[1].contains(format!(r#""change":"x˚{spaces}acb""#).as_str()), "{}", got[1]);
+    }
+
+    // A modifier pressed on its own and released on its own is its own event,
+    // whether the system gives the change of flags to the view or the program
+    // hands it over. It is never text: no line but the line of the modifier.
+    let modifiers = [
+        (59, NSEventModifierFlags::Control, "ctrl"), (62, NSEventModifierFlags::Control, "ctrl"),
+        (58, NSEventModifierFlags::Option, "alt"), (61, NSEventModifierFlags::Option, "alt"),
+        (56, NSEventModifierFlags::Shift, "shift"), (60, NSEventModifierFlags::Shift, "shift"),
+        (55, NSEventModifierFlags::Command, "cmd"), (54, NSEventModifierFlags::Command, "cmd"),
+        (57, NSEventModifierFlags::CapsLock, "caps-lock"), (63, NSEventModifierFlags::Function, "fn"),
+    ];
+    for handed in [false, true] {
+        for (code, flag, name) in modifiers {
+            for flags in [flag, plain] {
+                let event = flags_changed(&window, code, flags);
+                if handed {
+                    attached.handle(&event);
+                } else {
+                    window.sendEvent(&event);
+                }
+                assert!(attached.draw(), "a modifier draws a frame");
+                assert_eq!(lines.take(), [modifier_line(name, flags == flag)], "handed={handed}, {name}, {flags:?}");
+            }
+        }
+    }
     attached.detach();
 
     let (attached, lines, _) = attach("div bg-[#1b1b1f] h-10\n", b"{}", NSSize::new(376.0, 192.0));
     attached.handle(&key(&window, 40, "k", NSEventModifierFlags::Command));
     assert!(attached.draw());
     assert_eq!(lines.take(), [key_line("cmd+k")], "a chord needs no text field");
+    // A key that the layout of the United States has no name for is named by
+    // its character alone. Zero of the numeric pad has the key code 82.
+    assert!(attached.key_equivalent(&key(&window, 82, "0", NSEventModifierFlags::Command)));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [r#"{"key":"cmd+0","type":"key"}"#]);
+    // With no field to type in, Option-Space is the key event alone.
+    attached.handle(&key_event(&window, NSEventType::KeyDown, 49, "\u{a0}", " ", NSEventModifierFlags::Option));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [key_line("alt+space")], "Option-Space is a key event with no field");
     attached.detach();
 
     let (attached, lines, handle) = attach(
@@ -208,6 +280,20 @@ pub(super) fn run() {
     attached.handle(&key(&window, 7, "x", plain));
     assert!(attached.draw());
     assert_eq!(lines.take(), [key_line("x")]);
+
+    // A key is named by its place on the keyboard as well as by its character,
+    // so a program keeps a shortcut through a change of keyboard layout. On a
+    // Russian layout the key that the layout of the United States names k gives
+    // к, and on a German layout Shift and the key 7 give a slash.
+    handle.capture_next_key();
+    attached.handle(&key_event(&window, NSEventType::KeyDown, 40, "К", "К", NSEventModifierFlags::Shift));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [placed("shift+к", "shift+k")], "the key is named by its place with the same modifiers");
+    handle.capture_next_key();
+    attached.handle(&key_event(&window, NSEventType::KeyDown, 26, "/", "/", NSEventModifierFlags::Shift));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [placed("shift+/", "shift+7")], "the name of a place does not change with Shift");
+
     attached.handle(&key(&window, 16, "y", plain));
     assert!(attached.draw());
     let resumed = lines.take();
@@ -218,7 +304,30 @@ pub(super) fn run() {
     attached.handle(&key_event(&window, NSEventType::FlagsChanged, 58, "", "", NSEventModifierFlags::Option));
     attached.handle(&option_k);
     assert!(attached.draw());
-    assert_eq!(lines.take(), [key_line("alt+k")], "Option alone does not consume capture, and Option-K inserts no text");
+    assert_eq!(lines.take(), [modifier_line("alt", true), key_line("alt+k")], "Option alone does not consume capture, and Option-K inserts no text");
+
+    // A modifier alone does not end a capture of a key: it is reported, and
+    // the key that follows is still taken.
+    handle.capture_next_key();
+    attached.handle(&flags_changed(&window, 56, NSEventModifierFlags::Shift));
+    attached.handle(&key_event(&window, NSEventType::KeyDown, 7, "X", "x", NSEventModifierFlags::Shift));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [modifier_line("shift", true), key_line("shift+x")], "a modifier alone does not end a capture of a key");
+    attached.handle(&flags_changed(&window, 56, plain));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [modifier_line("shift", false)]);
+    // A host that keeps the events of the panel may hand over a key down for
+    // a modifier key itself.
+    attached.handle(&key(&window, 60, "", NSEventModifierFlags::Shift));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [modifier_line("shift", true)], "a key down for a modifier reports it pressed");
+
+    // While a key is captured, Option-Space is taken as that key. It inserts
+    // nothing into the field: an inserted character would add a change line.
+    handle.capture_next_key();
+    attached.handle(&key_event(&window, NSEventType::KeyDown, 49, "\u{a0}", " ", NSEventModifierFlags::Option));
+    assert!(attached.draw());
+    assert_eq!(lines.take(), [key_line("alt+space")], "Option-Space is taken while a key is captured and inserts nothing");
 
     handle.capture_next_key();
     attached.handle(&key(&window, 48, "\t", plain));

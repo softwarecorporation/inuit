@@ -41,16 +41,19 @@ busy_below() {
 max=${INUIT_SLOT_MAX:-720}
 
 watch() {
-    idle=0
-    held=0
+    # The clock is read at every turn. On a loaded Mac one turn takes much
+    # longer than its sleep, so counting turns let a command hold its slot for
+    # several times the limit.
+    started=$(date +%s)
+    building=$started
     while kill -0 "$1" 2>/dev/null; do
         sleep 5
-        held=$((held + 5))
+        at=$(date +%s)
         if busy_below "$1"; then
-            idle=0
-        else
-            idle=$((idle + 5))
+            building=$at
         fi
+        idle=$((at - building))
+        held=$((at - started))
         if [ "$idle" -ge 60 ]; then
             echo "inuit: a build slot was held for a minute without a build running in it. Its command was stopped." >&2
             kill -TERM "$1" 2>/dev/null
@@ -65,11 +68,13 @@ watch() {
 }
 
 # The time a folder was last changed: the form of BSD's stat on macOS and of
-# GNU's stat on Linux, so that the script runs on both.
-modified() {
-  if stat -f %m "$1" 2>/dev/null; then return; fi
-  stat -c %Y "$1"
-}
+# GNU's stat on Linux, chosen once, so that the script runs on both. A folder
+# that has just gone gives the start of time, which ages it out.
+if stat -f %m . >/dev/null 2>&1; then
+  modified() { stat -f %m "$1" 2>/dev/null || echo 0; }
+else
+  modified() { stat -c %Y "$1" 2>/dev/null || echo 0; }
+fi
 
 free=$(df -g / | tail -1 | awk '{print $4}')
 if [ "$free" -lt 25 ]; then

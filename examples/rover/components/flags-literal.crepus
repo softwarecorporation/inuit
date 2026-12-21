@@ -1,0 +1,4 @@
+# A literal cannot fill the condition of an `if`, which needs a binding, so
+# Inuit refuses this template by name.
+vstack
+  include flag.crepus on="yes"

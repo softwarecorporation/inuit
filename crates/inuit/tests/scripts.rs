@@ -1,0 +1,98 @@
+//! A script keeps every edit it makes, and takes each step on the screen as
+//! the step before it left it.
+
+use serde_json::{Value, json};
+use std::process::Command;
+
+const FORM: &str = "div p-4\n  input #search bind=query placeholder=\"Search\" w-40 bg-[#27272a]\n  input #other bind=other placeholder=\"Other\" w-40 bg-[#27272a]\n  span text-zinc-100\n    \"{query}\"\n  button #save @click=\"save\" w-20 h-8 bg-[#3b82f6]\n    \"Save\"\n";
+
+/// Runs a script on a form with two empty fields. Gives the lines it printed
+/// and the tree of the screen as it is drawn afterwards, when a step changed
+/// the screen.
+fn script(name: &str, steps: Value) -> (Vec<Value>, Option<Value>) {
+    let folder = std::env::temp_dir();
+    let file = |part: &str| folder.join(format!("inuit-{}-{name}-{part}", std::process::id()));
+    let (screen, context, script, after) = (file("screen.inui"), file("context.json"), file("script.json"), file("after.json"));
+    std::fs::write(&screen, FORM).unwrap();
+    std::fs::write(&context, r#"{"query":"","other":""}"#).unwrap();
+    std::fs::write(&script, steps.to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_inuit"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"))
+        .args([
+            "render",
+            screen.to_str().unwrap(),
+            "--context",
+            context.to_str().unwrap(),
+            "--font",
+            "fonts/Geist-Regular.ttf",
+            "--script",
+            script.to_str().unwrap(),
+            "--after-tree",
+            after.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let tree = std::fs::read(&after).ok().map(|bytes| serde_json::from_slice(&bytes).unwrap());
+    for path in [screen, context, script, after] {
+        let _ = std::fs::remove_file(path);
+    }
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let lines = String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    (lines, tree)
+}
+
+/// The rectangle of the element a key names, in points, or its value when it
+/// is an input.
+fn element<'a>(tree: &'a Value, key: &str) -> &'a Value {
+    tree["elements"].as_array().unwrap().iter().find(|element| element["key"] == key).unwrap_or_else(|| panic!("no element has the key {key}"))
+}
+
+#[test]
+fn a_script_keeps_the_edit_of_a_field_when_it_moves_to_another() {
+    let (lines, tree) = script(
+        "edits",
+        json!([
+            { "key": "search", "type": "one" },
+            { "key": "other", "type": "two" },
+            { "key": "search", "press": "shift+left" },
+        ]),
+    );
+    let tree = tree.unwrap();
+    assert_eq!(
+        (element(&tree, "search")["text"].clone(), element(&tree, "other")["text"].clone()),
+        (json!("one"), json!("two")),
+        "the edit of the first field is still there after the second was edited"
+    );
+    let changes: Vec<&str> = lines.iter().map(|line| line["change"].as_str().unwrap()).collect();
+    assert_eq!(changes, ["one", "two"], "each edit is reported once, and moving back to the first field is no change: {lines:?}");
+}
+
+#[test]
+fn a_tap_that_names_a_node_by_its_key_reaches_that_node() {
+    // The iOS companion writes a tap with the key of the node and the time it
+    // was made, and a script may leave the type out.
+    let (lines, tree) = script(
+        "taps",
+        json!([{ "type": "tap", "key": "save", "t": 0.1 }, { "key": "save" }, { "type": "tap", "key": "search" }]),
+    );
+    assert_eq!(lines, [
+        json!({ "event": "save", "key": "save", "path": "screen/#0/save", "type": "event" }),
+        json!({ "event": "save", "key": "save", "path": "screen/#0/save", "type": "event" }),
+        json!({ "hit": false, "key": "search", "type": "tap" }),
+    ]);
+    assert!(tree.is_none(), "a tap changes nothing that the screen must be drawn again to show");
+}
+
+#[test]
+fn a_tap_after_an_edit_is_taken_where_the_edit_drew_the_screen() {
+    let long = "a query long enough to wrap over several lines and move the button below it";
+    let rect = |tree: &Value, key: &str| -> [f64; 4] {
+        element(tree, key)["rect"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect::<Vec<_>>().try_into().unwrap()
+    };
+    let [x, y, w, h] = rect(&script("moved", json!([{ "key": "search", "type": long }])).1.unwrap(), "save");
+    let (lines, _) = script(
+        "tap",
+        json!([{ "key": "search", "type": long }, { "x": x + w / 2.0, "y": y + h / 2.0 }]),
+    );
+    assert_eq!(lines[1], json!({ "event": "save", "key": "save", "path": "screen/#0/save", "type": "event" }), "the tap hits the button where the long text moved it: {lines:?}");
+}

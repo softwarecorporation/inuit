@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use inuit_gpu::Source;
 use inuit_core::edit::Move;
-use inuit_window::{Input, Key};
+use inuit_window::{Chord, Field, Input, Key};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSTextInputClient};
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
@@ -35,6 +35,23 @@ impl Frames for OneRect {
 
     fn caret_rect(&self) -> Option<(f32, f32, f32, f32)> {
         self.1
+    }
+}
+
+/// A screen that reports the state of its field to the view, as a screen with
+/// an input does, and notes the input of every frame it is asked for.
+struct WithField(Rc<RefCell<Vec<Asked>>>, Rc<RefCell<Field>>);
+
+impl Frames for WithField {
+    fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(Source<'_>)) -> Result<(), String> {
+        self.0.borrow_mut().push((width, height, scale, input.to_vec()));
+        let rect = [0.0, 0.0, width * scale, height * scale];
+        draw(Source { records: &[DrawRecord::fill(rect, rect, 0x3366ccff)], masks: &[], pictures: &[], marks: &[] });
+        Ok(())
+    }
+
+    fn field(&self) -> Option<Field> {
+        Some(self.1.borrow().clone())
     }
 }
 
@@ -149,11 +166,11 @@ pub(super) fn run() {
             Input::Key(Key::Delete),
             Input::Key(Key::Move { to: Move::Backward, extend: false }),
             Input::Key(Key::Move { to: Move::Backward, extend: true }),
-            Input::Key(Key::Command("cmd+left".into())),
+            Input::Key(Key::Command(Chord::named("cmd+left"))),
             Input::Key(Key::Move { to: Move::Start, extend: false }),
-            Input::Key(Key::Command("shift+cmd+right".into())),
+            Input::Key(Key::Command(Chord::named("shift+cmd+right"))),
             Input::Key(Key::Move { to: Move::End, extend: true }),
-            Input::Key(Key::Command("cmd+a".into())),
+            Input::Key(Key::Command(Chord::named("cmd+a"))),
             Input::Key(Key::SelectAll),
         ],
     ));
@@ -162,7 +179,7 @@ pub(super) fn run() {
     assert!(!window.draw(), "a key that gives nothing draws nothing");
     window.handle(&key(123, &function(0xf702), NSEventModifierFlags::Command.union(NSEventModifierFlags::Shift)));
     shown.push((300.0, 50.0, scale, vec![
-        Input::Key(Key::Command("shift+cmd+left".into())),
+        Input::Key(Key::Command(Chord::named("shift+cmd+left"))),
         Input::Key(Key::Move { to: Move::Start, extend: true }),
     ]));
     assert!(window.draw(), "Command-Shift-Left draws");
@@ -179,7 +196,8 @@ pub(super) fn run() {
     // An input method composes text through the methods the system calls: the
     // text being composed is marked, and the confirmed text replaces it.
     let client = window.text_input();
-    let none = NSRange::new(usize::MAX, 0);
+    // NSNotFound is how the system says that it names no range.
+    let none = NSRange::new(isize::MAX as usize, 0);
     let _ = unsafe {
         client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("ni"), NSRange::new(2, 0), none);
         client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("你好"), NSRange::new(2, 0), none);
@@ -216,4 +234,67 @@ pub(super) fn run() {
     let expected = NSRect { origin: NSPoint { x: content.origin.x + 20.0 / scale, y: content.origin.y + 100.0 - (30.0 + 40.0) / scale }, size: NSSize { width: 2.0 / scale, height: 40.0 / scale } };
     assert!((rect.origin.x - expected.origin.x).abs() < 0.01 && (rect.origin.y - expected.origin.y).abs() < 0.01 && (rect.size.width - expected.size.width).abs() < 0.01 && (rect.size.height - expected.size.height).abs() < 0.01, "caret {rect:?}, expected {expected:?}");
     println!("ok: the caret's rect reaches the input method in screen coordinates");
+
+    // An input method is told what the program reported of its field at the
+    // last frame: its selection and its text, counted in UTF-16 units.
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let reported = Rc::new(RefCell::new(Field { text: "😀abcde".into(), caret: 5, anchor: 2, marked: None }));
+    let window = Window::open(Options { size: (200.0, 100.0), title: "Inuit field test".into() }, Box::new(WithField(Rc::clone(&asked), Rc::clone(&reported)))).unwrap();
+    assert!(window.draw(), "the first draw draws");
+    let client = window.text_input();
+    let text = |range: NSRange| unsafe { client.attributedSubstringForProposedRange_actualRange(range, std::ptr::null_mut()) }.map(|text| text.string().to_string());
+    let mut actual = NSRange::new(usize::MAX, 0);
+    let part = unsafe { client.attributedSubstringForProposedRange_actualRange(NSRange::new(4, 10), &mut actual) }.map(|text| text.string().to_string());
+    assert_eq!((part, actual), (Some("cde".into()), NSRange::new(4, 3)), "a range past the end of the text stops there");
+    assert_eq!(client.selectedRange(), NSRange::new(2, 3), "the selection is in UTF-16 units");
+    assert_eq!(text(NSRange::new(0, 3)), Some("😀a".into()), "positions count UTF-16 units");
+    assert_eq!(text(none), None, "no range is proposed");
+    assert!(!client.hasMarkedText() && client.markedRange() == none, "nothing is composed");
+
+    // A composition is reflected at once, before any frame: over the
+    // selection, then over what was composed, and over a range the system
+    // names in place of the selection.
+    unsafe {
+        client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("你"), NSRange::new(0, 1), none);
+        assert!(client.hasMarkedText() && client.markedRange() == NSRange::new(2, 1) && client.selectedRange() == NSRange::new(2, 1), "the composition is reported before the frame");
+        assert_eq!(text(NSRange::new(2, 1)), Some("你".into()), "the composition is in the text at once");
+        client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("你好"), NSRange::new(2, 0), none);
+        assert!(client.markedRange() == NSRange::new(2, 2) && client.selectedRange() == NSRange::new(4, 0), "a new composition replaces the one before it");
+        assert_eq!(text(NSRange::new(0, 6)), Some("😀你好de".into()));
+        client.insertText_replacementRange(&NSString::from_str("日本"), none);
+        assert!(!client.hasMarkedText() && client.selectedRange() == NSRange::new(4, 0), "confirmed text ends the composition");
+        assert_eq!(text(NSRange::new(0, 6)), Some("😀日本de".into()));
+        client.insertText_replacementRange(&NSString::from_str("X"), NSRange::new(0, 2));
+        assert_eq!(text(NSRange::new(0, 5)), Some("X日本de".into()), "text goes where the system says");
+        assert_eq!(client.selectedRange(), NSRange::new(1, 0));
+        client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("か"), NSRange::new(1, 0), NSRange::new(3, 2));
+        assert!(client.markedRange() == NSRange::new(3, 1) && client.selectedRange() == NSRange::new(4, 0), "a composition goes where the system says");
+        assert_eq!(text(NSRange::new(0, 5)), Some("X日本か".into()));
+        client.unmarkText();
+        assert!(!client.hasMarkedText());
+    }
+    assert!(window.draw(), "the composition draws");
+    let composed = asked.borrow().last().expect("a frame was asked for").3.clone();
+    assert_eq!(composed.len(), 7, "{composed:?}");
+    assert_eq!(composed[0], Input::Marked { text: "你".into(), selected: 0..1 });
+    assert_eq!(composed[1], Input::Marked { text: "你好".into(), selected: 2..2 });
+    assert_eq!(composed[2], Input::Text("日本".into()));
+    assert_eq!(composed[3], Input::Replace { range: 0..2, text: "X".into() }, "a range the system names goes to the program");
+    assert_eq!(composed[4], Input::Select { caret: 5, anchor: 3 }, "the selection moves to the range a composition names");
+    assert_eq!(composed[5], Input::Marked { text: "か".into(), selected: 1..1 });
+    assert_eq!(composed[6], Input::Unmarked);
+
+    // After a frame, what the program reports is what the system is told.
+    *reported.borrow_mut() = Field { text: "ab".into(), caret: 1, anchor: 0, marked: None };
+    window.resize((300.0, 100.0));
+    assert!(window.draw(), "a resize draws");
+    assert_eq!((client.selectedRange(), text(NSRange::new(0, 2))), (NSRange::new(0, 1), Some("ab".into())), "the view tells what the program reported");
+
+    // A key typed through the system's text input comes with NSNotFound as its
+    // replacement range and goes in where the selection is, not at the end.
+    *reported.borrow_mut() = Field { text: "ab".into(), caret: 2, anchor: 0, marked: None };
+    window.resize((310.0, 100.0));
+    assert!(window.draw(), "a resize draws");
+    window.handle(&key(0, "c", NSEventModifierFlags(0)));
+    assert_eq!((client.selectedRange(), text(NSRange::new(0, 3))), (NSRange::new(1, 0), Some("c".into())), "typed text replaces the selection");
 }

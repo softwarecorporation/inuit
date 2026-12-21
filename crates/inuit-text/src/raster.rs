@@ -95,11 +95,10 @@ pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result
         return Ok(Mask { width: 0, height: 0, left: outline.left, top: outline.top, pixels: &[] });
     }
     let count = (outline.width as usize).checked_mul(outline.height as usize).ok_or(Full { needed: usize::MAX })?;
-    let pixels = scratch.alloc_slice::<u8>(count)?;
-    pixels.fill(0);
-    let coverage = scratch.alloc_slice::<f32>(outline.width as usize)?;
-    let crossings = scratch.alloc_slice::<f32>(outline.segments.len())?;
-    let directions = scratch.alloc_slice::<i8>(outline.segments.len())?;
+    let pixels = scratch.filled(count, 0u8)?;
+    let coverage = scratch.filled(outline.width as usize, 0.0f32)?;
+    let crossings = scratch.filled(outline.segments.len(), 0.0f32)?;
+    let directions = scratch.filled(outline.segments.len(), 0i8)?;
     for row in 0..outline.height {
         coverage.fill(0.0);
         for scan in 0..SCANS {
