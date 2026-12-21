@@ -257,7 +257,10 @@ Rover sends: one object, keys sorted, and a new `id` for each.
    [flip sequence](../../crates/inuit-gpu/src/kms.rs) exist. Native driver
    tests, Linux host calls and actual scanout remain.
 4. **Reach phones.** The same screen on iOS and Android, with the platform's
-   own font service beside Inuit's own.
+   own font service beside Inuit's own. A program on a phone reaches Inuit in
+   its own language, directly with Objective-C, Objective-C++ or Kotlin, or
+   through the library of Inauguration for any language, so the view layer of
+   each phone has a plain C interface.
 5. **Serve Space.** A narrow C interface over the core, a payload and its
    manifest are written and built, and Space's packager applies the payload's
    base-relative fixups. Space ran the payload of 2026-12-21 in an x86_64

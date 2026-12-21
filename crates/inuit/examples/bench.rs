@@ -318,15 +318,15 @@ fn improvement(entries: &[serde_json::Value]) -> String {
     let mut revisions: Vec<String> = entries.iter().filter(|entry| entry["screen"] == "companion").filter_map(|entry| entry["revision"].as_str()).map(String::from).collect();
     revisions.sort();
     revisions.dedup();
-    let (left, top, group, bar, width, height) = (70usize, 64usize, 180usize, 26usize, 610usize, 330usize);
+    let (left, top, group, bar, width, height) = (70usize, 64usize, 210usize, 60usize, 720usize, 330usize);
     let baseline = height - 66;
-    let mut svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}' viewBox='0 0 {width} {height}' font-family='system-ui, sans-serif' font-size='13'><title>How the companion screen improved</title><rect width='{width}' height='{height}' fill='#fff'/><text x='16' y='24' font-size='16' font-weight='600'>How drawing the companion screen changed from one revision to the next</text><text x='16' y='43' fill='#666'>Shortest time of at least 20 frames of the companion screen, in microseconds. Each stage is drawn to its own tallest bar.</text>");
+    let mut svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}' viewBox='0 0 {width} {height}' font-family='system-ui, sans-serif' font-size='13'><title>How the companion screen improved</title><rect width='{width}' height='{height}' fill='#fff'/><text x='16' y='24' font-size='16' font-weight='600'>How drawing the companion screen changed from one revision to the next</text><text x='16' y='43' fill='#666'>Shortest of at least 20 frames of the companion screen, in microseconds. Each stage is drawn to its own tallest bar.</text>");
     if revisions.is_empty() {
         return svg + "<text x='16' y='90'>No measurements yet.</text></svg>";
     }
     for (which, revision) in revisions.iter().enumerate() {
         let date = entries.iter().find(|entry| entry["revision"] == revision.as_str()).map_or(String::new(), |entry| day(entry["date"].as_str().unwrap_or("")));
-        svg += &format!("<rect x='{}' y='{}' width='12' height='12' fill='{}'/><text x='{}' y='{}'>{revision} on {date}</text>", left + which * 220, height - 32, shade(which), left + which * 220 + 18, height - 21);
+        svg += &format!("<rect x='{}' y='{}' width='12' height='12' fill='{}'/><text x='{}' y='{}' font-size='12'>{revision} on {date}</text>", left + which * 215, height - 32, shade(which), left + which * 215 + 18, height - 21);
     }
     for (at, stage) in stages.iter().enumerate() {
         let most = revisions.iter().filter_map(|revision| of(stage, revision)).fold(1.0, f64::max);
@@ -336,7 +336,7 @@ fn improvement(entries: &[serde_json::Value]) -> String {
             let tall = (value * scale).max(1.0) as usize;
             let x = left + at * group + which * bar;
             svg += &format!("<rect x='{x}' y='{}' width='{}' height='{tall}' fill='{}'><title>{} {}</title></rect>", baseline - tall, bar - 4, shade(which), escape(stage), escape(&micros(value)));
-            svg += &format!("<text x='{}' y='{}' text-anchor='middle' fill='#333'>{}</text>", x + bar / 2 - 2, baseline - tall - 5, escape(&micros(value)));
+            svg += &format!("<text x='{}' y='{}' text-anchor='middle' fill='#333' font-size='11'>{}</text>", x + bar / 2, baseline - tall - 5, escape(&micros(value)));
         }
         svg += &format!("<text x='{}' y='{}' text-anchor='middle'>{}</text>", left + at * group + revisions.len() * bar / 2, baseline + 18, escape(stage));
     }
