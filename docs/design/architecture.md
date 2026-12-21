@@ -668,8 +668,13 @@ Rover sends: one object, keys sorted, and a new `id` for each.
    [`phones.md`](phones.md) describes. Rover's companion screen and pairing
    screen were drawn in a host app for Mac Catalyst and in a host app on the
    Android emulator, in Geist, and a click, the keys of the keyboard of the
-   emulator and real typing reached the app as event lines. Still to do: run on
-   a phone and in a simulator, and exercise an input method that composes text.
+   emulator and real typing reached the app as event lines. The UI tests of
+   Rover's iPhone companion passed on a simulator with the library built at
+   `496b65a`: they find each field by its label, type into it and press a
+   button. On the Android emulator a keyboard made for a test composed text in
+   a field of Inuit as one for Chinese does: it showed `ni` in the field while
+   composing, and then confirmed `你好` there. Still to do: run on a phone, and
+   compose text on iOS.
 5. **Serve Space.** A narrow C interface over the core, a payload and its
    manifest are written and built, and Space's packager applies the payload's
    base-relative fixups. Space ran the payload of 2026-12-21 in an x86_64
