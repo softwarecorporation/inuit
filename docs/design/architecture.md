@@ -92,7 +92,9 @@ with positions in the same units. The first puts its text in place of a range
 and leaves the caret after it; the second moves the selection and changes no
 text. `Fields` turns each position into a byte offset of the UTF-8 text before
 the pure functions of `inuit_core::edit` run, as it does the other way round
-for `Frames::field`.
+for `Frames::field`. A position inside a character is the start of that
+character. A selection that stays inside the text an input method is composing
+keeps the composition, and one outside it ends the composition.
 
 A frame applies its inputs when it is drawn. The keyboard of a phone asks for
 the text of a field as soon as it has given new text, so a view that cannot
