@@ -197,3 +197,49 @@ fn replacing_a_screen_on_the_same_window_draws_and_handles_taps() {
     Presenter::new(surface).unwrap().retire();
     assert!(Presenter::new(surface).is_err());
 }
+
+#[test]
+fn a_region_of_composition_outside_the_field_commits_at_the_caret() {
+    let mut window = ANativeWindow::default();
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = changes.clone();
+    let mut screen = attach(&raw mut window, 1.0, b"div\n  input #search bind=query w-full h-10\n", Some(&fonts()), move |line| {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        if let Some(change) = event["change"].as_str() {
+            log.borrow_mut().push(change.to_owned());
+        }
+    })
+    .unwrap();
+    screen.set_data(br#"{"query":"abcd"}"#.as_slice()).unwrap();
+    assert!(screen.frame());
+    screen.tap(10.0, 10.0);
+    // The caret stands at the end of the text the data gave, so it moves back two places.
+    screen.key(crate::interface::KEY_LEFT);
+    screen.key(crate::interface::KEY_LEFT);
+    assert!(screen.frame());
+    assert_eq!(screen.selection(), Some(([2, 2], None)));
+
+    // A region that ends before the text begins, and one that begins after it ends, name nothing: the text goes in at the caret.
+    screen.confirm_region(-1, 0, b"X");
+    assert!(screen.frame());
+    screen.confirm_region(9, 12, b"Y");
+    assert!(screen.frame());
+    assert_eq!(*changes.borrow(), ["abXcd", "abXYcd"]);
+    assert_eq!(screen.selection(), Some(([4, 4], None)));
+
+    // A composition that starts in such a region moves the selection nowhere.
+    screen.composing_region(-1, 0);
+    assert!(screen.frame());
+    assert_eq!(screen.selection(), Some(([4, 4], None)));
+
+    // A replacement keeps its ends inside the text, and the keyboard may put the caret where it wants afterwards.
+    screen.replace(1, 4, b"W");
+    assert!(screen.frame());
+    screen.place(2);
+    assert!(screen.frame());
+    assert_eq!(changes.borrow().last().unwrap(), "aWcd");
+    assert_eq!(screen.selection(), Some(([2, 2], None)));
+    screen.replace(9, 12, b"V");
+    assert!(screen.frame());
+    assert_eq!(changes.borrow().last().unwrap(), "aWcdV");
+}

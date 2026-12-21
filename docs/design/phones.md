@@ -223,15 +223,23 @@ screen reader still holds presses nothing. A path is all a control is known by:
 one with another name at the same path is taken for a replacement, and one with
 the same name is not.
 
+A field is named by `label="..."` in its template, as a button is, and without
+one by its placeholder. A text that says the same as the input that follows it
+is not listed: it is the label of that field, which is read once, with the
+field.
+
 - **On iOS** a plain view around the view that draws is an accessibility
   container of UIKit with one element for each control. UIKit takes the view
   that draws, which is a text input, for an element of its own, and an element
   holds no elements. A button has the trait of a button and a text the trait of
   static text; an input carries its value, because UIKit has no trait for a text
   field that an element of this kind can carry. A disabled control is not
-  enabled, which VoiceOver reads as dimmed. Pressing an element starts the frame
-  in which the screen presses the control, and an input that is pressed takes
-  the keyboard, as it does after a tap. VoiceOver is told that the layout changed
+  enabled, which VoiceOver reads as dimmed. The element of the field that has
+  the focus of the keyboard says that it is focused, and the mark follows the
+  focus, so that a test of the interface of the system finds the field that
+  takes the typing. Pressing an element starts the frame in which the screen
+  presses the control, and an input that is pressed takes the keyboard, as it
+  does after a tap. VoiceOver is told that the layout changed
   when a control appears or goes away, and it is told to move to a control that
   the focus comes to. It is told nothing after a frame that changed neither.
 - **On Android** the view has one virtual child for each control, which keeps

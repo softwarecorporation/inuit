@@ -30,6 +30,14 @@ use inuit_window::{Frames, Input, Key};
 /// starts and ends.
 pub type Selection = ([i32; 2], Option<(usize, usize)>);
 
+/// Whether the text at `at` belongs to a control: it lies inside one, or it
+/// says the same as the input that follows it and names it.
+fn belongs(all: &[inuit_window::Control], at: usize) -> bool {
+    let text = &all[at];
+    all.iter().any(|other| other.path != text.path && holds(other.rect, text.rect))
+        || all.get(at + 1).is_some_and(|next| next.role == inuit_core::tree::Role::Input && next.name == text.name)
+}
+
 /// Whether the rectangle `outer` holds the rectangle `inner`, with a point to
 /// spare for the rounding of either.
 fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
@@ -181,6 +189,13 @@ impl Kept {
         Some(([field.caret as i32, field.anchor as i32], field.marked))
     }
 
+    /// A range a keyboard named, in UTF-16 units, with both ends kept inside
+    /// the text of the field that has the focus.
+    fn clipped(&self, start: i32, end: i32) -> std::ops::Range<usize> {
+        let length = self.frames.field().map_or(0, |field| field.text.encode_utf16().count());
+        (start.min(end).max(0) as usize).min(length)..(start.max(end).max(0) as usize).min(length)
+    }
+
     /// What the last drawing holds for the screen reader, as a string of JSON:
     /// an array with one object for each button, input and text, in reading
     /// order, with `path`, `role` as [`inuit::role_name`] spells it, `name`,
@@ -189,13 +204,16 @@ impl Kept {
     ///
     /// A text inside a button or an input is left out: the name of the control
     /// joins the text inside it, and a child of its own would take the touch
-    /// from the control, and pressing it would do nothing.
+    /// from the control, and pressing it would do nothing. A text that says
+    /// the same as the input after it is left out too: it is the label of that
+    /// field, which is read once, with the field.
     pub fn controls(&self) -> String {
         let all = self.frames.accessibility();
         let controls: Vec<serde_json::Value> = all
             .iter()
-            .filter(|control| control.role != inuit_core::tree::Role::Text || !all.iter().any(|other| other.path != control.path && holds(other.rect, control.rect)))
-            .map(|control| {
+            .enumerate()
+            .filter(|(at, control)| control.role != inuit_core::tree::Role::Text || !belongs(all, *at))
+            .map(|(_, control)| {
                 serde_json::json!({
                     "path": control.path,
                     "role": inuit::role_name(control.role),
@@ -265,17 +283,35 @@ impl Screen {
         self.kept.scroll(x, y, dx, dy);
     }
 
-    /// A correction names its own range in UTF-16 units, independent of the selection.
+    /// A correction names its own range in UTF-16 units, independent of the selection. The ends of the range are kept inside the text of the field.
     pub fn replace(&mut self, start: i32, end: i32, text: &[u8]) {
         let Ok(text) = std::str::from_utf8(text) else { return };
-        let range = start.min(end).max(0) as usize..start.max(end).max(0) as usize;
-        self.kept.push(Input::Replace { range, text: text.to_owned() });
+        self.kept.push(Input::Replace { range: self.kept.clipped(start, end), text: text.to_owned() });
     }
 
-    /// Start a new composition over a region of existing text.
+    /// Confirms text over a region of composition that the keyboard named before it gave the text. Android keeps the ends of such a region inside the text, and a region that has no length after that is no region: the text then goes in at the caret, as text committed with no region does.
+    pub fn confirm_region(&mut self, start: i32, end: i32, text: &[u8]) {
+        let Ok(text) = std::str::from_utf8(text) else { return };
+        let range = self.kept.clipped(start, end);
+        if start != end && range.is_empty() {
+            self.kept.text(text.as_bytes());
+        } else {
+            self.kept.push(Input::Replace { range, text: text.to_owned() });
+        }
+    }
+
+    /// Starts a composition over a region of the text of the field, as the keyboard asks before it composes. A region that has no length once its ends are kept inside the text moves the selection nowhere.
     pub fn composing_region(&mut self, start: i32, end: i32) {
         self.unmark();
-        self.kept.push(Input::Select { anchor: start.max(0) as usize, caret: end.max(0) as usize });
+        let range = self.kept.clipped(start, end);
+        if !range.is_empty() {
+            self.kept.push(Input::Select { anchor: range.start, caret: range.end });
+        }
+    }
+
+    /// Puts the caret of the field at a place in UTF-16 units from the start of its text.
+    pub fn place(&mut self, caret: i32) {
+        self.kept.push(Input::Select { caret: caret.max(0) as usize, anchor: caret.max(0) as usize });
     }
 
     /// Text that the keyboard or an input method confirmed.
@@ -464,23 +500,28 @@ mod tests {
         kept.frames.frame(390., 760., 2., &[], &mut |_| {}).unwrap();
         let list = serde_json::from_str::<serde_json::Value>(&kept.controls()).unwrap();
         let list = list.as_array().unwrap();
-        let read = |at: usize, field: &str| list[at][field].clone();
+        let read = |path: &str, field: &str| {
+            let control = list.iter().find(|control| control["path"] == path).unwrap_or_else(|| panic!("no control at {path}"));
+            control[field].clone()
+        };
         let paths = |role: &str| {
             list.iter()
                 .filter(|control| control["role"] == role)
                 .map(|control| control["path"].as_str().unwrap().to_owned())
                 .collect::<Vec<_>>()
         };
-        // Every button, input and text outside a control is listed, and a text inside one is not.
+        // Every button, input and text outside a control is listed. A text inside one is not, and a text that is the label of the input after it is not either.
         assert_eq!(paths("input"), ["screen/#0/#0/#4", "screen/#0/#0/#6"]);
         assert_eq!(paths("button"), ["screen/#0/#0/#7", "screen/#0/#0/#8"]);
-        assert_eq!(paths("text"), ["screen/#0/#0/#0", "screen/#0/#0/#1", "screen/#0/#0/#2", "screen/#0/#0/#3", "screen/#0/#0/#5"]);
-        // The name of a button joins the text inside it, and an input is named by its placeholder.
-        assert_eq!(read(7, "name"), "Pair Check Atlas's code and pair");
-        assert!(read(4, "name").as_str().unwrap().starts_with("192.168.1.5"));
-        assert_eq!(read(4, "focused"), true);
-        assert_eq!(read(4, "value"), "");
-        assert_eq!((read(4, "rect").as_array().unwrap().len(), read(6, "disabled").as_bool()), (4, Some(false)));
+        assert_eq!(paths("text"), ["screen/#0/#0/#0", "screen/#0/#0/#1", "screen/#0/#0/#2"]);
+        // The name of a button joins the text inside it, and an input is named by its label.
+        assert_eq!(read("screen/#0/#0/#7", "name"), "Pair Add to the menu");
+        assert_eq!(read("screen/#0/#0/#4", "name"), "Tea");
+        assert_eq!(read("screen/#0/#0/#6", "name"), "Dessert");
+        assert_eq!(read("screen/#0/#0/#4", "focused"), true);
+        assert_eq!(read("screen/#0/#0/#4", "value"), "");
+        assert_eq!(read("screen/#0/#0/#4", "rect").as_array().unwrap().len(), 4);
+        assert_eq!(read("screen/#0/#0/#6", "disabled"), false);
 
         // A text, a control that is gone and a control that is disabled are not pressed.
         assert!(!kept.activate("screen/#0/#0/#0"));
@@ -492,7 +533,8 @@ mod tests {
         kept.set_data(br#"{"status":"Draft menu for Saturday","tea":"","dessert":"","pairing":true,"buttonTitle":"Pair"}"#).unwrap();
         kept.frames.frame(390., 760., 2., &[], &mut |_| {}).unwrap();
         let list = serde_json::from_str::<serde_json::Value>(&kept.controls()).unwrap();
-        assert_eq!(list[7]["disabled"], true);
+        assert_eq!(list[5]["path"], "screen/#0/#0/#7");
+        assert_eq!(list[5]["disabled"], true);
         assert!(!kept.activate("screen/#0/#0/#7"));
         assert!(lines.borrow().is_empty());
     }
