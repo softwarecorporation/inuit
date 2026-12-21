@@ -22,7 +22,8 @@ row links to.
 | [The kernel's graphics interface](../research/linux-drm-compositors.md) | DRM and KMS, read through Smithay and wlroots | MIT for both compositors | Buffers shared as DMA-BUF and put on screen by KMS | Not applicable | No |
 | [WebRender](../research/supporting-crates-drawing.md) | Firefox's renderer | MPL-2.0 | The graphics processor, from tiles and a graph of render tasks | A C++ fallback (SWGL) | No |
 | [Vello's sparse strips](../research/vello-sparse-strips.md) | One encoding of a scene for two painters | Apache-2.0 OR MIT | A compute shader | Yes, `vello_cpu` | Yes, `vello_cpu`, `vello_common` and `glifo` with `libm` |
-| [Impeller](../research/impeller.md) | Flutter's renderer | BSD-3-Clause | Metal, Vulkan and OpenGL, with shaders compiled ahead of time | For some paths | Not established |
+| [Impeller](../research/impeller.md) | Flutter's renderer | BSD-3-Clause | Metal, Vulkan and OpenGL, with shaders compiled ahead of time | No | No |
+| [Rive Renderer](../research/rive-renderer.md) | A vector renderer that fills many paths in one pass | MIT | The graphics processor, with a coverage count kept for each pixel | No | No |
 | [Clay](../research/clay.md) | A layout library in C | zlib/libpng | Nothing: it writes flat render commands | Not applicable | Yes |
 | [Ghostty](../research/ghostty.md) | A terminal emulator in Zig | MIT | Thin Metal and OpenGL backends from a shared renderer | No | No |
 | [Slug](../research/slug.md) | A text renderer for the graphics processor | Proprietary; reference shaders MIT or Apache-2.0 | Curves evaluated in the fragment shader | No | Not applicable |
@@ -61,4 +62,4 @@ row links to.
 
 ## Not in the table
 
-The study of the Rive Renderer is being written and will be added to this table.
+None. Every study listed under `docs/research/` has a row here.

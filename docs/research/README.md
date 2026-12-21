@@ -25,6 +25,6 @@ Each study describes how a renderer draws, handles text and layout, structures i
 | Slug | https://github.com/EricLengyel/Slug and its documentation | `slug.md` |
 | Supporting crates for drawing | wgpu, Vello, WebRender, tiny-skia and AccessKit | `supporting-crates-drawing.md` |
 | Supporting crates and toolkits | Xilem, Taffy, Parley, Fontique, Slint, Iced and Makepad | `supporting-crates-toolkits.md` |
-| Rive Renderer | `pls` in https://github.com/rive-app/rive-runtime | being written |
+| Rive Renderer | `pls` in https://github.com/rive-app/rive-runtime | `rive-renderer.md` |
 
 The companion screen of Rover as a fixture for any renderer is described in `rune.md` under "Fixture". The fixture itself stays in Rover's checkout.
