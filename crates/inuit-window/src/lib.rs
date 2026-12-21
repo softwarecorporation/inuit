@@ -65,6 +65,11 @@ pub enum Input {
 
 /// What a program does when its window needs a frame.
 pub trait Frames {
+    /// True when the host queued a change without a resize or input event.
+    fn needs_frame(&self) -> bool {
+        false
+    }
+
     /// Gives the drawing records of the screen at a size to `draw`.
     ///
     /// `width` and `height` are in points, and `scale` is device pixels per

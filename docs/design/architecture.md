@@ -35,6 +35,14 @@ standalone window. Its bounds and the window's backing scale determine frame
 size. A main-run-loop timer checks for input and size changes, and detaching
 invalidates the timer and removes only the child. Only the standalone window
 terminates the application on Escape.
+
+`ScreenFrames` lowers the template once. Its `ScreenHandle` compares data
+bytes before parsing, and queues a changed object for the next frame. The
+view checks `Frames::needs_frame` even when no input arrived. Callbacks can
+therefore update data without borrowing the renderer during drawing. A host
+that echoes a field's confirmed text keeps its selection and composition.
+The callback and headless script share the change, tap and command lines.
+
 A guest calls the core through `inuit-abi`. The crate `inuit-payload` packs it
 as one static library, and `scripts/inuit-payload.sh` turns that into a flat
 payload with a manifest. The payload needs nothing from outside: it has no

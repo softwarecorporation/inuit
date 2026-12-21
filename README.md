@@ -234,6 +234,14 @@ content view. Keep the returned view, call `set_frame(rect)` in the parent's
 points when it resizes, and `detach()` when the panel closes. The view takes
 keyboard focus and the first bound field accepts typing immediately.
 
+Before attaching, keep `let handle = screen.handle();` and pass
+`Box::new(screen.on_event(callback))` to `attach`. Each call receives one
+JSON object as `&str`, without a trailing newline. Changes and taps use the
+headless lines. Enter, Escape, Tab and the up and down arrows give lines like
+`{"key":"enter","type":"key"}`. Replay one with `{"press":"enter"}`.
+Call `handle.set_data(bytes)` with a replacement JSON object. Identical
+bytes return `Ok(false)` without parsing the data or requesting a frame.
+
 ## Consumers
 
 - **Atlas** uses Inuit for its screens on desktops and phones.

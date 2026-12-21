@@ -67,6 +67,19 @@ impl Fields {
         self.focused.as_ref().map(|focused| focused.key.as_str())
     }
 
+    /// A host may echo a change while updating the results. Keep the caret
+    /// and marked text unless it actually replaced the bound value.
+    pub(crate) fn sync(&mut self, node: Option<&inuit_core::Node<'_>>) -> bool {
+        if let (Some(field), Some(node)) = (&self.focused, node) {
+            let text = if node.muted { "" } else { node.text };
+            if field.bind != node.bind || field.confirmed != text {
+                self.focused = None;
+            }
+        }
+        self.focus_node(node);
+        self.focused.is_some()
+    }
+
     /// Gives the focus to the input a point of the screen is on, or takes it
     /// from every input when the point is on none or on one that is bound to
     /// nothing. Says whether the focus changed, so the caller knows to draw.
@@ -236,7 +249,7 @@ fn fields_of(context: &mut Value) -> Option<&mut serde_json::Map<String, Value>>
     if !inuit.is_object() {
         *inuit = json!({ "fields": {} });
     }
-    inuit.get_mut("fields").and_then(Value::as_object_mut)
+    inuit.as_object_mut()?.entry("fields").or_insert_with(|| json!({})).as_object_mut()
 }
 
 /// The byte offset in `text` of the `units`-th UTF-16 unit of it, or the end of
@@ -300,6 +313,22 @@ fn set_path(context: &mut Value, binding: &str, value: Value) {
 /// `id` that is new for each message.
 pub fn change_line(change: &Change, id: &str) -> Value {
     json!({ "type": "change", "change": change.value, "key": change.key, "path": change.path, "id": id })
+}
+
+/// Commands that belong to the host rather than the text editor.
+const COMMANDS: [(&str, Key); 5] = [
+    ("enter", Key::Enter), ("escape", Key::Escape), ("tab", Key::Tab),
+    ("up", Key::Up), ("down", Key::Down),
+];
+
+pub fn command_line(name: &str) -> Option<Value> {
+    let (_, key) = COMMANDS.iter().find(|(command, _)| *command == name)?;
+    key_line(*key)
+}
+
+pub(crate) fn key_line(key: Key) -> Option<Value> {
+    let (name, _) = COMMANDS.iter().find(|(_, command)| *command == key)?;
+    Some(json!({ "type": "key", "key": name }))
 }
 
 /// Replays one step of a script that types into a field, and gives the change

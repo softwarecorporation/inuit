@@ -506,7 +506,7 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     }
     // A click or a key is answered on a screen that was just made.
     let input = std::mem::take(&mut app.shared.borrow_mut().input);
-    if !app.dirty && input.is_empty() {
+    if !app.dirty && input.is_empty() && !app.frames.needs_frame() {
         return false;
     }
     app.dirty = false;
