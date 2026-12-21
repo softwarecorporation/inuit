@@ -152,8 +152,8 @@ A screen written in `.crepus` therefore reaches a Rune window by one of two road
 
 ## Inuit
 
-Inuit would be a subproject of Inauguration under `apps/inuit/`, beside
-`in-sample` and `icore-sample`. I did not create it and did not edit Inauguration.
+Inuit reads `.inui` files in the Crepus format. Its software renderer must
+also work in a freestanding guest without a GPU.
 
 ### What to borrow from Rune
 
@@ -217,29 +217,30 @@ license strings from crates.io on 2026-12-21.
 All of these licenses are permissive. None requires code that links them to be
 published.
 
-### A first milestone
+### Building without an operating system
 
-Draw the companion screen on macOS from `CompanionScreen.crepus` and
-`screen.jsonl`, in a window and headlessly.
+Space needs Inuit's layout, scene and software drawing to build with `alloc`
+only and without a GPU. I read Rune's crates at the pinned revision for that.
 
-The renderer needs seven kinds of node: column, row, text, box, spacer, scroll
-and button. It needs row and column layout with a gap and padding, text in the
-system font that can wrap and can break inside a long word, rounded boxes with a
-fill and a border, hit testing, and one event: a press that hands a string to
-the app. It needs three commands: `--snap` for a picture, `--tree` for the
-element tree, and `--script` for scripted taps.
+| Crate | Standard library today | What a port would touch |
+| --- | --- | --- |
+| `rune-alloc` | Not used. `no_std` with `alloc` | Nothing |
+| `rune-json` | Not used. `no_std` with `alloc` | Nothing |
+| `rune-layout` | Used | `Rc`, `HashSet`, `OnceLock`, atomics and `panic`, in a handful of places |
+| `rune-justify` | Used in two calls, both in a timing routine | A clock and `black_box` |
+| `rune-rand` | Used in one place | One conversion to `io::Error` |
+| `rune-motion` | Used in 11 files | Many places |
+| `rune-paint` | Used in 10 files | Many places |
+| `rune-core` | Used in 74 files | Many places |
 
-The milestone is done when:
+I did not try any of these ports. `procwatch`, which several Rune crates depend
+on, watches a host process and is not for a guest.
 
-- The picture shows the title, the subtitle and five rows, each with a label and
-  the kind of action as its tag.
-- A scripted tap on the second row prints the same JSON line as the SwiftUI app,
-  apart from a new `id`.
-- The tree has no warnings, and the long JSON line stays inside its box.
-- A CPU painter alone draws the same picture, with no GPU.
+### Fixture
 
-For comparison, the Rune version needed 196 lines of app code and drew the
-screen as 26 layout nodes and 384 draw records.
+For a repeatable comparison, use Inuit's [example](../../examples/companion/)
+and [input](../../examples/companion/screen.jsonl). Compare the element tree,
+the picture and the event from a scripted tap before comparing frame times.
 
 ### How `.crepus` would target it
 
