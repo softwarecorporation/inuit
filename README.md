@@ -236,10 +236,13 @@ The library for a phone is built for its targets and packed with its header:
 ```sh
 # iOS and Mac Catalyst, as one XCFramework in target/Inuit.xcframework
 sh scripts/inuit-apple.sh
+
+# Android, as libinuit_android.so for three ABIs in target/inuit-android
+sh scripts/inuit-android.sh
 ```
 
 [`docs/design/phones.md`](docs/design/phones.md) says what an Xcode project
-does with it, and what a program on each phone calls.
+and an Android project do with them, and what a program on each phone calls.
 
 ## Drawing inside an AppKit panel
 

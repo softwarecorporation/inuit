@@ -161,7 +161,10 @@ the last frame.
 - On Android a view must be written in Kotlin, so `InuitView` is the text input.
   Its `InputConnection` commits text and composing text to Inuit, and after each
   frame it tells the input method where the caret and the selection are. The
-  keyboard comes up by the same rule as on iOS.
+  keyboard comes up by the same rule as on iOS. A key of a hardware keyboard
+  goes to the input method first; a key the input method leaves is read by the
+  view, which commits its character when it is released or forwards it as a key
+  when it is pressed.
 
 ## How fonts are found
 
@@ -230,9 +233,23 @@ sh scripts/inuit-android.sh [folder]
 ```
 
 The script builds `inuit-android` as `libinuit_android.so` for `arm64-v8a`,
-`armeabi-v7a` and `x86_64` with the linkers of the Android NDK. An Android
-project puts the folder of the script into `jniLibs` and adds `InuitView.kt` to
-its module. Gradle does the rest.
+`armeabi-v7a` and `x86_64` with the linkers of the Android NDK. By default the
+folder is `target/inuit-android`. The toolchain must have the three targets
+installed:
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+```
+
+The NDK is found in the Android SDK; set `ANDROID_NDK` to its root when it is
+elsewhere. An Android project puts the folder of the script into `jniLibs` and
+adds `InuitView.kt` to its module. Gradle does the rest. The host app under
+`examples/phone/android` does this. It has no Gradle wrapper of its own, so it
+is built with Gradle 8.10 and JDK 17:
+
+```sh
+gradle -p examples/phone/android :app:assembleDebug
+```
 
 ## What was checked, and what was not
 
