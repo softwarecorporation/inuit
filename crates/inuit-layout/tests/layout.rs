@@ -206,4 +206,28 @@ fn a_tag_with_no_room_in_a_row_moves_whole_to_its_own_line() {
     assert!((middle(tag) - middle(label)).abs() < 0.01, "on the label's line: {:?} {:?}", label.rect, tag.rect);
     assert!(spacer.rect.w > 30.0, "{:?}", spacer.rect);
     assert!((tag.rect.right() - 334.0).abs() < 0.01, "{:?}", tag.rect);
+    }
+
+    #[test]
+fn an_input_places_its_caret_after_a_character_and_keeps_it_in_view() {
+    let ir = r##"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search","style":{"width":80.0}}]}"##;
+    let Some((_, layout)) = laid(ir, r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2,"anchor":0,"marked":[0,2]}}}}"##, 200.0, 60.0) else { return };
+    let input = layout.nodes[1];
+    let caret = input.caret.expect("the context says where the caret is");
+    let width = |text: &str| laid(ir, &format!(r#"{{"query":"{text}"}}"#), 200.0, 60.0).unwrap().1.nodes[1].text.unwrap().width;
+    assert!((caret.anchor_x - 12.0).abs() < 0.01 && (caret.x - 12.0 - width("fi")).abs() < 0.5, "the selection starts at the padding and the caret follows the second character: {caret:?}");
+    assert_eq!(caret.marked, Some((12.0, caret.x)), "the text being composed runs from the start to the caret");
+    assert!((caret.top - 8.0).abs() < 0.01 && caret.bottom > caret.top, "the caret is as tall as the line: {caret:?}");
+    assert!((input.text_origin.0 - 12.0).abs() < 0.01, "a text that fits is not shifted: {:?}", input.text_origin);
+
+    // A text wider than the field is shifted so that the caret stays at its right edge.
+    let Some((_, layout)) = laid(ir, r##"{"query":"a query much longer than the field","inuit":{"fields":{"#0":{"caret":35}}}}"##, 200.0, 60.0) else { return };
+    let input = layout.nodes[1];
+    let caret = input.caret.unwrap();
+    assert!(input.text.unwrap().width > 56.0, "the text does not fit");
+    assert!((caret.x - 68.0).abs() < 0.01, "the caret is at the right edge inside the padding: {caret:?}");
+    assert!(input.text_origin.0 < 12.0, "the text is shifted left to bring the caret into view: {:?}", input.text_origin);
+    assert_eq!(caret.marked, None);
+    let Some((_, layout)) = laid(ir, r#"{"query":"files"}"#, 200.0, 60.0) else { return };
+    assert_eq!(layout.nodes[1].caret, None, "an input without a state in the context has no caret");
 }

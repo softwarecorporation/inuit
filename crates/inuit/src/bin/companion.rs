@@ -39,17 +39,6 @@ fn value(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|arg| arg == flag).and_then(|at| args.get(at + 1)).map(|value| value.trim_matches('"').to_string())
 }
 
-/// A new identifier for a message: four random words in the shape of a UUID.
-fn new_id() -> Result<String, String> {
-    use std::io::Read;
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes)).map_err(|error| error.to_string())?;
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let text: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(format!("{}-{}-{}-{}-{}", &text[..8], &text[8..12], &text[12..16], &text[16..20], &text[20..]))
-}
-
 /// What Rover sent, turned into what the screen reads.
 ///
 /// This is what the iOS companion's model does: the first headline is the
@@ -113,7 +102,7 @@ fn run(args: &[String]) -> Result<(), String> {
         let event = frame.screen.node(button).map(|node| node.event).unwrap_or("");
         let Some(id) = event.strip_prefix("choose:").and_then(|id| id.parse::<usize>().ok()) else { continue };
         let action = controls.get(id).cloned().ok_or("no action has that id")?;
-        let message = json!({ "action": action, "id": args.id.clone().unwrap_or(new_id()?), "type": "action" });
+        let message = json!({ "action": action, "id": args.id.clone().unwrap_or(inuit::new_id()?), "type": "action" });
         let line = serde_json::to_string(&message).map_err(|error| error.to_string())?;
         println!("{line}");
         context["log"] = json!([{ "caption": "Sent", "json": line }]);

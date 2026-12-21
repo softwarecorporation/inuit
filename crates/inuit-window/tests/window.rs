@@ -1,5 +1,6 @@
-//! A window hands a click to the screen as a tap, draws again when its size
-//! changes, and draws nothing when nothing changed.
+//! A window hands a click to the screen as a tap, a key to the view that is the
+//! first responder and what a person types to the program as input, draws again
+//! when its size changes, and draws nothing when nothing changed.
 //!
 //! This test has a main of its own, so that it runs on the main thread, where
 //! AppKit makes windows.
@@ -8,32 +9,39 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use inuit_gpu::Source;
+use inuit_core::edit::Move;
+use inuit_window::{Input, Key};
 use objc2::rc::Retained;
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSTextInputClient};
+use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
 use inuit_scene::DrawRecord;
 use inuit_window::{Frames, Options, Window};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
-use objc2_foundation::NSPoint;
 
-/// The size and the tap each frame was asked with: width, height and scale
-/// in the units the window passes, and the tap in device pixels.
-type Asked = (f32, f32, f32, Option<(f32, f32)>);
+/// The size and the input each frame was asked with: width, height and scale in
+/// the units the window passes, and the input in the order it came.
+type Asked = (f32, f32, f32, Vec<Input>);
 
 /// A screen that is one rectangle over all of it. It notes every frame it is
-/// asked for.
-struct OneRect(Rc<RefCell<Vec<Asked>>>);
+/// asked for, and where it says its caret is.
+struct OneRect(Rc<RefCell<Vec<Asked>>>, Option<(f32, f32, f32, f32)>);
 
 impl Frames for OneRect {
-    fn frame(&mut self, width: f32, height: f32, scale: f32, tap: Option<(f32, f32)>, draw: &mut dyn FnMut(Source<'_>)) -> Result<(), String> {
-        self.0.borrow_mut().push((width, height, scale, tap));
+    fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(Source<'_>)) -> Result<(), String> {
+        self.0.borrow_mut().push((width, height, scale, input.to_vec()));
         let rect = [0.0, 0.0, width * scale, height * scale];
         draw(Source { records: &[DrawRecord::fill(rect, rect, 0x3366ccff)], masks: &[], pictures: &[], marks: &[] });
         Ok(())
     }
+
+    fn caret_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        self.1
+    }
 }
 
 /// Ends the test when the screen was not asked for the frames expected.
-fn check(what: &str, asked: &[Asked], shown: &[Asked]) {
-    if asked == shown {
+fn check(what: &str, asked: &[Asked], shown: &[(f32, f32, f32, Vec<Input>)]) {
+    let same = asked.len() == shown.len() && asked.iter().zip(shown).all(|(asked, shown)| asked.0 == shown.0 && asked.1 == shown.1 && asked.2 == shown.2 && asked.3 == shown.3);
+    if same {
         println!("ok: {what}");
     } else {
         eprintln!("failed: {what}\n  asked for: {asked:?}\n  expected: {shown:?}");
@@ -57,9 +65,33 @@ fn click(x: f64, y: f64) -> Retained<NSEvent> {
     .expect("AppKit makes a mouse event")
 }
 
+/// A key event as AppKit makes it for a key of the keyboard: the key code, the
+/// characters it gives, and the modifier flags held with it.
+fn key(code: u16, characters: &str, flags: NSEventModifierFlags) -> Retained<NSEvent> {
+    let characters = NSString::from_str(characters);
+    NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown,
+        NSPoint { x: 0.0, y: 0.0 },
+        flags,
+        0.0,
+        0,
+        None,
+        &characters,
+        &characters,
+        false,
+        code,
+    )
+    .expect("AppKit makes a key event")
+}
+
+/// The characters of a function key, as AppKit gives them in an event.
+fn function(key: u32) -> String {
+    char::from_u32(key).unwrap().to_string()
+}
+
 fn main() {
     let asked = Rc::new(RefCell::new(Vec::new()));
-    let window = Window::open(Options { size: (200.0, 100.0), title: "Inuit window test".into() }, Box::new(OneRect(Rc::clone(&asked))));
+    let window = Window::open(Options { size: (200.0, 100.0), title: "Inuit window test".into() }, Box::new(OneRect(Rc::clone(&asked), None)));
     let window = match window {
         Ok(window) => window,
         Err(message) => {
@@ -68,10 +100,10 @@ fn main() {
         }
     };
     let scale = window.scale();
-    let mut shown = Vec::new();
+    let mut shown: Vec<(f32, f32, f32, Vec<Input>)> = Vec::new();
 
     // The first draw lays the screen out at the size of the window.
-    shown.push((200.0, 100.0, scale, None));
+    shown.push((200.0, 100.0, scale, vec![]));
     assert!(window.draw(), "the first draw draws");
     check("the first draw is asked for at the size of the window", &asked.borrow(), &shown);
 
@@ -82,13 +114,88 @@ fn main() {
     // A click at (20, 40) in the window is 40 points below the top of the
     // content, and reaches the screen in device pixels.
     window.handle(&click(20.0, 40.0));
-    shown.push((200.0, 100.0, scale, Some((20.0 * scale, 60.0 * scale))));
+    shown.push((200.0, 100.0, scale, vec![Input::Tap(20.0 * scale, 60.0 * scale)]));
     assert!(window.draw(), "a click draws");
     check("a click reaches the screen as a tap at the same place", &asked.borrow(), &shown);
 
     // A resize lays the screen out again at the new size.
     window.resize((300.0, 50.0));
-    shown.push((300.0, 50.0, scale, None));
+    shown.push((300.0, 50.0, scale, vec![]));
     assert!(window.draw(), "a resize draws");
     check("a resize asks for the screen at the new size", &asked.borrow(), &shown);
+
+    // Keys reach the view as the first responder gets them: a letter is text,
+    // Backspace and the arrows are commands of the system's key bindings, and
+    // Command-A is read here because the window has no Edit menu.
+    window.handle(&key(0, "a", NSEventModifierFlags(0)));
+    window.handle(&key(51, "\u{8}", NSEventModifierFlags(0)));
+    window.handle(&key(117, &function(0xf728), NSEventModifierFlags(0)));
+    window.handle(&key(123, &function(0xf702), NSEventModifierFlags(0)));
+    window.handle(&key(123, &function(0xf702), NSEventModifierFlags::Shift));
+    window.handle(&key(123, &function(0xf702), NSEventModifierFlags::Command));
+    window.handle(&key(124, &function(0xf703), NSEventModifierFlags::Shift.union(NSEventModifierFlags::Command)));
+    window.handle(&key(0, "a", NSEventModifierFlags::Command));
+    shown.push((
+        300.0,
+        50.0,
+        scale,
+        vec![
+            Input::Text("a".into()),
+            Input::Key(Key::Backspace),
+            Input::Key(Key::Delete),
+            Input::Key(Key::Move { to: Move::Backward, extend: false }),
+            Input::Key(Key::Move { to: Move::Backward, extend: true }),
+            Input::Key(Key::Move { to: Move::Start, extend: false }),
+            Input::Key(Key::Move { to: Move::End, extend: true }),
+            Input::Key(Key::SelectAll),
+        ],
+    ));
+    assert!(window.draw(), "keys draw");
+    check("keys reach the program as text and as moves of the caret", &asked.borrow(), &shown);
+    assert!(!window.draw(), "a key that gives nothing draws nothing");
+    window.handle(&key(123, &function(0xf702), NSEventModifierFlags::Command.union(NSEventModifierFlags::Shift)));
+    shown.push((300.0, 50.0, scale, vec![Input::Key(Key::Move { to: Move::Start, extend: true })]));
+    assert!(window.draw(), "Command-Shift-Left draws");
+    check("Command with an arrow moves the caret to an end of the text, and Shift extends the selection", &asked.borrow(), &shown);
+
+    // An input method composes text through the methods the system calls: the
+    // text being composed is marked, and the confirmed text replaces it.
+    let client = window.text_input();
+    let none = NSRange::new(usize::MAX, 0);
+    let _ = unsafe {
+        client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("ni"), NSRange::new(2, 0), none);
+        client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("你好"), NSRange::new(2, 0), none);
+        client.insertText_replacementRange(&NSString::from_str("你好"), none);
+        client.unmarkText();
+    };
+    shown.push((
+        300.0,
+        50.0,
+        scale,
+        vec![
+            Input::Marked { text: "ni".into(), selected: 2..2 },
+            Input::Marked { text: "你好".into(), selected: 2..2 },
+            Input::Text("你好".into()),
+            Input::Unmarked,
+        ],
+    ));
+    assert!(window.draw(), "marked text draws");
+    check("an input method's marked text and confirmed text reach the program", &asked.borrow(), &shown);
+
+    // A screen that says where its caret is has it told back to the view, so
+    // that an input method can place its candidates. The rect comes back in the
+    // coordinates of the screen: from its bottom left corner, with y going up.
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let window = Window::open(Options { size: (200.0, 100.0), title: "Inuit caret test".into() }, Box::new(OneRect(Rc::clone(&asked), Some((20.0, 30.0, 2.0, 40.0))))).unwrap();
+    assert!(window.draw(), "the first draw draws");
+    let scale = window.scale() as f64;
+    let client = window.text_input();
+    let rect = unsafe { client.firstRectForCharacterRange_actualRange(none, std::ptr::null_mut()) };
+    let ns_window = client.window().expect("the view is in a window");
+    let content = ns_window.contentRectForFrameRect(ns_window.frame());
+    // The caret is 10 points in from the left of the content and 15 points
+    // below its top, 1 point wide and 20 points tall.
+    let expected = NSRect { origin: NSPoint { x: content.origin.x + 20.0 / scale, y: content.origin.y + 100.0 - (30.0 + 40.0) / scale }, size: NSSize { width: 2.0 / scale, height: 40.0 / scale } };
+    assert!((rect.origin.x - expected.origin.x).abs() < 0.01 && (rect.origin.y - expected.origin.y).abs() < 0.01 && (rect.size.width - expected.size.width).abs() < 0.01 && (rect.size.height - expected.size.height).abs() < 0.01, "caret {rect:?}, expected {expected:?}");
+    println!("ok: the caret's rect reaches the input method in screen coordinates");
 }

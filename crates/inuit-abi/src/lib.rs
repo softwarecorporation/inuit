@@ -18,6 +18,15 @@
 //! failing, and says which node it refused and how much working memory it
 //! needed. Nothing unwinds.
 //!
+//! The guest keeps the state of the fields it draws, and edits their text with
+//! [`inuit_edit`], which changes the text of one field as the keyboard would.
+//! The caret and the selection reach the screen through the context, as
+//! [`inuit_core::tree::Caret`] says, so [`inuit_render`] takes nothing more.
+//!
+//! The function follows the rules of the core: it returns a code instead of
+//! failing, and it says which node it refused and how much working memory it
+//! needed. It does not unwind.
+//!
 //! All pointers are raw, so this is the one crate of the core with `unsafe`.
 //! Each unsafe block checks a pointer before it is followed.
 
@@ -27,8 +36,9 @@
 #![allow(unsafe_code)]
 #![warn(clippy::indexing_slicing, clippy::unwrap_used)]
 
+use inuit_core::edit::{delete_backward, delete_forward, insert, move_caret, select_all, Field, Move};
 use inuit_core::scratch::{Full, Scratch};
-use inuit_core::tree::{ReadError, ROOT};
+use inuit_core::tree::{ReadError, Selection, ROOT};
 use inuit_core::read_view_ir;
 use inuit_layout::layout;
 use inuit_scene::{build, DrawRecord, ImageSource};
@@ -101,6 +111,167 @@ pub struct RenderReport {
     pub records: u32,
     /// How many warnings the screen and its layout have.
     pub warnings: u32,
+}
+
+/// What [`inuit_edit`] is asked to do.
+pub mod edit {
+    /// Put text in place of the selection, or at the caret when nothing is
+    /// selected.
+    pub const INSERT: u32 = 1;
+    /// Remove the selection, or when nothing is selected the character before
+    /// the caret.
+    pub const DELETE_BACKWARD: u32 = 2;
+    /// Remove the selection, or when nothing is selected the character at the
+    /// caret.
+    pub const DELETE_FORWARD: u32 = 3;
+    /// Move the caret one character back.
+    pub const MOVE_BACKWARD: u32 = 4;
+    /// Move the caret one character forward.
+    pub const MOVE_FORWARD: u32 = 5;
+    /// Move the caret to the start of the text.
+    pub const MOVE_TO_START: u32 = 6;
+    /// Move the caret to the end of the text.
+    pub const MOVE_TO_END: u32 = 7;
+    /// Select all the text.
+    pub const SELECT_ALL: u32 = 8;
+}
+
+/// What the caller gives to [`inuit_edit`].
+///
+/// The structure has the layout of a C structure. Every length is in bytes, and
+/// every position is a byte offset in the text that starts a character.
+#[repr(C)]
+pub struct EditRequest {
+    /// The text of the field, as UTF-8, and how many bytes it is.
+    pub text: *const u8,
+    pub text_len: u32,
+    /// The caret and the anchor of the selection.
+    pub caret: u32,
+    pub anchor: u32,
+    /// One of the operations of [`edit`].
+    pub op: u32,
+    /// For [`edit::INSERT`], the text to put in, as UTF-8, and how many bytes
+    /// it is. It is not read for any other operation.
+    pub inserted: *const u8,
+    pub inserted_len: u32,
+    /// For a move: 1 keeps the anchor where it is, as Shift does, so that the
+    /// selection grows; 0 moves the anchor with the caret.
+    pub extend: u32,
+    /// Room for the new text, and how many bytes of room there are. The new text
+    /// is written to the start of it when it all fits; the call also uses this
+    /// room as its working memory.
+    pub out: *mut u8,
+    pub out_len: u32,
+}
+
+/// What [`inuit_edit`] reports back.
+#[repr(C)]
+pub struct EditReport {
+    /// The code of the result, as [`OK`] or one of the errors.
+    pub code: u32,
+    /// How many bytes the new text takes. When the code is [`NO_ROOM`], this is
+    /// the room the call needs: the caller gives so much and calls again.
+    pub needed: u32,
+    /// The caret and the anchor after the edit, as byte offsets in the new text.
+    pub caret: u32,
+    pub anchor: u32,
+}
+
+/// Changes the text of one field as the keyboard would, and writes the new
+/// text to the caller's buffer.
+///
+/// Nothing is allocated: the caller's `out` is the working memory as well as
+/// where the new text goes. A call that has too little room reports [`NO_ROOM`]
+/// and how much it needs, and writes nothing.
+///
+/// # Safety
+///
+/// `request` must point to an [`EditRequest`] whose buffers are valid for
+/// their lengths, and `report` must point to writable memory. `out` must not
+/// overlap `text` or `inserted`. The caller keeps them alive until the call
+/// returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_edit(request: *const EditRequest, report: *mut EditReport) -> u32 {
+    // SAFETY: the caller promises that both pointers are valid, as the
+    // function's contract says.
+    let (Some(request), Some(report)) = (unsafe { request.as_ref() }, unsafe { report.as_mut() }) else {
+        return INVALID;
+    };
+    *report = EditReport { code: OK, needed: 0, caret: 0, anchor: 0 };
+    let code = match run_edit(request, report) {
+        Ok(()) => OK,
+        Err(code) => code,
+    };
+    report.code = code;
+    code
+}
+
+/// The work of [`inuit_edit`], on a borrowed request.
+fn run_edit(request: &EditRequest, report: &mut EditReport) -> Result<(), u32> {
+    let text = core::str::from_utf8(bytes(request.text, request.text_len)?).map_err(|_| INVALID)?;
+    let field = Field { text, selection: Selection { caret: request.caret as usize, anchor: request.anchor as usize } };
+    // A move changes no text, and so writes the text out as it is. An edit
+    // takes at most the text and the inserted text together.
+    let (inserted, room) = if request.op == edit::INSERT {
+        let inserted = core::str::from_utf8(bytes(request.inserted, request.inserted_len)?).map_err(|_| INVALID)?;
+        (inserted, text.len() + inserted.len())
+    } else {
+        ("", text.len())
+    };
+    if (request.out_len as usize) < room || request.out.is_null() {
+        report.needed = room as u32;
+        return Err(NO_ROOM);
+    }
+    // A move changes no text, so the text is written out as it is and the
+    // caret is moved.
+    let to = match request.op {
+        edit::MOVE_BACKWARD => Some(Move::Backward),
+        edit::MOVE_FORWARD => Some(Move::Forward),
+        edit::MOVE_TO_START => Some(Move::Start),
+        edit::MOVE_TO_END => Some(Move::End),
+        _ => None,
+    };
+    if request.extend > 1 {
+        return Err(INVALID);
+    }
+    let after = if let Some(to) = to {
+        move_caret(&field, to, request.extend == 1)
+    } else if request.op == edit::SELECT_ALL {
+        select_all(&field)
+    } else {
+        // SAFETY: the caller promises that `out` holds `out_len` bytes, and it
+        // has at least `room` bytes, which is all the edit writes.
+        let out = unsafe { core::slice::from_raw_parts_mut(request.out, request.out_len as usize) };
+        let scratch = &mut Scratch::new(out);
+        let edited = match request.op {
+            edit::INSERT => insert(&field, inserted, scratch),
+            edit::DELETE_BACKWARD => delete_backward(&field, scratch),
+            edit::DELETE_FORWARD => delete_forward(&field, scratch),
+            _ => return Err(INVALID),
+        };
+        let after = match edited {
+            Ok(after) => after,
+            Err(full) => {
+                // The room was enough for any edit, so this cannot happen; the
+                // code says how much was wanted all the same.
+                report.needed = full.needed.min(u32::MAX as usize) as u32;
+                return Err(NO_ROOM);
+            }
+        };
+        // The new text is at the start of `out`, where the edit wrote it.
+        report.needed = after.text.len() as u32;
+        report.caret = after.selection.caret as u32;
+        report.anchor = after.selection.anchor as u32;
+        return Ok(());
+    };
+    // SAFETY: as above: the caller's `out` has room for the text, which is
+    // unchanged.
+    let out = unsafe { core::slice::from_raw_parts_mut(request.out, request.out_len as usize) };
+    out[..after.text.len()].copy_from_slice(after.text.as_bytes());
+    report.needed = after.text.len() as u32;
+    report.caret = after.selection.caret as u32;
+    report.anchor = after.selection.anchor as u32;
+    Ok(())
 }
 
 /// The scene of a screen, as [`inuit_export_scene`] describes it.
@@ -552,8 +723,12 @@ impl ImageSource for Held<'_> {
     }
 }
 
-/// The bytes at a pointer, after checking that they can be read.
+/// The bytes at a pointer, after checking that they can be read. A null pointer
+/// with no length is an empty text.
 fn bytes(pointer: *const u8, len: u32) -> Result<&'static [u8], u32> {
+    if pointer.is_null() && len == 0 {
+        return Ok(&[]);
+    }
     if pointer.is_null() {
         return Err(INVALID);
     }

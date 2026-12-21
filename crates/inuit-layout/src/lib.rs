@@ -17,6 +17,10 @@
 //! its words and moves to a new line of the row, whole, as a row that is told
 //! to wrap lays its children out.
 //!
+//! An input that has the focus is told where its caret is, and it is laid out
+//! so that the caret stays in view: a text wider than the field is shifted to
+//! keep the caret inside it.
+//!
 //! For each stack the engine runs in three passes. It finds how large each
 //! child wants to be along the main axis, it finds each child's size across the
 //! axis, and it lays each child out at its final size and position. A size
@@ -33,7 +37,8 @@
 
 use inuit_core::math::clamp;
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
-use inuit_core::tree::{Align, Axis, Edges, Justify, Kind, Node, Role, Screen, Size};
+use inuit_core::tree::{Family, Align, Axis, Edges, Justify, Kind, Node, Role, Screen, Size};
+use inuit_core::edit::boundary;
 use inuit_core::math::Rect;
 use inuit_text::{TextLayout, TextMeasurer};
 
@@ -49,6 +54,24 @@ pub enum Constraint {
     Content,
 }
 
+/// Where the caret of an input is after layout, in device pixels from the top
+/// left of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Caret {
+    /// Where the caret stands, across the text.
+    pub x: f32,
+    /// Where the selection starts, across the text. It equals `x` when nothing
+    /// is selected.
+    pub anchor_x: f32,
+    /// The top and the bottom of the caret, of its selection and of the
+    /// underline of the text being composed.
+    pub top: f32,
+    pub bottom: f32,
+    /// The text an input method is composing, from where it starts to where it
+    /// ends, across the text.
+    pub marked: Option<(f32, f32)>,
+}
+
 /// One node after layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutNode<'a> {
@@ -62,6 +85,8 @@ pub struct LayoutNode<'a> {
     /// The top left of the text's own box, in device pixels from the top left
     /// of the screen.
     pub text_origin: (f32, f32),
+    /// The caret of an input that has the focus. `None` for every other node.
+    pub caret: Option<Caret>,
 }
 
 impl LayoutNode<'_> {
@@ -140,7 +165,7 @@ pub fn layout<'a>(
     let count = screen.nodes.len();
     let nodes = scratch.alloc_slice::<LayoutNode<'_>>(count)?;
     for node in nodes.iter_mut() {
-        *node = LayoutNode { rect: Rect::ZERO, clip: None, text: None, text_origin: (0.0, 0.0) };
+        *node = LayoutNode { rect: Rect::ZERO, clip: None, text: None, text_origin: (0.0, 0.0), caret: None };
     }
     let cache = scratch.alloc_slice::<Option<Cached>>(count)?;
     cache.fill(None);
@@ -402,11 +427,54 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             Align::Center => extra_y / 2.0,
             _ => 0.0,
         };
+        // The caret of an input keeps the text in view: a text wider than the
+        // field is shifted left so that the caret is at the right edge of the
+        // field.
+        let (mut caret, mut shift) = (None, 0.0f32);
+        if node.kind == Kind::Input {
+            if let Some(held) = node.caret {
+                let (px, weight) = (style.font_size, style.font_weight);
+                let caret_x = self.pen_after(node.text, held.selection.caret, px, weight, style.family, scratch)?;
+                shift = (caret_x - inner_w).max(0.0);
+                let anchor_x = self.pen_after(node.text, held.selection.anchor, px, weight, style.family, scratch)? - shift;
+                let marked = match held.marked {
+                    Some((start, end)) => {
+                        let from = self.pen_after(node.text, start, px, weight, style.family, scratch)? - shift;
+                        let to = self.pen_after(node.text, end, px, weight, style.family, scratch)? - shift;
+                        Some((from, to))
+                    }
+                    None => None,
+                };
+                let top = y + padding.top + offset_y;
+                caret = Some(Caret { x: caret_x - shift, anchor_x, top, bottom: top + laid.height, marked });
+            }
+        }
         if let Some(entry) = self.nodes.get_mut(index as usize) {
             entry.text = Some(laid);
-            entry.text_origin = (x + padding.left + offset_x, y + padding.top + offset_y);
+            entry.text_origin = (x + padding.left + offset_x - shift, y + padding.top + offset_y);
+            entry.caret = caret.map(|caret| Caret {
+                x: x + padding.left + offset_x + caret.x,
+                anchor_x: x + padding.left + offset_x + caret.anchor_x,
+                marked: caret.marked.map(|(from, to)| (x + padding.left + offset_x + from, x + padding.left + offset_x + to)),
+                ..caret
+            });
         }
         Ok((w, h))
+    }
+
+    /// Where the pen is after the first `at` bytes of `text`, in device pixels.
+    ///
+    /// The width of a text leaves out the spaces at its end, so the text is
+    /// measured with a letter after it, whose own width is taken off again.
+    fn pen_after(&mut self, text: &str, at: usize, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<f32, Full> {
+        let at = boundary(text, at);
+        let probed = scratch.alloc(at + 1, 1)?;
+        probed[..at].copy_from_slice(text[..at].as_bytes());
+        probed[at] = b'x';
+        let probed = core::str::from_utf8(probed).map_err(|_| Full { needed: at + 1 })?;
+        let with = self.text.measure(probed, px, weight, family, f32::INFINITY, scratch)?.width;
+        let alone = self.text.measure("x", px, weight, family, f32::INFINITY, scratch)?.width;
+        Ok(with - alone)
     }
 
     /// Lays out a row that wraps: its children go on one line until the room

@@ -10,12 +10,17 @@
 //! and colours it. A picture is copied out of a page of pixels into a rectangle.
 //! Every record names the rectangle it is confined to.
 //!
+//! An input that has the focus draws three more rectangles: a highlight under
+//! the characters it selects, an underline under the text an input method is
+//! composing, and the caret as a narrow bar after the character it follows.
+//!
 //! [`inuit-gpu`]: https://github.com/softwarecorporation/inuit
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used)]
 
+use inuit_core::color::alpha;
 use inuit_core::math::round;
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Fit, Kind, Screen};
@@ -171,24 +176,45 @@ pub fn build<'a>(
                 push(place(node.style.fit, rect, width.max(1) as f32, height.max(1) as f32, clip, page, node.style.corner_radius))?;
             }
         }
-        let Some(text) = laid.text else { continue };
-        for glyph in text.glyphs {
-            let mask = masks.mask(glyph.glyph, style.font_size, style.font_weight, style.family, scratch)?;
-            if mask.is_empty() {
-                continue;
+        // The highlight of a selection goes under the glyphs, the caret and
+        // the underline of a composition over them.
+        let caret = laid.caret.filter(|_| node.kind == Kind::Input);
+        if let Some(caret) = caret {
+            let (from, to) = (round(caret.anchor_x.min(caret.x)), round(caret.anchor_x.max(caret.x)));
+            if to > from {
+                let selection = (style.color & 0xffff_ff00) | u32::from(alpha(style.color) / 4).max(1);
+                push(DrawRecord::fill([from, round(caret.top), to - from, round(caret.bottom) - round(caret.top)], clip, selection))?;
             }
-            let x = round(laid.text_origin.0 + glyph.x) as i32 + mask.left;
-            let y = round(laid.text_origin.1 + glyph.baseline) as i32 - mask.top;
-            let color = if node.muted { (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1) } else { style.color };
-            push(DrawRecord {
-                op: op::BLIT,
-                color,
-                rect: [x as f32, y as f32, mask.width as f32, mask.height as f32],
-                clip,
-                detail: [mask.x as f32, mask.y as f32, mask.width as f32, mask.height as f32],
-                extra: mask.page,
-                border: 0.0,
-            })?;
+        }
+        if let Some(text) = laid.text {
+            for glyph in text.glyphs {
+                let mask = masks.mask(glyph.glyph, style.font_size, style.font_weight, style.family, scratch)?;
+                if mask.is_empty() {
+                    continue;
+                }
+                let x = round(laid.text_origin.0 + glyph.x) as i32 + mask.left;
+                let y = round(laid.text_origin.1 + glyph.baseline) as i32 - mask.top;
+                let color = if node.muted { (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1) } else { style.color };
+                push(DrawRecord {
+                    op: op::BLIT,
+                    color,
+                    rect: [x as f32, y as f32, mask.width as f32, mask.height as f32],
+                    clip,
+                    detail: [mask.x as f32, mask.y as f32, mask.width as f32, mask.height as f32],
+                    extra: mask.page,
+                    border: 0.0,
+                })?;
+            }
+        }
+        // The caret is a bar as wide as a device pixel after the character it
+        // follows. The text being composed is underlined at the foot of the line.
+        if let Some(caret) = caret {
+            let thickness = round(screen.scale.max(1.0));
+            let bottom = round(caret.bottom);
+            if let Some((from, to)) = caret.marked {
+                push(DrawRecord::fill([from, bottom - thickness, (to - from).max(thickness), thickness], clip, style.color))?;
+            }
+            push(DrawRecord::fill([round(caret.x), round(caret.top), thickness, bottom - round(caret.top)], clip, style.color))?;
         }
     }
     Ok(written)

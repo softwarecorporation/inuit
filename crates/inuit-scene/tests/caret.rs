@@ -1,0 +1,84 @@
+//! An input with a caret and a selection draws the records expected of it. The
+//! font is Arial from the machine the tests run on, and the test does nothing
+//! where it is not installed.
+
+use inuit_core::scratch::Scratch;
+use inuit_core::{read_view_ir, Screen};
+use inuit_layout::{layout, Layout};
+use inuit_scene::{build, op, DrawRecord, ImageSource};
+use inuit_text::{Face, GlyphMask, MaskSource, SingleFace};
+
+fn leak<T>(value: T) -> &'static mut T {
+    Box::leak(Box::new(value))
+}
+
+fn leak_bytes(bytes: Vec<u8>) -> &'static mut [u8] {
+    Box::leak(bytes.into_boxed_slice())
+}
+
+fn arial() -> Option<&'static [u8]> {
+    Some(leak_bytes(std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").ok()?))
+}
+
+/// A mask source that gives every glyph the same mask of 2 by 2 covered pixels,
+/// so that the glyphs of the field are records too, without a font's outlines.
+struct Blocks;
+
+impl MaskSource<'static> for Blocks {
+    fn mask(&mut self, _glyph: u16, _px: f32, _weight: u16, _family: inuit_core::tree::Family, _scratch: &mut Scratch<'static>) -> Result<GlyphMask, inuit_core::scratch::Full> {
+        Ok(GlyphMask { page: 0, x: 0, y: 0, width: 2, height: 2, left: 0, top: 2 })
+    }
+}
+
+struct NoPictures;
+
+impl ImageSource for NoPictures {
+    fn image(&mut self, _name: &str) -> Option<(u32, u32, u32)> {
+        None
+    }
+}
+
+const INPUT: &str = r##"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search","style":{"width":80.0,"height":30.0,"padding":4.0,"backgroundColor":"#ffffffff","foregroundColor":"#000000ff"}}]}"##;
+
+/// Reads and lays out the input, and gives the screen, the layout and its records.
+fn draw(context: &str) -> Option<(Screen<'static>, Layout<'static>, Vec<DrawRecord>)> {
+    let font = arial()?;
+    let scratch = leak(Scratch::new(leak_bytes(vec![0u8; 256 * 1024])));
+    let screen: Screen<'static> = read_view_ir(leak_bytes(INPUT.as_bytes().to_vec()), Some(leak_bytes(context.as_bytes().to_vec())), 1.0, scratch).unwrap();
+    let face = leak(Face::new(font, 0, 400).unwrap());
+    let layout: Layout<'static> = layout(&screen, 200.0, 60.0, &mut SingleFace(face), scratch).unwrap();
+    let mut records = vec![DrawRecord::fill([0.0; 4], [0.0; 4], 0); 64];
+    let count = build(&screen, &layout, &mut Blocks, &mut NoPictures, scratch, &mut records).unwrap();
+    records.truncate(count);
+    Some((screen, layout, records))
+}
+
+#[test]
+fn a_caret_and_a_selection_are_drawn_as_records_over_the_field() {
+    let Some((_, layout, records)) = draw(r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2,"anchor":0,"marked":[0,2]}}}}"##) else { return };
+    let caret = layout.nodes[1].caret.unwrap();
+    // The screen and the field, the highlight of the selection, five glyphs,
+    // the underline of the text being composed and the caret.
+    assert_eq!(records.len(), 2 + 1 + 5 + 2, "{:?}", records.iter().map(|record| record.rect).collect::<Vec<_>>());
+    assert_eq!(records[2].op, op::RECT);
+    assert_eq!(records[2].color, 0x0000003f, "the selection is a quarter of the text's colour");
+    assert_eq!(records[2].rect, [4.0, 4.0, caret.x.round() - 4.0, caret.bottom.round() - 4.0], "the highlight runs from the anchor to the caret, rounded to pixels");
+    assert_eq!(records[7].op, op::BLIT, "the glyphs come after the highlight");
+    let underline = &records[records.len() - 2];
+    assert_eq!(underline.rect, [4.0, caret.bottom.round() - 1.0, caret.x - 4.0, 1.0], "the composed text is underlined at the foot of the line, from the padding to the caret");
+    assert_eq!(underline.color, 0x000000ff, "the underline has the colour of the text");
+    let bar = records.last().unwrap();
+    assert_eq!(bar.op, op::RECT);
+    assert_eq!(bar.color, 0x000000ff, "the caret has the colour of the text");
+    assert_eq!(bar.rect, [caret.x.round(), caret.top.round(), 1.0, caret.bottom.round() - caret.top.round()], "the caret is one device pixel wide after the second character");
+    assert!((bar.rect[0] - 4.0).abs() < 20.0 && bar.rect[0] > 4.0, "the caret follows the padding and the width of `fi`: {:?}", bar.rect);
+
+    // Without a selection only the caret is drawn, and without composed text no underline.
+    let Some((_, layout, records)) = draw(r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2}}}}"##) else { return };
+    let caret = layout.nodes[1].caret.unwrap();
+    assert_eq!(records.len(), 2 + 5 + 1, "{:?}", records.iter().map(|record| record.rect).collect::<Vec<_>>());
+    assert_eq!(records.last().unwrap().rect, [caret.x.round(), caret.top.round(), 1.0, caret.bottom.round() - caret.top.round()]);
+    let Some((_, layout, records)) = draw(r#"{"query":"files"}"#) else { return };
+    assert_eq!(layout.nodes[1].caret, None);
+    assert_eq!(records.len(), 2 + 5, "no caret is drawn for an input that has not the focus");
+}

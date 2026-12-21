@@ -1,0 +1,10 @@
+# A command bar with a field that takes typing.
+#
+# `query` is the text of the field, and `results` are the rows under it. The
+# field is named `search`, so a script can type into it by that key.
+div bg-[#1b1b1f] rounded-[20px] px-5 py-4 gap-2
+  input #search bind=query placeholder="Search" w-80 bg-[#27272a] text-[15px] text-zinc-100
+  if {results}
+    for result in {results}
+      span text-[15px] text-zinc-100
+        "{result}"

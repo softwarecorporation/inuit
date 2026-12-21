@@ -5,6 +5,7 @@
 //! inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]
 //!             [--font <file>] [--font-bold <file>] [--mono <file>]
 //!             [--snap <png>] [--tree <json>] [--script <json>]
+//!             [--after <png>] [--after-tree <json>]
 //! inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>] [--font-bold <file>] [--mono <file>]
 //! ```
 //!
@@ -128,11 +129,14 @@ fn number(args: &[String], name: &str, fallback: f32) -> Result<(f32, Vec<String
 }
 
 /// Draws a screen headlessly: to a picture, an element tree, or both, and
-/// replays a script of taps.
+/// replays a script of taps and of typing. The screen as it stands after the
+/// script is drawn to `--after` and to `--after-tree`.
 fn render(args: &[String]) -> Result<(), String> {
     let (context, args) = context(args)?;
     let (snap, args) = flag(&args, "--snap")?;
     let (tree, args) = flag(&args, "--tree")?;
+    let (after, args) = flag(&args, "--after")?;
+    let (after_tree, args) = flag(&args, "--after-tree")?;
     let (script, args) = flag(&args, "--script")?;
     let (font, args) = flag(&args, "--font")?;
     let (bold, args) = flag(&args, "--font-bold")?;
@@ -141,7 +145,7 @@ fn render(args: &[String]) -> Result<(), String> {
     let (height, args) = number(&args, "--height", 844.0)?;
     let (scale, args) = number(&args, "--scale", 2.0)?;
     let Some(file) = args.first() else {
-        return Err("usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--snap <png>] [--tree <json>] [--script <json>]".into());
+        return Err("usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--snap <png>] [--tree <json>] [--script <json>] [--after <png>] [--after-tree <json>]".into());
     };
     let ir = read_ir(file)?;
     let (font, index) = load_font(font)?;
@@ -163,21 +167,56 @@ fn render(args: &[String]) -> Result<(), String> {
         frame.warnings().len()
     );
     if let Some(path) = snap {
-        let pixels = inuit::software(&frame);
-        inuit::write_png(&path, frame.layout.width as u32, frame.layout.height as u32, &pixels)?;
+        save(&frame, &path)?;
     }
     if let Some(path) = tree {
-        let json = serde_json::to_string_pretty(&inuit::tree_json(&frame)).map_err(|error| error.to_string())?;
-        std::fs::write(&path, json + "\n").map_err(|error| format!("{path}: {error}"))?;
+        save_tree(&frame, &path)?;
     }
+    let mut context: serde_json::Value = serde_json::from_slice(&context).map_err(|error| format!("the context is not valid JSON: {error}"))?;
+    let mut fields = inuit::Fields::new();
+    let mut changed = false;
     if let Some(path) = script {
         let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
         let steps: Vec<serde_json::Value> = serde_json::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
         for step in steps {
-            tap(&frame, &step, scale).map_err(|message| format!("{path}: {message}"))?;
+            if step.get("type").or_else(|| step.get("press")).or_else(|| step.get("paste")).is_some() {
+                // The step types into a field, presses a key or pastes text.
+                let change = inuit::replay(&frame, &mut fields, &step).map_err(|message| format!("{path}: {message}"))?;
+                changed = true;
+                if let Some(change) = change {
+                    println!("{}", inuit::change_line(&change, &inuit::new_id()?));
+                }
+            } else {
+                tap(&frame, &step, scale).map_err(|message| format!("{path}: {message}"))?;
+            }
+        }
+    }
+    if changed {
+        // The screen is read again with the state of the fields in the context.
+        fields.bind(&mut context);
+        let context = serde_json::to_vec(&context).map_err(|error| error.to_string())?;
+        drop(frame);
+        let frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
+        if let Some(path) = after {
+            save(&frame, &path)?;
+        }
+        if let Some(path) = after_tree {
+            save_tree(&frame, &path)?;
         }
     }
     Ok(())
+}
+
+/// Draws a frame to a PNG file.
+fn save(frame: &inuit::Frame<'_>, path: &str) -> Result<(), String> {
+    let pixels = inuit::software(frame);
+    inuit::write_png(path, frame.layout.width as u32, frame.layout.height as u32, &pixels)
+}
+
+/// Writes the element tree of a frame to a JSON file.
+fn save_tree(frame: &inuit::Frame<'_>, path: &str) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(&inuit::tree_json(frame)).map_err(|error| error.to_string())?;
+    std::fs::write(path, json + "\n").map_err(|error| format!("{path}: {error}"))
 }
 
 /// Shows a screen in a window, drawn with Metal. The window stays until it

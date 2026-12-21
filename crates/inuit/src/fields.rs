@@ -1,0 +1,389 @@
+//! The state of the fields of a screen, for a program that draws it on a host.
+//!
+//! Whoever draws a screen keeps the state of its fields: their text, where the
+//! caret is and where the selection starts. [`Fields`] is that keeper for the
+//! window and for the script of the headless command. It keeps the state of the
+//! one input that has the focus, changes it with the pure functions of
+//! `inuit_core::edit`, and writes it into the context that binds the screen
+//! before the screen is read again: the text at the binding of the input, and
+//! the caret under `inuit.fields`, as the reader of the core expects.
+//!
+//! A guest with no allocator keeps its own state and edits through
+//! `inuit_edit`, the C function over the same functions.
+
+use inuit_core::edit::{self, Field, Move};
+use inuit_core::scratch::Scratch;
+use inuit_core::tree::{Kind, Selection};
+use inuit_window::{Input, Key};
+use serde_json::{json, Value};
+
+use crate::Frame;
+
+/// A change made to the text of a field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// The key of the input, by which a script names it.
+    pub key: String,
+    /// The path of the input in the screen.
+    pub path: String,
+    /// The text of the field after the change.
+    pub value: String,
+}
+
+/// The state of the input that has the focus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Focused {
+    key: String,
+    path: String,
+    /// The binding of the input, which names where its text lives in the
+    /// context.
+    bind: String,
+    text: String,
+    /// The text as it was last reported in a change, which the text of a
+    /// composition is not part of until it is confirmed.
+    confirmed: String,
+    selection: Selection,
+    /// The text an input method is composing, as the first byte of it and the
+    /// byte after its last in `text`.
+    marked: Option<(usize, usize)>,
+}
+
+/// The fields of a screen: which input has the focus, and its state.
+#[derive(Debug, Default)]
+pub struct Fields {
+    focused: Option<Focused>,
+    /// The memory the edits of the core write into.
+    scratch: Vec<u8>,
+}
+
+impl Fields {
+    /// A keeper with no field focused.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The key of the input that has the focus, when one does.
+    pub fn focused_key(&self) -> Option<&str> {
+        self.focused.as_ref().map(|focused| focused.key.as_str())
+    }
+
+    /// Gives the focus to the input a point of the screen is on, or takes it
+    /// from every input when the point is on none or on one that is bound to
+    /// nothing. Says whether the focus changed, so the caller knows to draw.
+    pub fn focus(&mut self, frame: &Frame<'_>, x: f32, y: f32) -> bool {
+        let hit = frame.layout.hit(x, y).and_then(|index| frame.screen.node(index));
+        self.focus_node(hit)
+    }
+
+    /// Gives the focus to the input a key names, as a script does. The node
+    /// must be an input that is bound to something.
+    pub fn focus_key(&mut self, frame: &Frame<'_>, key: &str) -> Result<bool, String> {
+        let index = frame.screen.find(key).ok_or_else(|| format!("no node has the key `{key}`"))?;
+        let node = frame.screen.node(index).ok_or_else(|| format!("no node has the key `{key}`"))?;
+        if node.kind != Kind::Input {
+            return Err(format!("the node `{key}` is a {}, not an input", crate::kind_name(node.kind)));
+        }
+        Ok(self.focus_node(Some(node)))
+    }
+
+    /// Gives the focus to an input, when it is one that is bound to something.
+    fn focus_node(&mut self, node: Option<&inuit_core::Node<'_>>) -> bool {
+        let input = node.filter(|node| node.kind == Kind::Input && !node.bind.is_empty());
+        match input {
+            Some(input) => {
+                if self.focused_key() == Some(input.key) {
+                    return false;
+                }
+                // The field shows its text, or its placeholder when it has no
+                // text; the caret starts at the end of the text.
+                let text = if input.muted { String::new() } else { input.text.to_string() };
+                self.focused = Some(Focused {
+                    key: input.key.to_string(),
+                    path: input.path.to_string(),
+                    bind: input.bind.to_string(),
+                    selection: Selection::at(text.len()),
+                    confirmed: text.clone(),
+                    text,
+                    marked: None,
+                });
+                true
+            }
+            None if self.focused.is_some() => {
+                self.focused = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Does what a person did to the focused field, and gives the change it
+    /// made to its text, when it made one.
+    ///
+    /// Text replaces the selection. A key moves the caret or removes a
+    /// character. Marked text stands in the place of the selection until the
+    /// input method confirms it or drops it, and a change is reported when the
+    /// text it leaves is confirmed, not while it is being composed.
+    pub fn apply(&mut self, input: &Input) -> Result<Option<Change>, String> {
+        let Some(focused) = self.focused.as_mut() else { return Ok(None) };
+        let marked = focused.marked;
+        match input {
+            Input::Text(text) | Input::Pasted(text) => {
+                // Confirmed text replaces what was being composed, or else the
+                // selection.
+                if let Some((start, end)) = marked {
+                    focused.selection = Selection { caret: end, anchor: start };
+                }
+                self.edit(move |field, scratch| edit::insert(field, text, scratch))?;
+            }
+            Input::Key(Key::Backspace) => self.edit(|field, scratch| edit::delete_backward(field, scratch))?,
+            Input::Key(Key::Delete) => self.edit(|field, scratch| edit::delete_forward(field, scratch))?,
+            Input::Key(Key::Move { to, extend }) => {
+                let field = Field { text: &focused.text, selection: focused.selection };
+                focused.selection = edit::move_caret(&field, *to, *extend).selection;
+            }
+            Input::Key(Key::SelectAll) => {
+                let field = Field { text: &focused.text, selection: focused.selection };
+                focused.selection = edit::select_all(&field).selection;
+            }
+            Input::Marked { text, selected } => {
+                // The composed text takes the place of what was being composed
+                // before it, or else of the selection, and the caret stands
+                // where the input method has it inside that text.
+                if let Some((start, end)) = marked {
+                    focused.selection = Selection { caret: end, anchor: start };
+                }
+                let start = focused.selection.range().start;
+                self.edit(move |field, scratch| edit::insert(field, text, scratch))?;
+                let Some(focused) = self.focused.as_mut() else { return Ok(None) };
+                let at = |units: usize| utf8_offset(&focused.text[start..start + text.len()], units);
+                focused.selection = Selection { caret: start + at(selected.start), anchor: start + at(selected.end) };
+                focused.marked = Some((start, start + text.len()));
+                return Ok(None);
+            }
+            Input::Unmarked => {
+                focused.marked = None;
+            }
+            Input::Tap(..) => return Ok(None),
+        }
+        let Some(focused) = self.focused.as_mut() else { return Ok(None) };
+        focused.marked = None;
+        // A change is reported when the text differs from the text last
+        // reported, so a composition that was dropped still counts once.
+        Ok((focused.text != focused.confirmed).then(|| {
+            focused.confirmed = focused.text.clone();
+            Change { key: focused.key.clone(), path: focused.path.clone(), value: focused.text.clone() }
+        }))
+    }
+
+    /// Runs an edit of the core on the focused field and keeps what it gives.
+    fn edit(&mut self, mut change: impl for<'a> FnMut(&Field<'_>, &mut Scratch<'a>) -> Result<Field<'a>, inuit_core::scratch::Full>) -> Result<(), String> {
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.resize(scratch.len().max(4096), 0);
+        let after = loop {
+            let Some(focused) = self.focused.as_ref() else {
+                self.scratch = scratch;
+                return Ok(());
+            };
+            let result = {
+                let field = Field { text: &focused.text, selection: focused.selection };
+                let mut arena = Scratch::new(&mut scratch);
+                change(&field, &mut arena)
+
+            };
+            match result {
+                Ok(after) => break (after.text.to_string(), after.selection),
+                // The arena was too small for the new text; it grows and the
+                // edit runs again.
+                Err(full) => scratch.resize(full.needed.max(scratch.len() * 2), 0),
+            }
+        };
+        let focused = self.focused.as_mut().expect("a field is focused");
+        (focused.text, focused.selection) = after;
+        self.scratch = scratch;
+        Ok(())
+    }
+
+    /// Writes the state of the focused field into the context that binds the
+    /// screen: its text at its binding, so that every node bound to the same
+    /// value shows it, and its caret under `inuit.fields`, where the reader of
+    /// the core looks for it. Nothing is left under `inuit.fields` when no
+    /// field has the focus.
+    pub fn bind(&self, context: &mut Value) {
+        if let Some(fields) = fields_of(context) {
+            // Only the field that has the focus has an entry.
+            fields.clear();
+        }
+        let Some(focused) = &self.focused else { return };
+        if !focused.bind.is_empty() {
+            set_path(context, &focused.bind, Value::String(focused.text.clone()));
+        }
+        let mut state = json!({ "caret": focused.selection.caret, "anchor": focused.selection.anchor });
+        if let Some((start, end)) = focused.marked {
+            state["marked"] = json!([start, end]);
+        }
+        if let Some(fields) = fields_of(context) {
+            fields.insert(focused.key.clone(), state);
+        }
+    }
+}
+
+/// The states of the fields the context holds, under `inuit.fields`, made when
+/// the context has none yet.
+fn fields_of(context: &mut Value) -> Option<&mut serde_json::Map<String, Value>> {
+    let object = context.as_object_mut()?;
+    let inuit = object.entry("inuit".to_string()).or_insert_with(|| json!({ "fields": {} }));
+    if !inuit.is_object() {
+        *inuit = json!({ "fields": {} });
+    }
+    inuit.get_mut("fields").and_then(Value::as_object_mut)
+}
+
+/// The byte offset in `text` of the `units`-th UTF-16 unit of it, or the end of
+/// the text. The system counts positions in UTF-16 units.
+fn utf8_offset(text: &str, units: usize) -> usize {
+    let mut seen = 0;
+    for (at, ch) in text.char_indices() {
+        if seen >= units {
+            return at;
+        }
+        seen += ch.len_utf16();
+    }
+    text.len()
+}
+
+/// Writes `value` into the context at a binding such as `items[1].label`.
+fn set_path(context: &mut Value, binding: &str, value: Value) {
+    let mut value = Some(value);
+    let mut at = context;
+    let steps: Vec<&str> = binding.split('.').collect();
+    for (position, step) in steps.iter().enumerate() {
+        let step = *step;
+        let (name, index) = match step.find('[') {
+            Some(open) => (&step[..open], step[open + 1..].strip_suffix(']').and_then(|digits| digits.parse::<usize>().ok())),
+            None => (step, None),
+        };
+        let last = position + 1 == steps.len();
+        if name.is_empty() || name.chars().all(|c| c.is_ascii_digit()) {
+            let index = index.or_else(|| name.parse::<usize>().ok());
+            let Some(index) = index else { return };
+            let Some(item) = at.as_array_mut().and_then(|items| items.get_mut(index)) else { return };
+            at = item;
+        } else {
+            let field = at.as_object_mut().and_then(|fields| {
+                let field = fields.entry(name.to_string()).or_insert(Value::Null);
+                if !field.is_object() && !field.is_array() && !(last || index.is_some()) {
+                    *field = json!({});
+                }
+                Some(field)
+            });
+            let Some(field) = field else { return };
+            at = field;
+            if let Some(index) = index {
+                let Some(item) = at.as_array_mut().and_then(|items| items.get_mut(index)) else { return };
+                at = item;
+            }
+        }
+        if last {
+            if let Some(value) = value.take() {
+                *at = value;
+            }
+        }
+    }
+}
+
+/// The JSON line a change of a field's text prints.
+///
+/// The line has the shape of the line a tap prints: `type` names what happened,
+/// a field of the same name holds what it carries, and `key` and `path` say
+/// which node it happened to. It also has what the README of Rover's companion
+/// asks of a message: one JSON object on one line with its keys sorted, and an
+/// `id` that is new for each message.
+pub fn change_line(change: &Change, id: &str) -> Value {
+    json!({ "type": "change", "change": change.value, "key": change.key, "path": change.path, "id": id })
+}
+
+/// Replays one step of a script that types into a field, and gives the change
+/// it made, when it made one.
+///
+/// A step names the input by its key and does one of three things: `"type"`
+/// puts its text in the field, `"press"` presses a key, written as `backspace`,
+/// `delete`, `left`, `right` or `a` with `shift` and `cmd` or `command` joined
+/// by `+`, such as `shift+left`, and `"paste"` puts its text in the field from
+/// the clipboard. The step gives the field the focus first, as a click on it
+/// would.
+pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Option<Change>, String> {
+    let key = step.get("key").and_then(Value::as_str).ok_or_else(|| format!("a step that types names the field by its key: {step}"))?;
+    fields.focus_key(frame, key)?;
+    let text = |name: &str| step.get(name).and_then(Value::as_str).map(str::to_string);
+    if let Some(text) = text("type") {
+        return fields.apply(&Input::Text(text));
+    }
+    if let Some(text) = text("paste") {
+        return fields.apply(&Input::Pasted(text));
+    }
+    let Some(press) = step.get("press").and_then(Value::as_str) else {
+        return Err(format!("a step that types says `type`, `press` or `paste`: {step}"));
+    };
+    let mut parts = press.split('+').collect::<Vec<&str>>();
+    let Some(name) = parts.pop() else { return Err(format!("`press` names a key: {step}")) };
+    let extend = parts.contains(&"shift");
+    let command = parts.contains(&"cmd") || parts.contains(&"command");
+    if parts.iter().any(|part| !matches!(*part, "shift" | "cmd" | "command")) {
+        return Err(format!("`{press}` is not a key a script can press: modifiers are `shift`, `cmd` and `command`"));
+    }
+    // An arrow moves by a character, or to an end of the text with Command,
+    // and Shift keeps the anchor so that the selection grows.
+    let key = match (name, parts.is_empty()) {
+        ("backspace", true) => Key::Backspace,
+        ("delete", true) => Key::Delete,
+        ("a" | "select-all", false) if command && !extend => Key::SelectAll,
+        ("left", false) => Key::Move { to: if command { Move::Start } else { Move::Backward }, extend },
+        ("right", false) => Key::Move { to: if command { Move::End } else { Move::Forward }, extend },
+        ("left", true) => Key::Move { to: Move::Backward, extend },
+        ("right", true) => Key::Move { to: Move::Forward, extend },
+        _ => return Err(format!("`{press}` is not a key a script can press")),
+    };
+    fields.apply(&Input::Key(key))
+}
+
+/// A new identifier for a message: four random words in the shape of a UUID,
+/// as the iOS companion makes them.
+pub fn new_id() -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes)).map_err(|error| error.to_string())?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let text: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!("{}-{}-{}-{}-{}", &text[..8], &text[8..12], &text[12..16], &text[16..20], &text[20..]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_is_written_along_a_binding() {
+        let mut context = json!({ "items": [{ "label": "One" }], "query": "files" });
+        set_path(&mut context, "items[1].label", json!("Two"));
+        set_path(&mut context, "items.0.label", json!("Zero"));
+        set_path(&mut context, "query", json!("x"));
+        set_path(&mut context, "missing.deep", json!(1));
+        assert_eq!(context, json!({ "items": [{ "label": "Zero" }], "query": "x", "missing": { "deep": 1 } }), "a position past a list is left alone");
+        set_path(&mut context, "new.field", json!(2));
+        assert_eq!(context["new"]["field"], 2);
+    }
+
+    #[test]
+    fn utf16_positions_become_bytes_and_ids_differ() {
+        assert_eq!(utf8_offset("你a", 1), 3);
+        assert_eq!(utf8_offset("a", 9), 1);
+        assert_ne!(new_id().unwrap(), new_id().unwrap());
+    }
+
+    #[test]
+    fn a_change_is_one_sorted_line() {
+        let change = Change { key: "#3".into(), path: "screen/#3".into(), value: "files".into() };
+        assert_eq!(change_line(&change, "id-1").to_string(), r##"{"change":"files","id":"id-1","key":"#3","path":"screen/#3","type":"change"}"##);
+    }
+}
