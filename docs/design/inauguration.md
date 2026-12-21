@@ -128,8 +128,9 @@ names, because the tests link them into one program. No other build of Inuit
 changes, so a guest, another machine and CI build as before.
 
 A file can import another with `import "./name.in";`. The compiler then puts the
-functions of both into the library of the first. A file that another file
-imports is not linked on its own,
+functions of both into the library of the first, which is how the strings of
+the JSON reader use the working memory. A file that another file imports is not
+linked on its own,
 because its functions are then in the library of the file that imports it and
 linking both would define them twice. The configuration of such a file is set
 when a library that holds it is linked, so its binding gives the functions from
@@ -221,6 +222,74 @@ bytes, every length from 0 to 6 and the two largest lengths a word can hold,
 every alignment in 0, 1, 2, 3, 4, 8, 16 and 32, every order of marks, and
 100,000 operations from a fixed seed. Without the library the test prints one
 line and passes.
+
+### The strings of the JSON reader moved the same way
+
+The reading of a string in [`json.rs`](../../crates/inuit-core/src/json.rs),
+`Reader::string` and `hex4`, is written again in
+[`inaug/json.in`](../../inaug/json.in), bound by
+[`json.rs`](../../crates/inuit-inaug/src/json.rs) and compared with the Rust by
+[`inauguration-json.rs`](../../crates/inuit-core/tests/inauguration-json.rs).
+The rest of the reader waits for 32-bit floats, which its numbers need.
+
+| Function in `inaug/json.in` | Arguments | Returns |
+| --- | --- | --- |
+| `inuit-json-string` | `source`, `len`, `at`, `arena`, `after`, `out` | 0 for a string, 1 for a fault of the document, 2 for a malformed string, 3 for an arena that is full. |
+
+The function reads the string that opens at the byte `at` of the `len` bytes at
+`source`, in an arena that `inaug/scratch.in` gives. The caller lends two words
+at `out` and one at `after`.
+
+- It returns 0 for a string: `out[0]` holds its address and `out[1]` its length
+  in bytes, and `after[0]` is the position after its closing quote. A string
+  with no escape is borrowed from the source.
+- It returns 1 when the source is not JSON at the byte that `after[0]` names,
+  as `JsonError::Syntax` does, and 2 when the string is malformed at the byte
+  that `after[0]` names, as `JsonError::BadString` does. Nothing is written to
+  `out`.
+- It returns 3 when the arena has not the room: `out[0]` is 0, `out[1]` is the
+  size the arena needed, and `after[0]` is the position after the closing
+  quote.
+
+A string with an escape is written to the arena as the Rust writes it. The
+Rust keeps its bytes in a list that starts with a block of four bytes, takes a
+block twice the size when the block is full and copies the bytes written so far
+into it, and the old block stays used. The function does the same at every
+byte, so the arena holds the same bytes when it returns. That holds when the
+string turns out to be malformed after some bytes were written, and when the
+arena runs out of room.
+
+**How it is checked.** The Rust reads a string inside `json::parse`, which keeps
+its reader to itself. So every document brings that reader to one string and
+ends there: the string on its own, inside an array, inside two arrays, or as
+the one key of an object. The blocks the reader took before it reached the
+string are taken in the arena of the Inauguration first. When `parse` returns,
+the arena holds what the reading of the string left, and its error is the error
+of that string. Each string is read with every size of arena that matters: one
+byte too small for each block its bytes need, exactly enough for each, and more.
+
+The test compares 1,299,689 cases and finds no difference. Every byte is tried
+on its own, in a document and inside a string, and after a backslash. Two bytes
+are tried from every lead byte of UTF-8 that matters, and three and four bytes
+at every edge of UTF-8, well formed and not. Every character that `\u` can
+name is tried, all 65,536, alone and before a low surrogate; every high and low
+half is tried with everything that may follow it; and every text of up to four
+bytes from eight is tried inside a string. Strings of every length around each
+size of block are tried, and 60,000 strings from a fixed seed. Of the cases,
+71,485 read a string, 37,290 give a fault of the document, 426,158 give a
+malformed string and 764,756 find the arena full. Each case demands the same
+code, the same byte that the result names, every byte of the string, the same
+place for the string and the same bytes in the whole arena afterwards. Without
+the library the test prints one line and passes.
+
+The check of UTF-8 is written twice, as `edit-utf8` in `edit.in` and as
+`json-utf8` in `json.in`. Two libraries cannot share a function: each can hold
+it only by importing the same file, and the tests link both libraries into one
+program, where the function would be defined twice.
+
+```sh
+cargo test -p inuit-core --test inauguration-json -j 2 -- --nocapture
+```
 
 ### The entry of the guest moved too
 
@@ -467,8 +536,9 @@ Space in a guest with no operating system.
 | 6 | `inuit-abi`, `inuit-payload` | 1,380 / 2,742 and 22 / 22 | Last among the crates a guest uses. The seven functions, their offsets and the ownership of memory do not change. | The binary for a target with no operating system, its relocations, its stack, the keycap fixture, the cache and the start of Space's guest. |
 | 7 | `inuit-gpu`, `inuit-window`, the live host of `inuit` | 1,058 / 1,310 and 882 / 1,622 | What Inuit decides about events and presentation. Metal, Vulkan and the services of each system stay libraries that Inauguration binds. | The pictures of a graphics processor beside the pictures of the processor, with the tolerance of today, on real devices, and what Rover types, focuses and composes. |
 
-The editing of a field, the colours and the working memory in step 3 are written
-in Inauguration, and so is the entry of the guest for the editing, which is in
+The editing of a field, the colours, the working memory and the strings of the
+JSON reader in step 3 are written in Inauguration, and so is the entry of the
+guest for the editing, which is in
 `inuit-abi` in step 6. They pass the check of numbers on the Mac. The editing and
 its entry pass it in the code of the guest too. Their Rust stays until the check
 has passed in the guest itself.
