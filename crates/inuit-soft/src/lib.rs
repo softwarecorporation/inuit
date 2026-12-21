@@ -1,0 +1,170 @@
+//! Draws a scene with the processor alone.
+//!
+//! The painter takes the same [`DrawRecord`]s the graphics processor draws and
+//! fills a picture in memory the caller owns. It is the twin of the shader in
+//! [`inuit-gpu`]: [`distance`] and [`coverage`] here are written to agree with
+//! the same two functions there, function by function. A test in this crate
+//! and one in the window crate compare the two pictures.
+//!
+//! Nothing here calls a global allocator or needs a graphics processor. A
+//! guest with no operating system calls [`paint`] with its own pixel buffer.
+//!
+//! [`inuit-gpu`]: https://github.com/softwarecorporation/inuit
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+#![deny(clippy::indexing_slicing, clippy::unwrap_used)]
+
+use inuit_core::color::alpha;
+use inuit_core::math::{ceil, floor, sqrt, Rect};
+use inuit_scene::{op, DrawRecord};
+use inuit_text::MaskPage;
+
+/// The picture the painter draws into.
+///
+/// A pixel is four bytes in the order blue, green, red and an unused byte. On
+/// a little-endian machine that is the 32-bit word `0x00RRGGBB`, which is what
+/// a virtio-gpu scanout and a Metal texture of `B8G8R8X8` expect. Each row
+/// starts `stride` bytes after the one before, whatever the width is.
+pub struct Target<'a> {
+    pub pixels: &'a mut [u8],
+    /// The bytes from the start of one row to the start of the next.
+    pub stride: usize,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// How far the point at `px` and `py` is from the edge of a rounded rectangle.
+///
+/// The distance is negative inside the rectangle and positive outside it. The
+/// four radii are for the top left, top right, bottom right and bottom left
+/// corner.
+pub fn distance(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> f32 {
+    let [x, y, w, h] = rect;
+    let half_w = w * 0.5;
+    let half_h = h * 0.5;
+    let middle_x = x + half_w;
+    let middle_y = y + half_h;
+    let radius = if px < middle_x {
+        if py < middle_y { radii[0] } else { radii[3] }
+    } else if py < middle_y {
+        radii[1]
+    } else {
+        radii[2]
+    };
+    let radius = radius.min(half_w).min(half_h).max(0.0);
+    let across = (px - middle_x).abs() - (half_w - radius);
+    let down = (py - middle_y).abs() - (half_h - radius);
+    sqrt(across.max(0.0) * across.max(0.0) + down.max(0.0) * down.max(0.0))
+        + across.max(down).min(0.0)
+        - radius
+}
+
+/// How much of a pixel a surface covers, from 0 to 255, at the distance `d`
+/// from its edge. A pixel whose centre is on the edge is half covered.
+pub fn coverage(d: f32) -> u32 {
+    let value = (0.5 - d) * 255.0 + 0.5;
+    if value <= 0.0 {
+        0
+    } else if value >= 255.0 {
+        255
+    } else {
+        value as u32
+    }
+}
+
+/// Draws every record in order into the target.
+///
+/// A record of a kind the painter does not know is skipped.
+pub fn paint(records: &[DrawRecord], pages: &[MaskPage<'_>], target: &mut Target<'_>) {
+    let clip = Rect::new(0.0, 0.0, target.width as f32, target.height as f32);
+    for record in records {
+        match record.op {
+            op::RECT => paint_rect(record, clip, target),
+            op::BLIT => paint_blit(record, pages, clip, target),
+            _ => {}
+        }
+    }
+}
+
+/// The rows and columns of the target a record can touch, with the clip.
+fn bounds(rect: [f32; 4], margin: f32, clip: [f32; 4], target: &Target<'_>) -> (i32, i32, i32, i32) {
+    let left = (rect[0] - margin).max(clip[0]).max(0.0);
+    let top = (rect[1] - margin).max(clip[1]).max(0.0);
+    let right = (rect[0] + rect[2] + margin).min(clip[0] + clip[2]).min(target.width as f32);
+    let bottom = (rect[1] + rect[3] + margin).min(clip[1] + clip[3]).min(target.height as f32);
+    (floor(left) as i32, floor(top) as i32, ceil(right) as i32, ceil(bottom) as i32)
+}
+
+fn paint_rect(record: &DrawRecord, _screen: Rect, target: &mut Target<'_>) {
+    let (x0, y0, x1, y1) = bounds(record.rect, 0.5, record.clip, target);
+    let border = record.border;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
+            let inside_clip = cx >= record.clip[0]
+                && cx < record.clip[0] + record.clip[2]
+                && cy >= record.clip[1]
+                && cy < record.clip[1] + record.clip[3];
+            if !inside_clip {
+                continue;
+            }
+            let d = distance(cx, cy, record.rect, record.detail);
+            let fill = coverage(d);
+            if fill == 0 {
+                continue;
+            }
+            let ring = if border > 0.0 { fill - coverage(d + border) } else { 0 };
+            let inner = fill - ring;
+            if inner > 0 {
+                blend(target, px, py, record.color, inner);
+            }
+            if ring > 0 {
+                blend(target, px, py, record.extra, ring);
+            }
+        }
+    }
+}
+
+fn paint_blit(record: &DrawRecord, pages: &[MaskPage<'_>], _screen: Rect, target: &mut Target<'_>) {
+    let Some(page) = pages.get(record.extra as usize) else { return };
+    let (x0, y0, x1, y1) = bounds(record.rect, 0.0, record.clip, target);
+    let [left, top] = [record.rect[0] as i32, record.rect[1] as i32];
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
+            let inside_clip = cx >= record.clip[0]
+                && cx < record.clip[0] + record.clip[2]
+                && cy >= record.clip[1]
+                && cy < record.clip[1] + record.clip[3];
+            if !inside_clip {
+                continue;
+            }
+            let mask = inuit_text::sample(page, record.detail[0] as i32 + px - left, record.detail[1] as i32 + py - top);
+            if mask == 0 {
+                continue;
+            }
+            let a = u32::from(mask) * u32::from(alpha(record.color)) / 255;
+            blend(target, px, py, record.color, a * 255 / 255);
+        }
+    }
+}
+
+/// Puts a colour over a pixel. `strength` is 0 to 255.
+fn blend(target: &mut Target<'_>, px: i32, py: i32, color: u32, strength: u32) {
+    let strength = u32::from(alpha(color)) * strength / 255;
+    if strength == 0 {
+        return;
+    }
+    let at = py as usize * target.stride + px as usize * 4;
+    let Some(pixel) = target.pixels.get_mut(at..at + 4) else { return };
+    let keep = 255 - strength;
+    let rgb = color & 0xffff_ff00;
+    // The bytes of a pixel are blue, green and red; a colour is `0xRRGGBBAA`.
+    for (channel, shift) in [(2usize, 24u32), (1, 16), (0, 8)] {
+        let source = ((rgb >> shift) & 0xff) * strength;
+        let under = u32::from(pixel[channel]) * keep;
+        pixel[channel] = ((source + under + 127) / 255) as u8;
+    }
+    pixel[3] = 255;
+}
