@@ -112,12 +112,18 @@ When the compiler is not installed, the script says how to install it and
 compiles nothing.
 
 The crate [`inuit-inaug`](../../crates/inuit-inaug/src/lib.rs) binds the
-library to Rust. Its build script links the library into the tests and sets the
-configuration `inauguration` when the library exists for the machine and is
-newer than `inaug/edit.in`; otherwise it links nothing. The binding also names
-every function of the library, for the second reason under [What Inauguration
-could not do](#what-inauguration-could-not-do). No other build of Inuit changes,
-so a guest, another machine and CI build as before.
+libraries to Rust. Each file of `inaug/` is one library, and its binding is a
+file of the same name in `crates/inuit-inaug/src/`, as
+[`edit.rs`](../../crates/inuit-inaug/src/edit.rs) is for this one. The build
+script of the crate links a library into the tests and sets the configuration
+`inauguration_<name>` when the library exists for the machine and is newer than
+its source; otherwise it links nothing. It lists the bindings itself, so a new
+piece needs no change to any other file. A binding also names every function of
+its library, for the second reason under [What Inauguration could not
+do](#what-inauguration-could-not-do). One library cannot call another, and the
+functions of all the libraries need different names, because the tests link
+them into one program. No other build of Inuit changes, so a guest, another
+machine and CI build as before.
 
 [`crates/inuit-core/tests/inauguration.rs`](../../crates/inuit-core/tests/inauguration.rs)
 calls every function through C beside the Rust function, with the same inputs:
