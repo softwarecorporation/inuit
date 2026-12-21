@@ -1,0 +1,6 @@
+vstack gap-4 p-3
+  include ../components/plot-sign.crepus title="Seedlings"
+  hstack gap-2
+    "Tray {tray}"
+    "{crop}"
+  "Water again on {day}."

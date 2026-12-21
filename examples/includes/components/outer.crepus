@@ -1,0 +1,5 @@
+# An include inside an include: pane.crepus is found beside this template,
+# and the badge.crepus pane includes is found beside pane.crepus, in inner/.
+# The label reaches the badge through pane, which passes its own prop on.
+div flex flex-col
+  include inner/pane.crepus label="Deep"

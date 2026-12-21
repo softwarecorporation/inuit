@@ -1,0 +1,3 @@
+list inset
+  for row in {rows}
+    include tray-label.crepus key={row.key}

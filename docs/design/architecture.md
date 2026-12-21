@@ -326,6 +326,20 @@ it needs.
    means. Inuit adds no class of its own. It maps the tags of the format onto
    kinds of node and keeps parts of a screen that Crepuscularity's View IR
    leaves out, such as what a button contains.
+   A template is made of parts: an `include` names a component in another
+   file, found beside the file that includes it, and a tag that is not one of
+   the tags of the format names a component in a file of the same name beside
+   the template. The attributes of the include or of the tag are the props of
+   the component: a literal becomes the text it fills, and a path is read
+   where the include stands, which is inside its loop when it is in one.
+   An expression of the component that names none of its props keeps reading
+   the context of the screen, as it does without the component. A component
+   passes its own prop on to the component it includes. A file that includes
+   itself in a circle is refused by name, with the path of the circle; so is
+   a literal where the component needs a path, and content inside an include,
+   which is a slot Inuit does not lower yet. Lowering one file is
+   `lower_for_inuit_at`; `lower_for_inuit` lowers a bare source and refuses an
+   include, because there is no file to look beside.
 2. **View IR.** The result has the shape of View IR version 7, the JSON that
    `crepus native ir` writes. Space puts the same kind of JSON into its guest,
    so both consumers meet here.
