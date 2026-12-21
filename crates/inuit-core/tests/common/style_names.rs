@@ -20,7 +20,7 @@
 
 use inuit_core::lower::{Leading, border, border_width, leading, rounding};
 
-/// The reader a case asks: 0 `leading`, 1 `border_width`, 2 `border` and
+/// The reader a case asks: 0 `leading`, 1 `border_width`, 2 `border`,
 /// 3 `rounding`.
 pub const LEADING: u8 = 0;
 pub const BORDER_WIDTH: u8 = 1;
@@ -258,7 +258,11 @@ fn decimal(random: &mut Gen) -> String {
     }
     if random.below(3) != 0 {
         text.push('e');
-        text.push_str(&((random.below(21) as i64 - 10).to_string()));
+        // About one in ten is far out, where the number comes near the
+        // smallest and the largest ones of 32 bits.
+        let far = random.below(10) == 0;
+        let exponent = if far { random.below(81) as i64 - 50 } else { random.below(21) as i64 - 10 };
+        text.push_str(&exponent.to_string());
     }
     text.trim_start().to_owned()
 }

@@ -16,7 +16,6 @@
 #[path = "common/style_names.rs"]
 mod style_names;
 
-use std::path::Path;
 
 /// What the words lent to the readers hold before the call.
 const MARK: usize = 0xa5a5_a5a5_a5a5_a5a5;
@@ -27,14 +26,9 @@ fn class_names_in_inauguration_match_rust() {
         println!("inauguration: the library of inaug/style.in is not linked into this test, so nothing was compared. Run sh scripts/inaugurate.sh to build it.");
         return;
     };
-    // The library holds the functions of the reader of decimals too, which
-    // `inaug/style.in` imports.
-    let mut declared = 0;
-    for file in ["style.in", "decimal.in"] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug").join(file);
-        declared += std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
-    }
-    assert_eq!(inaug.kept(), declared, "the binding must name every function the library of inaug/style.in holds");
+    // The library holds the functions of every file written with whole numbers
+    // alone, and all of them are named, as `keep_whole_numbers` says.
+    assert_eq!(inuit_inaug::keep_whole_numbers(), 51, "the bindings must name every function the library holds");
 
     let mut work = [MARK; 64];
     let (mut cases, mut read) = (0, 0);

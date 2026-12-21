@@ -1,5 +1,12 @@
 //! The binding of `inaug/soft.in`, the arithmetic of numbers of 32 bits in
 //! software.
+//!
+//! That file is imported by `inaug/style.in`, so the library of the class names
+//! holds its functions too. A program that calls only [`soft`] links that
+//! library, and must call [`crate::style`] and [`crate::decimal`] as well, so
+//! that every function of it is named: with the compiler installed on this Mac
+//! a call is a branch to a fixed distance, and a function that nothing names
+//! is removed.
 
 /// An operation on two numbers of 32 bits, given as their bits.
 ///

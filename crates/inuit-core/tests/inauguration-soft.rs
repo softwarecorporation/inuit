@@ -15,7 +15,6 @@
 #[path = "common/soft32.rs"]
 mod soft32;
 
-use std::path::Path;
 
 #[test]
 fn software_arithmetic_of_32_bits_in_inauguration_matches_rust() {
@@ -23,9 +22,10 @@ fn software_arithmetic_of_32_bits_in_inauguration_matches_rust() {
         println!("inauguration: the library of inaug/soft.in is not linked into this test, so nothing was compared. Run sh scripts/inaugurate.sh to build it.");
         return;
     };
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/soft.in");
-    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
-    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/soft.in");
+    // `inaug/style.in` imports `inaug/soft.in`, so this test links the library
+    // that holds the class names too. Every function of it is named, as
+    // `keep_whole_numbers` says.
+    assert_eq!(inuit_inaug::keep_whole_numbers(), 51, "the bindings must name every function the library holds");
 
     let readers = [inaug.add, inaug.take, inaug.times, inaug.larger, inaug.smaller];
     let names = ["+", "-", "*", "max", "min"];

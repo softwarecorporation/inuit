@@ -154,11 +154,18 @@ them into one program and the linker would find each function of that file
 twice.
 
 With the compiler installed on this Mac a call is a branch to a fixed distance.
-So when the functions of a file call those of the file it imports, the binding
-of the first must name every function of both when no other binding names them:
-otherwise the linker removes the others and the calls end in other code. The
-binding of the class names of a style names all 23 functions that its library
-holds, for that reason.
+So when the functions of a file call those of the file it imports, every
+function of the library must be named, and not only those of the file a test
+reads: when the linker removes one function, every call that lies after it ends
+in other code. A test that links the library of `inaug/layout.in`, which holds
+the four files written with whole numbers alone, calls
+`inuit_inaug::keep_whole_numbers` first. It names all 51 functions and says how
+many it named.
+
+A file can import a file that imports another, and two files at once. Both
+compilers accept it. So `inaug/layout.in` imports `inaug/style.in`, which
+imports `inaug/decimal.in` and `inaug/soft.in`, and the four files are built
+into one library. Two libraries still cannot both import one file.
 
 The build script also sets the configuration `inauguration_bytes` when a linked
 library calls `load8` or `store8`. The crate then lends it the two functions,
@@ -1138,25 +1145,45 @@ words at `work`, which the reader of decimals uses. It gives -2 less than the
 room needed when fewer than 40 words are lent. It allocates nothing and writes
 nothing outside `out` and `work`.
 
+Two more readers live in the same file, because they stand on the reader of
+decimals and on the arithmetic in software, which the file imports.
+
+| Function in `inaug/style.in` | Takes | Gives 1, with |
+| --- | --- | --- |
+| `inuit-style-gap-points` | the token of a class that names a gap, as `4`, `px`, `[1.5rem]` or `[2px]` | `out[0]` the 32 bits of the gap in points. A number in `rem` is sixteen times a number of points, and one without a unit is four times. |
+| `inuit-style-stack-gaps` | the classes of a node as `count` pairs of words, an address and a length, and the spacing of the node and the scale of the screen as bits | `out[0]` the gap across the main axis and `out[1]` the gap along it. A class that begins with `gap-` names both, and one that begins with `gap-x-` or `gap-y-` names one. |
+
+They do what `gap_points` and `stack_gaps` in
+[`inuit-layout`](../../crates/inuit-layout/src/lib.rs) do in the Rust. The test
+of the helpers of the layout compares them.
+
 **How it is checked.** The Rust's own readers are the measure. The cases are in
 [`style_names.rs`](../../crates/inuit-core/tests/common/style_names.rs): every
 string of up to three characters over the letters, digits and signs that the
 names use, alone and after `leading-`, `border-` and `rounded-`; every side and
 corner with every size of the two scales and the forms near them; 400,000
-classes with a decimal in square brackets or plain; and longer names drawn from
-a fixed seed. Every class is asked of all four readers. The test compares
-2,784,984 calls, of which 302,212 read the class, and finds no difference in
-whether a class is read or in a word written. A port that takes a number of
-exactly two for points fails on `leading-[2]`, which the Rust reads as a
-multiple. The comparison passes with the installed compiler and with the newer
-one. Without the library the test prints one line and passes.
+classes with a decimal in square brackets or plain, about one in ten of them
+far out, near the smallest and the largest numbers of 32 bits; and longer names
+drawn from a fixed seed. Every class is asked of all four readers. The test
+compares 2,784,984 calls, of which 301,906 read the class, and finds no
+difference in whether a class is read or in a word written. A port that takes a
+number of exactly two for points fails on `leading-[2]`, which the Rust reads
+as a multiple. The comparison passes with the installed compiler and with the
+newer one. Without the library the test prints one line and passes.
+
+The comparison found one fault in the port and reading found another. A
+multiple of the font was marked as a number of points at first. The other was
+in the multiplication by four: a number below the smallest one with a leading
+one can grow past it by more than one step, and the port wrote the wrong power.
+No case had reached it, because the decimals in the cases never went below
+10^-10; the far-out decimals were added for it.
 
 With the installed compiler the port crashed on its second call, on a width of
 one digit. Only the binding of the class names named its own functions, so the
 linker removed the functions of the reader of decimals that they call, and a
-branch to a fixed distance ended in other code. The binding now names all 23
-functions that its library holds, and gives the reader of decimals from the
-same library.
+branch to a fixed distance ended in other code. The binding now names every
+function of the reader too, as [How it is built and
+checked](#how-it-is-built-and-checked) says.
 
 **In the code of the guest.** The same cases are given to
 [`inauguration-style-guest.rs`](../../crates/inuit-abi/tests/inauguration-style-guest.rs)
@@ -1227,7 +1254,10 @@ The comparison found four faults in the first writing of the port: the sum was
 counted in the wrong unit, so that one and one gave a very small number; a
 result just above the smallest number with a leading one came out on the grid
 of the numbers below it; a very wide shift took a value at the half for one
-below it; and a NaN that is not quiet did not win over one that is.
+below it; and a NaN that is not quiet did not win over one that is. The helpers
+of the layout found a fifth, in the comparison of one number with another: a
+zero with a plus was taken for above a zero with a minus, where the Rust says
+that neither zero is above the other.
 
 **In the code of the guest.** The same cases are given to
 [`inauguration-soft-guest.rs`](../../crates/inuit-abi/tests/inauguration-soft-guest.rs)
@@ -1248,6 +1278,58 @@ and finds no difference.
 ```sh
 cargo test -p inuit-core --test inauguration-soft -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-soft-guest -j 2 -- --nocapture
+```
+
+### The small helpers of the layout moved
+
+Nine functions of [`inuit-layout`](../../crates/inuit-layout/src/lib.rs) work
+on numbers alone: `fixed`, `sized`, `along`, `across`, `width_of`, `height_of`,
+`limit_of`, `gaps` and `clipped`. They are written again in
+[`inaug/layout.in`](../../inaug/layout.in), bound by
+[`layout.rs`](../../crates/inuit-inaug/src/layout.rs) and compared with the
+Rust by
+[`inauguration-layout.rs`](../../crates/inuit-layout/tests/inauguration-layout.rs).
+They add, compare and take numbers of 32 bits, which they do with
+[`inaug/soft.in`](../../inaug/soft.in). Every argument and every result is a
+whole number, so the file builds with the compiler installed on this Mac and a
+guest can run it. Inuit still lays out its screens with the Rust.
+
+| Function in `inaug/layout.in` | Takes | Gives |
+| --- | --- | --- |
+| `inuit-layout-fixed` | a size as a kind and the bits of a number | 1 with the bits of the number for a number of points, and 0 for any other size. |
+| `inuit-layout-sized` | the size a node names, a size the caller fixed, a limit and the size of the content | The size of the node along one axis. |
+| `inuit-layout-along`, `inuit-layout-across` | two sizes and an axis | The first in a row and the second in a column, and the other way about. |
+| `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
+| `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
+| `inuit-layout-gaps` | how many children | How many gaps lie between them. |
+| `inuit-layout-clipped` | a clip, which may be absent, and the rectangle of a node | The part of the clip inside the rectangle, or an empty one at the corner of the clip. |
+
+A size comes as 0 for one the content decides, 1 for a number of points, 2 for
+all the room and 3 for the size of the content. A constraint comes as 0 for a
+size the caller fixed, 1 for the most the caller lets a node take and 2 for the
+size of the content. An axis comes as 0 for a column and 1 for a row.
+
+**How it is checked.** The Rust's own functions are the measure. The cases are
+in [`layout.rs`](../../crates/inuit-layout/tests/common/layout.rs): the
+twenty-eight numbers at the edges two, three and four at a time; rectangles on
+a small set of corners and sizes, with a clip and without; every count of
+children up to three thousand; patterns of bits from a fixed seed; and every
+short string over the alphabet of the class names as the token of a gap. The
+test compares 6,635,617 calls: the nine helpers, the reader of a gap and the
+gaps of a stack, and finds no difference in any word written. The Rust does not
+say which of a positive and a negative zero `max` and `min` give, so those
+cases are left out where they meet. The comparison passes with the installed
+compiler and with the newer one. Without the library the test prints one line
+and passes.
+
+The comparison found two faults in the first writing of the port: the count of
+gaps came back as a whole number and not as the bits of a number, and the
+arithmetic compared two zeros wrongly, as told under the arithmetic in
+software. A port that does not take one from the count of children differs on
+2,999 of the cases the guest reads.
+
+```sh
+cargo test -p inuit-layout --test inauguration-layout -j 2 -- --nocapture
 ```
 
 ### What Inauguration could not do
@@ -1501,7 +1583,7 @@ of floats.
   makes a NaN quiet. In a function that takes the bits as integers the compiler
   builds the number of 64 bits from them itself, and such a number stays as it
   is. So 83,808 calls are left out on this Mac, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
-- **Every file builds with it and passes.** The fifteen files of `inaug/`
+- **Every file builds with it and passes.** The sixteen files of `inaug/`
   build, and their comparisons pass on this Mac with the counts that their
   sections give. In the code of the guest they pass for every piece that has
   run there.
@@ -1604,8 +1686,9 @@ names of a style in step 3 need before they can move, is written with whole
 numbers and passes in both. So are the class names that name a leading, a
 border and a radius, which stand on that reader and pass on this Mac. So is
 the arithmetic of numbers of 32 bits in software, which the layout needs for a
-guest. With the newer compiler all of them pass in both, as
-[above](#what-a-newer-compiler-gives). Their Rust stays until the check
+guest. So are the small helpers of the layout that work on numbers alone, with
+the reader of a gap and the gaps of a stack. With the newer compiler all of
+them pass in both, as [above](#what-a-newer-compiler-gives). Their Rust stays until the check
 has passed in the guest itself.
 
 ## How a step is checked

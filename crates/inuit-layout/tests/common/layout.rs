@@ -1,0 +1,409 @@
+//! The cases on which the small helpers of the layout in Inauguration are
+//! compared with the Rust: `fixed`, `sized`, `along`, `across`, `width_of`,
+//! `height_of`, `limit_of`, `gaps` and `clipped`, and the reader of a gap and
+//! the gaps of a stack.
+//!
+//! Two tests draw their cases from here, so they cannot drift apart:
+//! `inauguration-layout.rs` in this crate, which calls the library on this Mac,
+//! and `inauguration-layout-guest.rs` in `inuit-abi`, which runs the code the
+//! compiler writes for the guest. The Rust is the measure.
+//!
+//! A size comes as 0 for one the content decides, 1 for a number of points, 2
+//! for all the room and 3 for the size of the content. A constraint comes as 0
+//! for a size the caller fixed, 1 for the most the caller lets a node take and
+//! 2 for the size of the content. An axis comes as 0 for a column and 1 for a
+//! row. A length comes as the bits of a number of 32 bits.
+//!
+//! The numbers are twenty-eight at the edges, two and four at a time, and
+//! patterns of bits from a fixed seed. The Rust does not say which of a positive
+//! and a negative zero `max` and `min` give, so a size is not compared against a
+//! limit when they are zeros of different signs, a constraint at negative zero
+//! is not compared, and two rectangles are not compared when zeros of different
+//! signs meet at one of their edges.
+
+use inuit_core::json::Json;
+use inuit_core::math::Rect;
+use inuit_core::tree::{Axis, Size};
+use inuit_layout::{Constraint, across, along, clipped, fixed, gap_points, height_of, limit_of, sized, stack_gaps, width_of};
+
+/// One call.
+#[derive(Clone, Debug)]
+pub enum Ask {
+    /// The kind of a size and, for points, the bits of the number.
+    Fixed(u8, u32),
+    /// The size a node names, a size the caller fixed, a limit and the size of
+    /// the content.
+    Sized(u8, u32, Option<u32>, Option<u32>, u32),
+    /// Two sizes and an axis.
+    Along(u32, u32, u8),
+    /// Two sizes and an axis.
+    Across(u32, u32, u8),
+    /// An axis and two constraints, each a kind and the bits of a number.
+    WidthOf(u8, u8, u32, u8, u32),
+    /// An axis and two constraints, each a kind and the bits of a number.
+    HeightOf(u8, u8, u32, u8, u32),
+    /// The kind of a constraint and the bits of a number.
+    LimitOf(u8, u32),
+    /// How many children.
+    Gaps(u64),
+    /// A clip, which may be absent, and the rectangle of a node.
+    Clipped(Option<[u32; 4]>, [u32; 4]),
+    /// The token of a class that names a gap.
+    Gap(String),
+    /// The classes of a node, its spacing and the scale of the screen.
+    Stack(Stack),
+}
+
+/// The classes of a node, its spacing and the scale of the screen, as the bits
+/// of numbers.
+#[derive(Clone, Debug)]
+pub struct Stack {
+    pub classes: Vec<String>,
+    pub spacing: u32,
+    pub scale: u32,
+}
+
+const AUTO: u8 = 0;
+const POINTS: u8 = 1;
+const FILL: u8 = 2;
+const FIT: u8 = 3;
+const FIXED: u8 = 0;
+const AT_MOST: u8 = 1;
+const CONTENT: u8 = 2;
+const COLUMN: u8 = 0;
+const ROW: u8 = 1;
+
+fn size(kind: u8, bits: u32) -> Size {
+    match kind {
+        POINTS => Size::Points(f32::from_bits(bits)),
+        FILL => Size::Fill,
+        FIT => Size::Fit,
+        _ => Size::Auto,
+    }
+}
+
+fn constraint(kind: u8, bits: u32) -> Constraint {
+    match kind {
+        FIXED => Constraint::Fixed(f32::from_bits(bits)),
+        AT_MOST => Constraint::AtMost(f32::from_bits(bits)),
+        _ => Constraint::Content,
+    }
+}
+
+fn axis(axis: u8) -> Axis {
+    if axis == ROW { Axis::Row } else { Axis::Column }
+}
+
+fn rect(words: [u32; 4]) -> Rect {
+    let [x, y, w, h] = words.map(f32::from_bits);
+    Rect { x, y, w, h }
+}
+
+/// What the Rust gives for one call, as words.
+pub fn answer(ask: &Ask) -> Vec<u64> {
+    let bits = |value: f32| u64::from(value.to_bits());
+    let rect_words = |rect: Rect| vec![bits(rect.x), bits(rect.y), bits(rect.w), bits(rect.h)];
+    match ask {
+        Ask::Fixed(kind, number) => fixed(size(*kind, *number)).map(bits).into_iter().collect(),
+        Ask::Sized(kind, number, fixed_size, limit, content) => {
+            vec![bits(sized(size(*kind, *number), fixed_size.map(f32::from_bits), limit.map(f32::from_bits), f32::from_bits(*content)))]
+        }
+        Ask::Along(first, second, direction) => vec![bits(along((f32::from_bits(*first), f32::from_bits(*second)), axis(*direction)))],
+        Ask::Across(first, second, direction) => vec![bits(across((f32::from_bits(*first), f32::from_bits(*second)), axis(*direction)))],
+        Ask::WidthOf(direction, main_kind, main, cross_kind, cross) | Ask::HeightOf(direction, main_kind, main, cross_kind, cross) => {
+            let given = if matches!(ask, Ask::WidthOf(..)) {
+                width_of(axis(*direction), constraint(*main_kind, *main), constraint(*cross_kind, *cross))
+            } else {
+                height_of(axis(*direction), constraint(*main_kind, *main), constraint(*cross_kind, *cross))
+            };
+            let (kind, number) = match given {
+                Constraint::Fixed(value) => (FIXED, value),
+                Constraint::AtMost(value) => (AT_MOST, value),
+                Constraint::Content => (CONTENT, 0.0),
+            };
+            vec![u64::from(kind), bits(number)]
+        }
+        Ask::LimitOf(kind, number) => limit_of(constraint(*kind, *number)).map(bits).into_iter().collect(),
+        Ask::Gaps(count) => vec![bits(inuit_layout::gaps(*count as usize))],
+        Ask::Clipped(clip, rect_words_in) => {
+            let clip = clip.map(rect);
+            let rect_in = rect(*rect_words_in);
+            rect_words(clipped(clip, rect_in).unwrap())
+        }
+        Ask::Gap(token) => gap_points(token).map(bits).into_iter().collect(),
+        Ask::Stack(stack) => answer_stack(stack).iter().map(|word| u64::from(*word)).collect(),
+    }
+}
+
+/// What the Rust gives for one stack: the gap across the main axis and the gap
+/// along it, as the bits of numbers.
+pub fn answer_stack(stack: &Stack) -> [u32; 2] {
+    let classes: Vec<Json<'_>> = stack.classes.iter().map(|class| Json::Str(class)).collect();
+    let mut scratch_bytes = vec![0; 4096];
+    let mut scratch = inuit_core::scratch::Scratch::new(&mut scratch_bytes);
+    let screen = inuit_core::read_view_ir(br#"{"version":7,"root":[{"kind":"stack","axis":"column"}]}"#, None, 1.0, &mut scratch).unwrap();
+    let base = screen.nodes[0];
+    let node = inuit_core::tree::Node { spacing: f32::from_bits(stack.spacing), classes: &classes, ..base };
+    let (across, along) = stack_gaps(&node, f32::from_bits(stack.scale));
+    [across.to_bits(), along.to_bits()]
+}
+
+/// The numbers at the edges.
+pub const EDGES: [u32; 28] = [
+    0x0000_0000, 0x8000_0000, 0x3f80_0000, 0xbf80_0000, 0x3f00_0000, 0xbf00_0000, 0x4020_0000, 0xc020_0000, 0x3dcc_cccd,
+    0x3eff_ffff, 0x4b00_0000, 0x4b80_0000, 0x0000_0001, 0x8000_0001, 0x0080_0000, 0x7f7f_ffff, 0xff7f_ffff, 0x7f80_0000,
+    0xff80_0000, 0x7fc0_0000, 0xffc0_0000, 0x42c8_8000, 0xc2c6_0000, 0x4eff_ffff, 0x4f00_0000, 0xcf00_0000, 0xcf00_0001,
+    0x4b7f_ffff,
+];
+
+/// True when the two numbers are a zero of each sign.
+fn mixed_zeroes(a: u32, b: u32) -> bool {
+    a & 0x7fff_ffff == 0 && b & 0x7fff_ffff == 0 && a != b
+}
+
+/// The letters, digits and signs that the names of the classes use.
+const ALPHABET: &[u8; 32] = b"abdefghilmnoprstuxy01234589-.[]+";
+
+/// A xorshift64 generator. Every run starts from the same seed.
+struct Gen(u64);
+
+impl Gen {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// Gives the cases to `visit` and says how many it gave. When `every` is above
+/// 1, it gives one case in `every` of those drawn from the seed, and every
+/// other case.
+pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
+    let mut random = Gen(0x517c_c1b7_2722_0a95);
+    let mut given = 0;
+    let mut numbers = [0u32; 12];
+    numbers.copy_from_slice(&[0, 0x8000_0000, 0x3f80_0000, 0x4000_0000, 0x3f00_0000, 0x3dcc_cccd, 0x4b80_0000, 0x0000_0001, 0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 0x3e4c_cccd]);
+    // A size has four kinds and a constraint three; nothing else is compared.
+    for kind in 0..4u8 {
+        for number in EDGES {
+            visit(&Ask::Fixed(kind, number));
+            if kind < 3 {
+                visit(&Ask::LimitOf(kind, number));
+            }
+            given += 1 + usize::from(kind < 3);
+        }
+    }
+    for kind in [AUTO, POINTS, FILL, FIT] {
+        for number in EDGES {
+            for first in [None, Some(numbers[2]), Some(numbers[8])] {
+                for second in [None, Some(numbers[3]), Some(EDGES[9])] {
+                    for content in EDGES {
+                        // The Rust does not say which zero `min` gives.
+                        if let Some(limit) = second {
+                            if mixed_zeroes(content, limit) {
+                                continue;
+                            }
+                        }
+                        visit(&Ask::Sized(kind, number, first, second, content));
+                        given += 1;
+                    }
+                }
+            }
+        }
+    }
+    for direction in [COLUMN, ROW] {
+        for first in EDGES {
+            for second in EDGES {
+                visit(&Ask::Along(first, second, direction));
+                visit(&Ask::Across(first, second, direction));
+                given += 2;
+            }
+        }
+        for main_kind in [FIXED, AT_MOST, CONTENT] {
+            for cross_kind in [FIXED, AT_MOST, CONTENT] {
+                // The size of the content has no number, so none is given for it.
+                for main in numbers {
+                    for cross in EDGES {
+                        let cross = if cross_kind == CONTENT { 0 } else { cross };
+                        let main = if main_kind == CONTENT { 0 } else { main };
+                        visit(&Ask::WidthOf(direction, main_kind, main, cross_kind, cross));
+                        visit(&Ask::HeightOf(direction, main_kind, main, cross_kind, cross));
+                        given += 2;
+                    }
+                }
+            }
+        }
+    }
+    // A negative zero is not compared for a limit, since the Rust does not say
+    // which zero `max` gives.
+    for count in 0..=3000u64 {
+        visit(&Ask::Gaps(count));
+        given += 1;
+    }
+    // Rectangles on a small set of corners and sizes, with a clip and without.
+    let places = [0x0000_0000, 0x8000_0000, 0x3f80_0000, 0xbf80_0000, 0x4280_0000, 0x3f00_0000];
+    let sizes = [0x0000_0000, 0x8000_0000, 0x3f80_0000, 0x3f00_0000, 0x4280_0000, 0xbf80_0000, 0x7f80_0000, 0x7fc0_0000];
+    let mut rectangles = Vec::new();
+    for x in places {
+        for y in places {
+            for w in sizes {
+                for h in sizes {
+                    rectangles.push([x, y, w, h]);
+                }
+            }
+        }
+    }
+    for rect in &rectangles {
+        visit(&Ask::Clipped(None, *rect));
+        given += 1;
+    }
+    for outer in &rectangles {
+        for rect in &rectangles {
+            // Two rectangles out of this many pairs would make a long file, so
+            // one pair in `every` is given.
+            if random.below(every as u64) != 0 {
+                continue;
+            }
+            let meets = (0..4).all(|side| !mixed_zeroes(outer[side], rect[side]));
+            visit(&Ask::Clipped(meets.then_some(*outer), *rect));
+            given += 1;
+        }
+    }
+    // Patterns of bits.
+    for seen in 0..200_000u64 {
+        if seen % every as u64 != 0 {
+            random.next();
+            continue;
+        }
+        let pattern = |random: &mut Gen| if random.below(3) == 0 { EDGES[random.below(28) as usize] } else { random.next() as u32 };
+        let kind = random.below(4) as u8;
+        let number = pattern(&mut random);
+        let first = if random.below(2) == 0 { None } else { Some(pattern(&mut random)) };
+        let second = if random.below(2) == 0 { None } else { Some(pattern(&mut random)) };
+        let content = pattern(&mut random);
+        visit(&Ask::Sized(kind, number, first, second, content));
+        visit(&Ask::Gaps(random.next() & 0x7fff_ffff_ffff_ffff));
+        let outer = [pattern(&mut random), pattern(&mut random), pattern(&mut random), pattern(&mut random)];
+        let rect = [pattern(&mut random), pattern(&mut random), pattern(&mut random), pattern(&mut random)];
+        let meets = (0..4).all(|side| !mixed_zeroes(outer[side], rect[side]));
+        visit(&Ask::Clipped(meets.then_some(outer), rect));
+        visit(&Ask::LimitOf(random.below(3) as u8, pattern(&mut random)));
+        given += 4;
+    }
+    // The tokens a gap class can name: every short string, alone and in square
+    // brackets with and without a unit, and decimals drawn from the seed.
+    let mut token = String::new();
+    for length in 0..=3usize {
+        for mut remaining in 0..32usize.pow(length as u32) {
+            token.clear();
+            for _ in 0..length {
+                token.push(ALPHABET[remaining % 32] as char);
+                remaining /= 32;
+            }
+            for class in [token.clone(), format!("[{token}]"), format!("[{token}px]"), format!("[{token}rem]")] {
+                visit(&Ask::Gap(class));
+                given += 1;
+            }
+        }
+    }
+    for _ in 0..40_000 {
+        let decimal = decimal(&mut random);
+        for class in [decimal.clone(), format!("[{decimal}]"), format!("[{decimal}px]"), format!("[{decimal}rem]"), format!("[{decimal}]px")] {
+            visit(&Ask::Gap(class));
+            given += 1;
+        }
+    }
+    given += for_each_stack(every, |stack| visit(&Ask::Stack(stack.clone())));
+    given
+}
+
+/// The classes that the groups on stacks draw from.
+const GAP_CLASSES: [&str; 24] = [
+    "", "flex", "gap", "gap-", "gap-px", "gap-4", "gap-x", "gap-y", "gap-x-", "gap-y-", "gap-x-2", "gap-y-px", "gap-[2px]",
+    "gap-x-[1.5rem]", "gap-y-[1e-40]", "gap-[-1]", "gap-[1e38]", "gap-x-inf", "gap--1", "gap-foo", "gap-x-y-2", "gap-0",
+    "gap-y-nan", "gap-[0.5]",
+];
+
+/// Gives stacks to `visit` and says how many it gave.
+pub fn for_each_stack(every: usize, mut visit: impl FnMut(&Stack)) -> usize {
+    let mut random = Gen(0x243F_6A88_85A3_08D3);
+    let mut given = 0;
+    let numbers = [0u32, 0x8000_0000, 0x3f80_0000, 0x4000_0000, 0x3f00_0000, 0x3dcc_cccd, 0x4b80_0000, 0x0000_0001, 0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 0x3e4c_cccd];
+    for spacing in numbers {
+        for scale in numbers {
+            for first in GAP_CLASSES {
+                for second in GAP_CLASSES {
+                    visit(&Stack { classes: vec![first.to_owned(), second.to_owned()], spacing, scale });
+                    given += 1;
+                }
+            }
+        }
+    }
+    for seen in 0..60_000u64 {
+        if seen % every as u64 != 0 {
+            random.next();
+            continue;
+        }
+        let classes = (0..1 + random.below(5) as usize)
+            .map(|_| {
+                if random.below(2) == 0 {
+                    let body = decimal(&mut random);
+                    match random.below(4) {
+                        0 => format!("gap-{body}"),
+                        1 => format!("gap-x-[{body}rem]"),
+                        2 => format!("gap-y-[{body}px]"),
+                        _ => format!("gap-[{body}]"),
+                    }
+                } else {
+                    let mut class = String::new();
+                    if random.below(4) != 0 {
+                        class.push_str("gap-");
+                    }
+                    for _ in 0..random.below(9) as usize {
+                        class.push(ALPHABET[random.below(32) as usize] as char);
+                    }
+                    class
+                }
+            })
+            .collect();
+        visit(&Stack { classes, spacing: numbers[random.below(12) as usize], scale: numbers[random.below(12) as usize] });
+        given += 1;
+    }
+    given
+}
+
+/// A decimal drawn from the seed: digits with a point and an exponent, with
+/// about one in ten far out, and about one in sixteen a word that is not a
+/// number.
+fn decimal(random: &mut Gen) -> String {
+    if random.below(16) == 0 {
+        return ["", "inf", "nan", "-inf", "px", "rem"][random.below(6) as usize].to_owned();
+    }
+    let mut text = String::new();
+    if random.below(3) != 0 {
+        text.push(['+', '-', '+'][random.below(3) as usize]);
+    }
+    let digits = 1 + random.below(7) as usize;
+    let point = random.below(digits as u64 + 2) as usize;
+    for i in 0..digits {
+        if i == point {
+            text.push('.');
+        }
+        text.push((b'0' + random.below(10) as u8) as char);
+    }
+    if point == digits {
+        text.push('.');
+    }
+    if random.below(3) != 0 {
+        text.push('e');
+        let far = random.below(10) == 0;
+        let exponent = if far { random.below(81) as i64 - 50 } else { random.below(21) as i64 - 10 };
+        text.push_str(&exponent.to_string());
+    }
+    text
+}

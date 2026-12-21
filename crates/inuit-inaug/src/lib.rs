@@ -46,6 +46,21 @@ extern "C" fn store8(at: *mut u8, value: i64) {
     unsafe { *at = value as u8 };
 }
 
+/// Names every function of the library that holds `inaug/layout.in`, which
+/// imports `inaug/style.in` and with it `inaug/decimal.in` and `inaug/soft.in`,
+/// and says how many it named. A test that links that library calls this before
+/// anything else: with the compiler installed on this Mac a call is a branch to
+/// a fixed distance, and when the linker removes one function of the library
+/// every call that lies after it ends in other code.
+pub fn keep_whole_numbers() -> usize {
+    let layout = layout().map_or(0, |held| held.kept());
+    let style = style().map_or(0, |held| held.kept());
+    let soft = soft().map_or(0, |held| held.kept());
+    // The binding of the reader of decimals names its functions again.
+    let _ = decimal();
+    layout + style + soft
+}
+
 // The build script writes the list of the bindings: for each file of `src/`
 // besides this one, a module that names its file and a re-export of everything
 // it gives.

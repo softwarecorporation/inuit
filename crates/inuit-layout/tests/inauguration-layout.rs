@@ -1,0 +1,108 @@
+//! Compares the small helpers of the layout as the Rust does them and as
+//! Inauguration does them.
+//!
+//! `inaug/layout.in` holds `fixed`, `sized`, `along`, `across`, `width_of`,
+//! `height_of`, `limit_of`, `gaps` and `clipped` of this crate, written in
+//! Inauguration on the arithmetic of numbers of 32 bits in software, and
+//! `inaug/style.in`, which it imports, holds `gap_points` and `stack_gaps`. When
+//! the libraries are built, they are linked here and each function is called
+//! through C on the same numbers and classes as the Rust, over the cases of
+//! `common/layout.rs`. Every word written must be the same. Without the
+//! libraries the test prints one line and passes.
+
+#[path = "common/layout.rs"]
+mod layout;
+
+/// What the words lent to the functions hold before the call.
+const MARK: usize = 0xa5a5_a5a5_a5a5_a5a5;
+
+/// Checks a function that writes one word or none, and gives what it wrote.
+fn read_one(code: isize, out: &[usize; 4], expected: &[u64], ask: &layout::Ask) -> Vec<u64> {
+    assert_eq!(code, isize::from(!expected.is_empty()), "{ask:?}");
+    if expected.is_empty() {
+        assert_eq!(out[0], MARK, "the word lent, which nothing was written to: {ask:?}");
+        return vec![];
+    }
+    vec![out[0] as u64]
+}
+
+fn main_check() {
+    let (Some(inaug), Some(style)) = (inuit_inaug::layout(), inuit_inaug::style()) else {
+        println!("inauguration: the library of inaug/layout.in is not linked into this test, so nothing was compared. Run sh scripts/inaugurate.sh to build it.");
+        return;
+    };
+    // Every function of the library is named, as `keep_whole_numbers` says.
+    assert_eq!(inuit_inaug::keep_whole_numbers(), 51, "the bindings must name every function the library holds");
+
+    let mut work = [MARK; 64];
+    let mut cases = 0;
+    let mut out = [MARK; 4];
+    layout::for_each(1, |ask| {
+        let expected = layout::answer(ask);
+        // SAFETY: every function is lent only the words that `out` and `work` hold.
+        let given: Vec<u64> = unsafe {
+            out.fill(MARK);
+            match ask {
+                layout::Ask::Fixed(kind, number) => {
+                    let code = (inaug.fixed)(*kind as usize, *number as usize, out.as_mut_ptr());
+                    read_one(code, &out, &expected, ask)
+                }
+                layout::Ask::Sized(kind, number, fixed, limit, content) => vec![(inaug.sized)(
+                    *kind as usize,
+                    *number as usize,
+                    usize::from(fixed.is_some()),
+                    fixed.map_or(0, |bits| bits as usize),
+                    usize::from(limit.is_some()),
+                    limit.map_or(0, |bits| bits as usize),
+                    *content as usize,
+                ) as u64],
+                layout::Ask::Along(first, second, direction) => vec![(inaug.along)(*first as usize, *second as usize, *direction as usize) as u64],
+                layout::Ask::Across(first, second, direction) => vec![(inaug.across)(*first as usize, *second as usize, *direction as usize) as u64],
+                layout::Ask::WidthOf(direction, main_kind, main, cross_kind, cross) => {
+                    (inaug.width_of)(*direction as usize, *main_kind as usize, *main as usize, *cross_kind as usize, *cross as usize, out.as_mut_ptr());
+                    out[..2].iter().map(|word| *word as u64).collect()
+                }
+                layout::Ask::HeightOf(direction, main_kind, main, cross_kind, cross) => {
+                    (inaug.height_of)(*direction as usize, *main_kind as usize, *main as usize, *cross_kind as usize, *cross as usize, out.as_mut_ptr());
+                    out[..2].iter().map(|word| *word as u64).collect()
+                }
+                layout::Ask::LimitOf(kind, number) => {
+                    let code = (inaug.limit_of)(*kind as usize, *number as usize, out.as_mut_ptr());
+                    read_one(code, &out, &expected, ask)
+                }
+                layout::Ask::Gaps(count) => vec![(inaug.gaps)(*count as usize) as u64],
+                layout::Ask::Clipped(clip, rect) => {
+                    let clip_words = clip.unwrap_or([0; 4]).map(|bits| bits as usize);
+                    let rect_words = rect.map(|bits| bits as usize);
+                    (inaug.clipped)(usize::from(clip.is_some()), clip_words.as_ptr(), rect_words.as_ptr(), out.as_mut_ptr());
+                    out.iter().map(|word| *word as u64).collect()
+                }
+                layout::Ask::Gap(token) => {
+                    work.fill(MARK);
+                    let code = (style.gap_points)(token.as_ptr(), token.len(), out.as_mut_ptr(), work.as_mut_ptr(), 40);
+                    read_one(code, &out, &expected, ask)
+                }
+                layout::Ask::Stack(stack) => {
+                    let mut classes = Vec::with_capacity(stack.classes.len() * 2);
+                    for class in &stack.classes {
+                        classes.push(class.as_ptr() as usize);
+                        classes.push(class.len());
+                    }
+                    work.fill(MARK);
+                    let code = (style.stack_gaps)(classes.as_ptr(), stack.classes.len(), stack.spacing as usize, stack.scale as usize, out.as_mut_ptr(), work.as_mut_ptr(), 40);
+                    assert_eq!(code, 1, "{ask:?}");
+                    out[..2].iter().map(|word| *word as u64).collect()
+                }
+            }
+        };
+        assert_eq!(given, expected, "{ask:?}");
+        assert!(work[40..].iter().all(|word| *word == MARK), "the words beyond the room lent: {ask:?}");
+        cases += 1;
+    });
+    println!("{cases} calls of the helpers of the layout compared: every word written is the same as the Rust gives.");
+}
+
+#[test]
+fn helpers_of_the_layout_in_inauguration_match_rust() {
+    main_check();
+}
