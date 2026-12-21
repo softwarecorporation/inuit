@@ -352,6 +352,7 @@ name = "inuit-window"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "inuit",
  "inuit-core",
  "inuit-gpu",
  "inuit-scene",

@@ -20,13 +20,13 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-use block2::StackBlock;
+use block2::RcBlock;
 use objc2::rc::Retained;
 use inuit_core::edit::Move;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSPasteboard,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard,
     NSPasteboardTypeString, NSTextInputClient, NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGSize;
@@ -37,7 +37,7 @@ use objc2_foundation::{
 use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
-use crate::{Input, Key};
+use crate::{Frames, Input, Key};
 
 /// The key code of Escape on every keyboard Apple lists.
 const ESCAPE: u16 = 53;
@@ -45,28 +45,10 @@ const ESCAPE: u16 = 53;
 /// How often an open window looks for a reason to draw, in seconds.
 const TICK: f64 = 1.0 / 60.0;
 
-/// What a program does when its window needs a frame.
-pub trait Frames {
-    /// Gives the drawing records of the screen at a size to `draw`.
-    ///
-    /// `width` and `height` are in points, and `scale` is device pixels per
-    /// point. `input` is what a person did since the last frame, in the order
-    /// it happened: a click, typed text, a key. A click is in device pixels of
-    /// this frame. The records are valid only until `draw` returns.
-    fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String>;
-
-    /// Where the caret of the field that has the focus is, as a rectangle in
-    /// device pixels from the top left of the screen at the size of the last
-    /// frame. An input method shows its candidates beside it. `None` when the
-    /// screen has no caret to show.
-    fn caret_rect(&self) -> Option<(f32, f32, f32, f32)> {
-        None
-    }
-}
-
 /// What the view shares with the window.
 #[derive(Default)]
 pub struct Shared {
+    standalone: bool,
     /// What came in through the view since the last frame.
     input: Vec<Input>,
     /// Where the caret was at the last frame, in the coordinates of the
@@ -93,8 +75,27 @@ define_class!(
             true
         }
 
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if let Some(window) = self.window() {
+                window.makeFirstResponder(Some(self));
+            }
+            let (x, y) = self.point(event);
+            self.push(Input::Tap(x, y));
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            let (x, y) = self.point(event);
+            self.push(Input::Drag(x, y));
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            if self.ivars().borrow().standalone && event.keyCode() == ESCAPE {
+                NSApplication::sharedApplication(self.mtm()).terminate(None);
+                return;
+            }
             self.key(event);
         }
     }
@@ -113,7 +114,8 @@ define_class!(
 
         #[unsafe(method(doCommandBySelector:))]
         unsafe fn do_command(&self, selector: Sel) {
-            if let Some(key) = key_of(selector) {
+            let standalone = self.ivars().borrow().standalone;
+            if let Some(key) = key_of(selector, standalone) {
                 self.push(Input::Key(key));
             }
         }
@@ -176,6 +178,12 @@ define_class!(
 );
 
 impl InputView {
+    fn point(&self, event: &NSEvent) -> (f32, f32) {
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        let scale = self.window().map_or(1.0, |w| w.backingScaleFactor());
+        ((point.x * scale) as f32, ((self.bounds().size.height - point.y) * scale) as f32)
+    }
+
     /// Puts one thing a person did on the list the next frame is given.
     fn push(&self, input: Input) {
         self.ivars().borrow_mut().input.push(input);
@@ -225,17 +233,24 @@ fn text_of(string: &AnyObject) -> Option<String> {
 /// The key a command of the system names, when it is one Inuit knows. The
 /// commands come from the key bindings of the system, so they are the same on
 /// every keyboard layout.
-fn key_of(selector: Sel) -> Option<Key> {
+fn key_of(selector: Sel, standalone: bool) -> Option<Key> {
     let (to, extend) = match selector.name().to_bytes() {
         b"moveLeft:" => (Move::Backward, false),
         b"moveLeftAndModifySelection:" => (Move::Backward, true),
         b"moveRight:" => (Move::Forward, false),
         b"moveRightAndModifySelection:" => (Move::Forward, true),
-        b"moveToLeftEndOfLine:" | b"moveToBeginningOfDocument:" | b"moveUp:" => (Move::Start, false),
+        b"insertNewline:" | b"insertLineBreak:" => return Some(Key::Enter),
+        b"cancelOperation:" => return Some(Key::Escape),
+        b"insertTab:" | b"insertBacktab:" => return Some(Key::Tab),
+        b"moveUp:" if standalone => (Move::Start, false),
+        b"moveDown:" if standalone => (Move::End, false),
+        b"moveUp:" => return Some(Key::Up),
+        b"moveDown:" => return Some(Key::Down),
+        b"moveToLeftEndOfLine:" | b"moveToBeginningOfDocument:" => (Move::Start, false),
         b"moveToLeftEndOfLineAndModifySelection:" | b"moveToBeginningOfDocumentAndModifySelection:" | b"moveUpAndModifySelection:" => {
             (Move::Start, true)
         }
-        b"moveToRightEndOfLine:" | b"moveToEndOfDocument:" | b"moveDown:" => (Move::End, false),
+        b"moveToRightEndOfLine:" | b"moveToEndOfDocument:" => (Move::End, false),
         b"moveToRightEndOfLineAndModifySelection:" | b"moveToEndOfDocumentAndModifySelection:" | b"moveDownAndModifySelection:" => {
             (Move::End, true)
         }
@@ -257,8 +272,6 @@ pub struct Options {
 
 /// What the window keeps to draw the next frame.
 struct App {
-    ns_app: Retained<NSApplication>,
-    window: Retained<NSWindow>,
     /// The view that fills the window. Its layer is the one Metal draws into.
     view: Retained<InputView>,
     layer: Retained<CAMetalLayer>,
@@ -272,14 +285,14 @@ struct App {
     /// What came in through the view since the last frame: typed text, keys
     /// and the compositions of an input method.
     shared: Rc<RefCell<Shared>>,
-    /// A click that came in since the last frame, in device pixels.
-    tap: Option<(f32, f32)>,
     /// The commands of the last frame, which may still be running.
     last: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
 }
 
 /// An open window that shows a screen.
 pub struct Window {
+    ns_app: Retained<NSApplication>,
+    window: Retained<NSWindow>,
     state: Rc<RefCell<App>>,
 }
 
@@ -291,7 +304,6 @@ impl Window {
         let main = MainThreadMarker::new().ok_or("a window can be opened only on the main thread")?;
         let ns_app = NSApplication::sharedApplication(main);
         ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-        let renderer = inuit_gpu::Renderer::new()?;
         let (width, height) = options.size;
         let content = NSRect { origin: NSPoint { x: 0.0, y: 0.0 }, size: NSSize { width: width as f64, height: height as f64 } };
         // SAFETY: the rectangle is finite and this is the main thread.
@@ -306,6 +318,16 @@ impl Window {
         };
         window.setTitle(&NSString::from_str(&options.title));
         window.center();
+        let state = App::new(main, content, frames)?;
+        state.borrow().shared.borrow_mut().standalone = true;
+        window.setContentView(Some(&state.borrow().view));
+        Ok(Self { ns_app, window, state })
+    }
+}
+
+impl App {
+    fn new(main: MainThreadMarker, content: NSRect, frames: Box<dyn Frames>) -> Result<Rc<RefCell<Self>>, String> {
+        let renderer = inuit_gpu::Renderer::new()?;
         // The layer Metal draws into. Its pixels are blue, green, red and an
         // unused byte, the same as a picture of the processor's painter.
         let layer = CAMetalLayer::new();
@@ -316,91 +338,127 @@ impl Window {
         // SAFETY: the rectangle is finite, this is the main thread, and the
         // signature is that of NSView's initializer.
         let view: Retained<InputView> = unsafe { msg_send![super(allocated), initWithFrame: content] };
-        view.setWantsLayer(true);
         view.setLayer(Some(&layer));
-        window.setContentView(Some(&view));
-        Ok(Self {
-            state: Rc::new(RefCell::new(App {
-                ns_app: Retained::clone(&ns_app),
-                window,
-                view,
-                layer,
-                renderer,
-                frames,
-                size: (0.0, 0.0, 0.0),
-                dirty: true,
-                shared,
-                tap: None,
-                last: None,
-            })),
-        })
+        view.setWantsLayer(true);
+        Ok(Rc::new(RefCell::new(App {
+            view,
+            layer,
+            renderer,
+            frames,
+            size: (0.0, 0.0, 0.0),
+            dirty: true,
+            shared,
+            last: None,
+        })))
+    }
+}
+
+/// A child view in a host's window. Dropping it also detaches it.
+pub struct Attached {
+    state: Rc<RefCell<App>>,
+    view: Retained<InputView>,
+    timer: Retained<NSTimer>,
+}
+
+/// Adds a Metal view in the parent's coordinates (points). The host owns
+/// the window and runs AppKit's event loop.
+pub fn attach(parent: &NSView, rect: NSRect, frames: Box<dyn Frames>) -> Result<Attached, String> {
+    let window = parent.window().ok_or("the parent view is not in a window")?;
+    let state = App::new(parent.mtm(), rect, frames)?;
+    let view = state.borrow().view.clone();
+    parent.addSubview(&view);
+    if !window.makeFirstResponder(Some(&view)) {
+        view.removeFromSuperview();
+        return Err("the panel refused keyboard focus".into());
+    }
+    let weak = Rc::downgrade(&state);
+    let timer = ticker(move || {
+        if let Some(state) = weak.upgrade() {
+            draw(&state);
+        }
+    });
+    Ok(Attached { state, view, timer })
+}
+
+impl Attached {
+    pub fn set_frame(&self, rect: NSRect) {
+        self.view.setFrame(rect);
     }
 
+    pub fn draw(&self) -> bool {
+        draw(&self.state)
+    }
+
+    pub fn detach(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        self.timer.invalidate();
+        self.view.removeFromSuperview();
+    }
+}
+
+fn ticker(tick: impl Fn() + 'static) -> Retained<NSTimer> {
+    let block = RcBlock::new(move |_: NonNull<NSTimer>| tick());
+    // SAFETY: AppKit copies the block and runs it on the main run loop only.
+    unsafe {
+        let timer = NSTimer::timerWithTimeInterval_repeats_block(TICK, true, &block);
+        NSRunLoop::mainRunLoop().addTimer_forMode(&timer, &NSRunLoopCommonModes);
+        timer
+    }
+}
+
+impl Window {
     /// Shows the window on the screen until it is closed, with its close
     /// button or with Escape. This does not return until then.
     pub fn run(self) -> Result<(), String> {
-        let state = self.state.clone();
-        let app = state.borrow();
-        let ns_app = Retained::clone(&app.ns_app);
-        let number = app.window.windowNumber();
-        app.window.makeKeyAndOrderFront(None);
+        let ns_app = self.ns_app.clone();
+        let number = self.window.windowNumber();
+        self.window.makeKeyAndOrderFront(None);
         // The view takes the keyboard: it is the first responder, so AppKit
         // sends it every key, and the system's text input works through it.
-        app.window.makeFirstResponder(Some(&*app.view));
-        drop(app);
-
-        // Clicks reach the program through a monitor, which sees every event
-        // the program receives before it is sent on. A key is left to AppKit,
-        // which sends it to the view as first responder; Escape is taken here,
-        // as it closes the window.
-        let events = state.clone();
-        let monitor = StackBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-            let event = unsafe { event.as_ref() };
-            handle(&events, event, false);
-            event as *const NSEvent as *mut NSEvent
-        });
-        let _monitor = unsafe {
-            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown | NSEventMask::KeyDown, &monitor)
-        };
+        self.window.makeFirstResponder(Some(&self.text_input()));
         // The timer runs while the window is being resized too.
-        let ticks = state.clone();
-        let timer_block = StackBlock::new(move |_timer: NonNull<NSTimer>| {
-            let closing = !ticks.borrow().window.isVisible();
-            if closing {
-                ticks.borrow().ns_app.terminate(None);
+        let timer = ticker(move || {
+            if !self.window.isVisible() {
+                self.ns_app.terminate(None);
             } else {
-                draw(&ticks);
+                self.draw();
             }
         });
-        // SAFETY: the block is alive for the call, and the timer keeps its own copy.
-        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(TICK, true, &timer_block) };
-        // SAFETY: the timer and the mode are alive for the call.
-        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, &NSRunLoopCommonModes) };
 
         ns_app.finishLaunching();
         ns_app.activate();
         eprintln!("inuit: window {number}");
         ns_app.run();
-        drop((timer, timer_block, _monitor, monitor));
+        timer.invalidate();
         Ok(())
     }
 
     /// Changes the size of the window's content, in points. The screen is
     /// laid out again at the new size by the next draw.
     pub fn resize(&self, size: (f32, f32)) {
-        self.state.borrow().window.setContentSize(NSSize { width: size.0 as f64, height: size.1 as f64 });
+        self.window.setContentSize(NSSize { width: size.0 as f64, height: size.1 as f64 });
     }
 
     /// The device pixels of the window for each point of its content.
     pub fn scale(&self) -> f32 {
-        self.state.borrow().window.backingScaleFactor() as f32
+        self.window.backingScaleFactor() as f32
     }
 
     /// Gives an event to the window as a running window receives it: a mouse
     /// click is taken as a tap on the screen, and a key reaches the view that
     /// is the first responder, where the system's text input reads it.
     pub fn handle(&self, event: &NSEvent) {
-        handle(&self.state, event, true);
+        let view = self.text_input();
+        match event.r#type() {
+            NSEventType::LeftMouseDown => view.mouseDown(event),
+            NSEventType::KeyDown => view.keyDown(event),
+            _ => {}
+        }
     }
 
     /// The view that takes the keyboard, which the system's text input sends
@@ -423,53 +481,15 @@ pub fn show(options: Options, frames: Box<dyn Frames>) -> Result<(), String> {
     Window::open(options, frames)?.run()
 }
 
-/// What an event means to the window.
-///
-/// The monitor of a running window passes a key on to AppKit, which sends it to
-/// the first responder. A test has no AppKit to do that, so it asks for the key
-/// to be given to the view here.
-fn handle(state: &Rc<RefCell<App>>, event: &NSEvent, to_view: bool) {
-    let mut guard = state.borrow_mut();
-    let app = &mut *guard;
-    match event.r#type() {
-        NSEventType::LeftMouseDown => app.click(event.locationInWindow()),
-        NSEventType::KeyDown if event.keyCode() == ESCAPE => app.ns_app.terminate(None),
-        NSEventType::KeyDown if to_view => app.key(event),
-        _ => {}
-    }
-}
-
-impl App {
-    /// Takes a click at a point of the window, whose origin is the bottom
-    /// left corner of the content, with y going up.
-    ///
-    /// A point of the screen has its origin at the top left corner, with y
-    /// going down, and it is in device pixels.
-    fn click(&mut self, point: NSPoint) {
-        let point = self.view.convertPoint_fromView(point, None);
-        let height = self.view.bounds().size.height;
-        let scale = self.window.backingScaleFactor() as f32;
-        self.tap = Some((point.x as f32 * scale, ((height - point.y) as f32) * scale));
-        // A click on the screen gives the view the keyboard, as a click on a
-        // control does.
-        self.window.makeFirstResponder(Some(&*self.view));
-    }
-
-    /// Hands a key to the view as the first responder gets it.
-    fn key(&mut self, event: &NSEvent) {
-        self.window.makeFirstResponder(Some(&*self.view));
-        self.view.keyDown(event);
-    }
-}
-
 /// Looks for a reason to draw the screen, and draws it into a drawable.
 /// Returns whether it drew.
 fn draw(state: &Rc<RefCell<App>>) -> bool {
-    let mut guard = state.borrow_mut();
+    let Ok(mut guard) = state.try_borrow_mut() else { return false };
     let app = &mut *guard;
-    let content = app.window.contentRectForFrameRect(app.window.frame());
+    let Some(window) = app.view.window() else { return false };
+    let content = app.view.bounds();
     let (width, height) = (content.size.width as f32, content.size.height as f32);
-    let scale = app.window.backingScaleFactor() as f32;
+    let scale = window.backingScaleFactor() as f32;
     let (pixels_w, pixels_h) = ((width * scale).round() as u32, (height * scale).round() as u32);
     if pixels_w == 0 || pixels_h == 0 {
         return false;
@@ -485,11 +505,7 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         app.dirty = true;
     }
     // A click or a key is answered on a screen that was just made.
-    let tap = app.tap.take();
-    let mut input = std::mem::take(&mut app.shared.borrow_mut().input);
-    if let Some((x, y)) = tap {
-        input.push(Input::Tap(x, y));
-    }
+    let input = std::mem::take(&mut app.shared.borrow_mut().input);
     if !app.dirty && input.is_empty() {
         return false;
     }
@@ -512,13 +528,15 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     app.last = commands;
     if let Some(error) = failure.or(drawn.err()) {
         eprintln!("inuit: {error}");
-        app.ns_app.terminate(None);
+        if app.shared.borrow().standalone {
+            NSApplication::sharedApplication(app.view.mtm()).terminate(None);
+        }
     }
     // The caret is told to the view in the coordinates of the screen, where
     // an input method places its candidates.
     app.shared.borrow_mut().caret = app.frames.caret_rect().map(|(x, y, w, h)| {
         let rect = NSRect { origin: NSPoint { x: (x / scale) as f64, y: (height - (y + h) / scale) as f64 }, size: NSSize { width: (w / scale) as f64, height: (h / scale) as f64 } };
-        app.window.convertRectToScreen(app.view.convertRect_toView(rect, None))
+        window.convertRectToScreen(app.view.convertRect_toView(rect, None))
     });
     true
 }

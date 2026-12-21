@@ -22,11 +22,19 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
 | `inuit-abi` | Five C functions over the five crates above, for a guest that is not written in Rust: draw a screen, describe its scene, paint a list of records, and edit the text of a field, and keep a frame in a cache the caller owns | Yes |
 | `inuit-gpu` | Metal and optional offscreen Vulkan, both drawing the same records | No: the backends need a host driver |
-| `inuit-window` | A window on macOS, made with AppKit, that shows a screen and gives clicks to it | No |
+| `inuit-window` | An AppKit view that draws with Metal in a host panel or a window Inuit opens | No |
 
 On macOS, `inuit-gpu` draws the records with Metal and `inuit-window` shows them
 in a window. The system is called through bindings to Metal and to AppKit, and
 no graphics library and no window library sits between Inuit and them.
+
+`attach` adds a child `NSView` with its own `CAMetalLayer` and makes it first
+responder. It does not replace the parent's layer, start an application loop
+or install an event monitor. The same view handles mouse and text input in a
+standalone window. Its bounds and the window's backing scale determine frame
+size. A main-run-loop timer checks for input and size changes, and detaching
+invalidates the timer and removes only the child. Only the standalone window
+terminates the application on Escape.
 A guest calls the core through `inuit-abi`. The crate `inuit-payload` packs it
 as one static library, and `scripts/inuit-payload.sh` turns that into a flat
 payload with a manifest. The payload needs nothing from outside: it has no

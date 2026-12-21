@@ -224,6 +224,16 @@ When several threads build Inuit on one Mac, each goes through
 `scripts/build-slot.sh`, which lets two builds run at once and none start
 below 25 GB of free space.
 
+## Drawing inside an AppKit panel
+
+Run `cargo run -p inuit-window --example panel` on macOS. The example owns
+the `NSPanel` and event loop. On the main thread, create a screen with
+`inuit::ScreenFrames::new(host, template, data)` and call
+`inuit_window::attach(&parent, rect, Box::new(screen))` with the panel's
+content view. Keep the returned view, call `set_frame(rect)` in the parent's
+points when it resizes, and `detach()` when the panel closes. The view takes
+keyboard focus and the first bound field accepts typing immediately.
+
 ## Consumers
 
 - **Rover** uses Inuit for its screens on desktops and phones.
