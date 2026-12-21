@@ -326,6 +326,43 @@ fn gaps(count: usize) -> f32 {
     if count > 1 { count as f32 - 1.0 } else { 0.0 }
 }
 
+fn gap_points(token: &str) -> Option<f32> {
+    if token == "px" {
+        return Some(1.0);
+    }
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(rem) = inner.strip_suffix("rem") {
+            return Some(rem.parse::<f32>().ok()? * 16.0);
+        }
+        return inner.strip_suffix("px").unwrap_or(inner).parse().ok();
+    }
+    Some(token.parse::<f32>().ok()? * 4.0)
+}
+
+// View IR has one spacing in device pixels. Directional and arbitrary gaps
+// survive lowering only in the ordered classes, still in points.
+fn stack_gaps(node: &Node<'_>, scale: f32) -> (f32, f32) {
+    let mut gaps = (node.spacing, node.spacing);
+    for class in node.classes {
+        let Some(value) = class.str().and_then(|s| s.strip_prefix("gap-")) else { continue };
+        let (axis, token) = match value.split_once('-') {
+            Some((axis @ ("x" | "y"), token)) => (axis, token),
+            _ => ("", value),
+        };
+        let Some(points) = gap_points(token) else { continue };
+        let pixels = points * scale;
+        if !pixels.is_finite() || pixels < 0.0 {
+            continue;
+        }
+        match axis {
+            "x" => gaps.0 = pixels,
+            "y" => gaps.1 = pixels,
+            _ => gaps = (pixels, pixels),
+        }
+    }
+    gaps
+}
+
 impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     fn node(&self, index: u32) -> Option<Node<'p>> {
         self.screen.node(index).copied()
@@ -621,6 +658,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     fn wrapped(
         &mut self,
         node: Node<'p>,
+        (gap_x, gap_y): (f32, f32),
         index: u32,
         plan: &[Child],
         sizes: &[(f32, f32)],
@@ -651,19 +689,19 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         for position in 0..plan.len() {
             // A child starts a new line when the room that is left on the line
             // does not hold it and the gap before it.
-            let before = if position > first { node.spacing } else { 0.0 };
+            let before = if position > first { gap_x } else { 0.0 };
             if position > first && used + before + main_of(position) > room + 0.01 {
                 lines.push(scratch, (first, position - first, tallest))?;
                 (first, used, tallest) = (position, 0.0, 0.0);
             }
             if position > first {
-                used += node.spacing;
+                used += gap_x;
             }
             used += main_of(position);
             tallest = tallest.max(across_of(position));
         }
         lines.push(scratch, (first, plan.len() - first, tallest))?;
-        let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + node.spacing * gaps(lines.len());
+        let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + gap_y * gaps(lines.len());
         let cross = inner_cross.unwrap_or(content);
         let rect = Rect::new(x, y, fixed.0.max(0.0), fixed.1.unwrap_or(cross + padding.vertical()).max(0.0));
         if self.measuring && !self.memo.is_empty() {
@@ -678,15 +716,15 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // children is empty, so no child is placed.
         for (first, count, tallest) in lines.as_slice().iter().copied() {
             let used = (first..first + count).map(main_of).sum::<f32>();
-            let leftover = (room - used - node.spacing * gaps(count)).max(0.0);
+            let leftover = (room - used - gap_x * gaps(count)).max(0.0);
             let mut cursor = match node.justify {
                 Justify::Start | Justify::Between => 0.0,
                 Justify::Center => leftover / 2.0,
                 Justify::End => leftover,
             };
             let gap = match node.justify {
-                Justify::Between if count > 1 => ((room - used) / (count as f32 - 1.0)).max(node.spacing),
-                _ => node.spacing,
+                Justify::Between if count > 1 => ((room - used) / gaps(count)).max(gap_x),
+                _ => gap_x,
             };
             for position in first..first + count {
                 let child_node = self.node(plan[position].index).ok_or(Full { needed: 0 })?;
@@ -710,7 +748,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 )?;
                 cursor += main_of(position) + gap;
             }
-            top += tallest + node.spacing;
+            top += tallest + gap_y;
         }
         Ok((rect.w, rect.h))
     }
@@ -769,6 +807,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let padding = style.padding;
         let axis = node.axis;
         let row = axis == Axis::Row;
+        let spacing = stack_gaps(&node, self.screen.scale);
+        let main_gap = along(spacing, axis);
         let scrollable = matches!(node.kind, Kind::Scroll | Kind::List);
         let inner_w = limit_width.map(|value| (value - padding.horizontal()).max(0.0));
         let inner_h = limit_height.map(|value| (value - padding.vertical()).max(0.0));
@@ -811,7 +851,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         if row && node.style.wrap {
                             room
                         } else {
-                            (room - used - node.spacing * gaps(count)).max(0.0)
+                            (room - used - main_gap * gaps(count)).max(0.0)
                         }
                     });
                     let main = match axis {
@@ -849,7 +889,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         // A child that grows shares out the room that is left.
         if let Some(room) = inner_main {
-            let left = room - used - node.spacing * gaps(count);
+            let left = room - used - main_gap * gaps(count);
             if left > 0.0 && growing > 0.0 {
                 for child in plan.iter_mut() {
                     if child.grow > 0.0 {
@@ -883,11 +923,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         if row && !scrollable && (node.style.wrap || continues) {
             if let Some(room) = inner_main {
                 let (fixed_w, fixed_h) = (width.unwrap_or(room + padding.horizontal()), height);
-                let size = self.wrapped(node, index, plan, sizes, room, inner_cross, (fixed_w, fixed_h), x, y, clip, scratch)?;
+                let size = self.wrapped(node, spacing, index, plan, sizes, room, inner_cross, (fixed_w, fixed_h), x, y, clip, scratch)?;
                 return Ok(size);
             }
         }
-        let content_main = used + node.spacing * gaps(count);
+        let content_main = used + main_gap * gaps(count);
         // A stack takes the size the caller fixed for it, or else the size of
         // its content. Only a stack that asks for all the room fills a size it
         // was merely limited to: a button beside another is as wide as its
@@ -929,8 +969,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 
         // Third pass: each child is laid out at its final size and position.
         let gap = match node.justify {
-            Justify::Between if count > 1 => ((main - used) / gaps(count)).max(node.spacing),
-            _ => node.spacing,
+            Justify::Between if count > 1 => ((main - used) / gaps(count)).max(main_gap),
+            _ => main_gap,
         };
         let leftover = (main - used - gap * gaps(count)).max(0.0);
         let mut cursor = match node.justify {
