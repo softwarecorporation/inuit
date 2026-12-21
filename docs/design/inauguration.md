@@ -1328,8 +1328,23 @@ arithmetic compared two zeros wrongly, as told under the arithmetic in
 software. A port that does not take one from the count of children differs on
 2,999 of the cases the guest reads.
 
+**In the code of the guest.** [`inauguration-layout-guest.rs`](../../crates/inuit-abi/tests/inauguration-layout-guest.rs)
+in `inuit-abi` compares the same cases as the compiler writes them for
+`x86_64-unknown-none`. The harness reads a case of this piece in its kind 19
+and one with the reader of a gap in its kind 17. The gaps of a stack are not
+read there. One case in fifty of those drawn from the seed is read: 506,799
+cases of the helpers and 281,840 of the class names.
+
+**This comparison has not run in the code of the guest**, for the reason given
+under the class names of a style: Rosetta on this Mac hangs on every freshly
+built program for x86_64. The object builds for the guest with the installed
+compiler and with the newer one. The two loops of the harness were run on this
+Mac with the library it builds for this machine and the same files of cases,
+and find no difference.
+
 ```sh
 cargo test -p inuit-layout --test inauguration-layout -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-layout-guest -j 2 -- --nocapture
 ```
 
 ### What Inauguration could not do
