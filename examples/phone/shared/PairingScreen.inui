@@ -16,10 +16,10 @@ list inset
       "{status}"
     span text-xs font-semibold text-zinc-600
       "Rover's address"
-    input bind="address" placeholder="192.168.1.5, or 192.168.1.5:51234 for another port"
+    input bind="address" label="Rover's address" placeholder="192.168.1.5, or 192.168.1.5:51234 for another port"
     span text-xs font-semibold text-zinc-600
       "Pairing code"
-    input bind="code" placeholder="XXXX-XXXX"
+    input bind="code" label="Pairing code" placeholder="XXXX-XXXX"
     button @click="pair" disabled={pairing}
       hstack gap-3
         span font-medium text-zinc-900

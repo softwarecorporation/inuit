@@ -106,6 +106,14 @@ fn press(control: &Rc<dyn Fn()>, shared: &Weak<RefCell<Shared>>, input: bool) {
     }
 }
 
+/// Whether the text at `at` belongs to a control: it lies inside one, or it
+/// says the same as the input that follows it and names it.
+fn inside(controls: &[Control], at: usize) -> bool {
+    let text = &controls[at];
+    controls.iter().any(|other| other.path != text.path && holds(other.rect, text.rect))
+        || controls.get(at + 1).is_some_and(|next| next.role == Role::Input && next.name == text.name)
+}
+
 /// Whether the rectangle `outer` holds the rectangle `inner`, with a point to
 /// spare for the rounding of either.
 fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
@@ -203,22 +211,30 @@ impl Shared {
 // One control of the screen, as VoiceOver reads and presses it. The element is
 // the same object while the screen draws a control with the same path, so it
 // keeps what the last frame said in cells that a later frame changes: the
-// action of the control and whether it is disabled. A control that is gone
+// action of the control, whether it is disabled and whether it has the focus. A control that is gone
 // takes its action with it, so an element that VoiceOver still holds presses
 // nothing.
 define_class!(
     #[unsafe(super = UIAccessibilityElement)]
     #[thread_kind = MainThreadOnly]
     #[name = "InuitControl"]
-    #[ivars = (RefCell<Option<Rc<dyn Fn()>>>, Cell<bool>)]
+    #[ivars = (RefCell<Option<Rc<dyn Fn()>>>, Cell<bool>, Cell<bool>)]
     struct Element;
 
     impl Element {
+        /// Whether the control has the focus of the keyboard. UIKit asks an
+        /// element this when a test or a screen reader looks for the field that
+        /// takes the typing.
+        #[unsafe(method(accessibilityElementIsFocused))]
+        fn is_focused(&self) -> bool {
+            self.ivars().2.get()
+        }
+
         #[unsafe(method(accessibilityActivate))]
         fn activate(&self) -> bool {
             // A disabled control does nothing when it is activated, nor does a
             // control that is gone.
-            let (activate, disabled) = self.ivars();
+            let (activate, disabled, _) = self.ivars();
             // The action is taken out before it runs: it can lead to a frame
             // that gives the element another action.
             let action = activate.borrow().clone();
@@ -723,7 +739,9 @@ impl InuitView {
     ///
     /// A text inside a button or an input gets no element: the name of the
     /// control joins the text inside it, and an element of its own would take
-    /// the touch from the control, and pressing it would do nothing.
+    /// the touch from the control, and pressing it would do nothing. A text
+    /// that says the same as the input after it gets none either: it is the
+    /// label of that field, which is read once, with the field.
     fn publish_controls(&self, controls: &[Control]) {
         // UIKit takes the drawing view, which is a text input, for an element
         // of its own, and an element holds no elements: the elements belong to
@@ -734,12 +752,12 @@ impl InuitView {
         let mut children: Vec<(String, String, Retained<Element>)> = Vec::with_capacity(controls.len());
         let mut focused = None;
         let mut changed = false;
-        for control in controls.iter().filter(|control| control.role != Role::Text || !controls.iter().any(|other| other.path != control.path && holds(other.rect, control.rect))) {
+        for (_, control) in controls.iter().enumerate().filter(|(at, control)| control.role != Role::Text || !inside(controls, *at)) {
             let element = match kept.iter().position(|(path, name, _)| path == &control.path && name == &control.name) {
                 Some(at) => kept.swap_remove(at).2,
                 None => {
                     changed = true;
-                    let allocated = Element::alloc(self.mtm()).set_ivars((RefCell::new(None), Cell::new(false)));
+                    let allocated = Element::alloc(self.mtm()).set_ivars((RefCell::new(None), Cell::new(false), Cell::new(false)));
                     // UIKit makes an element only with its container, and refuses the plain initializer.
                     let container: &AnyObject = &holder;
                     // SAFETY: the signature is that of the initializer of UIKit, and this is the main thread.
@@ -749,7 +767,8 @@ impl InuitView {
                 }
             };
             {
-                let (action, disabled) = element.ivars();
+                let (action, disabled, focused) = element.ivars();
+                focused.set(control.focused);
                 // A text is read and cannot be pressed.
                 let own = Rc::clone(&control.activate);
                 let shared = Rc::downgrade(self.ivars());

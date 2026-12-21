@@ -171,6 +171,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private external fun nativeTap(handle: Long, x: Float, y: Float)
     private external fun nativeScroll(handle: Long, x: Float, y: Float, dx: Float, dy: Float)
     private external fun nativeReplace(handle: Long, start: Int, end: Int, text: ByteArray)
+    private external fun nativeConfirmRegion(handle: Long, start: Int, end: Int, text: ByteArray)
+    private external fun nativePlace(handle: Long, caret: Int)
     private external fun nativeComposingRegion(handle: Long, start: Int, end: Int)
     private external fun nativeText(handle: Long, text: ByteArray)
     private external fun nativeComposing(handle: Long, text: ByteArray, cursor: Int)
@@ -767,8 +769,18 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             return finishMark()
         }
 
-        override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean =
-            send(text, false, 0, start to end)
+        override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
+            val screen = handle
+            if (screen == 0L) return false
+            nativeReplace(screen, start, end, text.toString().toByteArray(Charsets.UTF_8))
+            // The keyboard says where the caret stands afterwards: at the start of the new text for 1, before it for less, and after its end from 2 on.
+            if (newCursorPosition != 1) {
+                val at = if (newCursorPosition <= 1) start + newCursorPosition else start + text.length + (newCursorPosition - 1)
+                nativePlace(screen, at)
+            }
+            draw()
+            return true
+        }
 
         private fun send(text: CharSequence?, composing: Boolean, cursor: Int, region: Pair<Int, Int>? = composingRegion): Boolean {
             val screen = handle
@@ -780,7 +792,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
                     if (region != null) nativeComposingRegion(screen, region.first, region.second)
                     nativeComposing(screen, bytes, cursor)
                 }
-                region != null -> nativeReplace(screen, region.first, region.second, bytes)
+                region != null -> nativeConfirmRegion(screen, region.first, region.second, bytes)
                 else -> nativeText(screen, bytes)
             }
             draw()
