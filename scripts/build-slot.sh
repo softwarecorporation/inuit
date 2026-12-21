@@ -11,6 +11,13 @@ set -eu
 slots=${INUIT_BUILD_SLOTS:-/tmp/inuit-build-slots}
 mkdir -p "$slots"
 
+# The time a folder was last changed: the form of BSD's stat on macOS and of
+# GNU's stat on Linux, so that the script runs on both.
+modified() {
+  if stat -f %m "$1" 2>/dev/null; then return; fi
+  stat -c %Y "$1"
+}
+
 free=$(df -g / | tail -1 | awk '{print $4}')
 if [ "$free" -lt 25 ]; then
     echo "inuit: ${free} GB is free, below the 25 GB a build needs. Nothing was built." >&2
@@ -41,7 +48,7 @@ while :; do
             # The owner is gone, so the slot is free.
             rm -f "$slot/pid"
             rmdir "$slot" 2>/dev/null || true
-        elif [ -z "$owner" ] && [ "$(( $(date +%s) - $(stat -f %m "$slot") ))" -gt 60 ]; then
+        elif [ -z "$owner" ] && [ "$(( $(date +%s) - $(modified "$slot") ))" -gt 60 ]; then
             # A slot made more than a minute ago and never taken.
             rmdir "$slot" 2>/dev/null || true
         fi
