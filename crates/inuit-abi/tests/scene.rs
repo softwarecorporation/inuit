@@ -140,6 +140,23 @@ fn the_exported_scene_is_painted_to_the_same_pixels() {
     assert_eq!(painted, drawn);
 }
 
+#[test]
+fn the_export_names_the_room_it_needed_when_the_export_itself_runs_out() {
+    let Some(mut fixture) = Fixture::new(512 * 1024) else { return };
+    let request = fixture.request();
+    let mut export = empty();
+    // SAFETY: every buffer is alive and as long as its length says.
+    assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, OK);
+    // One byte less than the scene needs: the export runs out of room while
+    // it writes the descriptions of the pages, after the screen was read.
+    let Some(mut short) = Fixture::new(export.used as usize - 1) else { return };
+    let request = short.request();
+    let mut export = empty();
+    // SAFETY: every buffer is alive and as long as its length says.
+    assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, inuit_abi::NO_ROOM);
+    assert!(export.needed > 0, "the export says how much room it needed");
+}
+
 /// Reads a page description out of the working memory.
 fn read_page(bytes: &[u8]) -> PageExport {
     let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);

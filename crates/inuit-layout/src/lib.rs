@@ -376,7 +376,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let w = clamp(size.0, style.min_width, style.max_width);
         let h = clamp(size.1, style.min_height, style.max_height);
         let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
-        let clip = if style.clip { clip.map_or(Some(rect), |outer| outer.intersect(rect)) } else { clip };
+        let clip = if style.clip { clipped(clip, rect) } else { clip };
         if let Some(entry) = self.nodes.get_mut(index as usize) {
             entry.rect = rect;
             entry.clip = clip;
@@ -528,7 +528,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + node.spacing * gaps(lines.len());
         let cross = inner_cross.unwrap_or(content);
         let rect = Rect::new(x, y, fixed.0.max(0.0), fixed.1.unwrap_or(cross + padding.vertical()).max(0.0));
-        let children_clip = if style.clip { clip.map_or(Some(rect), |outer| outer.intersect(rect)) } else { clip };
+        let children_clip = if style.clip { clipped(clip, rect) } else { clip };
         if !style.clip && inner_cross.is_some_and(|room| content > room + 0.5) {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
@@ -757,7 +757,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let _ = (limit_width, limit_height);
         let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
         let children_clip =
-            if style.clip { clip.map_or(Some(rect), |outer| outer.intersect(rect)) } else { clip };
+            if style.clip { clipped(clip, rect) } else { clip };
         if !style.clip
             && (inner_main.is_some_and(|room| content_main > room + 0.5)
                 || inner_cross.is_some_and(|room| cross_content > room + 0.5))
@@ -808,6 +808,16 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 }
 
 /// The name of the role of a node, for a tree printout.
+/// The clip of a node that cuts off its content: the part of the clip around
+/// it that lies inside the node's rectangle. A clip that does not meet the
+/// rectangle is empty and not absent, so nothing of the content is drawn.
+/// An absent clip means that nothing confines the node.
+fn clipped(clip: Option<inuit_core::math::Rect>, rect: inuit_core::math::Rect) -> Option<inuit_core::math::Rect> {
+    Some(clip.map_or(rect, |outer| {
+        outer.intersect(rect).unwrap_or(inuit_core::math::Rect { x: outer.x, y: outer.y, w: 0.0, h: 0.0 })
+    }))
+}
+
 pub fn role_name(role: Role) -> &'static str {
     match role {
         Role::Screen => "screen",
