@@ -556,6 +556,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         });
         let laid = match old {
             Some(t) => TextLayout { glyphs: scratch.put_slice(t.glyphs)?, ..t },
+            None if style.line_height.is_some() || style.line_clamp != 0 => self.text.measure_styled(node.text, &style, room, scratch)?,
             None => self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?,
         };
         // The longest word is independent of the width used to break lines.

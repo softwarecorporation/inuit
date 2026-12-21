@@ -484,7 +484,13 @@ it needs.
 5. **Text.** `inuit-text` works in two stages. Shaping turns each character into
    a glyph and an advance, and moves it by the pair kerning the font holds for
    it and the glyph before it, read from `GPOS` or from the `kern` table. Line
-   breaking decides where each line ends. A mask is then made from the glyph's
+   breaking decides where each line ends. `leading-4` sets a 16-point line,
+   `leading-[19px]` sets 19 points and `leading-tight` uses 1.25 times the
+   inherited or explicit font size. Without units or a class, `lineHeight`
+   through 2 is a font multiple and larger values are points. Without a
+   height the font supplies its own. `truncate` limits text to one line and
+   `line-clamp-N` to N. Only a cut line ends in an ellipsis, or three dots
+   if the main font lacks that glyph. A mask is then made from the glyph's
    outline, from TrueType or CFF outlines alike: four scans inside every pixel
    row give an exact coverage along each scan. A variable font is set to the
    weight a text asks for. A host gives a sans font, a bold file for a sans font

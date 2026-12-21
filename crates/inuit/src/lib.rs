@@ -799,6 +799,12 @@ thread_local! {
 }
 
 impl TextMeasurer for Measurer<'_, '_> {
+    fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        let bucket = style.font_weight.clamp(100, 900);
+        let (font, atlas) = self.font_and_atlas(style.family, bucket);
+        inuit_text::layout_styled(font.face(bucket), atlas.fallback_faces(style.font_weight), text, style, room, scratch)
+    }
+
     fn measure<'a>(
         &mut self,
         text: &str,

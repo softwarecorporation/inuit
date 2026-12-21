@@ -191,9 +191,10 @@ pub struct Style {
     pub fit: Fit,
     /// True when a row that has no room continues on a second line.
     pub wrap: bool,
-    /// The height of a line as a multiple of the font size. `None` is the
-    /// height the font gives a line.
+    /// Resolved line height in device pixels, or the font's own height.
     pub line_height: Option<f32>,
+    /// Maximum visible lines, or zero for unlimited text.
+    pub line_clamp: u32,
     pub text_align: Align,
     pub color: Color,
     pub background: Option<Color>,
@@ -227,6 +228,7 @@ impl Style {
             font_weight: 400,
             family: Family::Sans,
             line_height: None,
+            line_clamp: 0,
             fit: Fit::Fill,
             wrap: false,
             text_align: Align::Start,
