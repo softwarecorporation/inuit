@@ -224,6 +224,14 @@ pub unsafe extern "C" fn inuit_android_tap(view: *mut Screen, x: f32, y: f32) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_android_scroll(view: *mut Screen, x: f32, y: f32, dx: f32, dy: f32) {
+    // SAFETY: the caller promises that `view` is a screen Inuit made, or null.
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.scroll(x, y, dx, dy);
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_android_text(view: *mut Screen, text: *const u8, length: usize) {
     // SAFETY: the caller promises that `view` is a screen Inuit made, or null, and that `text` holds `length` bytes.
     let (view, text) = unsafe { (view.as_mut(), bytes(text, length)) };

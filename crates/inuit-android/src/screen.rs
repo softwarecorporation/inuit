@@ -87,6 +87,21 @@ impl Kept {
         self.push(Input::Tap(x * self.scale, y * self.scale));
     }
 
+    /// A finger at a point of the screen, in points from its top left corner,
+    /// which dragged the content by `dx` and `dy` points since the last call.
+    /// The box under the point that can scroll moves with it, as it does when a
+    /// wheel turns on a Mac: a drag up the screen shows what lies below.
+    pub fn scroll(&mut self, x: f32, y: f32, dx: f32, dy: f32) {
+        self.push(Input::Scroll { x: x * self.scale, y: y * self.scale, dx, dy });
+    }
+
+    /// The finger left the screen after it dragged it: nothing is hovered. A
+    /// box scrolled by a drag takes the hover of a mouse otherwise, and keeps
+    /// the row under the finger marked.
+    pub fn leave(&mut self) {
+        self.push(Input::Hover(None));
+    }
+
     /// Text that the keyboard or an input method confirmed.
     pub fn text(&mut self, text: &[u8]) {
         let Ok(text) = std::str::from_utf8(text) else { return };
@@ -168,6 +183,17 @@ impl Screen {
     /// A touch at a point of the screen, in points from its top left corner.
     pub fn tap(&mut self, x: f32, y: f32) {
         self.kept.tap(x, y);
+    }
+
+    /// A finger at a point of the screen, in points, which dragged the content
+    /// by `dx` and `dy` points since the last call.
+    pub fn scroll(&mut self, x: f32, y: f32, dx: f32, dy: f32) {
+        self.kept.scroll(x, y, dx, dy);
+    }
+
+    /// The finger left the screen after it dragged it: nothing is hovered.
+    pub fn leave(&mut self) {
+        self.kept.leave();
     }
 
     /// Text that the keyboard or an input method confirmed.

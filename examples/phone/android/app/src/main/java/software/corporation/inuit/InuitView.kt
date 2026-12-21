@@ -6,11 +6,15 @@ import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.OverScroller
+import kotlin.math.hypot
 
 /**
  * A screen that Inuit draws with Vulkan on the surface of this view.
@@ -19,6 +23,10 @@ import android.view.inputmethod.InputMethodManager
  * event of the screen reaches [onEvent] as one JSON object on one line, on the
  * main thread. The view forwards its touches and its keyboard to Inuit. The
  * app forwards nothing.
+ *
+ * A finger that drags the screen scrolls it, as a wheel scrolls a box on a
+ * Mac, and a fling continues the scroll until it slows down or a new touch
+ * begins. A touch that moved is no tap.
  *
  * The surface of the view goes away when its window is hidden and is made anew
  * when the window returns. The view then gives the same screen to the new
@@ -122,6 +130,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private external fun nativeFrame(handle: Long): Int
     private external fun nativePending(handle: Long): Boolean
     private external fun nativeTap(handle: Long, x: Float, y: Float)
+    private external fun nativeScroll(handle: Long, x: Float, y: Float, dx: Float, dy: Float)
+    private external fun nativeLeave(handle: Long)
     private external fun nativeText(handle: Long, text: ByteArray)
     private external fun nativeComposing(handle: Long, text: ByteArray, cursor: Int)
     private external fun nativeUnmark(handle: Long)
@@ -227,15 +237,102 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         super.onDetachedFromWindow()
     }
 
+    /** The drag of a touch that is under way, and the fling that continues it. */
+    private val configuration = ViewConfiguration.get(context)
+    private val fling = OverScroller(context)
+    private var tracker: VelocityTracker? = null
+    private var dragging = false
+    private var lastX = 0f
+    private var lastY = 0f
+    private var flungX = 0
+    private var flungY = 0
+
+    /** The density of the display: a point of the screen is that many pixels. */
+    private val density: Float
+        get() = resources.displayMetrics.density
+
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
-        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && handle != 0L) {
-            requestFocus()
-            tapped = true
-            // A point of the screen is in points, as the density of the display counts them.
-            nativeTap(handle, event.x / resources.displayMetrics.density, event.y / resources.displayMetrics.density)
-            draw()
+        val screen = handle
+        if (screen == 0L) return true
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                requestFocus()
+                // A new touch ends a fling at once.
+                fling.abortAnimation()
+                dragging = false
+                lastX = event.x
+                lastY = event.y
+                tracker = VelocityTracker.obtain().also { it.addMovement(event) }
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                tracker?.addMovement(event)
+                if (!dragging) {
+                    // A touch counts as a drag once it moved further than the system lets a finger waver.
+                    if (hypot(event.x - lastX, event.y - lastY) < configuration.scaledTouchSlop) return true
+                    dragging = true
+                    lastX = event.x
+                    lastY = event.y
+                }
+                scrollBy(screen, lastX, lastY, lastX - event.x, lastY - event.y)
+                lastX = event.x
+                lastY = event.y
+            }
+            android.view.MotionEvent.ACTION_UP -> {
+                tracker?.addMovement(event)
+                if (dragging) {
+                    flingWith(screen, tracker)
+                } else {
+                    tapped = true
+                    // A point of the screen is in points, as the density of the display counts them.
+                    nativeTap(screen, event.x / density, event.y / density)
+                }
+                tracker?.recycle()
+                tracker = null
+                draw()
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> {
+                tracker?.recycle()
+                tracker = null
+                fling.abortAnimation()
+                dragging = false
+            }
         }
         return true
+    }
+
+    /** Scrolls the box under a point of the screen by a drag. The content moves with the finger, so a drag up the screen gives a positive distance and shows what lies below. */
+    private fun scrollBy(screen: Long, x: Float, y: Float, dx: Float, dy: Float) {
+        nativeScroll(screen, x / density, y / density, dx / density, dy / density)
+        draw()
+    }
+
+    /** Continues a drag that ended with speed. The system's fling gives a smaller distance on each frame, and the fling ends when a new touch begins. */
+    private fun flingWith(screen: Long, tracker: VelocityTracker?) {
+        nativeLeave(screen)
+        if (tracker == null) return
+        tracker.computeCurrentVelocity(1000, configuration.scaledMaximumFlingVelocity.toFloat())
+        val x = -tracker.xVelocity
+        val y = -tracker.yVelocity
+        if (hypot(x, y) < configuration.scaledMinimumFlingVelocity) return
+        flungX = 0
+        flungY = 0
+        // The fling runs on the distance the content moved, in the direction opposite to the finger.
+        val limit = 1 shl 30
+        fling.fling(0, 0, x.toInt(), y.toInt(), -limit, limit, -limit, limit)
+        continueFling(screen, lastX, lastY)
+    }
+
+    private fun continueFling(screen: Long, x: Float, y: Float) {
+        postOnAnimation {
+            if (handle == screen && fling.computeScrollOffset()) {
+                val dx = (fling.currX - flungX).toFloat()
+                val dy = (fling.currY - flungY).toFloat()
+                flungX = fling.currX
+                flungY = fling.currY
+                if (dx != 0f || dy != 0f) scrollBy(screen, x, y, dx, dy)
+                continueFling(screen, x, y)
+            }
+        }
     }
 
     override fun onCheckIsTextEditor(): Boolean = true

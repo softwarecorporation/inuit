@@ -56,6 +56,7 @@ void inuit_android_set_frame(inuit_view *view, uint32_t width, uint32_t height);
 int inuit_android_set_data(inuit_view *view, const uint8_t *data, size_t length);
 int inuit_android_frame(inuit_view *view);
 void inuit_android_tap(inuit_view *view, float x, float y);
+void inuit_android_scroll(inuit_view *view, float x, float y, float dx, float dy);
 void inuit_android_text(inuit_view *view, const uint8_t *text, size_t length);
 void inuit_android_composing(inuit_view *view, const uint8_t *text, size_t length, int32_t cursor);
 void inuit_android_unmark(inuit_view *view);
@@ -78,9 +79,9 @@ screen.setData(json)
 ```
 
 The functions after `inuit_android_set_data` in the list above are what
-`InuitView` forwards: a touch, the text the keyboard commits, the text an input
-method is composing, a key that gives no text, and the questions the input
-method asks about the caret and the selection.
+`InuitView` forwards: a touch, a drag, the text the keyboard commits, the text
+an input method is composing, a key that gives no text, and the questions the
+input method asks about the caret and the selection.
 
 `inuit_android_frame` draws the screen when something changed since the last
 one, and hands the surface the picture of a frame that was drawn. It returns 1
@@ -145,6 +146,18 @@ pixel exchanged on the processor between the drawing and the copy.
     `{"change":"files","id":"...","key":"#3","path":"screen/#3","type":"change"}`
   - a key that gives no text of its own, such as enter, escape, tab, up and
     down: `{"key":"enter","type":"key"}`
+
+**Scrolling.** A box of a screen that can scroll scrolls as it does when a
+wheel turns on a Mac: the screen is given the
+`Input::Scroll` of `inuit-window`, the box under the point moves by the distance
+given, and it stops at its ends. A drag up the screen shows what lies below.
+
+- On Android the program calls `inuit_android_scroll` for each movement of a
+  drag, and then on each frame of a fling. `InuitView` does this. A touch counts
+  as a drag once it moved further than the system lets a finger waver, and is
+  then no tap. When the finger leaves with speed, the view continues the scroll
+  with the fling of the system until the fling ends, and stops it at once when
+  a new touch begins.
 
 **The keyboard.** Whoever draws a screen keeps the state of its fields. The
 view of Inuit keeps no text of its own: it hands whatever the system gives it to
@@ -275,15 +288,16 @@ gradle -p examples/phone/android :app:assembleDebug
   with the NDK, and the host app under `examples/phone/android` ran on an
   Android 15 emulator whose graphics processor is software. It draws Rover's
   companion screen and Rover's pairing screen from their `.inui` files, in
-  Geist. A tap on the first row reached the host as the first line above. A tap
+  Geist. A tap on the first row reached the host as the line above. A tap
   on the address field brought the keyboard up, three taps on its keys put `abc`
   into the field, and the host received a change event for each key. Keys of a
   hardware keyboard typed `192.168.1.5` into the field, and Backspace removed a
   character. The emulator was turned to landscape and the screen was drawn again
   at the new size. The host was sent to the home screen and brought back, and
-  the screen still showed its text.
-- **Android, not checked.** Nothing ran on a phone with a graphics processor.
-  An input method that composes text was not tried. A touch that moves does not
-  scroll, because the interface has a tap and no scroll. On the emulator a frame
-  took about six seconds while the Mac was busy; the app answered every touch
-  and key at once, because its main thread does not wait for the drawing.
+  the screen still showed its text. The companion screen with 24 rows, which is
+  longer than the window, scrolled by a drag and went on scrolling by a fling.
+- **Android, not checked.** Nothing ran on a phone with a graphics processor,
+  where a finger is followed directly. An input method that composes text was
+  not tried. On the emulator a frame took about six seconds while the Mac was
+  busy; the app answered every touch and key at once, because its main thread
+  does not wait for the drawing.
