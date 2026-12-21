@@ -27,6 +27,9 @@ use inuit_core::tree::{Fit, Kind, Screen};
 use inuit_layout::Layout;
 use inuit_text::MaskSource;
 
+/// Space in points outside a keyboard target, including when scrolling to it.
+pub const FOCUS_WIDTH: f32 = 1.5;
+
 /// What kind of drawing a record describes.
 pub mod op {
     /// A filled rectangle with a border and rounded corners.
@@ -180,7 +183,22 @@ pub fn build_cached<'a>(
             push(DrawRecord::fill([rect.x, rect.y, rect.w, rect.h], clip, style.border_color))?;
         } else if let Some(background) = style.background {
             let short = rect.w.min(rect.h) / 2.0;
-            let radii = style.corners.unwrap_or([style.corner_radius; 4]);
+            let radii = style.corners.unwrap_or([style.corner_radius; 4])
+                .map(|radius| radius.min(short).max(0.0));
+            if node.focus_ring {
+                let width = FOCUS_WIDTH * screen.scale;
+                // A field clips its own text, but only ancestors clip the outline.
+                let outer = layout.nodes.get(node.parent as usize).and_then(|parent| parent.clip);
+                push(DrawRecord {
+                    op: op::RECT,
+                    color: 0,
+                    rect: [rect.x - width, rect.y - width, rect.w + 2.0 * width, rect.h + 2.0 * width],
+                    clip: outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]),
+                    detail: radii.map(|r| r + width),
+                    extra: 0x3b82f6ff,
+                    border: width,
+                })?;
+            }
             let border = style.border_width.min(short);
             let visible_border = border > 0.0 && style.border_color & 0xff != 0;
             push(DrawRecord {
@@ -188,7 +206,7 @@ pub fn build_cached<'a>(
                 color: background,
                 rect: [rect.x, rect.y, rect.w, rect.h],
                 clip,
-                detail: radii.map(|radius| radius.min(short).max(0.0)),
+                detail: radii,
                 extra: if visible_border { style.border_color } else { 0 },
                 border: if visible_border { border } else { 0.0 },
             })?;

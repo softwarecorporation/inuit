@@ -118,6 +118,75 @@ fn scripts_walk_controls_in_both_directions() {
 }
 
 #[test]
+fn tab_outlines_one_switch_without_filling_it() {
+    let mut settings = screen(
+        include_str!("../../../examples/settings/general.inui"),
+        include_bytes!("../../../examples/settings/default.json"),
+    );
+    for key in ["launch-at-login", "show-recent-apps"] {
+        let mut outline = None;
+        settings
+            .frame(460., 420., 1., &[Input::Key(Key::Tab)], &mut |source| {
+                for pair in source
+                    .records
+                    .windows(2)
+                    .filter(|p| p[0].extra == 0x3b82f6ff)
+                {
+                    let [x, y, w, h] = pair[1].rect;
+                    assert_eq!(pair[1].color & 255, 0);
+                    assert_eq!(pair[0].border, 1.5);
+                    assert_eq!(pair[0].color, 0);
+                    assert_eq!(pair[0].rect, [x - 1.5, y - 1.5, w + 3., h + 3.]);
+                    assert_eq!(pair[0].detail, pair[1].detail.map(|r| r + 1.5));
+                    assert!(outline.replace(pair[1].rect).is_none());
+                }
+            })
+            .unwrap();
+        let control = settings.accessibility().iter().find(|c| c.focused).unwrap();
+        assert!(control.path.ends_with(key));
+        assert_eq!(outline, Some(control.rect));
+    }
+}
+
+#[test]
+fn hovering_the_keyboard_row_keeps_its_outline_until_a_field_click() {
+    let mut bar = screen(
+        include_str!("../../../examples/bar/bar.inui"),
+        include_bytes!("../../../examples/bar/results.json"),
+    );
+    bar.frame(620., 520., 1., &[Input::Key(Key::Tab)], &mut |_| {})
+        .unwrap();
+    let [x, y, w, h] = bar.accessibility().iter().find(|c| c.focused).unwrap().rect;
+    bar.frame(
+        620.,
+        520.,
+        1.,
+        &[Input::Hover(Some((x + w / 2., y + h / 2.)))],
+        &mut |source| {
+            assert!(
+                source
+                    .records
+                    .windows(2)
+                    .any(|p| p[0].extra == 0x3b82f6ff && p[1].color == 0x252529ff)
+            );
+        },
+    )
+    .unwrap();
+    let [x, y, w, h] = bar.accessibility()[0].rect;
+    bar.frame(
+        620.,
+        520.,
+        1.,
+        &[Input::Tap(x + w / 2., y + h / 2.)],
+        &mut |source| {
+            assert!(!source.records.iter().any(|r| r.extra == 0x3b82f6ff));
+        },
+    )
+    .unwrap();
+    assert!(bar.field().is_some());
+}
+
+#[test]
 fn keyboard_focus_reveals_rows_and_restores_the_field() {
     let mut bar = screen(
         include_str!("../../../examples/bar/bar.inui"),
@@ -128,7 +197,7 @@ fn keyboard_focus_reveals_rows_and_restores_the_field() {
         let mut ring = None;
         bar.frame(620., 520., 2., input, &mut |source| {
             for r in source.records.iter().filter(|r| r.extra == 0x3b82f6ff) {
-                assert_eq!(r.border, 4.);
+                assert_eq!(r.border, 3.);
                 assert!(r.detail[0] > 0.);
                 assert!(
                     r.rect[1] >= r.clip[1] - 0.001
@@ -163,7 +232,7 @@ fn keyboard_focus_reveals_rows_and_restores_the_field() {
 }
 
 #[test]
-fn focus_utilities_replace_the_ring_and_tab_falls_through_without_controls() {
+fn focus_utilities_accompany_the_ring_and_tab_falls_through_without_controls() {
     let mut settings = screen(
         &include_str!("../../../examples/settings/general.inui").replace(
             "button #launch-at-login",
@@ -174,7 +243,7 @@ fn focus_utilities_replace_the_ring_and_tab_falls_through_without_controls() {
     settings
         .frame(460., 420., 1., &[Input::Key(Key::Tab)], &mut |source| {
             assert!(source.records.iter().any(|r| r.color == 0x123456ff));
-            assert!(!source.records.iter().any(|r| r.extra == 0x3b82f6ff));
+            assert!(source.records.iter().any(|r| r.extra == 0x3b82f6ff));
         })
         .unwrap();
     let lines = Rc::new(RefCell::new(Vec::new()));

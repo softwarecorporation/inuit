@@ -155,6 +155,7 @@ fn root_node(scale: f32) -> Node<'static> {
         disabled: false,
         name: "",
         focused: false,
+        focus_ring: false,
         pressed: false,
         scroll: 0.0,
         text: "",
@@ -338,10 +339,12 @@ impl<'a> Lower<'a> {
             Some(Json::Str(condition)) => self.condition(condition, scope, at)?,
             _ => false,
         };
+        let control = matches!(kind, Kind::Input | Kind::Button);
+        let focus = if control && !disabled { self.state("focus", path) } else { None };
         let overrides = if disabled {
-            [None, self.state("disabled", path).or_else(|| node.field("disabledStyle"))]
+            [None, None, self.state("disabled", path).or_else(|| node.field("disabledStyle"))]
         } else {
-            [self.state("hover", path), self.state("pressed", path)]
+            [self.state("hover", path), focus, self.state("pressed", path)]
         };
         let (mut style, named) = self.style(base, overrides, at, kind, scratch)?;
         if style.hidden {
@@ -370,7 +373,6 @@ impl<'a> Lower<'a> {
             line_height: named.line_height.or(outer.line_height),
         };
 
-        let control = matches!(kind, Kind::Input | Kind::Button);
         let state = self.context.field("inuit").unwrap_or(Json::Null);
         let mut out = Node {
             kind,
@@ -384,6 +386,7 @@ impl<'a> Lower<'a> {
             disabled,
             name: "",
             focused: control && !disabled && state.field("focusPath").and_then(Json::str) == Some(path),
+            focus_ring: focus.is_some(),
             pressed: control && !disabled && state.field("pressPath").and_then(Json::str) == Some(path),
             scroll: 0.0,
             text: "",
@@ -584,6 +587,7 @@ impl<'a> Lower<'a> {
                     disabled: false,
                     name: label,
                     focused: false,
+                    focus_ring: false,
                     pressed: false,
                     scroll: 0.0,
                     muted: false,
@@ -935,7 +939,7 @@ impl<'a> Lower<'a> {
     fn style(
         &mut self,
         base: Json<'a>,
-        overrides: [Option<Json<'a>>; 2],
+        overrides: [Option<Json<'a>>; 3],
         at: u32,
         kind: Kind,
         scratch: &mut Scratch<'a>,
