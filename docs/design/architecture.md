@@ -140,6 +140,19 @@ clip. When these match, the engine copies the subtree's layout and warnings
 in placement order. When a row moves, its text can still use the same glyphs
 at the same line width. Moving the caret keeps the field's measurements.
 
+A layout that has no memo between frames, as `Host::frame` has, keeps two
+things for the length of one pass. Each node keeps the last four sizes
+measured for it under different pairs of constraints, and the last four
+layouts of its text made for different rooms. A stack asks for a child under
+one pair of constraints and then under another, and asks for a text at its own
+width and again at the room the stack has. With one entry each, the stacks
+around a row of the companion screen measured its text 24 times in a frame;
+with four, twice.
+
+The reader of View IR puts the children of every node next to each other in
+one pass over the nodes. A search for the children of each node made the time
+grow with the square of the rows of a long list.
+
 `inuit_scene::build_cached` copies unchanged runs in screen order without
 asking the atlas for their masks. The screen has one font set and its atlas
 only appends masks. The backend still receives a complete scene. Comparing

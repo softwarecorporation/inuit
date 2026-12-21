@@ -1548,6 +1548,23 @@ mod live {
         }
 
         #[test]
+        fn a_frame_measures_a_text_twice_at_most() {
+            let template = include_str!("../../../examples/companion/CompanionScreen.inui");
+            let data = include_bytes!("../../../examples/companion/context.json");
+            let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            let mut host = Host::new(font.to_vec(), 0).unwrap();
+            let frame = host.frame(ir.as_bytes(), data, 390., 844., 2.).unwrap();
+            let texts = frame.screen.nodes.iter().filter(|node| node.kind == Kind::Text).count();
+            MEASURED.with_borrow_mut(Vec::clear);
+            host.frame(ir.as_bytes(), data, 390., 844., 2.).unwrap();
+            let calls = MEASURED.take();
+            // Each stack around a text asks for it at its own width and again at
+            // the room the stack has. No stack around those asks must ask again.
+            assert!(calls.len() <= 2 * texts, "each of {texts} texts was measured {:1.1} times: {calls:?}", calls.len() as f32 / texts as f32);
+        }
+
+        #[test]
         fn the_focus_utilities_of_a_control_are_resolved_once() {
             let template = include_str!("../../../examples/settings/general.inui")
                 .replace("button #launch-at-login", "button #launch-at-login focus:bg-[#123456]");
