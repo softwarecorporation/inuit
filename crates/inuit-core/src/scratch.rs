@@ -9,6 +9,12 @@
 //! Memory comes back in one way only: everything allocated after a
 //! [`Scratch::mark`] is freed by [`Scratch::reset_to`]. Nothing allocated after
 //! the mark may be used after that.
+//!
+//! Typed storage is initialized before it is exposed: [`Scratch::filled`],
+//! [`Scratch::init_with`] and [`Scratch::put_slice`] write every value they
+//! hand out, and [`Scratch::reserve`] lends slots that are not values yet. A
+//! cache that keeps values from one call to the next reads them back with
+//! [`Scratch::retain`], which asks the caller to hold that they are there.
 
 // The arena is the one place in the core that turns a pointer into a slice.
 #![allow(unsafe_code)]
@@ -85,10 +91,29 @@ impl<'a> Scratch<'a> {
         Ok(unsafe { core::slice::from_raw_parts_mut(start, len) })
     }
 
-    /// This legacy API is being replaced by `reserve`; write every slot before reading it.
-    pub fn alloc_slice<T>(&mut self, len: usize) -> Result<&'a mut [T], Full> {
+    /// Hands out `len` values, and each is `value` at its own position before
+    /// any of them can be read.
+    pub fn init_with<T>(&mut self, len: usize, mut value: impl FnMut(usize) -> T) -> Result<&'a mut [T], Full> {
         let slots = self.reserve::<T>(len)?;
-        // Legacy callers still require typed storage, including persistent cache views.
+        for (at, slot) in slots.iter_mut().enumerate() {
+            slot.write(value(at));
+        }
+        // SAFETY: every slot was written above.
+        Ok(unsafe { slots.assume_init_mut() })
+    }
+
+    /// Lends `len` values of `T` that the arena already holds.
+    ///
+    /// # Safety
+    ///
+    /// Every slot lent must already hold a value of `T`. This is for memory a
+    /// cache keeps from one call to the next and reads back at the next.
+    /// Storage that is new must be written through [`Self::reserve`],
+    /// [`Self::filled`], [`Self::init_with`] or [`Self::put_slice`] before it
+    /// is read as values of `T`.
+    pub unsafe fn retain<T>(&mut self, len: usize) -> Result<&'a mut [T], Full> {
+        let slots = self.reserve::<T>(len)?;
+        // SAFETY: the caller holds that every slot already holds a value of `T`.
         Ok(unsafe { slots.assume_init_mut() })
     }
 
@@ -216,6 +241,15 @@ mod tests {
         assert!(scratch.alloc(1, 0).is_err());
         assert_eq!(scratch.alloc(usize::MAX, 1).unwrap_err().needed, usize::MAX);
         assert_eq!(scratch.used(), 1);
+    }
+
+    #[test]
+    fn init_with_writes_every_value_before_any_is_exposed() {
+        let mut buffer = [0xff; 16];
+        let mut scratch = Scratch::new(&mut buffer);
+        let values: &mut [u32] = scratch.init_with(4, |at| at as u32 * 3).unwrap();
+        assert_eq!(&values[..], [0, 3, 6, 9]);
+        assert_eq!(scratch.init_with::<u32>(1, |_| 0).unwrap_err().needed, 20);
     }
 
     #[test]

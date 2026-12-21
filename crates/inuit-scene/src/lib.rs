@@ -140,7 +140,9 @@ pub fn record_buffer<'a>(
             + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
         total.checked_add(extras)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
     }).ok_or(Full { needed: usize::MAX })?;
-    scratch.alloc_slice(count)
+    // Every record is a value from the start, also the few that a frame
+    // leaves unwritten because a mask turned out empty.
+    scratch.filled(count, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
 }
 
 /// Turns a laid-out screen into drawing records.

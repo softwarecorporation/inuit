@@ -104,15 +104,14 @@ pub fn read_for_cache<'a>(
 /// engine wants the children of a node in one run, so they are written again:
 /// the children of a node as one run, and under each of them its own children.
 fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Result<&'a [Node<'a>], ReadError> {
-    let map = scratch.alloc_slice::<u32>(source.len())?;
-    map.fill(u32::MAX);
+    let map = scratch.filled(source.len(), u32::MAX)?;
     let mut out: ScratchVec<'a, Node<'a>> = ScratchVec::with_capacity(scratch, source.len())?;
     let Some(root) = source.first().copied() else { return Err(ReadError::NoRoot) };
     map[0] = 0;
     out.push(scratch, root)?;
     // The work is kept on an explicit stack so that a deep tree cannot overflow
     // the call stack.
-    let stack = scratch.alloc_slice::<u32>(source.len())?;
+    let stack = scratch.filled(source.len(), 0u32)?;
     let mut depth = 0usize;
     stack[depth] = ROOT;
     depth += 1;

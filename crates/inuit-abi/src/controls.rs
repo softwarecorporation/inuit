@@ -26,7 +26,7 @@ pub struct ControlExport {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ControlRecord {
     pub version: u32,
     pub id: u32,
@@ -132,7 +132,7 @@ fn export(
     out: &mut ControlExport,
 ) -> Result<(), Full> {
     let count = controls(request, screen, layout, 0).count();
-    let records = scratch.alloc_slice::<ControlRecord>(count)?;
+    let records = scratch.filled(count, ControlRecord::default())?;
     out.text_offset = scratch.used() as u32;
     out.record_offset = out.text_offset - count as u32 * out.record_size;
     for (record, (id, node, rect)) in records.iter_mut().zip(controls(request, screen, layout, 0)) {
