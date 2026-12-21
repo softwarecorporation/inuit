@@ -53,6 +53,178 @@ depends on details of `b77db352` that need checking when the compiler changes:
 - Calls within the object use fixed branch offsets. `run.sh` keeps helper
   functions in place because stripping one invalidated the branch to `data_parse`.
 
+## The first part in Inauguration: the editing of a field
+
+The functions of [`inuit-core`](../../crates/inuit-core/src/edit.rs) that edit
+the text of a field as a keyboard does are written again in Inauguration, in
+[`inaug/edit.in`](../../inaug/edit.in): `boundary`, `insert`,
+`delete_backward`, `delete_forward`, `move_caret` and `select_all`. A character
+is one Unicode scalar value and a position is a byte offset in UTF-8, as in the
+Rust.
+
+The Rust stays where it is and Inuit still uses it.
+
+Each function takes the text as a pointer and a length, the caret and the
+anchor as byte offsets and the text to insert as a pointer and a length. It
+writes the new text, the new caret and the new anchor into memory the caller
+lends, and it allocates nothing. The memory for the new text must not overlap
+the text or the text to insert. Every argument and every result is a 64-bit
+integer.
+
+| Function in `inaug/edit.in` | Arguments after the text and its length | Returns |
+| --- | --- | --- |
+| `inuit-edit-boundary` | `at` | The position nearest to `at` that starts a character, or the end of the text. |
+| `inuit-edit-insert` | `caret`, `anchor`, the text to insert and its length, `out`, `room`, `new-caret`, `new-anchor` | 0, or the room needed. |
+| `inuit-edit-delete-backward` | `caret`, `anchor`, `out`, `room`, `new-caret`, `new-anchor` | 0, or the room needed. |
+| `inuit-edit-delete-forward` | `caret`, `anchor`, `out`, `room`, `new-caret`, `new-anchor` | 0, or the room needed. |
+| `inuit-edit-move-caret` | `caret`, `anchor`, `direction`, `extend`, `new-caret`, `new-anchor` | 0. |
+| `inuit-edit-select-all` | `caret`, `anchor`, `new-caret`, `new-anchor` | 0. |
+
+In `move_caret`, `direction` is 0 for one character back, 1 for one character
+forward, 2 for the start of the text and 3 for its end. When `extend` is not 0
+the anchor stays and the selection grows or shrinks; otherwise nothing stays
+selected.
+
+The three functions that write a new text return 0 once it is written. When
+the room lent is too small, they write nothing and return the room they needed,
+as [`Scratch`](../../crates/inuit-core/src/scratch.rs) gives `Full` in Rust.
+The room is counted in words of eight bytes, for the first reason under [What
+Inauguration could not do](#what-inauguration-could-not-do): a new text needs
+its length rounded up to eight bytes, and the rest of its last word is filled
+with zero.
+
+### How it is built
+
+`sh scripts/inaugurate.sh` compiles each file of `inaug/` into a static library
+for an Apple Silicon Mac, `target/inaug/aarch64-apple-darwin/libinuit-<name>.a`,
+with Inauguration's compiler. For `edit.in` the command is this, with
+`in 0.9.322` when this was written:
+
+```sh
+in compile --path inaug/edit.in --target native --target-triple aarch64-apple-darwin --linkage static-lib --profile lean --out target/inaug/aarch64-apple-darwin/libinuit-edit.a
+```
+
+When the compiler is not installed, the script says how to install it and
+compiles nothing.
+
+### What Inauguration could not do
+
+**For the Mac it cannot load or store one byte.** These two functions are the
+smallest example:
+
+```in
+fn peek(addr: Int) -> Int {
+  return load8(addr);
+}
+
+fn poke(addr: Int, value: Int) -> Int {
+  store8(addr, value);
+  return 0;
+}
+```
+
+Compiled for the Mac with the command above, the compiler exits with 0 and
+reports `"success": true` and `"reason_code": "native-object-subset"`. The
+object it writes does not contain a load or a store: `nm` shows `U _load8` and
+`U _store8`, and each call is a branch to a symbol that nothing provides. A
+program in C that calls `peek` cannot be linked:
+
+```text
+Undefined symbols for architecture arm64:
+  "_load8", referenced from:
+      _peek in libbytes.a[2](main.o)
+  "_store8", referenced from:
+      _poke in libbytes.a[2](main.o)
+ld: symbol(s) not found for architecture arm64
+```
+
+What the compiler has for this target is a load and a store of eight bytes at
+an address. `edit.in` uses them: it reads a byte from the word of eight bytes
+aligned to it, and it writes a new text in words of eight bytes. That is why the
+room is counted in words, and why reading a byte reads up to seven bytes beside
+the text and beside the text to insert. Those bytes are only read: an aligned
+word never crosses the end of a page, so the read cannot fail. Nothing is
+written outside the room.
+
+**A call from one function to another does not survive every linking.** The
+compiler writes a call between two functions of the library as a branch at a
+fixed distance, and records nothing for the linker to repair. The library works
+while the linker keeps its functions where the compiler put them. Rust links a
+test with the linker's dead stripping, which removes a function that nothing
+outside the library names, and the calls then land in other code. This is the
+smallest example:
+
+```in
+fn twice(x: Int) -> Int {
+  return double(x);
+}
+
+fn double(x: Int) -> Int {
+  let total: Int = 0;
+  let i: Int = 0;
+  while i < 2 {
+    total = total + x;
+    i = i + 1;
+  }
+  return total;
+}
+```
+
+Compiled with the command above, the object holds `_double` and `_twice`, and
+`twice` calls `double` with a branch to a fixed distance. A program in C that
+prints `twice(21)` gives this:
+
+```text
+twice(21) returned 42      linked as usual
+Illegal instruction: 4     linked with -dead_strip, as Rust links a test
+twice(21) returned 42      linked with -dead_strip -Wl,-u,_double
+```
+
+In the second program `_double` is gone, and the branch in `twice` ends in
+another function. A program that links the library must name every function of
+it, as the last line does, or it cannot rely on its calls.
+
+Three more things were seen:
+
+- **A function takes about a kilobyte of the stack on Arm, whatever it
+  needs.** `byte-at` takes 1,072 bytes and `replace` 1,232, so an insertion goes
+  through 4,560 bytes of stack. On `x86_64` a function takes from 72 to 416
+  bytes, and an insertion goes through 952.
+- **The name of a function keeps the hyphens of the language.** The library
+  exports `_inuit-edit-insert`, and a name with a hyphen is not a name in C.
+  Rust must give the name with `#[link_name]`.
+- **A function can be called from Rust and from C.** The compiler uses only the
+  registers `x0` to `x15`, `x29` and `x30`, which a caller does not expect to
+  survive a call. The ninth and the tenth argument arrive on the stack, as the
+  C calling convention of the machine says.
+
+**The guest's target builds the code too.** The same command with
+`--target-triple x86_64-unknown-none`, the target of Space's guest, ends with
+0 and `"success": true`, with the reason code
+`native-x86_64-unknown-none-freestanding`. The file it writes is named
+`libinuit-edit.a`, and it is not an archive but one ELF object, which `ar`
+refuses with `Inappropriate file type or format`. The object holds the ten
+functions and nothing undefined. It has no relocation, no instruction for the
+vector registers and no address to repair when it is loaded elsewhere, because
+its 19 calls are branches to fixed distances. So the guest can link it only as
+one piece whose functions stay together.
+
+On that target the compiler has a load and a store of one byte: `load8` becomes
+`movzbq (%rcx), %rax` and `store8` becomes `movb %sil, (%rdi)`. The first gap
+above belongs to the targets of Arm alone. For `aarch64-unknown-none` the two
+functions that use them are refused with `native-target-not-implemented: target
+`aarch64-unknown-none` with linkage `staticlib` is not implemented by the
+owned backend`, while `edit.in` builds there. One file serves the Mac and the
+guest, so `edit.in` reads and writes words of eight bytes on both.
+
+The object linked alone with the flags of `scripts/inuit-payload.sh` gives an
+image with no symbol undefined and no relocation. `scripts/inuit_payload.py`
+refuses that image because the five functions of the guest's interface are
+not in it, and refuses the raw object with `the image is not
+position-independent`. The code has not run in the guest. The payload of today
+is all Rust, and the object would have to be linked into it behind the guest's
+interface.
+
 ## What Inauguration needs before a drawing of Inuit can move
 
 In the order in which each blocks the work:
@@ -71,6 +243,16 @@ In the order in which each blocks the work:
 4. **Memory the caller lends**: a way to work in a block of memory that the
    caller gives, with no allocator of the language's own, and to say how much
    was needed when it runs out.
+5. **A load and a store of one byte on the targets of Arm**: on
+   `aarch64-apple-darwin`, `load8` and `store8` must load and store a byte, and
+   not call two functions that do not exist. On `aarch64-unknown-none` the
+   compiler must accept them at all. `x86_64-unknown-none` has them. Until
+   then, the editing of a field reads each byte through a word of eight bytes,
+   and a new text needs its length rounded up to eight bytes.
+6. **A relocation for every call between two functions**, so that a linker can
+   remove the code nothing uses and still link the library. The calls are fixed
+   distances on every target tried. Until the compiler writes them otherwise, a
+   program that links the library must name every function of it.
 
 ## The order in which the parts move
 
