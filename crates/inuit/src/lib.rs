@@ -1414,14 +1414,13 @@ pub fn caret_rect(frame: &Frame<'_>) -> Option<(f32, f32, f32, f32)> {
     Some((rect.x, rect.y, rect.w, rect.h))
 }
 
-/// Shows a screen in a window with Metal, and returns when the window is
-/// closed. It must be called on the main thread.
+/// Shows a screen until its window closes. On macOS call this on the main thread.
 ///
 /// `size` is the size of the window's content in points. A click prints the
 /// same line that a tap of a script prints. A click on an input gives it the
 /// focus, and what is typed into it changes its text, which is drawn with its
 /// caret; each change prints the line [`change_line`] describes.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32), title: String) -> Result<(), String> {
     let screen = ScreenFrames::from_ir(host, ir, &context)?;
     inuit_window::show(inuit_window::Options { size, title }, Box::new(screen))

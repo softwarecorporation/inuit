@@ -7,6 +7,9 @@ use core::ffi::{c_char, CStr};
 use inuit_scene::op;
 use std::io::Cursor;
 
+#[cfg(windows)]
+pub mod windows;
+
 type Result<T> = std::result::Result<T, String>;
 const TOO_LARGE: &str = "frame exceeds the Vulkan storage buffer limit";
 
@@ -315,6 +318,16 @@ impl Renderer {
                 .unwrap_or(false)
         };
         let mut names: Vec<*const c_char> = Vec::new();
+        // The shader declares SPV_KHR_storage_buffer_storage_class. Our
+        // Vulkan 1.0 instance needs the device extension even on newer GPUs.
+        #[cfg(windows)]
+        {
+            let storage = ash::khr::storage_buffer_storage_class::NAME;
+            if !has(storage) {
+                return Err("missing VK_KHR_storage_buffer_storage_class".into());
+            }
+            names.push(storage.as_ptr());
+        }
         if has(subset) {
             names.push(subset.as_ptr());
         }

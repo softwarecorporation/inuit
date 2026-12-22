@@ -1,16 +1,14 @@
 //! Names what a person does to a window and what a program does when its
 //! screen needs a frame, in words that do not depend on the system, so that a
-//! screen behaves the same on a desktop and on a phone. On macOS it also
-//! shows an Inuit screen in a window.
+//! screen behaves the same on a desktop and on a phone. On macOS and
+//! Windows it also shows an Inuit screen in a window.
 //!
-//! The window is made with AppKit, and the screen is drawn by Metal into the
-//! window's Core Animation layer. No window library sits between Inuit and the
-//! system: the calls here are the ones a program written against AppKit and
-//! Metal makes.
+//! AppKit hosts a Metal layer on macOS. Win32 hosts a Vulkan swapchain on
+//! Windows, with a fallback to a bitmap when presentation is unavailable.
 //!
 //! The window knows nothing about how a screen is made. When something
 //! changed, such as a resize, a click or a key, it asks the program that opened
-//! it for the drawing records of the next frame and gives them to Metal. What
+//! it for the drawing records of the next frame and presents them. What
 //! a person did reaches the program as a list of [`Input`], in words that do not
 //! depend on the system, so a program can replay them in a test or headlessly.
 
@@ -229,6 +227,12 @@ pub struct Field {
     /// composes any.
     pub marked: Option<(usize, usize)>,
 }
+
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::{Options, show};
 
 #[cfg(target_os = "macos")]
 mod window;

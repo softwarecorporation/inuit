@@ -112,6 +112,9 @@ font is available. Set `INUIT_TEST_FONT` to try another TrueType font.
 The command-line renderer still uses the processor
 for headless output. [Linux display](docs/design/linux-display.md) describes
 the remaining window and direct scanout work.
+[Windows display](docs/design/windows-display.md) describes the Win32 host,
+its Vulkan swapchain and the software fallback. To open the companion on
+Windows, run `cargo run -j 2 -p inuit --bin inuit -- window examples/companion/CompanionScreen.inui --context examples/companion/context.json --font examples/fonts/Geist-Regular.ttf --width 360 --height 400`.
 [The architecture](docs/design/architecture.md) lists the milestones in order
 and says what is built.
 

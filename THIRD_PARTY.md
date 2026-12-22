@@ -122,7 +122,7 @@ whose licence is none of the four would be listed at the end.
 | `unicode-xid` | 0.2.6 | MIT OR Apache-2.0 | through naga |
 | `winapi-util` | 0.1.11 | Unlicense OR MIT | through termcolor |
 | `windows-link` | 0.100.0 | MIT OR Apache-2.0 | through jni |
-| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | through stacker |
+| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | inuit-window |
 | `winnow` | 1.0.5 | MIT | through toml |
 | `zmij` | 1.0.23 | MIT | through serde_json |
 | `zune-core` | 0.5.5 | MIT OR Apache-2.0 OR Zlib | through zune-jpeg |

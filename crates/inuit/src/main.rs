@@ -311,10 +311,9 @@ fn save_tree(frame: &inuit::Frame<'_>, path: &str) -> Result<(), String> {
     std::fs::write(path, json + "\n").map_err(|error| format!("{path}: {error}"))
 }
 
-/// Shows a screen in a window, drawn with Metal. The window stays until it
-/// is closed with its close button or with Escape, and a click prints the
-/// line a tap prints headlessly.
-#[cfg(target_os = "macos")]
+/// Shows a screen until the window closes. A click prints the line a tap
+/// prints headlessly.
+#[cfg(any(target_os = "macos", windows))]
 fn window(args: &[String]) -> Result<(), String> {
     let (context, args) = context(args)?;
     let (width, args) = number(&args, "--width", 390.0)?;
@@ -325,9 +324,9 @@ fn window(args: &[String]) -> Result<(), String> {
     inuit::show_in_window(host, ir, context.bytes, (width, height), title)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn window(_args: &[String]) -> Result<(), String> {
-    Err("a window is drawn with Metal on macOS. On another system, draw headlessly with `inuit render`".into())
+    Err("window requires macOS or Windows. Draw headlessly with `inuit render`".into())
 }
 
 /// The font a screen is drawn with: one a file names, or else the default font

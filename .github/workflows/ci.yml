@@ -47,6 +47,14 @@ jobs:
           cargo install --locked -j 2 --git https://github.com/softwarecorporation/inauguration --rev "${{ matrix.compiler }}" inauguration
       - run: cargo check --workspace --all-targets --all-features -j 2
       - run: cargo test --workspace -j 2 -- --show-output
+      - name: Check Windows client pixels and input
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        env:
+          # A Vulkan swapchain isn't readable through the GDI client DC.
+          VK_DRIVER_FILES: C:\no-inuit-driver.json
+          VK_ICD_FILENAMES: C:\no-inuit-driver.json
+        run: cargo test --locked -j 2 -p inuit-window --test windows companion_reaches_the_client_and_receives_click_and_tab -- --ignored --nocapture --exact
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-none
       - if: runner.os == 'Linux'

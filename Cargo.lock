@@ -486,12 +486,14 @@ dependencies = [
  "inuit-core",
  "inuit-gpu",
  "inuit-scene",
+ "inuit-soft",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-metal",
  "objc2-quartz-core",
+ "windows-sys",
 ]
 
 [[package]]
