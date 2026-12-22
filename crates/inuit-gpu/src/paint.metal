@@ -35,16 +35,35 @@ struct Clip {
     uint padding;
 };
 
+struct Map {
+    float2 rowX;
+    float2 rowY;
+    float2 offset;
+};
+
+struct Mapping {
+    Map toLocal;
+    Map toScreen;
+    uint transformed;
+    uint padding;
+};
+
+float2 mapped(constant Map& m, float2 p) {
+    // Keep the scene's binary32 evaluation order at texel and clip boundaries.
+    #pragma clang fp contract(off) reassociate(off)
+    return (float2(m.rowX.x, m.rowY.x) * p.x + float2(m.rowX.y, m.rowY.y) * p.y) + m.offset;
+}
+
 // What the vertex function passes on for each pixel of a quad.
 struct VertexOut {
     float4 position [[position]];
-    float4 rect [[user(locn0)]];
-    float4 clip [[user(locn1)]];
-    float4 detail [[user(locn2)]];
+    float4 rect [[user(locn0), flat]];
+    float4 clip [[user(locn1), flat]];
+    float4 detail [[user(locn2), flat]];
     uint op [[user(locn3)]];
     uint color [[user(locn4)]];
     uint extra [[user(locn5)]];
-    float border [[user(locn6)]];
+    float border [[user(locn6), flat]];
     float4 segment [[user(locn7), flat]];
     uint2 colours [[user(locn8), flat]];
     uint kind [[user(locn9), flat]];
@@ -55,17 +74,25 @@ vertex VertexOut inuit_vertex(
     uint corner [[vertex_id]],
     const RecordIn record [[stage_in]],
     constant float2& viewport [[buffer(1)]],
-    const device Effect* effects [[buffer(2)]]
+    const device Effect* effects [[buffer(2)]],
+    constant Mapping& mapping [[buffer(3)]]
 ) {
     float2 edge = float2(corner & 1u, (corner >> 1u) & 1u);
     float2 point;
     uint op = record.op & 255u;
-    if (op == 1u || op == 4u) {
+    if (op == 7u) {
+        point = record.color == 2u || mapping.transformed != 0u ? edge * viewport
+            : mix(floor(record.rect.xy), ceil(record.rect.xy + record.rect.zw), edge);
+    } else if (mapping.transformed != 0u) {
+        // Half the Frobenius norm bounds the local fringe for every normal,
+        // including at corners under unequal scales. Pad textures too: the
+        // fragment, not the rasterizer's top-left rule, owns their edges.
+        float fringe = 0.5 * length(float4(mapping.toLocal.rowX, mapping.toLocal.rowY));
+        point = mapped(mapping.toScreen, record.rect.xy - fringe + edge * (record.rect.zw + 2.0 * fringe));
+    } else if (op == 1u || op == 4u) {
         // A rectangle is drawn half a pixel larger on every side, so that its
         // antialiased edge is not cut off.
         point = record.rect.xy - 0.5 + edge * (record.rect.zw + 1.0);
-    } else if (op == 7u) {
-        point = mix(floor(record.rect.xy), ceil(record.rect.xy + record.rect.zw), edge);
     } else {
         point = record.rect.xy + edge * record.rect.zw;
     }
@@ -108,14 +135,21 @@ bool insideClips(float2 pixel, uint index, const device Clip* clips) {
     return true;
 }
 
-float rounded(float2 point, float4 rect, float4 radii) {
+// Local signed distance and its rate of change per device pixel.
+float2 rounded(float2 point, float4 rect, float4 radii, constant Mapping& mapping) {
     float2 half_size = rect.zw * 0.5;
     float2 middle = rect.xy + half_size;
     float radius = point.x < middle.x ? (point.y < middle.y ? radii.x : radii.w)
                                       : (point.y < middle.y ? radii.y : radii.z);
     radius = clamp(radius, 0.0, min(half_size.x, half_size.y));
     float2 q = abs(point - middle) - (half_size - radius);
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    float outside = length(max(q, 0.0));
+    float d = outside + min(max(q.x, q.y), 0.0) - radius;
+    if (mapping.transformed == 0u) return float2(d, 1.0);
+    float2 n = outside > 0.0 ? max(q, 0.0) / outside
+                            : (q.x >= q.y ? float2(1, 0) : float2(0, 1));
+    n *= select(float2(1.0), float2(-1.0), point < middle);
+    return float2(d, length(n.x * mapping.toLocal.rowX + n.y * mapping.toLocal.rowY));
 }
 
 float coverage_of(float distance) {
@@ -176,11 +210,12 @@ fragment float4 inuit_box(float4 position [[position]],
 fragment float4 inuit_fragment(
     VertexOut in [[stage_in]],
     const device Clip* clips [[buffer(2)]],
+    constant Mapping& mapping [[buffer(3)]],
     texture2d<float> masks [[texture(0)]],
     texture2d<float> pictures [[texture(1)]],
     sampler nearest [[sampler(0)]]
 ) {
-    float2 pixel = in.position.xy;
+    float2 pixel = mapping.transformed != 0u ? mapped(mapping.toLocal, in.position.xy) : in.position.xy;
     if (pixel.x < in.clip.x || pixel.y < in.clip.y ||
         pixel.x >= in.clip.x + in.clip.z || pixel.y >= in.clip.y + in.clip.w ||
         !insideClips(pixel, in.clipIndex, clips)) {
@@ -189,15 +224,15 @@ fragment float4 inuit_fragment(
     if (in.op == 7u) {
         // The begin quad composites the finished layer. Its RGB is already
         // premultiplied, so opacity scales all four channels exactly once.
-        return pictures.read(uint2(pixel)) * in.border;
+        return pictures.read(uint2(in.position.xy)) * in.border;
     }
     if (in.kind == 2u) {
         float blur = in.segment.z;
         float4 rect = float4(in.rect.xy + blur, in.rect.zw - 2.0 * blur);
-        float d = rounded(pixel, rect, in.detail);
-        float strength = coverage_of(d);
+        float2 edge = rounded(pixel, rect, in.detail, mapping);
+        float strength = coverage_of(edge.x / edge.y);
         if (blur > 0.0) {
-            float t = clamp(0.5 - d / (2.0 * blur), 0.0, 1.0);
+            float t = clamp(0.5 - edge.x / (2.0 * blur), 0.0, 1.0);
             strength = t * t * (3.0 - 2.0 * t);
         }
         float4 colour = rgba(in.colours.x);
@@ -205,27 +240,30 @@ fragment float4 inuit_fragment(
     }
     if (in.op == 1u || in.op == 4u) {
         float4 fill_colour = in.op == 4u ? gradient(pixel - in.rect.xy, in.segment, in.colours, in.kind) : rgba(in.color);
-        float distance = rounded(pixel, in.rect, in.detail);
-        float fill = coverage_of(distance);
+        float2 edge = rounded(pixel, in.rect, in.detail, mapping);
+        float fill = coverage_of(edge.x / edge.y);
         if (in.border <= 0.0) {
             return float4(fill_colour.rgb, fill_colour.a * fill);
         }
         float4 edge_colour = rgba(in.extra);
-        float inner = fill_colour.a * coverage_of(distance + in.border);
-        float ring = edge_colour.a * (fill - coverage_of(distance + in.border));
+        float inset = coverage_of((edge.x + in.border) / edge.y);
+        float inner = fill_colour.a * inset;
+        float ring = edge_colour.a * (fill - inset);
         float alpha = ring + inner * (1.0 - ring);
         float3 rgb = edge_colour.rgb * ring + fill_colour.rgb * inner * (1.0 - ring);
         return alpha > 0.0 ? float4(rgb / alpha, alpha) : float4(0.0);
     }
+    if (any(pixel < in.rect.xy) || any(pixel >= in.rect.xy + in.rect.zw)) discard_fragment();
     if (in.op == 2u) {
         float2 size = float2(masks.get_width(), masks.get_height());
-        float2 texel = in.detail.xy + floor(pixel) - in.rect.xy;
+        float2 texel = in.detail.xy + floor(pixel - in.rect.xy);
         float mask = masks.sample(nearest, (texel + 0.5) / size).r;
         float4 colour = rgba(in.color);
         return float4(colour.rgb, colour.a * mask);
     }
     float2 size = float2(pictures.get_width(), pictures.get_height());
     float2 within = (pixel - in.rect.xy) / in.rect.zw * in.detail.zw;
-    float4 colour = pictures.sample(nearest, (in.detail.xy + floor(within) + 0.5) / size);
-    return float4(colour.rgb, colour.a * coverage_of(rounded(pixel, in.rect, float4(in.border))));
+    float4 colour = pictures.sample(nearest, (floor(in.detail.xy + within) + 0.5) / size);
+    float2 edge = rounded(pixel, in.rect, float4(in.border), mapping);
+    return float4(colour.rgb, colour.a * coverage_of(edge.x / edge.y));
 }

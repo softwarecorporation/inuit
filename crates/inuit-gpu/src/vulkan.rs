@@ -97,7 +97,17 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
                     passes.push(paint);
                     let mut filter = [0; 12];
                     filter[1] = begin.extra;
-                    filter[2..6].copy_from_slice(&crate::blur_bounds(begin.rect, width, height));
+                    // Under a transform even an ordinary group's clip is local.
+                    // Filter the full device layer before applying that clip.
+                    let transformed = begins[..depth].iter().any(|&offset| {
+                        draws[((offset - 7) / 16) as usize].color == 2
+                    });
+                    let bounds = if transformed {
+                        [0, 0, width, height]
+                    } else {
+                        crate::blur_bounds(begin.rect, width, height)
+                    };
+                    filter[2..6].copy_from_slice(&bounds);
                     for axis in [1, 2, 1, 2, 1, 2] {
                         filter[0] = axis;
                         passes.push(filter);

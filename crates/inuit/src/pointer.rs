@@ -38,13 +38,22 @@ impl Frame<'_> {
     /// Return the topmost node that survives all its ancestor clips.
     pub fn hit(&self, x: f32, y: f32) -> Option<u32> {
         inuit_scene::topmost(self.screen.nodes, |i| {
-            if !self.layout.nodes[i].contains(x, y) { return false; }
-            ancestors(self, i as u32).all(|a| {
-                let Some(radii) = inuit_scene::clip_radii(&self.screen.nodes[a]) else { return true };
-                let r = self.layout.nodes[a].rect;
+            let Some([x, y]) = inuit_scene::local_hit(&self.screen, &self.layout, i, x, y) else { return false };
+            // LayoutNode::contains also tests the pre-transform clip.
+            let r = self.layout.nodes[i].rect;
+            r.contains(x, y) && inuit_scene::clip_radii(&self.screen.nodes[i]).is_none_or(|radii| {
                 inuit_scene::inside_rounded([r.x, r.y, r.w, r.h], radii, x, y)
             })
         }).map(|i| i as u32)
+    }
+
+    /// The centre used by a scripted press, in screen pixels.
+    pub fn key_center(&self, key: &str) -> Result<[f32; 2], String> {
+        let index = self.screen.find(key).ok_or_else(|| format!("no node has the key `{key}`"))? as usize;
+        let rect = self.layout.nodes[index].rect;
+        let forward = inuit_scene::mapping(&self.screen, &self.layout, index)
+            .and_then(|map| map.inverse()).ok_or_else(|| format!("the node `{key}` is collapsed"))?;
+        Ok(forward.point(rect.x + rect.w / 2., rect.y + rect.h / 2.))
     }
 }
 
@@ -230,7 +239,10 @@ impl Pointer {
             if laid.scroll_max == 0.0 {
                 continue;
             }
-            let delta = if node.axis == Axis::Row { dx } else { dy };
+            // Movement is a vector in points, not a position in pixels.
+            let Some(map) = inuit_scene::mapping(&frame.screen, &frame.layout, i) else { continue };
+            let [a, b, c, d] = map.linear;
+            let delta = if node.axis == Axis::Row { a * dx + b * dy } else { c * dx + d * dy };
             let old = self.offsets.get(node.path).copied().unwrap_or(0.0);
             let new = (old + delta).clamp(0.0, laid.scroll_max / scale);
             if new != old {
@@ -249,12 +261,12 @@ impl Pointer {
     }
 
     pub fn reveal_index(&mut self, frame: &Frame<'_>, scale: f32, index: u32, margin: f32) -> bool {
-        let mut target = frame.layout.nodes[index as usize].rect;
+        let Some(mut space) = inuit_scene::mapping(&frame.screen, &frame.layout, index as usize) else { return false };
+        let target = frame.layout.nodes[index as usize].rect;
         let margin = margin * scale;
-        target.x -= margin;
-        target.y -= margin;
-        target.w += 2.0 * margin;
-        target.h += 2.0 * margin;
+        let (left, right) = (target.x - margin, target.right() + margin);
+        let (top, bottom) = (target.y - margin, target.bottom() + margin);
+        let mut corners = [[left, top], [right, top], [right, bottom], [left, bottom]];
         let mut changed = false;
         for i in ancestors(frame, index).skip(1) {
             let node = &frame.screen.nodes[i];
@@ -263,12 +275,22 @@ impl Pointer {
             }
             let laid = &frame.layout.nodes[i];
             let rect = laid.rect;
-            let row = node.axis == Axis::Row;
-            let (start, length, room) = if row {
-                (target.x - rect.x, target.w, rect.w)
-            } else {
-                (target.y - rect.y, target.h, rect.h)
-            };
+            // Keep the actual corners between scrollers. Bounding in screen
+            // space first would inflate the target when both turn together.
+            let Some(map) = inuit_scene::mapping(&frame.screen, &frame.layout, i) else { break };
+            if map != space {
+                let Some(forward) = space.inverse() else { break };
+                for point in &mut corners {
+                    let [x, y] = forward.point(point[0], point[1]);
+                    *point = map.point(x, y);
+                }
+                space = map;
+            }
+            let (axis, origin, room) = if node.axis == Axis::Row { (0, rect.x, rect.w) } else { (1, rect.y, rect.h) };
+            let positions = corners.map(|point| point[axis]);
+            let first = positions.into_iter().fold(f32::INFINITY, f32::min);
+            let last = positions.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            let (start, length) = (first - origin, last - first);
             let delta = if start < 0.0 || length > room {
                 start
             } else {
@@ -278,10 +300,8 @@ impl Pointer {
             if offset != laid.scroll {
                 self.offsets.insert(node.path.to_owned(), offset / scale);
                 changed = true;
-                if row {
-                    target.x -= offset - laid.scroll;
-                } else {
-                    target.y -= offset - laid.scroll;
+                for point in &mut corners {
+                    point[axis] -= offset - laid.scroll;
                 }
             }
         }
@@ -300,9 +320,7 @@ impl PressScript {
         let down = step.get("press-down");
         let Some(key) = down.or_else(|| step.get("press-up")) else { return Ok(false) };
         let key = key.as_str().ok_or("a pointer step needs a key")?;
-        let index = frame.screen.find(key).ok_or_else(|| format!("no node has the key `{key}`"))?;
-        let rect = frame.layout.nodes[index as usize].rect;
-        let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        let [x, y] = frame.key_center(key)?;
         let scale = frame.screen.scale;
         if down.is_some() {
             self.0.down(frame, x, y, scale);

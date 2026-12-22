@@ -78,16 +78,20 @@ on the unscaled left edge; omitting the correction gives 159. At (18.5,
 
 ### Measure the turned edge separately
 
-For the 12° card, identify the one-pixel edge band independently from the
-projected outline. Compare software with each GPU and guest replay. Record
-the worst absolute RGB channel difference, its pixel and the number of
-differing pixels in the band and outside it. Compare the upright control
-with the same colours and background. Check the worst sample's mapped
-point, coverage byte and final blend to distinguish distance rounding from
-byte conversion or blending. A pure turn needs no wider transition. Keep
-the existing four-level ceiling for the frame and set a separate edge
-bound from the measured error and its cause. A missing fringe or a shifted
-sample is a defect, not a reason to relax the ceiling.
+The [parity test](../../crates/inuit-gpu/tests/parity.rs) computes the
+outer outline independently in double precision. On the M5 Pro, Metal
+differed from software at 10 edge pixels and no other pixels upright,
+and at 66 edge pixels and 46 others at 12°. No RGB channel differed by
+more than one level. Vulkan through MoltenVK matched both frames exactly.
+The x86_64 guest in QEMU matched all RGB bytes of the 12° frame.
+
+At (46.5, 24.5) the 12° inverse maps to (37.7721, 32.4593) on the card.
+The red child's top edge covers 0.9593 of the pixel in device space.
+Software rounds coverage to 245 before blending: 236 × 245 / 255 rounds
+to 227. Metal blends with floating coverage: 236 × 0.9593 rounds to 226.
+The parent contributes another 10 red levels. The final BGR bytes are
+(75, 88, 237) and (75, 88, 236). The test allows one level within half a
+pixel of the outline and keeps the four-level frame limit elsewhere.
 
 ### Input and cost
 
@@ -105,10 +109,21 @@ per mapped point, plus the existing layer composite. Software bounds work
 by the projected draw and loses the straight-row fill on turned edges.
 Metal bounds fragments by the transformed quad; Vulkan can reuse the local
 point across draws until the mapping changes. No second transformed image
-or new mandatory scratch is needed. Compare the same asymmetric card at
-0° and 12° on software and Metal, holding viewport and content fixed. Check
-nested turns, unequal scales, off-centre origins, a clipped field and taps
-that distinguish the old and new positions against the guest and both GPUs.
+or new mandatory scratch is needed.
+
+The [release measurement](../../crates/inuit-gpu/tests/transform_cost.rs)
+alternates the same 160 × 140 card at 0° and 12°, keeping its scaled child
+in both. The upright parent needs no isolated layer. After ten warmups per
+angle, the medians of 100 frames on a shared M5 Pro were:
+
+| Time in microseconds | Upright | 12° |
+| --- | ---: | ---: |
+| Software paint | 83.08 | 374.94 |
+| Metal GPU start to end | 78.81 | 107.13 |
+| Metal submit through completion | 594.21 | 706.50 |
+
+These include the extra group composite and exclude layout. Scheduling
+varied under load: the 12° submit-to-completion samples spanned 456–6819 µs.
 
 ## Isolated groups
 

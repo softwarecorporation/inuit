@@ -13,6 +13,7 @@ mod fields;
 mod pointer;
 pub use pointer::PressScript;
 
+use inuit_core::math::Rect;
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Family, Kind, Role, Screen};
 use inuit_core::ReadError;
@@ -527,11 +528,29 @@ fn crc32(bytes: &[u8]) -> u32 {
     !sum
 }
 
+fn control_rect(frame: &Frame<'_>, index: usize) -> Rect {
+    let rect = frame.layout.nodes[index].rect;
+    if !inuit_scene::transformed(&frame.screen, index) {
+        return rect;
+    }
+    // Retain offscreen controls in reading order without a visible area.
+    inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect).unwrap_or(Rect::ZERO)
+}
+
+fn projected_caret(frame: &Frame<'_>, index: usize) -> Option<Rect> {
+    let caret = frame.layout.nodes[index].caret?;
+    // Snap the local bar before projection, just as the scene draws it.
+    let width = frame.screen.scale.max(1.).round();
+    let top = caret.top.round();
+    let rect = Rect::new(caret.x.round(), top, width, caret.bottom.round() - top);
+    inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect)
+}
+
 /// The element tree of a frame as JSON. Every rectangle is in points.
+/// Elements give layout boxes; accessibility and caret bounds are on screen.
 pub fn tree_json(frame: &Frame<'_>) -> Value {
     let scale = frame.screen.scale;
-    let points = |laid: &inuit_layout::LayoutNode<'_>| {
-        let rect = laid.rect;
+    let points = |rect: Rect| {
         json!([rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale])
     };
     let elements: Vec<Value> = frame
@@ -546,17 +565,20 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
                 "key": node.key,
                 "kind": kind_name(node.kind),
                 "role": role_name(node.role),
-                "rect": points(laid),
+                "rect": points(laid.rect),
                 "text": node.text,
                 "event": if node.event.is_empty() { Value::Null } else { json!(node.event) },
             });
             if let Some(caret) = laid.caret {
                 // An input that has the focus says where its caret and its
                 // selection are, in points, so a test can find them.
-                let (from, to) = (caret.anchor_x.min(caret.x), caret.anchor_x.max(caret.x));
+                let (from, to) = (caret.anchor_x.min(caret.x).round(), caret.anchor_x.max(caret.x).round());
+                let top = caret.top.round();
+                let selection = Rect::new(from, top, to - from, caret.bottom.round() - top);
+                let selection = inuit_scene::projected_rect(&frame.screen, &frame.layout, index, selection);
                 element["caret"] = json!({
-                    "rect": [caret.x / scale, caret.top / scale, 1.0 / scale, (caret.bottom - caret.top) / scale],
-                    "selection": [from / scale, caret.top / scale, (to - from) / scale, (caret.bottom - caret.top) / scale],
+                    "rect": projected_caret(frame, index).map(points),
+                    "selection": points(selection.unwrap_or(Rect::ZERO)),
                 });
             }
             Some(element)
@@ -570,7 +592,7 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         let name = label_of(&frame.screen, index);
         let mut entry = json!({
             "path": node.path, "key": node.key, "role": role_name(node.role),
-            "name": name, "label": name, "rect": points(&frame.layout.nodes[index]),
+            "name": name, "label": name, "rect": points(control_rect(frame, index)),
             "focused": node.focused, "disabled": node.disabled, "pressed": node.pressed,
         });
         if node.role == Role::Input {
@@ -967,7 +989,9 @@ impl<'f> BorrowedHost<'f> {
             if node.kind != Kind::Input || node.multiline || node.muted || node.text.is_empty() { continue; }
             let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight);
             inuit_text::shaping::shape(face, fallbacks, node.text, node.style.font_size, &mut runs);
-            if !node.text.is_ascii() || runs.clusters.len() != node.text.len() || node.caret.is_some_and(|c| c.marked.is_some()) {
+            if !node.text.is_ascii() || runs.clusters.len() != node.text.len()
+                || node.caret.is_some_and(|c| c.marked.is_some())
+                || inuit_scene::transformed(&screen, index) {
                 measurer.input_stops.push((index as u32, inuit_text::shaping::stops(node.text, &runs)));
             }
         }
@@ -1187,15 +1211,11 @@ impl TextMeasurer for Measurer<'_, '_> {
 
 /// Where the caret of the field that has the focus is in a frame, as a
 /// rectangle in device pixels from the top left of the screen. `None` when no
-/// field has the focus.
+/// field has the focus or the caret is clipped out.
 pub fn caret_rect(frame: &Frame<'_>) -> Option<(f32, f32, f32, f32)> {
-    frame
-        .layout
-        .nodes
-        .iter()
-        .find(|laid| laid.caret.is_some())
-        .and_then(|laid| laid.caret)
-        .map(|caret| (caret.x, caret.top, 1.0, caret.bottom - caret.top))
+    let index = frame.layout.nodes.iter().position(|laid| laid.caret.is_some())?;
+    let rect = projected_caret(frame, index)?;
+    Some((rect.x, rect.y, rect.w, rect.h))
 }
 
 /// Shows a screen in a window with Metal, and returns when the window is
@@ -1634,7 +1654,7 @@ mod live {
                     if !matches!(node.role, Role::Button | Role::Input | Role::Text) {
                         return;
                     }
-                    let rect = frame.layout.nodes[index].rect;
+                    let rect = control_rect(&frame, index);
                     let path = node.path.to_owned();
                     let handle = self.handle.clone();
                     self.controls.push(inuit_window::Control {

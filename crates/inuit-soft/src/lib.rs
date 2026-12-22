@@ -16,9 +16,9 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used)]
 
 use inuit_core::color::alpha;
-use inuit_core::math::{ceil, floor, sqrt};
+use inuit_core::math::{Rect, ceil, floor, sqrt};
 use inuit_core::scratch::Full;
-use inuit_scene::{op, same_effects, split_effects, DrawRecord};
+use inuit_scene::{op, same_effects, split_effects, DrawRecord, Map};
 use inuit_text::{MaskPage, RgbaPage};
 
 mod blur;
@@ -43,6 +43,13 @@ pub struct Target<'a> {
 /// four radii are for the top left, top right, bottom right and bottom left
 /// corner.
 pub fn distance(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> f32 {
+    let [_, _, across, down, radius] = corner(px, py, rect, radii);
+    sqrt(across.max(0.0) * across.max(0.0) + down.max(0.0) * down.max(0.0))
+        + across.max(down).min(0.0)
+        - radius
+}
+
+fn corner(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> [f32; 5] {
     let [x, y, w, h] = rect;
     let half_w = w * 0.5;
     let half_h = h * 0.5;
@@ -58,9 +65,30 @@ pub fn distance(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> f32 {
     let radius = radius.min(half_w).min(half_h).max(0.0);
     let across = (px - middle_x).abs() - (half_w - radius);
     let down = (py - middle_y).abs() - (half_h - radius);
-    sqrt(across.max(0.0) * across.max(0.0) + down.max(0.0) * down.max(0.0))
-        + across.max(down).min(0.0)
-        - radius
+    [px - middle_x, py - middle_y, across, down, radius]
+}
+
+// Convert both edges of a ring to device distances using the same local normal.
+fn mapped_edge(map: Map, px: f32, py: f32, rect: [f32; 4], radii: [f32; 4], inset: f32) -> (u32, u32) {
+    let [dx, dy, across, down, radius] = corner(px, py, rect, radii);
+    let (x, y) = (across.max(0.0), down.max(0.0));
+    let length = sqrt(x * x + y * y);
+    let (nx, ny) = if length > 0.0 {
+        (x / length, y / length)
+    } else if across >= down {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    let nx = if dx < 0.0 { -nx } else { nx };
+    let ny = if dy < 0.0 { -ny } else { ny };
+    let [a, b, c, d] = map.linear;
+    let (gx, gy) = (a * nx + c * ny, b * nx + d * ny);
+    let g = sqrt(gx * gx + gy * gy);
+    let distance = length + across.max(down).min(0.0) - radius;
+    let fill = coverage_through(distance / g);
+    let ring = if inset > 0.0 { fill - coverage_through((distance + inset) / g) } else { 0 };
+    (fill, ring)
 }
 
 /// How much of a pixel a surface covers, from 0 to 255, at the distance `d`
@@ -175,12 +203,14 @@ pub fn repaint_with_scratch(previous: Option<&[DrawRecord]>, records: &[DrawReco
     let mut region = screen;
     if let Some((old, _)) = previous.map(split_effects).filter(|(_, table)| same_effects(table, effects)) {
         region = (screen.2, screen.3, 0, 0);
+        let transformed = records.iter().any(|draw| draw.operation() == op::BEGIN && draw.color == 2);
         'damage: for i in 0..old.len().max(records.len()) {
             let (before, after) = (old.get(i), records.get(i));
             if before == after && after.is_some_and(|r| r.operation() != op::IMAGE) { continue; }
             for r in [before, after].into_iter().flatten() {
                 // A moved end can change membership even for unchanged draws.
-                if matches!(r.operation(), op::BEGIN | op::END) {
+                // Even unchanged markers can move damaged ink outside its local bounds.
+                if transformed || matches!(r.operation(), op::BEGIN | op::END) {
                     region = screen;
                     break 'damage;
                 }
@@ -208,17 +238,21 @@ pub fn repaint_with_scratch(previous: Option<&[DrawRecord]>, records: &[DrawReco
 
 fn paint_region((records, effects): (&[DrawRecord], &[DrawRecord]), pages: &impl PageSource, target: &mut Target<'_>, clip: Region, scratch: &mut [u8]) {
     let screen = (0, 0, target.width as i32, target.height as i32);
-    let mut surface = Surface { pixels: target.pixels, stride: target.stride, origin: None, screen };
+    let mut surface = Surface { pixels: target.pixels, stride: target.stride, origin: None, screen, map: None };
     paint_into(records, effects, pages, &mut surface, clip, scratch);
 }
 
-// Keep geometry, sampling and clip tests in screen coordinates. Only the
-// address changes for a tile, whose fourth byte holds real coverage.
+// Tiles always address screen pixels. Only sampling and clips change space.
 struct Surface<'a> {
     pixels: &'a mut [u8],
     stride: usize,
     origin: Option<(i32, i32)>,
     screen: Region,
+    map: Option<Map>,
+}
+
+fn group_map(begin: &DrawRecord, parent: Option<Map>) -> Option<Map> {
+    if begin.color == 2 { Some(Map::from_begin(begin)) } else { parent }
 }
 
 impl Surface<'_> {
@@ -235,7 +269,9 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
             op::BEGIN => {
                 // Validation guarantees a matching end and bounds the recursion.
                 // Scan once for the group's footprint, not once per screen tile.
-                let limit = bounds(record, clip);
+                let mut map = group_map(record, target.map);
+                let limit = if map.is_some() { clip } else { bounds(record, clip) };
+                let mut saved = [None; 8];
                 let mut area = (i32::MAX, i32::MAX, 0, 0);
                 let mut radius = record.extra;
                 let mut depth = 1usize;
@@ -243,6 +279,9 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                 for (i, child) in rest.iter().enumerate() {
                     match child.operation() {
                         op::BEGIN => {
+                            let Some(slot) = saved.get_mut(depth) else { return };
+                            *slot = map;
+                            map = group_map(child, map);
                             depth += 1;
                             layers = layers.max(depth);
                             radius = radius.max(child.extra);
@@ -265,9 +304,10 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                                 }
                                 break;
                             }
+                            map = saved.get(depth).copied().flatten();
                         }
                         _ => {
-                            let (l, t, r, b) = bounds(child, target.screen);
+                            let (l, t, r, b) = draw_bounds(child, target.screen, map);
                             if l < r && t < b {
                                 area = (area.0.min(l), area.1.min(t), area.2.max(r), area.3.max(b));
                             }
@@ -306,12 +346,13 @@ fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecor
     } else {
         (16, 8, small.as_mut_slice(), scratch)
     };
+    let map = group_map(begin, parent.map);
     for top in (area.1..area.3).step_by(height) {
         for left in (area.0..area.2).step_by(width) {
             let right = left.saturating_add(width as i32).min(area.2);
             let bottom = top.saturating_add(height as i32).min(area.3);
             pixels[..(bottom - top) as usize * width * 4].fill(0);
-            let mut tile = Surface { pixels, stride: width * 4, origin: Some((left, top)), screen: parent.screen };
+            let mut tile = Surface { pixels, stride: width * 4, origin: Some((left, top)), screen: parent.screen, map };
             let output = (left, top, right, bottom);
             paint_into(children, effects, pages, &mut tile, output, scratch);
             composite(begin, effects, parent, &tile, output);
@@ -320,14 +361,18 @@ fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecor
 }
 
 fn composite(begin: &DrawRecord, effects: &[DrawRecord], parent: &mut Surface<'_>, tile: &Surface<'_>, (left, top, right, bottom): Region) {
+    let map = parent.map;
+    let passes = |x: i32, y: i32| {
+        let [cx, cy] = sample(map, x, y);
+        inside(begin, effects, cx, cy)
+    };
     for y in top..bottom {
         let Some(row) = tile.pixels.get(tile.offset(left, y)..tile.offset(right, y)) else { continue };
         let row = row.as_chunks::<4>().0;
         // A solid span under a convex clip has one premultiplied source.
         // Scale it once and blend contiguous destination bytes in place.
         if let Some(&first) = row.first()
-            && inside(begin, effects, left as f32 + 0.5, y as f32 + 0.5)
-            && inside(begin, effects, right as f32 - 0.5, y as f32 + 0.5)
+            && passes(left, y) && passes(right - 1, y)
             && row.iter().all(|&p| p == first)
         {
             let ink = first.map(|v| (f32::from(v) * begin.border + 0.5) as u16);
@@ -344,7 +389,7 @@ fn composite(begin: &DrawRecord, effects: &[DrawRecord], parent: &mut Surface<'_
             continue;
         }
         for (x, pixel) in (left..right).zip(row) {
-            if pixel[3] == 0 || !inside(begin, effects, x as f32 + 0.5, y as f32 + 0.5) {
+            if pixel[3] == 0 || !passes(x, y) {
                 continue;
             }
             let [b, g, r, a] = pixel.map(|v| (f32::from(v) * begin.border + 0.5) as u32);
@@ -360,6 +405,22 @@ fn composite(begin: &DrawRecord, effects: &[DrawRecord], parent: &mut Surface<'_
 /// For a scene with blur use [`paint_with_scratch`].
 pub fn paint(records: &[DrawRecord], pages: &[MaskPage<'_>], images: &[RgbaPage<'_>], target: &mut Target<'_>) {
     paint_from(records, &(pages, images), target)
+}
+
+fn sample(map: Option<Map>, x: i32, y: i32) -> [f32; 2] {
+    let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+    map.map_or([x, y], |m| m.point(x, y))
+}
+
+// Bound in device pixels before culling. The exact local clip is tested per sample.
+fn draw_bounds(record: &DrawRecord, region: Region, map: Option<Map>) -> Region {
+    let Some(map) = map else { return bounds(record, region) };
+    let Some(forward) = map.inverse() else { return region };
+    let [x, y, w, h] = record.rect;
+    let rect = forward.bounds(Rect::new(x, y, w, h));
+    let margin = if matches!(record.operation(), op::RECT | op::EFFECT) { 0.5 } else { 0.0 };
+    (region.0.max(floor(rect.x - margin) as i32), region.1.max(floor(rect.y - margin) as i32),
+     region.2.min(ceil(rect.right() + margin) as i32), region.3.min(ceil(rect.bottom() + margin) as i32))
 }
 
 /// The rows and columns of the target a record can touch, with the clip.
@@ -404,21 +465,24 @@ fn gradient(slot: &DrawRecord) -> impl Fn(f32, f32) -> u32 {
 }
 
 fn paint_shadow(record: &DrawRecord, table: &[DrawRecord], slot: &DrawRecord, region: Region, target: &mut Surface<'_>) {
-    let (x0, y0, x1, y1) = bounds(record, region);
+    let map = target.map;
+    let (x0, y0, x1, y1) = draw_bounds(record, region, map);
     let blur = slot.rect[2];
     let color = slot.clip[0].to_bits();
     // The scene already applied the offset and expanded the bounds by the blur.
     let [x, y, w, h] = record.rect;
     let rect = [x + blur, y + blur, w - 2.0 * blur, h - 2.0 * blur];
     for py in y0..y1 {
-        let cy = py as f32 + 0.5;
         for px in x0..x1 {
-            let cx = px as f32 + 0.5;
+            let [cx, cy] = sample(map, px, py);
             if !inside(record, table, cx, cy) { continue; }
-            let d = distance_through(cx, cy, rect, record.detail);
             let strength = if blur == 0.0 {
-                coverage_through(d)
+                match map {
+                    Some(m) => mapped_edge(m, cx, cy, rect, record.detail, 0.0).0,
+                    None => coverage_through(distance_through(cx, cy, rect, record.detail)),
+                }
             } else {
+                let d = distance_through(cx, cy, rect, record.detail);
                 let t = (0.5 - d / (2.0 * blur)).clamp(0.0, 1.0);
                 (t * t * (3.0 - 2.0 * t) * 255.0 + 0.5) as u32
             };
@@ -427,11 +491,28 @@ fn paint_shadow(record: &DrawRecord, table: &[DrawRecord], slot: &DrawRecord, re
     }
 }
 
+fn mapped_samples(record: &DrawRecord, table: &[DrawRecord], region: Region, map: Map, mut draw: impl FnMut(i32, i32, f32, f32)) {
+    let (x0, y0, x1, y1) = draw_bounds(record, region, Some(map));
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let [cx, cy] = map.point(px as f32 + 0.5, py as f32 + 0.5);
+            if inside(record, table, cx, cy) { draw(px, py, cx, cy); }
+        }
+    }
+}
+
 fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target: &mut Surface<'_>, opaque: bool, color: impl Fn(f32, f32) -> u32) {
-    let (x0, y0, x1, y1) = bounds(record, region);
     let border = record.border;
     let [x, y, width, _] = record.rect;
     let inset = border.max(0.0);
+    if let Some(map) = target.map {
+        return mapped_samples(record, table, region, map, |px, py, cx, cy| {
+            let (fill, ring) = mapped_edge(map, cx, cy, record.rect, record.detail, inset);
+            if ring < fill { blend(target, px, py, color(cx - x, cy - y), fill - ring); }
+            if ring > 0 { blend(target, px, py, record.extra, ring); }
+        });
+    }
+    let (x0, y0, x1, y1) = bounds(record, region);
     // The widest corner. On a row between the corners the edges of the
     // rectangle are straight, so the row is solid from one edge to the other
     // and only a border is drawn pixel by pixel. On a row that meets a corner
@@ -526,19 +607,7 @@ fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target:
 /// pixel that the edge truly cuts is given the square root, by the two public
 /// functions that the shader mirrors.
 fn edge(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4], inset: f32) -> u32 {
-    let [x, y, w, h] = rect;
-    let (half_w, half_h) = (w * 0.5, h * 0.5);
-    let (middle_x, middle_y) = (x + half_w, y + half_h);
-    let radius = if px < middle_x {
-        if py < middle_y { radii[0] } else { radii[3] }
-    } else if py < middle_y {
-        radii[1]
-    } else {
-        radii[2]
-    };
-    let radius = radius.min(half_w).min(half_h).max(0.0);
-    let across = (px - middle_x).abs() - (half_w - radius);
-    let down = (py - middle_y).abs() - (half_h - radius);
+    let [_, _, across, down, radius] = corner(px, py, rect, radii);
     // The part of the distance that needs no square root, which is never positive.
     let flat = across.max(down).min(0.0);
     let squared = across.max(0.0) * across.max(0.0) + down.max(0.0) * down.max(0.0);
@@ -567,6 +636,20 @@ fn pixel<const N: usize>(pixels: &[u8], width: u32, height: u32, stride: usize, 
 fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Surface<'_>) {
     let Some(page) = pages.mask(record.extra) else { return };
     let stride = pages.mask_stride(record.extra).unwrap_or(page.width as usize);
+    if let Some(map) = target.map {
+        let [left, top, w, h] = record.rect;
+        let rect = Rect::new(left, top, w, h);
+        return mapped_samples(record, table, region, map, |px, py, cx, cy| {
+            if !rect.contains(cx, cy) { return; }
+            // Choose the texel before adding the integer atlas origin, which
+            // can round a point just inside the glyph into the next glyph.
+            let x = (record.detail[0] + floor(cx - left)) as i32;
+            let y = (record.detail[1] + floor(cy - top)) as i32;
+            if let Some([mask]) = pixel::<1>(page.pixels, page.width, page.height, stride, x, y) {
+                blend(target, px, py, record.color, u32::from(mask));
+            }
+        });
+    }
     let (x0, y0, x1, y1) = bounds(record, region);
     let dx = i64::from(record.detail[0] as i32) - i64::from(record.rect[0] as i32);
     let dy = i64::from(record.detail[1] as i32) - i64::from(record.rect[1] as i32);
@@ -599,11 +682,13 @@ fn paint_image(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSourc
     if width <= 0.0 || height <= 0.0 || source_width <= 0.0 || source_height <= 0.0 {
         return;
     }
-    let (x0, y0, x1, y1) = bounds(record, region);
+    let map = target.map;
+    let rect = Rect::new(left, top, width, height);
+    let (x0, y0, x1, y1) = draw_bounds(record, region, map);
     for py in y0..y1 {
         for px in x0..x1 {
-            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
-            if !inside(record, table, cx, cy) {
+            let [cx, cy] = sample(map, px, py);
+            if (map.is_some() && !rect.contains(cx, cy)) || !inside(record, table, cx, cy) {
                 continue;
             }
             let x = from_x + (cx - left) / width * source_width;
@@ -614,7 +699,11 @@ fn paint_image(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSourc
             }
             let color = (u32::from(red) << 24) | (u32::from(green) << 16) | (u32::from(blue) << 8) | u32::from(alpha);
             // The corners of the picture are rounded like a box's.
-            blend(target, px, py, color, edge(cx, cy, record.rect, [record.border; 4], 0.0));
+            let strength = match map {
+                Some(m) => mapped_edge(m, cx, cy, record.rect, [record.border; 4], 0.0).0,
+                None => edge(cx, cy, record.rect, [record.border; 4], 0.0),
+            };
+            blend(target, px, py, color, strength);
         }
     }
 }

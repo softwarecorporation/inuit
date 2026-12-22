@@ -314,6 +314,59 @@ fn excessive_or_nested_blur_keeps_the_child_and_its_opacity() {
 }
 
 #[test]
+fn turned_card_replays_and_rejects_malformed_inverse_maps() {
+    let ir = include_bytes!("../../../examples/effects/turned.v7.json");
+    let mut fixture = Fixture::new(512 * 1024);
+    let mut request = fixture.request();
+    request.view_ir = ir.as_ptr();
+    request.view_ir_len = ir.len() as u32;
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    let mut export = empty();
+    // SAFETY: the fixture owns the live buffers through both calls.
+    unsafe {
+        assert_eq!(inuit_render(&request, &mut report), OK);
+        assert_eq!(inuit_export_scene(&request, &mut export), OK);
+    }
+    assert_eq!((export.version, export.record_size, export.warnings), (5, 64, 0));
+    assert_eq!(pixel(&fixture.pixels, 80, 70), [176, 232, 255, 255]);
+    assert_eq!(pixel(&fixture.pixels, 48, 31), [71, 82, 236, 255]);
+    assert_eq!(pixel(&fixture.pixels, 126, 34), [56, 44, 22, 255]);
+    let start = export.record_offset as usize;
+    let len = export.records as usize * 64;
+    let mut words: Vec<u32> = fixture.scratch[start..start + len].chunks_exact(4)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let begins: Vec<_> = words.chunks_exact(16).enumerate().filter(|(_, r)| r[0] & 255 == 7 && r[1] == 2)
+        .map(|(i, _)| i * 16).collect();
+    assert_eq!(begins.len(), 2);
+    let mut pixels = vec![0; fixture.pixels.len()];
+    let mut count = 0;
+    let mut replay = |words: &[u32], pixels: &mut [u8]| {
+        let paint = PaintRequest {
+            records: words.as_ptr().cast(), records_len: len as u32, pages: core::ptr::null(),
+            masks: 0, pictures: 0, base: core::ptr::null(), base_len: 0,
+            pixels: pixels.as_mut_ptr(), stride: 640, width: 160, height: 140,
+        };
+        // SAFETY: the slices hold whole aligned records and the full target.
+        (unsafe { inuit_paint(&paint, &mut count) }, count)
+    };
+    assert_eq!(replay(&words, &mut pixels), (OK, export.records));
+    assert!(pixels == fixture.pixels);
+    pixels.fill(37);
+    let begin = begins[1];
+    words[begin + 1] = 702;
+    assert_eq!(replay(&words, &mut pixels), (inuit_abi::UNSUPPORTED, 702));
+    words[begin + 1] = 2;
+    for (offset, bits) in [(10, f32::NAN.to_bits()), (12, 1), (13, 1)] {
+        let old = core::mem::replace(&mut words[begin + offset], bits);
+        assert_eq!(replay(&words, &mut pixels).0, INVALID);
+        words[begin + offset] = old;
+    }
+    words[begin+2..begin+6].fill(0);
+    assert_eq!(replay(&words, &mut pixels).0, INVALID);
+    assert!(pixels.iter().all(|p| *p == 37));
+}
+
+#[test]
 fn groups_replay_once_and_refuse_bad_pairs_before_painting() {
     let ir = include_bytes!("../../../examples/effects/group.v7.json");
     let mut fixture = Fixture::new(512 * 1024);

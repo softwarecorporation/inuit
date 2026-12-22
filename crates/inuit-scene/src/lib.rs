@@ -28,8 +28,10 @@ use inuit_layout::Layout;
 use inuit_text::MaskSource;
 
 mod hidden;
+mod transform;
 
 pub use hidden::compact;
+pub use transform::{Map, local_hit, mapping, projected_rect, transformed};
 
 /// Space in points outside a keyboard target, including when scrolling to it.
 pub const FOCUS_WIDTH: f32 = 1.5;
@@ -126,8 +128,12 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
             op::RECT | op::BLIT | op::IMAGE => {}
             op::EFFECT if effects.get(r.color as usize).is_some_and(|s| s.op == op::EFFECT_DATA) => {}
             op::BEGIN => {
-                if r.color != 1 { return Err(EffectError::Unknown(r.color)); }
-                if depth == 8 || !(0.0..=1.0).contains(&r.border) || r.extra > 64 || r.detail != [0.; 4]
+                let valid = match r.color {
+                    1 => r.detail == [0.; 4],
+                    2 => r.detail[2].to_bits() == 0 && r.detail[3].to_bits() == 0 && Map::from_begin(r).inverse().is_some(),
+                    other => return Err(EffectError::Unknown(other)),
+                };
+                if !valid || depth == 8 || !(0.0..=1.0).contains(&r.border) || r.extra > 64
                     || !r.rect.iter().chain(&r.clip).all(|v| v.is_finite()) {
                     return Err(EffectError::Invalid);
                 }
@@ -401,7 +407,16 @@ fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool
     })
 }
 
-/// Reserves room for every placed glyph, even those whose mask turns out empty.
+fn offscreen(node: &Node<'_>, rect: Rect, scale: f32, view: [f32; 4]) -> bool {
+    // Include the focus ring, glyph overhang and offset shadow.
+    let pad = (2.0 * FOCUS_WIDTH * scale + 2.0).max(node.style.shadow.map_or(0., |s| {
+        s.blur + s.offset[0].abs().max(s.offset[1].abs())
+    }));
+    rect.right() <= view[0] - pad || rect.bottom() <= view[1] - pad
+        || rect.x >= view[0] + view[2] + pad || rect.y >= view[1] + view[3] + pad
+}
+
+/// Reserves room for visible glyphs, even those whose mask turns out empty.
 /// A node can also draw one box, a focus ring, a picture and, for a field,
 /// the selection, composition underline and caret.
 pub fn record_buffer<'a>(
@@ -409,7 +424,13 @@ pub fn record_buffer<'a>(
     layout: &Layout<'_>,
     scratch: &mut Scratch<'a>,
 ) -> Result<&'a mut [DrawRecord], Full> {
+    let transformed = screen.nodes.iter().any(|n| n.style.transformed());
+    let whole = [0., 0., layout.width, layout.height];
     let count = screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
+        let markers = 2 * usize::from(node.style.isolated()) + usize::from(clips_children(node));
+        if !transformed && offscreen(node, laid.rect, screen.scale, whole) {
+            return total.checked_add(markers);
+        }
         let sides = node.style.borders();
         let border = ring_count_through(sides) > 0 && node.style.border_color & 0xff != 0;
         // A box draws its fill and, over it, a ring for a border that is
@@ -418,8 +439,7 @@ pub fn record_buffer<'a>(
         let filled = node.style.background.is_some() || node.style.gradient.is_some();
         let merged = filled && border && even_through(sides) && node.style.border_color & 0xff == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
-            + 2 * usize::from(node.style.isolated())
-            + usize::from(clips_children(node))
+            + markers
             + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
             + usize::from(border) * ring_count_through(sides);
@@ -515,7 +535,7 @@ pub fn build_cached<'a>(
                 if clip_count == 0x7f_ffff { return Err(Full { needed: usize::MAX }); }
                 clip_count += 1;
                 clip_count
-            } else if node.style.blur != 0 { 0 } else { inherited };
+            } else if node.style.blur != 0 || node.style.transformed() { 0 } else { inherited };
         }
     }
     let grouped = screen.nodes.iter().any(|n| n.style.isolated());
@@ -523,15 +543,22 @@ pub fn build_cached<'a>(
     // run, which the ordinary frame path also excludes from reuse below.
     if grouped { starts.fill(0); }
     let mut written = 0usize;
-    let mut blur_root = None;
+    let mut root = None;
+    let mut local_view = whole;
+    let mut saved = [(None, whole); 8];
+    let mut depth = 0usize;
+    let mut collapsed = None;
     for (index, leaving) in paint_order(screen.nodes, grouped) {
+        if let Some(skip) = collapsed {
+            if leaving && index == skip { collapsed = None; }
+            continue;
+        }
         let Some(node) = screen.nodes.get(index) else { continue };
         let Some(laid) = layout.nodes.get(index) else { continue };
         let mut inherited = clips.get(node.parent as usize).copied().unwrap_or(0);
         let mut outer = layout.nodes.get(node.parent as usize).and_then(|p| p.clip);
-        // Layout's intersection includes clips above the filter. Only clips
-        // inside the layer may cut its input, even for nested opacity groups.
-        if let Some(root) = blur_root && !leaving {
+        // Only intersect clips in the same coordinate system and filter layer.
+        if let Some(root) = root && !leaving {
             outer = None;
             let mut parent = node.parent as usize;
             while let Some(ancestor) = screen.nodes.get(parent) {
@@ -547,27 +574,36 @@ pub fn build_cached<'a>(
             let slot = out.get_mut(written).ok_or(Full { needed: (written + 1) * 64 })?;
             written += 1;
             if leaving {
-                if blur_root == Some(index) { blur_root = None; }
+                depth -= 1;
+                (root, local_view) = *saved.get(depth).expect("paired group");
                 *slot = DrawRecord::end();
                 continue;
             }
-            let clip = outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]);
+            let clip = outer.map_or(local_view, |r| [r.x, r.y, r.w, r.h]);
             *slot = DrawRecord { op: op::BEGIN | inherited << 8, border: node.style.opacity,
                 extra: u32::from(node.style.blur), ..DrawRecord::fill(whole, clip, 1) };
-            if node.style.blur != 0 {
-                blur_root = Some(index);
+            *saved.get_mut(depth).ok_or(Full { needed: usize::MAX })? = (root, local_view);
+            if node.style.transformed() {
+                let Some(map) = mapping(screen, layout, index) else {
+                    collapsed = Some(index);
+                    written -= 1;
+                    continue;
+                };
+                slot.color = 2;
+                slot.rect = map.linear;
+                slot.detail = [map.offset[0], map.offset[1], 0., 0.];
+                let v = map.bounds(Rect::new(0., 0., layout.width, layout.height)).inflated(1., 1.);
+                local_view = [v.x, v.y, v.w, v.h];
+            }
+            depth += 1;
+            if node.style.blur != 0 || node.style.transformed() {
+                root = Some(index);
                 inherited = 0;
                 outer = None;
             }
         }
-        // A node that lies outside the screen draws nothing, so its glyphs are
-        // not looked for in the atlas. A focus ring and a glyph that overhangs
-        // its line reach a little outside the node, so room is left for both.
-        let outside = (2.0 * FOCUS_WIDTH * screen.scale + 2.0).max(node.style.shadow.map_or(0., |s| {
-            s.blur + s.offset[0].abs().max(s.offset[1].abs())
-        }));
         let [x, y, w, h] = [laid.rect.x, laid.rect.y, laid.rect.w, laid.rect.h];
-        if x + w <= -outside || y + h <= -outside || x >= layout.width + outside || y >= layout.height + outside {
+        if offscreen(node, laid.rect, screen.scale, local_view) {
             continue;
         }
         // A cover that moved may reveal a whole node or just a few glyphs.
@@ -596,10 +632,10 @@ pub fn build_cached<'a>(
             written += 1;
             Ok(())
         };
-        let local = if blur_root.is_none() { laid.clip } else if node.style.clip {
+        let local = if root.is_none() { laid.clip } else if node.style.clip {
             inuit_layout::clipped(outer, laid.rect)
         } else { outer };
-        let clip = local.map_or(whole, |clip| [clip.x, clip.y, clip.w, clip.h]);
+        let clip = local.map_or(local_view, |clip| [clip.x, clip.y, clip.w, clip.h]);
         let rect = laid.rect;
         let style = node.style;
         if rect.w <= 0.0 || rect.h <= 0.0 {
@@ -616,7 +652,7 @@ pub fn build_cached<'a>(
             push(DrawRecord {
                 op: op::EFFECT, color: index as u32,
                 rect: [x + dx - b, y + dy - b, w + 2. * b, h + 2. * b],
-                clip: outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]),
+                clip: outer.map_or(local_view, |r| [r.x, r.y, r.w, r.h]),
                 detail: radii,
                 // A temporary tag until compaction. A merged border is always opaque.
                 extra: SHADOW, border: 0.,
@@ -658,7 +694,7 @@ pub fn build_cached<'a>(
                         op: op::RECT,
                         color: 0,
                         rect: [rect.x - width, rect.y - width, rect.w + 2.0 * width, rect.h + 2.0 * width],
-                        clip: outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]),
+                        clip: outer.map_or(local_view, |r| [r.x, r.y, r.w, r.h]),
                         detail: radii.map(|r| r + width),
                         extra: 0x3b82f6ff,
                         border: width,
@@ -767,7 +803,7 @@ pub fn build_cached<'a>(
         for (node, laid) in screen.nodes.iter().zip(layout.nodes) {
             if node.child_count == 0 { continue; }
             let Some(radii) = clip_radii(node) else { continue };
-            let parent = if node.style.blur != 0 { 0 } else {
+            let parent = if node.style.blur != 0 || node.style.transformed() { 0 } else {
                 clips.get(node.parent as usize).copied().unwrap_or(0)
             };
             let r = laid.rect;
