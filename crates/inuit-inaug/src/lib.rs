@@ -53,12 +53,13 @@ extern "C" fn store8(at: *mut u8, value: i64) {
 /// a fixed distance, and when the linker removes one function of the library
 /// every call that lies after it ends in other code.
 pub fn keep_whole_numbers() -> usize {
+    let fit = fit().map_or(0, |held| held.kept());
     let layout = layout().map_or(0, |held| held.kept());
     let style = style().map_or(0, |held| held.kept());
     let soft = soft().map_or(0, |held| held.kept());
     // The binding of the reader of decimals names its functions again.
     let _ = decimal();
-    layout + style + soft
+    fit + layout + style + soft
 }
 
 // The build script writes the list of the bindings: for each file of `src/`

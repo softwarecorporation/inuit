@@ -269,15 +269,15 @@ workspace tests on Linux, macOS and Windows. Linux also builds `inuit-abi`
 and `inuit-soft` for `x86_64-unknown-none`. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
-Seventeen parts are written in Inauguration: the editing of a field, the
+Eighteen parts are written in Inauguration: the editing of a field, the
 colours, the working memory, the list that grows in it, the strings and the
 arithmetic of a number of the JSON reader, the steps of a binding, the
 addresses of the items of a list, the hidden text of a field, the arithmetic of
 rectangles and of rounding, the entry by which a guest edits a field, the names
 of the keys, the draws that a later rectangle hides, the reader of a decimal,
 the class names that name a leading, a border, a radius and a gap, the
-arithmetic of numbers of 32 bits in software, and the small helpers of the
-layout, in `inaug/`. The arithmetic of
+arithmetic of numbers of 32 bits in software, the small helpers of the layout,
+and the placing of a picture in its box,in `inaug/`. The arithmetic of
 rectangles and the draws it hides need a compiler newer than `0.9.322` that has
 the type `f32` and passes a number of it through C; the build script passes
 them over without one. A test compares each with the Rust when its library

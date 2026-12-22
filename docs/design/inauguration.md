@@ -157,10 +157,10 @@ With the compiler installed on this Mac a call is a branch to a fixed distance.
 So when the functions of a file call those of the file it imports, every
 function of the library must be named, and not only those of the file a test
 reads: when the linker removes one function, every call that lies after it ends
-in other code. A test that links the library of `inaug/layout.in`, which holds
-the four files written with whole numbers alone, calls
-`inuit_inaug::keep_whole_numbers` first. It names all 51 functions and says how
-many it named.
+in other code. A test that links the library of `inaug/fit.in`, which holds the
+five files written with whole numbers alone, calls
+`inuit_inaug::keep_whole_numbers` first. It names all 57 functions and says
+how many it named.
 
 A file can import a file that imports another, and two files at once. Both
 compilers accept it. So `inaug/layout.in` imports `inaug/style.in`, which
@@ -1379,6 +1379,43 @@ cargo test -p inuit-layout --test inauguration-layout -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-layout-guest -j 2 -- --nocapture
 ```
 
+### A picture in its box and the rings of a border moved
+
+Three functions of [`inuit-scene`](../../crates/inuit-scene/src/lib.rs) work on
+numbers alone. `place` puts a picture into a box the way its class says:
+stretched to the box, enlarged until the box is covered, or shrunk until it
+fits. `ring_count` and `even` say how many rings a border of four widths draws.
+They are written again in [`inaug/fit.in`](../../inaug/fit.in), bound by
+[`fit.rs`](../../crates/inuit-inaug/src/fit.rs) and compared with the Rust by
+[`inauguration-fit.rs`](../../crates/inuit-scene/tests/inauguration-fit.rs).
+`place` divides, multiplies and compares lengths, which it does with the
+arithmetic in software. The file imports `inaug/layout.in` and through it every
+other file written with whole numbers alone, so its library holds them all and
+every test written with whole numbers links it. A guest can run it. Inuit still
+places its pictures with the Rust.
+
+| Function in `inaug/fit.in` | Takes | Gives |
+| --- | --- | --- |
+| `inuit-scene-even` | four widths as bits | 1 when they are the same, and 0. |
+| `inuit-scene-ring-count` | four widths as bits | 1 when they are the same, and otherwise how many are above zero. |
+| `inuit-scene-place` | a way of placing, a box and a clip of four words each, the width and the height of a picture, a page and a radius | The record of the picture in sixteen words. The ways are 0 to stretch, 1 to cover and 2 to fit inside. |
+
+**How it is checked.** The Rust's own functions are the measure. The cases are
+in [`fit.rs`](../../crates/inuit-scene/tests/common/fit.rs): four widths from
+the numbers at the edges; boxes, pictures, clips and radii on a small set of
+corners, sizes and lengths, with each of the three ways; and patterns of bits
+from a fixed seed. The Rust does not say which of a positive and a negative
+zero `max` and `min` give, so a picture is left out when two zeros of different
+signs meet in it. The test compares 1,725,398 calls and finds no difference in
+any word written. It passes with the installed compiler and with the newer one.
+Without the library the test prints one line and passes. The port had no fault;
+a port that counts the rings of every border as one fails on its first list of
+widths.
+
+```sh
+cargo test -p inuit-scene --test inauguration-fit -j 2 -- --nocapture
+```
+
 ### What Inauguration could not do
 
 **For the Mac it cannot load or store one byte.** These two functions are the
@@ -1630,7 +1667,7 @@ of floats.
   makes a NaN quiet. In a function that takes the bits as integers the compiler
   builds the number of 64 bits from them itself, and such a number stays as it
   is. So 83,808 calls are left out on this Mac, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
-- **Every file builds with it and passes.** The sixteen files of `inaug/`
+- **Every file builds with it and passes.** The seventeen files of `inaug/`
   build, and their comparisons pass on this Mac with the counts that their
   sections give. In the code of the guest they pass for every piece that has
   run there.
@@ -1734,8 +1771,9 @@ numbers and passes in both. So are the class names that name a leading, a
 border and a radius, which stand on that reader and pass on this Mac. So is
 the arithmetic of numbers of 32 bits in software, which the layout needs for a
 guest. So are the small helpers of the layout that work on numbers alone, with
-the reader of a gap and the gaps of a stack. With the newer compiler all of
-them pass in both, as [above](#what-a-newer-compiler-gives). Their Rust stays until the check
+the reader of a gap and the gaps of a stack, and the placing of a picture in
+its box, which divides. With the newer compiler all of them pass in both, as
+[above](#what-a-newer-compiler-gives). Their Rust stays until the check
 has passed in the guest itself.
 
 ## How a step is checked
