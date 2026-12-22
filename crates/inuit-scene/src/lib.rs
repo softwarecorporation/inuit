@@ -129,7 +129,8 @@ pub struct DrawRecord {
 const _: () = assert!(core::mem::size_of::<DrawRecord>() == 64);
 
 /// Puts a picture of `width` by `height` pixels into a box, the way `fit` says.
-fn place(
+/// Puts a picture of `width` by `height` pixels into a box, the way `fit` says.
+pub fn place(
     fit: Fit,
     rect: inuit_core::math::Rect,
     width: f32,
@@ -209,7 +210,8 @@ pub trait ImageSource {
 /// How many rings a box draws for its border: one for a border that is as
 /// wide on every side, and otherwise one for each side that has a width.
 /// The sides are the top, the right, the bottom and the left.
-fn ring_count(sides: [f32; 4]) -> usize {
+/// How many rings a box draws for a border of four widths.
+pub fn ring_count(sides: [f32; 4]) -> usize {
     if sides == [sides[0]; 4] {
         1
     } else {
@@ -218,7 +220,8 @@ fn ring_count(sides: [f32; 4]) -> usize {
 }
 
 /// True when the four sides of a border are as wide.
-fn even(sides: [f32; 4]) -> bool {
+/// True when the four sides of a border are as wide.
+pub fn even(sides: [f32; 4]) -> bool {
     sides == [sides[0]; 4]
 }
 
