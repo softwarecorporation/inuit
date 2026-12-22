@@ -205,13 +205,11 @@ linking both would define them twice. The configuration of such a file is set
 when a library that holds it is linked, so its binding gives the functions from
 that library. Two libraries cannot both import one file, because the tests link
 them into one program and the linker would find each function of that file
-twice.
-When `inaug/number.in` and `inaug/spring.in` both imported
+twice. When `inaug/number.in` and `inaug/spring.in` both imported
 `inaug/float.in`, the linker of this Mac reported `duplicate symbol
 '_float-keep'`, `'_float-top'` and `'_inuit-float-from-word'`, once in the
 object of each library, and linked the program all the same. So each of the two
 files now makes the number it needs under its own name.
-
 
 With the compiler installed on this Mac, a call from one function of a
 library to another carries a relocation, as the revision `0ed6b598` was the
@@ -1706,69 +1704,6 @@ cargo test -p inuit-soft --test inauguration-edge -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-edge-guest -j 2 -- --nocapture
 ```
 
-### The end of a number of JSON moved, with numbers of 64 bits
-
-The reader of JSON keeps the first digits of a number as a whole number, the
-mantissa, and the place of its point as a power of ten, the scale. Its last
-step makes a number of the mantissa and multiplies or divides it by ten as
-many times as the scale says, at most four hundred. That step is written again
-in [`inaug/number.in`](../../inaug/number.in) with numbers of 64 bits, each
-step being one operation as it is in the Rust. So every result is the bit the
-Rust gives on a processor that computes with such numbers as this one does.
-
-`inuit-number-make` takes the mantissa, the scale and a sign, and writes the
-bits of the number to a word the caller lends. It returns 1, or 0 when the
-number is too large for its exponent, which the reader does not keep.
-`inuit-number-of-word` gives the bits of the number nearest to a whole number,
-which is what `as` does in the Rust.
-
-The language has no other way to make a number of a whole number. `f64_from_word`,
-`f64_from_int`, `to_f64` and `to_float` are unresolved symbols, `word as Float`
-is an unresolved identifier, and `word * 1.0` is refused. So the word is cut in
-halves of 32 bits. Each half is made a number exactly, by laying its bits under
-the leading one of one, and the upper half is multiplied by 2^32, which is
-exact too. The sum of the two is rounded once, to the nearest and, halfway
-between two, to the one whose last bit is 0. A shift of a word of 64 bits moves
-its sign down, as it does in the Rust for a number with a sign, so the upper
-half is masked first. Without the mask, `2^63` became `-2^62`.
-
-[`inaug/float.in`](../../inaug/float.in) makes the same number with whole
-numbers alone, for a target that has no instruction for a number of 64 bits.
-It costs much more on a desktop, so the reader does not call it there. Two
-libraries cannot both import one file, since the tests link them into one
-program, so `inaug/number.in` and `inaug/spring.in` each make the conversion
-under their own name.
-
-Both functions use `to_bits` and `f64_from_bits` on a number of 64 bits, which
-the compiler at `60f62d6d` has. The revision `cdfa540f` had them for numbers of
-32 bits alone, as [What Inauguration could not do](#what-inauguration-could-not-do)
-says, which is why the springs stayed in the Rust then.
-
-[`crates/inuit-core/tests/inauguration-number.rs`](../../crates/inuit-core/tests/inauguration-number.rs)
-calls `inuit-number-make` through C with the same mantissa, scale and sign as
-the Rust, over the cases of
-[`common/numbers.rs`](../../crates/inuit-core/tests/common/numbers.rs): the
-mantissas and the scales at their edges, among the mantissas the numbers that
-lie halfway between two numbers of 64 bits, every scale from which a number
-can grow to the limit of its exponent, and 400,000 patterns of bits from a
-fixed seed. It calls `inuit-number-of-word` on 1,003,311 whole numbers: the
-small ones, every power of two with its neighbours, every number that lies
-halfway between two numbers of 64 bits near the powers of two from 2^53, with
-its neighbours, and a million patterns of bits, a quarter of them with few bits
-set around the place where the rounding decides. Whether a number can be kept
-and every bit of it, and every bit of every number made of a whole number, are
-the same as the Rust gives: 401,736 numbers on this Mac.
-
-In the code of the guest the compiler computes a number of 64 bits in software,
-and the object it writes for `x86_64-unknown-none` uses no vector register and
-no symbol from outside.
-[`inauguration-number-guest.rs`](../../crates/inuit-abi/tests/inauguration-number-guest.rs)
-runs the same cases of `inuit-number-make` there, one case in forty of those
-drawn from the seed and every other case: 11,736 cases, and none differs.
-
-When the build has linked the library, the reader of JSON makes its numbers
-through `inuit-number-make`.
-
 ### The core reads through Inauguration
 
 The parts of `inuit-core` that work on bytes and on whole numbers were written
@@ -1842,6 +1777,69 @@ every part of this step. Each figure is the median of 200 frames, and the
 medians moved by 4 µs from one run to the next. The arena alone made no
 difference that those runs could see. The painter is not in these figures: it
 draws through the Rust on a desktop.
+
+### The end of a number of JSON moved, with numbers of 64 bits
+
+The reader of JSON keeps the first digits of a number as a whole number, the
+mantissa, and the place of its point as a power of ten, the scale. Its last
+step makes a number of the mantissa and multiplies or divides it by ten as
+many times as the scale says, at most four hundred. That step is written again
+in [`inaug/number.in`](../../inaug/number.in) with numbers of 64 bits, each
+step being one operation as it is in the Rust. So every result is the bit the
+Rust gives on a processor that computes with such numbers as this one does.
+
+`inuit-number-make` takes the mantissa, the scale and a sign, and writes the
+bits of the number to a word the caller lends. It returns 1, or 0 when the
+number is too large for its exponent, which the reader does not keep.
+`inuit-number-of-word` gives the bits of the number nearest to a whole number,
+which is what `as` does in the Rust.
+
+The language has no other way to make a number of a whole number. `f64_from_word`,
+`f64_from_int`, `to_f64` and `to_float` are unresolved symbols, `word as Float`
+is an unresolved identifier, and `word * 1.0` is refused. So the word is cut in
+halves of 32 bits. Each half is made a number exactly, by laying its bits under
+the leading one of one, and the upper half is multiplied by 2^32, which is
+exact too. The sum of the two is rounded once, to the nearest and, halfway
+between two, to the one whose last bit is 0. A shift of a word of 64 bits moves
+its sign down, as it does in the Rust for a number with a sign, so the upper
+half is masked first. Without the mask, `2^63` became `-2^62`.
+
+[`inaug/float.in`](../../inaug/float.in) makes the same number with whole
+numbers alone, for a target that has no instruction for a number of 64 bits.
+It costs much more on a desktop, so the reader does not call it there. Two
+libraries cannot both import one file, since the tests link them into one
+program, so `inaug/number.in` and `inaug/spring.in` each make the conversion
+under their own name.
+
+Both functions use `to_bits` and `f64_from_bits` on a number of 64 bits, which
+the compiler at `60f62d6d` has. The revision `cdfa540f` had them for numbers of
+32 bits alone, as [What Inauguration could not do](#what-inauguration-could-not-do)
+says, which is why the springs stayed in the Rust then.
+
+[`crates/inuit-core/tests/inauguration-number.rs`](../../crates/inuit-core/tests/inauguration-number.rs)
+calls `inuit-number-make` through C with the same mantissa, scale and sign as
+the Rust, over the cases of
+[`common/numbers.rs`](../../crates/inuit-core/tests/common/numbers.rs): the
+mantissas and the scales at their edges, among the mantissas the numbers that
+lie halfway between two numbers of 64 bits, every scale from which a number
+can grow to the limit of its exponent, and 400,000 patterns of bits from a
+fixed seed. It calls `inuit-number-of-word` on 1,003,311 whole numbers: the
+small ones, every power of two with its neighbours, every number that lies
+halfway between two numbers of 64 bits near the powers of two from 2^53, with
+its neighbours, and a million patterns of bits, a quarter of them with few bits
+set around the place where the rounding decides. Whether a number can be kept
+and every bit of it, and every bit of every number made of a whole number, are
+the same as the Rust gives: 401,736 numbers on this Mac.
+
+In the code of the guest the compiler computes a number of 64 bits in software,
+and the object it writes for `x86_64-unknown-none` uses no vector register and
+no symbol from outside.
+[`inauguration-number-guest.rs`](../../crates/inuit-abi/tests/inauguration-number-guest.rs)
+runs the same cases of `inuit-number-make` there, one case in forty of those
+drawn from the seed and every other case: 11,736 cases, and none differs.
+
+When the build has linked the library, the reader of JSON makes its numbers
+through `inuit-number-make`.
 
 ### The shrinking of the children of a stack moved
 
@@ -1948,13 +1946,21 @@ called when the compiler is absent.
 
 ### Inuit draws through the parts that pass in both places
 
-Five parts are written with whole numbers alone and pass in the code of the
-guest. When the build has linked their library, Inuit calls each of them where
-it called the Rust:
+Every part below passes in the code of the guest. When the build has linked its
+library, Inuit calls it where it called the Rust:
 
+- `inuit-core` reads colours, the steps of a binding, the addresses of the items
+  of a list, the hidden text of a field and the strings of JSON through
+  Inauguration, lends its arena through it, writes the new text of a field and
+  computes the end of a number of JSON through it, as
+  [the core reads through Inauguration](#the-core-reads-through-inauguration)
+  says. Five of these are written with whole numbers alone: the colours, the
+  steps of a binding, the addresses, the hidden text and the editing.
 - `inuit-core` reads a leading, a border and a radius through
   `inaug/style.in`, and `inuit-layout` reads the gaps of a stack through it.
-- `inuit-layout` uses the nine small helpers of `inaug/layout.in`.
+- `inuit-layout` uses the nine small helpers of `inaug/layout.in` and shrinks
+  the children of a stack through `inaug/shrink.in`.
+- `inuit-anim` samples its springs through `inaug/spring.in`.
 - `inuit-scene` places a picture and counts the rings of a border through
   `inaug/fit.in`.
 - `inuit-soft` draws the edge of a rounded rectangle through `inaug/paint.in`
@@ -2022,7 +2028,11 @@ with the code of all eighteen files is 1,449,064 bytes, has 1,700 fixups, and
 holds 168 functions that the objects define. Before, when the bindings in Rust
 were counted, the manifest said 73. With `inaug/edge.in` in it too, the payload
 holds nineteen files and 180 functions, and is 1,468,936 bytes with 1,702
-fixups. The payload has not been run in a guest.
+fixups. With `inaug/number.in`, `inaug/shrink.in` and `inaug/spring.in` in it
+too, built on `de57573` with the work of this step, it holds twenty-two files
+and 198 functions, and is 1,557,648 bytes with 1,728 fixups. The objects of
+those three files use no vector register, so the payload keeps its rules with
+them. The payload has not been run in a guest.
 
 **What it costs.** The painter draws through the Rust on a processor with
 numbers of 32 bits, so its time does not change: the `paint` stage of the
@@ -2068,7 +2078,12 @@ switch and with rustc 1.98.1, each once without `in` on the PATH and once with t
 In every build the warning of `inuit-inaug` says which way it built. The Rust
 of a switched part has not been removed, and no part that needs a compiler with
 numbers of 32 bits has been switched, so a program may pin any commit of `main`
-and need the compiler for nothing.
+and need the compiler for nothing. The parts that compute with numbers of 64
+bits, which are the end of a number of JSON, the shrinking of the children of a
+stack and the springs, are switched too: the compiler at `60f62d6d` computes
+such a number in one instruction, so they need no arithmetic in software. They
+are not free, as the two sections above say. A machine without the compiler
+calls their Rust.
 
 ### What Inauguration could not do
 
@@ -2274,7 +2289,80 @@ fn probe-from(bits: Int) -> Float {
 Each ends with `"success": false` and the reason code `verify-unresolved-symbol`:
 `unresolved function call `__method__to_bits` in `probe-to`` for the first and
 `unresolved function call `f64_from_bits` in `probe-from`` for the second. The
-type `f32` has both. So the arithmetic of the springs stays in the Rust.
+type `f32` has both.
+
+The compiler at `60f62d6d` has both for a number of 64 bits.
+[`inaug/spring.in`](../../inaug/spring.in) and
+[`inaug/number.in`](../../inaug/number.in) are built with them and pass their
+comparisons on this Mac and in the code of the guest. So the arithmetic of the
+springs no longer stays in the Rust, and Inuit samples its springs through
+[`inaug/spring.in`](#the-arithmetic-of-the-springs-moved).
+
+A number made from a word that was just loaded is still refused, for 64 bits
+as for 32. This is the smallest example:
+
+```in
+fn probe(pair: Int, out: Int) -> Int {
+  out[0] = f64_from_bits(pair[0]).to_bits();
+  return 1;
+}
+```
+
+Compiled for the Mac, it ends with `"success": false` and this message:
+
+```text
+native-target-not-implemented: target `aarch64-apple-darwin` with linkage `staticlib` could not be emitted by the owned backend; backend: native-lower: entry function `probe` unsupported: native-lower: IEEE bit conversion needs its canonical source type
+```
+
+A name for the word first makes it build: `let first = pair[0];` and then
+`f64_from_bits(first)`. The files lend the word a name.
+
+**A whole number cannot be made a number, nor a number of 32 bits one of 64
+bits.** The language has `f64_from_bits` and `f32_from_bits`, and nothing that
+takes a whole number to a number or a number of 32 bits to one of 64 bits.
+These are the smallest examples, which the compiler at `60f62d6d` refuses for
+the Mac:
+
+```in
+fn probe(word: Int, one: Float) -> Float {
+  return f64_from_word(word);
+}
+```
+
+`f64_from_word`, `f64_from_int`, `word.to_f64()` and `word.to_float()` all end
+with `"success": false` and the reason code `verify-unresolved-symbol`, as
+`unresolved function call `f64_from_word``; `word as Float` is `unresolved
+identifier `word as Float``; and `word * one`, with `one` a number, is
+`verify-type-mismatch`: `binary operand in `inuit-probe` expected Float, got
+Int`. For a number of 32 bits, `value.to_f64()` is `unresolved function call
+`f32-to_f64`` and `value as f32` is `unresolved identifier`. A sum of a number
+of 32 bits and one of 64 bits is accepted, but its result has no `to_bits`, so
+what rounding it applies was not found.
+
+So [`inaug/number.in`](../../inaug/number.in) makes a number of a whole number
+with arithmetic alone, as [its section](#the-end-of-a-number-of-json-moved-with-numbers-of-64-bits)
+says, and [`inaug/shrink.in`](../../inaug/shrink.in) turns a number of 32 bits
+into one of 64 bits and back with the bits, in `shrink-wide` and
+`shrink-narrow`. The rounding to 32 bits is written there as `as f32` does it:
+to the nearest and, halfway between two, to the one whose last bit is 0.
+
+**A shift by 64 places or more turns around.** The count of a shift is taken
+modulo 64, as the instruction of the machine does, and nothing is refused.
+This is the smallest example, which builds:
+
+```in
+fn probe(out: Int) -> Int {
+  out[0] = (1 << 52) >> 113;
+  out[1] = 1 << 64;
+  return 1;
+}
+```
+
+Called from C, it writes 8 and 1: `113` is taken as `49`, and `64` as `0`. In
+the Rust both shifts overflow, and a debug build stops on the first. So the
+first `shrink-narrow` turned a number near 2^-209, which is 0 as a number of
+32 bits, into 76 times the smallest one, and a child that could not shrink lost
+more than it had. The function now gives 0 when the shift is 64 or more.
 
 ### What a newer compiler gives
 
@@ -2344,7 +2432,11 @@ Three things are still open in both revisions, and none of them is new:
 - A library cannot hold read-only data, as above.
 - The object for `x86_64-unknown-none` uses the vector registers. Space's guest
   has none, so the arithmetic of a number of JSON, which is written with whole
-  numbers, is what a guest can run for a number.
+  numbers, is what a guest can run for a number. The compiler at `60f62d6d`
+  computes a number of 64 bits for that target in software: the objects of
+  `inaug/number.in`, `inaug/shrink.in` and `inaug/spring.in` use no vector
+  register and no symbol from outside, and they pass their comparisons in the
+  code of the guest. A number of 32 bits is not there yet.
 
 Until that compiler, or a later one, is installed in place of `0.9.322`, the
 bindings keep what they lend and name for `0.9.322`, and the libraries of
@@ -2377,6 +2469,10 @@ In the order in which each blocks the work:
    [`inaug/soft.in`](../../inaug/soft.in), and so is the square root of one.
    On them stand the distance and the coverage of the painter in
    [`inaug/paint.in`](../../inaug/paint.in), which run in the code of the guest.
+   The compiler at `60f62d6d` computes a number of 64 bits for the guest in
+   software, and `inaug/number.in`, `inaug/shrink.in` and `inaug/spring.in`
+   pass there. A number of 32 bits is still computed with the vector registers,
+   which the guest has none of.
 4. **Memory the caller lends**: a way to work in a block of memory that the
    caller gives, with no allocator of the language's own, and to say how much
    was needed when it runs out. The editing of a field and the working memory
@@ -2388,9 +2484,10 @@ In the order in which each blocks the work:
    not exist. `x86_64-unknown-none` has them as instructions. The revision
    `0ed6b598` has them on `aarch64-apple-darwin` and `60f62d6d` accepts them
    for `aarch64-unknown-none` too. The compiler installed on this Mac has them,
-   so the binding of the editing lends nothing. The functions that write a new
-   text still count the room in words of eight bytes, which is what a guest
-   without them needed.
+   so the binding of the editing lends nothing, and the functions that write a
+   new text write it one byte at a time and ask for exactly its length.
+   `inaug/edit.in` builds with `store8` for `x86_64-unknown-none`, for
+   `aarch64-unknown-none` and for the Mac.
 6. **A relocation for every call between two functions**, so that a linker can
    remove the code nothing uses and still link the library. In `0.9.322` the
    calls are fixed distances on every target tried. The revision `0ed6b598`
@@ -2422,13 +2519,23 @@ In the order in which each blocks the work:
    operations, the painter of a desktop draws through the Rust, as [The edge of
    a rounded rectangle in numbers of 32 bits](#the-edge-of-a-rounded-rectangle-in-numbers-of-32-bits)
    says.
-10. **A number of 32 bits made from a word that was just loaded.**
+10. **A number made from a word that was just loaded.**
     `f32_from_bits(a[2])`, where `a` is a pointer the caller lends, is refused
     with `native-target-not-implemented: target 'aarch64-apple-darwin' with
     linkage 'staticlib' is not implemented by the owned backend`, although
     nothing else is wrong with the file. A name for the word first makes it
     build: `let left = a[2];` and then `f32_from_bits(left)`. The files lend
-    the word a name.
+    the word a name. It is the same for a number of 64 bits with the compiler
+    at `60f62d6d`: `f64_from_bits(pair[0])` ends with
+    `IEEE bit conversion needs its canonical source type`, as [What Inauguration
+    could not do](#what-inauguration-could-not-do) shows.
+11. **A whole number made a number, a number of 32 bits made one of 64 bits
+    and back.** The language has neither, as [What Inauguration could not
+    do](#what-inauguration-could-not-do) shows. Until it has them, every file
+    that needs one writes it with the bits, and a rounding that the Rust gives
+    in one instruction is written out by hand, as `shrink-narrow` is.
+12. **A shift by 64 places or more refused.** Its count is taken modulo 64 and
+    nothing is said. A file must know the range of what it shifts.
 
 ## The order in which the parts move
 

@@ -464,7 +464,7 @@ another host builds with the Rust and says so. Linux also builds `inuit-abi` and
 `x86_64-unknown-none`, and the payload. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
-Nineteen parts are written in Inauguration: the editing of a field, the
+Twenty-two parts are written in Inauguration: the editing of a field, the
 colours, the working memory, the list that grows in it, the strings and the
 arithmetic of a number of the JSON reader, the steps of a binding, the
 addresses of the items of a list, the hidden text of a field, the arithmetic of
@@ -475,10 +475,16 @@ arithmetic of numbers of 32 bits in software, the small helpers of the layout,
 the placing of a picture in its box, and the distance and the coverage of the
 painter in software, in `inaug/`. The distance and the coverage are written a
 second time with numbers of 32 bits, in `inaug/edge.in`, and give the bit the
-Rust gives on a desktop and in a guest. **Inuit draws through five of them**
-when their library is linked: the class names of a style, the small helpers of
-the layout, the placing of a picture and the rings of a border, and, where
-numbers are computed in software, the distance and the coverage of the painter.
+Rust gives on a desktop and in a guest. Three parts are written with numbers of
+64 bits: the end of a number of JSON in `inaug/number.in`, the shrinking of the
+children of a stack in `inaug/shrink.in` and the springs in `inaug/spring.in`.
+**Inuit draws through most of them** when their library is linked: the colours,
+the steps of a binding, the addresses of the items of a list, the hidden text of
+a field, the strings of JSON and the memory they are read into, the editing of
+a field, the end of a number of JSON, the shrinking of the children of a stack
+and the springs, the class names of a style, the small helpers of the layout,
+the placing of a picture and the rings of a border, and, where numbers are
+computed in software, the distance and the coverage of the painter.
 On a desktop the painter draws through the Rust: the compiler computes a number
 of 32 bits in a score of instructions, and a frame would take five to seven
 times longer through `inaug/edge.in`. The
