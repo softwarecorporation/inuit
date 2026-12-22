@@ -58,6 +58,32 @@ fn ink_of(face: &Face<'_>, ch: char, px: f32) -> (u32, u32, u32) {
 }
 
 #[test]
+fn pinyin_space_uses_the_first_face_that_maps_it_without_drawing_a_box() {
+    let Ok(bytes) = std::fs::read("/System/Library/Fonts/Helvetica.ttc") else {
+        eprintln!("Skipping Pinyin space: Helvetica is not installed");
+        return;
+    };
+    let geist = Face::new(GEIST, 0, 400).unwrap();
+    let helvetica = Face::new(&bytes, 0, 400).unwrap();
+    let space = helvetica.glyph('\u{2006}');
+    assert_eq!(geist.glyph('\u{2006}'), 0);
+    assert_ne!(space, 0);
+    let advance = helvetica.advance(space) * 48.;
+    let fallbacks = [Face::new(GEIST, 0, 400).unwrap(), helvetica, Face::new(&bytes, 0, 400).unwrap()];
+    for (primary, slot) in [(&geist, 2), (&fallbacks[1], 0)] {
+        let mut buffer = [0; 16384];
+        let scratch = &mut Scratch::new(&mut buffer);
+        let line = inuit_text::layout_with_fallbacks(primary, &fallbacks, "i\u{2006}n", 48., 200., scratch).unwrap();
+        let [_, gap, next] = line.glyphs else { panic!("expected three characters") };
+        assert_eq!((gap.fallback, gap.glyph), (slot, space));
+        assert!((next.x - gap.x - advance).abs() < 0.001);
+        let outline = raster::outline(&fallbacks[1], gap.glyph, 48., scratch).unwrap();
+        let mask = raster::rasterize(&outline, scratch).unwrap();
+        assert!(mask.pixels.iter().all(|&alpha| alpha == 0));
+    }
+}
+
+#[test]
 fn a_font_with_cff_outlines_is_drawn_like_one_with_truetype_outlines() {
     let cff = Face::new(GEIST_CFF, 0, 700).unwrap();
     assert!(!cff.is_variable() && !cff.is_italic());
