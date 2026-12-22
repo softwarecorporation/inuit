@@ -135,8 +135,19 @@ same to `inauguration.json` in the folder of the build:
   `0.9.322` is one: it would leave a load and a store of one byte to be
   provided and write calls that the linker cannot repair.
 
-A file is also left out on its own when the compiler cannot build it. The
-message names it and gives the compiler's reason.
+A file is also left out on its own when the compiler cannot build it, or when
+its new library cannot be put in the folder of the build, since an older
+library must not be linked in its place. The message names it and gives the
+reason.
+
+A file is left out too when the object that the compiler wrote for a target of
+ELF does not define, as a global symbol, a function that the binding of the
+file declares. The build reads the table of symbols of the object itself, with
+no tool of the system, and refuses a library in which a program could call
+nothing. So it is for `x86_64-unknown-linux-gnu` with the compiler at
+`60f62d6d`: that compiler writes an object whose only global symbol is `main`.
+The build links nothing of `inaug/` there, says which function is missing, and
+Inuit draws with the Rust until the compiler is repaired.
 
 For a target of Apple the compiler writes an archive. For a target of ELF it
 writes one relocatable object under the name of the library, and the build
@@ -2004,6 +2015,15 @@ In the order in which each blocks the work:
    the second argument is itself a call. In `0.9.322` on the Mac it is lost.
    The revision `0ed6b598` keeps it, and so does the compiler installed on
    this Mac. The named places that stood in for it are removed.
+8. **Every function exported in the object for a target of ELF.** For
+   `x86_64-unknown-linux-gnu` the compiler at `60f62d6d` writes an object whose
+   only symbol defined and global is `main`: none of its functions can be
+   called from another language. The build of Inuit links nothing there and
+   says which function is missing, so Inuit draws with the Rust on Linux until
+   the compiler is repaired. For `x86_64-unknown-none`, and for the Mac, the
+   same compiler exports every function. The build reads the table of symbols
+   of each object it is given, so a compiler that regresses is refused in the
+   same way.
 
 ## The order in which the parts move
 
