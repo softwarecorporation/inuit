@@ -45,7 +45,7 @@ pub fn lower_html(source: &str) -> Result<String> {
         r.need("<body")?;
         let body = r.markup_element("body", false, 0)?;
         r.need("</html>")?;
-        if body.classes.is_empty() && body.id.is_none() {
+        if body.classes.is_empty() && body.id.is_none() && body.bindings.is_empty() {
             body.children
         } else {
             vec![Node::Element(body)]
@@ -172,18 +172,17 @@ impl Reader<'_> {
     fn markup_element(&mut self, tag: &str, svelte: bool, depth: usize) -> Result<Element> {
         let at = self.pos() - tag.len() - 1;
         let field = matches!(tag, "input" | "textarea");
-        let picture = matches!(tag, "image" | "img");
         let mut props = Props::new();
         let mut bindings = Vec::new();
         let mut seen = HashSet::new();
         let empty = loop {
             if self.eat(">") {
-                break matches!(tag, "input" | "img");
+                break matches!(tag, "input" | "img" | "br" | "hr");
             }
             if self.eat("/>") {
                 break true;
             }
-            let name = self.name()?;
+            let name = self.attribute_name()?;
             if !seen.insert(name) {
                 return Err(self.unexpected("unique attribute"));
             }
@@ -205,14 +204,29 @@ impl Reader<'_> {
                 props.insert("onClick".into(), Value::String(self.name()?.into()));
                 self.need("}")?;
             } else {
-                self.need("=")?;
-                if svelte && picture && matches!(name, "href" | "src" | "alt") && self.eat("{") {
-                    bindings.push(Binding {
-                        origin: BindingOrigin::Expression,
-                        prop: name.into(),
-                        value: self.path()?.into(),
-                    });
+                let boolean = matches!(name, "required" | "disabled");
+                if !self.eat("=") {
+                    if !boolean || !attribute(tag, name) {
+                        return Err(self.unexpected("="));
+                    }
+                    props.insert(name.into(), Value::Bool(true));
+                    continue;
+                }
+                if svelte && attribute(tag, name) && self.eat("{") {
+                    let expr = self.expr(0)?;
                     self.need("}")?;
+                    match expr {
+                        Expr::Literal(value) => {
+                            props.insert(name.into(), value);
+                        }
+                        // Secure entry depends on knowing the type when the field is lowered.
+                        Expr::Path(_, path) if name != "type" => bindings.push(Binding {
+                            origin: BindingOrigin::Expression,
+                            prop: name.into(),
+                            value: path.into(),
+                        }),
+                        _ => return Err(self.unexpected("supported attribute value")),
+                    }
                     continue;
                 }
                 let value = self.quoted()?;
@@ -220,8 +234,9 @@ impl Reader<'_> {
                     return Err(self.unexpected("static attribute"));
                 }
                 match name {
-                    "href" | "src" | "alt" if picture => {
-                        props.insert(name.into(), value);
+                    _ if attribute(tag, name) => {
+                        // In HTML a boolean attribute is true by its presence.
+                        props.insert(name.into(), if boolean { Value::Bool(true) } else { value });
                     }
                     "id" | "class" => {
                         props.insert(
@@ -229,11 +244,6 @@ impl Reader<'_> {
                             value,
                         );
                     }
-                    "placeholder" if field => bindings.push(Binding {
-                        origin: BindingOrigin::Literal,
-                        prop: name.into(),
-                        value: value.to_string(),
-                    }),
                     _ => return Err(error(self.source, at, format!("{tag} attribute {name}"))),
                 }
             }
@@ -247,13 +257,7 @@ impl Reader<'_> {
             self.need(">")?;
             nodes
         };
-        let native = match tag {
-            "body" | "main" | "header" | "footer" | "article" | "aside" | "nav" => "div",
-            _ => tag,
-        };
-        let mut element =
-            host(native, props, children).map_err(|why| error(self.source, at, why))?;
-        element.bindings.extend(bindings);
-        Ok(element)
+        let native = if tag == "body" { "div" } else { tag };
+        host(native, props, bindings, children).map_err(|why| error(self.source, at, why))
     }
 }

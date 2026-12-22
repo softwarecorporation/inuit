@@ -67,6 +67,15 @@ impl<'a> Reader<'a> {
         Ok(name)
     }
 
+    fn attribute_name(&mut self) -> Result<&'a str> {
+        for name in ["aria-label", "aria-invalid"] {
+            if self.eat(name) {
+                return Ok(name);
+            }
+        }
+        self.name()
+    }
+
     fn path(&mut self) -> Result<&'a str> {
         self.space();
         let start = self.rest;
@@ -215,6 +224,7 @@ impl<'a> Reader<'a> {
             self.name()?
         };
         let mut props = vec![];
+        let mut seen = HashSet::new();
         while !self.eat(">") {
             if self.eat("/>") {
                 if parens {
@@ -232,9 +242,16 @@ impl<'a> Reader<'a> {
                 props.push((None, self.expr(0)?));
                 self.need("}")?;
             } else {
-                let name = self.name()?;
-                self.need("=")?;
-                let value = if self.eat("{") {
+                let name = self.attribute_name()?;
+                if !seen.insert(name) {
+                    return Err(self.unexpected("unique JSX attribute"));
+                }
+                let value = if !self.eat("=") {
+                    if !matches!(name, "disabled" | "required") {
+                        return Err(self.unexpected("="));
+                    }
+                    Expr::Literal(Value::Bool(true))
+                } else if self.eat("{") {
                     let expr = self.expr(0)?;
                     self.need("}")?;
                     expr

@@ -34,7 +34,7 @@ impl<'a> Frame<'a> {
         let mut start = 0;
         for group in node.inline.chunk_by(|a, b| a.link == b.link) {
             let end = group.last()?.end;
-            if let Some(link) = group[0].link && link.path == path && name.is_none_or(|s| s == &node.text[start..end]) {
+            if let Some(link) = group[0].link && link.path == path && name.is_none_or(|s| s == link.label.unwrap_or(&node.text[start..end])) {
                 return Some(link);
             }
             start = end;
@@ -56,7 +56,8 @@ impl<'a> Frame<'a> {
             spans.resize(spans.len() + group.len(), parts.len());
             parts.push(Part {
                 path: link.map_or_else(|| format!("{}/#text:{start}", node.path), |l| l.path.to_owned()),
-                text: &node.text[start..end], link, focused: group[0].focused, rect: Rect::ZERO,
+                text: link.and_then(|l| l.label).unwrap_or(&node.text[start..end]),
+                link, focused: group[0].focused, rect: Rect::ZERO,
             });
             start = end;
         }

@@ -1,5 +1,5 @@
 function Card({ frame, children }) {
-  return <div {...frame} className="gap-2">{children}</div>;
+  return <main {...frame} className="gap-2">{children}</main>;
 }
 
 function Title(props) {

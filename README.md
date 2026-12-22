@@ -197,6 +197,12 @@ uses `bind:value`, `{#if}` and a named action. These are declarative subsets:
 Inuit does not run JavaScript or a browser, apply stylesheets, or type-check
 TSX. See [supported syntax and tests](docs/design/frontends.md).
 
+Use `img src` or `image href` for local pictures. A standalone or inline
+`<a href="/news">News</a>` sends `/news` to the program when activated.
+The [shared native elements](docs/design/frontends.md#shared-native-elements)
+also cover landmarks, labels, fields, dividers and line breaks. A field's
+`value` supplies text; writing changes back requires a binding.
+
 ## React input
 
 Give `inuit ir`, `render` or `window` a `.jsx` file and the default component's

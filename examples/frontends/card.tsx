@@ -9,9 +9,9 @@ function Title({ text }: { text: string }) {
 
 export default function Route({ frame, title }: Props): JSX.Element {
   return (
-    <div {...frame} className="gap-2">
+    <main {...frame} className="gap-2">
       <Title text={title} />
       <span className="text-sm">Platform six</span>
-    </div>
+    </main>
   );
 }

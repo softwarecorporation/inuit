@@ -31,6 +31,8 @@ use serde_json::{json, Value};
 
 use crate::LowerError;
 
+mod web;
+
 /// The tags whose content is text.
 pub(crate) const TEXT_TAGS: &[&str] = &[
     "span", "text", "p", "label", "caption", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b",
@@ -166,7 +168,9 @@ impl Lower {
 
     /// The tree node for an element and everything inside it.
     fn element(&mut self, element: &Element) -> Result<Vec<Value>, LowerError> {
-        let tag = element.tag.as_str();
+        let original = element.tag.as_str();
+        web::validate(element, false)?;
+        let tag = if web::container(original) { "div" } else { original };
         // Native evaluates classes against an empty context. Keep size paths
         // out of that pass until the reader knows which row it is drawing.
         let mut sizes = Vec::new();
@@ -181,14 +185,24 @@ impl Lower {
                 classes.push_str(class);
             }
         }
-        let mut known = self.ask(if tag == "zstack" { "vstack" } else { tag }, &classes);
+        let mut known = self.ask(match tag {
+            "zstack" => "vstack",
+            "a" | "br" => "span",
+            "hr" => "div",
+            _ => tag,
+        }, &classes);
+        if web::container(original) && original != "body" {
+            known["style"]["htmlTag"] = json!(original);
+        }
         for (axis, path) in sizes {
             let field = if axis == "h" { "heightBind" } else { "widthBind" };
             known["style"][field] = json!(path);
         }
 
-        if TEXT_TAGS.contains(&tag) {
-            let mut node = if element.children.iter().any(|child| matches!(child, Node::Element(_))) {
+        if TEXT_TAGS.contains(&tag) || tag == "br" {
+            let mut node = if tag == "br" {
+                text_node(&[TextPart::Literal("\n".into())], &known)
+            } else if tag == "a" || element.children.iter().any(|child| matches!(child, Node::Element(_))) {
                 let mut node = text_node(&[], &known);
                 let mut parts = Vec::new();
                 self.inline_parts(element, &json!({}), &mut parts, &mut 0)?;
@@ -234,6 +248,12 @@ impl Lower {
             }
             "input" | "textfield" | "textinput" | "textarea" => Ok(vec![self.field(tag, element, &classes, &known)?]),
             "spacer" => Ok(vec![grid_item(json!({ "kind": "spacer" }), element)]),
+            "hr" => {
+                let mut node = json!({"kind":"divider", "axis":"row"});
+                if known["style"].is_object() { node["style"] = known["style"].take(); }
+                if let Some(id) = &element.id { node["style"]["id"] = json!(id); }
+                Ok(vec![node])
+            }
             "divider" => Ok(vec![grid_item(json!({ "kind": "divider", "axis": "column" }), element)]),
             "div" | "view" | "group" | "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" => {
                 let mut children = self.nodes(&element.children)?;
@@ -424,7 +444,10 @@ impl Lower {
             value["placeholderColor"] = json!(colour);
         }
         value["multiline"] = json!(tag == "textarea" || classes.split_whitespace().any(|class| class == "multiline"));
-        value["secure"] = json!(binding("type").is_some_and(|binding| binding.value.trim_matches('"') == "password") || classes.split_whitespace().any(|class| class == "secure"));
+        value["secure"] = json!(attribute(element, "type").is_some_and(|kind| kind.eq_ignore_ascii_case("password")) || classes.split_whitespace().any(|class| class == "secure"));
+        if tag == "textarea" && !element.children.is_empty() {
+            value["style"]["formValue"] = json!(web::textarea_value(element)?);
+        }
         for (event, name) in [("change", "onChange"), ("input", "onInput")] {
             if let Some(handler) = element.event_handlers.iter().find(|handler| handler.event == event) {
                 value[name] = json!(handler.handler);
@@ -554,6 +577,7 @@ impl Lower {
     // Keep the outer style on the node: it may still inherit from a box or
     // change on hover. Each part carries only the overrides inside that node.
     fn inline_parts(&mut self, element: &Element, style: &Value, parts: &mut Vec<Value>, next_link: &mut usize) -> Result<(), LowerError> {
+        let start = parts.len();
         for child in &element.children {
             match child {
                 Node::Text(text) => {
@@ -569,7 +593,12 @@ impl Lower {
                     parts.push(part);
                 }
                 Node::RawHtml(_) => return Err(LowerError::Unsupported("raw HTML".into())),
+                Node::Element(inner) if inner.tag == "br" => {
+                    web::validate(inner, true)?;
+                    parts.push(json!({"kind":"literal", "value":"\n", "style":style}));
+                }
                 Node::Element(inner) if TEXT_TAGS.contains(&inner.tag.as_str()) => {
+                    web::validate(inner, true)?;
                     let tag = if inner.tag == "a" { "span" } else { &inner.tag };
                     let known = self.ask(tag, &inner.classes.join(" "));
                     let mut nested = style.clone();
@@ -579,26 +608,13 @@ impl Lower {
                             nested[field] = value.clone();
                         }
                     }
-                    let start = parts.len();
                     self.inline_parts(inner, &nested, parts, next_link)?;
-                    if inner.tag == "a" {
-                        let action = inner.event_handlers.iter().find(|h| h.event == "click")
-                            .map(|h| h.handler.clone()).or_else(|| attribute(inner, "href"));
-                        if let Some(action) = action {
-                            let link = next_link.to_string();
-                            *next_link += 1;
-                            for part in &mut parts[start..] {
-                                if part.get("link").is_some() {
-                                    return Err(LowerError::Unsupported("an anchor inside an anchor".into()));
-                                }
-                                part["link"] = json!(link);
-                                part["onClick"] = json!(action);
-                            }
-                        }
-                    }
                 }
                 _ => return Err(LowerError::Unsupported(format!("an element inside a {}", element.tag))),
             }
+        }
+        if element.tag == "a" {
+            web::link(element, &mut parts[start..], next_link)?;
         }
         Ok(())
     }
@@ -618,10 +634,11 @@ fn accessibility(element: &Element, node: &mut Value) {
             "alt" if !matches!(tag, "img" | "image") => continue,
             "htmlFor" if tag != "label" => continue,
             "formName" | "inputType" | "formMin" | "formMax" | "formStep" | "formValue" if !field => continue,
-            "required" | "invalid" if !field && !TEXT_TAGS.contains(&tag) && !matches!(tag, "div" | "view" | "group" | "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" | "button" | "img" | "image") => continue,
+            "required" | "invalid" if !field && !TEXT_TAGS.contains(&tag) && !web::container(tag) && !matches!(tag, "div" | "view" | "group" | "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" | "button" | "img" | "image" | "hr" | "br") => continue,
             _ => {}
         }
-        let Some(raw) = raw_attribute(element, name).or_else(|| raw_attribute(element, key)) else { continue };
+        let Some(raw) = raw_attribute(element, name).or_else(|| raw_attribute(element, key))
+            .or_else(|| if key == "invalid" { raw_attribute(element, "ariaInvalid") } else { None }) else { continue };
         let value = if matches!(key, "required" | "invalid") {
             match binding_path(raw) {
                 "" | "true" => json!(true),
@@ -738,7 +755,7 @@ fn binding_path(value: &str) -> &str {
 fn display_attribute(value: &str) -> String {
     match expression(value) {
         Some(path) => format!("{{{path}}}"),
-        None => unquote(value),
+        None => serde_json::from_str::<String>(value).unwrap_or_else(|_| unquote(value)),
     }
 }
 

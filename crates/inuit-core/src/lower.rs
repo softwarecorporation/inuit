@@ -1424,7 +1424,9 @@ impl<'a> Lower<'a, '_> {
                         Some(previous)
                     } else {
                         let path = concat(scratch, &[target.path, "/", key])?;
-                        scratch.put_slice(&[crate::tree::Link { key, path, event }])?.first()
+                        let label = self.attribute(*part, "ariaLabel", scope).trim();
+                        let label = (!label.is_empty()).then_some(label);
+                        scratch.put_slice(&[crate::tree::Link { key, path, event, label }])?.first()
                     }
                 } else { None };
                 let run = crate::tree::Inline {

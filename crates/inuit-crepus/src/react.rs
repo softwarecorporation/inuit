@@ -222,7 +222,7 @@ impl ReactScreen<'_> {
             self.component(jsx.tag, &Value::Object(props), &children, depth + 1)?
         } else {
             vec![Node::Element(
-                host(jsx.tag, props, children).map_err(|why| fail(&why))?,
+                host(jsx.tag, props, vec![], children).map_err(|why| fail(&why))?,
             )]
         };
         if let Some(key) = key {
@@ -253,12 +253,69 @@ fn valid_id(s: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
 }
 
-fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result<Element, String> {
+fn attribute(tag: &str, name: &str) -> bool {
+    match name {
+        "role" | "aria-label" | "aria-invalid" => true,
+        "href" => matches!(tag, "a" | "img" | "image"),
+        "src" | "alt" => matches!(tag, "img" | "image"),
+        "for" => tag == "label",
+        "disabled" => matches!(tag, "input" | "textarea" | "button"),
+        "required" | "name" | "value" | "placeholder" => matches!(tag, "input" | "textarea"),
+        "type" | "min" | "max" | "step" => tag == "input",
+        _ => false,
+    }
+}
+
+fn literal(tag: &str, name: &str, value: Value) -> std::result::Result<String, String> {
+    let invalid = || format!("{tag} prop {name}");
+    if matches!(name, "required" | "disabled" | "aria-invalid") {
+        return match value {
+            Value::Bool(b) => Ok(b.to_string()),
+            Value::String(s)
+                if name == "aria-invalid" && matches!(s.as_str(), "true" | "false") =>
+            {
+                Ok(s)
+            }
+            _ => Err(invalid()),
+        };
+    }
+    let mut text = match value {
+        Value::String(s) => s,
+        Value::Number(n) if matches!(name, "value" | "min" | "max" | "step") => n.to_string(),
+        _ => return Err(invalid()),
+    };
+    if matches!(tag, "image" | "img") && matches!(name, "href" | "src") {
+        return Ok(text);
+    }
+    if name == "type" {
+        text.make_ascii_lowercase();
+    }
+    if text.contains(['{', '}']) {
+        return Err(invalid());
+    }
+    Ok(Value::String(text).to_string())
+}
+
+fn host(
+    tag: &str,
+    mut props: Props,
+    bindings: Vec<Binding>,
+    mut children: Vec<Node>,
+) -> std::result::Result<Element, String> {
     let is_text = inuit::TEXT_TAGS.contains(&tag);
     if !is_text
         && !matches!(
             tag,
             "div"
+                | "main"
+                | "header"
+                | "footer"
+                | "article"
+                | "aside"
+                | "nav"
+                | "form"
+                | "hr"
+                | "br"
                 | "view"
                 | "group"
                 | "section"
@@ -276,15 +333,59 @@ fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result
     {
         return Err(format!("tag or component {tag}"));
     }
-    if matches!(tag, "input" | "textarea" | "image" | "img") && !children.is_empty() {
+    if tag == "textarea" && !children.is_empty() {
+        let mut text = String::new();
+        for child in children.drain(..) {
+            let Node::Text(parts) = child else {
+                return Err("non-text textarea child".into());
+            };
+            for part in parts {
+                let TextPart::Literal(s) = part else {
+                    return Err("use value for a bound textarea".into());
+                };
+                text.push_str(&s);
+            }
+        }
+        if props.insert("value".into(), Value::String(text)).is_some() {
+            return Err("textarea value and children".into());
+        }
+    }
+    if matches!(tag, "br" | "hr" | "input" | "image" | "img") && !children.is_empty() {
         return Err(format!("children of {tag}"));
     }
-    if is_text
-        && children
-            .iter()
-            .any(|c| matches!(c, Node::Element(e) if !inuit::TEXT_TAGS.contains(&e.tag.as_str())))
+    if is_text {
+        for child in &children {
+            let Node::Element(inner) = child else {
+                continue;
+            };
+            if inner.tag != "br" && !inuit::TEXT_TAGS.contains(&inner.tag.as_str()) {
+                return Err(format!("non-text child of {tag}"));
+            }
+            if inner.id.is_some()
+                || (inner.tag == "br" && !inner.classes.is_empty())
+                || inner
+                    .bindings
+                    .iter()
+                    .any(|b| inner.tag != "a" || !matches!(b.prop.as_str(), "href" | "aria-label"))
+            {
+                return Err(format!("metadata on inline {}", inner.tag));
+            }
+        }
+    }
+    if tag == "label"
+        && let Some(target) = props.remove("htmlFor")
+        && props.insert("for".into(), target).is_some()
     {
-        return Err(format!("non-text child of {tag}"));
+        return Err("both for and htmlFor".into());
+    }
+    if bindings
+        .iter()
+        .filter(|b| matches!(b.prop.as_str(), "value" | "bind"))
+        .count()
+        + usize::from(props.contains_key("value"))
+        > 1
+    {
+        return Err("conflicting field values".into());
     }
     let mut element = Element {
         tag: tag.into(),
@@ -292,7 +393,7 @@ fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result
         classes: vec![],
         conditional_classes: vec![],
         event_handlers: vec![],
-        bindings: vec![],
+        bindings,
         animations: vec![],
         children,
     };
@@ -300,10 +401,10 @@ fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result
     for (name, value) in props {
         match (name.as_str(), value) {
             ("id", Value::String(id)) if valid_id(&id) => element.id = Some(id),
-            ("href" | "src" | "alt", Value::String(text)) if matches!(tag, "image" | "img") => {
+            (key, value) if attribute(tag, key) => {
                 element.bindings.push(Binding {
                     origin: BindingOrigin::Literal,
-                    value: if name == "alt" { Value::String(text).to_string() } else { text },
+                    value: literal(tag, key, value)?,
                     prop: name,
                 });
             }

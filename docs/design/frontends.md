@@ -17,7 +17,7 @@ inuit ir examples/frontends/card.html
 inuit window examples/frontends/search.svelte --context examples/field/context.json
 ```
 
-`window` requires macOS. The four card sources use the same native layout and
+The four card sources use the same native layout and
 text. Run `sh crates/inuit-crepus/tests/cli-frontends.sh /path/to/inuit` to
 compare the element trees and PNGs from both source and saved IR, and to type
 into the Svelte search field and activate the resulting button.
@@ -31,14 +31,13 @@ into the Svelte search field and activate the resulting button.
 or `id` becomes a container. Otherwise only its children render. Braces in HTML
 text are literal.
 
-Use lowercase tags with matching end tags, self-closing tags or a void `input`.
-`main`, `article`, `aside`, `nav`, `header` and `footer` become `div`. Native
-containers, `button`, `input`, `textarea` and text tags such as `p`, `h1`,
-`span` and `strong` use Inuit's semantics, not browser defaults. Use quoted
-`id`, `class` (Crepus utility classes) and field `placeholder` attributes.
+Use lowercase tags with matching end tags, self-closing tags or void elements
+such as `input`, `img`, `br` and `hr`. Use quoted `id` and `class` (Crepus
+utility classes). HTML treats `disabled` and `required` as true whenever
+present, even in `disabled="false"`. Omit the attribute for false.
 Text supports comments and `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;`.
 This is not HTML error recovery or CSS layout. Scripts, stylesheets, inline
-styles, executable event attributes, URLs and unknown attributes are refused.
+styles, executable event attributes and unknown attributes are refused.
 
 `inuit_crepus::lower_svelte` reads the same fragment syntax plus:
 
@@ -54,6 +53,30 @@ styles, executable event attributes, URLs and unknown attributes are refused.
 Bindings and branches stay in IR, so a new frame can read changed data without
 parsing the source again. There are no computed expressions, arbitrary dynamic
 attributes, reactive statements, component imports, `each` blocks or raw HTML.
+
+## Shared native elements
+
+`main`, `article`, `aside`, `nav`, `header`, `footer` and `form` retain their
+tag in View IR and lay out like `div`. `hr` draws a divider. `br` inserts a
+newline. `img src` and `image href` select a local asset or `path:v1:` mask;
+`alt` names the image. The renderer never fetches a URL.
+
+An `a` can stand alone or appear inside text. On a host, tapping it or
+activating it with a screen reader sends its `href` to the program. A named
+click handler takes precedence. `aria-label` changes the spoken name without
+changing the drawn text. The guest does not expose inline link actions.
+
+`label for` (`htmlFor` in JSX) refers to the field's `id`. Inputs accept
+`text`, `search`, `email`, `password`, `tel`, `url` and `number`. `name`,
+`value`, `placeholder`, `min`, `max`, `step`, `required`, `disabled` and
+`aria-invalid` describe the field. The program validates and submits it.
+Neither `name` nor `value` creates a writable binding. Use `bind:value` in
+Svelte or `bind` in Crepus. Give a textarea either literal text or a value.
+
+The [reader tests](../../crates/inuit-crepus/tests/web_hosts.rs) compare all
+four inputs to Crepus and check that the readers reject form actions,
+link targets and unsupported input types. The [host tests](../../crates/inuit/tests/web_attributes.rs)
+check field metadata, tap targets and screen-reader activation.
 
 ## JSX and TSX snapshots
 

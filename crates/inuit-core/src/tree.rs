@@ -125,6 +125,8 @@ pub struct Link<'a> {
     pub key: &'a str,
     pub path: &'a str,
     pub event: &'a str,
+    /// Spoken name when the anchor overrides its visible text.
+    pub label: Option<&'a str>,
 }
 
 /// The resolved style of a run, starting at the previous run's end or zero.

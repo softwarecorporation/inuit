@@ -1,4 +1,4 @@
-div #route gap-2 bg-[#fbf8f0] rounded-[12px] p-[16px] w-[288px]
+main #route gap-2 bg-[#fbf8f0] rounded-[12px] p-[16px] w-[288px]
   span text-[#163c36] text-[24px]
     "Night train"
   span text-sm
