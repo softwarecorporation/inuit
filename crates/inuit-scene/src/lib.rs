@@ -450,6 +450,16 @@ pub fn build<'a>(
     build_cached(screen, layout, masks, images, scratch, out, &[], &mut [])
 }
 
+/// Return the last accepted node in drawing order, ignoring group ends.
+pub fn topmost(nodes: &[Node<'_>], mut accepts: impl FnMut(usize) -> bool) -> Option<usize> {
+    if !nodes.iter().any(|node| node.style.isolated()) {
+        return (0..nodes.len()).rfind(|&index| accepts(index));
+    }
+    paint_order(nodes, true).filter_map(|(index, leaving)| {
+        (!leaving && accepts(index)).then_some(index)
+    }).last()
+}
+
 // Layout stores siblings together. Only grouped streams need a tree walk
 // that finishes each subtree before visiting its next sibling.
 fn paint_order<'a>(nodes: &'a [Node<'_>], grouped: bool) -> impl Iterator<Item = (usize, bool)> + 'a {

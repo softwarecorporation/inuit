@@ -7,6 +7,9 @@ lists the milestones in order.
 ## Isolated groups
 
 A group surrounds a node's own draws and its descendants, in paint order.
+Hit testing takes the last eligible node in the scene's traversal, skipping
+group ends. A grouped frame finishes each subtree before the next sibling;
+an ungrouped frame keeps its array order and per-node cached runs.
 Version 4 adds two 64-byte instructions before the existing table suffix.
 The low byte of word 0 is 7 for begin, 8 for end. Begin carries the inherited
 rounded clip in the high bits, kind 1 (isolated source-over) in word 1,
