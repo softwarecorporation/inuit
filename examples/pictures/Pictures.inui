@@ -1,0 +1,10 @@
+hstack w-[384px] h-[164px] items-center justify-center gap-6 bg-[#f7f4ec]
+  vstack gap-2 items-center
+    img src="noon.svg" w-24 h-24
+    span text-sm text-[#243455] "SVG"
+  vstack gap-2 items-center
+    img src="sixteen.png" w-24 h-24
+    span text-sm text-[#243455] "16-bit PNG"
+  vstack gap-2 items-center
+    img src="adam7.png" w-24 h-24
+    span text-sm text-[#243455] "Adam7 PNG"

@@ -1,0 +1,213 @@
+use super::{FULL, INVALID, ImageError, Matrix, Node, Point, Scene, length, path::Contour};
+use alloc::vec::Vec;
+
+type Rgba = [u8; 4];
+
+pub(super) fn property<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
+    node.attr("style")
+        .and_then(|s| {
+            s.rsplit(';')
+                .filter_map(|item| item.split_once(':'))
+                .find(|(key, _)| key.trim() == name)
+                .map(|(_, v)| v)
+        })
+        .or_else(|| node.attr(name))
+        .map(str::trim)
+}
+
+fn coordinate(s: &str, base: f64) -> Result<f64, ImageError> {
+    match s.trim().strip_suffix('%') {
+        Some(n) => Ok(length(n)? * base / 100.),
+        None => length(s),
+    }
+}
+pub(super) fn opacity(s: &str) -> Result<f64, ImageError> {
+    Ok(coordinate(s, 1.)?.clamp(0., 1.))
+}
+
+fn colour(s: &str) -> Result<Rgba, ImageError> {
+    let mut rgba = [255; 4];
+    if let Some(hex) = s.strip_prefix('#') {
+        let step = match hex.len() {
+            3 | 4 => 1,
+            6 | 8 => 2,
+            _ => return Err(INVALID),
+        };
+        for (dst, chunk) in rgba.iter_mut().zip(hex.as_bytes().chunks_exact(step)) {
+            let digit = |c: u8| (c as char).to_digit(16).map(|v| v as u8).ok_or(INVALID);
+            *dst = digit(chunk[0])? * 16 + digit(chunk[step - 1])?;
+        }
+        return Ok(rgba);
+    }
+    if let Some(rgb) = s
+        .strip_prefix("rgb(")
+        .or_else(|| s.strip_prefix("rgba("))
+        .and_then(|v| v.strip_suffix(')'))
+    {
+        let mut parts = rgb.split(',');
+        for c in &mut rgba[..3] {
+            *c = (coordinate(parts.next().ok_or(INVALID)?, 255.)? + 0.5) as u8
+        }
+        if let Some(a) = parts.next() {
+            rgba[3] = (opacity(a)? * 255. + 0.5) as u8
+        }
+        return Ok(rgba);
+    }
+    const NAMES: &[(&str, u32)] = &[
+        ("black", 0),
+        ("white", 0xffffff),
+        ("red", 0xff0000),
+        ("blue", 0xff),
+        ("green", 0x008000),
+        ("yellow", 0xffff00),
+        ("lime", 0x00ff00),
+        ("aqua", 0xffff),
+        ("cyan", 0xffff),
+        ("magenta", 0xff00ff),
+        ("fuchsia", 0xff00ff),
+        ("gray", 0x808080),
+        ("grey", 0x808080),
+        ("silver", 0xc0c0c0),
+        ("maroon", 0x800000),
+        ("olive", 0x808000),
+        ("navy", 0x80),
+        ("purple", 0x800080),
+        ("teal", 0x8080),
+        ("orange", 0xffa500),
+    ];
+    if s == "transparent" {
+        return Ok([0; 4]);
+    }
+    let (_, rgb) = NAMES
+        .iter()
+        .find(|(name, _)| s.eq_ignore_ascii_case(name))
+        .ok_or(ImageError::NotSupported("SVG colour"))?;
+    Ok([(rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8, 255])
+}
+
+pub(super) enum Paint {
+    Solid(Rgba),
+    Gradient {
+        inverse: Matrix,
+        radial: bool,
+        stops: Vec<(f64, Rgba)>,
+    },
+}
+impl Paint {
+    pub(super) fn resolve(
+        s: &str,
+        scene: &Scene,
+        matrix: Matrix,
+        paths: &[Contour],
+    ) -> Result<Option<Self>, ImageError> {
+        if s == "none" {
+            return Ok(None);
+        }
+        let Some(id) = s.strip_prefix("url(#").and_then(|v| v.strip_suffix(')')) else {
+            return Ok(Some(Self::Solid(colour(s)?)));
+        };
+        let Some(gradient) = scene
+            .root
+            .children
+            .iter()
+            .filter(|n| n.name == "defs")
+            .flat_map(|n| &n.children)
+            .find(|n| {
+                matches!(n.name, "linearGradient" | "radialGradient") && n.attr("id") == Some(id)
+            })
+        else {
+            return Ok(None);
+        };
+        let mut stops = Vec::new();
+        stops
+            .try_reserve_exact(gradient.children.len())
+            .map_err(|_| FULL)?;
+        let mut offset: f64 = 0.;
+        for stop in gradient.children.iter().filter(|n| n.name == "stop") {
+            offset = offset.max(opacity(stop.attr("offset").unwrap_or("0"))?);
+            let mut c = colour(property(stop, "stop-color").unwrap_or("black"))?;
+            c[3] =
+                (c[3] as f64 * opacity(property(stop, "stop-opacity").unwrap_or("1"))? + 0.5) as u8;
+            stops.push((offset, c));
+        }
+        let Some(&(_, last)) = stops.last() else {
+            return Ok(None);
+        };
+        let (units, [w, h]) = if gradient.attr("gradientUnits") == Some("userSpaceOnUse") {
+            (matrix, scene.viewport)
+        } else {
+            let mut points = paths.iter().flat_map(|p| &p.points);
+            let Some(&[mut x, mut y]) = points.next() else {
+                return Ok(None);
+            };
+            let (mut right, mut bottom) = (x, y);
+            for &[u, v] in points {
+                x = x.min(u);
+                y = y.min(v);
+                right = right.max(u);
+                bottom = bottom.max(v)
+            }
+            if right == x || bottom == y {
+                return Ok(None);
+            }
+            (
+                matrix
+                    .times(Matrix::offset(x, y))
+                    .times(Matrix::scale(right - x, bottom - y)),
+                [1., 1.],
+            )
+        };
+        let get = |key, default, base| coordinate(gradient.attr(key).unwrap_or(default), base);
+        let radial = gradient.name == "radialGradient";
+        // Reduce linear gradients to the unit x axis and radial ones to the unit circle.
+        let axis = if radial {
+            let r = get("r", "50%", libm::sqrt((w * w + h * h) / 2.))?;
+            Matrix::offset(get("cx", "50%", w)?, get("cy", "50%", h)?).times(Matrix::scale(r, r))
+        } else {
+            let (x, y) = (get("x1", "0", w)?, get("y1", "0", h)?);
+            let (dx, dy) = (get("x2", "100%", w)? - x, get("y2", "0", h)? - y);
+            Matrix([dx, dy, -dy, dx, x, y])
+        };
+        let map = units
+            .transform(gradient.attr("gradientTransform").unwrap_or(""))?
+            .times(axis);
+        Ok(Some(match map.inverse() {
+            Some(inverse) => Self::Gradient {
+                inverse,
+                radial,
+                stops,
+            },
+            None => Self::Solid(last),
+        }))
+    }
+
+    pub(super) fn sample(&self, p: Point) -> Rgba {
+        match self {
+            Self::Solid(c) => *c,
+            Self::Gradient {
+                inverse,
+                radial,
+                stops,
+            } => {
+                let [x, y] = inverse.map(p);
+                let t = if *radial {
+                    libm::sqrt(x * x + y * y)
+                } else {
+                    x
+                };
+                let i = stops.partition_point(|(at, _)| *at <= t);
+                if i == 0 {
+                    return stops[0].1;
+                }
+                let (a, lo) = stops[i - 1];
+                let Some(&(b, hi)) = stops.get(i) else {
+                    return lo;
+                };
+                let u = (t - a) / (b - a);
+                core::array::from_fn(|k| {
+                    (lo[k] as f64 + (hi[k] as f64 - lo[k] as f64) * u + 0.5) as u8
+                })
+            }
+        }
+    }
+}

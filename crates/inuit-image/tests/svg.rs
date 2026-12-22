@@ -1,0 +1,143 @@
+use inuit_image::{ImageError, decode, decode_at_scale, decode_svg};
+
+const NOON: &[u8] = include_bytes!("../../../examples/pictures/noon.svg");
+
+#[test]
+fn landscape_matches_librsvg_at_two_scales() {
+    // rsvg-convert 2.62.3 -z {1,2} noon.svg. Compare on transparent black:
+    // unassociated RGB alone is meaningless along barely covered edges.
+    for (scale, reference) in [
+        (
+            1.,
+            &include_bytes!("../../../examples/pictures/noon-1.png")[..],
+        ),
+        (
+            2.,
+            &include_bytes!("../../../examples/pictures/noon-2.png")[..],
+        ),
+    ] {
+        let actual = decode_at_scale(NOON, scale, |name| panic!("{name}")).unwrap();
+        let expected = decode(reference).unwrap();
+        assert_eq!(
+            (actual.width, actual.height),
+            (expected.width, expected.height)
+        );
+        assert_eq!(actual.pixels.len(), expected.pixels.len());
+        let mut peak = 0;
+        let mut total = 0;
+        let mut exact = 0;
+        for (a, b) in actual
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.pixels.as_chunks::<4>().0)
+        {
+            exact += usize::from(a == b);
+            let channel = |p: &[u8], i| {
+                if i == 3 {
+                    p[3] as u32
+                } else {
+                    (p[i] as u32 * p[3] as u32 + 127) / 255
+                }
+            };
+            for i in 0..4 {
+                let difference = channel(a, i).abs_diff(channel(b, i));
+                peak = peak.max(difference);
+                total += difference;
+            }
+        }
+        let mean = total as f64 / actual.pixels.len() as f64;
+        println!("{scale}x: {exact} exact pixels, peak {peak}, mean {mean}");
+        assert!(peak <= 24 && mean < 0.25);
+    }
+}
+
+#[test]
+fn opacity_applies_after_overlapping_children_and_after_stroking() {
+    let image = decode(
+        br#"<svg width='6' height='4'><g opacity='.5' fill='red'>
+        <rect width='4' height='4'/><rect x='2' width='4' height='4'/></g></svg>"#,
+    )
+    .unwrap();
+    assert_eq!(image.pixels, [255, 0, 0, 128].repeat(24));
+    let image = decode(
+        br#"<svg width='4' height='4'><rect x='1' y='1' width='2' height='2'
+        opacity='50%' stroke='blue' stroke-width='2' fill='red'/></svg>"#,
+    )
+    .unwrap();
+    assert_eq!(image.pixels, [0, 0, 255, 128].repeat(16));
+}
+
+#[test]
+fn viewbox_centres_both_winding_rules() {
+    for (rule, alpha) in [("evenodd", 0), ("nonzero", 255)] {
+        let s = format!(
+            "<svg width='8px' height='4' viewBox='1 1 4 4'><path fill-rule='{rule}' d='M1 1h4v4h-4zM2 2h2v2h-2z'/></svg>"
+        );
+        let image = decode(s.as_bytes()).unwrap();
+        let row: Vec<_> = image.pixels[32..64]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3])
+            .collect();
+        assert_eq!(row, [0, 0, 255, alpha, alpha, 255, 0, 0]);
+    }
+}
+
+#[test]
+fn unsupported_subtrees_do_not_paint_or_hide_siblings() {
+    let mut skipped = Vec::new();
+    let source = br#"<svg viewBox='0 0 3 1'>
+        <foreignObject><rect width='3' height='1'/></foreignObject>
+        <g transform='matrix(1 0 0 1 1 0) scale(2 1)'><rect width='1' height='1' fill='#abc'/></g>
+        <text>Hi</text></svg>"#;
+    let image = decode_svg(source, 1., |s| skipped.push(s.to_owned())).unwrap();
+    assert_eq!(skipped, ["foreignObject", "text"]);
+    assert_eq!(
+        image.pixels,
+        [0, 0, 0, 0, 170, 187, 204, 255, 170, 187, 204, 255]
+    );
+}
+
+#[test]
+fn rotated_square_cap_and_gradient_coordinates() {
+    let source = br#"<svg width='5' height='5'><line x1='2' y1='2.5' x2='3' y2='2.5'
+        transform='rotate(90 2.5 2.5)' style='stroke:blue;stroke-linecap:square;stroke-width:2'/></svg>"#;
+    let image = decode(source).unwrap();
+    let pixel = |x: usize, y: usize| image.pixels[(y * 5 + x) * 4 + 3];
+    assert_eq!(
+        (pixel(2, 0), pixel(2, 1), pixel(2, 3), pixel(3, 2)),
+        (0, 255, 255, 128)
+    );
+    let source = br#"<svg width='5' height='5'><defs><radialGradient id='a'>
+        <stop stop-color='white'/><stop offset='1' stop-color='black'/></radialGradient></defs>
+        <ellipse cx='2.5' cy='2.5' rx='2.5' ry='2' fill='url(#a)'/></svg>"#;
+    let image = decode(source).unwrap();
+    assert_eq!(&image.pixels[48..52], &[255; 4]);
+    assert_eq!(image.pixels[52], 153);
+}
+
+#[test]
+fn malformed_or_truncated_input_is_refused() {
+    for end in 0..NOON.trim_ascii_end().len() {
+        assert!(
+            decode_svg(&NOON[..end], 1., |_| {}).is_err(),
+            "prefix {end}"
+        );
+    }
+    assert_eq!(
+        decode_svg(b"not XML", 1., |_| {}),
+        Err(ImageError::Damaged("invalid SVG XML"))
+    );
+    for s in [
+        "<svg viewBox='0 0 0 1'/>",
+        "<svg><path d='M0'/></svg>",
+        "<svg width='NaN'/>",
+        "<svg><g></svg>",
+        "<svg><circle r='x'/></svg>",
+    ] {
+        assert!(decode(s.as_bytes()).is_err(), "{s}");
+    }
+}

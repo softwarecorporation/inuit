@@ -31,7 +31,7 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
 
 The first two milestones are reached. Rover's companion screen is drawn from an
 `.inui` file to a picture and an element tree, and a scripted tap prints the
-JSON line the iOS companion sends. Pictures are drawn from PNG and JPEG files,
+JSON line the iOS companion sends. Pictures are drawn from PNG, JPEG and SVG files,
 and a C interface and a payload serve a guest with no operating system: Space
 ran that payload in such a guest and drew all of its templates with it. A
 guest can also have the scene of a screen described for a device of its own,
@@ -92,6 +92,48 @@ refused by name. Transparency keys match at the original depth. Like libpng
 with `PNG_TRANSFORM_STRIP_16`, Inuit keeps the high byte of each 16-bit
 sample, including alpha, without rounding. The [PNG tests](crates/inuit-image/tests/png.rs)
 compare both landscapes with libpng pixel by pixel.
+
+The [example screen](examples/pictures/Pictures.inui) puts an SVG beside
+both PNGs. The host rasterizes SVG at the screen scale and reuses the picture
+until the scale changes. The software and GPU painters receive the same RGBA
+page. The [SVG tests](crates/inuit-image/tests/svg.rs) compare every pixel at
+1× and 2× with librsvg, allowing for differences in edge coverage.
+
+- The root `svg` takes `width`, `height` and `viewBox`. Missing dimensions
+  come from the view box, otherwise 300 × 150. The view box fits centred
+  (`xMidYMid meet`) or stretches with `preserveAspectRatio="none"`. Lengths
+  use numbers or `px`.
+- Groups (`g`) nest. Shapes are `path` (absolute and relative M, L, H, V,
+  C, S, Q, T, A and Z), `rect` including rounded corners, `circle`, `ellipse`,
+  `line`, `polyline` and `polygon`. Transform lists take `translate`, `scale`,
+  `rotate` with an optional centre, and `matrix`.
+- Presentation attributes and inline `style` set `fill`, `stroke`,
+  `fill-rule` (`nonzero` or `evenodd`), `stroke-width`, `stroke-linecap`
+  (butt, round, square), `stroke-linejoin` (miter, round, bevel),
+  `stroke-miterlimit`, `fill-opacity` and `stroke-opacity`. Shape and group
+  `opacity` apply after painting their contents. `display="none"` hides a subtree.
+- Solid paints accept `none`, `currentColor` from `color`, RGB or RGBA hex
+  (short or long), comma-separated `rgb()` and `rgba()`, the 16 basic HTML
+  colours, grey, cyan, magenta, orange and transparent. `url(#id)` selects a
+  `linearGradient` or centred `radialGradient` in a top-level `defs`.
+  Gradients accept `stop` with offset, colour and opacity, percentages,
+  object bounding box or user space coordinates and `gradientTransform`.
+  End colours extend past the stops. No gradient links or separate focal points.
+
+The reader accepts UTF-8 XML without a DTD, up to 64 levels deep and 256
+attributes per element. `decode_svg` refuses malformed XML by name. The
+host reports unsupported elements (including text, filters, scripts and
+external images) by name and skips their subtrees. It ignores unrecognized
+attributes. There is no stylesheet or external resource loading.
+
+Picture buffers use `alloc` separately from the host's 4 MiB frame arena.
+For a **separate 4 MiB heap budget**, the largest square RGBA8 Adam7 PNG is
+723 × 723 and ordinary RGBA16 is 591 × 591. Count four output bytes and
+the source bytes per pixel, one filter byte per nonempty pass row and one
+spare byte. PNG limits these buffers to 128 MiB. SVG needs four bytes per
+pixel plus another four per active opacity layer, XML and geometry storage,
+and scanline scratch. The noon icon fits at 721 × 721 on this Mac. These
+figures exclude the input file, stack and allocator overhead.
 
 ## Design
 
