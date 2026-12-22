@@ -137,6 +137,8 @@ reads its source from the current data. [Indentation](examples/pictures/Href.inu
 and [markup](examples/pictures/HrefMarkup.inui) use the same attributes.
 `img` and `src` still work. Give an image just one source. Links keep their
 own `href` action. Inuit never fetches a picture from the network.
+Changing the host's picture folder makes it read relative names there on
+the next frame, even when the new folder contains a file with the same name.
 On hosts and in Space, a [bound RGBA picture](crates/inuit-abi/tests/cache.rs)
 supplies its own width and height unless the layout sets them. Swapping a
 wide picture for a taller one moves the rows below it.

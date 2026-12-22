@@ -15,6 +15,54 @@ fn host() -> Host {
 }
 
 #[test]
+fn retained_picture_tracks_dimensions_at_fixed_bounds() {
+    let source = "image href={photo} w-[24px] h-[24px] object-cover";
+    let wide = br#"{"photo":{"width":2,"height":1,"rgba":[255,0,0,255,0,0,255,255]}}"#;
+    let tall = br#"{"photo":{"width":1,"height":2,"rgba":[255,0,0,255,0,0,255,255]}}"#;
+    let mut live = inuit::ScreenFrames::new(host(), source, wide).unwrap();
+    let ir = lower_for_inuit(source).unwrap();
+    for scale in [1., 1.5, 2., 1.] {
+        let mut previous = None;
+        for data in [wide, tall, wide] {
+            live.handle().set_data(data).unwrap();
+            let expected = software(&host().frame(ir.as_bytes(), data, 24., 24., scale).unwrap());
+            assert!(previous.as_ref() != Some(&expected));
+            live.show(&[], 24., 24., scale, &mut |frame| {
+                assert!(software(frame) == expected, "scale {scale}");
+            }).unwrap();
+            previous = Some(expected);
+        }
+    }
+}
+
+#[test]
+fn changing_folder_reloads_the_same_relative_picture() {
+    let ir = lower_for_inuit("image href=\"noon.svg\" w-[24px] h-[24px]").unwrap();
+    let mut live = host();
+    let draw = |host: &mut Host| {
+        let frame = host.frame(ir.as_bytes(), b"{}", 24., 24., 1.5).unwrap();
+        let page = &frame.images[0];
+        ((page.width, page.height), software(&frame))
+    };
+    let original = draw(&mut live);
+    let folder = std::env::temp_dir().join(format!("inuit-picture-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let file = folder.join("noon.svg");
+    std::fs::write(&file, r#"<svg width="16" height="8"><rect width="16" height="8" fill="red"/></svg>"#).unwrap();
+    live.set_folder(&folder);
+    let mut fresh = host();
+    fresh.set_folder(&folder);
+    let expected = draw(&mut fresh);
+    let actual = draw(&mut live);
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(folder).unwrap();
+    assert_ne!(original.0, expected.0);
+    assert!(original.1 != expected.1);
+    assert_eq!(actual.0, expected.0);
+    assert!(actual.1 == expected.1);
+}
+
+#[test]
 fn both_forms_switch_between_files_and_masks_without_changing_ir() {
     let mut live = host();
     let asset = br#"{"photo":"sixteen.png"}"#;

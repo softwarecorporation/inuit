@@ -10,6 +10,8 @@ lists the milestones in order.
 viewport and scale match. Changing the fonts, fallbacks or picture folder
 invalidates it. Inputs, pictures, inline spans, semantics and warnings take
 the normal path. The snapshot never borrows JSON or the last frame's arena.
+The host caches decoded images by name. A [change of folder](../../crates/inuit/tests/image_href.rs)
+or scale clears that cache before the next layout resolves relative names.
 
 An idle `ScreenFrames::frame` can submit its previous records again when
 there is no input, pending update or layout callback. The host keeps the

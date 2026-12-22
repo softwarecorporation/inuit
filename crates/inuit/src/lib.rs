@@ -987,7 +987,11 @@ impl<'f> BorrowedHost<'f> {
     /// are relative. It is the folder of the screen's file.
     pub fn set_folder(&mut self, folder: impl Into<std::path::PathBuf>) {
         self.replay = None;
-        self.folder = folder.into();
+        let folder = folder.into();
+        if self.folder != folder {
+            self.pictures.clear();
+            self.folder = folder;
+        }
     }
 
     /// A host that draws with face number `index` of a font file.
