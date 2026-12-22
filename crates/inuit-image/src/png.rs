@@ -1,0 +1,395 @@
+use super::{Image, ImageError};
+use ImageError::{Damaged, NotSupported};
+use alloc::vec::Vec;
+use miniz_oxide::inflate::{
+    TINFLStatus,
+    core::{DecompressorOxide, decompress, inflate_flags::*},
+};
+
+// First column, first row, column step and row step.
+type Pass = (usize, usize, usize, usize);
+const ADAM7: &[Pass] = &[
+    (0, 0, 8, 8),
+    (4, 0, 8, 8),
+    (0, 4, 4, 8),
+    (2, 0, 4, 4),
+    (0, 2, 2, 4),
+    (1, 0, 2, 2),
+    (0, 1, 1, 2),
+];
+const TOO_LARGE: ImageError = NotSupported("a PNG too large to decode");
+
+pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
+    let (kind, header) = chunk(&mut bytes)?;
+    if kind != b"IHDR" || header.len() != 13 || header[10..12] != [0, 0] || header[12] > 1 {
+        return Err(Damaged("an invalid PNG header"));
+    }
+    let (width, height) = (word(header), word(&header[4..]));
+    if width == 0 || height == 0 || width > 65535 || height > 65535 {
+        return Err(TOO_LARGE);
+    }
+    let (depth, colour) = (header[8], header[9]);
+    let channels = match (colour, depth) {
+        (0 | 3, 1 | 2 | 4) => return Err(NotSupported("a PNG with packed samples")),
+        (0, 8 | 16) | (3, 8) => 1,
+        (2, 8 | 16) => 3,
+        (4, 8 | 16) => 2,
+        (6, 8 | 16) => 4,
+        _ => return Err(Damaged("an invalid PNG colour type or depth")),
+    };
+    let sample = usize::from(depth / 8);
+    let bpp = channels * sample;
+    let passes = if header[12] == 1 {
+        ADAM7
+    } else {
+        &[(0, 0, 1, 1)]
+    };
+    // Empty passes have no filter bytes. Every pixel occurs in exactly one pass.
+    let rows: usize = passes
+        .iter()
+        .filter(|&&(x, _, _, _)| x < width)
+        .map(|&(_, y, _, dy)| height.saturating_sub(y).div_ceil(dy))
+        .sum();
+    let count = width * height;
+    if count > (128 * 1024 * 1024 - rows - 1) / (bpp + 4) {
+        return Err(TOO_LARGE);
+    }
+    let expected = count * bpp + rows;
+    let mut raw = Vec::new();
+    let mut palette: &[u8] = &[];
+    let mut transparency: &[u8] = &[];
+    let mut inflater = DecompressorOxide::new();
+    let mut written = 0;
+    let mut done = false;
+    let mut after_data = false;
+    loop {
+        let (kind, data) = chunk(&mut bytes)?;
+        match kind {
+            b"PLTE" => {
+                if !raw.is_empty()
+                    || !palette.is_empty()
+                    || !transparency.is_empty()
+                    || matches!(colour, 0 | 4)
+                    || !(3..=768).contains(&data.len())
+                    || data.len() % 3 != 0
+                {
+                    return Err(Damaged("an invalid PNG palette"));
+                }
+                palette = data;
+            }
+            b"tRNS" => {
+                let valid = match colour {
+                    0 | 2 => {
+                        data.len() == channels * 2
+                            && (sample == 2 || data.chunks_exact(2).all(|v| v[0] == 0))
+                    }
+                    3 => !data.is_empty() && data.len() <= palette.len() / 3,
+                    _ => false,
+                };
+                if !raw.is_empty() || !transparency.is_empty() || !valid {
+                    return Err(Damaged("invalid PNG transparency"));
+                }
+                transparency = data;
+            }
+            b"IDAT" => {
+                if after_data || (colour == 3 && palette.is_empty()) || (done && !data.is_empty()) {
+                    return Err(Damaged("misplaced PNG data"));
+                }
+                if raw.is_empty() {
+                    // Leave one spare byte so miniz can request a split end-of-block
+                    // marker even after the last pixel filled the expected space.
+                    raw = buffer(expected + 1)?;
+                }
+                if data.is_empty() {
+                    continue;
+                }
+                let flags = TINFL_FLAG_PARSE_ZLIB_HEADER
+                    | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF
+                    | TINFL_FLAG_HAS_MORE_INPUT;
+                let (status, read, n) = decompress(&mut inflater, data, &mut raw, written, flags);
+                written += n;
+                if read != data.len()
+                    || !matches!(status, TINFLStatus::NeedsMoreInput | TINFLStatus::Done)
+                {
+                    return Err(Damaged("invalid or excess compressed PNG data"));
+                }
+                done = status == TINFLStatus::Done;
+            }
+            b"IEND" => {
+                if !data.is_empty() || !bytes.is_empty() || !done || written != expected {
+                    return Err(Damaged("invalid PNG ending or data length"));
+                }
+                break;
+            }
+            b"IHDR" => return Err(Damaged("a repeated PNG header")),
+            _ if kind[0].is_ascii_uppercase() => {
+                return Err(NotSupported("an unknown critical PNG chunk"));
+            }
+            _ => after_data = !raw.is_empty(),
+        }
+    }
+
+    let mut pixels = buffer(count * 4)?;
+    let mut rest = raw.as_mut_slice();
+    for &(x, y, dx, dy) in passes {
+        if x >= width {
+            continue;
+        }
+        let stride = (width - x).div_ceil(dx) * bpp;
+        let mut above: &[u8] = &[];
+        for row in (y..height).step_by(dy) {
+            let (line, tail) = rest.split_at_mut(stride + 1);
+            rest = tail;
+            let filter = line[0];
+            let line = &mut line[1..];
+            unfilter(filter, line, above, bpp)?;
+            for (col, pixel) in (x..width).step_by(dx).zip(line.chunks_exact(bpp)) {
+                let at = (row * width + col) * 4;
+                let rgba = rgba(pixel, colour, sample, palette, transparency)?;
+                pixels[at..at + 4].copy_from_slice(&rgba);
+            }
+            above = line;
+        }
+    }
+    Ok(Image {
+        width: width as u32,
+        height: height as u32,
+        pixels,
+    })
+}
+
+fn buffer(len: usize) -> Result<Vec<u8>, ImageError> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len).map_err(|_| TOO_LARGE)?;
+    bytes.resize(len, 0);
+    Ok(bytes)
+}
+
+fn word(bytes: &[u8]) -> usize {
+    u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize
+}
+
+fn chunk<'a>(bytes: &mut &'a [u8]) -> Result<(&'a [u8], &'a [u8]), ImageError> {
+    if bytes.len() < 12 || word(bytes) > bytes.len() - 12 {
+        return Err(Damaged("a PNG chunk that is cut short"));
+    }
+    let end = 8 + word(bytes);
+    let kind = &bytes[4..8];
+    if !kind.iter().all(u8::is_ascii_alphabetic) || checksum(&bytes[4..end]) != bytes[end..end + 4]
+    {
+        return Err(Damaged("an invalid PNG chunk or checksum"));
+    }
+    let data = &bytes[8..end];
+    *bytes = &bytes[end + 4..];
+    Ok((kind, data))
+}
+
+fn checksum(bytes: &[u8]) -> [u8; 4] {
+    let mut sum = 0xffff_ffffu32;
+    for byte in bytes {
+        sum ^= u32::from(*byte);
+        for _ in 0..8 {
+            let odd = sum & 1;
+            sum >>= 1;
+            if odd == 1 {
+                sum ^= 0xedb8_8320;
+            }
+        }
+    }
+    (!sum).to_be_bytes()
+}
+
+fn rgba(
+    pixel: &[u8],
+    colour: u8,
+    sample: usize,
+    palette: &[u8],
+    transparency: &[u8],
+) -> Result<[u8; 4], ImageError> {
+    let alpha = || {
+        // tRNS stores a 16-bit key even for an 8-bit image. Compare before
+        // stripping low bytes, including for colours that collapse to one RGB.
+        let clear = if sample == 2 {
+            transparency == pixel
+        } else {
+            transparency
+                .chunks_exact(2)
+                .map(|v| v[1])
+                .eq(pixel.iter().copied())
+        };
+        if clear { 0 } else { 255 }
+    };
+    let first = pixel[0];
+    Ok(match colour {
+        0 => [first, first, first, alpha()],
+        2 => [first, pixel[sample], pixel[2 * sample], alpha()],
+        3 => {
+            let index = usize::from(first);
+            let rgb = palette
+                .get(index * 3..index * 3 + 3)
+                .ok_or(Damaged("a PNG pixel outside its palette"))?;
+            [
+                rgb[0],
+                rgb[1],
+                rgb[2],
+                transparency.get(index).copied().unwrap_or(255),
+            ]
+        }
+        4 => [first, first, first, pixel[sample]],
+        _ => [first, pixel[sample], pixel[2 * sample], pixel[3 * sample]],
+    })
+}
+
+fn unfilter(filter: u8, line: &mut [u8], above: &[u8], bpp: usize) -> Result<(), ImageError> {
+    if filter == 0 {
+        return Ok(());
+    }
+    for x in 0..line.len() {
+        let left = if x >= bpp { line[x - bpp] } else { 0 };
+        let up = above.get(x).copied().unwrap_or(0);
+        let prediction = match filter {
+            1 => left,
+            2 => up,
+            3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
+            4 => {
+                let corner = if x >= bpp && !above.is_empty() {
+                    above[x - bpp]
+                } else {
+                    0
+                };
+                paeth(left, up, corner)
+            }
+            _ => return Err(Damaged("a PNG row with an unknown filter")),
+        };
+        line[x] = line[x].wrapping_add(prediction);
+    }
+    Ok(())
+}
+
+fn paeth(left: u8, up: u8, corner: u8) -> u8 {
+    let estimate = i32::from(left) + i32::from(up) - i32::from(corner);
+    let (to_left, to_up, to_corner) = (
+        (estimate - i32::from(left)).abs(),
+        (estimate - i32::from(up)).abs(),
+        (estimate - i32::from(corner)).abs(),
+    );
+    if to_left <= to_up && to_left <= to_corner {
+        left
+    } else if to_up <= to_corner {
+        up
+    } else {
+        corner
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TOO_LARGE, checksum, paeth};
+    use crate::{ImageError, decode};
+
+    #[test]
+    fn paeth_takes_the_upper_sample_when_it_is_nearest() {
+        assert_eq!(paeth(20, 100, 30), 100);
+    }
+
+    fn append(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        out.extend_from_slice(&checksum(&out[start..]));
+    }
+
+    fn picture(header: [u8; 13], transparency: &[u8], rows: &[u8]) -> Vec<u8> {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        append(&mut out, b"IHDR", &header);
+        if header[9] == 3 {
+            append(&mut out, b"PLTE", &[9, 8, 7, 6, 5, 4]);
+        }
+        if !transparency.is_empty() {
+            append(&mut out, b"tRNS", transparency);
+        }
+        let zipped = miniz_oxide::deflate::compress_to_vec_zlib(rows, 6);
+        for part in zipped.chunks(1) {
+            append(&mut out, b"IDAT", part);
+        }
+        append(&mut out, b"IEND", &[]);
+        out
+    }
+
+    const RGB: [u8; 13] = [0, 0, 0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0];
+
+    #[test]
+    fn a_png_is_read_across_single_byte_chunks() {
+        let bytes = picture(RGB, &[], &[0, 255, 0, 0, 0, 0, 255]);
+        let image = decode(&bytes).unwrap();
+        assert_eq!((image.width, image.height), (2, 1));
+        assert_eq!(image.pixels, [255, 0, 0, 255, 0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn adam7_skips_empty_passes_and_matches_the_entire_transparency_key() {
+        let mut header = RGB;
+        header[8] = 16;
+        header[12] = 1;
+        let key = [42, 1, 53, 2, 64, 3];
+        let rows = [0, 42, 1, 53, 2, 64, 3, 2, 42, 1, 53, 2, 64, 4];
+        let image = decode(&picture(header, &key, &rows)).unwrap();
+        assert_eq!(image.pixels, [42, 53, 64, 0, 42, 53, 64, 255]);
+        header[9] = 0;
+        let image = decode(&picture(header, &[9, 1], &[0, 9, 1, 4, 9, 2])).unwrap();
+        assert_eq!(image.pixels, [9, 9, 9, 0, 9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn grey_alpha_and_indexed_alpha_in_adam7_order() {
+        let mut header = [0, 0, 0, 3, 0, 0, 0, 1, 16, 4, 0, 0, 1];
+        // Passes 1, 4 and 6 visit columns 0, 2 and 1 respectively.
+        let rows = [0, 1, 255, 2, 255, 0, 5, 255, 6, 255, 0, 3, 255, 4, 255];
+        let image = decode(&picture(header, &[], &rows)).unwrap();
+        assert_eq!(image.pixels, [1, 1, 1, 2, 3, 3, 3, 4, 5, 5, 5, 6]);
+        header[8] = 8;
+        header[9] = 3;
+        let image = decode(&picture(header, &[32], &[0, 0, 0, 0, 0, 1])).unwrap();
+        assert_eq!(image.pixels, [9, 8, 7, 32, 6, 5, 4, 255, 9, 8, 7, 32]);
+    }
+
+    #[test]
+    fn rejects_truncation_bad_checksums_filters_and_wrong_inflated_sizes() {
+        let mut bytes = picture(RGB, &[], &[0; 7]);
+        for cut in 0..bytes.len() {
+            assert!(decode(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+        // Remove the last IDAT (one byte of the zlib checksum), keeping IEND.
+        bytes.drain(bytes.len() - 25..bytes.len() - 12);
+        assert!(decode(&bytes).is_err());
+        let mut corrupt = picture(RGB, &[], &[0; 7]);
+        corrupt[32] ^= 1;
+        assert!(decode(&corrupt).is_err());
+        for rows in [&[0; 6][..], &[0; 8], &[0; 4096], &[5; 7]] {
+            assert!(decode(&picture(RGB, &[], rows)).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_huge_or_invalid_headers_and_names_packed_samples() {
+        let mut header = RGB;
+        header[..8].copy_from_slice(&[0, 0, 255, 255, 0, 0, 255, 255]);
+        assert_eq!(decode(&picture(header, &[], &[])), Err(TOO_LARGE));
+        for (index, value) in [(8, 7), (9, 1), (10, 1), (11, 1), (12, 2)] {
+            header = RGB;
+            header[index] = value;
+            assert!(decode(&picture(header, &[], &[0; 7])).is_err());
+        }
+        header = RGB;
+        header[9] = 3;
+        header[8] = 16;
+        assert!(decode(&picture(header, &[], &[0; 5])).is_err());
+        header[8] = 4;
+        assert_eq!(
+            decode(&picture(header, &[], &[0; 2])),
+            Err(ImageError::NotSupported("a PNG with packed samples"))
+        );
+        assert_eq!(decode(b"not a picture"), Err(ImageError::UnknownFormat));
+    }
+}
