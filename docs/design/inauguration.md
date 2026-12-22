@@ -1414,7 +1414,12 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 `x86_64-unknown-none`. The harness reads a case of this piece in its kind 20.
 One case in ten of those drawn from the seed is read: 176,644 cases.
 
-All 176,644 cases run in the code of the guest with no difference, under QEMU.
+**This comparison has not run in the code of the guest**, for the reason given
+under the class names of a style: Rosetta on this Mac hangs on every freshly
+built program for x86_64. The object builds for the guest with the installed
+compiler and with the newer one. The loop of the harness was run on this Mac
+with the library it builds for this machine and the same file of 176,644 cases,
+and finds no difference.
 
 ```sh
 cargo test -p inuit-scene --test inauguration-fit -j 2 -- --nocapture
