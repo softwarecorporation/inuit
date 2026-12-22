@@ -757,11 +757,12 @@ in device pixels. For `radial`, the scene uses the centre and half the shorter
 side. Native 0.7 preserves `bg-gradient-radial` in the class list. Incomplete
 triples leave the ordinary background in place.
 
-For borderless fills, gradients, shadows, masks and pictures, Metal, Vulkan
+For fills, borders, gradients, shadows, masks and pictures, Metal, Vulkan
 and software round coverage to a byte, then truncate the product of coverage
 and source alpha divided by 255. Rounding only after the multiplication
 changes a single layer by at most one alpha step, but repeated layers make
-the error visible.
+the error visible. A border takes the difference between rounded outer and
+inner coverage. The fill uses the inner coverage, then the border paints over it.
 
 `shadowRadius`, signed `shadowOffsetX` and `shadowOffsetY`, and `shadowColor`
 produce a separate draw before the fill. The scene translates and expands its

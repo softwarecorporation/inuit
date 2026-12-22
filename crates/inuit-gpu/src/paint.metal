@@ -166,10 +166,13 @@ float4 rgba(uint color) {
 }
 
 // Software and Vulkan round coverage to a byte before truncating the alpha product.
-float4 covered(float4 colour, float strength) {
-    uint coverage = uint(strength * 255.0 + 0.5);
+float4 covered(float4 colour, uint coverage) {
     uint alpha = uint(colour.a * 255.0 + 0.5) * coverage / 255u;
     return float4(colour.rgb, float(alpha) / 255.0);
+}
+
+uint coverage_byte(float strength) {
+    return uint(strength * 255.0 + 0.5);
 }
 
 float4 gradient(float2 point, float4 segment, uint2 colours, uint kind) {
@@ -239,17 +242,17 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
             float t = clamp(0.5 - edge.x / (2.0 * blur), 0.0, 1.0);
             strength = t * t * (3.0 - 2.0 * t);
         }
-        return covered(rgba(in.colours.x), strength);
+        return covered(rgba(in.colours.x), coverage_byte(strength));
     }
     if (in.op == 1u || in.op == 4u) {
         float4 fill_colour = !plain && in.op == 4u ? gradient(pixel - in.rect.xy, in.segment, in.colours, in.kind) : rgba(in.color);
         float2 edge = rounded(pixel, in.rect, in.detail, mapping);
-        float fill = coverage_of(edge.x / edge.y);
+        uint fill = coverage_byte(coverage_of(edge.x / edge.y));
         if (in.border <= 0.0) return covered(fill_colour, fill);
         float4 edge_colour = rgba(in.extra);
-        float inset = coverage_of((edge.x + in.border) / edge.y);
-        float inner = fill_colour.a * inset;
-        float ring = edge_colour.a * (fill - inset);
+        uint inset = coverage_byte(coverage_of((edge.x + in.border) / edge.y));
+        float inner = covered(fill_colour, inset).a;
+        float ring = covered(edge_colour, fill - inset).a;
         float alpha = ring + inner * (1.0 - ring);
         float3 rgb = edge_colour.rgb * ring + fill_colour.rgb * inner * (1.0 - ring);
         return alpha > 0.0 ? float4(rgb / alpha, alpha) : float4(0.0);
@@ -259,13 +262,13 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
         float2 size = float2(masks.get_width(), masks.get_height());
         float2 texel = in.detail.xy + floor(pixel - in.rect.xy);
         float mask = masks.sample(nearest, (texel + 0.5) / size).r;
-        return covered(rgba(in.color), mask);
+        return covered(rgba(in.color), coverage_byte(mask));
     }
     float2 size = float2(pictures.get_width(), pictures.get_height());
     float2 within = (pixel - in.rect.xy) / in.rect.zw * in.detail.zw;
     float4 colour = pictures.sample(nearest, (floor(in.detail.xy + within) + 0.5) / size);
     float2 edge = rounded(pixel, in.rect, float4(in.border), mapping);
-    return covered(colour, coverage_of(edge.x / edge.y));
+    return covered(colour, coverage_byte(coverage_of(edge.x / edge.y)));
 }
 
 fragment float4 inuit_fragment(VertexOut in [[stage_in]],

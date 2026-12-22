@@ -104,19 +104,8 @@ pub fn round(value: f32) -> f32 {
 }
 
 /// The square root of `value`, for `value` of zero or more.
-///
-/// This is three steps of Newton's method after a first estimate taken from the
-/// bits of the float, so it needs no mathematics library.
 pub fn sqrt(value: f32) -> f32 {
-    if !(value > 0.0) {
-        return 0.0;
-    }
-    let bits = value.to_bits();
-    let first = f32::from_bits((bits >> 1).wrapping_add(0x1fbd_1df5));
-    let step = |guess: f32| (guess + value / guess) * 0.5;
-    let one = step(first);
-    let two = step(one);
-    step(two)
+    if value > 0.0 { libm::sqrtf(value) } else { 0.0 }
 }
 
 #[cfg(test)]
@@ -141,12 +130,15 @@ mod tests {
     }
 
     #[test]
-    fn sqrt_matches_the_hardware_result_to_within_one_part_in_a_million() {
-        for value in [0.0, 0.25, 2.0, 9.0, 0.5, 1e-4, 12345.0] {
-            let mine = sqrt(value);
-            let theirs = f32::sqrt(value);
-            assert!((mine - theirs).abs() <= theirs * 1e-6, "{value}: {mine} against {theirs}");
+    fn sqrt_rounds_like_hardware_at_border_and_exponent_boundaries() {
+        assert_eq!(sqrt(f32::from_bits(0x427b014a)).to_bits(), 0x40fd7d7f);
+        for exponent in 0..=254 {
+            for fraction in [0, 1, 0x3fffff, 0x7fffff] {
+                let value = f32::from_bits(exponent << 23 | fraction);
+                assert_eq!(sqrt(value).to_bits(), value.sqrt().to_bits(), "{value}");
+            }
         }
+        assert_eq!(sqrt(f32::INFINITY), f32::INFINITY);
         assert_eq!(sqrt(-1.0), 0.0);
     }
 }

@@ -1805,12 +1805,11 @@ as the measure of the part.
 
 In Rust, `inuit-paint-distance` is `unsafe extern "C" fn(px: usize, py: usize, rect: *const usize, radii: *const usize, out: *mut usize) -> usize`.
 
-**The root is Inuit's own.** The Rust does not take the exact square root here.
-It uses the `sqrt` of `inuit_core::math`: three steps of Newton's method after
-a first estimate taken from the bits of the number. The port uses the same
-estimate, written with the arithmetic in software. With the exact root instead
-the port differed from the Rust by one step on its first rectangle. The exact
-root is `inuit-soft-root` in `inaug/layout/soft.in`.
+**A rounding step can change the border.** The integer port uses
+`inuit-soft-root` in `inaug/layout/soft.in`. The Rust reference uses
+`libm::sqrtf`, with hardware instructions where available. For the
+squared distance `0x427b014a`, both produce `0x40fd7d7f`. Rounding each
+Newton step to 32 bits moved one byte of coverage between fill and border.
 
 **How it is checked.** The Rust's own functions are the measure. The cases are
 in [`paint.rs`](../../crates/inuit-soft/tests/common/paint.rs): the numbers at
@@ -1819,8 +1818,7 @@ three million patterns of bits from a fixed seed. The test compares 3,580,608
 distances and 3,000,028 coverages, and finds no difference in any result. It
 passes with the installed compiler and with the newer one. Without the library
 the test prints one line and passes. The port had one fault: a NaN was taken
-for a coverage of 255, where the Rust gives 0. A port that takes two steps of
-Newton's method instead of three fails on its first distance.
+for a coverage of 255, where the Rust gives 0.
 
 **In the code of the guest.**
 [`inauguration-paint-guest.rs`](../../crates/inuit-abi/tests/inauguration-paint-guest.rs)
@@ -1856,9 +1854,8 @@ The same two functions are written again in
 [`inaug/scene/edge.in`](../../inaug/scene/edge.in), with the type `f32` as the Rust has
 it: `inuit-edge-distance` and `inuit-edge-coverage`, bound by
 [`edge.rs`](../../crates/inuit-inaug/src/edge.rs). They take and give numbers
-of 32 bits through C. The square root is `inuit-math-sqrt` of `inaug/scene/math.in`,
-which the file imports: the estimate of Inuit and not the exact root, as the
-Rust uses.
+of 32 bits through C. `inuit-math-sqrt` in `inaug/scene/math.in` widens the
+input to `Float`, takes five Newton steps and rounds once to `f32`.
 
 **How it is checked.** [`inauguration-edge.rs`](../../crates/inuit-soft/tests/inauguration-edge.rs)
 calls both through C on the cases of `common/paint.rs`, with every number
@@ -1875,7 +1872,7 @@ runs kind 22 of the harness on the same cases. The harness checks that a NaN
 fits in 32 bits and that its magnitude exceeds infinity. Testing the unsigned
 word without masking its sign would accept any negative value as a NaN.
 On this Mac, whose processor is of Arm, `distance` gives
-`0x7fc00000` for an infinity less an infinity in the square root; the same
+`0x7fc00000` for an infinity less an infinity; the same
 Rust, built for x86_64 and run under Rosetta, gives `0xffc00000`, which is
 also what the code of the guest gives. So the harness accepts a NaN where the
 Rust gives one, and every other word must be the same.

@@ -480,3 +480,27 @@ Layout requested 1,359,628 bytes instead of 1,810,663, counting each
 allocation and the full new size of each reallocation. Peak resident memory
 ranges overlapped. The layout, draw records and software pixels matched on
 all eight inputs, including the keycap, panel and two subtitle lengths.
+
+## Software radial fills took half the CPU time
+
+Using `libm::sqrtf` in place of the approximate root and a second refinement
+halved the time to clear and paint a 256 × 256 opaque radial fill. Release
+code used `fsqrt` on the Mac and `sqrtss` on Linux. The linear control and
+the radial fills produced identical bytes before and after. In the separate
+eight-layer border test, only pixel (36, 4) changed, matching Mesa Vulkan.
+
+| CPU µs per frame, median [range] | Before | After |
+| --- | ---: | ---: |
+| Mac arm64, radial | 211 [209–245] | 103 [102–108] |
+| Mac arm64, linear | 82 [81–85] | 82 [81–88] |
+| Linux x86-64, radial | 1,206 [1,173–1,283] | 605 [600–642] |
+| Linux x86-64, linear | 478 [475–516] | 484 [471–525] |
+
+Compare the rounded-border fix with `9dbc9b4` on Mac and `71de9e3` on Linux.
+Use `inuit_soft::paint` with its default desktop edge path. Set rectangle and
+clip to `[0, 0, 256, 256]`, with one `EFFECT` draw and one gradient slot.
+Use colours `0xff4080ff` and `0x1242ffff`, centre (128, 128) and radius 182,
+or a line from (0, 0) to (256, 256). Clear the buffer to zero each frame.
+After ten warmups, divide thread CPU time for 120 frames by 120. Alternate
+the order of the two binaries over eleven pairs, checking the output outside
+the timed loop. This excludes layout, submission and display.

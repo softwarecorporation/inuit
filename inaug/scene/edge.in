@@ -10,9 +10,8 @@ import "./math.in";
 // of whole numbers, computes each sum, difference and product in that larger
 // number and rounds it to 32 bits again. So every result is the bit the Rust
 // gives, and each operation costs a score of instructions instead of one. The
-// square root is Inuit's own estimate of it, `inuit-math-sqrt` of
-// `inaug/scene/math.in`, which this file imports: three steps of Newton's method
-// after a first estimate taken from the bits, as the Rust uses. The same
+// square root in `inaug/scene/math.in` rounds only after the last step so a
+// half-byte of coverage goes to the same side as in software. The same
 // functions written with whole numbers alone are in `inaug/layout/paint.in`.
 //
 // Every function that takes numbers has a second one beside it, whose name

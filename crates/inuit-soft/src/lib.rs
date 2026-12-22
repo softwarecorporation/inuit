@@ -462,10 +462,7 @@ fn gradient(slot: &DrawRecord) -> impl Fn(f32, f32) -> u32 {
             let d2 = x * x + y * y;
             if d2 == 0.0 { return from; }
             if d2 >= divisor * divisor { return to; }
-            // A one-ulp error in the radius can tip alpha across a half byte.
-            // Refine in double precision before rounding to the shader's float.
-            let d = f64::from(sqrt(d2));
-            ((d + f64::from(d2) / d) * 0.5) as f32
+            sqrt(d2)
         } else {
             x * dx + y * dy
         };

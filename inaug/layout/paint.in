@@ -8,8 +8,7 @@ import "./fit.in";
 // result. A length is a number of 32 bits, which comes and goes as its bits.
 // The arithmetic is that of `inaug/layout/soft.in`, which this file imports through
 // `inaug/layout/fit.in` and the files it imports, so everything here is a whole number
-// and a guest without a graphics processor can run it. The square root is
-// Inuit's own estimate of it, as in the Rust, and not the exact one. The library of this
+// and a guest without a graphics processor can run it. The library of this
 // file holds every file of `inaug/` that is written with whole numbers alone.
 // Nothing is allocated.
 
@@ -66,33 +65,13 @@ fn inuit-paint-distance(px: Int, py: Int, rect: Int, radii: Int, out: Int) -> In
   let down-out = inuit-soft-larger(down, 0);
   let across-square = inuit-soft-times(across-out, across-out);
   let down-square = inuit-soft-times(down-out, down-out);
-  let outside = paint-estimate(inuit-soft-add(across-square, down-square));
+  let outside = inuit-soft-root(inuit-soft-add(across-square, down-square));
   // Inside the shrunk rectangle the distance is the smaller of the two, and
   // never above zero.
   let inside = inuit-soft-smaller(inuit-soft-larger(across, down), 0);
   let both = inuit-soft-add(outside, inside);
   out[0] = inuit-soft-take(both, radius);
   return 1;
-}
-
-// The square root of a number of zero or more, as Inuit's own `sqrt` gives it
-// in `inuit_core::math`: three steps of Newton's method after a first estimate
-// taken from the bits of the number. It is not the exact root, and `distance`
-// uses it, so the port uses it too. A number that is not above zero gives 0.
-fn paint-estimate(bits: Int) -> Int {
-  if paint-below(0, bits) == 1 {
-    let first = (bits >> 1) + 0x1fbd1df5;
-    let y = first;
-    let step = 0;
-    while step < 3 {
-      let quotient = inuit-soft-over(bits, y);
-      let sum = inuit-soft-add(y, quotient);
-      y = inuit-soft-times(sum, 0x3f000000);
-      step = step + 1;
-    }
-    return y;
-  }
-  return 0;
 }
 
 // The digits of a positive number below 256 as a whole number, as `as u32`

@@ -350,6 +350,11 @@ fn translucent_effects(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_g
         // At a half-pixel edge, an approximate length can round coverage to 127 instead of 128.
         let half_edge = DrawRecord { detail: [13.125 * scale; 4], ..DrawRecord::fill(rect, clip, 0xff408010) };
         errors += check("half edge", &[half_edge; 8]);
+        let bordered = DrawRecord {
+            detail: [8.1 * scale; 4], border: 0.5 * scale, extra: 0x12e9ff11,
+            ..DrawRecord::fill([1.75, 1.875, 37.125, 29.625].map(|n| n * scale), clip, 0xff240127)
+        };
+        errors += check("border", &[bordered; 8]);
         errors += check("image", &[DrawRecord { op: op::IMAGE, detail: [0., 0., 1., 1.], border: 8.25 * scale, ..draw }; 8]);
         errors += check("mask", &[DrawRecord { op: op::BLIT, ..DrawRecord::fill([4., 4., 1., 1.], clip, to) }; 8]);
         assert_eq!(errors, 0);

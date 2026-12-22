@@ -81,14 +81,20 @@ fn inuit-math-round-bits(value: Int) -> Int {
   return inuit-math-round(f32_from_bits(value)).to_bits();
 }
 
-// The square root of `value`, for `value` of zero or more. This is three steps
-// of Newton's method after a first estimate taken from the bits of the float.
+// Widen before estimating so even subnormal f32 inputs have a leading one.
+// Round only once, after the last Newton step, at the pixel boundary.
 fn inuit-math-sqrt(value: f32) -> f32 {
   if value > 0.0 {
-    let first = f32_from_bits((value.to_bits() >> 1) + 0x1fbd1df5);
-    let one = (first + value / first) * 0.5;
-    let two = (one + value / one) * 0.5;
-    return (two + value / two) * 0.5;
+    if value.to_bits() == 0x7f800000 { return value; }
+    let wide: Float = value;
+    let root = f64_from_bits((wide.to_bits() >> 1) + (1023 << 51));
+    let i = 0;
+    while i < 5 {
+      root = (root + wide / root) * 0.5;
+      i = i + 1;
+    }
+    let rounded: f32 = root;
+    return rounded;
   }
   return 0.0;
 }
