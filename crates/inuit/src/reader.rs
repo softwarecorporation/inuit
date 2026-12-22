@@ -109,9 +109,9 @@ impl Readers {
                 let id = previous.remove(&identity).filter(|_| keep).unwrap_or_else(|| { self.next += 1; self.next });
                 self.last.push(Entry { index, identity, keyed, id });
             };
-            if let Some(parts) = frame.reading_parts(index) {
-                for (i, part) in parts.iter().enumerate() {
-                    add(i, part.text.into(), part.link.map_or("", |link| link.event));
+            if let Some(groups) = frame.reading_groups(index) {
+                for (i, (_, group, text)) in groups.enumerate() {
+                    add(i, text.into(), group[0].link.map_or("", |link| link.event));
                 }
             } else {
                 add(0, super::label_of(&frame.screen, index), node.event);

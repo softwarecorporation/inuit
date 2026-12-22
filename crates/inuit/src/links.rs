@@ -1,6 +1,6 @@
 //! An anchor has one identity in reading order, but can occupy many visual cells.
 use crate::{Frame, Rect, boxed};
-use inuit_core::tree::Link;
+use inuit_core::tree::{Inline, Link};
 use serde_json::{Value, json};
 
 pub(super) fn event(link: &Link<'_>) -> Value {
@@ -57,22 +57,30 @@ impl<'a> Frame<'a> {
         })
     }
 
-    fn parts(&self, index: usize, project: impl Fn(Rect) -> Option<Rect>) -> Option<Vec<Part<'a>>> {
+    /// Row identity needs the same spoken groups as the reader, without paths or bounds.
+    pub(super) fn reading_groups(&self, index: usize) -> Option<impl Iterator<Item = (usize, &'a [Inline<'a>], &'a str)>> {
         let node = &self.screen.nodes[index];
         if !node.inline.iter().any(|r| r.link.is_some()) { return None; }
+        Some(node.inline.chunk_by(|a, b| a.link == b.link).scan(0, move |offset, group| {
+            let end = group.last()?.end;
+            let start = std::mem::replace(offset, end);
+            let text = group[0].link.and_then(|l| l.label).unwrap_or(&node.text[start..end]);
+            Some((start, group, text))
+        }))
+    }
+
+    fn parts(&self, index: usize, project: impl Fn(Rect) -> Option<Rect>) -> Option<Vec<Part<'a>>> {
+        let groups = self.reading_groups(index)?;
+        let node = &self.screen.nodes[index];
         let mut parts = Vec::new();
         let mut spans = Vec::with_capacity(node.inline.len());
-        let mut start = 0;
-        for group in node.inline.chunk_by(|a, b| a.link == b.link) {
-            let end = group.last()?.end;
+        for (start, group, text) in groups {
             let link = group[0].link;
             spans.resize(spans.len() + group.len(), parts.len());
             parts.push(Part {
                 path: link.map_or_else(|| format!("{}/#text:{start}", node.path), |l| l.path.to_owned()),
-                text: link.and_then(|l| l.label).unwrap_or(&node.text[start..end]),
-                link, focused: group[0].focused, rect: Rect::ZERO,
+                text, link, focused: group[0].focused, rect: Rect::ZERO,
             });
-            start = end;
         }
         let laid = &self.layout.nodes[index];
         let (x, y) = laid.text_origin;

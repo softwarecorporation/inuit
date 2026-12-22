@@ -736,6 +736,8 @@ keeps its place in reading order with a zero rectangle. The element tree
 still gives its full layout box. For inline links, clip each cell to the
 label and its ancestors before combining the visible cells. Otherwise a
 hidden line can widen the reported bounds of a shorter visible line.
+Row identity uses the same groups of inline spans, borrowing their labels
+and actions without building paths or measuring bounds a second time.
 
 ### Bounded effects
 
