@@ -901,6 +901,7 @@ it needs.
    SVG, then a bitmap (`sbix` PNG or JPEG, CBDT PNG or BGRA), before falling
    back to an outline. If the SVG names glyphs, even in its definitions,
    an absent ID cannot borrow the rest of the drawing.
+   A CBDT bitmap must fit its CBLC record. Equal offsets mean no bitmap.
    The atlas keeps the shaped advance and positions the picture
    relative to the baseline. When the host assembles a frame it gives
    each distinct colour glyph in use a picture page after the screen's own
