@@ -5,7 +5,7 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
 ## What it is
 
 - **One file format.** `.inui` uses the Crepus format. A `.crepus` template
-  renders unchanged, and React is an input, as it is in Crepuscularity. A
+  renders unchanged. [React](#react-input) has a separate `.jsx` reader. A
   template is made of parts, the way the web is: an `include` names a
   component in a file beside the template, and a tag that is not one of the
   tags of the format names one in a file of the same name, as
@@ -135,6 +135,55 @@ spare byte. PNG limits these buffers to 128 MiB. SVG needs four bytes per
 pixel plus another four per active opacity layer, XML and geometry storage,
 and scanline scratch. The noon icon fits at 721 × 721 on this Mac. These
 figures exclude the input file, stack and allocator overhead.
+
+## React input
+
+Give `inuit ir`, `render` or `window` a `.jsx` file and the default component's
+props as a JSON object. For example:
+
+```sh
+inuit render examples/react/rows.jsx --context examples/react/rows.json --tree rows.tree.json --snap rows.png
+```
+
+[Rows](examples/react/rows.jsx) defines `Row` beside the default function:
+
+```jsx
+function Row({ name, onClick }) {
+  return <button onClick={onClick}><span>{name}</span></button>;
+}
+```
+
+`<Row key={row.id} name={row.name} onClick={onPick} />` takes `onPick` from
+[the program data](examples/react/rows.json). Its value `"pick"` names the same
+action as `@click="pick"`. Pressing North sends one line to the program:
+
+```json
+{"event":"pick","key":"north","path":"screen/list/north","type":"event"}
+```
+
+The host calls `let screen = inuit_crepus::ReactScreen::parse(source)?;` once.
+It reads each action, for example `if event["event"] == "pick" { state["shown"] = json!(true); }`,
+then calls `screen.render(&state)?` once per new snapshot. Pass that View IR to
+`Host::frame` with the same `Fields` drawing context to keep keyboard focus.
+Changing only the data of an already lowered screen does not re-run JSX.
+Space receives View IR alone. No JavaScript runs on either side.
+
+Use named functions with a single JSX return, one `export default function`,
+`props.name` or `{ name, children }` parameters, plain text, `<>…</>`,
+object literals and spreads (last prop wins). [Card](examples/react/card.jsx)
+shows `children`, `className` with Crepus utilities and `style`. Styles accept
+`#RRGGBB` for `color` and `backgroundColor`, and nonnegative integer points
+for `width`, `height`, `padding`, `borderRadius` and `fontSize`.
+Use Crepus text tags, `div`, `view`, `group`, `section`, `list`, `scroll`,
+`hstack`, `vstack` and `button`. A boolean path can guard JSX with `&&`.
+`rows.map(row => <Row key={row.id} … />)` follows array order. Each key names
+one host root and must be unique among siblings. Use letters, digits, `_` or
+`-` for IDs, keys and actions.
+
+This subset excludes imports, hooks, classes as components, arbitrary calls,
+inline event functions, arithmetic, string escapes, entities and general CSS.
+The reader reports a line and column. Run `sh crates/inuit-crepus/tests/cli-react.sh target/debug/inuit`
+to compare both trees and PNGs with the paired Crepus templates.
 
 ## Design
 

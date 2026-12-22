@@ -1,0 +1,9 @@
+div #list flex flex-col
+  button #north @click="pick"
+    span
+      "North"
+  button #south @click="pick"
+    span
+      "South"
+  span #note
+    "Picked"

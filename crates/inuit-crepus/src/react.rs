@@ -1,0 +1,332 @@
+//! A host-side reader for pure function components. A render produces a
+//! complete snapshot, never an instruction to evaluate JavaScript later.
+mod parser;
+
+use crate::{LowerError, inuit};
+use crepuscularity_core::ast::{Element, EventHandler, Node, TextPart};
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+
+const LIMIT: usize = 48;
+type Result<T> = std::result::Result<T, LowerError>;
+type Props = Map<String, Value>;
+type Fields<'a> = Vec<(Option<&'a str>, Expr<'a>)>;
+
+/// A parsed `.jsx` module, reusable across program state changes.
+pub struct ReactScreen<'a> {
+    source: &'a str,
+    components: HashMap<&'a str, (Params<'a>, Jsx<'a>)>,
+    entry: &'a str,
+}
+
+enum Params<'a> {
+    All(&'a str),
+    Fields(Vec<&'a str>),
+}
+enum Expr<'a> {
+    Literal(Value),
+    Path(usize, &'a str),
+    Object(usize, Fields<'a>),
+}
+struct Jsx<'a> {
+    at: usize,
+    tag: &'a str,
+    props: Fields<'a>,
+    children: Vec<Child<'a>>,
+}
+enum Child<'a> {
+    Text(String),
+    Binding(usize, &'a str),
+    Element(Jsx<'a>),
+    If(usize, &'a str, Jsx<'a>),
+    Map(usize, &'a str, &'a str, Jsx<'a>),
+}
+
+fn error(source: &str, at: usize, what: impl std::fmt::Display) -> LowerError {
+    let prefix = &source[..at];
+    let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
+    let column = prefix
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count()
+        + 1;
+    LowerError::Template(format!("{line}:{column}: unsupported React {what}"))
+}
+
+/// Lower the default component with the fields of `context` as props.
+pub fn lower_react(source: &str, context: &Value) -> Result<String> {
+    ReactScreen::parse(source)?.render(context)
+}
+
+struct Scope<'a> {
+    source: &'a str,
+    vars: HashMap<&'a str, &'a Value>,
+    slot: Option<&'a str>,
+    children: &'a [Node],
+}
+
+impl Scope<'_> {
+    fn get(&self, at: usize, path: &str) -> Result<&Value> {
+        let mut parts = path.split('.');
+        let mut value = self.vars.get(parts.next().unwrap_or_default()).copied();
+        for field in parts {
+            value = value.and_then(|v| v.get(field));
+        }
+        value.ok_or_else(|| error(self.source, at, format!("unbound path {path}")))
+    }
+
+    fn props(&self, at: usize, fields: &Fields) -> Result<Props> {
+        let mut props = Props::new();
+        for (name, expr) in fields {
+            let value = match expr {
+                Expr::Literal(v) => v.clone(),
+                Expr::Path(at, path) => self.get(*at, path)?.clone(),
+                Expr::Object(at, fields) => Value::Object(self.props(*at, fields)?),
+            };
+            match (name, value) {
+                (Some(name), value) => {
+                    props.insert((*name).into(), value);
+                }
+                (None, Value::Object(values)) => props.extend(values),
+                _ => return Err(error(self.source, at, "spread of a non-object")),
+            }
+        }
+        Ok(props)
+    }
+}
+
+impl ReactScreen<'_> {
+    /// Resolve every binding for one snapshot and return Inuit View IR.
+    pub fn render(&self, context: &Value) -> Result<String> {
+        if !context.is_object() {
+            return Err(LowerError::Context(
+                "expected an object of React props".into(),
+            ));
+        }
+        let nodes = self.component(self.entry, context, &[], 0)?;
+        inuit::lower_nodes(&nodes, None)
+    }
+
+    fn component(
+        &self,
+        name: &str,
+        props: &Value,
+        children: &[Node],
+        depth: usize,
+    ) -> Result<Vec<Node>> {
+        let (params, body) = &self.components[name];
+        let mut vars = HashMap::new();
+        let slot_name;
+        let slot = match params {
+            Params::All(param) => {
+                vars.insert(*param, props);
+                slot_name = format!("{param}.children");
+                Some(slot_name.as_str())
+            }
+            Params::Fields(names) => {
+                for &name in names {
+                    if let Some(value) = props.get(name) {
+                        vars.insert(name, value);
+                    }
+                }
+                names.contains(&"children").then_some("children")
+            }
+        };
+        self.expand(
+            body,
+            &Scope {
+                source: self.source,
+                vars,
+                slot,
+                children,
+            },
+            depth,
+        )
+    }
+
+    fn expand(&self, jsx: &Jsx, scope: &Scope, depth: usize) -> Result<Vec<Node>> {
+        let fail = |what: &str| error(self.source, jsx.at, what);
+        if depth > LIMIT {
+            return Err(fail(&format!("recursive or deeply nested {}", jsx.tag)));
+        }
+        let mut props = scope.props(jsx.at, &jsx.props)?;
+        let key = props.remove("key");
+        let mut children = Vec::new();
+        for child in &jsx.children {
+            match child {
+                Child::Text(s) => children.push(text(s.clone())),
+                Child::Binding(_, path) if Some(*path) == scope.slot => {
+                    children.extend_from_slice(scope.children)
+                }
+                Child::Binding(at, path) => match scope.get(*at, path)? {
+                    Value::String(s) => children.push(text(s.clone())),
+                    Value::Number(n) => children.push(text(n.to_string())),
+                    Value::Bool(_) | Value::Null => (),
+                    _ => return Err(error(self.source, *at, format!("non-scalar child {path}"))),
+                },
+                Child::Element(body) => children.extend(self.expand(body, scope, depth + 1)?),
+                Child::If(at, path, body) => match scope.get(*at, path)? {
+                    Value::Bool(true) => children.extend(self.expand(body, scope, depth + 1)?),
+                    Value::Bool(false) => (),
+                    _ => {
+                        return Err(error(
+                            self.source,
+                            *at,
+                            format!("non-boolean condition {path}"),
+                        ));
+                    }
+                },
+                Child::Map(at, path, item, body) => {
+                    let rows = scope
+                        .get(*at, path)?
+                        .as_array()
+                        .ok_or_else(|| error(self.source, *at, format!("non-array {path}.map")))?;
+                    let mut row = Scope {
+                        vars: scope.vars.clone(),
+                        ..*scope
+                    };
+                    for value in rows {
+                        row.vars.insert(item, value);
+                        children.extend(self.expand(body, &row, depth + 1)?);
+                    }
+                }
+            }
+        }
+        let mut ids = HashSet::new();
+        for child in &children {
+            if let Node::Element(e) = child
+                && let Some(id) = &e.id
+                && !ids.insert(id)
+            {
+                return Err(fail(&format!("duplicate sibling key {id}")));
+            }
+        }
+        let mut nodes = if jsx.tag.is_empty() {
+            children
+        } else if self.components.contains_key(jsx.tag) {
+            self.component(jsx.tag, &Value::Object(props), &children, depth + 1)?
+        } else {
+            vec![Node::Element(
+                host(jsx.tag, props, children).map_err(|why| fail(&why))?,
+            )]
+        };
+        if let Some(key) = key {
+            let [Node::Element(root)] = nodes.as_mut_slice() else {
+                return Err(fail("key requires a single host root"));
+            };
+            let id = match key {
+                Value::String(s) => s,
+                Value::Number(n) => n.to_string(),
+                _ => return Err(fail("key must be a string or number")),
+            };
+            if !valid_id(&id) || root.id.as_ref().is_some_and(|old| *old != id) {
+                return Err(fail(&format!("invalid or conflicting key {id}")));
+            }
+            root.id = Some(id);
+        }
+        Ok(nodes)
+    }
+}
+
+fn text(s: String) -> Node {
+    Node::Text(vec![TextPart::Literal(s)])
+}
+
+fn valid_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result<Element, String> {
+    let is_text = inuit::TEXT_TAGS.contains(&tag);
+    if !is_text
+        && !matches!(
+            tag,
+            "div"
+                | "view"
+                | "group"
+                | "section"
+                | "list"
+                | "scroll"
+                | "hstack"
+                | "vstack"
+                | "button"
+        )
+    {
+        return Err(format!("tag or component {tag}"));
+    }
+    if is_text
+        && children
+            .iter()
+            .any(|c| matches!(c, Node::Element(e) if !inuit::TEXT_TAGS.contains(&e.tag.as_str())))
+    {
+        return Err(format!("non-text child of {tag}"));
+    }
+    let mut element = Element {
+        tag: tag.into(),
+        id: None,
+        classes: vec![],
+        conditional_classes: vec![],
+        event_handlers: vec![],
+        bindings: vec![],
+        animations: vec![],
+        children,
+    };
+    let style = props.remove("style");
+    for (name, value) in props {
+        match (name.as_str(), value) {
+            ("id", Value::String(id)) if valid_id(&id) => element.id = Some(id),
+            ("className", Value::String(classes))
+                if !classes.contains(['\n', '\r', '{', '}', '"', '\'', '=']) =>
+            {
+                element
+                    .classes
+                    .extend(classes.split_whitespace().map(str::to_owned))
+            }
+            ("onClick", Value::String(handler)) if tag == "button" && valid_id(&handler) => {
+                element.event_handlers.push(EventHandler {
+                    event: "click".into(),
+                    handler,
+                    modifiers: vec![],
+                    model_before_listener: None,
+                })
+            }
+            _ => return Err(format!("{tag} prop {name}")),
+        }
+    }
+    if let Some(style) = style {
+        let Value::Object(fields) = style else {
+            return Err("style must be an object".into());
+        };
+        for (name, value) in fields {
+            let class = match name.as_str() {
+                "width" | "height" | "padding" | "borderRadius" | "fontSize" if value.is_u64() => {
+                    let prefix = match name.as_str() {
+                        "width" => "w",
+                        "height" => "h",
+                        "padding" => "p",
+                        "borderRadius" => "rounded",
+                        _ => "text",
+                    };
+                    format!("{prefix}-[{value}px]")
+                }
+                "color" | "backgroundColor"
+                    if value.as_str().is_some_and(|s| {
+                        s.len() == 7
+                            && s.starts_with('#')
+                            && s[1..].bytes().all(|c| c.is_ascii_hexdigit())
+                    }) =>
+                {
+                    let prefix = if name == "color" { "text" } else { "bg" };
+                    format!("{prefix}-[{}]", value.as_str().unwrap_or_default())
+                }
+                _ => return Err(format!("style {name}: {value}")),
+            };
+            element.classes.push(class);
+        }
+    }
+    Ok(element)
+}

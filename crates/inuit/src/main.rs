@@ -1,7 +1,7 @@
-//! `inuit`: draws an `.inui` file in a window, or headlessly.
+//! `inuit`: draws a screen in a window, or headlessly.
 //!
 //! ```text
-//! inuit ir <file.inui> [--context <json>]
+//! inuit ir <file> [--context <json>] [--for-inuit]
 //! inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]
 //!             [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...
 //!             [--snap <png>] [--tree <json>] [--script <json>]
@@ -54,7 +54,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("render") => render(&args[1..]),
         Some("window") => window(&args[1..]),
         _ => Err(
-            "usage: inuit ir <file.inui> [--context <json>] [--for-inuit]\n\
+            "usage: inuit ir <file> [--context <json>] [--for-inuit]\n\
              inuit render <file> [--context <json>] [--width <pt>] [--height <pt>] [--scale <n>]\n\
              \x20            [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...\n\
              \x20            [--snap <png>] [--tree <json>] [--script <json>]\n\
@@ -65,20 +65,25 @@ fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn context(args: &[String]) -> Result<(Vec<u8>, Vec<String>), String> {
+struct Context {
+    bytes: Vec<u8>,
+    value: serde_json::Value,
+}
+
+fn context(args: &[String]) -> Result<(Context, Vec<String>), String> {
     match take(args, "--context")? {
         Some(options) => {
             let text = std::fs::read_to_string(&options.value).map_err(|error| format!("{}: {error}", options.value))?;
-            let _ = serde_json::from_str::<serde_json::Value>(&text).map_err(|error| format!("{}: {error}", options.value))?;
-            Ok((text.into_bytes(), options.rest))
+            let value = serde_json::from_str(&text).map_err(|error| format!("{}: {error}", options.value))?;
+            Ok((Context { bytes: text.into_bytes(), value }, options.rest))
         }
-        None => Ok((b"{}".to_vec(), args.to_vec())),
+        None => Ok((Context { bytes: b"{}".to_vec(), value: serde_json::json!({}) }, args.to_vec())),
     }
 }
 
-/// Prints the View IR that an `.inui` file lowers to.
+/// Prints View IR. JSX always uses the React reader.
 ///
-/// With `--for-inuit`, it is the View IR that Inuit's own lowering writes and
+/// For templates with `--for-inuit`, it is the View IR that Inuit's own lowering writes and
 /// its reader reads, which keeps parts of a screen that Crepuscularity's View IR
 /// leaves out. Without it, it is Crepuscularity's own.
 fn ir(args: &[String]) -> Result<(), String> {
@@ -86,25 +91,30 @@ fn ir(args: &[String]) -> Result<(), String> {
     let for_inuit = rest.iter().any(|arg| arg == "--for-inuit");
     let rest: Vec<String> = rest.into_iter().filter(|arg| arg != "--for-inuit").collect();
     let Some(file) = rest.first() else {
-        return Err("usage: inuit ir <file.inui> [--context <json>] [--for-inuit]".into());
+        return Err("usage: inuit ir <file> [--context <json>] [--for-inuit]".into());
     };
-    let ir = if for_inuit {
-        inuit_crepus::lower_for_inuit_at(file.as_ref()).map_err(|error| format!("{file}: {error}"))?
-    } else {
-        let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
-        let context: serde_json::Value = serde_json::from_slice(&context).map_err(|error| error.to_string())?;
-        inuit_crepus::lower(&source, &context).map_err(|error| format!("{file}: {error}"))?
-    };
+    let ir = lower_file(file, &context.value, for_inuit)?;
     println!("{ir}");
     Ok(())
 }
 
-/// Reads a screen: an `.inui` file is lowered with Inuit's lowering first,
-/// and anything else is read as View IR.
-fn read_ir(file: &str) -> Result<Vec<u8>, String> {
-    if file.ends_with(".inui") || file.ends_with(".crepus") {
-        let ir = inuit_crepus::lower_for_inuit_at(file.as_ref()).map_err(|error| format!("{file}: {error}"))?;
-        Ok(ir.into_bytes())
+fn lower_file(file: &str, context: &serde_json::Value, for_inuit: bool) -> Result<String, String> {
+    if file.ends_with(".jsx") {
+        let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+        inuit_crepus::lower_react(&source, context)
+    } else if for_inuit {
+        inuit_crepus::lower_for_inuit_at(file.as_ref())
+    } else {
+        let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+        inuit_crepus::lower(&source, context)
+    }
+    .map_err(|error| format!("{file}: {error}"))
+}
+
+/// Lower screen sources and read other files as View IR.
+fn read_ir(file: &str, context: &serde_json::Value) -> Result<Vec<u8>, String> {
+    if file.ends_with(".inui") || file.ends_with(".crepus") || file.ends_with(".jsx") {
+        lower_file(file, context, true).map(String::into_bytes)
     } else {
         std::fs::read(file).map_err(|error| format!("{file}: {error}"))
     }
@@ -128,7 +138,7 @@ fn number(args: &[String], name: &str, fallback: f32) -> Result<(f32, Vec<String
     }
 }
 
-fn read_screen(args: &[String], usage: &str) -> Result<(String, Vec<u8>, inuit::Host), String> {
+fn read_screen(args: &[String], context: &serde_json::Value, usage: &str) -> Result<(String, Vec<u8>, inuit::Host), String> {
     let (font, args) = flag(args, "--font")?;
     let (bold, args) = flag(&args, "--font-bold")?;
     let (mono, mut args) = flag(&args, "--mono")?;
@@ -138,7 +148,7 @@ fn read_screen(args: &[String], usage: &str) -> Result<(String, Vec<u8>, inuit::
         args = options.rest;
     }
     let file = args.into_iter().next().ok_or_else(|| usage.to_string())?;
-    let ir = read_ir(&file)?;
+    let ir = read_ir(&file, context)?;
     let (font, index) = load_font(font)?;
     let mut host = inuit::Host::new(font, index)?;
     if let Some(path) = &bold {
@@ -170,9 +180,9 @@ fn render(args: &[String]) -> Result<(), String> {
     let (width, args) = number(&args, "--width", 390.0)?;
     let (height, args) = number(&args, "--height", 844.0)?;
     let (scale, args) = number(&args, "--scale", 2.0)?;
-    let (file, ir, mut host) = read_screen(&args, "usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]... [--snap <png>] [--tree <json>] [--script <json>] [--after <png>] [--after-tree <json>]")?;
+    let (file, ir, mut host) = read_screen(&args, &context.value, "usage: inuit render <file> [--context <json>] [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]... [--snap <png>] [--tree <json>] [--script <json>] [--after <png>] [--after-tree <json>]")?;
     let mut bound;
-    let mut frame = host.frame(&ir, &context, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
+    let mut frame = host.frame(&ir, &context.bytes, width, height, scale).map_err(|error| format!("{file}: {error}"))?;
     eprintln!(
         "inuit: {} nodes, {} drawing records, {} warnings",
         frame.screen.nodes.len(),
@@ -185,7 +195,7 @@ fn render(args: &[String]) -> Result<(), String> {
     if let Some(path) = tree {
         save_tree(&frame, &path)?;
     }
-    let mut context: serde_json::Value = serde_json::from_slice(&context).map_err(|error| format!("the context is not valid JSON: {error}"))?;
+    let mut context = context.value;
     let mut fields = inuit::Fields::new();
     let mut pointer = inuit::PressScript::default();
     let mut redrawn = false;
@@ -292,10 +302,10 @@ fn window(args: &[String]) -> Result<(), String> {
     let (context, args) = context(args)?;
     let (width, args) = number(&args, "--width", 390.0)?;
     let (height, args) = number(&args, "--height", 844.0)?;
-    let (file, ir, host) = read_screen(&args, "usage: inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...")?;
+    let (file, ir, host) = read_screen(&args, &context.value, "usage: inuit window <file> [--context <json>] [--width <pt>] [--height <pt>] [--font <file>] [--font-bold <file>] [--mono <file>] [--fallback <file>]...")?;
     let path = std::path::Path::new(&file);
     let title = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| file.to_string());
-    inuit::show_in_window(host, ir, context, (width, height), title)
+    inuit::show_in_window(host, ir, context.bytes, (width, height), title)
 }
 
 #[cfg(not(target_os = "macos"))]

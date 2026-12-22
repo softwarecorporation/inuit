@@ -33,7 +33,7 @@ use serde_json::{json, Value};
 use crate::LowerError;
 
 /// The tags whose content is text.
-const TEXT_TAGS: &[&str] = &[
+pub(crate) const TEXT_TAGS: &[&str] = &[
     "span", "text", "p", "label", "caption", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b",
     "em", "i", "u", "s", "small", "mark", "code", "q", "abbr", "cite", "sub", "sup", "kbd", "a",
 ];
@@ -82,11 +82,15 @@ pub fn lower_for_inuit_at(path: &Path) -> Result<String, LowerError> {
 
 fn lower_from(source: &str, file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
     let nodes = crepuscularity_core::parser::parse_template(source).map_err(|error| LowerError::Template(error.to_string()))?;
+    lower_nodes(&nodes, file)
+}
+
+pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
     let mut lower = match file {
         Some((dir, file)) => Lower { oracle: HashMap::new(), dir: Some(dir), open: vec![file] },
         None => Lower { oracle: HashMap::new(), dir: None, open: Vec::new() },
     };
-    let root = lower.nodes(&nodes)?;
+    let root = lower.nodes(nodes)?;
     Ok(json!({ "version": IR_VERSION, "producer": "inuit-crepus", "root": root }).to_string())
 }
 
