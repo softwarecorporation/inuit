@@ -8,11 +8,11 @@ fn inuit-color-alpha(color: Int) -> Int {
   return color & 255;
 }
 
-// The Mac needs the aligned word containing the byte, as in edit.in. The
-// two libraries must name their readers differently when linked together.
+// Reads one byte, and nothing beside it, so that a colour may end anywhere in
+// the memory its caller lends. The two libraries must name their readers
+// differently when linked together.
 fn color-byte-at(p: Int) -> Int {
-  let word = p - (p & 7);
-  return (word[0] >> ((p & 7) * 8)) & 255;
+  return load8(p);
 }
 
 // Reads #rgb, #rgba, #rrggbb, #rrggbbaa or transparent, in either case.

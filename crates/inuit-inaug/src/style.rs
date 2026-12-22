@@ -13,10 +13,9 @@
 /// # Safety
 ///
 /// Lend the class as `len` readable bytes at `text`, two writable words at
-/// `out` and `room` writable words of eight bytes at `work`. A byte is read
-/// from the word of eight bytes that holds it, so the class lies in a block
-/// that begins at a multiple of eight bytes and is not shorter than its last
-/// word.
+/// `out` and `room` writable words of eight bytes at `work`. The class is read
+/// one byte at a time, so nothing beyond its `len` bytes is read, wherever it
+/// ends.
 pub type ReadClass = unsafe extern "C" fn(
     text: *const u8,
     len: usize,
@@ -153,17 +152,13 @@ const WORK: usize = 8;
 
 impl Style {
     /// Reads `class` as the reader `read` does, and gives the two words it
-    /// wrote. Gives `None` when the class names nothing of that kind, when it
-    /// is too long to be lent, or when the reader needs more room than it is
-    /// lent. In the last two cases the Rust gives the same answer.
+    /// wrote. Gives `None` when the class names nothing of that kind or when
+    /// the reader needs more room than it is lent. In the second case the Rust
+    /// gives the same answer.
     fn read(&self, read: ReadClass, class: &str) -> Option<[usize; 2]> {
-        // A reader reads a byte through the word of eight bytes that holds it,
-        // so the class is lent in words of its own.
-        let mut room = [0usize; 8];
-        let (text, len) = crate::lend(class, &mut room)?;
         let (mut out, mut work) = ([0usize; 2], [0usize; WORK]);
-        // SAFETY: the reader is lent the class in `room`, two words and the words of `work`.
-        let code = unsafe { read(text, len, out.as_mut_ptr(), work.as_mut_ptr(), work.len()) };
+        // SAFETY: the reader is lent the class, two words and the words of `work`, and it reads no byte beyond the class.
+        let code = unsafe { read(class.as_ptr(), class.len(), out.as_mut_ptr(), work.as_mut_ptr(), work.len()) };
         (code == 1).then_some(out)
     }
 
@@ -204,30 +199,23 @@ impl Style {
     }
 
     /// The gaps across and along the main axis of a stack, as `stack_gaps`
-    /// does in the Rust. Gives `None` when the classes are too many or too
-    /// long to be lent, or when the reader needs more room than it is lent.
+    /// does in the Rust. Gives `None` when there are more than 48 classes, or
+    /// when the reader needs more room than it is lent.
     pub fn stack_gaps_of(&self, classes: &[&str], spacing: f32, scale: f32) -> Option<(f32, f32)> {
-        // Every class is lent in words of its own, the first where the last
-        // word of the one before ends.
-        const ROOM: usize = 48;
-        let words = |class: &str| class.len().div_ceil(core::mem::size_of::<usize>());
-        if classes.len() > ROOM || classes.iter().map(|class| words(class)).sum::<usize>() > ROOM {
+        // Every class is lent as a pair of words: where its bytes lie and how
+        // many they are.
+        const MOST: usize = 48;
+        if classes.len() > MOST {
             return None;
         }
-        let mut room = [0usize; ROOM];
-        let mut lent = [(0usize, 0usize); ROOM];
-        let mut next = 0;
+        let mut lent = [(0usize, 0usize); MOST];
         for (class, place) in classes.iter().zip(&mut lent) {
-            let Some((text, len)) = crate::lend(class, &mut room[next..]) else {
-                return None;
-            };
-            *place = (text as usize, len);
-            next += words(class);
+            *place = (class.as_ptr() as usize, class.len());
         }
         // The reader writes the gap of one class to a third word before it
         // keeps it, so three words are lent, and not two.
         let (mut out, mut work) = ([0usize; 3], [0usize; WORK]);
-        // SAFETY: the function is lent as many pairs of words as there are classes, each naming a class lent in `room`, two words and the words of `work`.
+        // SAFETY: the function is lent as many pairs of words as there are classes, each naming the bytes of a class, three words and the words of `work`.
         let code = unsafe {
             (self.stack_gaps)(
                 lent.as_ptr().cast(),
