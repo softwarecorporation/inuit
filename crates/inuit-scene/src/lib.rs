@@ -954,7 +954,7 @@ fn emit<'a, const VIEWPORT: bool>(
                         let source = reversed.start + (reversed.end - index - 1);
                         glyph = &text.glyphs[source];
                         let cell = laid.plain_cells.partition_point(|c| c.glyph_end <= source);
-                        ink = node.inline[laid.plain_cells[cell].span].color;
+                        if let Some(s) = node.inline.get(laid.plain_cells[cell].span) { ink = s.color; }
                     } else if !node.inline.is_empty() && text.cells().is_empty()
                         && let Some(byte) = cells.peek().map(|c| c.start).or_else(|| plain.next().map(|(byte, _)| byte)) {
                         while spans.peek().is_some_and(|s| s.end <= byte) { spans.next(); }

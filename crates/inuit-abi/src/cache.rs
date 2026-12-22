@@ -336,10 +336,12 @@ fn restore<'a, 'b: 'a>(
             && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
                 && inputs(node) == (Node { caret: node.caret, ..was.input })))
         {
-            // Fields, focused links, composition and RTL paint order need this frame's cells.
-            if !node.multiline && node.caret == was.input.caret && !node.inline.iter().any(|run| run.focused)
-                && (node.inline.is_empty() || !(node.text.contains("ff") || node.text.contains("fi") || node.text.contains("fl")
-                    || (!node.text.is_ascii() && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}' | 'א'..='ת'))))) { continue; }
+            if !node.multiline && node.caret == was.input.caret && !node.inline.iter().any(|run| run.focused) {
+                // Even without focus, the clamp marker needs a cell outside the links.
+                if node.inline.is_empty() || !(node.style.line_clamp != 0
+                    || node.text.contains("ff") || node.text.contains("fi") || node.text.contains("fl")
+                    || (!node.text.is_ascii() && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}' | 'א'..='ת')))) { continue; }
+            }
             memo[i].invalidate_caret();
         } else {
             memo[i] = Memo::default();

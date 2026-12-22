@@ -6,20 +6,24 @@ use inuit_text::{Face, SingleFace, layout_styled};
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn mixed_inline_labels_keep_span_colours_in_both_directions() {
     for spacing in [0, 2] {
-        check_inline_labels(spacing, false);
-        check_inline_labels(spacing, true);
+        check_inline_labels(spacing, None);
+        check_inline_labels(spacing, Some((30, 0)));
+        check_inline_labels(spacing, Some((30, 1)));
+        check_inline_labels(spacing, Some((18, 2)));
+        check_inline_labels(spacing, Some((12, 1)));
     }
 }
 
-fn check_inline_labels(spacing: u8, wrapped: bool) {
+fn check_inline_labels(spacing: u8, clamp: Option<(u32, u32)>) {
     use inuit_abi::{OK, RenderCache, RenderReport, RenderRequest, inuit_render, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let font = std::fs::read(path).unwrap();
     let mut host = inuit::Host::new(font.clone(), 0).unwrap();
     let mut style = serde_json::json!({"id":"route","fontSize":12,"letterSpacing":spacing});
-    if wrapped {
-        style["width"] = 30.into();
+    if let Some((width, lines)) = clamp {
+        style["width"] = width.into();
         style["lineHeight"] = 14.into();
+        if lines > 0 { style["lineClamp"] = lines.into(); }
     }
     let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":style,"parts":[
         {"kind":"expr","value":"a","link":"one","onClick":"/one"},
@@ -30,6 +34,12 @@ fn check_inline_labels(spacing: u8, wrapped: bool) {
     let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
     let mut retained = vec![0; 300 * 100 * 4];
     let mut direct = vec![0; retained.len()];
+    let marker = if clamp == Some((12, 1)) {
+        // DejaVu's ellipsis is exactly one em. No hidden link may colour
+        // or underline it, including when that link has focus.
+        let label = r#"{"version":7,"root":[{"kind":"text","content":"…","style":{"fontSize":12,"lineHeight":14}}]}"#;
+        Some(inuit::software(&host.frame(label.as_bytes(), b"{}", 300., 100., 1.).unwrap()))
+    } else { None };
     let focus = ["", "one", "two", "", ""];
     for text in ["AV אב", "אב AV", "A א B", "אבגד", "אב גד", "אבגד אבגד", "fi אב five", "א five", "אב five", "אב fly",
         "אב five  גד", "fi אב  five", "five", "Plain text", "AVA"] {
@@ -42,6 +52,7 @@ fn check_inline_labels(spacing: u8, wrapped: bool) {
             let frame = host.frame(ir, data.as_bytes(), 300., 100., 1.).unwrap();
             assert_eq!(frame.screen.nodes[1].inline.iter().any(|s| s.focused), !key.is_empty());
             let expected = inuit::software(&frame);
+            if let Some(marker) = &marker { assert!(&expected == marker, "marker only: {data}"); }
             let mut req = RenderRequest {
                 view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
                 context: data.as_ptr(), context_len: data.len() as u32,
@@ -52,11 +63,11 @@ fn check_inline_labels(spacing: u8, wrapped: bool) {
             let mut report = RenderReport::default();
             // SAFETY: buffers are disjoint; only the retained pixels and cache survive edits.
             assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
-            assert!(direct == expected, "fresh wrapped={wrapped} spacing={spacing} {data}");
+            assert!(direct == expected, "fresh clamp={clamp:?} spacing={spacing} {data}");
             scratch.fill(0xa5);
             req.pixels = retained.as_mut_ptr();
             assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
-            assert!(retained == expected, "cached wrapped={wrapped} spacing={spacing} {data}");
+            assert!(retained == expected, "cached clamp={clamp:?} spacing={spacing} {data}");
             if step != 0 { assert_eq!(cache.measured, 0, "focus or replay: {data}"); }
         }
     }

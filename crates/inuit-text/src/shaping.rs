@@ -686,22 +686,24 @@ fn place<'a>(
                 for cell in &mut cells[cell_start..] {
                     cell.glyph_end += count;
                 }
-                if track {
-                    cells.insert(
-                        cell_start,
-                        super::Cell {
-                            start: text.len(),
-                            end: text.len(),
-                            glyph_end: line_start + count,
-                            span: spans.len(),
-                            level: 1,
-                            left: -marker,
-                            right: 0.,
-                            top,
-                            bottom: top + line_height,
-                        },
-                    );
-                }
+            }
+            // If only the marker fits, an empty cell list would make focus
+            // replay it as the first hidden letter of the link.
+            if track && (rtl || (cells.is_empty() && !spans.is_empty())) {
+                cells.insert(
+                    cell_start,
+                    super::Cell {
+                        start: text.len(),
+                        end: text.len(),
+                        glyph_end: line_start + count,
+                        span: spans.len(),
+                        level: u8::from(rtl),
+                        left: start,
+                        right: start + marker,
+                        top,
+                        bottom: top + line_height,
+                    },
+                );
             }
         }
         widest = widest.max(width);

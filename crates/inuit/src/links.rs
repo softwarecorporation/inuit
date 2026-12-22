@@ -64,7 +64,9 @@ impl<'a> Frame<'a> {
         let laid = &self.layout.nodes[index];
         let (x, y) = laid.text_origin;
         for c in laid.cells() {
-            let rect = &mut parts[spans[c.span]].rect;
+            // The clamp marker belongs to the paragraph, not a source span.
+            let Some(&part) = spans.get(c.span) else { continue };
+            let rect = &mut parts[part].rect;
             let cell = Rect::new(x + c.left, y + c.top, c.right - c.left, c.bottom - c.top);
             if cell.is_empty() { continue; }
             if rect.is_empty() { *rect = cell; continue; }

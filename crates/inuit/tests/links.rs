@@ -8,6 +8,29 @@ const INDENT: &str = include_str!("../../../examples/inline/links.inui");
 const MARKUP: &str = include_str!("../../../examples/inline/links-html.inui");
 
 #[test]
+fn a_clamp_marker_has_no_link_or_reader_bounds() {
+    let face = inuit_text::Face::new(FONT, 0, 400).unwrap();
+    let width = face.advance(face.glyph('…')) * 16.;
+    let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{"id":"route",
+        "width":width,"fontSize":16,"lineHeight":20,"lineClamp":1},"parts":[
+        {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+        {"kind":"expr","value":"b","link":"two","onClick":"/two"}]}]}).to_string();
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    for first in ["West", "אבגד"] {
+        let data = serde_json::json!({"a":first,"b":"East"}).to_string();
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 128., 32., 1.).unwrap();
+        let laid = frame.layout.nodes[frame.screen.find("route").unwrap() as usize];
+        assert_eq!(laid.text.unwrap().glyphs.len(), 1);
+        assert_eq!(laid.text.unwrap().glyphs[0].glyph, face.glyph('…'));
+        let tree = tree_json(&frame);
+        let links = tree["accessibility"].as_array().unwrap();
+        assert_eq!(links.len(), 2);
+        assert!(links.iter().all(|link| link["rect"][2].as_f64() == Some(0.)), "{links:?}");
+        assert_eq!(tap_line(&frame, width / 2., 10., Value::Null)["hit"], false);
+    }
+}
+
+#[test]
 fn every_piece_of_the_guide_and_both_sides_of_east_west_answer() {
     for source in [INDENT, MARKUP] {
         let ir = inuit_crepus::lower_for_inuit(source).unwrap();

@@ -767,7 +767,8 @@ for vowel points and dots, but do not substitute alternate letters or ligatures.
 [Single-line fields](crates/inuit-abi/tests/field.rs) can also mix unmarked
 Hebrew words and ASCII words separated by spaces, as in `A א B`.
 Inline labels can mix unmarked Hebrew letters, ASCII letters and spaces
-across lines. Truncated labels keep source order. Space places zero-advance
+across lines. An ellipsis appears at the reading end of the last visible
+line, outside the links. Space places zero-advance
 marks using the font's mark-to-base and adjacent mark-to-mark anchors.
 Space draws `e` plus a combining acute as `é` when the font has that glyph,
 even if it also has a separate accent. [Selection and inline colours](crates/inuit-abi/tests/cache.rs)

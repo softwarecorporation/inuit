@@ -1177,8 +1177,9 @@ with sorted keys and a new `id` for each change.
   still stop halfway through the pair. Inline labels can mix
   unmarked Hebrew letters, ASCII letters and spaces with or without pairs.
   The guest moves the ink and focus underlines together, keeping span colours
-  in source order. Each wrapped line uses the paragraph direction. Truncated
-  labels still lack this visual ordering. For single-line fields with unmarked
+  in source order. Each wrapped line uses the paragraph direction. The ellipsis
+  takes the parent colour and no underline, even when it is all that fits.
+  For single-line fields with unmarked
   Hebrew and ASCII words separated by spaces, the guest reorders the caret cells
   by run. A space between unlike scripts follows the paragraph direction.
   Each cell keeps its source byte range for clicks and selections, including
