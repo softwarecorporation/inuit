@@ -164,8 +164,21 @@ impl Fields {
     /// from every input when the point is on none or on one that is bound to
     /// nothing. Says whether the focus changed, so the caller knows to draw.
     pub fn focus(&mut self, frame: &Frame<'_>, x: f32, y: f32) -> bool {
-        let hit = frame.hit(x, y).and_then(|index| frame.screen.node(index));
-        self.tap(hit)
+        let Some(index) = frame.hit(x, y) else { return self.tap(None) };
+        let changed = self.tap(frame.screen.node(index));
+        let Some((_, stops)) = frame.input_stops.iter().find(|(id, _)| *id == index) else { return changed };
+        let x = x - frame.layout.nodes[index as usize].text_origin.0;
+        // A tap on the field's padding only focuses it.
+        if x < 0. || stops.iter().all(|stop| stop.x < x) { return changed; }
+        if let Some(field) = &mut self.focused
+            && field.text == frame.screen.nodes[index as usize].text
+            && let Some(stop) = stops.iter().min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+            && field.selection != Selection::at(stop.byte)
+        {
+            field.selection = Selection::at(stop.byte);
+            return true;
+        }
+        changed
     }
 
     pub(crate) fn tap(&mut self, hit: Option<&inuit_core::Node<'_>>) -> bool {
@@ -249,7 +262,11 @@ impl Fields {
             Input::Key(Key::Delete) => self.edit(|field, scratch| edit::delete_forward(field, scratch))?,
             Input::Key(Key::Move { to, extend }) => {
                 let field = Field { text: &focused.text, selection: focused.selection };
-                focused.selection = edit::move_caret(&field, *to, *extend).selection;
+                focused.selection = if !field.text.is_ascii() && matches!(to, Move::Backward | Move::Forward) {
+                    edit::move_visual(&field, *to, *extend, &inuit_text::shaping::visual_bytes(field.text)).selection
+                } else {
+                    edit::move_caret(&field, *to, *extend).selection
+                };
             }
             Input::Key(Key::SelectAll) => {
                 let field = Field { text: &focused.text, selection: focused.selection };

@@ -144,6 +144,22 @@ pub fn move_caret<'a>(field: &Field<'a>, to: Move, extend: bool) -> Field<'a> {
     Field { text, selection: Selection { caret: to_at, anchor } }
 }
 
+/// Move between UTF-8 grapheme boundaries supplied in left-to-right screen
+/// order. The guest without a shaped line continues to use `move_caret`.
+pub fn move_visual<'a>(field: &Field<'a>, to: Move, extend: bool, stops: &[usize]) -> Field<'a> {
+    let Some(i) = stops.iter().position(|&at| at == field.selection.caret) else {
+        return move_caret(field, to, extend);
+    };
+    let next = match to {
+        Move::Backward => i.saturating_sub(1),
+        Move::Forward => (i + 1).min(stops.len() - 1),
+        Move::Start | Move::End => return move_caret(field, to, extend),
+    };
+    let caret = boundary(field.text, stops[next]);
+    let anchor = if extend { boundary(field.text, field.selection.anchor) } else { caret };
+    Field { text: field.text, selection: Selection { caret, anchor } }
+}
+
 /// Selects all the text: the anchor at the start and the caret at the end.
 pub fn select_all<'a>(field: &Field<'a>) -> Field<'a> {
     Field { text: field.text, selection: Selection { caret: field.text.len(), anchor: 0 } }

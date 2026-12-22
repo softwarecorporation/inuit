@@ -22,13 +22,15 @@ whose licence is none of the four would be listed at the end.
 | `bitflags` | 2.13.2 | MIT OR Apache-2.0 | through objc2-metal |
 | `block-buffer` | 0.12.3 | MIT OR Apache-2.0 | through digest |
 | `block2` | 0.6.2 | MIT | inuit-ios |
+| `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | through harfrust |
+| `bytemuck_derive` | 1.12.1 | Zlib OR Apache-2.0 OR MIT | through bytemuck |
 | `caseless` | 0.2.2 | MIT | through crepuscularity-core |
 | `cc` | 1.15.0 | MIT OR Apache-2.0 | through stacker |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | through jni |
 | `cfg_aliases` | 0.2.2 | MIT | through naga |
 | `codespan-reporting` | 0.11.1 | Apache-2.0 | through naga |
 | `const-oid` | 0.10.3 | Apache-2.0 OR MIT | through digest |
-| `core_maths` | 0.1.1 | MIT | through ttf-parser |
+| `core_maths` | 0.1.1 | MIT | through harfrust |
 | `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 | through sha2 |
 | `crepuscularity-colors` | 0.1.0 | ISC | through crepuscularity-core |
 | `crepuscularity-core` | 0.6.1 | ISC | inuit-crepus |
@@ -38,6 +40,8 @@ whose licence is none of the four would be listed at the end.
 | `dispatch2` | 0.3.1 | Zlib OR Apache-2.0 OR MIT | inuit-gpu |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | through indexmap |
 | `find-msvc-tools` | 0.1.18 | MIT OR Apache-2.0 | through cc |
+| `font-types` | 0.12.7 | MIT OR Apache-2.0 | through read-fonts |
+| `harfrust` | 0.12.0 | MIT | inuit-text |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | through indexmap |
 | `heck` | 0.5.0 | MIT OR Apache-2.0 | through strum_macros |
 | `hybrid-array` | 0.4.16 | MIT OR Apache-2.0 | through block-buffer |
@@ -70,14 +74,16 @@ whose licence is none of the four would be listed at the end.
 | `objc2-quartz-core` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-ios |
 | `objc2-ui-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-ios |
 | `object` | 0.39.1 | Apache-2.0 OR MIT | through ar_archive_writer |
+| `once_cell` | 1.21.4 | MIT OR Apache-2.0 | through read-fonts |
 | `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT | through tracing |
 | `pp-rs` | 0.2.1 | BSD-3-Clause | through naga |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | through jni-macros |
 | `psm` | 0.1.32 | MIT OR Apache-2.0 | through stacker |
 | `quote` | 1.0.47 | MIT OR Apache-2.0 | through jni-macros |
+| `read-fonts` | 0.41.0 | MIT OR Apache-2.0 | through harfrust |
 | `rustc-hash` | 1.1.0 | Apache-2.0/MIT | through naga |
 | `rustc_version` | 0.4.1 | MIT OR Apache-2.0 | through jni-macros |
-| `rustversion` | 1.0.23 | MIT OR Apache-2.0 | through strum_macros |
+| `rustversion` | 1.0.23 | MIT OR Apache-2.0 | through bytemuck |
 | `semver` | 1.0.28 | MIT OR Apache-2.0 | through rustc_version |
 | `serde` | 1.0.230 | MIT OR Apache-2.0 | through miniz_oxide |
 | `serde_core` | 1.0.230 | MIT OR Apache-2.0 | through serde_json |
@@ -88,6 +94,7 @@ whose licence is none of the four would be listed at the end.
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 | through cc |
 | `simd_cesu8` | 1.2.1 | Apache-2.0 OR MIT | through jni |
 | `simdutf8` | 0.1.5 | MIT OR Apache-2.0 | through simd_cesu8 |
+| `smallvec` | 1.16.7 | MIT OR Apache-2.0 | through harfrust |
 | `spirv` | 0.3.0+sdk-1.3.268.0 | Apache-2.0 | through naga |
 | `stacker` | 0.1.25 | MIT OR Apache-2.0 | through crepuscularity-core |
 | `strum` | 0.26.3 | MIT | through naga |
@@ -106,8 +113,11 @@ whose licence is none of the four would be listed at the end.
 | `tracing-core` | 0.1.37 | MIT | through tracing |
 | `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | inuit-text |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | through hybrid-array |
+| `unicode-bidi` | 0.3.18 | MIT OR Apache-2.0 | inuit-text |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | through proc-macro2 |
 | `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | through crepuscularity-core |
+| `unicode-script` | 0.5.9 | MIT OR Apache-2.0 | inuit-text |
+| `unicode-segmentation` | 1.14.0 | MIT OR Apache-2.0 | inuit-text |
 | `unicode-width` | 0.1.14 | MIT OR Apache-2.0 | through codespan-reporting |
 | `unicode-xid` | 0.2.6 | MIT OR Apache-2.0 | through naga |
 | `winapi-util` | 0.1.11 | Unlicense OR MIT | through termcolor |

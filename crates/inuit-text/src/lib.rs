@@ -1,10 +1,8 @@
 //! Text for Inuit, without a standard library.
 //!
-//! Text is laid out in two stages. Shaping turns each character into a glyph
-//! and an advance, taken from the font's character map and horizontal
-//! metrics, and moves each glyph by the pair kerning the font holds for it
-//! and the glyph before it. The kerning is read from `GPOS` or from the `kern`
-//! table, as the font holds it at its default position. Line breaking then
+//! With `shaping`, HarfRust shapes runs of one script, direction and face.
+//! Without an allocator the guest maps characters and applies pair kerning.
+//! Both paths break lines in logical order. Line breaking
 //! decides where each line ends: at a space when the next word does not fit,
 //! and inside a word that is longer than a line.
 //!
@@ -13,10 +11,6 @@
 //! guest, so the same font gives the same masks everywhere. An [`Atlas`] can
 //! keep them for a host that has `alloc`.
 //!
-//! Shaping here is plain: it applies no ligatures and no marks. Text in Latin
-//! scripts reads correctly; scripts that need OpenType shaping do not get it
-//! yet.
-//!
 //! A variable font is set to the weight it is asked for. A font with CFF
 //! outlines and a font with TrueType outlines are drawn the same way.
 
@@ -24,8 +18,19 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used)]
 
-#[cfg(feature = "atlas")]
+#[cfg(feature = "shaping")]
 extern crate alloc;
+
+#[cfg(feature = "shaping")]
+pub mod shaping;
+
+/// The paragraph's start edge. The allocator-free guest draws left to right.
+pub fn starts_right(text: &str) -> bool {
+    #[cfg(feature = "shaping")]
+    { unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl }
+    #[cfg(not(feature = "shaping"))]
+    { let _ = text; false }
+}
 
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
@@ -221,6 +226,8 @@ fn pair_adjustment<'a>(
 ///
 /// All sizes are in ems: multiply by the font size in device pixels.
 pub struct Face<'a> {
+    #[cfg(feature = "shaping")]
+    font: shaping::Font<'a>,
     face: ttf_parser::Face<'a>,
     per_unit: f32,
     ascent: f32,
@@ -245,6 +252,8 @@ impl<'a> Face<'a> {
         let line_gap = f32::from(face.line_gap()) * per_unit;
         let kerning = Kerning::new(&face);
         Ok(Self {
+            #[cfg(feature = "shaping")]
+            font: shaping::Font::new(data, index, weight)?,
             face,
             per_unit,
             ascent,
@@ -367,7 +376,7 @@ pub struct TextLayout<'a> {
     pub height: f32,
     /// The number of lines.
     pub lines: u32,
-    /// The glyphs in reading order.
+    /// The glyphs in visual order, offsets included in x and baseline.
     pub glyphs: &'a [Placed],
 }
 
@@ -375,13 +384,17 @@ impl<'a> TextLayout<'a> {
     /// Where the pen stands before the character that starts at byte `at` of
     /// `text`, in device pixels from the left of its line.
     ///
-    /// Every character that is neither a space nor a newline has one glyph, in
-    /// the order of the characters. The glyph of a character starts where the
+    /// For simple text with one glyph per non-space character only. For
+    /// shaped fields use the UTF-8 stops from `shaping`. A glyph starts where the
     /// pen stands after the characters before it, with the kerning of the pair
     /// before it applied. The answer is `None` where there is no such glyph:
     /// before a space, a tab or a newline, and at the end of the text. `at`
     /// must be the first byte of a character.
     pub fn pen_before(&self, text: &str, at: usize) -> Option<f32> {
+        #[cfg(feature = "shaping")]
+        if !text.is_ascii() || self.glyphs.len() != text.bytes().filter(|c| !matches!(c, b' ' | b'\t' | b'\n')).count() {
+            return None;
+        }
         let mut glyphs = self.glyphs.iter();
         let mut rest = at;
         for ch in text.chars() {
@@ -458,7 +471,12 @@ pub fn layout_styled<'a>(
     layout_lines(face, fallbacks, text, style.font_size, max_width, style.line_height, style.line_clamp, scratch)
 }
 
-fn layout_lines<'a>(
+#[cfg(feature = "shaping")]
+use shaping::layout_lines;
+#[cfg(not(feature = "shaping"))]
+use plain_lines as layout_lines;
+
+fn plain_lines<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, max_width: f32,
     height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
@@ -503,6 +521,35 @@ fn layout_lines<'a>(
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
         shaped.push(scratch, Shaped { glyph, fallback, advance, space, soft, newline, ..Shaped::default() })?;
     }
+
+    let Broken { widest, min_width, line, visible, suffix } = break_lines(face, fallbacks, px, max_width, clamp, &mut shaped, false);
+    let natural = face.line_height() * px;
+    let line_height = height.unwrap_or(natural);
+    let ascent = face.ascent() * px + (line_height - natural) * 0.5;
+    let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.1))?;
+    for item in shaped.as_slice().iter().take(visible) {
+        if item.space || item.newline { continue; }
+        glyphs.push(scratch, Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline: item.line as f32 * line_height + ascent })?;
+    }
+    if let Some((glyph, count, end, step)) = suffix {
+        let baseline = line as f32 * line_height + ascent;
+        for i in 0..count {
+            glyphs.push(scratch, Placed { glyph, fallback: 0, x: end + i as f32 * step, baseline })?;
+        }
+    }
+    Ok(TextLayout { width: widest, min_width, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice() })
+}
+
+struct Broken {
+    widest: f32,
+    min_width: f32,
+    line: u32,
+    visible: usize,
+    suffix: Option<(u16, usize, f32, f32)>,
+}
+
+fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32, clamp: u32,
+               shaped: &mut ScratchVec<'_, Shaped>, clusters: bool) -> Broken {
 
     // The widest run the text cannot break inside, measured before any line
     // is broken: a word, or a piece of a word between two of its marks.
@@ -608,9 +655,6 @@ fn layout_lines<'a>(
     }
     widest = widest.max(ink);
 
-    let natural = face.line_height() * px;
-    let line_height = height.unwrap_or(natural);
-    let ascent = face.ascent() * px + (line_height - natural) * 0.5;
     let mut visible = shaped.len();
     let mut suffix = None;
     if clamp > 0 && (line >= clamp || (line + 1 == clamp && ink > max_width + FITS)) {
@@ -633,12 +677,14 @@ fn layout_lines<'a>(
             item.line = line;
             item.x = x;
             if !item.space {
-                let advance = if item.fallback == 0 {
-                    face.advance(item.glyph) + face.kerning(item.glyph, mark)
+                let advance = if clusters {
+                    item.advance
+                } else if item.fallback == 0 {
+                    (face.advance(item.glyph) + face.kerning(item.glyph, mark)) * px
                 } else {
-                    fallbacks[usize::from(item.fallback - 1)].advance(item.glyph)
+                    fallbacks[usize::from(item.fallback - 1)].advance(item.glyph) * px
                 };
-                let next = x + advance * px;
+                let next = x + advance;
                 if next + width > max_width + FITS { break; }
                 visible = before.len() + i + 1;
                 end = next;
@@ -650,27 +696,14 @@ fn layout_lines<'a>(
             widest = widest.max(end + width);
         }
     }
-    let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.1))?;
-    for item in shaped.as_slice().iter().take(visible) {
-        if item.space || item.newline {
-            continue;
-        }
-        glyphs.push(
-            scratch,
-            Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline: item.line as f32 * line_height + ascent },
-        )?;
-    }
-    if let Some((glyph, count, end, step)) = suffix {
-        let baseline = line as f32 * line_height + ascent;
-        for i in 0..count {
-            glyphs.push(scratch, Placed { glyph, fallback: 0, x: end + i as f32 * step, baseline })?;
-        }
-    }
-    Ok(TextLayout { width: widest, min_width, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice() })
+    Broken { widest, min_width, line, visible, suffix }
 }
 
 /// Something that measures text for the layout engine.
 pub trait TextMeasurer {
+    /// A shaped input may have several characters per glyph, or vice versa.
+    fn input_pen(&self, _node: u32, _byte: usize) -> Option<f32> { None }
+
     /// Measures a node. Plain text probes still use `measure`.
     fn measure_styled<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         self.measure(text, style.font_size, style.font_weight, style.family, room, scratch)
@@ -694,12 +727,12 @@ pub trait TextMeasurer {
     }
 }
 
-/// Measures every text with one face, whatever its weight or family.
+/// The guest's simple, single-face measurer, also used to replay guest layouts on a host.
 pub struct SingleFace<'a, 'f>(pub &'f Face<'a>);
 
 impl TextMeasurer for SingleFace<'_, '_> {
     fn measure_styled<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        layout_styled(self.0, &[], text, style, room, scratch)
+        plain_lines(self.0, &[], text, style.font_size, room, style.line_height, style.line_clamp, scratch)
     }
 
     fn measure<'a>(
@@ -711,7 +744,7 @@ impl TextMeasurer for SingleFace<'_, '_> {
         max_width: f32,
         scratch: &mut Scratch<'a>,
     ) -> Result<TextLayout<'a>, Full> {
-        layout(self.0, text, px, max_width, scratch)
+        plain_lines(self.0, &[], text, px, max_width, None, 0, scratch)
     }
 }
 
