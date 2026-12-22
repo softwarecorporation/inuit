@@ -43,6 +43,7 @@
 
 use std::{
     env,
+    ffi::OsStr,
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
@@ -62,6 +63,12 @@ fn main() {
     // change to either can change what this script builds.
     for name in ["INUIT_INAUGURATION", "PATH", "HOME", "USERPROFILE"] {
         println!("cargo::rerun-if-env-changed={name}");
+    }
+    // A compiler installed after a build that found none does not change the
+    // PATH. So every place it is looked for is watched, also while nothing is
+    // there: cargo runs this script again when the file appears.
+    for candidate in candidates() {
+        println!("cargo::rerun-if-changed={}", candidate.display());
     }
     bindings(&crate_dir, &out);
 
@@ -237,21 +244,24 @@ fn quoted(text: &str) -> String {
     out
 }
 
-/// The path of Inauguration's compiler, or `None`. It is `in` in a folder of
-/// the PATH, or in `~/.cargo/bin`.
-fn compiler() -> Option<PathBuf> {
+/// Every place Inauguration's compiler is looked for: `in` in each folder of
+/// the PATH, and in `~/.cargo/bin`. A place where nothing is there is kept.
+fn candidates() -> Vec<PathBuf> {
+    candidates_of(env::var_os("PATH").as_deref(), env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).as_deref())
+}
+
+/// The places of [`candidates`] for a PATH and a home folder.
+fn candidates_of(path: Option<&OsStr>, home: Option<&OsStr>) -> Vec<PathBuf> {
     let name = format!("in{}", env::consts::EXE_SUFFIX);
-    env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .find_map(|folder| {
-            let file = folder.join(&name);
-            file.is_file().then_some(file)
-        })
-        .or_else(|| {
-            let file = PathBuf::from(env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))?)
-                .join(".cargo/bin")
-                .join(name);
-            file.is_file().then_some(file)
-        })
+    let on_path = path.into_iter().flat_map(|path| env::split_paths(path)).map(|folder| folder.join(&name));
+    let cargo_bin = home.map(|home| PathBuf::from(home).join(".cargo/bin").join(&name));
+    on_path.chain(cargo_bin).collect()
+}
+
+/// The path of Inauguration's compiler, or `None`: the first place that has
+/// `in`, as [`candidates`] lists them.
+fn compiler() -> Option<PathBuf> {
+    candidates().into_iter().find(|file| file.is_file())
 }
 
 /// What the compiler says of itself, as `in --version` gives it.
@@ -314,14 +324,15 @@ fn build(
         "fn probe(value: f32) -> f32 {\n  return value;\n}\n",
     ) {
         let _ = fs::remove_dir_all(&room);
-        let why = if reason.is_empty() {
-            String::new()
+        built.rust = Some(if lacks_type(&reason) {
+            format!(
+                "Inauguration's compiler has not the type f32, which the files of inaug/ need. The first with it is the revision 0ed6b598 of Inauguration: {reason}"
+            )
         } else {
-            format!(": {reason}")
-        };
-        built.rust = Some(format!(
-            "Inauguration's compiler has not the type f32, which the files of inaug/ need. The first with it is the revision 0ed6b598 of Inauguration{why}"
-        ));
+            format!(
+                "Inauguration's compiler could not build the small file that uses the type f32, which the files of inaug/ need: {reason}"
+            )
+        });
         return;
     }
     for source in sources {
@@ -434,35 +445,236 @@ fn compile(compiler: &Path, source: &Path, target: &str, library: &Path) -> Resu
         .arg("--json")
         .output()
         .map_err(|error| format!("its compiler could not be run: {error}"))?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    if output.status.success() && text.contains("\"success\": true") && library.is_file() {
+    let said = Said::read(&output.stdout, &output.stderr);
+    if output.status.success() && said.success && library.is_file() {
         return Ok(());
     }
     let _ = fs::remove_file(library);
-    Err(reason(&text))
+    Err(said.reason())
 }
 
-/// Why the compiler did not build a file, from what it says in JSON: its
-/// reason, which begins with its code.
-fn reason(text: &str) -> String {
-    for key in ["reason", "error"] {
-        let Some(rest) = text.split(&format!("\"{key}\": \"")).nth(1) else {
-            continue;
+/// What the compiler said of one build, as `in compile --json` writes it.
+#[derive(Default)]
+struct Said {
+    /// True when the compiler says it built the file.
+    success: bool,
+    /// Its reason, which begins with its code when it refused.
+    reason: Option<String>,
+    /// The error it tells of.
+    error: Option<String>,
+    /// All that the compiler wrote.
+    written: String,
+}
+
+impl Said {
+    /// Reads what the compiler wrote on either stream. The members of each
+    /// object of JSON that is there are read, whatever the spaces between
+    /// their parts, and what is not JSON says nothing.
+    fn read(stdout: &[u8], stderr: &[u8]) -> Self {
+        let mut said = Self {
+            written: format!("{}{}", String::from_utf8_lossy(stdout), String::from_utf8_lossy(stderr)),
+            ..Self::default()
         };
-        let value: String = rest.chars().take_while(|c| *c != '"').collect();
-        if !value.is_empty() {
-            return value;
+        for stream in [stdout, stderr] {
+            for (name, value) in Json::members(stream) {
+                match (name.as_str(), value) {
+                    ("success", Value::Word(word)) => said.success |= word == "true",
+                    ("reason", Value::Text(text)) => said.reason = said.reason.or(Some(text)),
+                    ("error", Value::Text(text)) => said.error = said.error.or(Some(text)),
+                    _ => {}
+                }
+            }
+        }
+        said
+    }
+
+    /// Why the compiler did not build a file: its reason, which begins with
+    /// its code, or else its error. What it wrote when it says neither.
+    fn reason(&self) -> String {
+        self.reason.as_deref().or(self.error.as_deref()).map_or_else(
+            || self.written.chars().filter(|c| !c.is_ascii_whitespace()).take(200).collect(),
+            str::to_owned,
+        )
+    }
+}
+
+/// The value of a member of JSON: a string, a word such as `true`, `null` or a
+/// number, or an object or an array, which is skipped.
+enum Value {
+    Text(String),
+    Word(String),
+    Nothing,
+}
+
+/// Reads the members of the objects of a text of JSON that lie inside no other.
+struct Json<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    /// How many braces and brackets are open in what is being skipped.
+    depth: usize,
+}
+
+impl<'a> Json<'a> {
+    /// Every member of every outermost object of `bytes`, with its value.
+    fn members(bytes: &'a [u8]) -> Vec<(String, Value)> {
+        let mut this = Self { bytes, at: 0, depth: 0 };
+        let mut members = Vec::new();
+        while this.at < this.bytes.len() {
+            if this.take(b'{') {
+                members.extend(this.object());
+            } else {
+                this.at += 1;
+            }
+        }
+        members
+    }
+
+    /// The members of an object whose opening brace has been read, up to its
+    /// closing brace.
+    fn object(&mut self) -> Vec<(String, Value)> {
+        let mut members = Vec::new();
+        loop {
+            self.spaces();
+            let Some(name) = self.string() else { break };
+            self.spaces();
+            if !self.take(b':') {
+                break;
+            }
+            self.spaces();
+            members.push((name, self.value()));
+            self.spaces();
+            if !self.take(b',') {
+                break;
+            }
+        }
+        members
+    }
+
+    /// Skips the spaces, and gives the value: a string as it is written, a
+    /// bare word as it stands, and nothing for an object or an array.
+    fn value(&mut self) -> Value {
+        match self.peek() {
+            Some(b'"') => self.string().map_or(Value::Nothing, Value::Text),
+            Some(b'{') | Some(b'[') => {
+                self.skip();
+                Value::Nothing
+            }
+            _ => {
+                let start = self.at;
+                while self.at < self.bytes.len() && !matches!(self.bytes[self.at], b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r') {
+                    self.at += 1;
+                }
+                Value::Word(String::from_utf8_lossy(&self.bytes[start..self.at]).into_owned())
+            }
         }
     }
-    text.chars()
-        .filter(|c| !c.is_ascii_whitespace())
-        .take(200)
-        .collect()
+
+    /// Skips an object or an array with all that is in it.
+    fn skip(&mut self) {
+        self.depth = 0;
+        while let Some(byte) = self.next() {
+            match byte {
+                b'"' => {
+                    self.at -= 1;
+                    let _ = self.string();
+                }
+                b'{' | b'[' => self.depth += 1,
+                b'}' | b']' => {
+                    if self.depth <= 1 {
+                        return;
+                    }
+                    self.depth -= 1;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn spaces(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.at += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
+    fn next(&mut self) -> Option<u8> {
+        let byte = self.peek()?;
+        self.at += 1;
+        Some(byte)
+    }
+
+    fn take(&mut self, wanted: u8) -> bool {
+        if self.peek() == Some(wanted) {
+            self.at += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The string at the opening quote, with its escapes read.
+    fn string(&mut self) -> Option<String> {
+        if !self.take(b'"') {
+            return None;
+        }
+        let mut text = Vec::new();
+        while let Some(byte) = self.next() {
+            match byte {
+                b'"' => return Some(String::from_utf8_lossy(&text).into_owned()),
+                b'\\' => match self.next() {
+                    Some(b'b') => text.push(8),
+                    Some(b'f') => text.push(12),
+                    Some(b'n') => text.push(b'\n'),
+                    Some(b'r') => text.push(b'\r'),
+                    Some(b't') => text.push(b'\t'),
+                    Some(b'u') => {
+                        if let Some(character) = self.unicode() {
+                            let mut bytes = [0u8; 4];
+                            text.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
+                        }
+                    }
+                    Some(other) => text.push(other),
+                    None => {}
+                },
+                other => text.push(other),
+            }
+        }
+        None
+    }
+
+    /// Four digits of a escape `\\u`, with the four that follow a surrogate.
+    fn unicode(&mut self) -> Option<char> {
+        let first = self.hex()?;
+        if !(0xd800..0xdc00).contains(&first) {
+            return char::from_u32(first);
+        }
+        if self.take(b'\\') && self.take(b'u') {
+            let second = self.hex()?;
+            if (0xdc00..0xe000).contains(&second) {
+                return char::from_u32(0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00));
+            }
+        }
+        None
+    }
+
+    /// A number of four digits of sixteen.
+    fn hex(&mut self) -> Option<u32> {
+        let mut value = 0u32;
+        for _ in 0..4 {
+            value = value * 16 + (self.next()? as char).to_digit(16)?;
+        }
+        Some(value)
+    }
 }
+
+/// True when the compiler refused a file because it has not the type `f32`.
+fn lacks_type(reason: &str) -> bool {
+    reason.contains("unknown type")
+}
+
 
 /// Compiles a small file of `text`, which says what the compiler can do. The
 /// file and its library are removed afterwards.
@@ -618,6 +830,51 @@ mod tests {
         folder
     }
 
+    /// The compiler is looked for in each folder of the PATH and then in the
+    /// folder of cargo, and a place where nothing is there is kept.
+    #[test]
+    fn every_place_of_the_compiler_is_a_candidate() {
+        let path = env::join_paths(["first", "second"]).unwrap();
+        let found = candidates_of(Some(path.as_os_str()), Some(OsStr::new("/home/who")));
+        let name = format!("in{}", env::consts::EXE_SUFFIX);
+        assert_eq!(found, [PathBuf::from("first").join(&name), PathBuf::from("second").join(&name), PathBuf::from("/home/who/.cargo/bin").join(&name)]);
+        assert_eq!(candidates_of(Some(path.as_os_str()), None).len(), 2, "without a home there is one place less");
+        assert!(candidates_of(None, None).is_empty());
+    }
+
+    /// A message of JSON is read with or without a space after its colons.
+    #[test]
+    fn what_the_compiler_said_is_read_from_json() {
+        assert!(Said::read(b"{\"success\":true}", b"").success, "a compact message says it built the file");
+        assert!(Said::read(b"{\n  \"success\": true\n}\n", b"").success);
+        let refused = Said::read(b"{\"success\":false,\"error\":\"unknown type in fn probe parameter value\"}", b"");
+        assert!(!refused.success);
+        assert_eq!(refused.reason(), "unknown type in fn probe parameter value");
+        assert!(!Said::read(b"", b"in: .in: unknown type in fn probe parameter value\n").success, "what is not JSON says nothing");
+    }
+
+    /// Only the members of the outermost object are read, and a string is read with its escapes.
+    #[test]
+    fn only_the_outermost_members_are_read() {
+        let text = b"{\"diagnostics\": [{\"success\": false, \"reason\": \"inside\"}], \"reason\": \"a quote: \\\" and a snowman: \\u2603 and an emoji: \\ud83e\\udde0\", \"success\": true, \"error\": null}";
+        let said = Said::read(text, b"");
+        assert!(said.success, "the one inside is not read");
+        assert_eq!(said.reason().as_str(), "a quote: \" and a snowman: \u{2603} and an emoji: \u{1f9e0}");
+        assert_eq!(said.error, None, "null is not a string");
+        // Nothing is between the braces of a value that is an object or an array.
+        let nested = Said::read(b"{\"success\": {\"x\": [1, 2, \"},\"]}, \"error\": \"after\"}", b"");
+        assert!(!nested.success && nested.error.as_deref() == Some("after"));
+        // A second object on the same stream is read too.
+        assert!(Said::read(b"{\"success\": false} {\"success\": true}", b"").success);
+    }
+
+    /// A probe that failed for another reason does not say that the type is missing.
+    #[test]
+    fn a_probe_that_failed_for_another_reason_is_not_a_missing_type() {
+        assert!(lacks_type("in: .in: unknown type in fn probe parameter value"));
+        assert!(!lacks_type("native-target-not-implemented: target 'aarch64-apple-ios' with linkage 'staticlib' is not implemented by the owned backend"));
+    }
+
     /// A library that cannot be put in place is reported, so that an older one is not linked.
     #[test]
     fn a_library_that_cannot_be_put_in_place_is_reported() {
@@ -640,6 +897,16 @@ mod tests {
         assert!(!again.exists() && fs::read(&library).unwrap() == b"new", "a library that is the same keeps its date");
     }
 
+    /// The functions that the bindings of the files a library holds declare are
+    /// the ones asked of the object of the library.
+    #[test]
+    fn the_functions_the_bindings_declare_are_asked_of_the_object() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        // The library of paint.in holds six files, and their bindings declare these two.
+        let paint = declared(&root, "paint");
+        assert!(paint.contains(&"inuit-paint-distance".to_owned()) && paint.contains(&"inuit-soft-add".to_owned()), "{paint:?}");
+        assert!(!declared(&root, "edit").contains(&"inuit-paint-distance".to_owned()));
+    }
 }
 
 /// An ELF object that is little-endian and of 32 or 64 bits.

@@ -126,14 +126,18 @@ same to `inauguration.json` in the folder of the build:
 
 - `INUIT_INAUGURATION` is `off`. A machine that has the compiler can so be
   shown to build as one that has it not.
-- The compiler is not found. The message says how to install it.
+- The compiler is not found. The message says how to install it. Every place
+  it is looked for is then watched, so a compiler installed into one of them
+  afterwards is found at the next build although the PATH did not change.
 - The compiler has no static library for the target. With the releases `0.9.322`
   and `f771dbe2` it has one for `aarch64-apple-darwin` and for targets of ELF,
   such as `x86_64-unknown-none` and `x86_64-unknown-linux-gnu`, and for none of
   iOS, of Mac Catalyst, of Android or of Windows.
 - The compiler is not of the generation that has the type `f32`. The release
   `0.9.322` is one: it would leave a load and a store of one byte to be
-  provided and write calls that the linker cannot repair.
+  provided and write calls that the linker cannot repair. The build says so
+  when the compiler refuses the type. When the small file that uses the type
+  cannot be built for another reason, the build gives that reason instead.
 
 A file is also left out on its own when the compiler cannot build it, or when
 its new library cannot be put in the folder of the build, since an older
@@ -148,6 +152,16 @@ nothing. So it is for `x86_64-unknown-linux-gnu` with the compiler at
 `60f62d6d`: that compiler writes an object whose only global symbol is `main`.
 The build links nothing of `inaug/` there, says which function is missing, and
 Inuit draws with the Rust until the compiler is repaired.
+
+The tests of the build script are in
+[`crates/inuit-inaug/tests/build_script.rs`](../../crates/inuit-inaug/tests/build_script.rs),
+which includes it as a module, since Cargo compiles no build script as a test.
+They try on small files and folders what the script does with a compiler: that
+an object which lacks a function the binding declares is refused, that a
+library which cannot be put in place is reported, that every place of the
+compiler is a candidate, that what the compiler said is read from JSON
+whatever the spaces between its parts, and that a probe which failed for
+another reason is not taken for a missing type.
 
 For a target of Apple the compiler writes an archive. For a target of ELF it
 writes one relocatable object under the name of the library, and the build
