@@ -1,0 +1,6 @@
+if {item.ready}
+  a href="/read/{item.id}/{item.slug}"
+    "Read"
+else
+  button @click="retry:{item.id}"
+    "Retry"

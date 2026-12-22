@@ -859,6 +859,8 @@ fn bind_node(props: &[&Prop], node: Node, source: &str) -> Result<Node, LowerErr
                 if let Some(path) = expression(&binding.value) {
                     binding.value = path.to_string();
                     rewrite(props, &mut binding.value, "attribute")?;
+                } else if element.tag == "a" && binding.prop.trim_start_matches(':') == "href" {
+                    rewrite_action(props, &mut binding.value)?;
                 }
             }
             for class in &mut element.classes {
@@ -875,20 +877,7 @@ fn bind_node(props: &[&Prop], node: Node, source: &str) -> Result<Node, LowerErr
                 }
             }
             for handler in &mut element.event_handlers {
-                let mut rest = handler.handler.as_str();
-                let mut out = String::new();
-                while let Some((prefix, after)) = rest.split_once('{') {
-                    let Some((path, tail)) = after.split_once('}') else { break };
-                    let mut path = path.to_string();
-                    rewrite(props, &mut path, "handler")?;
-                    out.push_str(prefix);
-                    out.push('{');
-                    out.push_str(&path);
-                    out.push('}');
-                    rest = tail;
-                }
-                out.push_str(rest);
-                handler.handler = out;
+                rewrite_action(props, &mut handler.handler)?;
             }
             element.children = bind_props(props, element.children, source)?;
             Ok(Node::Element(element))
@@ -953,6 +942,26 @@ fn bind_text(props: &[&Prop], expression: String) -> Result<TextPart, LowerError
         Over::Literal(text) => TextPart::Literal(text),
         Over::Path(path) => TextPart::Expr(path),
     })
+}
+
+// An anchor's href becomes a click action with the same holes as a handler.
+fn rewrite_action(props: &[&Prop], action: &mut String) -> Result<(), LowerError> {
+    if !action.contains('{') { return Ok(()); }
+    let mut rest = action.as_str();
+    let mut out = String::with_capacity(action.len());
+    while let Some((prefix, after)) = rest.split_once('{') {
+        let Some((path, tail)) = after.split_once('}') else { break };
+        let mut path = path.to_string();
+        rewrite(props, &mut path, "handler")?;
+        out.push_str(prefix);
+        out.push('{');
+        out.push_str(&path);
+        out.push('}');
+        rest = tail;
+    }
+    out.push_str(rest);
+    *action = out;
+    Ok(())
 }
 
 /// Rewrites one expression of a component in place. `what` says what the

@@ -861,6 +861,8 @@ it needs.
    the template. The attributes of the include or of the tag are the props of
    the component: a literal becomes the text it fills, and a path is read
    where the include stands, which is inside its loop when it is in one.
+   With `item={row}`, both `href="/read/{item.id}/{item.slug}"` and
+   `@click="retry:{item.id}"` read the current row, including inside an `if`.
    An expression of the component that names none of its props keeps reading
    the context of the screen, as it does without the component. A component
    passes its own prop on to the component it includes. A file that includes

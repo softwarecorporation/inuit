@@ -54,6 +54,30 @@ fn every_piece_of_the_guide_and_both_sides_of_east_west_answer() {
 }
 
 #[test]
+fn component_links_resolve_again_when_the_row_changes() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../inuit-crepus/tests/links/rows.inui");
+    let ir = inuit_crepus::lower_for_inuit_at(&file).unwrap();
+    let events = Rc::new(RefCell::new(Vec::<Value>::new()));
+    let sink = events.clone();
+    let host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut app = ScreenFrames::from_ir(host, ir.into_bytes(), b"{}").unwrap()
+        .on_event(move |line| sink.borrow_mut().push(serde_json::from_str(line).unwrap()));
+    for (slug, expected) in [("snow", "/read/71/snow"), ("ice", "/read/71/ice")] {
+        let data = serde_json::json!({"rows":[{"id":71,"slug":slug,"ready":true}]}).to_string();
+        app.handle().set_data(data.as_bytes()).unwrap();
+        app.frame(190., 160., 2., &[], &mut |_| {}).unwrap();
+        let taps = app.accessibility().iter().map(|control| {
+            let [x,y,w,h] = control.rect;
+            Input::Tap(x + w / 2., y + h / 2.)
+        }).collect::<Vec<_>>();
+        app.frame(190., 160., 2., &taps, &mut |_| {}).unwrap();
+        let lines = events.take();
+        assert_eq!(lines.len(), 2);
+        assert!(lines.iter().all(|line| line["event"] == expected), "{lines:?}");
+    }
+}
+
+#[test]
 fn pointer_keyboard_and_reader_share_one_action_per_anchor() {
     let source = "p #line text-[24px]\n  \"See \"\n  a href=\"/one\"\n    \"One\"\n  a @click=\"open:{id}\"\n    \"T\"\n    span font-bold\n      \"wo\"\n";
     let events = Rc::new(RefCell::new(Vec::<Value>::new()));

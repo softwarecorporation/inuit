@@ -1,0 +1,4 @@
+<if condition={item.ready}>
+  <a href="/read/{item.id}/{item.slug}">Read</a>
+  <else><button onClick="retry:{item.id}">Retry</button></else>
+</if>

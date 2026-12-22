@@ -84,6 +84,20 @@ fn tags_and_includes_expand_to_the_inline_button_in_both_syntaxes() {
 }
 
 #[test]
+fn conditional_row_actions_use_the_callers_paths_in_both_syntaxes() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/links/rows.inui");
+    let ir: Value = serde_json::from_str(&lower_for_inuit_at(&path).unwrap()).unwrap();
+    let body = &ir["root"][0]["itemBody"];
+    assert_eq!(body[0], body[1]);
+    assert_eq!(body[0]["condition"], "row.ready");
+    assert_eq!(body[0]["elseChildren"][0]["onClick"], "retry:{row.id}");
+    assert_eq!(
+        body[0]["thenChildren"][0]["parts"][0]["onClick"],
+        "/read/{row.id}/{row.slug}"
+    );
+}
+
+#[test]
 fn a_field_name_or_a_handler_prefix_is_not_a_prop() {
     for (syntax, name) in [("jsx", "state"), ("indent", "toggle")] {
         let error = lower_for_inuit_at(&fixture(&format!("{syntax}/unknown.crepus"))).unwrap_err();
