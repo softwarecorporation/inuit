@@ -205,15 +205,14 @@ pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
             return skip("compiler has no type f32");
         }
     }
-    // The compiler caches beside its source. Copy the port and its imports.
-    let import = match port {
-        "json" => Some("scratch"),
-        "style" => Some("decimal"),
-        _ => None,
-    };
-    for name in [Some(port), import].into_iter().flatten() {
-        let file = format!("{name}.in");
-        fs::copy(root.join("../../inaug").join(&file), dir.join(file)).unwrap();
+    // The compiler caches beside its source. Copy every file of `inaug/`: the
+    // port and whatever it imports, directly or through another file.
+    let source = root.join("../../inaug");
+    for entry in fs::read_dir(source).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|extension| extension == "in") {
+            fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+        }
     }
     build(dir, &mut compile(port, "guest.a"));
 
