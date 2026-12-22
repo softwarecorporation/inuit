@@ -296,9 +296,8 @@ impl Fields {
     /// [`Input::Replace`] puts its text in place of the range it names, and a
     /// [`Input::Select`] moves the selection and changes no text, and keeps a
     /// composition that holds the new selection; a selection outside it ends
-    /// the composition. A position inside a character
-    /// is the start of that character, and one past the end is the end of the
-    /// text.
+    /// the composition. Selection snaps to whole graphemes. An explicit
+    /// replacement can target a single scalar, such as a combining mark.
     pub fn apply(&mut self, input: &Input) -> Result<Option<Change>, String> {
         self.apply_key(input, false)
     }
@@ -364,7 +363,7 @@ impl Fields {
             Input::Replace { range, text } => {
                 // The keyboard counts the range in UTF-16 units of the text as
                 // it stands, and says which characters go, whatever is selected.
-                let (start, end) = (utf8_offset(&focused.text, range.start), utf8_offset(&focused.text, range.end));
+                let (start, end) = (scalar_offset(&focused.text, range.start), scalar_offset(&focused.text, range.end));
                 self.edit(move |field, scratch| {
                     edit::insert(&Field { text: field.text, selection: Selection { caret: start, anchor: end } }, text, scratch)
                 })?;
@@ -491,10 +490,14 @@ fn fields_of(context: &mut Value) -> Option<&mut serde_json::Map<String, Value>>
 /// character, such as the second of the two units a smiley takes, is the start
 /// of that character.
 fn utf8_offset(text: &str, units: usize) -> usize {
+    edit::grapheme_boundary(text, scalar_offset(text, units))
+}
+
+fn scalar_offset(text: &str, units: usize) -> usize {
     let mut seen = 0;
     for (at, ch) in text.char_indices() {
         if seen >= units || seen + ch.len_utf16() > units {
-            return edit::grapheme_boundary(text, at);
+            return at;
         }
         seen += ch.len_utf16();
     }
