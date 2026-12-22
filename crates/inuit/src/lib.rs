@@ -135,7 +135,7 @@ pub struct BorrowedHost<'f> {
 const SHAPINGS: usize = 1024;
 
 /// The most that the texts, the shapings and their lines take in a host. What
-/// does not fit makes the host forget every shaping it has first.
+/// fits only on its own replaces the cache. Larger shapings are used once.
 const SHAPING_ROOM: usize = 8 * 1024 * 1024;
 
 /// For how many rooms a shaping keeps the lines of its text. The lines for the
@@ -146,7 +146,7 @@ const KEPT_ROOMS: usize = 4;
 #[derive(Default)]
 struct Shapings {
     slots: Vec<Option<Shaping>>,
-    /// The bytes the texts, the shapings and their lines take.
+    /// Retained capacity in bytes, including the slot table.
     bytes: usize,
 }
 
@@ -174,18 +174,14 @@ struct Lines {
     laid: TextLayout<'static>,
 }
 
-impl Lines {
-    /// The bytes these lines take.
-    fn bytes(&self) -> usize {
-        size_of::<Self>() + self.glyphs.len() * size_of::<inuit_text::Placed>() + self.cells.len() * size_of::<inuit_text::Cell>()
-    }
+fn retained_bytes<T>(items: &Vec<T>) -> usize {
+    items.capacity() * size_of::<T>()
 }
 
 impl Shaping {
     /// The bytes this shaping takes with its text and its lines.
     fn bytes(&self) -> usize {
-        let (cluster, glyph) = (size_of::<inuit_text::shaping::Cluster>(), size_of::<inuit_text::shaping::Glyph>());
-        self.text.len() + self.runs.clusters.len() * cluster + self.runs.glyphs.len() * glyph + self.lines.iter().map(Lines::bytes).sum::<usize>()
+        self.text.capacity() + retained_bytes(&self.runs.clusters) + retained_bytes(&self.runs.glyphs) + self.lines_bytes()
     }
 
     /// The lines kept for one room, line height and line clamp, when there are
@@ -196,7 +192,7 @@ impl Shaping {
 
     /// The bytes the lines of this shaping take.
     fn lines_bytes(&self) -> usize {
-        self.lines.iter().map(Lines::bytes).sum()
+        retained_bytes(&self.lines) + self.lines.iter().map(|l| retained_bytes(&l.glyphs) + retained_bytes(&l.cells)).sum::<usize>()
     }
 
     /// Keeps the lines of a layout made for one room, in place of the lines
@@ -230,34 +226,32 @@ impl Shapings {
     /// The shaping kept for a text, which `shape` makes now when the host has
     /// none for this text at this font size, weight and family. A shaping is
     /// right only while the fonts and the fallbacks stay what they were.
-    fn kept(&mut self, text: &str, px: f32, bucket: u16, mono: bool, shape: impl FnOnce() -> inuit_text::shaping::Runs) -> &mut Shaping {
+    /// Returns the runs uncached if they cannot fit even in an empty cache.
+    fn kept(&mut self, text: &str, px: f32, bucket: u16, mono: bool, shape: impl FnOnce() -> inuit_text::shaping::Runs) -> Result<&mut Shaping, inuit_text::shaping::Runs> {
         let slot = Self::slot(text, px, bucket, mono);
         if self.slots.is_empty() {
             self.slots.resize_with(SHAPINGS, || None);
+            self.bytes = retained_bytes(&self.slots);
         }
         let same = self.slots[slot].as_ref().is_some_and(|shaping| {
             shaping.px.to_bits() == px.to_bits() && shaping.bucket == bucket && shaping.mono == mono && shaping.text == text
         });
         if !same {
             let made = Shaping { text: text.to_owned(), px, bucket, mono, runs: shape(), lines: Vec::new() };
+            let bytes = made.bytes();
+            if bytes + retained_bytes(&self.slots) > SHAPING_ROOM {
+                return Err(made.runs);
+            }
             if let Some(old) = self.slots[slot].take() {
                 self.bytes -= old.bytes();
             }
-            self.keep(made.bytes());
+            if self.bytes + bytes > SHAPING_ROOM {
+                self.clear();
+            }
+            self.bytes += bytes;
             self.slots[slot] = Some(made);
         }
-        self.slots[slot].as_mut().expect("the shaping was found or kept")
-    }
-
-    /// Notes that a shaping made now takes `bytes`, and forgets every other
-    /// shaping when the shapings kept would no longer fit in the room. The
-    /// shaping made now is then the only one kept.
-    fn keep(&mut self, bytes: usize) {
-        if self.bytes + bytes > SHAPING_ROOM {
-            self.slots.iter_mut().for_each(|shaping| *shaping = None);
-            self.bytes = 0;
-        }
-        self.bytes += bytes;
+        Ok(self.slots[slot].as_mut().expect("the shaping was found or kept"))
     }
 
     /// Notes that the lines kept grew by `bytes`, or shrank when it is below
@@ -271,8 +265,51 @@ impl Shapings {
 
     /// Forgets every shaping and its lines.
     fn clear(&mut self) {
-        self.slots.clear();
-        self.bytes = 0;
+        self.slots.fill_with(|| None);
+        self.bytes = retained_bytes(&self.slots);
+    }
+}
+
+#[cfg(test)]
+mod shaping_cache {
+    use super::*;
+    use inuit_text::shaping::{Cluster, Glyph, Runs};
+
+    const EMPTY: TextLayout<'static> = TextLayout { width: 0., min_width: 0., height: 0., lines: 0, glyphs: &[], cells: &[] };
+
+    #[test]
+    fn charges_spare_capacity_in_every_buffer() {
+        let mut cache = Shapings::default();
+        let entry = cache.kept("a", 12., 400, false, Runs::default).ok().unwrap();
+        entry.text.reserve(20);
+        entry.runs.clusters.reserve(3);
+        entry.runs.glyphs.reserve(5);
+        entry.lines.reserve(4);
+        entry.keep_lines(20., None, 0, &EMPTY);
+        let line = &mut entry.lines[0];
+        line.glyphs.reserve(7);
+        line.cells.reserve(9);
+        let buffers = line.glyphs.capacity() * size_of::<inuit_text::Placed>() + line.cells.capacity() * size_of::<inuit_text::Cell>();
+        assert_eq!(entry.bytes(), entry.text.capacity() + entry.runs.clusters.capacity() * size_of::<Cluster>()
+            + entry.runs.glyphs.capacity() * size_of::<Glyph>() + entry.lines.capacity() * size_of::<Lines>() + buffers);
+    }
+
+    #[test]
+    fn oversized_runs_are_usable_but_never_cached() {
+        let mut cache = Shapings::default();
+        assert!(cache.kept("a", 12., 400, false, Runs::default).is_ok());
+        cache.clear();
+        let table = cache.slots.capacity() * size_of::<Option<Shaping>>();
+        let count = (SHAPING_ROOM - table) / size_of::<Glyph>() + 1;
+        let runs = cache.kept("a", 12., 400, false, || Runs { glyphs: Vec::with_capacity(count), clusters: Vec::new() });
+        assert!(matches!(runs, Err(runs) if runs.glyphs.capacity() >= count));
+        assert_eq!(cache.bytes, table);
+        assert!(cache.slots.iter().all(Option::is_none));
+        let entry = cache.kept("a", 12., 400, false, Runs::default).ok().unwrap();
+        let more = entry.keep_lines(20., None, 0, &EMPTY);
+        let expected = table + entry.text.capacity() + entry.lines.capacity() * size_of::<Lines>();
+        cache.grew(more);
+        assert_eq!(cache.bytes, expected);
     }
 }
 
@@ -2171,15 +2208,17 @@ impl<'f> Measurer<'_, 'f> {
             SHAPED.with_borrow_mut(|texts| texts.push(text.to_owned()));
             inuit_text::shape(face, fallbacks, text, px)
         });
-        if let Some(lines) = kept.lines(room.to_bits(), height, clamp) {
+        if let Some(lines) = kept.as_ref().ok().and_then(|s| s.lines(room.to_bits(), height, clamp)) {
             return Ok(TextLayout { glyphs: scratch.put_slice(&lines.glyphs)?, cells: scratch.put_slice(&lines.cells)?, ..lines.laid });
         }
         #[cfg(test)]
         BROKEN.with_borrow_mut(|texts| texts.push(text.to_owned()));
-        let laid = inuit_text::shaping::layout_runs(face, fallbacks, text, px, room, height, clamp, &kept.runs, scratch)?;
-        // The lines dropped may be larger than the lines kept.
-        let more = kept.keep_lines(room, height, clamp, &laid);
-        self.shaped.grew(more);
+        let runs = match &kept { Ok(shaping) => &shaping.runs, Err(runs) => runs };
+        let laid = inuit_text::shaping::layout_runs(face, fallbacks, text, px, room, height, clamp, runs, scratch)?;
+        if let Ok(shaping) = kept {
+            let more = shaping.keep_lines(room, height, clamp, &laid);
+            self.shaped.grew(more);
+        }
         Ok(laid)
     }
 }
