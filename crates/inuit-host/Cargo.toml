@@ -6,7 +6,9 @@ edition.workspace = true
 license.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+# A static library for a program in C, and a library of Rust for a program
+# that links it, as Inauguration's binding of the host does.
+crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 inuit = { path = "../inuit" }
