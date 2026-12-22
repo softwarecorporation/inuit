@@ -14,46 +14,37 @@ permissions:
 # without a device. Linux also builds the guest crates without an OS, and the
 # payload.
 #
-# Each host installs Inauguration's compiler before it builds, so that CI
-# draws through the code written in Inauguration where the compiler can be
-# had. The files of inaug/ need a compiler of the generation that has the
-# type `f32`, and no release has one yet: the release `v0.9.322` builds
-# nothing of them. So a host builds the compiler from the revision `60f62d6d`
-# of its repository and keeps the binary between runs. A host of another kind,
-# and Windows, whose target the compiler has no static library for, builds
-# with the Rust alone and says so here.
+# Linux needs the ELF static library exports added in Inauguration #793.
+# Windows has no static library target yet and tests the Rust fallback.
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            compiler: f65ca486fff55dbf0b01c688e10917cc44f8c481
+          - os: macos-latest
+            compiler: 60f62d6d2b666b05a22e07e4d7f969622bba5be4
+          - os: windows-latest
     runs-on: ${{ matrix.os }}
+    env:
+      INUIT_INAUGURATION: ${{ matrix.compiler && 'required' || 'off' }}
     steps:
       - uses: actions/checkout@v6
       - name: Keep Inauguration's compiler between runs
+        if: matrix.compiler
+        id: compiler
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/in
-          key: inauguration-60f62d6d-${{ runner.os }}-${{ runner.arch }}
-      - name: Install Inauguration's compiler 60f62d6d
+          key: inauguration-${{ matrix.compiler }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Install Inauguration's compiler
+        if: matrix.compiler && steps.compiler.outputs.cache-hit != 'true'
         shell: bash
         timeout-minutes: 40
-        continue-on-error: true
         run: |
-          case "$(uname -s)-$(uname -m)" in
-            Linux-x86_64 | Darwin-arm64) ;;
-            *)
-              echo "Inauguration has no compiler for $(uname -s)-$(uname -m). This job builds Inuit with the Rust."
-              exit 0
-              ;;
-          esac
-          if [ -x "$HOME/.cargo/bin/in" ]; then
-            echo "The compiler is kept from an earlier run."
-            exit 0
-          fi
-          cargo install --locked --git https://github.com/softwarecorporation/inauguration --rev 60f62d6d inauguration
-          echo "This job builds Inuit with $("$HOME/.cargo/bin/in" --version) from the revision 60f62d6d of Inauguration: the build of inuit-inaug links the code written in Inauguration."
+          cargo install --locked -j 2 --git https://github.com/softwarecorporation/inauguration --rev "${{ matrix.compiler }}" inauguration
       - run: cargo check --workspace --all-targets --all-features -j 2
       - run: cargo test --workspace -j 2 -- --show-output
       - if: runner.os == 'Linux'

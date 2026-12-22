@@ -159,8 +159,9 @@ file declares. The build reads the table of symbols of the object itself, with
 no tool of the system, and refuses a library in which a program could call
 nothing. So it is for `x86_64-unknown-linux-gnu` with the compiler at
 `60f62d6d`: that compiler writes an object whose only global symbol is `main`.
-The build links nothing of `inaug/` there, says which function is missing, and
-Inuit draws with the Rust until the compiler is repaired.
+With that revision the default build reports the missing function and falls
+back to Rust. With `f65ca486`, Linux links 22 sources in 15 libraries. The
+required build rejects either a missing compiler or a partial set of libraries.
 
 The tests of the build script are in
 [`crates/inuit-inaug/tests/build_script.rs`](../../crates/inuit-inaug/tests/build_script.rs),
@@ -1393,11 +1394,14 @@ five million pairs from a fixed seed: patterns of bits, a number with one a few
 steps away of either sign, and numbers whose powers of two lie within thirty of
 each other, where a difference leaves little, a product lands on the
 smallest numbers and a quotient falls below the smallest number with a leading
-one. The test compares 5,015,184 pairs and 40,121,472 calls, and finds no
-difference in any bit of any result, with the NaNs that operations
-make, since the Rust and the port run here on the same kind of machine. The
-comparison passes with the installed compiler and with the newer one. Without
-the library the test prints one line and passes.
+one. The test compares 5,015,184 pairs and 40,121,472 calls. For mixed signed
+zeros, the software contract selects +0 for `max` and −0 for `min`.
+Rust [does not guarantee the bits of an arithmetic NaN](https://doc.rust-lang.org/std/primitive.f32.html#nan-bit-patterns).
+For example, zero divided by zero gives `0xffc00000` on Linux x86_64 and
+`0x7fc00000` in the software implementation. The host tests compare computed
+NaNs by class in arithmetic, layout, picture placement and distance. Other
+results, including integer fields, copied words and pixel coverage, still
+require exact bits. Without the library the test prints one line and passes.
 
 The comparison found four faults in the first writing of the port: the sum was
 counted in the wrong unit, so that one and one gave a very small number; a
@@ -1463,13 +1467,12 @@ in [`layout.rs`](../../crates/inuit-layout/tests/common/layout.rs): the
 twenty-eight numbers at the edges two, three and four at a time; rectangles on
 a small set of corners and sizes, with a clip and without; every count of
 children up to three thousand; patterns of bits from a fixed seed; and every
-short string over the alphabet of the class names as the token of a gap. The
-test compares 6,635,617 calls: the nine helpers, the reader of a gap and the
-gaps of a stack, and finds no difference in any word written. The Rust does not
-say which of a positive and a negative zero `max` and `min` give, so those
-cases are left out where they meet. The comparison passes with the installed
-compiler and with the newer one. Without the library the test prints one line
-and passes.
+short string over the alphabet of the class names as the token of a gap.
+When content and its limit are zeros of opposite signs, `sized` keeps the
+negative zero on both paths. Rust's `f32::min` alone can choose either sign.
+The shared cases exercise both signs as limits and compare the result bits.
+The tests still exclude ambiguous signed-zero ties at clip edges. Without
+the library the host test prints one line and passes.
 
 The comparison found two faults in the first writing of the port: the count of
 gaps came back as a whole number and not as the bits of a number, and the
@@ -1481,11 +1484,10 @@ software. A port that does not take one from the count of children differs on
 in `inuit-abi` compares the same cases as the compiler writes them for
 `x86_64-unknown-none`. The harness reads a case of this piece in its kind 19
 and one with the reader of a gap in its kind 17. The gaps of a stack are not
-read there. One case in fifty of those drawn from the seed is read: 506,799
-cases of the helpers and 281,840 of the class names.
-
-All 506,799 cases of the helpers and 281,840 of the class names run in the code
-of the guest with no difference, under QEMU.
+read there. The guest runs one case in fifty from the seed and all the
+fixed cases, including both signed-zero limits. With compiler `f65ca486`,
+the Linux x86_64 host passed 6,654,433 layout helper calls. QEMU ran
+525,615 guest layout cases (kind 19) with zero differences.
 
 ```sh
 cargo test -p inuit-layout --test inauguration-layout -j 2 -- --nocapture
@@ -1543,8 +1545,8 @@ the numbers at the edges; boxes, pictures, clips and radii on a small set of
 corners, sizes and lengths, with each of the three ways; and patterns of bits
 from a fixed seed. The Rust does not say which of a positive and a negative
 zero `max` and `min` give, so a picture is left out when two zeros of different
-signs meet in it. The test compares 1,725,398 calls and finds no difference in
-any word written. It passes with the installed compiler and with the newer one.
+signs meet in it. The test compares 1,725,398 calls. Only the calculated crop
+or destination coordinates can differ in the encoding of a NaN.
 Without the library the test prints one line and passes. The port had no fault;
 a port that counts the rings of every border as one fails on its first list of
 widths.
@@ -1669,10 +1671,10 @@ that is not quiet crosses a call as it is, whatever compiler has the type `f32`.
 
 In the code of the guest,
 [`inauguration-edge-guest.rs`](../../crates/inuit-abi/tests/inauguration-edge-guest.rs)
-runs kind 22 of the harness on the same cases: 621,391, and none differs. Of
-them 198,603 give a NaN in the Rust and a NaN in the code of the guest, and in
-192,748 of those the two NaNs have other bits. The Rust does not say which NaN
-an operation makes. On this Mac, whose processor is of Arm, `distance` gives
+runs kind 22 of the harness on the same cases. The harness checks that a NaN
+fits in 32 bits and that its magnitude exceeds infinity. Testing the unsigned
+word without masking its sign would accept any negative value as a NaN.
+On this Mac, whose processor is of Arm, `distance` gives
 `0x7fc00000` for an infinity less an infinity in the square root; the same
 Rust, built for x86_64 and run under Rosetta, gives `0xffc00000`, which is
 also what the code of the guest gives. So the harness accepts a NaN where the
@@ -2001,8 +2003,9 @@ rounded rectangle in whole numbers; and, where `inaug/edge.in` is linked,
 through Inauguration with that edge in numbers of 32 bits. The records, as
 sixteen words each, and every pixel of the software path are the same in the
 three ways. On a Mac with a graphics device that has Metal, every pixel of
-Metal is the same in the first two. The wave of `examples/emoji` is the
-picture committed beside it, in every way. Without the libraries the test
+Metal is the same in the first two. Every host compares the wave in
+`examples/emoji` across implementations. Only macOS also compares it with
+the committed PNG, which uses Apple Color Emoji. Without the libraries the test
 prints one line and passes. On this Mac, with the compiler at `60f62d6d`, the
 sixteen screens under `examples/` gave 1,241 records that are the same, and
 every pixel was the same with the software path in the three ways and with
@@ -2069,11 +2072,13 @@ computed before. [The stack](abi.md#stack) has the measures.
 **Continuous integration.** The workflow in `.github/workflows/ci.yml` installs
 the compiler before it builds, so that CI tests the path through Inauguration.
 No release of Inauguration has a compiler of the generation the files need, so
-Linux on x86_64 and macOS on ARM64 build the compiler from the revision
-`60f62d6d` of its repository and keep the binary between runs. A host of
-another kind, and Windows, which has no binary and whose target the compiler
-has no static library for, builds with the Rust and says so. When a release
-has such a compiler, the step can download it instead.
+macOS ARM64 builds the compiler at `60f62d6d`. Linux x86_64 uses `f65ca486`,
+which includes [the ELF export fix](https://github.com/softwarecorporation/inauguration/pull/793).
+The older compiler built the guest libraries but exported only `main` on
+host Linux, so the host tests passed using Rust.
+Both jobs set `INUIT_INAUGURATION=required` so a missing compiler, a skipped
+library or an unlinked source fails the build, including the Linux guest build.
+Windows sets `INUIT_INAUGURATION=off` to exercise the Rust fallback.
 
 **Building Inuit from source.** A machine
 without the compiler builds Inuit as before, with the Rust. A machine that has
@@ -2527,9 +2532,8 @@ In the order in which each blocks the work:
 8. **Every function exported in the object for a target of ELF.** For
    `x86_64-unknown-linux-gnu` the compiler at `60f62d6d` writes an object whose
    only symbol defined and global is `main`: none of its functions can be
-   called from another language. The build of Inuit links nothing there and
-   says which function is missing, so Inuit draws with the Rust on Linux until
-   the compiler is repaired. For `x86_64-unknown-none`, and for the Mac, the
+   called from another language. Inauguration #793 fixed Linux exports.
+   For `x86_64-unknown-none`, and for the Mac, the
    same compiler exports every function. The build reads the table of symbols
    of each object it is given, so a compiler that regresses is refused in the
    same way.

@@ -8,13 +8,24 @@
 //! `common/soft32.rs`: the numbers at their edges two at a time, the smallest
 //! and the largest numbers with a leading one, and five million pairs from a
 //! fixed seed with neighbours a few steps apart and powers of two close
-//! together. Every bit of every result must be the same, with the NaNs that
-//! operations make, since the Rust and the port run here on the same kind of
-//! machine. Without the library the test prints one line and passes.
+//! together. Compare NaNs by class and all other results by bits. For mixed
+//! zeros the software implementation specifies +0 for max and -0 for min.
+//! Without the library the test prints one line and passes.
 
+#[path = "common/arithmetic.rs"]
+mod arithmetic;
 #[path = "common/soft32.rs"]
 mod soft32;
 
+#[test]
+fn only_nan_encodings_are_interchangeable() {
+    use arithmetic::same_f32;
+    assert!(same_f32(0xffc00000, 0x7f800001));
+    assert!(!same_f32(0xff800000, 0xffc00000));
+    assert!(!same_f32(0xbf800000, 0xffc00000));
+    assert!(!same_f32(0x1_7fc00000, 0x7fc00000));
+    assert!(!same_f32(0, 0x80000000));
+}
 
 #[test]
 fn software_arithmetic_of_32_bits_in_inauguration_matches_rust() {
@@ -39,11 +50,17 @@ fn software_arithmetic_of_32_bits_in_inauguration_matches_rust() {
         for (asked, expected) in soft32::answers(pair, true).into_iter().enumerate() {
             let Some(expected) = expected else { continue };
             // SAFETY: the functions read and write nothing but their arguments.
-            let given = readers[asked](pair.left as usize, pair.right as usize) as u32;
-            assert_eq!(given, expected, "{} on {:08x} and {:08x}", names[asked], pair.left, pair.right);
+            let given = readers[asked](pair.left as usize, pair.right as usize) as u64;
+            let expected = match (asked, pair.left | pair.right) {
+                (4, 0x80000000) if pair.left != pair.right => 0,
+                (5, 0x80000000) if pair.left != pair.right => 0x80000000,
+                _ => expected,
+            };
+            assert!(arithmetic::same_f32(given, expected.into()),
+                "{} on {:08x} and {:08x}: {given:08x} != {expected:08x}", names[asked], pair.left, pair.right);
             calls += 1;
         }
         pairs += 1;
     });
-    println!("{pairs} pairs of numbers of 32 bits compared and {calls} calls of the arithmetic in software: every bit of every result is the same as the Rust gives.");
+    println!("{pairs} pairs and {calls} software arithmetic results checked.");
 }

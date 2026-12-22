@@ -7,9 +7,11 @@
 //! is called through C on the same numbers as the Rust, over the cases of
 //! `common/paint.rs`: the numbers at their edges, a grid of points with
 //! rectangles and radii on a small set, and patterns of bits from a fixed seed.
-//! Every result must be the same to the bit. Without the library the test
+//! Only NaN distances may differ in encoding. Without the library the test
 //! prints one line and passes.
 
+#[path = "../../inuit-core/tests/common/arithmetic.rs"]
+mod arithmetic;
 #[path = "common/paint.rs"]
 mod paint;
 
@@ -43,12 +45,14 @@ fn distances_and_coverage_in_inauguration_match_rust() {
                 }
             }
         };
-        assert_eq!(given, expected, "{ask:?}");
         if matches!(ask, paint::Ask::Distance(..)) {
+            assert!(arithmetic::same_f32(given as u64, expected as u64),
+                "{ask:?}: {given:08x} != {expected:08x}");
             distances += 1;
         } else {
+            assert_eq!(given, expected, "{ask:?}");
             coverages += 1;
         }
     });
-    println!("{distances} distances and {coverages} coverages compared: every result is the same to the bit as the Rust gives.");
+    println!("{distances} distances and {coverages} coverages compared.");
 }

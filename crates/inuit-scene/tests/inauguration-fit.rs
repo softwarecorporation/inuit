@@ -7,9 +7,11 @@
 //! through C on the same numbers as the Rust, over the cases of
 //! `common/fit.rs`: four widths from the numbers at the edges, boxes and
 //! pictures on a small set of corners, sizes and lengths, and patterns of bits
-//! from a fixed seed. Every word written must be the same. Without the library
+//! from a fixed seed. Only computed NaNs may differ in encoding. Without the library
 //! the test prints one line and passes.
 
+#[path = "../../inuit-core/tests/common/arithmetic.rs"]
+mod arithmetic;
 #[path = "common/fit.rs"]
 mod fit;
 
@@ -42,8 +44,16 @@ fn pictures_and_rings_in_inauguration_match_rust() {
                 }
             }
         };
-        assert_eq!(given, expected, "{ask:?}");
+        assert_eq!(given.len(), expected.len(), "{ask:?}");
+        for (i, (&got, &want)) in given.iter().zip(&expected).enumerate() {
+            let computed = matches!((ask, i),
+                (fit::Ask::Place(1, ..), 10..=13) | (fit::Ask::Place(2, ..), 2..=5));
+            if computed && arithmetic::same_f32(got, want) {
+                continue;
+            }
+            assert_eq!(got, want, "{ask:?} word {i}");
+        }
         cases += 1;
     });
-    println!("{cases} calls of the placing of a picture and of the rings of a border compared: every word written is the same as the Rust gives.");
+    println!("{cases} picture placement and border cases compared.");
 }

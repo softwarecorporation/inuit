@@ -487,10 +487,10 @@ explains how the benchmark passes 32-bit floats in memory.
 The build was made with Rust 1.98.1 and 1.100.1 and, on macOS, Xcode. The edition is 2024.
 
 [CI](.github/workflows/ci.yml) checks all features and runs the default
-workspace tests on Linux, macOS and Windows. Linux on x86_64 and macOS on
-ARM64 build Inauguration's compiler from the revision `60f62d6d` of its
-repository before they build, so that CI tests the path through Inauguration;
-another host builds with the Rust and says so. Linux also builds `inuit-abi` and `inuit-soft` for
+workspace tests on Linux, macOS and Windows. Linux x86_64 and macOS ARM64
+set `INUIT_INAUGURATION=required`: the build fails if any file in `inaug/`
+is missing from the linked libraries. Windows tests the Rust fallback.
+Linux also builds `inuit-abi` and `inuit-soft` for
 `x86_64-unknown-none`, and the payload. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 

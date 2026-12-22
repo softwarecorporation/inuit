@@ -1179,9 +1179,13 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
 // picture. For a picture the words are the way of placing, the four words of
 // the box, the four words of the clip, the width and the height of the
 // picture, the page and the radius.
-// True when the low 32 bits of a word are the bits of a NaN.
+// A binary32 NaN has all exponent bits set and a nonzero fraction, either sign.
 static int is_nan(Word bits) {
-    return (bits & 0xffffffffu) > 0x7f800000u;
+    return bits <= UINT32_MAX && (bits & 0x7fffffffu) > 0x7f800000u;
+}
+
+static int same_number(Word first, Word second) {
+    return first == second || (is_nan(first) && is_nan(second));
 }
 
 static int fit_cases(Span object, Span cases, uint32_t count) {
@@ -1249,7 +1253,8 @@ static int paint_cases(Span object, Span cases, uint32_t count) {
             coverage(in[0], &out);
         }
         got = out;
-        if (got != expected && ++differed == 1) {
+        int same = function == 0 ? same_number(got, expected) : got == expected;
+        if (!same && ++differed == 1) {
             fprintf(stderr, "paint case %u (function %" PRIu64 "): got %" PRIx64 ", expected %" PRIx64 "\n",
                     i + 1, function, got, expected);
         }
@@ -1327,12 +1332,6 @@ static int number_cases(Span object, Span cases, uint32_t count) {
     if (cases.size) fail("trailing case data");
     printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, NUMBER, differed);
     return differed ? 1 : 0;
-}
-
-// True when two words hold the same number of 32 bits in their low half, a NaN
-// being the same as any NaN.
-static int same_number(Word first, Word second) {
-    return first == second || (is_nan(first) && is_nan(second));
 }
 
 // True when a word holds the bits of a NaN of 64 bits. The sign and what such

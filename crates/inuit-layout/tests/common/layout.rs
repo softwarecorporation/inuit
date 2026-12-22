@@ -16,8 +16,8 @@
 //!
 //! The numbers are twenty-eight at the edges, two and four at a time, and
 //! patterns of bits from a fixed seed. The Rust does not say which of a positive
-//! and a negative zero `max` and `min` give, so a size is not compared against a
-//! limit when they are zeros of different signs, a constraint at negative zero
+//! and a negative zero `max` and `min` give. A size limited by the other zero
+//! keeps the negative zero on both paths. A constraint at negative zero
 //! is not compared, and two rectangles are not compared when zeros of different
 //! signs meet at one of their edges.
 
@@ -201,14 +201,8 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
     for kind in [AUTO, POINTS, FILL, FIT] {
         for number in EDGES {
             for first in [None, Some(numbers[2]), Some(numbers[8])] {
-                for second in [None, Some(numbers[3]), Some(EDGES[9])] {
+                for second in [None, Some(numbers[3]), Some(EDGES[9]), Some(0), Some(0x8000_0000)] {
                     for content in EDGES {
-                        // The Rust does not say which zero `min` gives.
-                        if let Some(limit) = second {
-                            if mixed_zeroes(content, limit) {
-                                continue;
-                            }
-                        }
                         visit(&Ask::Sized(kind, number, first, second, content));
                         given += 1;
                     }

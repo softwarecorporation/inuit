@@ -1,6 +1,7 @@
 //! Builds the files of `inaug/` with Inauguration's compiler and links them
 //! when the compiler is found.
 //!
+//! `INUIT_INAUGURATION=required` rejects partial or complete Rust fallback.
 //! When `in` is on the PATH or in `~/.cargo/bin`, this script compiles each
 //! file of `inaug/` that no other file imports, for the target cargo builds,
 //! into a static library in the folder of the build, and links it. A file
@@ -69,7 +70,8 @@ fn main() {
         println!("cargo::rerun-if-env-changed={name}");
     }
     // When Inauguration is off the compiler is not looked for at all.
-    let off = env::var_os("INUIT_INAUGURATION").is_some_and(|value| *value == *"off");
+    let mode = env::var("INUIT_INAUGURATION").unwrap_or_default();
+    let off = mode == "off";
     let compiler = if off { None } else { compiler() };
     for path in watched(compiler.as_deref(), &candidates()) {
         println!("cargo::rerun-if-changed={}", path.display());
@@ -109,6 +111,13 @@ fn main() {
         );
     }
     built.say(&out);
+    if mode == "required" {
+        let missing: Vec<_> = sources.iter().filter(|s| !built.files.contains(s)).collect();
+        assert!(
+            !sources.is_empty() && missing.is_empty() && built.passed.is_empty(),
+            "INUIT_INAUGURATION=required: incomplete linkage for {target}; missing: {missing:?}"
+        );
+    }
 }
 
 /// The list of the bindings, which `src/lib.rs` includes.

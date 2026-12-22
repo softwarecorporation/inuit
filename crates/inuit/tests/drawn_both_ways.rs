@@ -11,7 +11,7 @@
 //! and once with that edge in numbers of 32 bits where `inaug/edge.in` is
 //! linked. On a Mac with a graphics device that has Metal the first two ways
 //! are drawn through Metal too. The records and every pixel must be the same,
-//! and the wave must be the picture that is committed beside it. Without the
+//! and on macOS the wave must match the Apple Color Emoji fixture. Without the
 //! libraries the test prints one line and passes.
 
 use std::path::{Path, PathBuf};
@@ -219,13 +219,6 @@ fn screens_drawn_through_inauguration_and_through_rust_are_the_same() {
                 "{}: the pixels of the software path differ between the two ways",
                 screen.display()
             );
-            if screen.ends_with("emoji/Wave.inui") {
-                let expected = include_bytes!("../../../examples/emoji/Wave.png");
-                assert!(
-                    inuit::png_bytes(120, 68, &through.pixels) == expected,
-                    "the wave drawn through Inauguration is not the picture beside it"
-                );
-            }
             if way == inuit_inaug::Way::Numbers {
                 in_numbers += 1;
                 continue;
@@ -240,6 +233,8 @@ fn screens_drawn_through_inauguration_and_through_rust_are_the_same() {
                 );
                 through_metal += 1;
             }
+            // The reference uses Apple Color Emoji. All hosts compare both renderers above.
+            #[cfg(target_os = "macos")]
             if screen.ends_with("emoji/Wave.inui") {
                 let expected = include_bytes!("../../../examples/emoji/Wave.png");
                 assert!(
