@@ -2,7 +2,14 @@
 """Checks that Inuit's payload keeps its contract and writes it as a flat file.
 
     python3 scripts/inuit_payload.py inuit-render.so inuit-render-x86_64.bin \
-        inuit-render-x86_64.json "rustc 1.98.1 (...)" target/x86_64-unknown-none/release/build
+        inuit-render-x86_64.json "rustc 1.98.1 (...)" <the folder of the build of inuit-inaug>
+
+    python3 scripts/inuit_payload.py --out-dir <what `cargo build` wrote>
+
+The last argument of the first is the folder of the build script of
+inuit-inaug, which cargo names in the message `build-script-executed` of its
+package. `--out-dir` prints that folder from the lines cargo wrote, each a
+message of JSON, and `scripts/inuit-payload.sh` passes it to the first.
 
 The contract:
 
@@ -16,27 +23,29 @@ The contract:
   start are in the manifest. An entry written in Inauguration has a name with
   hyphens in the image, and the manifest gives it the name the guest knows.
 - What the build says it linked from `inaug/` is in the image. The build of
-  inuit-inaug writes `inauguration.json` under the last argument, naming the
-  files of `inaug/` whose functions it linked. The manifest repeats them, and
-  the script fails if a function of one of them is not in the image, or if the
-  image holds a function with a hyphen in its name, which only Inauguration
-  writes, when the build says it linked none.
+  inuit-inaug writes `inauguration.json` into the folder of its build, the
+  last argument, naming the files of `inaug/` whose functions it linked. The
+  manifest repeats them, and the script fails if a function of one of them is
+  not in the image, or if the image holds a function with a hyphen in its
+  name, which only Inauguration writes, when the build says it linked none.
 
 The flat file is the image's loadable parts, from the first to the last. The
-script fails with a message when a rule is broken.
+script fails with a message when a rule is broken, and writes nothing while
+one is: the payload, the fixups and the manifest of the last good image stay
+as they were.
 
 An ELF file has two tables of headers. The program headers, at `e_phoff`, say
 what is loaded. The section headers, at `e_shoff`, name the parts. Both are
 read here from their own place.
 """
 
-import glob
 import hashlib
 import json
 import os
 import re
 import struct
 import sys
+import tempfile
 
 SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_DYNSYM = 2, 4, 8, 11
 
@@ -107,18 +116,21 @@ def flatten(program, data):
     return start, blob
 
 
-def main(image, flat, manifest, compiler, build):
+def main(image, flat, manifest, compiler, out_dir):
     test_flatten_keeps_each_part_at_its_own_address()
     test_an_entry_of_inauguration_takes_the_name_of_the_guest()
     test_the_manifest_names_files_whose_functions_are_in_the_image()
-    try:
-        check(image, flat, manifest, compiler, build)
-    except Broken as broken:
-        print(f"inuit payload: {broken}", file=sys.stderr)
-        sys.exit(1)
+    test_nothing_is_written_while_a_rule_is_broken()
+    test_the_report_is_read_from_the_folder_given()
+    test_the_folder_of_the_build_is_found_in_what_cargo_said()
+    print(json.dumps(check(image, flat, manifest, compiler, out_dir), indent=2))
 
 
-def check(image, flat, manifest, compiler, build):
+def check(image, flat, manifest, compiler, out_dir):
+    """Checks that the image keeps the contract, then writes the payload, its fixups and the manifest, and gives the manifest.
+
+    `out_dir` is the folder of the build of inuit-inaug, which holds the report of what it linked.
+    """
     data = open(image, "rb").read()
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         fail("the image is not a little-endian 64-bit ELF file")
@@ -225,13 +237,10 @@ def check(image, flat, manifest, compiler, build):
     for name, address in sorted(entries.items()):
         if image_at(address) != bytes(blob[address - start : address - start + 16]):
             fail(f"the entry {name} is not laid out as it is in the image")
-    open(flat, "wb").write(blob)
     # The fixups as plain pairs: the offset in the payload, and the value the
     # packager adds the base to.
     fixup_file = flat.rsplit("/", 1)[-1].rsplit(".", 1)[0] + ".fixups"
     table = b"".join(struct.pack("<Qq", offset - start, addend) for offset, addend in sorted(fixups))
-    with open(flat.rsplit("/", 1)[0] + "/" + fixup_file, "wb") as out:
-        out.write(table)
     description = {
         "format": "inuit payload 1",
         "scene": {"plain": 1, "with_effects": 2, "with_clips": 3, "with_groups": 4, "record_bytes": 64,
@@ -264,54 +273,68 @@ def check(image, flat, manifest, compiler, build):
         "zero_padding": zero_padding,
         # The code written in Inauguration that the payload holds, as the
         # build of inuit-inaug says it linked it. Nothing of it when the way is rust.
-        "inauguration": held_by_inauguration(inauguration(build), functions, declared),
+        "inauguration": held_by_inauguration(inauguration(out_dir), functions, declared),
     }
-    open(manifest, "w").write(json.dumps(description, indent=2) + "\n")
-    print(json.dumps(description, indent=2))
+    # Every rule is checked before the first write, so an image that breaks one
+    # leaves the payload, the fixups and the manifest of the last good image as
+    # they were.
+    with open(flat, "wb") as out:
+        out.write(blob)
+    with open(flat.rsplit("/", 1)[0] + "/" + fixup_file, "wb") as out:
+        out.write(table)
+    with open(manifest, "w") as out:
+        out.write(json.dumps(description, indent=2) + "\n")
+    return description
 
 
-def test_flatten_keeps_each_part_at_its_own_address():
-    # Two loadable parts whose places in the file are not their places in
-    # memory: the first at 0x1000 from file offset 0, the second at 0x4000 from
-    # file offset 0x2000, with room of 16 bytes beyond its bytes.
-    data = bytes(range(256)) + b"\0" * (0x2000 - 256) + b"SECOND" + b"\0" * 16
-    # A program header holds type, flags, file offset, address, physical
-    # address, bytes in the file, bytes in memory, and alignment.
-    program = [(1, 5, 0, 0x1000, 0x1000, 256, 256, 4096), (1, 5, 0x2000, 0x4000, 0x4000, 6, 22, 4096)]
-    start, blob = flatten(program, data)
-    assert start == 0x1000 and len(blob) == 0x4000 + 22 - 0x1000
-    assert blob[:256] == bytes(range(256))
-    # A slice of the file would have put the second part at 0x2000, where it
-    # is not in memory.
-    assert blob[0x2000:0x2006] != b"SECOND"
-    assert blob[0x3000:0x3006] == b"SECOND", blob[0x3000:0x3010]
-    assert blob[0x3006:] == bytes(16), "room beyond the bytes is left zero"
-
-
-def test_an_entry_of_inauguration_takes_the_name_of_the_guest():
-    # The entry written in Rust keeps its name.
-    assert entry_names({b"inuit_edit": 5}) == {b"inuit_edit": 5}
-    # The entry written in Inauguration takes the name the guest knows.
-    assert entry_names({b"inuit-edit-entry": 7}) == {b"inuit_edit": 7}
-    # When the image holds both, the name the guest knows wins.
-    both = entry_names({b"inuit_edit": 5, b"inuit-edit-entry": 7})
-    assert both == {b"inuit_edit": 5}, both
-    # A function that is no entry is left out.
-    assert entry_names({b"inuit-edit-insert": 9}) == {}
-
-
-def inauguration(build):
+def inauguration(out_dir):
     """What the build of inuit-inaug says it linked from `inaug/`.
 
-    The build writes `inauguration.json` into its own folder under `build`.
-    When more than one is there, from builds that differ, the newest is the
-    one of the archive just built.
+    The build writes `inauguration.json` into `out_dir`, its own folder, which
+    cargo names in the message of its build script. Only that one is read. A
+    build that ran again may leave the folder of a build before it beside
+    `out_dir`, and the report in it is not the one of the libraries just built.
     """
-    written = sorted(glob.glob(os.path.join(build, "**", "inauguration.json"), recursive=True), key=os.path.getmtime)
-    if not written:
-        fail(f"the build of inuit-inaug wrote no inauguration.json under {build}")
-    with open(written[-1]) as source:
-        return json.load(source)
+    path = os.path.join(out_dir, "inauguration.json")
+    try:
+        with open(path) as source:
+            return json.load(source)
+    except OSError:
+        fail(f"the build of inuit-inaug wrote no inauguration.json in {out_dir}")
+
+
+def out_dir_of(messages):
+    """The folder of the build of inuit-inaug, from what `cargo build` wrote.
+
+    Cargo is run with `--message-format=json-render-diagnostics` and writes one
+    message of JSON on each line of its standard output. The message of the
+    build script of `inuit-inaug`, whose `reason` is `build-script-executed`,
+    names the folder of that script in `out_dir`. The build wrote
+    `inauguration.json` and the libraries there, and cargo says it again for a
+    build that ran no script again.
+    """
+    for line in messages.splitlines():
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(message, dict) or message.get("reason") != "build-script-executed":
+            continue
+        if names_inuit_inaug(message.get("package_id")) and message.get("out_dir"):
+            return message["out_dir"]
+    fail("cargo said nothing of the build script of inuit-inaug, so the folder of its build is not known")
+
+
+def names_inuit_inaug(package_id):
+    """True when the `package_id` of a message of cargo is the one of inuit-inaug.
+
+    A package of the repository is named by its folder and by what follows the
+    last `#`: its version alone when the folder has the name of the package, as
+    `path+file:///repo/crates/inuit-inaug#0.1.0`, and its name and its version
+    otherwise.
+    """
+    folder, _, named = package_id.rpartition("#")
+    return named.split("@", 1)[0] == "inuit-inaug" or folder.rsplit("/", 1)[-1] == "inuit-inaug"
 
 
 def declared(name):
@@ -373,5 +396,156 @@ def test_the_manifest_names_files_whose_functions_are_in_the_image():
             raise AssertionError(f"accepted {bad} with {names}")
 
 
+def test_flatten_keeps_each_part_at_its_own_address():
+    # Two loadable parts whose places in the file are not their places in
+    # memory: the first at 0x1000 from file offset 0, the second at 0x4000 from
+    # file offset 0x2000, with room of 16 bytes beyond its bytes.
+    data = bytes(range(256)) + b"\0" * (0x2000 - 256) + b"SECOND" + b"\0" * 16
+    # A program header holds type, flags, file offset, address, physical
+    # address, bytes in the file, bytes in memory, and alignment.
+    program = [(1, 5, 0, 0x1000, 0x1000, 256, 256, 4096), (1, 5, 0x2000, 0x4000, 0x4000, 6, 22, 4096)]
+    start, blob = flatten(program, data)
+    assert start == 0x1000 and len(blob) == 0x4000 + 22 - 0x1000
+    assert blob[:256] == bytes(range(256))
+    # A slice of the file would have put the second part at 0x2000, where it
+    # is not in memory.
+    assert blob[0x2000:0x2006] != b"SECOND"
+    assert blob[0x3000:0x3006] == b"SECOND", blob[0x3000:0x3010]
+    assert blob[0x3006:] == bytes(16), "room beyond the bytes is left zero"
+
+
+def test_an_entry_of_inauguration_takes_the_name_of_the_guest():
+    # The entry written in Rust keeps its name.
+    assert entry_names({b"inuit_edit": 5}) == {b"inuit_edit": 5}
+    # The entry written in Inauguration takes the name the guest knows.
+    assert entry_names({b"inuit-edit-entry": 7}) == {b"inuit_edit": 7}
+    # When the image holds both, the name the guest knows wins.
+    both = entry_names({b"inuit_edit": 5, b"inuit-edit-entry": 7})
+    assert both == {b"inuit_edit": 5}, both
+    # A function that is no entry is left out.
+    assert entry_names({b"inuit-edit-insert": 9}) == {}
+
+
+def write(path, data):
+    with open(path, "wb") as out:
+        out.write(data)
+
+
+def refused(rule, wanted):
+    """Checks that `rule` is refused with a message that holds `wanted`."""
+    try:
+        rule()
+    except Broken as broken:
+        assert wanted in str(broken), str(broken)
+    else:
+        raise AssertionError(f"accepted what breaks a rule: {wanted}")
+
+
+def elf64(symbols):
+    """A small ELF64 image for the tests: code, a table of `symbols` and their names.
+
+    Each symbol is its name, the byte of its binding and its type, and the
+    section that defines it, which is 0 when another object defines it. The
+    image is position-independent and keeps every other rule of the payload:
+    its one part holds it all and can be run.
+    """
+    code_at = 120
+    code = bytes(16 * len(symbols))
+    table, names, at = bytes(24), b"\0", 1
+    for place, (name, info, defined) in enumerate(symbols):
+        # A defined function starts at the 16 bytes of code that are its own.
+        value = 0x1000 + code_at + 16 * place if defined else 0
+        table += struct.pack("<IBBHQQ", at, info, 0, defined, value, 16)
+        names += name.encode() + b"\0"
+        at += len(name) + 1
+    section_names = b"\0.text\0.symtab\0.strtab\0.shstrtab\0"
+    strings_at = code_at + len(code) + len(table)
+    shstrtab_at = strings_at + len(names)
+    table_at = shstrtab_at + len(section_names)
+    size = table_at + 5 * 64
+    # The header of the file, then the one part to load. A header of a section
+    # holds, in order, the name, the type, the flags, the address, the place in
+    # the file, the size, the link, the info, the alignment and the size of an
+    # entry.
+    head = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01" + bytes(9), ET_DYN, 62, 1, 0, 64, table_at, 0, 64, 56, 1, 64, 5, 4)
+    program = struct.pack("<IIQQQQQQ", PT_LOAD, PF_X | 4, 0, 0x1000, 0x1000, size, size, 16)
+    headers = bytes(64) + b"".join(struct.pack("<IIQQQQIIQQ", *header) for header in [
+        # The code, which is allocated and can be run: 2 and 4. The table of
+        # symbols takes its names from `.strtab`, the third section.
+        (section_names.index(b".text"), 1, 6, 0x1000 + code_at, code_at, len(code), 0, 0, 16, 0),
+        (section_names.index(b".symtab"), SHT_SYMTAB, 0, 0, code_at + len(code), len(table), 3, 1, 8, 24),
+        (section_names.index(b".strtab"), 3, 0, 0, strings_at, len(names), 0, 0, 1, 0),
+        (section_names.index(b".shstrtab"), 3, 0, 0, shstrtab_at, len(section_names), 0, 0, 1, 0),
+    ])
+    return head + program + code + table + names + section_names + headers
+
+
+def image_holding(functions):
+    """An image that defines the entries of the guest and `functions`, and keeps every other rule of the payload."""
+    names = sorted(name.decode() for name in ENTRIES) + sorted(functions)
+    return elf64([(name, 0x12, 1) for name in names])
+
+
+def test_nothing_is_written_while_a_rule_is_broken():
+    with tempfile.TemporaryDirectory() as folder:
+        # A build that says it linked no file of `inaug/`.
+        out_dir = os.path.join(folder, "out")
+        os.mkdir(out_dir)
+        write(os.path.join(out_dir, "inauguration.json"), json.dumps({"way": "rust", "reason": "INUIT_INAUGURATION is off", "files": []}).encode())
+        image, flat, manifest = [os.path.join(folder, name) for name in ("inuit-render.so", "inuit-render-x86_64.bin", "inuit-render-x86_64.json")]
+        fixups = os.path.join(folder, "inuit-render-x86_64.fixups")
+        # An image that holds a function with a hyphen in its name, which only Inauguration writes, breaks that one rule and keeps the others. It is the last rule checked, after the image is laid out.
+        write(image, image_holding(["inuit-soft-add"]))
+        refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "holds 1 functions")
+        assert not any(os.path.exists(path) for path in (flat, fixups, manifest)), os.listdir(folder)
+        # An image built from the Rust alone is published, and an image refused after it leaves what was published as it was.
+        write(image, image_holding([]))
+        check(image, flat, manifest, "rustc 1.98.1", out_dir)
+        published = [open(path, "rb").read() for path in (flat, fixups, manifest)]
+        write(image, image_holding(["inuit-soft-add"]))
+        refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "holds 1 functions")
+        assert [open(path, "rb").read() for path in (flat, fixups, manifest)] == published, "a refused image replaced the payload accepted before it"
+
+
+def test_the_report_is_read_from_the_folder_given():
+    with tempfile.TemporaryDirectory() as build:
+        # Two folders, as cargo keeps them for inuit-inaug when a build differs. The build that ran wrote the older report.
+        folders = {name: os.path.join(build, name) for name in ("wanted", "other")}
+        for name, folder in folders.items():
+            os.mkdir(folder)
+            write(os.path.join(folder, "inauguration.json"), json.dumps({"way": name}).encode())
+        os.utime(os.path.join(folders["wanted"], "inauguration.json"), (0, 0))
+        assert inauguration(folders["wanted"]) == {"way": "wanted"}
+        assert inauguration(folders["other"]) == {"way": "other"}
+        # The report is not looked for under a folder that holds more than one.
+        refused(lambda: inauguration(build), "wrote no inauguration.json")
+
+
+def test_the_folder_of_the_build_is_found_in_what_cargo_said():
+    # What cargo writes, one message on a line: a build script of another package, a message of the compiler, then the build script of inuit-inaug.
+    lines = [
+        {"reason": "build-script-executed", "package_id": "registry+https://github.com/rust-lang/crates.io-index#libc@0.2.180", "out_dir": "/tmp/libc.out"},
+        {"reason": "compiler-message", "package_id": "path+file:///repo/crates/inuit-inaug#inuit-inaug", "message": {"rendered": "warning"}},
+        {"reason": "build-script-executed", "package_id": "path+file:///repo/crates/inuit-inaug#inuit-inaug", "out_dir": "/tmp/inuit-inaug.out"},
+        {"reason": "build-finished", "success": True},
+    ]
+    assert out_dir_of("\n".join(json.dumps(line) for line in lines) + "\n") == "/tmp/inuit-inaug.out"
+    # Cargo names a package of the repository by its folder alone when the folder has its name, as it did for the build of the payload.
+    by_folder = [dict(line, package_id=line.get("package_id", "").replace("#inuit-inaug", "#0.1.0")) for line in lines]
+    assert out_dir_of("\n".join(json.dumps(line) for line in by_folder) + "\n") == "/tmp/inuit-inaug.out"
+    # A package whose name only begins the same is not it, and without the message nothing is guessed.
+    for others in (lines[:1] + lines[1:2] + [dict(lines[2], package_id="path+file:///repo/crates/inuit-inaug-tools#inuit-inaug-tools")] + lines[3:], lines[:2] + lines[3:]):
+        refused(lambda: out_dir_of("\n".join(json.dumps(line) for line in others)), "inuit-inaug")
+
+
 if __name__ == "__main__":
-    main(*sys.argv[1:6])
+    try:
+        if sys.argv[1:2] == ["--out-dir"]:
+            # For scripts/inuit-payload.sh: the folder of the build of inuit-inaug, from what cargo wrote into the file.
+            with open(sys.argv[2]) as source:
+                print(out_dir_of(source.read()))
+        else:
+            main(*sys.argv[1:6])
+    except Broken as broken:
+        print(f"inuit payload: {broken}", file=sys.stderr)
+        sys.exit(1)

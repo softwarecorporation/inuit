@@ -1649,7 +1649,13 @@ with a table of its symbols, which is what the linker of cargo reads. The
 manifest of the payload says which files of `inaug/` it holds, and
 `scripts/inuit_payload.py` fails when a function of one of them is not in the
 image, or when the image holds a function with a hyphen in its name and the
-build says it linked none. The rules of the payload hold with that code: no
+build says it linked none. The checker reads what the build wrote from the one
+folder that cargo names for the build script of `inuit-inaug` in its message
+`build-script-executed`, since a build may keep the folder of an older build
+beside it and the newest report is not always the one of the libraries just
+built. It checks every rule before it writes the payload, the fixups and the
+manifest, so an image that breaks one leaves the files of the last good image
+as they were. The rules of the payload hold with that code: no
 symbol from outside, no byte written at run, and no relocation that names a
 symbol, because the compiler writes none in these objects. Built on `6dbadfe`
 with the switch, the compiler `f771dbe2` and rustc 1.98.1, the payload with the
