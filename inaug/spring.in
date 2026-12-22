@@ -1,7 +1,7 @@
 // The arithmetic of the springs, written in Inauguration with numbers of 64 bits.
 //
 // These are `sqrt`, `decay` and `sin_cos` of crates/inuit-anim/src/math.rs and
-// the arithmetic of `Spring::basis` and `Slot::sample`, written again in
+// both spring constructors and the arithmetic of `Spring::basis` and `Slot::sample`, written again in
 // Inauguration so that Rust can call them through C and compare every result.
 // Every number of 64 bits comes and goes as the 64 bits of an integer, since the
 // compiler keeps such a number in a register of whole numbers when a program
@@ -90,6 +90,56 @@ fn inuit-spring-sqrt(bits: Int) -> Int {
     i = i + 1;
   }
   return guess.to_bits();
+}
+
+// Return 0 without writing for an invalid spring. Otherwise lend the caller
+// stiffness, half damping, root gap and seconds, in that order.
+fn inuit-spring-physical(stiffness: Int, damping: Int, out: Int) -> Int {
+  let k = f64_from_bits(stiffness);
+  let a = f64_from_bits(damping) * f64_from_bits(0x3fe0000000000000);
+  let delta = k - a * a;
+  if stiffness <= 0 || spring-power(stiffness) == 0 || spring-power(delta.to_bits()) == 2047 { return 0; }
+  if a.to_bits() <= 0 { return 0; }
+  let gap = f64_from_bits(inuit-spring-sqrt(delta.to_bits() & 0x7fffffffffffffff));
+  let slow = a;
+  // Rationalise a - gap to avoid cancellation for large damping.
+  if delta < f64_from_bits(0) { slow = k / (a + gap); }
+  let seconds = f64_from_bits(0x4030000000000000) / slow;
+  let power = spring-power(seconds.to_bits());
+  if power == 0 || power == 2047 { return 0; }
+  if gap * seconds > f64_from_bits(0x4197d78400000000) { return 0; }
+  out[0] = stiffness;
+  out[1] = a.to_bits();
+  out[2] = gap.to_bits();
+  out[3] = seconds.to_bits();
+  return 1;
+}
+
+fn inuit-spring-duration(seconds: Int, bounce: Int, out: Int) -> Int {
+  // Signed zero is valid for both inputs. Test the exponent before comparing
+  // so unordered values cannot pass either bound.
+  if spring-power(seconds) == 2047 || spring-power(bounce) == 2047 { return 0; }
+  let time = f64_from_bits(seconds);
+  let amount = f64_from_bits(bounce);
+  let zero = f64_from_bits(0);
+  if time < zero || amount < zero || amount > f64_from_bits(0x3ff0000000000000) { return 0; }
+  if time == zero {
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    out[3] = 0;
+    return 1;
+  }
+  let a = f64_from_bits(0x4030000000000000) / time;
+  let gap = f64_from_bits(0x4000000000000000) * a * amount;
+  let k = a * a + gap * gap;
+  let power = spring-power(k.to_bits());
+  if power == 0 || power == 2047 { return 0; }
+  out[0] = k.to_bits();
+  out[1] = a.to_bits();
+  out[2] = gap.to_bits();
+  out[3] = seconds;
+  return 1;
 }
 
 // The exponential of the negative of a number that is not below zero, as

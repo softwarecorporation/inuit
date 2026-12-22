@@ -17,6 +17,7 @@ unicode-bidi = { version = "0.3.18", default-features = false, features = ["hard
 
 [dev-dependencies]
 inuit = { path = "../inuit" }
+inuit-anim = { path = "../inuit-anim" }
 inuit-inaug = { path = "../inuit-inaug", features = ["rust-way"] }
 inuit-scene = { path = "../inuit-scene" }
 inuit-window = { path = "../inuit-window" }

@@ -7,9 +7,10 @@
 ///
 /// # Safety
 ///
-/// Lend two writable words to `sin_cos` and four to the two others, which
-/// write their result in the first two and keep the rest for a moment.
+/// Lend two writable words to `sin_cos` and four to the other output pointers.
 pub struct Spring {
+    physical: unsafe extern "C" fn(u64, u64, *mut u64) -> usize,
+    duration: unsafe extern "C" fn(u64, u64, *mut u64) -> usize,
     /// The square root of a number of zero or more, as `sqrt` does in the
     /// Rust of `inuit-anim`.
     pub sqrt: unsafe extern "C" fn(bits: u64) -> u64,
@@ -32,7 +33,25 @@ fn guarded(out: &[u64; 6], lent: usize) -> bool {
     out[lent..].iter().all(|word| *word == GUARD)
 }
 
+fn parameters(make: unsafe extern "C" fn(u64, u64, *mut u64) -> usize, x: f64, y: f64) -> Option<[f64; 4]> {
+    let mut out = [GUARD; 6];
+    // SAFETY: both constructors write four words on success and none on error.
+    let valid = unsafe { make(x.to_bits(), y.to_bits(), out.as_mut_ptr()) };
+    debug_assert!(guarded(&out, if valid == 1 { 4 } else { 0 }));
+    (valid == 1).then(|| [out[0], out[1], out[2], out[3]].map(f64::from_bits))
+}
+
 impl Spring {
+    /// Stiffness, half damping, root gap and settling time, or an invalid spring.
+    pub fn physical(&self, stiffness: f64, damping: f64) -> Option<[f64; 4]> {
+        parameters(self.physical, stiffness, damping)
+    }
+
+    /// The same four coefficients from a duration and bounce.
+    pub fn duration(&self, seconds: f64, bounce: f64) -> Option<[f64; 4]> {
+        parameters(self.duration, seconds, bounce)
+    }
+
     /// The square root of a number of zero or more, as `sqrt` does in the Rust.
     pub fn sqrt_of(&self, x: f64) -> f64 {
         // SAFETY: the function reads and writes nothing but its argument and its result.
@@ -83,6 +102,10 @@ impl Spring {
 // library declares.
 #[cfg(inauguration_spring)]
 unsafe extern "C" {
+    #[link_name = "inuit-spring-physical"]
+    fn physical(stiffness: u64, damping: u64, out: *mut u64) -> usize;
+    #[link_name = "inuit-spring-duration"]
+    fn duration(seconds: u64, bounce: u64, out: *mut u64) -> usize;
     #[link_name = "inuit-spring-sqrt"]
     fn sqrt(bits: u64) -> u64;
     #[link_name = "inuit-spring-decay"]
@@ -97,7 +120,7 @@ unsafe extern "C" {
 
 /// The functions of `inaug/spring.in`.
 #[cfg(inauguration_spring)]
-static SPRING: Spring = Spring { sqrt, decay, sin_cos, basis, value };
+static SPRING: Spring = Spring { physical, duration, sqrt, decay, sin_cos, basis, value };
 
 /// The functions of `inaug/spring.in`, or `None` without the library.
 #[cfg(inauguration_spring)]

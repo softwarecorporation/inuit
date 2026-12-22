@@ -236,9 +236,6 @@ pub fn for_each(every: usize, mut visit: impl FnMut(Ask)) -> usize {
     }
     let mut random = Gen(0x517c_c1b7_2722_0a95);
     for seen in 0..300_000u64 {
-        if seen % every as u64 != 0 {
-            continue;
-        }
         let ask = match seen % 5 {
             0 => Ask::Sqrt(random.number()),
             1 => Ask::Decay(random.number()),
@@ -246,6 +243,10 @@ pub fn for_each(every: usize, mut visit: impl FnMut(Ask)) -> usize {
             3 => Ask::Basis([random.small(), random.small(), random.small(), random.number()]),
             _ => Ask::Value([random.number(), random.number(), random.number(), random.small(), random.small(), random.small(), random.number()]),
         };
+        // Sample whole groups. Every fortieth index alone selects only sqrt.
+        if (seen / 5) % every as u64 != 0 {
+            continue;
+        }
         visit(ask);
         given += 1;
     }

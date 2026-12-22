@@ -229,7 +229,7 @@ With the compiler installed on this Mac, a call from one function of a
 library to another carries a relocation, as the revision `0ed6b598` was the
 first to write. So the linker may remove a function that nothing uses, and
 every call that remains still ends where it should. A binding declares only
-the functions that Rust calls: 96 across twenty-eight files, including the
+the functions that Rust calls: 98 across twenty-eight files, including the
 [prediction and confirmation checks](../../inaug/clock.in) for the macOS window
 and [band boundaries](../../inaug/scroll.in) for the software painter.
 Each is declared once, by the binding of its file. With `0.9.322` a call was a
@@ -1946,7 +1946,7 @@ for them, the Rust shrinks the children.
 
 `sqrt`, `decay` and `sin_cos` of
 [`inuit-anim`](../../crates/inuit-anim/src/math.rs), and the arithmetic of
-`Spring::basis` and `Slot::sample`, are written again in
+`Spring::physical`, `Spring::duration`, `Spring::basis` and `Slot::sample`, are written again in
 [`inaug/spring.in`](../../inaug/spring.in) with numbers of 64 bits, each step
 being one operation as it is in the Rust. Every number comes and goes as the
 64 bits of a whole number, in a register of whole numbers.
@@ -1954,6 +1954,8 @@ being one operation as it is in the Rust. Every number comes and goes as the
 | Function | Takes | Gives |
 | --- | --- | --- |
 | `inuit-spring-sqrt` | one number | The square root of a number of zero or more. |
+| `inuit-spring-physical` | stiffness, damping and four words | Writes stiffness, half damping, root gap and settling time. Returns 1 on success, 0 without writing on rejection. |
+| `inuit-spring-duration` | seconds, bounce and four words | The same four parameters and status. Zero seconds gives four zeros. |
 | `inuit-spring-decay` | one number | The exponential of its negative. |
 | `inuit-spring-sin-cos` | one number and two words | The sine and the cosine, in the two words. Returns 1. |
 | `inuit-spring-basis` | the stiffness, half the damping, the gap between the roots, the time, and four words | The two functions a spring is made of, in the first two words. Returns 1. |
@@ -1975,7 +1977,7 @@ The function now lends `inuit-spring-basis` the same four words and reads its
 result before it writes its own in their place.
 
 [`crates/inuit-anim/tests/inauguration-spring.rs`](../../crates/inuit-anim/tests/inauguration-spring.rs)
-calls every function through C on the same numbers as the Rust, over the cases
+calls the five arithmetic functions through C on the same numbers as the Rust, over the cases
 of [`common/springs.rs`](../../crates/inuit-anim/tests/common/springs.rs): the
 numbers at their edges, springs that a program can ask for at times from
 nothing to long after they rest, and 300,000 patterns of bits from a fixed
@@ -1986,16 +1988,21 @@ same as any NaN since the Rust does not say which one an operation makes:
 In the code of the guest, where the compiler computes a number of 64 bits in
 software,
 [`inauguration-spring-guest.rs`](../../crates/inuit-abi/tests/inauguration-spring-guest.rs)
-compares 7,656 calls the same way and finds none that differs.
+compares 7,656 arithmetic cases and 1,614 constructor trace points. The seeded
+sample takes one group of five functions in forty so all five run. The trace
+checks acceptance and settling time against the Rust constructors, then
+compares position and velocity up to the last representable instant before
+rest and at rest. It covers signed zero, nonfinite inputs, the phase limit
+and both sides of critical damping.
 
 [`springs_both_ways.rs`](../../crates/inuit-anim/tests/springs_both_ways.rs)
 drives stores of springs through their public life, a target being set and
 another replacing it while the spring moves, and samples each slot both ways.
 Every value and every velocity is the same to the bit: 28,800 samples.
 
-When the build has linked the library, `Spring::new` takes its square root
-through `inuit-spring-sqrt` and `Slot::sample` takes its value and velocity
-through `inuit-spring-value`.
+When linked, the library constructs both kinds of spring and `Slot::sample`
+takes its value and velocity through `inuit-spring-value`. Rust still owns
+the slots, checks the caller's clock and decides when to return the target.
 
 **What it costs.** One sample of a spring takes 27 ns through the Rust and from
 330 to 380 ns through Inauguration, in a release build on this Mac. The

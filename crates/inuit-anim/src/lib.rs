@@ -5,14 +5,6 @@
 mod math;
 use math::{decay, sin_cos};
 
-/// The square root of a number of zero or more, through Inauguration when the
-/// build has linked `inaug/spring.in` and in the Rust otherwise. The functions
-/// of `math` stay as they are, as the measure of the part written in
-/// Inauguration.
-fn sqrt_through(x: f64) -> f64 {
-    inuit_inaug::spring().map_or_else(|| math::sqrt(x), |inaug| inaug.sqrt_of(x))
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     MissingSlot,
@@ -39,14 +31,22 @@ pub struct Spring {
 impl Spring {
     const INSTANT: Self = Self { stiffness: 0.0, half_damping: 0.0, root_gap: 0.0, seconds: 0.0 };
 
+    fn from_parameters(parameters: Option<[f64; 4]>) -> Result<Self, Error> {
+        let [stiffness, half_damping, root_gap, seconds] = parameters.ok_or(Error::InvalidSpring)?;
+        Ok(Self { stiffness, half_damping, root_gap, seconds })
+    }
+
     /// Unit mass. Both coefficients must be positive: a free oscillator never settles.
     pub fn physical(stiffness: f64, damping: f64) -> Result<Self, Error> {
+        if let Some(inaug) = inuit_inaug::spring() {
+            return Self::from_parameters(inaug.physical(stiffness, damping));
+        }
         let a = damping * 0.5;
         let delta = stiffness - a * a;
         if stiffness <= 0.0 || a <= 0.0 || !delta.is_finite() || !stiffness.is_normal() {
             return Err(Error::InvalidSpring);
         }
-        let gap = sqrt_through(delta.abs());
+        let gap = math::sqrt(delta.abs());
         // Rationalise a - gap to keep the slow root when damping is large.
         let slow = if delta < 0.0 { stiffness / (a + gap) } else { a };
         let seconds = 16.0 / slow;
@@ -60,6 +60,9 @@ impl Spring {
     /// Seconds until rest. Bounce ranges from 0 (critical damping) to 1.
     /// A zero duration sets the target immediately, discarding momentum.
     pub fn duration(seconds: f64, bounce: f64) -> Result<Self, Error> {
+        if let Some(inaug) = inuit_inaug::spring() {
+            return Self::from_parameters(inaug.duration(seconds, bounce));
+        }
         if !(0.0..=1.0).contains(&bounce) || !seconds.is_finite() || seconds < 0.0 {
             return Err(Error::InvalidSpring);
         }

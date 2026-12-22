@@ -290,14 +290,13 @@ enum { NUMBER = 23 };
 // left and the three words of every child afterwards.
 enum { SHRINK = 24 };
 
-// Kind 25 is the arithmetic of the springs, with one of five functions, which
-// the case names: the square root, the decay, the sine with the cosine, the two
-// functions of a spring and the value with the velocity of a spring. A case
+// Kind 25 is the arithmetic of the springs, including construction. A case
 // gives seven numbers and two words of result. The words lent hold the largest
 // word before the call.
 enum { SPRING = 25 };
 static const char *spring_functions[] = {"inuit-spring-sqrt", "inuit-spring-decay", "inuit-spring-sin-cos",
-                                         "inuit-spring-basis", "inuit-spring-value"};
+                                         "inuit-spring-basis", "inuit-spring-value",
+                                         "inuit-spring-physical", "inuit-spring-duration"};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert. A flag of 32 names
@@ -1392,6 +1391,8 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
     Word (*pair)(Word, Word *) = load(object, spring_functions[2]);
     Word (*basis)(Word, Word, Word, Word, Word *) = load(object, spring_functions[3]);
     Word (*value)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, spring_functions[4]);
+    Word (*physical)(Word, Word, Word *) = load(object, spring_functions[5]);
+    Word (*duration)(Word, Word, Word *) = load(object, spring_functions[6]);
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
         Word function, in[7], expected[2];
@@ -1401,13 +1402,28 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
         memcpy(&function, take(&cases, sizeof function), sizeof function);
         memcpy(in, take(&cases, sizeof in), sizeof in);
         memcpy(expected, take(&cases, sizeof expected), sizeof expected);
-        if (function > 4) fail("a case of kind 25 names a function that is above 4");
+        if (function > 6) fail("unknown spring function");
         switch (function) {
         case 0: out[0] = one(in[0]); break;
         case 1: out[0] = decay(in[0]); break;
         case 2: pair(in[0], out); break;
         case 3: basis(in[0], in[1], in[2], in[3], out); break;
-        default: value(in[0], in[1], in[2], in[3], in[4], in[5], in[6], out); break;
+        case 4: value(in[0], in[1], in[2], in[3], in[4], in[5], in[6], out); break;
+        default: {
+            Word valid = (function == 5 ? physical : duration)(in[0], in[1], out);
+            if (valid != in[2] || (valid && out[3] != in[3])) fail("spring validity or settling time differed");
+            if (!valid) {
+                for (int j = 0; j < 6; ++j) if (out[j] != UINT64_MAX) fail("invalid spring wrote output");
+                continue;
+            }
+            // Sample from rest at zero towards one. Times are nonnegative, so
+            // their bits sort in time order, including the exact stop.
+            Word goal = UINT64_C(0x3ff0000000000000);
+            if (in[4] >= out[3]) { out[0] = goal; out[1] = 0; }
+            else if (!in[4]) { out[0] = out[1] = 0; }
+            else value(0, 0, goal, out[0], out[1], out[2], in[4], out);
+            break;
+        }
         }
         // A function is lent four words at the most, so the two after them keep the guard.
         int kept = out[4] == UINT64_MAX && out[5] == UINT64_MAX;
