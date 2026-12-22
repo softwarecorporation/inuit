@@ -1126,5 +1126,237 @@
     "revision": "keeps-layout",
     "screen": "panel",
     "stage": "gpu"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 139.167,
+    "min_us": 124.542,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "lower"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 46.458,
+    "min_us": 27.875,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "read"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 94.791,
+    "min_us": 78.084,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "layout"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 1674.25,
+    "min_us": 1036.7079999999999,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "records"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 703.7919999999999,
+    "min_us": 613.625,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "paint"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 3226.667,
+    "min_us": 1939.5829999999999,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "render"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 89.0,
+    "min_us": 83.583,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "frame"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 53.416,
+    "min_us": 52.291,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "changed"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 79.292,
+    "min_us": 27.208000000000002,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "metal"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 430.709,
+    "min_us": 0.166,
+    "revision": "keeps-text",
+    "screen": "companion",
+    "stage": "gpu"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 45.25,
+    "min_us": 43.125,
+    "revision": "keeps-text",
+    "screen": "keycap",
+    "stage": "lower"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 4.0,
+    "min_us": 3.9160000000000004,
+    "revision": "keeps-text",
+    "screen": "keycap",
+    "stage": "read"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 2.0829999999999997,
+    "min_us": 2.0,
+    "revision": "keeps-text",
+    "screen": "keycap",
+    "stage": "layout"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 15.375000000000002,
+    "min_us": 15.25,
+    "revision": "keeps-text",
+    "screen": "keycap",
+    "stage": "records"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 3.209,
+    "min_us": 3.166,
+    "revision": "keeps-text",
+    "screen": "keycap",
+    "stage": "paint"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 29.166,
+    "min_us": 28.833,
+    "revision": "keeps-text",
+    "screen": "keycap",
+    "stage": "render"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 5.917000000000001,
+    "min_us": 5.667,
+    "revision": "keeps-text",
+    "screen": "keycap",
+    "stage": "frame"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 48.583,
+    "min_us": 15.084,
+    "revision": "keeps-text",
+    "screen": "keycap",
+    "stage": "metal"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 264.58299999999997,
+    "min_us": 0.833,
+    "revision": "keeps-text",
+    "screen": "keycap",
+    "stage": "gpu"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 76.667,
+    "min_us": 71.708,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "lower"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 20.5,
+    "min_us": 12.375,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "read"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 20.0,
+    "min_us": 14.667,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "layout"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 323.0,
+    "min_us": 286.79200000000003,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "records"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 209.875,
+    "min_us": 178.083,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "paint"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 679.2919999999999,
+    "min_us": 560.625,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "render"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 23.084,
+    "min_us": 22.541,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "frame"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 46.584,
+    "min_us": 41.166,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "changed"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 64.333,
+    "min_us": 18.541999999999998,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "metal"
+  },
+  {
+    "date": "1797915002",
+    "median_us": 348.875,
+    "min_us": 185.417,
+    "revision": "keeps-text",
+    "screen": "panel",
+    "stage": "gpu"
   }
 ]
