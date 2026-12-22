@@ -589,6 +589,24 @@ processor. The core keeps five rules for it.
   unused one: the order a virtio-gpu scanout and a Metal texture of `B8G8R8X8`
   both expect.
 
+### Grid tracks and placement
+
+Crepuscularity's native `style.rs` skips grid but keeps `style.classes`.
+The guest and desktop read those same ordered classes. As in the Crepus
+runtime's `styler.rs`, `grid-cols-N` and `grid-rows-N` name equal flexible
+tracks. `col-` and `row-` take `span-N`, `span-full`, `start` and `end`
+with signed line numbers or `auto`. Negative lines count from the explicit
+grid's end. A span includes the gaps inside it.
+
+For each grid probe or placement, layout borrows 16 bytes per child for two
+half-open line ranges and 8 bytes per column and row for position and size,
+plus alignment and the usual child measurements. It checks occupied ranges
+instead of allocating a row-by-column bitmap. Definite cells reserve space
+first, then cells tied to rows, then a forward cursor fills holes ahead of
+it in row order. Extra tracks size to content. Layout resolves columns before
+measuring wrapped text for row heights. All tables live in the caller's
+`Scratch` until reset. A short buffer returns `Full { needed }`.
+
 ## One interface over Metal, Vulkan and the processor
 
 Every visible thing becomes one `DrawRecord`. There are four drawing operations.
