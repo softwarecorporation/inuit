@@ -1,0 +1,69 @@
+use inuit_crepus::{lower, lower_for_inuit};
+use serde_json::{Value, json};
+
+fn root(source: &str) -> Value {
+    let mut ir: Value = serde_json::from_str(&lower_for_inuit(source).unwrap()).unwrap();
+    ir["root"][0].take()
+}
+
+#[test]
+fn attributes_keep_native_names_and_locations() {
+    for (source, keys) in [
+        (r#"<img src="photo.png" alt="A tree"/>"#, &["/alt"][..]),
+        (
+            r#"<label for="age" aria-label="Age">Age</label>"#,
+            &["/style/htmlFor", "/style/ariaLabel"],
+        ),
+        (
+            r#"<input type="number" required min="0" max="42" step="2" value="12"/>"#,
+            &[
+                "/style/required",
+                "/style/formMin",
+                "/style/formMax",
+                "/style/formStep",
+                "/style/formValue",
+            ],
+        ),
+    ] {
+        let native: Value = serde_json::from_str(&lower(source, &json!({})).unwrap()).unwrap();
+        let actual = root(source);
+        for key in keys {
+            let expected = native["root"][0].pointer(key).unwrap();
+            assert_eq!(actual.pointer(key), Some(expected), "{key}: {actual}");
+        }
+    }
+}
+
+#[test]
+fn every_binding_survives_and_absence_adds_nothing() {
+    for (tag, name, pointer) in [
+        ("img", "alt", "/alt"),
+        ("div", "ariaLabel", "/style/ariaLabel"),
+        ("button", "role", "/role"),
+        ("input", "required", "/style/required"),
+        ("input", "invalid", "/invalid"),
+        ("input", "formMin", "/style/formMin"),
+        ("input", "formMax", "/style/formMax"),
+        ("input", "formStep", "/style/formStep"),
+        ("input", "formValue", "/style/formValue"),
+        ("label", "for", "/style/htmlFor"),
+    ] {
+        let plain = root(&format!("{tag}\n"));
+        assert_eq!(plain.pointer(pointer), None, "{plain}");
+        for source in [
+            format!("{tag} {name}=\"{{row.field}}\"\n"),
+            format!("<{tag} {name}={{row.field}} />"),
+        ] {
+            let actual = root(&source);
+            assert_eq!(
+                actual.pointer(pointer),
+                Some(&json!("{row.field}")),
+                "{source}: {actual}"
+            );
+        }
+    }
+    let field = root("input required invalid={false} role=\"spinbutton\"\n");
+    assert_eq!(field["style"]["required"], true);
+    assert_eq!(field["invalid"], false);
+    assert_eq!(field["role"], "spinbutton");
+}

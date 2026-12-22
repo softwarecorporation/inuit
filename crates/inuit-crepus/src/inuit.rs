@@ -120,7 +120,13 @@ impl Lower {
     fn node(&mut self, node: &Node) -> Result<Vec<Value>, LowerError> {
         match node {
             Node::Text(parts) => Ok(vec![text_node(parts, &self.ask("span", ""))]),
-            Node::Element(element) => self.element(element),
+            Node::Element(element) => {
+                let mut nodes = self.element(element)?;
+                if let [node] = nodes.as_mut_slice() {
+                    accessibility(element, node);
+                }
+                Ok(nodes)
+            }
             Node::If(block) => {
                 let mut value = json!({
                     "kind": "if",
@@ -525,6 +531,44 @@ impl Lower {
             }
         }
         Ok(())
+    }
+}
+
+// Native puts form metadata on the style and alt on the image. Like label,
+// a bound value keeps its braces until the reader knows the current row.
+fn accessibility(element: &Element, node: &mut Value) {
+    let tag = element.tag.as_str();
+    if !TEXT_TAGS.contains(&tag) && !matches!(tag, "div" | "view" | "group" | "hstack" | "vstack" | "section" | "list" | "scroll" | "button" | "img" | "image" | "input" | "textfield" | "textinput" | "textarea") {
+        return;
+    }
+    let field = matches!(tag, "input" | "textfield" | "textinput" | "textarea");
+    for (name, key) in [("aria-label", "ariaLabel"), ("role", "role"), ("alt", "alt"),
+        ("for", "htmlFor"), ("required", "required"), ("aria-invalid", "invalid"),
+        ("min", "formMin"), ("max", "formMax"), ("step", "formStep"), ("value", "formValue")]
+    {
+        match key {
+            "alt" if !matches!(tag, "img" | "image") => continue,
+            "htmlFor" if tag != "label" => continue,
+            "formMin" | "formMax" | "formStep" | "formValue" if !field => continue,
+            _ => {}
+        }
+        let Some(raw) = raw_attribute(element, name).or_else(|| raw_attribute(element, key)) else { continue };
+        let value = if matches!(key, "required" | "invalid") {
+            match binding_path(raw) {
+                "" | "true" => json!(true),
+                "false" => json!(false),
+                _ => json!(display_attribute(raw)),
+            }
+        } else if let Some(value) = crepuscularity_core::eval::eval_literal(raw) {
+            json!(crepuscularity_core::context::value_to_str(&value))
+        } else {
+            json!(display_attribute(raw))
+        };
+        if matches!(key, "alt" | "role" | "invalid") {
+            node[key] = value;
+        } else {
+            node["style"][key] = value;
+        }
     }
 }
 

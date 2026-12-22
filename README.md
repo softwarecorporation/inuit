@@ -11,6 +11,11 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   tags of the format names one in a file of the same name, as
   `tray-label key="⌘K"` includes `tray-label.crepus`. The attributes of the
   include or of the tag are the props of the component.
+  View IR keeps an image's `alt`, a node's `role` and `invalid`, and the
+  style fields `ariaLabel`, `htmlFor`, `required`, `formMin`, `formMax`,
+  `formStep` and `formValue`. Write `aria-label`, `for`, `min`, `max`,
+  `step` and `value` as in HTML. A binding such as `alt="{title}"` stays
+  in the tree for the reader to resolve in its row.
 - **A renderer of its own.** Inuit draws the screen itself on every platform:
   Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan
   do the drawing where they exist, through the lowest layer each system offers.
