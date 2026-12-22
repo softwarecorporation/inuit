@@ -14,9 +14,11 @@
 //! Nothing is built and the Rust of every part is called in four cases: when
 //! `INUIT_INAUGURATION` is `off`, when the compiler is not found, when it has
 //! no static library for the target, and when it is not of the generation the
-//! files need. A file is left out on its own when the compiler cannot build it.
-//! The build says which way it built, and writes the same to
-//! `inauguration.json` in the folder of the build.
+//! files need. A file is left out on its own when the compiler cannot build it,
+//! or when the object it wrote for a target of ELF defines none of the
+//! functions that the binding of the file declares, as a compiler for
+//! `x86_64-unknown-linux-gnu` once did. The build says which way it built, and
+//! writes the same to `inauguration.json` in the folder of the build.
 //!
 //! A file may import another with `import "./name.in";`. The compiler then
 //! puts the functions of both into the library of the first, and the
@@ -329,6 +331,7 @@ fn build(
         // A library that is not built leaves nothing behind for a program to link.
         let fresh = room.join(format!("libinuit-{source}.a"));
         let built_ok = compile(compiler, &room.join(format!("{source}.in")), target, &fresh)
+            .and_then(|()| exports(&fresh, &declared(root, source)))
             .and_then(|()| archive(&fresh));
         match built_ok {
             Ok(()) => keep(&fresh, &out.join(format!("libinuit-{source}.a"))),
@@ -346,7 +349,10 @@ fn build(
     }
     let _ = fs::remove_dir_all(&room);
     if built.libraries.is_empty() {
-        built.rust = Some("Inauguration's compiler could not build any file of inaug/".to_owned());
+        built.rust = Some(format!(
+            "Inauguration's compiler made a library of no file of inaug/{}",
+            why_not(&built.passed)
+        ));
         return;
     }
     println!("cargo::rustc-link-search=native={}", out.display());
@@ -355,6 +361,63 @@ fn build(
     }
     for library in &built.libraries {
         println!("cargo::rustc-link-lib=static=inuit-{library}");
+    }
+}
+
+/// Why the compiler made a library of no file: the first reasons it gave, each
+/// beside its file, and how many more there are.
+fn why_not(passed: &[(String, String)]) -> String {
+    let first: Vec<String> = passed
+        .iter()
+        .take(3)
+        .map(|(source, reason)| format!("{source}.in: {reason}"))
+        .collect();
+    let more = passed.len().saturating_sub(first.len());
+    match (first.is_empty(), more) {
+        (true, _) => String::new(),
+        (false, 0) => format!(": {}", first.join("; ")),
+        (false, more) => format!(": {}; and {more} more", first.join("; ")),
+    }
+}
+
+/// The functions that the bindings of the files a library holds declare, which
+/// are the ones Rust calls.
+fn declared(root: &Path, source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for file in held_by(root, source) {
+        let Ok(binding) = fs::read_to_string(root.join(format!("crates/inuit-inaug/src/{file}.rs"))) else {
+            continue;
+        };
+        names.extend(
+            binding
+                .split("#[link_name = \"")
+                .skip(1)
+                .map(|rest| rest.split('"').next().unwrap_or_default().to_owned()),
+        );
+    }
+    names
+}
+
+/// Checks that the object the compiler wrote for a target of ELF defines, as a
+/// global symbol, every function in `wanted`. A program can then call each of
+/// them through the binding. For `x86_64-unknown-linux-gnu` the compiler at
+/// `60f62d6d` wrote an object whose only global symbol is `main`: a program
+/// that linked its library could call none of its functions. Gives the first
+/// one that is missing. An archive, which is what the compiler writes for a
+/// target of Apple, is not read here.
+fn exports(library: &Path, wanted: &[String]) -> Result<(), String> {
+    let object = fs::read(library).map_err(|error| format!("its library could not be read: {error}"))?;
+    if wanted.is_empty() || object.starts_with(b"!<arch>\n") {
+        return Ok(());
+    }
+    let Some(symbols) = elf::symbols(&object) else {
+        return Ok(());
+    };
+    match wanted.iter().find(|name| !symbols.contains(name)) {
+        Some(name) => Err(format!(
+            "the compiler wrote an object that does not define {name} as a global symbol, so a program could call none of its functions"
+        )),
+        None => Ok(()),
     }
 }
 
@@ -450,6 +513,103 @@ fn archive(library: &Path) -> Result<(), String> {
     );
     fs::write(library, elf::archive(&name, &object, &symbols))
         .map_err(|error| format!("its archive could not be written: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small ELF object of 64 bits that defines `globals` and `locals`, each
+    /// in the section `.text`, and leaves `outside` to another object.
+    fn object(globals: &[&str], locals: &[&str], outside: &[&str]) -> Vec<u8> {
+        let mut strings = b"\0".to_vec();
+        let mut places = Vec::new();
+        for name in globals.iter().chain(locals).chain(outside) {
+            places.push((strings.len(), strings.len() + name.len()));
+            strings.extend_from_slice(name.as_bytes());
+            strings.push(0);
+        }
+        let mut table = vec![0u8; 24];
+        for (at, (binding, defined)) in places
+            .iter()
+            .zip(globals.iter().map(|_| (1u8, 1u16)).chain(locals.iter().map(|_| (0u8, 1u16))).chain(outside.iter().map(|_| (1u8, 0u16))))
+        {
+            table.extend((at.0 as u32).to_le_bytes());
+            table.push(binding << 4);
+            table.push(0);
+            table.extend(defined.to_le_bytes());
+            table.extend(0u64.to_le_bytes());
+            table.extend(0u64.to_le_bytes());
+        }
+        let table_at = 64;
+        let strings_at = table_at + table.len();
+        let headers_at = strings_at + strings.len();
+        let (table_len, strings_len) = (table.len(), strings.len());
+        let mut bytes = vec![0u8; table_at];
+        // The header of the file: what it is, a relocatable object of x86_64, and where the headers of the sections lie.
+        bytes[..16].copy_from_slice(b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0");
+        bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
+        bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+        bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
+        bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
+        bytes[60..62].copy_from_slice(&3u16.to_le_bytes());
+        bytes[40..48].copy_from_slice(&(headers_at as u64).to_le_bytes());
+        bytes.extend(table);
+        bytes.extend(strings);
+        // A header of a section: its name, its type, its flags, its address, its place, its size, the section of its names, its information, its alignment and the size of an entry.
+        for header in [
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 2, 0, 0, table_at, table_len, 2, 1, 8, 24],
+            [0, 3, 0, 0, strings_at, strings_len, 0, 0, 1, 0],
+        ] {
+            for (index, word) in header.iter().enumerate() {
+                let width = [4, 4, 8, 8, 8, 8, 4, 4, 8, 8][index];
+                bytes.extend_from_slice(&(*word as u64).to_le_bytes()[..width]);
+            }
+        }
+        bytes
+    }
+
+    /// Writes `bytes` as a library in a folder of the temporary files.
+    fn library(bytes: &[u8], name: &str) -> PathBuf {
+        let folder = env::temp_dir().join("inuit-inaug-exports");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// A library is kept only when its object defines every function the binding declares.
+    #[test]
+    fn a_library_whose_object_lacks_a_declared_function_is_refused() {
+        let wanted = ["inuit-paint-distance".to_owned(), "inuit-paint-coverage".to_owned()];
+        let path = library(&object(&["inuit-paint-distance", "inuit-paint-coverage", "main"], &["paint-whole"], &["inuit-soft-add"]), "whole");
+        exports(&path, &wanted).unwrap();
+        // The object the compiler wrote for x86_64-unknown-linux-gnu: only `main` is global.
+        let path = library(&object(&["main"], &["inuit-paint-distance"], &[]), "only-main");
+        let refused = exports(&path, &wanted).unwrap_err();
+        assert!(refused.contains("inuit-paint-distance"), "{refused}");
+        assert!(!refused.contains("inuit-paint-coverage"), "{refused}");
+        // A function defined in another object is not exported by this one.
+        let path = library(&object(&["inuit-paint-distance"], &[], &["inuit-paint-coverage"]), "elsewhere");
+        assert!(exports(&path, &wanted).is_err());
+        // Nothing is asked of a library whose binding declares nothing, nor of an archive.
+        let path = library(b"!<arch>\nnot read", "archive");
+        exports(&path, &wanted).unwrap();
+        let path = library(&object(&["main"], &[], &[]), "nothing-wanted");
+        exports(&path, &[]).unwrap();
+    }
+
+    /// The reasons for the files that were passed over are said beside their files.
+    #[test]
+    fn why_no_library_was_made_is_said() {
+        let passed = [("paint".to_owned(), "only main".to_owned()), ("soft".to_owned(), "only main".to_owned())];
+        assert_eq!(why_not(&passed), ": paint.in: only main; soft.in: only main");
+        let four = [("a".to_owned(), "x".to_owned()), ("b".to_owned(), "x".to_owned()), ("c".to_owned(), "x".to_owned()), ("d".to_owned(), "x".to_owned())];
+        assert_eq!(why_not(&four), ": a.in: x; b.in: x; c.in: x; and 1 more");
+        assert_eq!(why_not(&[]), "");
+    }
 }
 
 /// An ELF object that is little-endian and of 32 or 64 bits.
