@@ -1,0 +1,15 @@
+div bg-[#faf9f6] p-8 gap-4
+  span text-[24px] text-[#182634] "Four colour fonts at 64 px"
+  hstack gap-6
+    div w-[104px] gap-2
+      span text-[64px] ""
+      span text-[15px] "COLR / CPAL"
+    div w-[104px] gap-2
+      span text-[64px] ""
+      span text-[15px] "CBDT / PNG"
+    div w-[104px] gap-2
+      span text-[64px] ""
+      span text-[15px] "SVG / gzip"
+    div w-[104px] gap-2
+      span text-[64px] ""
+      span text-[15px] "sbix / JPEG"

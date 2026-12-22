@@ -52,6 +52,19 @@ pub fn decode_svg(
     svg::decode(bytes, f64::from(scale), skipped)
 }
 
+/// Rasterize an uncompressed OpenType SVG at `px` pixels per em. Select
+/// `glyphNN` by decimal glyph ID, or draw the whole SVG if it has no glyph IDs.
+/// Returns the ink and its left and top bearings in pixels (positive right and
+/// above the baseline). Missing or empty glyphs return an error.
+pub fn decode_svg_glyph(
+    bytes: &[u8],
+    glyph: u16,
+    units_per_em: u16,
+    px: f32,
+) -> Result<(Image, i32, i32), ImageError> {
+    svg::decode_glyph(bytes, glyph, units_per_em, f64::from(px))
+}
+
 /// Scale vector pictures only. `skipped` receives unsupported SVG element names.
 pub fn decode_at_scale(
     bytes: &[u8],

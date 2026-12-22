@@ -102,21 +102,39 @@ fn blank(size: usize) -> Result<Vec<u8>, ImageError> {
     Ok(pixels)
 }
 
+fn view_box(root: &Node) -> Result<Option<[f64; 4]>, ImageError> {
+    if root.name != "svg" {
+        return Err(ImageError::Damaged("expected an SVG root"));
+    }
+    let view = root.attr("viewBox").map(path::numbers).transpose()?;
+    match view.as_deref() {
+        Some(&[x, y, w, h]) if w > 0. && h > 0. => Ok(Some([x, y, w, h])),
+        None => Ok(None),
+        _ => Err(INVALID),
+    }
+}
+
+fn fit_view(root: &Node, [x, y, w, h]: [f64; 4], [dw, dh]: Point) -> Matrix {
+    let (sx, sy) = (dw / w, dh / h);
+    let fit = sx.min(sy);
+    let (sx, sy) = if root.attr("preserveAspectRatio") == Some("none") {
+        (sx, sy)
+    } else {
+        (fit, fit)
+    };
+    Matrix::offset((dw - w * sx) / 2., (dh - h * sy) / 2.)
+        .times(Matrix::scale(sx, sy))
+        .times(Matrix::offset(-x, -y))
+}
+
 pub(super) fn decode(
     bytes: &[u8],
     scale: f64,
     mut report: impl FnMut(&str),
 ) -> Result<Image, ImageError> {
     let root = xml::parse(bytes)?;
-    if root.name != "svg" {
-        return Err(ImageError::Damaged("expected an SVG root"));
-    }
-    let view = root.attr("viewBox").map(path::numbers).transpose()?;
-    let (x, y, w, h) = match view.as_deref() {
-        Some(&[x, y, w, h]) if w > 0. && h > 0. => (x, y, w, h),
-        None => (0., 0., 300., 150.),
-        _ => return Err(INVALID),
-    };
+    let view = view_box(&root)?;
+    let [_, _, w, h] = view.unwrap_or([0., 0., 300., 150.]);
     let dimension = |name, default| -> Result<u32, ImageError> {
         let size = root.attr(name).map(length).transpose()?.unwrap_or(default) * scale;
         if !(size > 0. && size <= 65535.) {
@@ -131,20 +149,9 @@ pub(super) fn decode(
         return Err(FULL);
     }
     let (dw, dh) = (width as f64, height as f64);
-    let matrix = if view.is_none() {
-        Matrix::scale(scale, scale)
-    } else {
-        let (sx, sy) = (dw / w, dh / h);
-        let fit = sx.min(sy);
-        let (sx, sy) = if root.attr("preserveAspectRatio") == Some("none") {
-            (sx, sy)
-        } else {
-            (fit, fit)
-        };
-        Matrix::offset((dw - w * sx) / 2., (dh - h * sy) / 2.)
-            .times(Matrix::scale(sx, sy))
-            .times(Matrix::offset(-x, -y))
-    };
+    let matrix = view.map_or(Matrix::scale(scale, scale), |v| {
+        fit_view(&root, v, [dw, dh])
+    });
     fn check(node: &Node, report: &mut impl FnMut(&str)) {
         match node.name {
             "svg" | "g" | "defs" | "linearGradient" | "radialGradient" | "stop" | "path"
@@ -170,8 +177,158 @@ pub(super) fn decode(
             [dw / scale, dh / scale]
         },
     };
-    scene.draw(&root, Style::default(), matrix, &mut image.pixels, 0)?;
+    scene.draw(&root, Style::default(), matrix, &mut image.pixels, 0, None)?;
     Ok(image)
+}
+
+// Paint::resolve looks up gradients under root-level defs. Collect nested
+// definitions before dropping siblings, since other glyphs can share them.
+fn collect_defs<'a>(node: &mut Node<'a>, defs: &mut Vec<Node<'a>>) -> Result<(), ImageError> {
+    for child in node.children.extract_if(.., |child| child.name == "defs") {
+        defs.try_reserve(1).map_err(|_| FULL)?;
+        defs.push(child);
+    }
+    for child in &mut node.children {
+        collect_defs(child, defs)?;
+    }
+    Ok(())
+}
+
+// Keep the ancestor chain for inherited styles and transforms. Leave the
+// document intact if there are no glyph IDs.
+fn select(node: &mut Node, glyph: u16, has_ids: &mut bool) -> bool {
+    if let Some(id) = node.attr("id").and_then(|s| s.strip_prefix("glyph"))
+        && !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_digit())
+    {
+        *has_ids = true;
+        if id.parse() == Ok(glyph) {
+            return true;
+        }
+    }
+    if let Some(index) = node
+        .children
+        .iter_mut()
+        .position(|child| select(child, glyph, has_ids))
+    {
+        node.children.swap(0, index);
+        node.children.truncate(1);
+        return true;
+    }
+    false
+}
+
+struct Bounds {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl Bounds {
+    fn empty() -> Self {
+        Self {
+            left: i32::MAX,
+            top: i32::MAX,
+            right: i32::MIN,
+            bottom: i32::MIN,
+        }
+    }
+
+    fn include(&mut self, [x, y]: Point) -> Result<(), ImageError> {
+        if !(x.abs() <= i32::MAX as f64 && y.abs() <= i32::MAX as f64) {
+            return Err(INVALID);
+        }
+        self.left = self.left.min(libm::floor(x) as i32);
+        self.top = self.top.min(libm::floor(y) as i32);
+        self.right = self.right.max(libm::ceil(x) as i32);
+        self.bottom = self.bottom.max(libm::ceil(y) as i32);
+        Ok(())
+    }
+
+    fn size(&self) -> Result<(usize, usize), ImageError> {
+        if self.left >= self.right || self.top >= self.bottom {
+            return Err(ImageError::Damaged("empty SVG glyph"));
+        }
+        let width = self.right.abs_diff(self.left) as usize;
+        let height = self.bottom.abs_diff(self.top) as usize;
+        if width > 65535 || height > 65535 || width * height > 67_108_864 {
+            return Err(FULL);
+        }
+        Ok((width, height))
+    }
+}
+
+pub(super) fn decode_glyph(
+    bytes: &[u8],
+    glyph: u16,
+    units_per_em: u16,
+    px: f64,
+) -> Result<(Image, i32, i32), ImageError> {
+    if units_per_em == 0 || !(px > 0. && px <= 65535.) {
+        return Err(INVALID);
+    }
+    let mut root = xml::parse(bytes)?;
+    let view = view_box(&root)?;
+    let mut defs = Vec::new();
+    collect_defs(&mut root, &mut defs)?;
+    let mut has_ids = false;
+    if !select(&mut root, glyph, &mut has_ids) && has_ids {
+        return Err(ImageError::Damaged("missing SVG glyph"));
+    }
+    root.children.try_reserve(defs.len()).map_err(|_| FULL)?;
+    root.children.append(&mut defs);
+    let em = f64::from(units_per_em);
+    let scale = px / em;
+    let (matrix, viewport) = match view {
+        Some(v) => (fit_view(&root, v, [px, px]), [v[2], v[3]]),
+        None => (Matrix::scale(scale, scale), [em, em]),
+    };
+    // The em viewport sets scale, not a clip. Measure transformed fills and
+    // widened strokes first so overhangs and descenders survive rasterization.
+    let mut scene = Scene {
+        root: &root,
+        width: 0,
+        viewport,
+    };
+    let mut bounds = Bounds::empty();
+    scene.draw(
+        &root,
+        Style::default(),
+        matrix,
+        &mut [],
+        0,
+        Some(&mut bounds),
+    )?;
+    let (width, height) = bounds.size()?;
+    scene.width = width;
+    let mut pixels = blank(width * height * 4)?;
+    let shifted = Matrix::offset(-f64::from(bounds.left), -f64::from(bounds.top)).times(matrix);
+    scene.draw(&root, Style::default(), shifted, &mut pixels, 0, None)?;
+
+    // Geometry can include transparent paint or subpixel edges with no ink.
+    let mut ink = Bounds::empty();
+    for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        if pixel[3] != 0 {
+            let (x, y) = ((i % width) as i32, (i / width) as i32);
+            ink.left = ink.left.min(x);
+            ink.top = ink.top.min(y);
+            ink.right = ink.right.max(x + 1);
+            ink.bottom = ink.bottom.max(y + 1);
+        }
+    }
+    let (w, h) = ink.size()?;
+    for row in 0..h {
+        let start = ((ink.top as usize + row) * width + ink.left as usize) * 4;
+        pixels.copy_within(start..start + w * 4, row * w * 4);
+    }
+    pixels.truncate(w * h * 4);
+    let image = Image {
+        width: w as u32,
+        height: h as u32,
+        pixels,
+    };
+    Ok((image, bounds.left + ink.left, -(bounds.top + ink.top)))
 }
 
 #[derive(Clone, Copy)]
@@ -247,6 +404,7 @@ impl<'a> Scene<'a> {
         matrix: Matrix,
         out: &mut [u8],
         layers: usize,
+        mut bounds: Option<&mut Bounds>,
     ) -> Result<(), ImageError> {
         let group = core::ptr::eq(node, self.root) || node.name == "g";
         if !group
@@ -285,7 +443,14 @@ impl<'a> Scene<'a> {
         };
         if group {
             for child in &node.children {
-                self.draw(child, style, m, target, layers + usize::from(alpha < 1.))?
+                self.draw(
+                    child,
+                    style,
+                    m,
+                    target,
+                    layers + usize::from(alpha < 1.),
+                    bounds.as_deref_mut(),
+                )?
             }
         } else {
             let [a, b, c, d, _, _] = m.0;
@@ -303,18 +468,20 @@ impl<'a> Scene<'a> {
                     &paths,
                 )
             };
+            let mut paint = |paths: &[path::Contour], even_odd, brush: &Paint, opacity| {
+                if let Some(area) = bounds.as_deref_mut() {
+                    for &point in paths.iter().flat_map(|p| &p.points) {
+                        area.include(m.map(point))?;
+                    }
+                    Ok(())
+                } else {
+                    scan::fill(target, self.width, paths, m, even_odd, brush, opacity)
+                }
+            };
             if node.name != "line"
                 && let Some(fill) = brush(style.fill)?
             {
-                scan::fill(
-                    target,
-                    self.width,
-                    &paths,
-                    m,
-                    style.even_odd,
-                    &fill,
-                    style.fill_alpha,
-                )?;
+                paint(&paths, style.even_odd, &fill, style.fill_alpha)?;
             }
             if style.width > 0.
                 && let Some(stroke) = brush(style.stroke)?
@@ -327,15 +494,7 @@ impl<'a> Scene<'a> {
                     style.limit,
                     scale,
                 )?;
-                scan::fill(
-                    target,
-                    self.width,
-                    &outline,
-                    m,
-                    false,
-                    &stroke,
-                    style.stroke_alpha,
-                )?;
+                paint(&outline, false, &stroke, style.stroke_alpha)?;
             }
         }
         if alpha < 1. {

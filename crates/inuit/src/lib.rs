@@ -229,7 +229,7 @@ fn read_system_face(path: &str) -> Option<(Vec<u8>, u32)> {
     let bytes = std::fs::read(path).ok()?;
     for index in 0..8 {
         let face = Face::new(&bytes, index, 400).ok()?;
-        if !face.is_italic() && face.has_outlines() {
+        if !face.is_italic() && (face.has_colour() || face.has_outlines()) {
             return Some((bytes, index));
         }
     }
@@ -739,8 +739,8 @@ impl<'f> BorrowedHost<'f> {
     }
 
     pub fn borrow_fallback(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
-        if !Face::new(font, index, 400).is_ok_and(|face| face.has_outlines()) {
-            return Err("the fallback font has no readable outlines".into());
+        if !Face::new(font, index, 400).is_ok_and(|face| face.has_colour() || face.has_outlines()) {
+            return Err("the fallback font has no readable outlines or colour tables".into());
         }
         self.atlas.add_fallback(font, index)
             .map_err(|_| "too many fallback fonts".into())

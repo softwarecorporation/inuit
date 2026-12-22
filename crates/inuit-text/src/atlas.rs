@@ -133,7 +133,7 @@ impl<'f> Atlas<'f> {
         &self.pages
     }
 
-    /// A colour glyph's original strike, or `None` for a coverage mask.
+    /// A colour glyph's strike or rendered layers, or `None` for a coverage mask.
     pub fn picture(&self, page: u32) -> Option<crate::RgbaPage<'_>> {
         let image = self.pictures.get(page.checked_sub(PICTURE)? as usize)?;
         Some(crate::RgbaPage { width: image.width, height: image.height, pixels: &image.pixels })
@@ -227,18 +227,15 @@ impl<'f> Atlas<'f> {
         } else {
             self.fallback_faces(weight).get(usize::from(fallback - 1)).ok_or(Full { needed: 0 })?
         };
-        let outline = raster::outline(face, glyph, px, scratch)?;
-        // Apple records the bounds as two single-point contours. Neither
-        // draws ink. A real outline always wins, even in a font with sbix.
-        if fallback != 0 && face.face.tables().sbix.is_some()
-            && outline.segments.iter().all(|s| s.x0 == s.x1 && s.y0 == s.y1)
-            && let Some((mut packed, image)) = colour::read(face, glyph, px)
+        // Colour fonts can also supply a monochrome outline for older readers.
+        if face.has_colour() && let Some((mut packed, image)) = colour::read(face, glyph, px, scratch)?
         {
             packed.page = PICTURE + self.pictures.len() as u32;
             self.pictures.push(image);
             self.cache.insert(key, packed);
             return Ok(packed);
         }
+        let outline = raster::outline(face, glyph, px, scratch)?;
         if outline.width == 0 || outline.height == 0 {
             self.cache.insert(key, GlyphMask::EMPTY);
             return Ok(GlyphMask::EMPTY);

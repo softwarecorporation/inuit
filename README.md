@@ -493,6 +493,13 @@ therefore reads correctly on a host with an Arabic font, **not yet in Space**.
 HarfRust builds without `std` but needs a global allocator. The guest needs
 a shaper and bidi resolver that work entirely in memory the caller lends.
 
+The host atlas paints [colour glyphs](crates/inuit-text/tests/fixtures/colour/screen.inui)
+on first use, from either the main font or a fallback. It reads COLR v0
+layers with CPAL palette zero (black for foreground), CBDT PNG and BGRA
+strikes, plain or gzip SVG in Inuit's SVG subset, and PNG or JPEG in `sbix`.
+The font still sets the advance. Software and Metal draw the same untinted
+picture. COLR v1 paint graphs, TIFF and PDF strikes are unsupported.
+
 A program calls `host.add_fallback(bytes, index)?` in preference order. To
 use the readable fonts Inuit finds on macOS, opt in at host setup:
 
