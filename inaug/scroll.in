@@ -1,0 +1,42 @@
+// Absolute translations of the list in device pixels. Reject fractional
+// motion before converting: a rounded glyph origin alone cannot prove a hit.
+// The limit keeps both coordinates and their difference exact in f32.
+fn inuit-scroll-delta(old: Int, next: Int, extent: Int) -> Int {
+  let a = f32_from_bits(old);
+  let b = f32_from_bits(next);
+  if !(a.abs() <= 4194304.0 && b.abs() <= 4194304.0) { return extent; }
+  let first: f32 = a.to_i32();
+  let last: f32 = b.to_i32();
+  if first != a || last != b { return extent; }
+  return b.to_i32() - a.to_i32();
+}
+
+// Compare in both directions: a sum can round away the old subpixel phase.
+// The rectangle painter measures distance from the rounded centre, whereas
+// the mask sampler subtracts the origin truncated towards zero.
+fn inuit-scroll-axis(old: Int, next: Int, size: Int, shift: Int, mask: Int) -> Int {
+  let a = f32_from_bits(old);
+  let b = f32_from_bits(next);
+  let delta: f32 = shift;
+  if a + delta != b || b - delta != a { return 0; }
+  if mask != 0 {
+    if a.to_i32() + shift != b.to_i32() { return 0; }
+  } else {
+    let half = f32_from_bits(size) * 0.5;
+    if (a + half) + delta != b + half || (b + half) - delta != a + half { return 0; }
+  }
+  return 1;
+}
+
+// Visit the overlap in memmove order. The cursor is the next destination
+// edge. Subtract the new translation to cut at content-space band seams.
+fn inuit-scroll-band(cursor: Int, limit: Int, offset: Int, reverse: Int) -> Int {
+  if reverse != 0 {
+    let start = cursor - 1 - ((cursor - 1 - offset) & 127);
+    if start < limit { return limit; }
+    return start;
+  }
+  let end = cursor + 128 - ((cursor - offset) & 127);
+  if end > limit { return limit; }
+  return end;
+}

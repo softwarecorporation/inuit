@@ -1,9 +1,37 @@
 # Keeping the pixels of a scrolling list
 
-Start with the list, not every subtree. A 12-point scroll of Atlas's long
-companion list makes the guest replay all 328 records. Inserting `!` in the
-ordinary companion needs only three. Keep damage on the original records so
-that a small edit never has to repaint a whole tile.
+## Software can reuse visible bands
+
+The opt-in [ScrollCache](../../crates/inuit-soft/src/scroll.rs) moves pixels
+inside a retained target. One opaque list of rectangles and masks qualifies.
+Pass the clamped translation in device pixels and change the revision when
+the font, scale, page contents or list identity changes. Replace the cache on
+resize. The caller owns both the target and the previous draw records.
+
+[Inauguration](../../inaug/scroll.in) checks whole-pixel motion and divides
+the overlap into bands aligned to 128 content pixels. The painter compares
+draws and clips in order, then copies matching bands without overwriting
+unread rows. It repaints changed bands and exposed strips. Fractional motion,
+effects and short history fall back to ordinary painting. A stationary edit
+still uses the original damage rectangle. No offscreen pixels survive.
+
+The [release probe](../../crates/inuit/tests/scroll_pixels.rs) alternated 400
+and 412 points on a previous 320-row companion fixture with Geist at 780 × 1688 pixels. It
+checked every frame against fresh software pixels outside the timer. Five
+Linux x86-64 runs used native Inauguration, discarded five pairs per run and
+timed 31 forward changes. The damage path ran first each time. These are
+medians of run medians, excluding presentation.
+
+| Work | Damage only | Visible bands |
+| --- | ---: | ---: |
+| Pixels repainted on the sampled forward step | 1,184,976 | 174,720 |
+| Paint, including copies | 3.315 ms | 0.918 ms |
+| `set_data` through pixels | 8.908 ms | 6.437 ms |
+
+The probe lent 512 records (32 KiB) to each path. Twelve bands copied
+1,141,920 pixels. The gain applies to this software caller only. Neither
+the guest ABI nor a GPU window enables the cache. To reproduce, run
+`INUIT_INAUGURATION=required cargo test --locked --release -j 2 -p inuit --test scroll_pixels -- --ignored --nocapture`.
 
 ## What a frame costs before pictures
 

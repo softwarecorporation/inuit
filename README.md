@@ -474,17 +474,14 @@ its list. Its record is 64 bytes, where Rune's is 128. And where Clay calls an
 error handler when its memory runs out, Inuit says how much it needed, so the
 caller can lend more and ask again.
 
-The best parts not taken yet are these, in the order they matter:
+Four ideas from the studies guide the next changes:
 
-1. **Draw again only what changed in a window.** The guest repaints a damaged
-   region and a live screen keeps the records of what did not change. A window
-   drawn with Metal still draws every record of every frame, and no painter
-   yet skips a fill that a nearer opaque fill hides, as
-   [Chromium's compositor](docs/research/chromium-viz.md) and Vello do.
-2. **Keep a picture of a part of the screen that did not change**, as WebRender
-   keeps tiles and Core Animation keeps a rasterized layer. The
-   [WebRender study](docs/research/webrender.md) shows how tiles are reused
-   while a list scrolls.
+1. **Draw again only what changed in a window.** The guest repaints damaged
+   regions and Metal reuses a [retained texture](docs/design/architecture.md#what-metal-redraws).
+   Groups still force a full redraw. The scene can [skip fully covered draws](crates/inuit-scene/tests/hidden.rs).
+2. **Reuse pixels while scrolling.** An opt-in [software cache](docs/design/pictures.md#software-can-reuse-visible-bands)
+   cut paint time from 3.315 to 0.918 ms on the 320-row companion. It moves
+   visible bands in place. GPU windows and offscreen tiles remain open.
 3. **Schedule motion in the window loop.** On macOS 14 and later, a view's
    display link supplies [predicted times for keyed motion](docs/design/animation.md#the-macos-window-clock).
    Metal reports display separately. Other window backends still need a clock.
@@ -509,7 +506,7 @@ Linux also builds `inuit-abi` and `inuit-soft` for
 `x86_64-unknown-none`, and the payload. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
-Twenty-six parts are written in Inauguration: the editing of a field, the
+Twenty-seven parts are written in Inauguration: the editing of a field, the
 colours, the working memory, the list that grows in it, the strings and the
 arithmetic of a number of the JSON reader, the steps of a binding, the
 addresses of the items of a list, the hidden text of a field, the arithmetic of
@@ -518,7 +515,7 @@ of the keys, the draws that a later rectangle hides, the reader of a decimal,
 the class names that name a leading, a border, a radius and a gap, the
 arithmetic of numbers of 32 bits in software, the small helpers of the layout,
 the placing of a picture in its box, viewport visibility, motion offsets,
-the [display clock](docs/design/animation.md#the-macos-window-clock),
+the [display clock](docs/design/animation.md#the-macos-window-clock), scroll bands,
 [path masks](docs/design/inauguration.md#path-masks) and the distance and the
 coverage of the painter in software, in `inaug/`. The distance and the coverage are written a
 second time with numbers of 32 bits, in `inaug/edge.in`, and give the bit the

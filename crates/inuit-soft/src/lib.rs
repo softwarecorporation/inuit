@@ -22,6 +22,8 @@ use inuit_scene::{op, same_effects, split_effects, DrawRecord, Map};
 use inuit_text::{MaskPage, RgbaPage};
 
 mod blur;
+mod scroll;
+pub use scroll::{ScrollCache, ScrollWork};
 
 /// The picture the painter draws into.
 ///

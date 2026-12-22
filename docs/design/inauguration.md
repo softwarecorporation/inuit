@@ -229,8 +229,9 @@ With the compiler installed on this Mac, a call from one function of a
 library to another carries a relocation, as the revision `0ed6b598` was the
 first to write. So the linker may remove a function that nothing uses, and
 every call that remains still ends where it should. A binding declares only
-the functions that Rust calls: 91 across twenty-six files, including the
-[prediction and confirmation checks](../../inaug/clock.in) for the macOS window.
+the functions that Rust calls: 94 across twenty-seven files, including the
+[prediction and confirmation checks](../../inaug/clock.in) for the macOS window
+and [band boundaries](../../inaug/scroll.in) for the software painter.
 Each is declared once, by the binding of its file. With `0.9.322` a call was a
 branch to a fixed distance, and every binding had to name every function of
 its library, or the linker removed a function and the calls around it ended in

@@ -1,0 +1,169 @@
+use inuit_scene::{DrawRecord, op};
+use inuit_soft::{ScrollCache, ScrollWork, Target, repaint_with_scratch, scratch_bytes};
+use inuit_text::{MaskPage, RgbaPage};
+
+const W: usize = 97;
+const H: usize = 521;
+const STRIDE: usize = W * 4 + 13;
+const SCREEN: [f32; 4] = [0., 0., W as f32, H as f32];
+const AREA: u64 = (W * H) as u64;
+
+fn target(pixels: &mut [u8]) -> Target<'_> {
+    Target { pixels, width: W as u32, height: H as u32, stride: STRIDE }
+}
+
+fn list([dx, dy]: [f32; 2]) -> Vec<DrawRecord> {
+    let mut records = vec![DrawRecord::fill(SCREEN, SCREEN, 0xeef0f3ff)];
+    for row in 0..24 {
+        let y = row as f32 * 37. + dy;
+        let mut button = DrawRecord::fill([dx + 5.25, y + 2.5, 84., 32.], SCREEN, 0xb00cca78 + (row << 16));
+        button.detail = [4., 3., 8., 7.];
+        button.border = 1.25;
+        button.extra = 0x120044cc;
+        records.push(button);
+        records.push(DrawRecord {
+            op: op::BLIT,
+            detail: [0., 0., 8., 8.],
+            ..DrawRecord::fill([dx + 18., y + 6., 8., 8.], SCREEN, 0x339922ff)
+        });
+    }
+    records
+}
+
+fn check(
+    cache: &mut ScrollCache<'_>,
+    scene: &[DrawRecord],
+    offset: [f32; 2],
+    mask: &[u8],
+    generation: u64,
+) -> ScrollWork {
+    let masks = [MaskPage { width: 8, height: 8, pixels: mask }];
+    let pages: (&[MaskPage], &[RgbaPage]) = (&masks, &[]);
+    let mut scratch = vec![0; scratch_bytes(scene)];
+    let work = cache.repaint(scene, &pages, offset, generation, &mut scratch).unwrap();
+    let mut fresh = vec![0x55; STRIDE * H];
+    repaint_with_scratch(None, scene, &pages, &mut target(&mut fresh), &mut scratch).unwrap();
+    if let Some(i) = fresh.iter().zip(cache.pixels()).position(|(a, b)| a != b) {
+        panic!("{offset:?} {work:?}: byte {i}, expected {}, got {}", fresh[i], cache.pixels()[i]);
+    }
+    work
+}
+
+#[test]
+fn diagonal_scroll_reversal_and_fractional_motion() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut history = list([0., 0.]);
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let mut step = |offset| check(&mut cache, &list(offset), offset, &[127; 64], 1);
+    assert_eq!(step([0., 0.]).repainted, AREA);
+    assert_eq!(step([0., 0.]), ScrollWork::default());
+    for offset in [[-12., -250.], [0., 0.]] {
+        let work = step(offset);
+        assert_eq!(work.copied, (97 - 12) * (521 - 250));
+        assert_eq!(work.copied + work.repainted, AREA);
+    }
+    assert_eq!(step([-12., -250.5]).copied, 0);
+    assert_eq!(step([0., 0.]).copied, 0);
+    assert_eq!(step([13., 0.]).copied, 84 * 521);
+    assert_eq!(step([-84., 0.]).copied, 0);
+}
+
+#[test]
+fn mask_origin_crossing_zero_and_fractional_clip_changes_are_not_hits() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut history = list([0., 0.]);
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let mask = std::array::from_fn::<_, 64, _>(|i| i as u8 * 4);
+    for step in 0..3 {
+        let offset = [0., -(step as f32)];
+        let mut records = list(offset);
+        records[2].rect[1] = 0.75 + offset[1];
+        records[17].clip[0] = if step == 2 { 35.75 } else { 35.25 };
+        let work = check(&mut cache, &records, offset, &mask, 1);
+        if step != 0 {
+            assert!((1..520 * 97).contains(&work.copied));
+        }
+    }
+}
+
+#[test]
+fn changing_one_row_without_motion_keeps_small_damage_and_resize_starts_cold() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut history = list([0., 0.]);
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let mut records = list([0., 0.]);
+    check(&mut cache, &records, [0., 0.], &[200; 64], 1);
+    records[2].color = 0x000000ff;
+    assert_eq!(check(&mut cache, &records, [0., 0.], &[200; 64], 1).repainted, 64);
+    let mut cache = ScrollCache::new(Target { height: 8, ..target(&mut pixels) }, &mut history).unwrap();
+    let pages: (&[MaskPage], &[RgbaPage]) = (&[], &[]);
+    let rect = [0., 0., W as f32, 8.];
+    let base = DrawRecord::fill(rect, rect, 0xff1122ff);
+    assert_eq!(cache.repaint(&[base], &pages, [0., -1.], 1, &mut []).unwrap().repainted, W as u64 * 8);
+    for row in cache.pixels().chunks_exact(STRIDE).take(8) {
+        assert!(row[..4 * W].chunks_exact(4).all(|p| p == [0x22, 0x11, 0xff, 0xff]));
+    }
+}
+
+#[test]
+fn invalidate_only_the_bands_touched_by_an_edit_clip_or_cover() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut history = list([0., 0.]);
+    history.push(history[0]);
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let mut mask = [100; 64];
+    check(&mut cache, &list([0., 0.]), [0., 0.], &mask, 1);
+    for i in 1..=5 {
+        let offset = [0., -12. * i as f32];
+        let mut records = list(offset);
+        if i == 1 {
+            records[7].color = 0x43219888;
+        } // crosses content row 128
+        if i == 2 {
+            records[17].clip = [30.5, 8., 22., 440.];
+        }
+        if i == 3 {
+            records.push(DrawRecord::fill([0., 300., 97., 80.], SCREEN, 0x888888ff));
+        }
+        let work = check(&mut cache, &records, offset, &mask, 1);
+        if i == 1 {
+            assert_eq!(work.copied, (521 - 256) * 97);
+        }
+        if i < 5 {
+            assert!((1..509 * 97).contains(&work.copied));
+        } else {
+            assert_eq!(work.copied, 509 * 97);
+        }
+    }
+    mask.fill(255);
+    let next = [0., -72.];
+    assert_eq!(check(&mut cache, &list(next), next, &mask, 2).repainted, AREA);
+    cache.invalidate();
+    assert_eq!(check(&mut cache, &list(next), next, &mask, 2).repainted, AREA);
+}
+
+#[test]
+fn short_storage_and_failed_blur_do_not_publish_a_frame() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut history = list([0., 0.]);
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let scene = list([0., 0.]);
+    check(&mut cache, &scene, [0., 0.], &[100; 64], 1);
+    let saved = cache.pixels().to_vec();
+    let group = [
+        DrawRecord { op: op::BEGIN, border: 1., extra: 2, ..DrawRecord::fill(SCREEN, SCREEN, 1) },
+        scene[1],
+        DrawRecord::end(),
+    ];
+    let pages: (&[MaskPage], &[RgbaPage]) = (&[], &[]);
+    assert_eq!(cache.repaint(&group, &pages, [0., -1.], 1, &mut []).unwrap_err().needed, scratch_bytes(&group));
+    assert!(cache.pixels() == saved);
+    assert_eq!(check(&mut cache, &scene, [0., 0.], &[100; 64], 1).repainted, AREA);
+    assert_eq!(check(&mut cache, &group, [0., -2.], &[], 1).repainted, AREA);
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut []).unwrap();
+    for offset in [[0., 0.], [0., -12.]] {
+        assert_eq!(check(&mut cache, &list(offset), offset, &[100; 64], 1).repainted, AREA);
+    }
+    assert!(ScrollCache::new(target(&mut pixels[..100]), &mut []).is_none());
+    assert!(ScrollCache::new(Target { stride: usize::MAX, ..target(&mut pixels) }, &mut []).is_none());
+}

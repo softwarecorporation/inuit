@@ -1,0 +1,228 @@
+//! A single list on an opaque page. Its visible bands live in the retained
+//! target itself. No spare tiles, atlas copies or changes to exported records.
+use super::{DrawRecord, Full, PageSource, Region, Target, bounds, op, paint_region, repaint_with_scratch};
+
+/// Pixel counts are destination areas, not overdraw or bytes read. A copied
+/// pixel still costs one read and one write. Unchanged pixels count as neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScrollWork {
+    pub copied: u64,
+    pub repainted: u64,
+    pub bands_reused: u32,
+}
+
+/// Exclusively retains the target and up to `history.len()` ordered draws.
+/// A short history disables reuse, never drawing. Start a new cache on resize
+/// or target replacement. Only pass the list and its uniform background here,
+/// before any fixed overlays. Other scenes can use the ordinary repaint path.
+pub struct ScrollCache<'a> {
+    target: Target<'a>,
+    history: &'a mut [DrawRecord],
+    previous: Option<Frame>,
+}
+
+struct Frame {
+    count: usize,
+    translation: [f32; 2],
+    revision: u64,
+}
+
+impl<'a> ScrollCache<'a> {
+    /// Reject impossible row layouts before any in-place move.
+    pub fn new(target: Target<'a>, history: &'a mut [DrawRecord]) -> Option<Self> {
+        let row = (target.width as usize).checked_mul(4)?;
+        let last = target.height.checked_sub(1)? as usize;
+        if row == 0
+            || target.stride < row
+            || target.width.max(target.height) > 1 << 22
+            || last.checked_mul(target.stride)?.checked_add(row)? > target.pixels.len()
+        {
+            return None;
+        }
+        Some(Self { target, history, previous: None })
+    }
+
+    pub fn pixels(&self) -> &[u8] {
+        self.target.pixels
+    }
+
+    /// Forget the last frame without allocating or clearing the target.
+    pub fn invalidate(&mut self) {
+        self.previous = None;
+    }
+
+    /// `translation` is the absolute, clamped displacement of content in device
+    /// pixels (scrolling down moves ink up). Change `revision` or invalidate on
+    /// screen/list, scale, font, mask contents, stride or atlas generation changes.
+    /// Stable addresses do not imply stable pages. Scratch has the same contract
+    /// as `repaint_with_scratch`. A failed frame cannot become a copy source.
+    pub fn repaint(
+        &mut self,
+        records: &[DrawRecord],
+        pages: &impl PageSource,
+        translation: [f32; 2],
+        revision: u64,
+        scratch: &mut [u8],
+    ) -> Result<ScrollWork, Full> {
+        let previous = self.previous.take();
+        let (w, h) = (self.target.width as i32, self.target.height as i32);
+        let screen = [0., 0., w as f32, h as f32];
+        let eligible = records.len() <= self.history.len()
+            && records
+                .first()
+                .is_some_and(|base| base.color & 255 == 255 && *base == DrawRecord::fill(screen, screen, base.color))
+            && records.iter().all(|r| {
+                matches!(r.op, op::RECT | op::BLIT)
+                    && r.rect.iter().chain(&r.clip).chain(&r.detail).all(|v| v.abs() <= 4194304.)
+                    && r.border.is_finite()
+            });
+        let previous = previous.filter(|p| eligible && p.revision == revision);
+        let old = previous.as_ref().and_then(|p| self.history.get(..p.count));
+        if old == Some(records) {
+            self.previous = Some(Frame { count: records.len(), translation, revision });
+            return Ok(ScrollWork::default());
+        }
+        let motion = previous.map(|frame| {
+            (delta(frame.translation[0], translation[0], w), delta(frame.translation[1], translation[1], h))
+        });
+        let work = if let (Some(before), Some((dx, dy))) = (old, motion)
+            && before.first() == records.first()
+            && dx.abs() < w
+            && dy.abs() < h
+            && (dx != 0 || dy != 0)
+        {
+            scroll(before, records, pages, &mut self.target, dx, dy, translation[1] as i32)
+        } else {
+            let repainted = repaint_with_scratch(old, records, pages, &mut self.target, scratch)?;
+            ScrollWork { repainted, ..Default::default() }
+        };
+        if eligible && let Some(saved) = self.history.get_mut(..records.len()) {
+            saved.copy_from_slice(records);
+            self.previous = Some(Frame { count: records.len(), translation, revision });
+        }
+        Ok(work)
+    }
+}
+
+fn delta(old: f32, new: f32, extent: i32) -> i32 {
+    if let Some(plan) = inuit_inaug::scroll() {
+        return (plan.delta)(old.to_bits() as usize, new.to_bits() as usize, extent as isize) as i32;
+    }
+    if [old, new].into_iter().all(|v| v.abs() <= 4194304. && v == v as i32 as f32) {
+        new as i32 - old as i32
+    } else {
+        extent
+    }
+}
+
+fn axis(a: f32, b: f32, size: f32, shift: i32, mask: bool) -> bool {
+    if shift == 0 {
+        return a == b;
+    }
+    if let Some(plan) = inuit_inaug::scroll() {
+        return (plan.axis)(
+            a.to_bits() as usize,
+            b.to_bits() as usize,
+            size.to_bits() as usize,
+            shift as isize,
+            mask as usize,
+        ) == 1;
+    }
+    let translated = |x: f32, y: f32| x + shift as f32 == y && y - shift as f32 == x;
+    translated(a, b) && if mask { a as i32 + shift == b as i32 } else { translated(a + size * 0.5, b + size * 0.5) }
+}
+
+// Compare only the draws that can touch this band, in paint order. Restrict
+// both the painter's conservative bounds and the pixel-centre clip to it.
+fn draws(records: &[DrawRecord], region: Region) -> impl Iterator<Item = (&DrawRecord, Region, [f64; 4])> {
+    let (l, t, r, b) = region;
+    records.iter().skip(1).filter_map(move |draw| {
+        let (x, y, right, bottom) = bounds(draw, region);
+        if x >= right || y >= bottom {
+            return None;
+        }
+        let [cx, cy, cw, ch] = draw.clip;
+        let clip = [
+            f64::from(cx.max(l as f32)) - f64::from(l),
+            f64::from(cy.max(t as f32)) - f64::from(t),
+            f64::from((cx + cw).min(r as f32)) - f64::from(l),
+            f64::from((cy + ch).min(b as f32)) - f64::from(t),
+        ];
+        Some((draw, (x - l, y - t, right - l, bottom - t), clip))
+    })
+}
+
+fn matches_band(old: &[DrawRecord], new: &[DrawRecord], dest: Region, dx: i32, dy: i32) -> bool {
+    let (l, t, r, b) = dest;
+    let mut before = draws(old, (l - dx, t - dy, r - dx, b - dy));
+    for (next, area, clip) in draws(new, dest) {
+        let Some((prev, old_area, old_clip)) = before.next() else { return false };
+        let [x, y, w, h] = prev.rect;
+        let mask = prev.op == op::BLIT;
+        if area != old_area
+            || clip != old_clip
+            || prev.op != next.op
+            || prev.color != next.color
+            || prev.extra != next.extra
+            || prev.detail != next.detail
+            || prev.border != next.border
+            || w != next.rect[2]
+            || h != next.rect[3]
+            || !axis(x, next.rect[0], w, dx, mask)
+            || !axis(y, next.rect[1], h, dy, mask)
+        {
+            return false;
+        }
+    }
+    before.next().is_none()
+}
+
+fn scroll(
+    old: &[DrawRecord],
+    new: &[DrawRecord],
+    pages: &impl PageSource,
+    target: &mut Target<'_>,
+    dx: i32,
+    dy: i32,
+    offset: i32,
+) -> ScrollWork {
+    let (w, h) = (target.width as i32, target.height as i32);
+    let (l, r) = (dx.max(0), w + dx.min(0));
+    let (t, b) = (dy.max(0), h + dy.min(0));
+    let reverse = dy > 0;
+    let (mut cursor, limit) = if reverse { (b, t) } else { (t, b) };
+    let mut work = ScrollWork::default();
+    while cursor != limit {
+        let end = if let Some(plan) = inuit_inaug::scroll() {
+            (plan.band)(cursor as isize, limit as isize, offset as isize, reverse as usize) as i32
+        } else if reverse {
+            (cursor - 1 - ((cursor - 1 - offset) & 127)).max(limit)
+        } else {
+            (cursor + 128 - ((cursor - offset) & 127)).min(limit)
+        };
+        let (top, bottom) = (cursor.min(end), cursor.max(end));
+        let band = (l, top, r, bottom);
+        if matches_band(old, new, band, dx, dy) {
+            let bytes = (r - l) as usize * 4;
+            for i in 0..bottom - top {
+                let y = if reverse { bottom - 1 - i } else { top + i };
+                let src = (y - dy) as usize * target.stride + (l - dx) as usize * 4;
+                let dst = y as usize * target.stride + l as usize * 4;
+                target.pixels.copy_within(src..src + bytes, dst);
+            }
+            work.copied += (r - l) as u64 * (bottom - top) as u64;
+            work.bands_reused += 1;
+        } else {
+            paint_region((new, &[]), pages, target, band, &mut []);
+        }
+        cursor = end;
+    }
+    // The exposed strips can still contain sources until the last band moves.
+    for strip in [(0, 0, w, t), (0, b, w, h), (0, t, l, b), (r, t, w, b)] {
+        if strip.0 < strip.2 && strip.1 < strip.3 {
+            paint_region((new, &[]), pages, target, strip, &mut []);
+        }
+    }
+    work.repainted = w as u64 * h as u64 - work.copied;
+    work
+}
