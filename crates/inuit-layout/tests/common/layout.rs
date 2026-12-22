@@ -52,6 +52,8 @@ pub enum Ask {
     Gap(String),
     /// The classes of a node, its spacing and the scale of the screen.
     Stack(Stack),
+    /// Pen position, inner width, right padding and caret thickness.
+    Caret([f32; 4]),
 }
 
 /// The classes of a node, its spacing and the scale of the screen, as the bits
@@ -132,6 +134,10 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
         }
         Ask::Gap(token) => gap_points(token).map(bits).into_iter().collect(),
         Ask::Stack(stack) => answer_stack(stack).iter().map(|word| u64::from(*word)).collect(),
+        Ask::Caret([pen, width, padding, bar]) => {
+            let right = (width + padding - bar).min(*width).max(0.);
+            vec![bits((pen - right).max(0.))]
+        }
     }
 }
 
@@ -313,6 +319,16 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         }
     }
     given += for_each_stack(every, |stack| visit(&Ask::Stack(stack.clone())));
+    for pen in [0., 0.5, 34.75, 35., 36., 72., 100.25] {
+        for width in [-1., 0., 0.5, 36., 72.] {
+            for padding in [0., 0.5, 1., 2., 8.] {
+                for bar in [1., 2., 3.] {
+                    visit(&Ask::Caret([pen, width, padding, bar]));
+                    given += 1;
+                }
+            }
+        }
+    }
     given
 }
 

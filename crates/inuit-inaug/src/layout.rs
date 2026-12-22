@@ -128,6 +128,8 @@ unsafe extern "C" {
     pub(crate) fn limit_of(kind: usize, bits: usize, out: *mut usize) -> isize;
     #[link_name = "inuit-layout-gaps"]
     pub(crate) fn gaps(count: usize) -> usize;
+    #[link_name = "inuit-layout-caret-shift"]
+    safe fn caret_shift(pen: usize, width: usize, padding: usize, bar: usize) -> usize;
     #[link_name = "inuit-layout-grid-lines"]
     fn grid_lines(start: isize, end: isize, start_span: isize, end_span: isize, out: *mut isize) -> isize;
     #[link_name = "inuit-layout-clipped"]
@@ -177,6 +179,19 @@ pub fn grid_lines_of(start: i32, end: i32, start_span: i32, end_span: i32) -> Op
 
 #[cfg(not(inauguration_layout))]
 pub fn grid_lines_of(_: i32, _: i32, _: i32, _: i32) -> Option<(i32, i32)> {
+    None
+}
+
+/// Horizontal displacement in device pixels for a single-line field.
+#[cfg(inauguration_layout)]
+pub fn caret_shift_of(pen: f32, width: f32, padding: f32, bar: f32) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    Some(f32::from_bits(caret_shift(bits(pen), bits(width), bits(padding), bits(bar)) as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn caret_shift_of(_: f32, _: f32, _: f32, _: f32) -> Option<f32> {
     None
 }
 

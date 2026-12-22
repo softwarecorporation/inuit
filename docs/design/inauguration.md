@@ -1496,6 +1496,7 @@ both sides of the two output words.
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
 | `inuit-layout-gaps` | how many children | How many gaps lie between them. |
+| `inuit-layout-caret-shift` | aligned pen position, inner width, right padding and bar width in device pixels | How far to scroll a single-line input to keep the bar visible. |
 | `inuit-layout-grid-lines` | two signed lines (`i32::MIN` for automatic) and their spans | First line and number of tracks. |
 | `inuit-layout-clipped` | a clip, which may be absent, and the rectangle of a node | The part of the clip inside the rectangle, or an empty one at the corner of the clip. |
 
@@ -1528,7 +1529,9 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-QEMU and Rosetta each matched 609,759 cases, including 84,144 stack gaps.
+The 610,284 cases include 84,144 stack gaps and 525 caret positions. The
+caret reference computes the rightmost pen position from the outer edge,
+independently of the inset used by Inauguration.
 Swapping the two axes in a control run caused 15,237 mismatches.
 
 ```sh

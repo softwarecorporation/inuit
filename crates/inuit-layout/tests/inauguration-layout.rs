@@ -73,6 +73,10 @@ fn main_check() {
                     read_one(code, &out, &expected, ask)
                 }
                 layout::Ask::Gaps(count) => vec![(inaug.gaps)(*count as usize) as u64],
+                layout::Ask::Caret([pen, width, padding, bar]) => {
+                    let shift = inuit_inaug::caret_shift_of(*pen, *width, *padding, *bar).unwrap();
+                    vec![u64::from(shift.to_bits())]
+                }
                 layout::Ask::Clipped(clip, rect) => {
                     let clip_words = clip.unwrap_or([0; 4]).map(|bits| bits as usize);
                     let rect_words = rect.map(|bits| bits as usize);

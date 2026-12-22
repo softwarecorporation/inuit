@@ -126,6 +126,13 @@ fn inuit-layout-gaps(count: Int) -> Int {
   return (f32_from_bits(soft-make(0, count, 0)) - 1.0).to_bits();
 }
 
+// The bar starts at the pen. Use right padding before moving the text.
+fn inuit-layout-caret-shift(pen: Int, width: Int, padding: Int, bar: Int) -> Int {
+  let inset = (f32_from_bits(bar) - f32_from_bits(padding)).max(0.0);
+  let room = (f32_from_bits(width) - inset).max(0.0);
+  return (f32_from_bits(pen) - room).max(0.0).to_bits();
+}
+
 // Grid lines are zero based. Negative lines precede the explicit grid.
 // An automatic start stays unresolved until the occupancy pass.
 fn inuit-layout-grid-lines(start: Int, end: Int, start-span: Int, end-span: Int, out: Int) -> Int {
