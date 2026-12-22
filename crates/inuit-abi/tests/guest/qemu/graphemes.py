@@ -24,10 +24,20 @@ with tempfile.TemporaryDirectory() as tmp:
     (Path(tmp) / "guest.a").write_bytes(b"")
     (Path(tmp) / "cases").touch()
     build("nasm", "-f", "bin", here / "boot.asm", "-o", "guest.img")
-    result = subprocess.run([
+    command = [
         "qemu-system-x86_64", "-m", "512M", "-kernel", "guest.img", "-display", "none",
         "-no-reboot", "-nic", "none", "-debugcon", "stdio", "-device", "isa-debug-exit,iobase=0xf4,iosize=4",
-    ], cwd=tmp, timeout=60, stdout=subprocess.PIPE)
+    ]
+    result = subprocess.run(command, cwd=tmp, timeout=60, stdout=subprocess.PIPE)
+    # A QEMU of Homebrew may name a folder of OpenSSL that is not installed
+    # and fail to start. The run is made once more with a folder that is.
+    if result.returncode != 1 and not result.stdout:
+        for lib in sorted(Path("/opt/homebrew/opt").glob("openssl*/lib/libcrypto.3.dylib")) + sorted(
+            Path("/usr/local/opt").glob("openssl*/lib/libcrypto.3.dylib")
+        ):
+            env = dict(os.environ, DYLD_FALLBACK_LIBRARY_PATH=str(lib.parent))
+            result = subprocess.run(command, cwd=tmp, timeout=60, stdout=subprocess.PIPE, env=env)
+            break
     # isa-debug-exit returns (status << 1) | 1. Require the guest marker too.
     if result.returncode != 1 or result.stdout != b"OK":
         raise SystemExit(f"QEMU status {result.returncode}, probe line {result.returncode >> 1}, output {result.stdout!r}")
