@@ -5,9 +5,10 @@ use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, 
 use inuit_text::{Cell, Face, Placed, TextLayout};
 
 pub(super) fn mixed(text: &str) -> bool {
+    if text.starts_with(' ') || text.ends_with(' ') { return false; }
     let (mut latin, mut hebrew) = (false, false);
     for word in text.split(' ') {
-        if word.is_empty() { return false; }
+        if word.is_empty() { continue; }
         if word.bytes().all(|b| b.is_ascii_alphabetic()) { latin = true; }
         else if word.chars().all(|c| matches!(c, 'א'..='ת')) { hebrew = true; }
         else { return false; }
@@ -15,14 +16,27 @@ pub(super) fn mixed(text: &str) -> bool {
     latin && hebrew
 }
 
+// Only the first space needs to look ahead. A gap between unlike scripts
+// follows the paragraph; a gap within a run keeps that run's direction.
+pub(super) fn directions(text: &str, base: bool) -> impl FnMut(usize) -> bool + '_ {
+    let bytes = text.as_bytes();
+    let mut right = base;
+    move |at| {
+        if bytes[at] != b' ' {
+            right = !bytes[at].is_ascii();
+        } else if right != base && at > 0 && bytes[at - 1] != b' ' {
+            right = bytes[at..].iter().find(|&&b| b != b' ').map_or(base, |b| !b.is_ascii());
+        }
+        right
+    }
+}
+
 pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], scratch: &mut Scratch<'a>) -> Result<(), Full> {
     let text = node.text.as_bytes();
     let base = u8::from(!text[0].is_ascii());
+    let mut right = directions(node.text, base == 1);
     for c in cells.iter_mut() {
-        // Spaces between words of the same script stay inside that run.
-        c.level = if text[c.start] == b' ' && text[c.start - 1].is_ascii() != text[c.end].is_ascii() { base }
-            else if !text[c.start].is_ascii() || (text[c.start] == b' ' && !text[c.end].is_ascii()) { 1 }
-            else { 2 * base };
+        c.level = if right(c.start) { 1 } else { 2 * base };
     }
     for run in cells.chunk_by_mut(|a, b| a.level == b.level) {
         if run[0].level != base { run.reverse(); }

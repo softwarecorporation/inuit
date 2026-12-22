@@ -5,15 +5,23 @@ use inuit_text::{Face, SingleFace, layout_styled};
 #[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn mixed_inline_labels_keep_span_colours_in_both_directions() {
-    for spacing in [0, 2] { check_inline_labels(spacing); }
+    for spacing in [0, 2] {
+        check_inline_labels(spacing, false);
+        check_inline_labels(spacing, true);
+    }
 }
 
-fn check_inline_labels(spacing: u8) {
+fn check_inline_labels(spacing: u8, wrapped: bool) {
     use inuit_abi::{OK, RenderCache, RenderReport, RenderRequest, inuit_render, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let font = std::fs::read(path).unwrap();
     let mut host = inuit::Host::new(font.clone(), 0).unwrap();
-    let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{"id":"route","fontSize":12,"letterSpacing":spacing},"parts":[
+    let mut style = serde_json::json!({"id":"route","fontSize":12,"letterSpacing":spacing});
+    if wrapped {
+        style["width"] = 30.into();
+        style["lineHeight"] = 14.into();
+    }
+    let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":style,"parts":[
         {"kind":"expr","value":"a","link":"one","onClick":"/one"},
         {"kind":"expr","value":"b","link":"two","onClick":"/two","style":{"foregroundColor":"#ff0000"}}]}]}).to_string();
     let ir = ir.as_bytes();
@@ -23,7 +31,7 @@ fn check_inline_labels(spacing: u8) {
     let mut retained = vec![0; 300 * 100 * 4];
     let mut direct = vec![0; retained.len()];
     let focus = ["", "one", "two", "", ""];
-    for text in ["AV אב", "אב AV", "A א B", "אבגד", "אב גד", "fi אב five", "א five", "אב five", "אב fly",
+    for text in ["AV אב", "אב AV", "A א B", "אבגד", "אב גד", "אבגד אבגד", "fi אב five", "א five", "אב five", "אב fly",
         "אב five  גד", "fi אב  five", "five", "Plain text", "AVA"] {
         for (at, step) in text.char_indices().skip(1).flat_map(|(at, _)| (0..focus.len()).map(move |step| (at, step))) {
             let key = focus[step];
@@ -44,11 +52,11 @@ fn check_inline_labels(spacing: u8) {
             let mut report = RenderReport::default();
             // SAFETY: buffers are disjoint; only the retained pixels and cache survive edits.
             assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
-            assert!(direct == expected, "fresh {data}");
+            assert!(direct == expected, "fresh wrapped={wrapped} spacing={spacing} {data}");
             scratch.fill(0xa5);
             req.pixels = retained.as_mut_ptr();
             assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
-            assert!(retained == expected, "cached {data}");
+            assert!(retained == expected, "cached wrapped={wrapped} spacing={spacing} {data}");
             if step != 0 { assert_eq!(cache.measured, 0, "focus or replay: {data}"); }
         }
     }
@@ -107,7 +115,8 @@ fn mixed_field_clicks_match_shaped_stops() {
     let data = std::fs::read(path).unwrap();
     let face = Face::new(&data, 0, 400).unwrap();
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":20,"letterSpacing":1.5}}]}"#;
-    for text in ["אב fi", "fi אב", "AV אבג", "א fly", "A א B", "אב AV גד", "fi אב גד fly", "אב fi AV גד"] {
+    for text in ["אב fi", "fi אב", "AV אבג", "א fly", "A א B", "אב AV גד", "fi אב גד fly", "אב fi AV גד",
+        "אב  fi   AV גד", "fi  אב   גד fly"] {
         let values = serde_json::json!({"s":text}).to_string();
         let mut bytes = vec![0; 64 * 1024];
         let mem = &mut Scratch::new(&mut bytes);

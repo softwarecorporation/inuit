@@ -71,7 +71,10 @@ See the [boundary test](../../crates/inuit-abi/tests/cache.rs#L7).
 When an inline link has focus, placement rebuilds its paragraph's cells in
 scratch using the original wrapping width. The scene underlines each line
 of the focused run. [Moving or clearing focus](../../crates/inuit-abi/tests/cache.rs#L182)
-keeps the cached glyphs and masks. Inline runs with combining diacritics
+keeps the cached glyphs and masks. For links mixing Hebrew and ASCII letters,
+cached baselines locate each wrapped word. Placement replays spaces because
+they have no glyphs, then orders the ink and underlines within each row.
+Inline runs with combining diacritics
 also rebuild cells: one glyph can cover both a letter and its accent.
 
 For fields and focused links, `plain_cells` counts Unicode scalars rather

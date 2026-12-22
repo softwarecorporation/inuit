@@ -1174,12 +1174,12 @@ with sorted keys and a new `id` for each change.
   or fallback script enables the pair through its `liga` substitution table.
   Pairs match from the left, so Geist renders `ffi` as `ff` followed by `i`.
   A span boundary or non-joiner keeps the letters separate. The caret can
-  still stop halfway through the pair. Single-line inline labels can mix
+  still stop halfway through the pair. Inline labels can mix
   unmarked Hebrew letters, ASCII letters and spaces with or without pairs.
   The guest moves the ink and focus underlines together, keeping span colours
-  in source order. Wrapped and truncated mixed labels still lack this visual
-  ordering. For single-line fields with unmarked Hebrew and ASCII words
-  separated by single spaces, the guest reorders the existing caret cells
+  in source order. Each wrapped line uses the paragraph direction. Truncated
+  labels still lack this visual ordering. For single-line fields with unmarked
+  Hebrew and ASCII words separated by spaces, the guest reorders the caret cells
   by run. A space between unlike scripts follows the paragraph direction.
   Each cell keeps its source byte range for clicks and selections, including
   the two halves of a Latin ligature. Pair kerning prefers the Latin script before the default

@@ -929,14 +929,14 @@ fn plain_spans<'a>(
     let rtl_inline = !spans.is_empty() && starts_right(text);
     let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, !rtl_inline, scratch)?;
     let mut broken = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut shaped, !spans.is_empty());
-    // Only replace an RTL label's logical run if both versions fit one line.
-    // Otherwise retain its original wrap, including the clamp marker.
-    if rtl_inline && broken.line == 0 && broken.suffix.is_none() && broken.visible == shaped.len()
+    // Break wrapped links at the same clusters as the host. Keep the original
+    // clamp marker and don't turn a fitting single line into two.
+    if rtl_inline && (broken.line == 0 || clamp == 0) && broken.suffix.is_none() && broken.visible == shaped.len()
         && (text.contains("ff") || text.contains("fi") || text.contains("fl"))
         && text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת')) {
         let mut joined = plain_run(face, fallbacks, text, px, spacing, spans, true, scratch)?;
         let fit = break_lines(face, fallbacks, px, spacing, max_width, 0, &mut joined, true);
-        if fit.line == 0 && fit.widest <= max_width + FITS {
+        if broken.line > 0 || (fit.line == 0 && fit.widest <= max_width + FITS) {
             shaped = joined;
             broken = fit;
         }

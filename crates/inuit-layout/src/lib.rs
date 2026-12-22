@@ -150,7 +150,7 @@ fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>
 
 // Keep source order for colours, but give each directional piece of a link
 // its own visual interval. Spaces between unlike runs follow the paragraph.
-fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let styled = face.varied(node.style.font_weight, node.style.axes);
     let face = styled.as_ref().unwrap_or(face);
     let rtl = inuit_text::starts_right(node.text);
@@ -158,31 +158,39 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let spacing = node.style.letter_spacing;
     let space = face.glyph(' ');
     let f = face.glyph('f');
-    let mut cells = ScratchVec::<Cell>::with_capacity(scratch, node.inline.len())?;
+    let height = laid.height / laid.lines.max(1) as f32;
+    let ascent = face.ascent() * px + (height - face.line_height() * px) * 0.5;
+    let mut top = 0.;
+    let mut cells = ScratchVec::<Cell>::with_capacity(scratch, node.inline.len() + laid.lines.saturating_sub(1) as usize)?;
     let glyphs = scratch.put_slice_mut(laid.glyphs)?;
     let mut chars = node.text.char_indices().peekable();
     let (mut span, mut index, mut left) = (0, 0, 0.);
-    let mut direction = rtl;
-    let mut blank = false;
+    let mut right_to_left = rtl::directions(node.text, rtl);
     while let Some((start, ch)) = chars.next() {
         while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
+        // Cached baselines keep the word breaks. Spaces have no ink and
+        // can overflow onto a line of their own.
+        let next_baseline = glyphs.get(index).map(|g| g.baseline);
+        let below = |top: f32| laid.lines > 1 && next_baseline.is_some_and(|y| y > top + ascent + height * 0.5);
+        let wrap = if ch == ' ' {
+            laid.lines > 1 && left > 0. && left + face.advance(space) * px > room + 0.01
+        } else { below(top) };
+        if wrap {
+            if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= spacing; }
+            top += height;
+            left = 0.;
+        }
         // Snapshot glyphs already have visual positions. Rebuild the logical
         // pen from IDs so changing focus never mirrors the same run twice.
         let id = if ch == ' ' {
-            if !blank && direction != rtl {
-                let after = chars.clone().find(|&(_, c)| c != ' ').map_or(rtl, |(_, c)| !c.is_ascii());
-                if after != direction { direction = rtl; }
-            }
             space
         } else {
-            direction = !ch.is_ascii();
             let Some(glyph) = glyphs.get_mut(index) else { break };
             glyph.x = left;
             index += 1;
             if ch == 'f' && glyph.glyph != f { chars.next(); }
             glyph.glyph
         };
-        blank = ch == ' ';
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
         let mut advance = face.advance(id) * px;
         if id != 0 && node.inline.get(span).is_some_and(|s| end < s.end) {
@@ -190,18 +198,18 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             if next != 0 { advance += face.kerning(id, next) * px; }
         }
         let right = left + advance + if end < node.text.len() { spacing } else { 0. };
-        let level = u8::from(direction);
-        if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level {
+        let level = u8::from(if ch == ' ' && below(top) { rtl } else { right_to_left(start) });
+        if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level && last.top == top {
             last.end = end;
             last.right = right;
             last.glyph_end = index;
         } else {
-            cells.push(scratch, Cell { start, end, top: 0., bottom: laid.height, left, right, level, span, glyph_end: index })?;
+            cells.push(scratch, Cell { start, end, top, bottom: top + height, left, right, level, span, glyph_end: index })?;
         }
         left = right;
     }
     let mut ink = glyphs.iter_mut().enumerate().peekable();
-    for run in cells.as_mut_slice().chunk_by_mut(|a, b| a.level == b.level) {
+    for run in cells.as_mut_slice().chunk_by_mut(|a, b| a.top == b.top && a.level == b.level) {
         let Some((first, last)) = run.first().zip(run.last()) else { continue };
         let reverse = first.level == 1;
         let edge = if rtl { laid.width } else { first.left + last.right };
@@ -1204,13 +1212,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let focused = node.inline.iter().any(|run| run.focused);
             let non_ascii = !node.inline.is_empty() && !node.text.is_ascii();
             match self.text.plain_face() {
-                Some(face) if (focused || non_ascii) && laid.lines == 1
+                Some(face) if (focused || non_ascii) && (laid.lines == 1 || style.line_clamp == 0)
                     && node.text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת'))
                     && (style.line_clamp == 0 || laid.glyphs.last().is_some_and(|g| {
                         let mark = face.glyph('…');
                         g.glyph != if mark == 0 { face.glyph('.') } else { mark }
                     }))
-                    => mixed_ink(face, node, &mut laid, scratch)?,
+                    => mixed_ink(face, node, &mut laid, room, scratch)?,
                 _ if !pairs && !node.multiline && !focused
                     && !(non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) => visual,
                 Some(face) if pairs && !node.inline.is_empty() => inline_ink(face, node, &laid, scratch)?,

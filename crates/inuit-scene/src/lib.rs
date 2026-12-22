@@ -945,9 +945,10 @@ fn emit<'a, const VIEWPORT: bool>(
                     let mut ink = style.color;
                     // Guest glyphs stay in source order for replay. Paint RTL runs
                     // left to right like the host where coloured masks overlap.
-                    if !laid.plain_cells.is_empty() && cells.peek().is_some_and(|c| c.level == 1) {
+                    if !laid.plain_cells.is_empty() && let Some(first) = cells.peek().filter(|c| c.level == 1) {
                         if index >= reversed.end {
-                            let end = cells.clone().take_while(|c| c.level == 1).last().unwrap().glyph_end;
+                            let top = first.top;
+                            let end = cells.clone().take_while(|c| c.level == 1 && c.top == top).last().unwrap().glyph_end;
                             reversed = index..end;
                         }
                         let source = reversed.start + (reversed.end - index - 1);
