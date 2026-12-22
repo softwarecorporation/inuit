@@ -99,6 +99,29 @@ fn inuit-path-scale(cmd: Int, bits: Int) -> Int {
   return 1;
 }
 
+// Half the logical width in quarter device pixels. Bias before truncating
+// so a half tie rounds up. Zero leaves the previous paint in effect.
+fn inuit-path-radius(width-bits: Int, scale-bits: Int) -> Int {
+  let width: f32 = f32_from_bits(width-bits);
+  let scale: f32 = f32_from_bits(scale-bits);
+  let biased = width * scale * 2.0 + 0.5;
+  if biased >= 1.0 && biased < 16385.0 { return biased.to_i32(); }
+  return 0;
+}
+
+// Reserve one edge per command, including a possible implicit close for
+// each move. Quadratics and cubics each need sixteen instead of one.
+fn inuit-path-edge-room(commands: Int, count: Int) -> Int {
+  let room = count;
+  let i = 0;
+  while i < count {
+    let verb = commands[i * 7];
+    if verb == 2 || verb == 3 { room = room + 15; }
+    i = i + 1;
+  }
+  return room;
+}
+
 // Commands have a verb and three pairs of quarter-pixel coordinates. A line
 // takes one pair, a quadratic two, a cubic three. The caller lends four words
 // per flattened edge. No pointer is kept once the call returns.

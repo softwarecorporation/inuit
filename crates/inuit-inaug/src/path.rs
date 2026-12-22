@@ -128,6 +128,38 @@ pub fn path_read(text: &[u8], out: &mut [PathCommand]) -> Result<usize, PathRead
     if count == 0 { Err(Invalid) } else { Ok(count) }
 }
 
+/// Radius in quarter device pixels, or zero for an unusable stroke width.
+pub fn path_radius(width: f32, scale: f32) -> Option<u16> {
+    #[cfg(all(inauguration_path, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-path-radius"]
+            fn radius(width: u64, scale: u64) -> i64;
+        }
+        // SAFETY: only scalar values cross the call.
+        return Some(unsafe { radius(width.to_bits().into(), scale.to_bits().into()) } as u16);
+    }
+    #[cfg(not(all(inauguration_path, target_pointer_width = "64")))]
+    let _ = (width, scale);
+    None
+}
+
+/// Upper bound on the edges needed to flatten a path image.
+pub fn path_edge_room(commands: &[PathCommand]) -> Option<usize> {
+    #[cfg(all(inauguration_path, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-path-edge-room"]
+            fn room(commands: *const PathCommand, count: usize) -> usize;
+        }
+        // SAFETY: reads only the first word of each seven-word command.
+        return Some(unsafe { room(commands.as_ptr(), commands.len()) });
+    }
+    #[cfg(not(all(inauguration_path, target_pointer_width = "64")))]
+    let _ = commands;
+    None
+}
+
 /// The caller supplies the five words of the raster window and paint mode,
 /// four words per temporary edge and one output byte per pixel.
 pub fn path_mask(

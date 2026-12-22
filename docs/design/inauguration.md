@@ -1600,6 +1600,13 @@ the nearest quarter device pixel and ignores radii outside 1–16384 quarter
 pixels. The image bounds clip the outline. These classes leave ordinary
 picture sources alone and require no change to View IR or the mask page.
 
+`inuit-path-radius` converts stroke widths to quarter pixels. Before
+rasterization, `inuit-path-edge-room` reserves sixteen edges per curve
+and one per other command, including a possible closing edge for each move.
+The [path comparison](../../crates/inuit-inaug/tests/path.rs) checks the
+reservation at each command and compares complete fills and strokes with
+Rust at 1×, 1.5× and 2×.
+
 [`inuit-path-scale`](../../inaug/scene/path.in) scales all six coordinates in one
 call per command. The [guest comparison](../../crates/inuit-abi/tests/inauguration-path-reader-guest.rs)
 checks the command words against the Rust fallback at signed half ties,

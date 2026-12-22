@@ -30,10 +30,12 @@ pub(super) fn image_paint(node: &super::Node<'_>, scale: f32) -> Paint {
         if let Some(width) = class.strip_prefix("[stroke-width:").and_then(|s| s.strip_suffix("px]"))
             .and_then(|s| s.parse::<f32>().ok())
         {
-            // Half the logical width, expressed in quarter device pixels.
-            let radius = round(width * scale * 2.);
-            if (1.0..=16384.0).contains(&radius) {
-                stroke = Some(Paint::Stroke { radius: radius as u16 });
+            let radius = inuit_inaug::path_radius(width, scale).unwrap_or_else(|| {
+                let r = round(width * scale * 2.);
+                if (1.0..=16384.0).contains(&r) { r as u16 } else { 0 }
+            });
+            if radius != 0 {
+                stroke = Some(Paint::Stroke { radius });
             }
         } else if class == "[fill-rule:evenodd]" {
             fill = Paint::EvenOdd;
@@ -55,10 +57,12 @@ pub(super) fn image<'a>(
     // No path coordinate can reach beyond 4096 device pixels. A larger
     // layout box therefore needs no coverage beyond that point.
     let [w, h] = [rect.w, rect.h].map(|n| round(n).clamp(1., 4096.) as i32);
-    let capacity = commands.iter().map(|cmd| match cmd.words()[0] {
-        2 | 3 => 16,
-        _ => 1, // A move reserves the implicit closing edge.
-    }).sum();
+    let capacity = inuit_inaug::path_edge_room(commands).unwrap_or_else(|| {
+        commands.iter().map(|cmd| match cmd.words()[0] {
+            2 | 3 => 16,
+            _ => 1, // A move reserves the implicit closing edge.
+        }).sum()
+    });
     let edges = scratch.filled(capacity, [0i64; 4])?;
     let pixels = scratch.alloc((w * h) as usize, 1)?;
     let (mut draw, page) = rasterize(commands, paint, [0, 0, w, h], 0, color, edges, pixels)
