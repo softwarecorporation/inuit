@@ -58,7 +58,7 @@ pub(crate) struct Frame {
     pub(crate) words: Vec<u32>,
     pub(crate) bytes: u64,
     // Paint: [0, first, stop, restored depth, eight begin offsets].
-    // Filter: [1 (horizontal) or 2 (vertical), radius, ...].
+    // Filter: [1 (horizontal) or 2 (vertical), radius, left, top, right, bottom, ...].
     passes: Vec<[u32; 12]>,
 }
 
@@ -89,17 +89,17 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
                 depth += 1;
             }
             op::END => {
-                let begin = (begins[depth - 1] - 7) / 16;
-                let radius = draws[begin as usize].extra;
-                if radius != 0 {
+                let begin = &draws[((begins[depth - 1] - 7) / 16) as usize];
+                if begin.extra != 0 {
                     saved = saved.max(depth);
                     let stop = 7 + i as u32 * 16;
                     paint[2] = stop;
                     passes.push(paint);
+                    let mut filter = [0; 12];
+                    filter[1] = begin.extra;
+                    filter[2..6].copy_from_slice(&crate::blur_bounds(begin.rect, width, height));
                     for axis in [1, 2, 1, 2, 1, 2] {
-                        let mut filter = [0; 12];
                         filter[0] = axis;
-                        filter[1] = radius;
                         passes.push(filter);
                     }
                     paint[1] = stop;

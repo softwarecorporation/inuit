@@ -138,7 +138,9 @@ The producer puts those clips on BEGIN alone for a blur. Draws and clip
 chains inside the layer start over at the group's own clipping box.
 For positive radius r repeat a horizontal pass followed by a vertical pass
 three times. For each premultiplied channel sum the 2r+1 samples centred on
-the pixel, counting samples beyond the viewport as zero. Store the integer
+the pixel, counting samples beyond the BEGIN viewport as zero on every
+pass, even when the target is larger. Round the viewport out to whole
+pixels and intersect it with the target. Store the integer
 quotient (sum + r) / (2r + 1) after each pass. Then test both inherited clips
 at the pixel centre. Multiply each
 premultiplied channel including alpha by opacity and round to nearest

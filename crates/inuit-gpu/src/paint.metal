@@ -64,6 +64,8 @@ vertex VertexOut inuit_vertex(
         // A rectangle is drawn half a pixel larger on every side, so that its
         // antialiased edge is not cut off.
         point = record.rect.xy - 0.5 + edge * (record.rect.zw + 1.0);
+    } else if (op == 7u) {
+        point = mix(floor(record.rect.xy), ceil(record.rect.xy + record.rect.zw), edge);
     } else {
         point = record.rect.xy + edge * record.rect.zw;
     }
@@ -145,15 +147,22 @@ vertex float4 inuit_fullscreen(uint corner [[vertex_id]]) {
     return float4(edge * 2.0 - 1.0, 0.0, 1.0);
 }
 
+struct BoxParams {
+    uint radius;
+    uint axis;
+    uint2 lo;
+    uint2 hi;
+};
+
 fragment float4 inuit_box(float4 position [[position]],
-                          constant uint2& params [[buffer(0)]],
+                          constant BoxParams& params [[buffer(0)]],
                           texture2d<float, access::read> source [[texture(0)]]) {
-    uint radius = params.x;
-    uint axis = params.y;
+    uint radius = params.radius;
+    uint axis = params.axis;
     uint2 pixel = uint2(position.xy);
-    uint extent = axis == 0u ? source.get_width() : source.get_height();
-    uint first = max(pixel[axis], radius) - radius;
-    uint end = min(pixel[axis] + radius + 1u, extent);
+    if (any(pixel < params.lo) || any(pixel >= params.hi)) return float4(0.0);
+    uint first = max(pixel[axis], params.lo[axis] + radius) - radius;
+    uint end = min(pixel[axis] + radius + 1u, params.hi[axis]);
     uint4 sum = uint4(0u);
     for (uint i = first; i < end; ++i) {
         pixel[axis] = i;
