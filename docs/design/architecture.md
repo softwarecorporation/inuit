@@ -422,7 +422,8 @@ and `inuit_text::shaping::layout_runs`. A new font or fallback makes the host
 forget every shaping, because a shaping is right only for the faces it was
 made with. Plain single-line ASCII fields use the same runs for insertion
 points and layout. Each frame still builds its own map for clicks and caret
-placement. A direct label edit drops the replaced text's matching shaping.
+placement. When a label or field changes text or style, or disappears, the
+host drops its old shaping even when the whole screen was rebound.
 Unchanged rows still own their laid-out glyphs. An identical redraw reuses
 the last binding offsets without looking for an edit.
 The texts, the shapings and their lines take at most eight megabytes

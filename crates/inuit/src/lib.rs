@@ -919,6 +919,11 @@ impl Retained {
         let viewport = (width, height, screen.scale);
         let count = screen.nodes.len();
         if self.viewport != viewport || self.nodes.len() != count {
+            for (i, old) in self.nodes.iter().enumerate() {
+                if !old.text.is_empty() && screen.nodes.get(i).is_none_or(|node| node.text != old.text || node.style != old.input.style) {
+                    shaped.forget(&old.text, &old.input.style);
+                }
+            }
             self.viewport = viewport;
             self.nodes.clear();
             self.pending.reserve_exact(count);
@@ -929,23 +934,24 @@ impl Retained {
         }
         // Parents precede children. Invalidate the path, not sibling rows.
         for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate() {
-            if rebound {
-                if node.text == old.text { continue; }
-                // Sibling rows own their laid glyphs. Do not keep a history
-                // of the replaced label in the host's shaping table.
-                shaped.forget(&old.text, &old.input.style);
-            }
+            let same_text = node.text == old.text;
+            if rebound && same_text { continue; }
             // Only a direct edit proves the omitted classes stayed the same.
             // A branch switch can remove a grid or placement as well as add one.
             let classes_match = rebound || (!old.uses_layout_classes && !inuit_layout::uses_layout_classes(node, screen.scale));
             // A picture may change dimensions without changing its name.
             let current = inputs(*node);
-            if classes_match && node.kind != Kind::Image && node.text == old.text && paint_runs(*node).eq(old.inline.iter().copied())
+            if classes_match && node.kind != Kind::Image && same_text && paint_runs(*node).eq(old.inline.iter().copied())
                 && current == (inuit_core::Node { caret: node.caret, ..old.input })
             {
                 if node.caret == old.input.caret { continue; }
                 self.memo[i].invalidate_caret();
             } else {
+                // Fields and conditional labels change without a direct rebind.
+                // Sibling rows own their laid glyphs even when they share a key.
+                if !old.text.is_empty() && (!same_text || node.style != old.input.style) {
+                    shaped.forget(&old.text, &old.input.style);
+                }
                 self.memo[i] = Memo::default();
             }
             let mut at = i;
@@ -2545,6 +2551,30 @@ mod live {
             let frame = host.frame(ir, data, width, 844., 2.).unwrap();
             let rects = frame.layout.nodes.iter().map(|node| [node.rect.x, node.rect.y, node.rect.w, node.rect.h]).collect();
             (rects, frame.records.to_vec())
+        }
+
+        #[test]
+        fn edits_and_field_removal_release_replaced_shapings() {
+            let template = "vstack\n  span\n    \"{label}\"\n  if {visible}\n    input bind=q w-60 h-12\n";
+            let data = br#"{"visible":false,"label":"Ready"}"#;
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            for i in 0..=17 {
+                let label = format!("مرحبا 猫 café {i}");
+                let field = match i {
+                    0..=7 => format!("edit {i}"),
+                    8..=15 => format!("हिन्दी שלום {i}"),
+                    16 => "a".repeat(16384),
+                    _ => String::new(),
+                };
+                let bytes = serde_json::to_vec(&json!({"visible": i != 17, "label": label, "q": field})).unwrap();
+                for view in [&live, &full] { view.handle().set_data(&bytes).unwrap(); }
+                full.host.shaped.clear();
+                compare(&mut live, &mut full, &[], (240., 96., 1.));
+                let cache = &live.host.shaped;
+                let retained = retained_bytes(&cache.slots) + cache.slots.iter().flatten().map(Shaping::bytes).sum::<usize>();
+                assert_eq!(cache.bytes, retained);
+                assert_eq!(retained, full.host.shaped.bytes, "edit {i}");
+            }
         }
 
         #[test]
