@@ -548,7 +548,7 @@ Screens use `.inui`. The renderer uses `.in`, grouped by responsibility:
 | [Accessibility](inaug/accessibility/) | Screen-reader identity |
 
 For example, [keyboard dispatch](inaug/input/keys.in) routes multiline keys,
-chooses which chords to report and selects the guest edit.
+distinguishes AltGr text from shortcuts and selects the guest edit.
 [Editing](inaug/input/edit.in) decides which text to replace.
 It calls [Rust core and unicode-segmentation](crates/inuit-inaug/utf8.rs) for character boundaries and
 the native `memcpy` for each nonempty span. The [guest tests](crates/inuit-abi/tests/common/guest.rs)

@@ -462,7 +462,9 @@ first part of `inuit_key`, are written again in [`inaug/input/keys.in`](../../in
 [`inauguration-key-names.rs`](../../crates/inuit-abi/tests/inauguration-key-names.rs).
 After capture, `inuit_key` uses `inuit-key-route` to choose a visual row move,
 a newline or a chord to report. A reported chord can still edit the field:
-`inuit-key-edit` selects the edit. Rust validates buffers, walks rows and maps horizontal
+`inuit-key-input` accepts committed text from AltGr even when the keyboard
+also reports Control. It calls `inuit-key-edit` and tells the host whether to
+suppress a later text event. Rust validates buffers, walks rows and maps horizontal
 movement to the field direction. The [dispatch comparison](../../crates/inuit-abi/tests/inauguration-key-edit.rs)
 checks every modifier combination with and without committed text.
 
@@ -471,6 +473,7 @@ checks every modifier combination with and without committed text.
 | `inuit-key-place` | `code`, `out`, `room` | The length of the name of the key with a usage code `code` of a keyboard, or 0 when it has none. |
 | `inuit-key-modifier` | `code`, `out`, `room` | The length of the name of the key with the usage code `code` when it modifies others, or 0. |
 | `inuit-key-route` | `code`, `modifiers`, `screen`, `focused` | 0 to continue, 1 for vertical movement, 2 for newline, or 3 plus the modifiers to report. |
+| `inuit-key-input` | `code`, `modifiers`, `letter-a`, `committed`, `newline` | The edit in the low byte and a suppression flag in bit 8. A successful insert also suppresses duplicate text. |
 | `inuit-key-edit` | `code`, `modifiers`, `letter-a`, `insert` | An `inuit_edit` operation, or 0 for a key that does not edit. |
 
 The Rust gives each name as text that lives as long as the program runs. A

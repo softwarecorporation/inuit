@@ -40,6 +40,31 @@ pub fn key_route(code: u32, modifiers: u32, screen: bool, focused: bool) -> Opti
     None
 }
 
+/// The logical edit and whether the host should suppress subsequent text.
+pub struct KeyInput {
+    pub op: u32,
+    pub suppress_text: bool,
+}
+
+pub fn key_input(
+    code: u32, modifiers: u32, letter_a: bool, committed: bool, newline: bool,
+) -> Option<KeyInput> {
+    #[cfg(inauguration_keys)]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-key-input"]
+            safe fn input(code: usize, mods: usize, a: usize, committed: usize, newline: usize) -> usize;
+        }
+        let result = input(
+            code as usize, modifiers as usize, letter_a as usize, committed as usize, newline as usize,
+        );
+        return Some(KeyInput { op: (result & 0xff) as u32, suppress_text: result & 0x100 != 0 });
+    }
+    #[cfg(not(inauguration_keys))]
+    let _ = (code, modifiers, letter_a, committed, newline);
+    None
+}
+
 /// The logical edit before a right-to-left field reverses horizontal arrows.
 pub fn key_edit(code: u32, modifiers: u32, letter_a: bool, insert: bool) -> Option<u32> {
     #[cfg(inauguration_keys)]

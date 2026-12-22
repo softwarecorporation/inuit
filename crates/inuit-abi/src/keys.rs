@@ -1,7 +1,7 @@
 //! One event, with the field and one-shot capture owned by the guest.
 use super::{EditReport, EditRequest, INVALID, NO_ROOM, OK, bytes, edit, run_edit};
 use core::fmt::{self, Write};
-use inuit_inaug::KeyRoute;
+use inuit_inaug::{KeyInput, KeyRoute};
 
 /// The name of the key with a usage code of a keyboard, or `None` when the
 /// code names no key. It is for the tests that compare the names with the code
@@ -199,9 +199,9 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
         return Ok(());
     }
 
-    let modified = mods & (CTRL | ALT | META) != 0;
     let route = inuit_inaug::key_route(named, mods, screen.is_some(), e.focused != 0)
         .unwrap_or_else(|| {
+            let modified = mods & (CTRL | ALT | META) != 0;
             let multiline = screen.is_some() && e.focused != 0 && !modified;
             match named {
                 81 | 82 if multiline => KeyRoute::Vertical,
@@ -221,39 +221,11 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
         }
         KeyRoute::Edit => false,
     };
-    // The keyboard, not the shortcut spelling, supplies printable text. Right
-    // Alt can carry a synthetic Control bit on layouts that use AltGr.
-    let shortcut = mods & META != 0 || (mods & CTRL != 0 && mods & 0x40 == 0);
-    let printable = !commit.is_empty() && matches!(named, 0 | 4..=39 | 44..=56);
     let letter_a = name.eq_ignore_ascii_case("a");
-    let op = if let Some(op) = inuit_inaug::key_edit(named, mods, letter_a, printable || newline) {
-        op
-    } else if mods & META != 0 && matches!(named, 79..=82) {
-        if matches!(named, 80 | 82) {
-            edit::MOVE_TO_START
-        } else {
-            edit::MOVE_TO_END
-        }
-    } else if mods & 0xff == mods & META && mods & META != 0 && letter_a {
-        edit::SELECT_ALL
-    } else if shortcut {
-        0
-    } else if printable || newline {
-        edit::INSERT
-    } else if modified {
-        0
-    } else {
-        match named {
-            42 => edit::DELETE_BACKWARD,
-            74 => edit::MOVE_TO_START,
-            76 => edit::DELETE_FORWARD,
-            77 => edit::MOVE_TO_END,
-            80 => edit::MOVE_BACKWARD,
-            79 => edit::MOVE_FORWARD,
-            _ => 0,
-        }
-    };
-    out.suppress_text = u32::from(shortcut || (named != 0 && !matches!(named, 4..=39 | 44..=56)));
+    let committed = !commit.is_empty();
+    let KeyInput { op, suppress_text } = inuit_inaug::key_input(named, mods, letter_a, committed, newline)
+        .unwrap_or_else(|| rust_input(named, mods, letter_a, committed, newline));
+    out.suppress_text = u32::from(suppress_text);
     if op == 0 || e.focused == 0 {
         return Ok(());
     }
@@ -309,6 +281,38 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
     out.handled = 1;
     out.suppress_text = 1;
     Ok(())
+}
+
+fn rust_input(named: u32, mods: u32, letter_a: bool, committed: bool, newline: bool) -> KeyInput {
+    // Right Alt can carry a synthetic Control bit on layouts that use AltGr.
+    let shortcut = mods & META != 0 || (mods & CTRL != 0 && mods & 0x40 == 0);
+    let printable = matches!(named, 0 | 4..=39 | 44..=56);
+    let op = if mods & META != 0 && matches!(named, 79..=82) {
+        if matches!(named, 80 | 82) {
+            edit::MOVE_TO_START
+        } else {
+            edit::MOVE_TO_END
+        }
+    } else if mods & 0xff == mods & META && mods & META != 0 && letter_a {
+        edit::SELECT_ALL
+    } else if shortcut {
+        0
+    } else if (printable && committed) || newline {
+        edit::INSERT
+    } else if mods & (CTRL | ALT | META) != 0 {
+        0
+    } else {
+        match named {
+            42 => edit::DELETE_BACKWARD,
+            74 => edit::MOVE_TO_START,
+            76 => edit::DELETE_FORWARD,
+            77 => edit::MOVE_TO_END,
+            80 => edit::MOVE_BACKWARD,
+            79 => edit::MOVE_FORWARD,
+            _ => 0,
+        }
+    };
+    KeyInput { op, suppress_text: shortcut || !printable }
 }
 
 fn vertical(e: &KeyRequest, screen: &super::RenderRequest, out: &mut KeyReport) -> Result<(), u32> {

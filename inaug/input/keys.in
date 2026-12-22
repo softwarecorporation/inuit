@@ -35,6 +35,23 @@ fn inuit-key-route(code: Int, modifiers: Int, screen: Int, focused: Int) -> Int 
 }
 
 // Right Alt can supply text even when a keyboard also reports Control.
+fn key-shortcut(modifiers: Int) -> Int {
+  if (modifiers & 0x88) != 0 { return 1; }
+  if (modifiers & 0x11) != 0 && (modifiers & 0x40) == 0 { return 1; }
+  return 0;
+}
+
+// The low byte is the edit. Bit 8 suppresses subsequent text, even for a
+// newline. A printable key with no commit still allows text to arrive later.
+fn inuit-key-input(code: Int, modifiers: Int, letter-a: Int, committed: Int, newline: Int) -> Int {
+  let printable = code == 0 || (code >= 4 && code <= 39) || (code >= 44 && code <= 56);
+  let insert = newline;
+  if printable && committed != 0 { insert = 1; }
+  let op = inuit-key-edit(code, modifiers, letter-a, insert);
+  if printable && key-shortcut(modifiers) == 0 { return op; }
+  return op + 256;
+}
+
 fn inuit-key-edit(code: Int, modifiers: Int, letter-a: Int, insert: Int) -> Int {
   let meta = modifiers & 0x88;
   let control = modifiers & 0x11;
@@ -45,7 +62,7 @@ fn inuit-key-edit(code: Int, modifiers: Int, letter-a: Int, insert: Int) -> Int 
     if (modifiers & 255) == meta && letter-a != 0 { return 8; }
     return 0;
   }
-  if control != 0 && (alt & 0x40) == 0 { return 0; }
+  if key-shortcut(modifiers) != 0 { return 0; }
   if insert != 0 { return 1; }
   if control != 0 || alt != 0 { return 0; }
   if code == 42 { return 2; }

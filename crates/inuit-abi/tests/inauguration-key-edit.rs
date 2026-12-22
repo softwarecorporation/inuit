@@ -6,9 +6,10 @@ use std::mem::MaybeUninit;
 #[test]
 fn key_edits_match_for_every_modifier_combination() {
     if inuit_inaug::key_edit(42, 0, false, false).is_none() { return; }
+    assert!(inuit_inaug::key_input(4, 0, true, true, false).is_some());
     assert!(inuit_inaug::key_route(42, 0, false, false).is_some());
     let text = "שׁ👩‍👧!";
-    for code in [0, 4, 40, 42, 44, 74, 76, 77, 79, 80, 81, 82] {
+    for code in [0, 4, 39, 40, 42, 43, 44, 56, 58, 74, 76, 77, 79, 80, 81, 82] {
         for modifiers in 0..=0x7ff {
             for commit in ["", "€"] {
                 let run = |way| {
@@ -28,6 +29,25 @@ fn key_edits_match_for_every_modifier_combination() {
                         assert_eq!(inuit_key(&event, report.as_mut_ptr()), OK);
                         report.assume_init()
                     };
+                    if matches!(code, 0 | 4 | 39 | 43 | 44 | 56 | 58)
+                        && matches!(modifiers, 0 | 0x40 | 0x41 | 0x50 | 0x5 | 0x14 | 0x48 | 0xc0)
+                    {
+                        // AltGr (with either synthetic Ctrl) inserts; Ctrl+Left Alt
+                        // and Meta+AltGr do not. Empty commits never insert.
+                        let shortcut = matches!(modifiers, 0x5 | 0x14 | 0x48 | 0xc0);
+                        let printable = !matches!(code, 43 | 58);
+                        let inserts = printable && !shortcut && !commit.is_empty();
+                        assert_eq!(r.suppress_text, u32::from(inserts || shortcut || !printable));
+                        if inserts {
+                            let expected = format!("{}€{}", &text[..4], &text[4..]);
+                            assert_eq!((r.op, r.effect, r.handled), (inuit_abi::edit::INSERT, 2, 1));
+                            assert_eq!(r.needed as usize, expected.len());
+                            assert_eq!(&output[..r.needed as usize], expected.as_bytes());
+                        } else {
+                            assert_eq!((r.op, r.handled, r.needed), (0, 0, 0));
+                            assert_eq!(output, [0xa5; 32]);
+                        }
+                    }
                     (r.op, r.effect, r.handled, r.suppress_text, r.caret, r.anchor, r.needed, r.line_len, r.line, output)
                 };
                 assert_eq!(run(Way::Rust), run(Way::Built), "{code} {modifiers:#x} {commit:?}");
