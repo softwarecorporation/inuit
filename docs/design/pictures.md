@@ -1,0 +1,183 @@
+# Keeping the pixels of a scrolling list
+
+Start with the list, not every subtree. A 12-point scroll of Atlas's long
+companion list makes the guest replay all 328 records. Inserting `!` in the
+ordinary companion needs only three. Keep damage on the original records so
+that a small edit never has to repaint a whole tile.
+
+## What a frame costs before pictures
+
+The [probe](../../crates/inuit/examples/pictures.rs) used a previous companion
+fixture with Arial face 0 at 390 × 844 points, scale 2. The edit appended `!`
+to a label.
+The scroll cycles the five actions to 320 rows with distinct IDs and changes
+`inuit.scroll["screen/#0"]` from 400 to 412 points. It moves the top of
+item 5 from 19.886 to 7.886 points. The two frames differ; a repeated request
+would test the whole-frame shortcut instead.
+
+Release build at `de57573` on the shared 15-core Apple M5 Pro, 22 December
+2026. Each run alternates the two states, discards five pairs and takes the
+median of 31 forward changes. Times are the median and range of five such
+runs, in microseconds. The host load average was 38 at the start. Treat
+these as baselines, not a speed ranking.
+
+| Change and path | Replayed / scene | Pixels repainted | Frame µs (range) | Paint µs |
+| --- | ---: | ---: | ---: | ---: |
+| Edit, software | 37 / 254 | 92,418 | 191 (187–216) | 124 |
+| Edit, Metal | 3 / 254 | 125 | 2,706 (2,681–2,903) | 2,514 |
+| Edit, guest payload | 3 / 254 | 125 | 486 (309–561) | unavailable |
+| Scroll, software | 328 / 328 | 1,184,976 | 7,855 (5,993–9,267) | 2,938 |
+| Scroll, Metal | 327 / 328 | 1,316,640 | 5,135 (4,744–5,484) | 2,681 |
+| Scroll, guest payload | 328 / 328 | 1,184,976 | 645,750 (514,512–1,280,470) | unavailable |
+
+Run `cargo run --release -p inuit --example pictures -- <existing-directory>`
+from the workspace root on macOS. It writes the IR and four contexts for
+the payload. The host timer starts before `set_data`, including parsing the
+entire context even for scroll, and stops when pixels are available inside
+`ScreenFrames::frame`. Paint starts when the records are ready. This is a
+data-driven scroll, not wheel-event latency. The probe checks every output
+against fresh software outside the timer, exactly on CPU and within four
+levels per colour channel on Metal.
+
+Software here calls `inuit_soft::repaint` on retained pixels. It compares
+records by index, so an added glyph shifts later records. The guest and
+Metal first match the identical tail. Replay counts mean records whose
+clipped bounds intersect damage, not records scanned or GPU draw calls.
+The probe checks the software rectangle against the painter's area and uses
+Metal's [scissor selection](../../crates/inuit-gpu/src/damage.rs) with
+stable page marks. The scroll exceeds 16 scissors. Metal clears to the
+first record's white instead of drawing it. Pixels count cleared area, not
+overdraw. Metal's `render` time **includes** a full 1,316,640-pixel copy,
+texture allocation, completion and CPU readback even for the edit. Those
+copies are outside the repaint count. This does not time window presentation.
+
+The guest numbers time the actual freestanding `x86_64-unknown-none`
+payload **under Rosetta**, not native Space or a host build of the ABI.
+The shared Mac's load rose from 55 to 83 during these runs. The scroll
+times vary by 2.5×, too much to attribute a small speedup to pictures.
+The payload weighed 1,507,568 bytes plus 1,711 fixups (Rust 1.98.1,
+Inauguration 0.9.322, binary SHA-256 prefix `5190ac4775e7`).
+
+An x86_64 C caller applied the [manifest fixups](../../scripts/inuit_payload.py),
+then timed only `inuit_render_cached` with the same documents, revision 1,
+32 MiB each for cache and scratch, and one persistent target of stride 3,120.
+Every call returned success, missed whole-frame reuse and matched a fresh
+`inuit_render` byte for byte. The report counts all records. To count replay,
+the probe read the two retained lists after warmup (immediately after the
+80-byte private header at this revision), aligned the common suffix and
+intersected the new draws with the union box of changed bounds. The boxes
+were [248, 253) × [401, 426) and [39, 741) × [0, 1688). Both areas matched
+`RenderCache.repainted` in every run. The header offset is not an ABI.
+
+## A picture owns a rectangle in the list
+
+This is a proposal. Today [a live screen](architecture.md#what-a-live-screen-keeps)
+can reuse records, and [Metal](architecture.md#what-metal-redraws) can reuse
+the target. Neither can move the ink of one row independently of the target.
+Follow [Core Animation](../research/core-animation.md#drawing) for what to
+keep together, [WebRender](../research/webrender.md#picture-caching-follows-the-content)
+for where to put it and [Chromium](../research/chromium-viz.md#drawing) for
+the distinction between damage to a tile and damage to the displayed frame.
+
+Take one contiguous run in paint order for one scrolling list. Start with
+plain rectangles and glyphs on a known uniform opaque base. The companion's
+white page can supply that base where nothing else intervenes. Include its
+colour in every tile. A rounded button alone cannot supply it. Baking a
+translucent subtree over black and then copying it onto white changes both
+the backdrop and integer rounding. Leave fixed headers and overlays in their
+original order, outside the run. Keep the complete scene for hit testing,
+export and fallback. Never recover a tile by copying a final frame containing
+an overlay. A removed cover must reveal the previously hidden draws.
+
+Divide content into full-width bands 128 device pixels high. For a vertical
+scroll, add the **laid-out, clamped** offset to the viewport before dividing
+by 128. At offsets 800 and 824 pixels the visible indices are 6 through 19
+both times. Bands 7 through 18 are complete in both frames. The leading
+partial band loses 24 pixels; the trailing one gains 24. In the two guest
+lists, comparing the draws after the white page with the offset added to y
+and clips cut to the shared interval [824, 2488) matched all 14 bands.
+That is potential reuse, not a measured saving. A tile remembers
+only pixels actually rendered: scene construction omits offscreen rows. Copy
+the intersection with its valid interval and replay the exposed strip from
+current records. Split crossing draws with disjoint integer scissors. Do not
+prepaint missing rows. Keep one band either side for reversal only if space
+remains after the visible set. This is a starting geometry to measure, not
+a claim about optimal tile size.
+
+## When a hit is safe
+
+Index by screen and list identity, tile index, device width, raster scale and
+pixel format. Compare the ordered draws intersecting the reused interval in
+content coordinates, including ink overhang, fractional positions, effective
+clips, colour, mask coordinates and page generations. Intersect clips with
+the common interval before comparing: the outside viewport edge moves.
+Preserve fractional phase; require an exact whole-device-pixel translation
+of the draws. A hash can reject a candidate, never prove equality. The same
+node number, page address or text does not prove the same pixels. A changed
+row invalidates every band its old or new ink touches. Reflow can change all
+following bands. Forget the set on resize, scale, font or atlas replacement,
+device loss or an uncertain frame. Do not publish a failed build.
+
+Bypass images without reliable revisions, nested scrolling, rounded ancestor
+clips, transforms, meshes, isolated groups and filters initially. A later blur
+implementation must include the filter's input halo in the dependency check
+and invalidate neighbouring outputs even for a clean row. Until then replay
+the original filtered scene. Keep today's conservative [opaque-cover test](architecture.md#draws-hidden-by-a-solid-fill);
+do not infer opacity from a tile's bounds or reorder surviving draws.
+
+## One draw for a hit
+
+Scene version 6 reserves kinds 9 and 10 for perspective meshes. Propose
+**version 7, kind 11** for an opaque, unscaled, pixel-aligned copy. In the
+64-byte record, `rect` is the destination, `clip` the current scissor,
+`detail` the equal-sized source rectangle and `extra` a checked page index.
+All other fields are zero apart from the operation. The frame's page table
+pins a slot and its generation, never a pointer in the record. Validate the
+format, extents, stride, byte range and generation before writing. Reject a
+malformed external scene. A local miss instead keeps the original draws.
+Emit the compact list only for a painter with all its pages; older readers,
+Vulkan until supported, and ordinary scene exports get the original scene.
+Never export a process-local texture name. A portable export would need the
+actual pixels in caller memory and an agreed page format.
+
+Compare original scenes for output damage first. For each damaged region,
+replace only fully validated spans of the run with one copy per tile span.
+Replay uncached spans in order. A scroll still writes the moved destination
+pixels even on a hit. Count copies separately from freshly rasterized pixels.
+An unchanged frame needs neither. A fresh destination must reconstruct the
+whole visible frame, including clean tiles.
+
+## Memory belongs to the painter
+
+Software takes a fixed slice of caller memory for BGRX rows and a bounded
+directory. A 780 × 128 band takes 399,360 bytes; 14 take 5,591,040 bytes,
+16 take 6,389,760, before metadata and dependency records. Use checked size
+arithmetic and whole slots. Copy rows without touching stride padding. Evict
+the least recently used unpinned band, never a source still needed this
+frame. At zero capacity, or when every slot is busy, draw normally.
+
+Metal uses the same limit in bytes for private renderable, shader-readable
+textures of the target format. Rasterize a miss offscreen and sample a hit
+one texel per pixel without blending or filtering. Pin reads and writes
+through command completion; only a successful completion publishes a tile.
+Keep the existing full drawable copy and the existing fallback on allocation
+failure. No CPU readback belongs on the presentation path.
+
+Space need pay **zero additional required bytes**. Keep the 48-byte
+[cache](guest-cache.md) and its current sizing contract. Offer optional
+storage separately in a negotiated entry point, never take it from existing
+scratch or the mask store. Charge the directory, retained dependencies and
+pixel slots to that storage. No allocation or unwinding. A short optional
+pool loses hits; a short required buffer still reports `NO_ROOM`. Retain
+the identical-input return before any tile lookup. Measure the linked payload
+size as well as cache bytes before enabling this path.
+
+## What would justify enabling it
+
+Compare against a fresh full render after forward scroll, reversal, a row
+edit at a seam, a changed page at the same address, cover removal, blur,
+resize, eviction, a failed frame and a zero-slot run. Require byte equality
+in software and against the same Metal painter, including outside damage.
+Repeat the baseline with cold and warm tiles, reporting hits, raster and
+copy pixels, records, peak storage and frame time. Keep the simpler path if
+validation and copies cost more than the draws saved.

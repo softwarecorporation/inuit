@@ -374,6 +374,10 @@ paint and presentation. The shortest time fell from **264 to 23 µs** on
 the companion and **48 to 17 µs** on the panel (`5c5061f` and `95f40c1` in the
 history). Reading the documents still costs time on every changed frame.
 
+**Scrolling still redraws the rows.** Moving a 320-row companion list by
+12 points replays all 328 records in software. The [picture cache design](docs/design/pictures.md)
+measures that frame and describes how to keep the pixels of unchanged rows.
+
 **Inuit against two other renderers.** The same screen was drawn by GPUI 0.2.2
 and by Rune on the same Mac at `070a27a`, under a load average of 47 to 51.
 At its shortest, a steady frame cost the processor 126 µs in Inuit, 263 µs in
