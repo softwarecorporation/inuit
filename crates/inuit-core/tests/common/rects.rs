@@ -55,6 +55,8 @@ pub enum Ask {
 
 impl Ask {
     /// The 32 bits of every number the call takes.
+    // Read by the test of the guest alone.
+    #[allow(dead_code)]
     pub fn inputs(&self) -> &[u32] {
         match self {
             Ask::Clamp(values) => values,

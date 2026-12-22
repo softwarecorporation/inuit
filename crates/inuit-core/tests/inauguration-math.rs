@@ -21,16 +21,6 @@ use rects::Ask;
 /// What the four words a rectangle is written to hold before the call.
 const UNWRITTEN: usize = 0xa5a5_a5a5;
 
-/// True when the bits are of a number that is not a number and is not quiet.
-fn signaling(bits: u32) -> bool {
-    bits & 0x7fc0_0000 == 0x7f80_0000
-}
-
-/// True when the bits are of a number that is not a number.
-fn not_a_number(bits: u32) -> bool {
-    bits & 0x7f80_0000 == 0x7f80_0000
-}
-
 #[test]
 fn rectangles_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::math() else {
@@ -48,24 +38,7 @@ fn rectangles_in_inauguration_match_rust() {
     );
 
     let mut out = [UNWRITTEN; 4];
-    let mut quieted = 0;
     let cases = rects::for_each(1, true, |case| {
-        // A number that is not a number and is not quiet comes back quiet from
-        // a function of Inauguration called through C. Inauguration `cdfa540f`
-        // changes a float on both sides of the call, from 32 bits to 64 and
-        // back, and each change sets the bit that makes it quiet. The Rust
-        // hands such a number back as it is, and makes it the result of an
-        // operation on it and another number that is not a number, where the
-        // port gives that other one. So a call is left out when such a number
-        // comes out of it, or goes into it and a number that is not a number
-        // comes out. The test of the guest compares those calls through the
-        // functions that take the bits as integers.
-        let comes_out = case.expected.iter().copied().any(signaling);
-        let goes_in = case.ask.inputs().iter().copied().any(signaling) && case.expected.iter().copied().any(not_a_number);
-        if comes_out || goes_in {
-            quieted += 1;
-            return;
-        }
         let context = format!("{:?}", case.ask);
         let f = f32::from_bits;
         // SAFETY: every function writes only to the four words lent to it.
@@ -131,7 +104,6 @@ fn rectangles_in_inauguration_match_rust() {
         }
     });
     println!(
-        "{} calls of the arithmetic of rectangles and of rounding compared through C with numbers of 32 bits: every bit of every result is the same as the Rust gives. {quieted} calls where a NaN that is not quiet goes in or comes out were left out.",
-        cases - quieted
+        "{cases} calls of the arithmetic of rectangles and of rounding compared through C with numbers of 32 bits: every bit of every result is the same as the Rust gives."
     );
 }
