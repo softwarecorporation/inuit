@@ -15,6 +15,8 @@
 //   - `inuit-soft-take` gives what remains of the first when the second is
 //     taken from it, as `-` does.
 //   - `inuit-soft-times` gives the product of two numbers, as `*` does.
+//   - `inuit-soft-over` gives the quotient of the first number by the second,
+//     as `/` does.
 //   - `inuit-soft-larger` and `inuit-soft-smaller` give the larger and the
 //     smaller of two numbers, as `max` and `min` do.
 //
@@ -395,4 +397,102 @@ fn inuit-soft-smaller(left: Int, right: Int) -> Int {
     return left;
   }
   return right;
+}
+
+// Gives the quotient of the first number by the second as `/` gives it in the
+// Rust. The digits of both numbers are moved up to a leading one first, so
+// that the first is at least half the second and less than twice it. The first
+// is then multiplied by 2^24, and by two when it is the smaller, and divided by
+// the second: the quotient has 25 digits and the remainder says what lies below
+// them. The last digit is exactly the half of what is kept, so the remainder
+// decides between a value that lies exactly halfway and one that lies above it.
+fn inuit-soft-over(left: Int, right: Int) -> Int {
+  let sign = ((left >> 31) & 1) ^ ((right >> 31) & 1);
+  let le = (left >> 23) & 255;
+  let re = (right >> 23) & 255;
+  let lm = left & 8388607;
+  let rm = right & 8388607;
+  // A number that is not a number comes back quiet.
+  if le == 255 && lm != 0 || re == 255 && rm != 0 {
+    return soft-nan(left, right);
+  }
+  let left-inf = le == 255;
+  let right-inf = re == 255;
+  let left-zero = soft-is-zero(left);
+  let right-zero = soft-is-zero(right);
+  if left-inf || right-inf || left-zero == 1 || right-zero == 1 {
+    // An infinity by an infinity, and a zero by a zero, are not numbers.
+    if (left-inf && right-inf) || (left-zero == 1 && right-zero == 1) {
+      return 0x7fc00000;
+    }
+    let signed = sign << 31;
+    // A number by a zero is an infinity, and an infinity by a number too.
+    if left-inf || right-zero == 1 {
+      return signed | 0x7f800000;
+    }
+    // A number by an infinity, and a zero by a number, are zero.
+    return signed;
+  }
+  let ld = lm | 8388608;
+  let lE = le - 150;
+  if le == 0 {
+    ld = lm;
+    lE = 0 - 149;
+  }
+  let rd = rm | 8388608;
+  let rE = re - 150;
+  if re == 0 {
+    rd = rm;
+    rE = 0 - 149;
+  }
+  // The digits are moved up until they have a leading one, and the unit is
+  // moved down as far.
+  while ld < 8388608 {
+    ld = ld << 1;
+    lE = lE - 1;
+  }
+  while rd < 8388608 {
+    rd = rd << 1;
+    rE = rE - 1;
+  }
+  let numerator = ld << 24;
+  let unit = lE - rE - 24;
+  if ld < rd {
+    numerator = numerator << 1;
+    unit = unit - 1;
+  }
+  let quotient = numerator / rd;
+  let rest = numerator % rd;
+  if unit >= -149 {
+    // Twenty-five digits: the last is the half. What remains makes the value
+    // lie above the half, and without it the value lies exactly on it.
+    let kept = quotient >> 1;
+    if (quotient & 1) == 1 {
+      if rest != 0 || (kept & 1) == 1 {
+        kept = kept + 1;
+      }
+    }
+    let unit = unit + 1;
+    if kept == 16777216 {
+      kept = 8388608;
+      unit = unit + 1;
+    }
+    return soft-make(sign, kept, unit);
+  }
+  // The unit is below the smallest one there is: the quotient is rounded to
+  // that unit, with what remains above the half. A shift of 26 or more leaves
+  // nothing, since the quotient is below the half.
+  let drop = 0 - 149 - unit;
+  let kept = 0;
+  if drop <= 25 {
+    kept = quotient >> drop;
+    // The digits below those kept, against the half.
+    let under = (1 << drop) - 1;
+    let below = quotient & under;
+    let half = 1 << (drop - 1);
+    if below > half || (below == half && (rest != 0 || (kept & 1) == 1)) {
+      kept = kept + 1;
+    }
+  }
+  return (sign << 31) | kept;
 }
