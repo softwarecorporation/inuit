@@ -49,7 +49,7 @@ jobs:
         run: rustup target add x86_64-unknown-none
       - name: Install Linux guest and window test dependencies
         if: runner.os == 'Linux'
-        timeout-minutes: 15
+        timeout-minutes: 40
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 nasm xvfb xauth xdotool imagemagick sway grim mesa-vulkan-drivers libvulkan1
