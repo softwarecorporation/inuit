@@ -958,10 +958,11 @@ it needs.
    the word is longer than a whole line. A row that is told to wrap continues
    on a second line when it has no room. Each child of such a row is measured
    against a whole line, so one that does not fit on its line moves whole to
-   the next line, with its own width, its own height and its text. And so does
-   any row for a text whose
-   longest word does not fit in the room left on the line: the text moves to
-   the next line whole.
+   the next line, with its own width, its own height and its text. A wrapped
+   row measures automatic heights before stretching them to the height of
+   their line. Children with explicit heights keep them. Even without explicit
+   wrapping, a row moves a text node to the next line when its longest word
+   cannot fit in the remaining space.
    The caret of an input is placed after the character it follows, where the
    glyph of the next character starts, so the kerning of a pair moves the caret
    with the text. The selection and the composed text run between the

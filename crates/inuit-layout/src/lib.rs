@@ -1210,8 +1210,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 let margins = child_node.style.margin;
                 let across = sizes[position].1 + margins.vertical();
                 let align = child_node.style.align_self.unwrap_or(node.align);
-                let height = (tallest - margins.vertical()).max(0.0);
-                let across_constraint = if align == Align::Stretch { Constraint::Fixed(height) } else { Constraint::AtMost(height) };
+                let across_constraint = match child_node.style.height {
+                    Size::Points(_) => plan[position].cross,
+                    _ => self.cross(child_node, node, Some(tallest), Some(tallest)),
+                };
                 let offset = if across == tallest || matches!(align, Align::Start | Align::Stretch) {
                     margins.top
                 } else {
@@ -1326,6 +1328,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         let (inner_main, inner_cross) = if row { (inner_w, inner_h) } else { (inner_h, inner_w) };
         let (stack_main, stack_cross) = if row { (stack_w, stack_h) } else { (stack_h, stack_w) };
+        // A wrapping row stretches children within their line, whose height
+        // is unknown until after measuring the children at their natural size.
+        let child_cross = if row && style.wrap && !scrollable && inner_main.is_some() { None } else { stack_cross };
         let children = node.children();
         let count = children.len();
         // A wrapper is measured repeatedly. Keep its one child's temporary
@@ -1359,7 +1364,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut continues = false;
         for (child_index, child) in ordered {
             let position = (child_index - children.start) as usize;
-            let cross = self.cross(child, node, stack_cross, inner_cross);
+            let cross = self.cross(child, node, child_cross, inner_cross);
             let margins = child.style.margin;
             let around = if row { margins.horizontal() } else { margins.vertical() };
             let fixed_main = match axis {

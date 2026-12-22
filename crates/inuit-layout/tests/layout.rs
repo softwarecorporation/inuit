@@ -153,6 +153,22 @@ fn wrapped_rows_keep_asymmetric_margins_when_aligning_each_line() {
     assert_eq!((rect(3).x, rect(3).y), (42., 13.));
     assert_eq!((rect(4).x, rect(4).y), (0., 40.));
     assert_eq!((rect(5).x, rect(5).y), (40., 56.));
+    assert_eq!([rect(2).h, rect(3).h, rect(4).h, rect(5).h], [40., 10., 30., 10.]);
+}
+
+#[test]
+fn wrapped_stretch_only_expands_automatic_heights() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"stretch",
+        "style":{"flexWrap":true},"children":[
+          {"kind":"stack","axis":"row","style":{"width":30,"height":20}},
+          {"kind":"stack","axis":"row","style":{"width":30,"height":8}},
+          {"kind":"stack","axis":"row","style":{"width":30,"marginTop":2,"marginBottom":3}},
+          {"kind":"stack","axis":"row","style":{"width":30,"height":11,"alignSelf":"start"}}
+        ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 90., 100.);
+    let rect = |i: usize| layout.nodes[i].rect;
+    assert_eq!([rect(2).h, rect(3).h, rect(4).h, rect(5).h], [20., 8., 15., 11.]);
+    assert_eq!(rect(5).y, 20.);
 }
 
 #[test]

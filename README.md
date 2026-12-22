@@ -300,6 +300,12 @@ zstack w-[336px] h-[208px] overflow-hidden
 [Overlay.inui](examples/overlay/Overlay.inui) puts both controls in a scrolling page.
 Run `inuit render examples/overlay/Overlay.inui --context examples/overlay/context.json --width 384 --height 288 --scale 1 --snap overlay.png`.
 
+## Wrapping rows
+
+Use `flex flex-row flex-wrap` to move children to a new line when they run
+out of room. A fixed height such as `h-[32px]` stays 32 points on any line.
+Stretch fills an automatic height within its line, after margins.
+
 ## Grid
 
 [Grid.inui](examples/grid/Grid.inui) lays seven tiles in four columns and
