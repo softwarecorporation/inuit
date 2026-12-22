@@ -936,13 +936,25 @@ fn emit<'a, const VIEWPORT: bool>(
             // Without composition or cells, match each placed glyph to its source byte.
             let mut plain = node.text.char_indices().filter(|&(_, ch)| inuit_text::plain_ink(ch));
             let mut spans = node.inline.iter().peekable();
-            for (index, glyph) in text.glyphs.iter().enumerate() {
+            let mut reversed = 0..0;
+            for (index, mut glyph) in text.glyphs.iter().enumerate() {
                 while cells.peek().is_some_and(|c| c.glyph_end <= index) { cells.next(); }
                 let (size, weight, family, axes, ink) = if laid.plain_cells.is_empty() && let Some(s) = cells.peek().and_then(|c| node.inline.get(c.span)) {
                     (s.font_size, s.font_weight, s.family, s.axes, s.color)
                 } else {
                     let mut ink = style.color;
-                    if !node.inline.is_empty() && text.cells().is_empty()
+                    // Guest glyphs stay in source order for replay. Paint RTL runs
+                    // left to right like the host where coloured masks overlap.
+                    if !laid.plain_cells.is_empty() && cells.peek().is_some_and(|c| c.level == 1) {
+                        if index >= reversed.end {
+                            let end = cells.clone().take_while(|c| c.level == 1).last().unwrap().glyph_end;
+                            reversed = index..end;
+                        }
+                        let source = reversed.start + (reversed.end - index - 1);
+                        glyph = &text.glyphs[source];
+                        let cell = laid.plain_cells.partition_point(|c| c.glyph_end <= source);
+                        ink = node.inline[laid.plain_cells[cell].span].color;
+                    } else if !node.inline.is_empty() && text.cells().is_empty()
                         && let Some(byte) = cells.peek().map(|c| c.start).or_else(|| plain.next().map(|(byte, _)| byte)) {
                         while spans.peek().is_some_and(|s| s.end <= byte) { spans.next(); }
                         if let Some(s) = spans.peek() { ink = s.color; }

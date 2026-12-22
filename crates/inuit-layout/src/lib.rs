@@ -1199,18 +1199,19 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let (mut caret, mut shift) = (None, 0.0f32);
         let pairs = !self.measuring && (node.kind == Kind::Input || !node.inline.is_empty()) && visual.is_empty()
             && self.text.plain_face().is_some() && (node.text.contains("ff") || node.text.contains("fi") || node.text.contains("fl"));
-        let plain_cells = if !self.measuring && laid.cells().is_empty() && !node.text.is_empty()
-            && (pairs || node.multiline || node.inline.iter().any(|run| run.focused)
-                || (!node.inline.is_empty() && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}')))) {
+        let plain_cells = if !self.measuring && laid.cells().is_empty() && !node.text.is_empty() {
+            let focused = node.inline.iter().any(|run| run.focused);
+            let non_ascii = !node.inline.is_empty() && !node.text.is_ascii();
             match self.text.plain_face() {
-                Some(face) if !node.inline.is_empty() && laid.lines == 1
-                    && (if node.text.is_ascii() { node.inline.iter().any(|s| s.focused) } else { pairs })
+                Some(face) if (focused || non_ascii) && laid.lines == 1
                     && node.text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת'))
                     && (style.line_clamp == 0 || laid.glyphs.last().is_some_and(|g| {
                         let mark = face.glyph('…');
                         g.glyph != if mark == 0 { face.glyph('.') } else { mark }
                     }))
                     => mixed_ink(face, node, &mut laid, scratch)?,
+                _ if !pairs && !node.multiline && !focused
+                    && !(non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) => visual,
                 Some(face) if pairs && !node.inline.is_empty() => inline_ink(face, node, &laid, scratch)?,
                 Some(face) if pairs && !node.multiline && style.line_clamp == 0
                     && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~')) => field_ink(face, node, &laid, scratch)?,
