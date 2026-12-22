@@ -126,6 +126,24 @@ fn inuit-layout-gaps(count: Int) -> Int {
   return (f32_from_bits(soft-make(0, count, 0)) - 1.0).to_bits();
 }
 
+// Logical start and end reverse in a right-to-left paragraph. A multiline
+// field keeps its first row at the top even when its lines are centred.
+fn inuit-layout-text-origin(horizontal: Int, vertical: Int, align: Int, rtl: Int, multiline: Int, out: Int) -> Int {
+  let width = f32_from_bits(horizontal).max(0.0);
+  let height = f32_from_bits(vertical).max(0.0);
+  let x: f32 = 0.0;
+  let y: f32 = 0.0;
+  if align == 1 {
+    x = width / 2.0;
+    if multiline == 0 { y = height / 2.0; }
+  } else if (align == 2) != (rtl == 1) {
+    x = width;
+  }
+  out[0] = x.to_bits();
+  out[1] = y.to_bits();
+  return 1;
+}
+
 // The bar starts at the pen. Use right padding before moving the text.
 fn inuit-layout-caret-shift(pen: Int, width: Int, padding: Int, bar: Int) -> Int {
   let inset = (f32_from_bits(bar) - f32_from_bits(padding)).max(0.0);

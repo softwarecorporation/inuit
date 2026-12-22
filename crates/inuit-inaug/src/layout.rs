@@ -128,6 +128,8 @@ unsafe extern "C" {
     pub(crate) fn limit_of(kind: usize, bits: usize, out: *mut usize) -> isize;
     #[link_name = "inuit-layout-gaps"]
     pub(crate) fn gaps(count: usize) -> usize;
+    #[link_name = "inuit-layout-text-origin"]
+    fn text_origin(horizontal: usize, vertical: usize, align: usize, rtl: usize, multiline: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-caret-shift"]
     safe fn caret_shift(pen: usize, width: usize, padding: usize, bar: usize) -> usize;
     #[link_name = "inuit-layout-row-shift"]
@@ -181,6 +183,21 @@ pub fn grid_lines_of(start: i32, end: i32, start_span: i32, end_span: i32) -> Op
 
 #[cfg(not(inauguration_layout))]
 pub fn grid_lines_of(_: i32, _: i32, _: i32, _: i32) -> Option<(i32, i32)> {
+    None
+}
+
+/// Free space on each axis, with 0 for start/stretch, 1 for centre and 2 for end.
+#[cfg(inauguration_layout)]
+pub fn text_origin_of(horizontal: f32, vertical: f32, align: u8, rtl: bool, multiline: bool) -> Option<(f32, f32)> {
+    layout()?;
+    let mut out = [0; 2];
+    // SAFETY: the binding writes the two offsets into the lent words.
+    unsafe { text_origin(horizontal.to_bits() as usize, vertical.to_bits() as usize, align.into(), rtl.into(), multiline.into(), out.as_mut_ptr()) };
+    Some((f32::from_bits(out[0] as u32), f32::from_bits(out[1] as u32)))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn text_origin_of(_: f32, _: f32, _: u8, _: bool, _: bool) -> Option<(f32, f32)> {
     None
 }
 

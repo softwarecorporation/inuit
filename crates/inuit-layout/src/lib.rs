@@ -950,21 +950,20 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         if !node.multiline && laid.height > inner_h + 0.5 {
             self.warn(index, WarningKind::TextTallerThanBox, scratch)?;
         }
-        // Text is centred in its box when the box was made taller than the text
-        // by a fixed height. Otherwise it starts at the top.
-        let extra_x = (inner_w - laid.width).max(0.0);
-        let extra_y = (inner_h - laid.height).max(0.0);
-        let offset_x = match style.text_align {
-            Align::Start | Align::Stretch if inuit_text::starts_right(node.text) => extra_x,
-            Align::End if inuit_text::starts_right(node.text) => 0.,
-            Align::Start | Align::Stretch => 0.0,
-            Align::Center => extra_x / 2.0,
-            Align::End => extra_x,
-        };
-        let mut offset_y = match style.text_align {
-            Align::Center if !node.multiline => extra_y / 2.0,
-            _ => 0.0,
-        };
+        let extra_x = inner_w - laid.width;
+        let extra_y = inner_h - laid.height;
+        let align = match style.text_align { Align::Start | Align::Stretch => 0, Align::Center => 1, Align::End => 2 };
+        let rtl = align != 1 && inuit_text::starts_right(node.text);
+        let (offset_x, mut offset_y) = inuit_inaug::text_origin_of(extra_x, extra_y, align, rtl, node.multiline).unwrap_or_else(|| {
+            let x = match style.text_align {
+                Align::Center => extra_x.max(0.) / 2.,
+                Align::End if !rtl => extra_x.max(0.),
+                Align::Start | Align::Stretch if rtl => extra_x.max(0.),
+                _ => 0.,
+            };
+            let y = if style.text_align == Align::Center && !node.multiline { extra_y.max(0.) / 2. } else { 0. };
+            (x, y)
+        });
         // The caret of an input keeps the text in view: a text wider than the
         // field is shifted left so that the caret is at the right edge of the
         // field.

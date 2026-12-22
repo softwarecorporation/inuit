@@ -1496,6 +1496,7 @@ both sides of the two output words.
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
 | `inuit-layout-gaps` | how many children | How many gaps lie between them. |
+| `inuit-layout-text-origin` | spare width and height, alignment, paragraph direction and multiline flag | Horizontal and vertical offsets before scrolling. Logical start and end reverse for right-to-left paragraphs. Centred multiline fields still start on the first row. |
 | `inuit-layout-caret-shift` | aligned pen position, inner width, right padding and bar width in device pixels | How far to scroll a single-line input to keep the bar visible. |
 | `inuit-layout-row-shift` | caret, anchor and both marked row tops, line height and inner height | Scroll to show the lowest row without hiding the active end of a backward selection. |
 | `inuit-layout-grid-lines` | two signed lines (`i32::MIN` for automatic) and their spans | First line and number of tracks. |
@@ -1530,8 +1531,10 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 611,436 cases include 84,144 stack gaps, 525 single-line caret positions
-and 1,152 multiline shifts. The row reference computes the overflow of each
+The 611,676 cases include 84,144 stack gaps, 525 single-line caret positions,
+1,152 multiline shifts and 240 text origins. The origin reference mirrors
+the column index for right-to-left text and checks both offsets as `f32`
+bits, including fractional and negative spare room. The row reference computes the overflow of each
 endpoint separately, including fractional lines and zero-height fields. The
 caret reference computes the rightmost pen position from the outer edge,
 independently of the inset used by Inauguration.

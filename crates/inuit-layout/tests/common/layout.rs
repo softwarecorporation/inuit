@@ -56,6 +56,7 @@ pub enum Ask {
     Caret([f32; 4]),
     /// Active row, anchor, preedit endpoints, line height and visible height.
     Rows([f32; 6]),
+    Origin(f32, f32, u8, bool, bool),
 }
 
 /// The classes of a node, its spacing and the scale of the screen, as the bits
@@ -144,6 +145,12 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             let shift = [caret, anchor, start, end].into_iter()
                 .map(|top| top + line - height).fold(0_f32, f32::max);
             vec![bits(shift.min(*caret))]
+        }
+        Ask::Origin(w, h, align, rtl, multiline) => {
+            let column = if *rtl { 2 - align } else { *align };
+            let x = [0., w.max(0.) / 2., w.max(0.)][column as usize];
+            let y = if *multiline || column != 1 { 0. } else { h.max(0.) / 2. };
+            vec![bits(x), bits(y)]
         }
     }
 }
@@ -326,6 +333,16 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         }
     }
     given += for_each_stack(every, |stack| visit(&Ask::Stack(stack.clone())));
+    for width in [-12., 0., 0.25, 33., 1023.5] {
+        for height in [-4., 0., 1., 17.75] {
+            for align in 0..=2 {
+                for (rtl, multiline) in [(false, false), (true, false), (false, true), (true, true)] {
+                    visit(&Ask::Origin(width, height, align, rtl, multiline));
+                    given += 1;
+                }
+            }
+        }
+    }
     for line in [0.5, 15.75, 24.] {
         let rows = [0., line, 2. * line, 7. * line];
         for caret in rows {

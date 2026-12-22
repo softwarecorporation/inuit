@@ -1112,6 +1112,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Count *gaps = load(object, "inuit-layout-gaps");
     Word (*caret_shift)(Word, Word, Word, Word) = load(object, "inuit-layout-caret-shift");
     Word (*row_shift)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-row-shift");
+    Word (*text_origin)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-text-origin");
     Word (*clipped)(Word, const Word *, const Word *, Word *) = load(object, "inuit-layout-clipped");
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
     Style *gap_points = load(object, "inuit-style-gap-points");
@@ -1123,7 +1124,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 12 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 13 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
         Word in[9] = {0};
         Word classes[2 * (9 - 2)];
         memcpy(in, take(&cases, words * sizeof(Word)), words * sizeof(Word));
@@ -1184,6 +1185,11 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             break;
         case 11: got[0] = caret_shift(in[0], in[1], in[2], in[3]); break;
         case 12: got[0] = row_shift(in[0], in[1], in[2], in[3], in[4], in[5]); break;
+        case 13:
+            text_origin(in[0], in[1], in[2], in[3], in[4], out);
+            if (out[2] != MARK || out[3] != MARK) fail("text origin wrote beyond two words");
+            memcpy(got, out, 2 * sizeof(Word));
+            break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.
         if ((helper == 0 || helper == 6 || helper == 9) && got[0] == 0) got[1] = MARK;
