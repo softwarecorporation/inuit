@@ -757,7 +757,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // field.
         let (mut caret, mut shift) = (None, 0.0f32);
         let plain_cells = if node.multiline && laid.cells().is_empty() && !self.measuring && !node.text.is_empty() {
-            plain_field(self.text, &node, &laid, scratch)?
+            match self.text.plain_face() {
+                Some(face) => inuit_text::plain_cells(face, node.text, &style, room, scratch)?,
+                None => plain_field(self.text, &node, &laid, scratch)?,
+            }
         } else { &[] };
         if node.multiline && let Some(held) = node.caret {
             let cells = if plain_cells.is_empty() { laid.cells() } else { plain_cells };

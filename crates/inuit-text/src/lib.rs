@@ -540,10 +540,9 @@ use shaping::layout_lines;
 #[cfg(not(feature = "shaping"))]
 use plain_lines as layout_lines;
 
-fn plain_lines<'a>(
-    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, max_width: f32,
-    height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>,
-) -> Result<TextLayout<'a>, Full> {
+fn plain_run<'a>(
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, scratch: &mut Scratch<'a>,
+) -> Result<ScratchVec<'a, Shaped>, Full> {
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
@@ -585,7 +584,32 @@ fn plain_lines<'a>(
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
         shaped.push(scratch, Shaped { glyph, fallback, advance, space, soft, newline, ..Shaped::default() })?;
     }
+    Ok(shaped)
+}
 
+/// The guest caches only ink. Replay the same breaks for editable cells,
+/// including spaces and tabs that have no placed glyph.
+pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let px = style.font_size;
+    let mut shaped = plain_run(face, &[], text, px, scratch)?;
+    let broken = break_lines(face, &[], px, room, style.line_clamp, &mut shaped, false);
+    let height = style.line_height.unwrap_or(face.line_height() * px);
+    let mut cells = ScratchVec::with_capacity(scratch, broken.visible)?;
+    let mut glyph_end = 0;
+    for ((start, ch), item) in text.char_indices().zip(&shaped.as_slice()[..broken.visible]) {
+        if !item.space && !item.newline { glyph_end += 1; }
+        let top = item.line as f32 * height;
+        cells.push(scratch, Cell { start, end: start + ch.len_utf8(), top, bottom: top + height,
+            left: item.x, right: item.x + item.advance, level: 0, span: 0, glyph_end })?;
+    }
+    Ok(cells.into_slice())
+}
+
+fn plain_lines<'a>(
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, max_width: f32,
+    height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>,
+) -> Result<TextLayout<'a>, Full> {
+    let mut shaped = plain_run(face, fallbacks, text, px, scratch)?;
     let Broken { widest, min_width, line, visible, suffix } = break_lines(face, fallbacks, px, max_width, clamp, &mut shaped, false);
     let natural = face.line_height() * px;
     let line_height = height.unwrap_or(natural);
@@ -652,6 +676,7 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32,
     for index in 0..shaped.len() {
         let item = shaped.as_slice()[index];
         if item.newline {
+            shaped.as_mut_slice()[index].x = pen;
             shaped.as_mut_slice()[index].line = line;
             widest = widest.max(ink);
             ink = 0.0;
@@ -768,6 +793,9 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32,
 
 /// Something that measures text for the layout engine.
 pub trait TextMeasurer {
+    /// A plain measurer can replay the pens omitted from its glyph cache.
+    fn plain_face(&self) -> Option<&Face<'_>> { None }
+
     fn measure_inline<'a>(&mut self, node: &inuit_core::Node<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         self.measure_styled(node.text, &node.style, room, scratch)
     }
@@ -802,6 +830,8 @@ pub trait TextMeasurer {
 pub struct SingleFace<'a, 'f>(pub &'f Face<'a>);
 
 impl TextMeasurer for SingleFace<'_, '_> {
+    fn plain_face(&self) -> Option<&Face<'_>> { Some(self.0) }
+
     fn measure_styled<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         plain_lines(self.0, &[], text, style.font_size, room, style.line_height, style.line_clamp, scratch)
     }

@@ -70,8 +70,10 @@ Japanese work. An input method is told what the field holds, as the program
 reports it at each frame. A script can type into a field headlessly, and each change
 prints a line. Write `textarea #notes bind=notes w-60 h-24` or
 `<input multiline bind="notes" class="w-60 h-24" />` for a field that wraps.
-Enter inserts a newline. Up and Down follow the visible rows. The field scrolls
-to show the selection and composing text, keeping the caret visible if the
+Enter inserts a newline. Up and Down follow the visible rows. A tap can place
+the caret even on a [row of spaces](crates/inuit-layout/tests/audit_space_wrap.rs)
+in the single-face guest. The field scrolls to show the selection and
+composing text, keeping the caret visible if the
 range is taller than the field. Left, Right, Backspace and Delete treat a
 letter with its marks, a flag or a joined emoji as one character.
 
