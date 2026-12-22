@@ -39,8 +39,8 @@ use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSPoint, NSRange, NSRect, NSRunLoop,
     NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
-use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use objc2_metal::{MTLCommandBuffer, MTLDrawable, MTLPixelFormat};
+use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAMetalDrawable, CAMetalLayer};
 
 use crate::{Chord, Field, Frames, Input, Key};
 
@@ -50,12 +50,39 @@ const ESCAPE: u16 = 53;
 /// Where AppKit puts a range it does not have: `NSNotFound`.
 const NOT_FOUND: usize = isize::MAX as usize;
 
-/// How often an open window looks for a reason to draw, in seconds.
+/// Fallback on systems without view display links.
 const TICK: f64 = 1.0 / 60.0;
+
+/// One drawable request, in Core Animation host seconds. `target` is the
+/// display link prediction or `now` for manual, late and timer-driven draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameTime {
+    pub id: u64,
+    pub now: f64,
+    pub target: f64,
+}
+
+impl FrameTime {
+    /// Sample the original layout and report whether to request another tick.
+    /// Draw the returned layout even when the spring has just stopped.
+    pub fn motion<'a>(
+        self,
+        screen: &inuit_core::Screen<'_>,
+        base: &inuit_layout::Layout<'a>,
+        store: &inuit_layout::motion::Store<'_>,
+        bindings: &[inuit_layout::motion::Translation<'a>],
+        scratch: &mut inuit_core::scratch::Scratch<'a>,
+    ) -> Result<(inuit_layout::Layout<'a>, bool), inuit_layout::motion::MotionError> {
+        use inuit_layout::motion::{MotionError, present};
+        let layout = present(screen, base, store, bindings, self.target, scratch)?;
+        Ok((layout, store.any_running(self.target).map_err(MotionError::Sample)?))
+    }
+}
 
 /// What the view shares with the window.
 #[derive(Default)]
 pub struct Shared {
+    app: std::rc::Weak<RefCell<App>>,
     standalone: bool,
     pointing_hand: bool,
     focused: Option<Retained<NSAccessibilityElement>>,
@@ -185,6 +212,14 @@ define_class!(
     pub struct InputView;
 
     impl InputView {
+        #[unsafe(method(inuitDisplayTick:))]
+        fn display_tick(&self, link: &CADisplayLink) {
+            let app = self.ivars().borrow().app.upgrade();
+            if let Some(app) = app {
+                draw(&app, link.targetTimestamp());
+            }
+        }
+
         #[unsafe(method_id(accessibilityFocusedUIElement))]
         fn focused_element(&self) -> Option<Retained<NSAccessibilityElement>> {
             self.ivars().borrow().focused.clone()
@@ -820,6 +855,10 @@ struct App {
     shared: Rc<RefCell<Shared>>,
     /// The commands of the last frame, which may still be running.
     last: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    serial: u64,
+    displayed: f64,
+    feedback: std::sync::mpsc::Sender<(FrameTime, f64)>,
+    reports: std::sync::mpsc::Receiver<(FrameTime, f64)>,
     /// Why the next presentation fails, when a test chose a reason with
     /// [`Attached::fail_next_presentation`].
     failure: Option<String>,
@@ -885,7 +924,8 @@ impl App {
             )
         };
         view.addTrackingArea(&tracking);
-        Ok(Rc::new(RefCell::new(App {
+        let (feedback, reports) = std::sync::mpsc::channel();
+        let app = Rc::new(RefCell::new(App {
             view,
             layer,
             renderer,
@@ -894,8 +934,14 @@ impl App {
             dirty: true,
             shared,
             last: None,
+            serial: 0,
+            displayed: 0.,
+            feedback,
+            reports,
             failure: None,
-        })))
+        }));
+        app.borrow().shared.borrow_mut().app = Rc::downgrade(&app);
+        Ok(app)
     }
 }
 
@@ -903,7 +949,7 @@ impl App {
 pub struct Attached {
     state: Rc<RefCell<App>>,
     view: Retained<InputView>,
-    timer: Retained<NSTimer>,
+    _ticks: Ticks,
 }
 
 /// Adds a Metal view in the parent's coordinates (points). The host owns
@@ -917,13 +963,8 @@ pub fn attach(parent: &NSView, rect: NSRect, frames: Box<dyn Frames>) -> Result<
         view.removeFromSuperview();
         return Err("the panel refused keyboard focus".into());
     }
-    let weak = Rc::downgrade(&state);
-    let timer = ticker(move || {
-        if let Some(state) = weak.upgrade() {
-            draw(&state);
-        }
-    });
-    Ok(Attached { state, view, timer })
+    let ticks = Ticks::new(&state);
+    Ok(Attached { state, view, _ticks: ticks })
 }
 
 impl Attached {
@@ -954,11 +995,9 @@ impl Attached {
     }
 
 
-    /// Draws the screen if something changed since the last draw, and says
-    /// whether it did: a frame that the screen refused or that was not
-    /// presented is not drawn.
+    /// Returns whether a frame was submitted. Display is asynchronous.
     pub fn draw(&self) -> bool {
-        draw(&self.state)
+        draw(&self.state, 0.)
     }
 
     /// Makes the next presentation of a frame fail with `error` as the reason,
@@ -976,9 +1015,42 @@ impl Attached {
 
 impl Drop for Attached {
     fn drop(&mut self) {
-        self.timer.invalidate();
         self.view.set_pointing_hand(false);
         self.view.removeFromSuperview();
+    }
+}
+
+enum Ticks {
+    Display(Retained<CADisplayLink>),
+    Timer(Retained<NSTimer>),
+}
+
+impl Ticks {
+    fn new(state: &Rc<RefCell<App>>) -> Self {
+        if objc2::available!(macos = 14.0) {
+            let view = &state.borrow().view;
+            // SAFETY: InputView implements the one-argument selector above.
+            // Only the main run loop can call it, including during live resize.
+            unsafe {
+                let link = view.displayLinkWithTarget_selector(view, objc2::sel!(inuitDisplayTick:));
+                link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), &NSRunLoopCommonModes);
+                Self::Display(link)
+            }
+        } else {
+            let weak = Rc::downgrade(state);
+            Self::Timer(ticker(move || {
+                if let Some(state) = weak.upgrade() { draw(&state, 0.); }
+            }))
+        }
+    }
+}
+
+impl Drop for Ticks {
+    fn drop(&mut self) {
+        match self {
+            Self::Display(link) => link.invalidate(),
+            Self::Timer(timer) => timer.invalidate(),
+        }
     }
 }
 
@@ -1002,12 +1074,11 @@ impl Window {
         // The view takes the keyboard: it is the first responder, so AppKit
         // sends it every key, and the system's text input works through it.
         self.window.makeFirstResponder(Some(&self.text_input()));
-        // The timer runs while the window is being resized too.
+        let _ticks = Ticks::new(&self.state);
+        // A closed window stops receiving display link ticks.
         let timer = ticker(move || {
             if !self.window.isVisible() {
                 self.ns_app.terminate(None);
-            } else {
-                self.draw();
             }
         });
 
@@ -1053,10 +1124,9 @@ impl Window {
         Retained::clone(&self.state.borrow().view)
     }
 
-    /// Draws the screen if something changed since the last draw, and says
-    /// whether it did.
+    /// Returns whether a frame was submitted. Display is asynchronous.
     pub fn draw(&self) -> bool {
-        draw(&self.state)
+        draw(&self.state, 0.)
     }
 }
 
@@ -1068,9 +1138,17 @@ pub fn show(options: Options, frames: Box<dyn Frames>) -> Result<(), String> {
 
 /// Looks for a reason to draw the screen, and draws it into a drawable.
 /// Returns whether it drew.
-fn draw(state: &Rc<RefCell<App>>) -> bool {
+fn draw(state: &Rc<RefCell<App>>, predicted: f64) -> bool {
     let Ok(mut guard) = state.try_borrow_mut() else { return false };
     let app = &mut *guard;
+    // Metal can call on any thread, out of order. Deliver even on idle ticks.
+    for (time, actual) in app.reports.try_iter() {
+        let displayed = inuit_inaug::clock_confirm(time.now, app.displayed, actual);
+        if let Some(at) = displayed {
+            app.displayed = at;
+        }
+        app.frames.presentation(time, displayed);
+    }
     let Some(window) = app.view.window() else { return false };
     let content = app.view.bounds();
     let (width, height) = (content.size.width as f32, content.size.height as f32);
@@ -1104,15 +1182,30 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     let mut failure = app.failure.take();
     let mut commands = None;
     let renderer = &app.renderer;
+    app.serial += 1;
+    let now = CACurrentMediaTime();
+    let time = FrameTime { id: app.serial, now, target: inuit_inaug::clock_target(now, predicted) };
+    app.frames.frame_time(time);
     let drawn = app.frames.frame(width, height, scale, &input, &mut |source| {
-        // A test can choose the error of a presentation in place of Metal's.
-        match failure.take().map_or_else(|| renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h), Err) {
+        if failure.is_some() || commands.is_some() { return; }
+        if objc2::available!(macos = 10.15.4) {
+            let feedback = app.feedback.clone();
+            let handler = RcBlock::new(move |shown: NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                // SAFETY: Metal lends this drawable for the duration of its callback.
+                let actual = unsafe { shown.as_ref() }.presentedTime();
+                let _ = feedback.send((time, actual));
+            });
+            // SAFETY: Metal copies the block before returning. It captures only
+            // the channel sender and numeric timing, never the view or drawable.
+            unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&handler)) };
+        }
+        match renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h) {
             Ok(shown) => commands = Some(shown),
             Err(error) => failure = Some(error),
         }
     });
-    // The commands may still be running when the next frame is made.
-    app.last = commands;
+    let submitted = commands.is_some();
+    if submitted { app.last = commands; } else { app.frames.presentation(time, None); }
     // The program has applied the input. What it now reports of its field is
     // what the system's text input is told, in place of what the view said
     // would change.
@@ -1128,6 +1221,7 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         app.dirty = failure.is_some();
         return false;
     }
+    if !submitted { return false; }
     app.view.set_pointing_hand(app.frames.pointing_hand());
     app.view.publish_controls(app.frames.accessibility());
     // The caret is told to the view in the coordinates of the screen, where

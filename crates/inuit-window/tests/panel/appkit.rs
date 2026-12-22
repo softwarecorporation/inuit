@@ -17,6 +17,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSNumber, NSPoint, NSRange, NSRect, NSSize, NSString};
 
+mod motion;
+
 type Asked = (f32, f32, f32, Vec<Input>);
 
 struct Panel(Rc<RefCell<Vec<Asked>>>, Vec<Control>);
@@ -337,4 +339,5 @@ pub(super) fn run() {
     assert!(again.3.is_empty(), "the key is not given to the screen again: {again:?}");
     assert!(!third.draw(), "nothing is left to draw");
     third.detach();
+    motion::run(&window, &parent, frame);
 }

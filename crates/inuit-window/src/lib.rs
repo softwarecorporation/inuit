@@ -166,6 +166,18 @@ pub struct Control {
 
 /// What a program does when its window needs a frame.
 pub trait Frames {
+    /// Called immediately before `frame` on macOS, after acquiring a drawable.
+    /// Retarget at `now`, sample at `target`, and keep requesting frames via
+    /// `needs_frame` while the sample is moving.
+    #[cfg(target_os = "macos")]
+    fn frame_time(&mut self, _time: FrameTime) {}
+
+    /// On the main thread, before the next input batch. Only `Some` confirms
+    /// display. Promote that frame's hit geometry, not the latest submission.
+    /// `None` retires a failed, skipped or superseded candidate.
+    #[cfg(target_os = "macos")]
+    fn presentation(&mut self, _time: FrameTime, _displayed: Option<f64>) {}
+
     /// Wrappers should forward this along with `frame`. A new frame replaces
     /// the controls and their actions, even if their paths are unchanged.
     fn accessibility(&self) -> &[Control] {
@@ -238,7 +250,7 @@ pub use windows::{Options, show};
 mod window;
 
 #[cfg(target_os = "macos")]
-pub use window::{Attached, InputView, Options, Window, attach, show};
+pub use window::{Attached, FrameTime, InputView, Options, Window, attach, show};
 
 #[cfg(any(target_os = "linux", test))]
 mod linux;

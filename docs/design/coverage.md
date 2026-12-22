@@ -1,12 +1,12 @@
 # Inuit screen coverage
 
-**Both references support [Direct3D](#B3), which Inuit lacks.** [GPUI `a923622`](https://github.com/zed-industries/gpui/tree/a923622dad256b17ee2b95f64d7d847f510754cd) also establishes [custom elements](#D14) and [OpenGL or GLES](#B4). [Rune `2e1b499`](https://github.com/anomalyco/rune/tree/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac) [reuses painted tiles during scroll](#D18) and separates [presentation feedback](#W12) from submission. These are the **S against M** rows. A partial match or an unanswered question cannot establish parity.
+**Both references support [Direct3D](#B3), which Inuit lacks.** [GPUI `a923622`](https://github.com/zed-industries/gpui/tree/a923622dad256b17ee2b95f64d7d847f510754cd) also establishes [custom elements](#D14) and [OpenGL or GLES](#B4). [Rune `2e1b499`](https://github.com/anomalyco/rune/tree/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac) [reuses painted tiles during scroll](#D18). These are the **S against M** rows. A partial match or an unanswered question cannot establish parity.
 
 **Speed and memory remain open.** The [companion results](../benchmarks/renderers.md?plain=1#L3-L35) compare an earlier Inuit with GPUI **0.2.2**, not the source revision above. [Text weight differs](../benchmarks/renderers.md?plain=1#L316-L328) and the [comparison programs](../benchmarks/renderers.md?plain=1#L341-L353) are outside this tree. For [T3](#T3), publish the harness, pins, fonts, viewport, scale and action trace. Compare pixels and events before timing. On the same device alternate release runs, report cold, unchanged, edited and scrolled frames separately (median and p95 CPU, GPU and display latency), and record peak and settled process memory, GPU allocations and binary sizes. A smaller draw record alone cannot establish a smaller working set.
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 95 | 36 | 11 | 0 |
+| Inuit | 95 | 38 | 9 | 0 |
 | [Rune](../research/rune.md?plain=1#L1) | 42 | 61 | 5 | 34 |
 | [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 115 |
 | [GPUI](../research/gpui.md?plain=1#L3) | 33 | 55 | 9 | 45 |
@@ -365,13 +365,13 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 ## Animation
 
-[Keyed translation](animation.md#translate-a-keyed-subtree-without-measuring-it-again) binds two springs to a subtree on the caller's clock. `cargo test -p inuit-soft --test motion` checks rendered pixels and taps. N3 still requires a window to supply predicted display time.
+[Keyed translation](animation.md#translate-a-keyed-subtree-without-measuring-it-again) binds two springs to a subtree. On macOS 14+, the [window clock](animation.md#the-macos-window-clock) supplies a predicted display time. The [panel test](../../crates/inuit-window/tests/panel/appkit/motion.rs) passed with `INUIT_REQUIRE_PRESENTED_TIME=1` on an M5 Pro. It checked the predicted spring position and two hits followed by a miss: a failed submission kept the previous target active until Metal confirmed the return frame. Both rows stay partial because the other window backends lack these callbacks and the program still owns the hit snapshots.
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="N1"></a>N1 · Retarget a spring with velocity | [S](../../crates/inuit-anim/src/lib.rs#L157) | [S](../research/animation.md?plain=1#L39) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/elements/animation.rs#L697-L736) | ? | ? | ? | ? | ? |
 | <a id="N2"></a>N2 · Bind motion to a node property | [S](../../crates/inuit-soft/tests/motion.rs) | [S](../research/rune.md?plain=1#L96) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/animation.rs#L275-L289) | [S](../research/gpui.md?plain=1#L210) | ? | ? | ? | ? |
-| <a id="N3"></a>N3 · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L985-L997) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-present/src/engine/effects.rs#L60-L71) | ? | [M](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/elements/animation.rs#L338-L366) | ? | ? | ? | ? | ? |
+| <a id="N3"></a>N3 · Sample motion for predicted display time | [P](../../crates/inuit-window/src/window.rs#L215-L221) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-present/src/engine/effects.rs#L60-L71) | ? | [M](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/elements/animation.rs#L338-L366) | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -380,15 +380,15 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | Capability | Inuit | Core Animation | Scenic / Flatland | Chromium cc / Viz | Smithay | wlroots | DRM / KMS | Wayland |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [N2](#N2) · Bind motion to a node property | [S](../../crates/inuit-soft/tests/motion.rs) | [S](../research/core-animation.md?plain=1#L93) | ? | [S](../research/chromium-viz.md?plain=1#L125) | ? | ? | ? | ? |
-| [N3](#N3) · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L985-L997) | [S](../research/animation.md?plain=1#L22) | ? | ? | ? | ? | ? | ? |
+| [N3](#N3) · Sample motion for predicted display time | [P](../../crates/inuit-window/src/window.rs#L215-L221) | [S](../research/animation.md?plain=1#L22) | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [N3](#N3) · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L985-L997) | ? | [P](../research/android-graphics.md?plain=1#L195) | ? | ? | ? | ? | ? |
+| [N3](#N3) · Sample motion for predicted display time | [P](../../crates/inuit-window/src/window.rs#L215-L221) | ? | [P](../research/android-graphics.md?plain=1#L195) | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Crepuscularity | FemtoVG | SWGL | TextKit | Android TextLayout | Fantom | DirectComposition |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [N3](#N3) · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L985-L997) | ? | ? | ? | ? | ? | ? | [P](../research/windows-graphics.md?plain=1#L166) |
+| [N3](#N3) · Sample motion for predicted display time | [P](../../crates/inuit-window/src/window.rs#L215-L221) | ? | ? | ? | ? | ? | ? | [P](../research/windows-graphics.md?plain=1#L166) |
 
 ## Windows and platforms
 
@@ -411,7 +411,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="W9"></a>W9 · Freestanding guest render in caller memory | [S](../../crates/inuit-abi/src/lib.rs#L395) | [M](../research/rune.md?plain=1#L229) | [M](../research/masonry.md?plain=1#L311) | [M](../research/gpui.md?plain=1#L193) | ? | [M](../research/fabric.md?plain=1#L164) | [M](../research/halcyon.md?plain=1#L336) | [M](../research/vercel-native.md?plain=1#L233) | [M](../research/vercel-ui.md?plain=1#L150) |
 | <a id="W10"></a>W10 · Guest device handoff (scene export, no compositor run established) | [P](../../crates/inuit-abi/tests/scene.rs#L137-L191) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="W11"></a>W11 · Headless picture and element tree | [S](../../crates/inuit/src/main.rs#L260) | [S](../research/rune.md?plain=1#L113) | [S](../research/masonry.md?plain=1#L270) | [P](../research/gpui.md?plain=1#L175) | ? | [P](../research/fabric.md?plain=1#L142) | [M](../research/halcyon.md?plain=1#L332) | [P](../research/vercel-native.md?plain=1#L207) | [M](../research/vercel-ui.md?plain=1#L121) |
-| <a id="W12"></a>W12 · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L264-L270) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-present/src/bridge/host_hit/feedback.rs#L115-L162) | ? | [M](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/platform.rs#L1349-L1356) | ? | ? | ? | ? | ? |
+| <a id="W12"></a>W12 · Report actual presentation separately from submission | [P](../../crates/inuit-window/src/window.rs#L1191-L1201) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-present/src/bridge/host_hit/feedback.rs#L115-L162) | ? | [M](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/platform.rs#L1349-L1356) | ? | ? | ? | ? | ? |
 | <a id="W13"></a>W13 · Host-supplied fonts or system font on a phone | [S](../../crates/inuit-ios/src/capi.rs#L55) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-text-fonts/src/fonts/system_fonts/android.rs#L475-L513) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_platform_ios/src/ios/platform.rs#L65-L75) | ? | ? | ? | ? | ? |
 | <a id="W14"></a>W14 · Android: replace a screen on the same window after releasing its surface | [S](../../crates/inuit-android/src/tests.rs#L131) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="W15"></a>W15 · Apple: build names the Metal shader language version (`-std=metal3.1`) | [S](../../crates/inuit-gpu/build.rs#L29-L33) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-gpu/src/metal/shader.rs#L684-L700) | ? | [M](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_renderer_metal/build.rs#L342-L399) | ? | ? | ? | ? | ? |
@@ -452,7 +452,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [W7](#W7) · Direct Linux scanout (flip protocol only) | [P](../../crates/inuit-gpu/src/kms.rs#L32) | ? | ? | [S](../research/chromium-viz.md?plain=1#L96) | [S](../research/linux-drm-compositors.md?plain=1#L79) | [S](../research/linux-drm-compositors.md?plain=1#L91) | [S](../research/linux-drm-compositors.md?plain=1#L75) | ? |
 | [W9](#W9) · Freestanding guest render in caller memory | [S](../../crates/inuit-abi/src/lib.rs#L395) | [M](../research/core-animation.md?plain=1#L170) | [M](../research/fuchsia-flatland.md?plain=1#L163) | [M](../research/chromium-viz.md?plain=1#L153) | [M](../research/linux-drm-compositors.md?plain=1#L149) | [M](../research/linux-drm-compositors.md?plain=1#L149) | [M](../research/linux-drm-compositors.md?plain=1#L149) | ? |
 | [W11](#W11) · Headless picture and element tree | [S](../../crates/inuit/src/main.rs#L260) | [P](../research/core-animation.md?plain=1#L160) | [P](../research/fuchsia-flatland.md?plain=1#L155) | [P](../research/chromium-viz.md?plain=1#L146) | ? | ? | ? | ? |
-| [W12](#W12) · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L264-L270) | [S](../research/presentation.md?plain=1#L96) | [S](../research/fuchsia-flatland.md?plain=1#L83) | ? | ? | ? | [S](../research/presentation.md?plain=1#L35) | [S](../research/presentation.md?plain=1#L59) |
+| [W12](#W12) · Report actual presentation separately from submission | [P](../../crates/inuit-window/src/window.rs#L1191-L1201) | [S](../research/presentation.md?plain=1#L96) | [S](../research/fuchsia-flatland.md?plain=1#L83) | ? | ? | ? | [S](../research/presentation.md?plain=1#L35) | [S](../research/presentation.md?plain=1#L59) |
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -462,7 +462,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [W7](#W7) · Direct Linux scanout (flip protocol only) | [P](../../crates/inuit-gpu/src/kms.rs#L32) | ? | ? | ? | [P](../research/embedded-gpus.md?plain=1#L38) | ? | ? | ? |
 | [W8](#W8) · Embedded display (pixel buffer, no board presenter) | [P](../../crates/inuit-soft/src/lib.rs#L149) | ? | ? | ? | [P](../research/embedded-gpus.md?plain=1#L38) | [S](../research/embedded-gpus.md?plain=1#L171) | [P](../research/guest-memory.md?plain=1#L44) | [S](../research/guest-memory.md?plain=1#L50) |
 | [W9](#W9) · Freestanding guest render in caller memory | [S](../../crates/inuit-abi/src/lib.rs#L395) | ? | ? | ? | ? | ? | [P](../research/guest-memory.md?plain=1#L44) | [P](../research/guest-memory.md?plain=1#L50) |
-| [W12](#W12) · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L264-L270) | [P](../research/presentation.md?plain=1#L66) | [P](../research/android-graphics.md?plain=1#L200) | [S](../research/windows-graphics.md?plain=1#L143) | ? | ? | ? | ? |
+| [W12](#W12) · Report actual presentation separately from submission | [P](../../crates/inuit-window/src/window.rs#L1191-L1201) | [P](../research/presentation.md?plain=1#L66) | [P](../research/android-graphics.md?plain=1#L200) | [S](../research/windows-graphics.md?plain=1#L143) | ? | ? | ? | ? |
 
 | Capability | Inuit | Crepuscularity | FemtoVG | SWGL | TextKit | Android TextLayout | Fantom | DirectComposition |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|

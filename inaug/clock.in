@@ -1,0 +1,15 @@
+// Core Animation host seconds are nonnegative doubles. For these values
+// the integer bits have the same order, even on a guest without an FPU.
+// A manual draw, unavailable prediction or missed deadline samples now.
+fn inuit-clock-target(now: Int, predicted: Int) -> Int {
+  if predicted > now && predicted < 0x7ff0000000000000 { return predicted; }
+  return now;
+}
+
+// A drawable reports zero when skipped. A late callback from an older
+// frame must not move the input snapshot backwards. Never use the target
+// or command completion as evidence of display.
+fn inuit-clock-confirm(start: Int, last: Int, actual: Int) -> Int {
+  if actual <= last || actual < start || actual >= 0x7ff0000000000000 { return 0; }
+  return actual;
+}

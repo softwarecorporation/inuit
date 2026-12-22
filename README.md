@@ -485,10 +485,9 @@ The best parts not taken yet are these, in the order they matter:
    keeps tiles and Core Animation keeps a rasterized layer. The
    [WebRender study](docs/research/webrender.md) shows how tiles are reused
    while a list scrolls.
-3. **Schedule motion in the window loop.** The caller can already
-   [translate a keyed subtree](docs/design/animation.md) on its own clock.
-   The window still needs to supply predicted display times and confirm
-   which frame reached the screen.
+3. **Schedule motion in the window loop.** On macOS 14 and later, a view's
+   display link supplies [predicted times for keyed motion](docs/design/animation.md#the-macos-window-clock).
+   Metal reports display separately. Other window backends still need a clock.
 4. **Present through a test, a commit and the event of a page flip**, as the
    [study of the kernel's display calls](docs/research/linux-drm-compositors.md)
    describes, where Inuit meets a screen without a compositor.
@@ -510,7 +509,7 @@ Linux also builds `inuit-abi` and `inuit-soft` for
 `x86_64-unknown-none`, and the payload. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
-Twenty-five parts are written in Inauguration: the editing of a field, the
+Twenty-six parts are written in Inauguration: the editing of a field, the
 colours, the working memory, the list that grows in it, the strings and the
 arithmetic of a number of the JSON reader, the steps of a binding, the
 addresses of the items of a list, the hidden text of a field, the arithmetic of
@@ -519,6 +518,7 @@ of the keys, the draws that a later rectangle hides, the reader of a decimal,
 the class names that name a leading, a border, a radius and a gap, the
 arithmetic of numbers of 32 bits in software, the small helpers of the layout,
 the placing of a picture in its box, viewport visibility, motion offsets,
+the [display clock](docs/design/animation.md#the-macos-window-clock),
 [path masks](docs/design/inauguration.md#path-masks) and the distance and the
 coverage of the painter in software, in `inaug/`. The distance and the coverage are written a
 second time with numbers of 32 bits, in `inaug/edge.in`, and give the bit the

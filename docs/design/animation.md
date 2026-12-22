@@ -54,7 +54,7 @@ Always sample from the original `base`. Give `next` to `inuit_scene::build`.
 Keep the displayed screen and layout together until the new frame is accepted,
 then use that pair for input. `Layout::hit_pressable` handles rectangular
 controls. Use the scene's `local_hit` for transformed or rounded input as
-in `Frame::hit`. The window loop does not yet schedule or confirm these frames.
+in `Frame::hit`.
 
 [`motion.in`](../../inaug/motion.in) adds matching translations in device pixels
 to the inherited offset. A moving clip travels with its subtree, while a fixed
@@ -67,6 +67,31 @@ With no bindings, `present` returns the base without using scratch. Otherwise th
 lends one `LayoutNode` copy and two `f32` offsets per node, plus four machine
 words per binding and alignment. Each node scans the sampled bindings. Scratch
 exhaustion returns `MotionError::Full` without changing the displayed frame.
+
+## The macOS window clock
+
+On macOS 14 and later, standalone and attached views use the view's display
+link. `Frames::frame_time` receives a per-view request ID, `now` and the
+link's `targetTimestamp` in Core Animation seconds. [The clock](../../inaug/clock.in)
+uses `now` for late predictions, manual draws and the timer on older systems.
+Retarget at `now`. Call `FrameTime::motion` with the original layout, draw
+the result and return its running flag from `needs_frame`. The last sample
+still draws. An idle tick checks feedback without acquiring a drawable.
+
+`draw()` reports submission only. On macOS 10.15.4 and later Metal's drawable
+handler sends `presentedTime` back to the main thread. A `Frames` implementation
+can keep a bounded set of candidate screen/layout pairs by ID and promote only
+the matching pair on `presentation(time, Some(actual))`. Failures, zero times
+and stale reports yield `None`. A missing callback never confirms a frame.
+Keep the last confirmed pair for hits, even when discarding older candidates.
+The window doesn't store these pairs for the program or change `ScreenFrames`.
+
+`cargo test -p inuit-window --test panel` checks a spring against the predicted
+time, the final idle tick, a rejected submission and a deterministic replay of
+taps. Set `INUIT_REQUIRE_PRESENTED_TIME=1` on a Mac with a display to require
+real confirmations and taps across a failed return frame. Virtual displays
+can provide no positive timestamps, in which case the default test reports
+that it skipped the real display hit check.
 
 ## The start and the elapsed time determine the answer
 

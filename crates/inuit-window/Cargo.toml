@@ -15,13 +15,15 @@ inuit-soft = { path = "../inuit-soft" }
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+inuit-inaug = { path = "../inuit-inaug" }
+inuit-layout = { path = "../inuit-layout" }
 block2 = "0.6"
 objc2 = "0.6.5"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-app-kit = "0.3.2"
 objc2-metal = "0.3.2"
-objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-metal", "objc2-core-foundation"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CABase", "CADisplayLink", "CALayer", "CAMetalLayer", "objc2-metal", "objc2-core-foundation"] }
 
 [target.'cfg(windows)'.dependencies]
 inuit-gpu = { path = "../inuit-gpu", features = ["vulkan"] }
@@ -41,6 +43,8 @@ name = "window"
 harness = false
 
 [dev-dependencies]
+inuit-inaug = { path = "../inuit-inaug" }
+inuit-text = { path = "../inuit-text" }
 inuit-scene = { path = "../inuit-scene" }
 inuit = { path = "../inuit" }
 
