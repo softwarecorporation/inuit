@@ -15,6 +15,10 @@
 # the compiler, and with INUIT_INAUGURATION=off, the payload is built from the
 # Rust alone and the manifest says so. CARGO_TARGET_DIR names the folder cargo
 # builds in; it is target when nothing does.
+#
+# The checker reads what the build of inuit-inaug wrote from the one folder
+# cargo names for it, since a build may keep the folder of an older build
+# beside it, and it writes nothing until the image has kept every rule.
 set -eu
 cd "$(dirname "$0")/.."
 target=x86_64-unknown-none
@@ -24,7 +28,16 @@ out=tools/inuit-payload
 export RUSTFLAGS="-C relocation-model=pic -C code-model=small -C panic=abort -C debuginfo=0"
 mkdir -p "$out"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-cargo build --locked --release --target "$target" --manifest-path crates/inuit-payload/Cargo.toml
+# What cargo says of the build is kept for the checker. The diagnostics of
+# rustc still go to the standard error, where they are read.
+messages=$(mktemp)
+trap 'rm -f "$messages"' EXIT
+cargo build --locked --release --target "$target" --manifest-path crates/inuit-payload/Cargo.toml \
+  --message-format=json-render-diagnostics > "$messages"
+# The folder of the build script of inuit-inaug, where the build wrote its
+# report and its libraries. Cargo names it in a message, also when the build
+# ran no script again, and the newest folder is not always the one of the build.
+out_dir=$(python3 scripts/inuit_payload.py --out-dir "$messages")
 archive=$(ls "$CARGO_TARGET_DIR/$target/release/libinuit_payload.a")
 sysroot=$(rustc --print sysroot)
 host=$(rustc -vV | sed -n 's/^host: //p')
@@ -34,4 +47,4 @@ lld="$sysroot/lib/rustlib/$host/bin/rust-lld"
   -Bsymbolic --build-id=none --whole-archive "$archive" --no-whole-archive
 python3 scripts/inuit_payload.py "$out/inuit-render.so" \
   "$out/inuit-render-x86_64.bin" "$out/inuit-render-x86_64.json" "$(rustc --version)" \
-  "$CARGO_TARGET_DIR/$target/release/build"
+  "$out_dir"
