@@ -1480,6 +1480,13 @@ origin. With no parent clip it copies the child rectangle unchanged.
 `sized` keeps the signed-zero rule in [`soft.in`](../../inaug/layout/soft.in).
 `gaps` rounds the child count to `f32` before subtracting one, as Rust does.
 
+For each child, `inuit-layout-cross` decides how much room the stack offers
+across its main axis. The plan reuses that constraint during shrinking,
+measurement and placement. Walking the children first without growth and
+then with growth removes the separate order array. The plan still costs
+24 bytes per child including the measured size. A single child stays on
+the stack.
+
 The grid also calls `inuit-layout-grid-lines` for each axis. Rust reads the
 classes and translates relative line numbers. Inauguration resolves the first
 line and span before Rust searches for unoccupied cells. With no fixed line,
@@ -1492,6 +1499,7 @@ both sides of the two output words.
 | --- | --- | --- |
 | `inuit-layout-fixed` | a size as a kind and the bits of a number | 1 with the bits of the number for a number of points, and 0 for any other size. |
 | `inuit-layout-sized` | the size a node names, a size the caller fixed, a limit and the size of the content | The size of the node along one axis. |
+| `inuit-layout-cross` | child size, stretch alignment, fixed room, limit and margins | The height constraint in a row or width constraint in a column. Fill takes fixed room or the limit. Stretch only fixes an automatic size when the stack has a fixed size. Explicit points ignore margins. |
 | `inuit-layout-along`, `inuit-layout-across` | two sizes and an axis | The first in a row and the second in a column, and the other way about. |
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
@@ -1532,8 +1540,9 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 615,996 cases include 84,144 stack gaps, 525 single-line caret positions,
-1,152 multiline shifts, 240 text origins and 4,320 justification cases.
+The 617,148 cases include 84,144 stack gaps, 525 single-line caret positions,
+1,152 multiline shifts, 240 text origins, 4,320 justification cases and
+1,152 cross-axis constraints with independent fixed sizes and limits.
 The harness guards both ends of the offset and gap pair. The origin reference mirrors
 the column index for right-to-left text and checks both offsets as `f32`
 bits, including fractional and negative spare room. The row reference computes the overflow of each

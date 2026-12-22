@@ -54,6 +54,29 @@ fn inuit-layout-sized(kind: Int, bits: Int, fixed: Int, fixed-bits: Int, limit: 
   return inuit-soft-smaller(content, limit-bits);
 }
 
+// Fill takes the available room. Stretch fixes an automatic size only when
+// the stack itself is fixed. Fit always lets the child measure its content.
+fn inuit-layout-cross(kind: Int, bits: Int, stretch: Int, fixed: Int, fixed-bits: Int, limit: Int, limit-bits: Int, margins: Int, out: Int) -> Int {
+  if kind == 1 {
+    out[0] = 0;
+    out[1] = bits;
+    return 1;
+  }
+  let fill = kind == 2;
+  let use-fixed = fixed == 1 && (fill || (kind == 0 && stretch == 1));
+  if !use-fixed && limit == 0 {
+    out[0] = 2;
+    out[1] = 0;
+    return 1;
+  }
+  let room = f32_from_bits(limit-bits);
+  if use-fixed { room = f32_from_bits(fixed-bits); }
+  out[0] = 1;
+  if fill || use-fixed { out[0] = 0; }
+  out[1] = (room - f32_from_bits(margins)).max(0.0).to_bits();
+  return 1;
+}
+
 // Gives the first of two sizes when the axis is a row and the second when it is
 // a column, as `along` does in the Rust.
 fn inuit-layout-along(first: Int, second: Int, axis: Int) -> Int {

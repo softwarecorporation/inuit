@@ -260,10 +260,8 @@ static const char *soft_functions[] = {
     "inuit-soft-smaller", "inuit-soft-root"
 };
 
-// Kind 19 reads one of the helpers of the layout and the token of a gap, with
-// one of fifteen functions, which the case names. Its case has a loop of its own
-// too, and `functions` holds only the first of its names, so that the kind
-// passes the check.
+// Each kind 19 case names its layout helper. The dispatch table lists only
+// the first name because layout_cases loads the rest.
 enum { LAYOUT = 19 };
 
 // Kind 20 reads the widths of a border or places a picture in a box, with one
@@ -1103,6 +1101,8 @@ static int soft_cases(Span object, Span cases, uint32_t count) {
 //                padded class blocks in order. Returns a code and both gaps.
 //  14 justify    room, used length and minimum gap as f32 bits, count and mode.
 //                Returns the cursor and gap as f32 bits in two words.
+//  15 cross      size kind and bits, stretch, presence and bits for each of
+//                fixed and limit, margins. Returns status, constraint kind and bits.
 static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*fixed)(Word, Word, Word *) = load(object, "inuit-layout-fixed");
     Sized *sized = load(object, "inuit-layout-sized");
@@ -1116,6 +1116,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*row_shift)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-row-shift");
     Word (*text_origin)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-text-origin");
     Word (*justify)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-justify");
+    Word (*cross)(Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-cross");
     Word (*clipped)(Word, const Word *, const Word *, Word *) = load(object, "inuit-layout-clipped");
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
     Style *gap_points = load(object, "inuit-style-gap-points");
@@ -1127,8 +1128,9 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 14 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 15 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
         if (helper == 14 && words != 5) fail("expected five justify arguments");
+        if (helper == 15 && words != 8) fail("expected eight cross arguments");
         Word in[9] = {0};
         Word classes[2 * (9 - 2)];
         memcpy(in, take(&cases, words * sizeof(Word)), words * sizeof(Word));
@@ -1147,6 +1149,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         memcpy(&results, take(&cases, sizeof results), sizeof results);
         if (helper == 10 && results != 3) fail("expected a stack status and two gaps");
         if (helper == 14 && results != 2) fail("expected a justify cursor and gap");
+        if (helper == 15 && results != 3) fail("expected a cross status, constraint kind and bits");
         if (results > 5) fail("a case of kind 19 gives more than five results");
         Word expected[5] = {MARK, MARK, MARK, MARK, MARK};
         memcpy(expected, take(&cases, results * sizeof(Word)), results * sizeof(Word));
@@ -1199,6 +1202,11 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             justify(in[0], in[1], in[2], in[3], in[4], out + 1);
             if (out[0] != MARK || out[3] != MARK) fail("justify wrote outside the two lent words");
             memcpy(got, out + 1, 2 * sizeof(Word));
+            break;
+        case 15:
+            got[0] = cross(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], out + 1);
+            if (out[0] != MARK || out[3] != MARK) fail("cross wrote outside the two lent words");
+            memcpy(got + 1, out + 1, 2 * sizeof(Word));
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

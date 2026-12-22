@@ -426,6 +426,12 @@ fn a_button_in_a_column_hugs_its_label_unless_the_column_stretches_it() {
     let fill = r##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start","children":[{"kind":"button","label":"Open","style":{"padding":8.0,"width":-1.0}}]}]}"##;
     let (_, filled) = laid(fill, "{}", 300.0, 100.0);
     assert_eq!(filled.nodes[2].rect.w, 300.0, "a button that asks for all the room fills the column");
+    for ir in [stretch, fill] {
+        let inset = ir.replace(r#""padding":8.0"#, r#""padding":8.0,"marginLeft":3.5,"marginRight":11.0"#);
+        let (_, layout) = laid(&inset, "{}", 300., 100.);
+        let button = layout.nodes[2].rect;
+        assert_eq!((button.x, button.w), (3.5, 285.5));
+    }
 }
 
 #[test]

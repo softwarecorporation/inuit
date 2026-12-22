@@ -82,6 +82,20 @@ fn cases() -> Vec<u8> {
             layout::Ask::Justify(room, used, gap, count, mode) => (14, vec![
                 room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64, (*mode).into(),
             ], expected),
+            layout::Ask::Cross(kind, number, stretch, fixed, limit, margins) => (
+                15,
+                vec![
+                    u64::from(*kind),
+                    u64::from(*number),
+                    u64::from(*stretch),
+                    u64::from(fixed.is_some()),
+                    u64::from(fixed.map_or(0, f32::to_bits)),
+                    u64::from(limit.is_some()),
+                    u64::from(limit.map_or(0, f32::to_bits)),
+                    u64::from(margins.to_bits()),
+                ],
+                code(&expected),
+            ),
             layout::Ask::Clipped(clip, rect) => {
                 let mut words = vec![u64::from(clip.is_some())];
                 words.extend(clip.unwrap_or([0; 4]).iter().map(|bits| u64::from(*bits)));

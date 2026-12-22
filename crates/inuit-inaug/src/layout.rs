@@ -102,6 +102,9 @@ unsafe extern "C" {
         limit_bits: usize,
         content: usize,
     ) -> usize;
+    #[link_name = "inuit-layout-cross"]
+    fn cross(kind: usize, bits: usize, stretch: usize, fixed: usize, fixed_bits: usize,
+        limit: usize, limit_bits: usize, margins: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-along"]
     pub(crate) fn along(first: usize, second: usize, axis: usize) -> usize;
     #[link_name = "inuit-layout-across"]
@@ -185,6 +188,25 @@ pub fn grid_lines_of(start: i32, end: i32, start_span: i32, end_span: i32) -> Op
 
 #[cfg(not(inauguration_layout))]
 pub fn grid_lines_of(_: i32, _: i32, _: i32, _: i32) -> Option<(i32, i32)> {
+    None
+}
+
+/// The cross-axis constraint as a kind and the bits of its length.
+#[cfg(inauguration_layout)]
+pub fn cross_of(kind: usize, bits: usize, stretch: bool, fixed: Option<f32>, limit: Option<f32>, margins: f32) -> Option<(usize, usize)> {
+    layout()?;
+    let mut out = [0; 2];
+    let word = |value: f32| value.to_bits() as usize;
+    // SAFETY: the native function writes the constraint into two words.
+    unsafe {
+        cross(kind, bits, stretch.into(), fixed.is_some().into(), word(fixed.unwrap_or_default()),
+            limit.is_some().into(), word(limit.unwrap_or_default()), word(margins), out.as_mut_ptr());
+    }
+    Some((out[0], out[1]))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn cross_of(_: usize, _: usize, _: bool, _: Option<f32>, _: Option<f32>, _: f32) -> Option<(usize, usize)> {
     None
 }
 

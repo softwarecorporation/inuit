@@ -479,9 +479,8 @@ struct Cached {
 struct Child {
     index: u32,
     main: f32,
-    /// The share of the room left over this child takes. Zero for a child
-    /// that keeps the size of its content.
-    grow: f32,
+    /// The stack offers the same cross-axis room in every pass.
+    cross: Constraint,
 }
 
 /// Freeze children at their minima and divide the remaining shortage again.
@@ -1263,6 +1262,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             Axis::Column => child.style.margin.horizontal(),
         };
         let align = child.style.align_self.unwrap_or(stack.align);
+        if let Some((kind, bits)) = inuit_inaug::cross_of(size_kind(own), size_bits(own), align == Align::Stretch, fixed, limit, margins) {
+            return constraint_from_words(kind, bits);
+        }
         let room = |value: f32| Constraint::Fixed((value - margins).max(0.0));
         let most = |value: f32| Constraint::AtMost((value - margins).max(0.0));
         match own {
@@ -1335,12 +1337,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let count = children.len();
         // A wrapper is measured repeatedly. Keep its one child's temporary
         // plan in this frame instead of leaving each pass in the arena.
-        let empty = Child { index: 0, main: 0.0, grow: 0.0 };
-        let mut single = ([empty], [(0.0, 0.0)], [0u32]);
-        let (plan, sizes, order) = if count == 1 {
-            (&mut single.0[..], &mut single.1[..], &mut single.2[..])
+        let empty = Child { index: 0, main: 0.0, cross: Constraint::Content };
+        let mut single = ([empty], [(0.0, 0.0)]);
+        let (plan, sizes) = if count == 1 {
+            (&mut single.0[..], &mut single.1[..])
         } else {
-            (scratch.filled(count, empty)?, scratch.filled(count, (0.0f32, 0.0f32))?, scratch.filled(count, 0u32)?)
+            (scratch.filled(count, empty)?, scratch.filled(count, (0.0f32, 0.0f32))?)
         };
         let shrink = !scrollable && !(row && style.wrap) && inner_main.is_some()
             && children.clone().any(|i| self.node(i).is_some_and(|n| n.style.flex_shrink > 0.0));
@@ -1350,25 +1352,21 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // child that grows, wherever each of them stands. What grows then
         // fills the room the others leave, as `flex-1` does beside a button
         // that names no size, instead of taking the room that button needs.
-        let mut ordered = 0usize;
-        for grows in [false, true] {
-            for child_index in children.clone() {
-                if self.node(child_index).is_some_and(|child| (child.style.flex_grow > 0.0) == grows) {
-                    if let Some(slot) = order.get_mut(ordered) {
-                        *slot = child_index;
-                    }
-                    ordered += 1;
-                }
-            }
-        }
+        let screen = self.screen;
+        let ordered = [false, true].into_iter().flat_map(|grows| {
+            children.clone().filter_map(move |i| {
+                let child = screen.node(i)?;
+                ((child.style.flex_grow > 0.0) == grows).then_some((i, child))
+            })
+        });
         let mut used = 0.0f32;
         let mut growing = 0.0f32;
         // True when a child could not fit in the room that was left for it
         // without breaking a word, so the row continues on a new line for it.
         let mut continues = false;
-        for child_index in order.iter().copied() {
+        for (child_index, child) in ordered {
             let position = (child_index - children.start) as usize;
-            let Some(child) = self.node(child_index) else { continue };
+            let cross = self.cross(child, node, stack_cross, inner_cross);
             let margins = child.style.margin;
             let around = if row { margins.horizontal() } else { margins.vertical() };
             let fixed_main = match axis {
@@ -1378,7 +1376,6 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let main = match fixed_main {
                 Some(size) => size,
                 None => {
-                    let cross = self.cross(child, node, stack_cross, inner_cross);
                     // A scrolling row measures full widths instead of wrapping
                     // text to what remains of the viewport. So does a row that
                     // wraps: a child that has no room on its line moves whole
@@ -1425,7 +1422,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             };
             let grow = if child.style.flex_grow > 0.0 { child.style.flex_grow } else { 0.0 };
             if let Some(slot) = plan.get_mut(position) {
-                *slot = Child { index: child_index, main, grow };
+                *slot = Child { index: child_index, main, cross };
             }
             used += main + around;
             growing += grow;
@@ -1449,8 +1446,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let left = room - used - main_gap * gaps_through(count);
             if left > 0.0 && growing > 0.0 {
                 for child in plan.iter_mut() {
-                    if child.grow > 0.0 {
-                        child.main += left * child.grow / growing;
+                    if let Some(n) = self.node(child.index).filter(|n| n.style.flex_grow > 0.0) {
+                        child.main += left * n.style.flex_grow / growing;
                     }
                 }
             } else if left < -0.01 && shrink {
@@ -1475,8 +1472,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                             }
                             min = min.max(self.longest_word(item.index) + inset(&s).horizontal());
                         } else if !row {
-                            let cross = self.cross(child, node, stack_cross, inner_cross);
-                            min = min.max(self.measure(item.index, cross, Constraint::Content, scratch)?.1);
+                            min = min.max(self.measure(item.index, item.cross, Constraint::Content, scratch)?.1);
                         }
                     }
                     if min < item.main {
@@ -1493,7 +1489,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut cross_content = 0.0f32;
         for (position, child) in plan.iter().enumerate() {
             let Some(child_node) = self.node(child.index) else { continue };
-            let cross = self.cross(child_node, node, stack_cross, inner_cross);
+            let cross = child.cross;
             let main = Constraint::Fixed(child.main);
             let size = match cross {
                 Constraint::Fixed(across) => match axis {
@@ -1585,7 +1581,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let (before, after) = if row { (margins.left, margins.right) } else { (margins.top, margins.bottom) };
             let (above, below) = if row { (margins.top, margins.bottom) } else { (margins.left, margins.right) };
             let align = child_node.style.align_self.unwrap_or(node.align);
-            let offered = self.cross(child_node, node, stack_cross, inner_cross);
+            let offered = child.cross;
             let across_size = across_through(size, axis);
             let cross_offset = match align {
                 Align::Stretch | Align::Start => above,

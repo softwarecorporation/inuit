@@ -89,6 +89,11 @@ fn main_check() {
                     let (cursor, gap) = inuit_inaug::justify_of(*room, *used, *gap, *count, *mode).unwrap();
                     vec![u64::from(cursor.to_bits()), u64::from(gap.to_bits())]
                 }
+                layout::Ask::Cross(kind, number, stretch, fixed, limit, margins) => {
+                    let (kind, bits) = inuit_inaug::cross_of(*kind as usize, *number as usize, *stretch, *fixed, *limit, *margins)
+                        .unwrap_or_else(|| panic!("no cross-axis constraint for {ask:?}"));
+                    vec![kind as u64, bits as u64]
+                }
                 layout::Ask::Clipped(clip, rect) => {
                     let clip_words = clip.unwrap_or([0; 4]).map(|bits| bits as usize);
                     let rect_words = rect.map(|bits| bits as usize);

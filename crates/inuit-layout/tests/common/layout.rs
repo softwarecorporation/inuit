@@ -1,7 +1,7 @@
 //! The cases on which the small helpers of the layout in Inauguration are
 //! compared with the Rust: `fixed`, `sized`, `along`, `across`, `width_of`,
 //! `height_of`, `limit_of`, `gaps` and `clipped`, and the reader of a gap and
-//! the gaps and justification of a stack.
+//! the gaps, justification and cross-axis constraints of a stack.
 //!
 //! Two tests draw their cases from here, so they cannot drift apart:
 //! `inauguration-layout.rs` in this crate, which calls the library on this Mac,
@@ -59,6 +59,8 @@ pub enum Ask {
     Origin(f32, f32, u8, bool, bool),
     /// Main-axis room, used length, minimum gap, child count and justify mode.
     Justify(f32, f32, f32, usize, u8),
+    /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
+    Cross(u8, u32, bool, Option<f32>, Option<f32>, f32),
 }
 
 /// The classes of a node, its spacing and the scale of the screen, as the bits
@@ -165,6 +167,17 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
                 _ => 0.0,
             };
             vec![bits(cursor), bits(gap)]
+        }
+        Ask::Cross(kind, number, stretch, fixed, limit, margins) => {
+            // Placer::cross before the binding: only fill can turn a limit into fixed room.
+            let room = |value: f32| bits((value - margins).max(0.0));
+            let (kind, value) = match (size(*kind, *number), *stretch, *fixed) {
+                (Size::Points(points), _, _) => (FIXED, bits(points)),
+                (Size::Fill, _, _) => fixed.or(*limit).map_or((CONTENT, 0), |v| (FIXED, room(v))),
+                (Size::Auto, true, Some(v)) => (FIXED, room(v)),
+                (Size::Auto | Size::Fit, _, _) => limit.map_or((CONTENT, 0), |v| (AT_MOST, room(v))),
+            };
+            vec![u64::from(kind), value]
         }
     }
 }
@@ -355,6 +368,18 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
                 for count in [0, 1, 2, 3, 7, 16_777_217] {
                     for mode in 0..=3 {
                         visit(&Ask::Justify(room, used, gap, count, mode));
+                        given += 1;
+                    }
+                }
+            }
+        }
+    }
+    for (kind, points) in [(AUTO, 0_f32), (POINTS, 0.), (POINTS, 13.75), (POINTS, f32::MAX), (FILL, 0.), (FIT, 0.)] {
+        for stretch in [false, true] {
+            for fixed in [None, Some(0.), Some(31.25), Some(f32::MAX)] {
+                for limit in [None, Some(0.), Some(7.5), Some(64.75)] {
+                    for margins in [-f32::MAX, -1.25, 0., 0.1, 7.5, 83.5] {
+                        visit(&Ask::Cross(kind, points.to_bits(), stretch, fixed, limit, margins));
                         given += 1;
                     }
                 }
