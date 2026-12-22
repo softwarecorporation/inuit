@@ -76,9 +76,9 @@ prints a line. Write `textarea #notes bind=notes w-60 h-24` or
 `<input multiline bind="notes" class="w-60 h-24" />` for a field that wraps.
 Enter inserts a newline. Up and Down follow the visible rows. A tap can place
 the caret even on a [row of spaces](crates/inuit-layout/tests/audit_space_wrap.rs)
-in the single-face guest. The field scrolls to show the selection and
-composing text, keeping the caret visible if the
-range is taller than the field. A [full row](crates/inuit/tests/shaped_fields.rs)
+in the single-face guest. [Inauguration](inaug/layout/layout.in) scrolls the
+field to show the selection and composing text. If the range is taller than
+the field, the caret stays visible. A [full row](crates/inuit/tests/shaped_fields.rs)
 keeps the caret inside its edge without moving the next row. A single-line
 [password field](crates/inuit/tests/secure_edit.rs) uses the right padding for
 the caret before scrolling the text. Left, Right, Backspace and Delete treat a

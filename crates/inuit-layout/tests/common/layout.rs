@@ -54,6 +54,8 @@ pub enum Ask {
     Stack(Stack),
     /// Pen position, inner width, right padding and caret thickness.
     Caret([f32; 4]),
+    /// Active row, anchor, preedit endpoints, line height and visible height.
+    Rows([f32; 6]),
 }
 
 /// The classes of a node, its spacing and the scale of the screen, as the bits
@@ -137,6 +139,11 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
         Ask::Caret([pen, width, padding, bar]) => {
             let right = (width + padding - bar).min(*width).max(0.);
             vec![bits((pen - right).max(0.))]
+        }
+        Ask::Rows([caret, anchor, start, end, line, height]) => {
+            let shift = [caret, anchor, start, end].into_iter()
+                .map(|top| top + line - height).fold(0_f32, f32::max);
+            vec![bits(shift.min(*caret))]
         }
     }
 }
@@ -319,6 +326,19 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         }
     }
     given += for_each_stack(every, |stack| visit(&Ask::Stack(stack.clone())));
+    for line in [0.5, 15.75, 24.] {
+        let rows = [0., line, 2. * line, 7. * line];
+        for caret in rows {
+            for anchor in rows {
+                for (start, end) in [(caret, caret), (0., line), (line, 3. * line), (5. * line, 2. * line)] {
+                    for height in [0., line / 2., line, line * 2., line * 2.5, line * 8.] {
+                        visit(&Ask::Rows([caret, anchor, start, end, line, height]));
+                        given += 1;
+                    }
+                }
+            }
+        }
+    }
     for pen in [0., 0.5, 34.75, 35., 36., 72., 100.25] {
         for width in [-1., 0., 0.5, 36., 72.] {
             for padding in [0., 0.5, 1., 2., 8.] {

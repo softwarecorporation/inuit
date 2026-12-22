@@ -77,6 +77,10 @@ fn main_check() {
                     let shift = inuit_inaug::caret_shift_of(*pen, *width, *padding, *bar).unwrap();
                     vec![u64::from(shift.to_bits())]
                 }
+                layout::Ask::Rows([caret, anchor, start, end, line, height]) => {
+                    let shift = inuit_inaug::row_shift_of(*caret, *anchor, (*start, *end), *line, *height).unwrap();
+                    vec![u64::from(shift.to_bits())]
+                }
                 layout::Ask::Clipped(clip, rect) => {
                     let clip_words = clip.unwrap_or([0; 4]).map(|bits| bits as usize);
                     let rect_words = rect.map(|bits| bits as usize);

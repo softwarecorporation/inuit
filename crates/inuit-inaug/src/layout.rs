@@ -130,6 +130,8 @@ unsafe extern "C" {
     pub(crate) fn gaps(count: usize) -> usize;
     #[link_name = "inuit-layout-caret-shift"]
     safe fn caret_shift(pen: usize, width: usize, padding: usize, bar: usize) -> usize;
+    #[link_name = "inuit-layout-row-shift"]
+    safe fn row_shift(caret: usize, anchor: usize, start: usize, end: usize, line: usize, height: usize) -> usize;
     #[link_name = "inuit-layout-grid-lines"]
     fn grid_lines(start: isize, end: isize, start_span: isize, end_span: isize, out: *mut isize) -> isize;
     #[link_name = "inuit-layout-clipped"]
@@ -192,6 +194,20 @@ pub fn caret_shift_of(pen: f32, width: f32, padding: f32, bar: f32) -> Option<f3
 
 #[cfg(not(inauguration_layout))]
 pub fn caret_shift_of(_: f32, _: f32, _: f32, _: f32) -> Option<f32> {
+    None
+}
+
+/// Vertical displacement for a multiline field, in device pixels.
+#[cfg(inauguration_layout)]
+pub fn row_shift_of(caret: f32, anchor: f32, marked: (f32, f32), line: f32, height: f32) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let shift = row_shift(bits(caret), bits(anchor), bits(marked.0), bits(marked.1), bits(line), bits(height));
+    Some(f32::from_bits(shift as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn row_shift_of(_: f32, _: f32, _: (f32, f32), _: f32, _: f32) -> Option<f32> {
     None
 }
 

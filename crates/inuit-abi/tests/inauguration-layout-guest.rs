@@ -75,6 +75,7 @@ fn cases() -> Vec<u8> {
             layout::Ask::LimitOf(kind, number) => (6, vec![u64::from(*kind), u64::from(*number)], code(&expected)),
             layout::Ask::Gaps(count) => (7, vec![*count], expected),
             layout::Ask::Caret(values) => (11, values.map(|v| u64::from(v.to_bits())).to_vec(), expected),
+            layout::Ask::Rows(values) => (12, values.map(|v| u64::from(v.to_bits())).to_vec(), expected),
             layout::Ask::Clipped(clip, rect) => {
                 let mut words = vec![u64::from(clip.is_some())];
                 words.extend(clip.unwrap_or([0; 4]).iter().map(|bits| u64::from(*bits)));

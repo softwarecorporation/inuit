@@ -960,13 +960,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             };
             let (cx, row) = position(held.selection.caret);
             let (anchor_x, anchor_row) = position(held.selection.anchor);
-            // Show the entire selection and preedit if they fit. Otherwise keep
-            // the active end visible even for a backward selection.
-            let mut last = row.max(anchor_row);
-            if let Some((start, end)) = held.marked {
-                last = last.max(position(start).1).max(position(end).1);
-            }
-            offset_y = -(last + line - inner_h).max(0.).min(row);
+            let marked = held.marked.map_or((row, row), |(start, end)| (position(start).1, position(end).1));
+            offset_y = -inuit_inaug::row_shift_of(row, anchor_row, marked, line, inner_h).unwrap_or_else(|| {
+                let last = row.max(anchor_row).max(marked.0).max(marked.1);
+                (last + line - inner_h).max(0.).min(row)
+            });
             let top = y + padding.top + offset_y + row;
             caret = Some(Caret { x: cx, anchor_x, top, bottom: top + line, marked: None });
         } else if node.kind == Kind::Text && let Some(held) = node.caret

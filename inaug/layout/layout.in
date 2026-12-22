@@ -133,6 +133,16 @@ fn inuit-layout-caret-shift(pen: Int, width: Int, padding: Int, bar: Int) -> Int
   return (f32_from_bits(pen) - room).max(0.0).to_bits();
 }
 
+// Reveal the selection and preedit together, without scrolling the active
+// row above the field when the range is taller than the viewport.
+fn inuit-layout-row-shift(caret: Int, anchor: Int, start: Int, end: Int, line: Int, height: Int) -> Int {
+  let active = f32_from_bits(caret);
+  let selection = active.max(f32_from_bits(anchor));
+  let last = selection.max(f32_from_bits(start)).max(f32_from_bits(end));
+  let overflow = last + f32_from_bits(line) - f32_from_bits(height);
+  return overflow.max(0.0).min(active).to_bits();
+}
+
 // Grid lines are zero based. Negative lines precede the explicit grid.
 // An automatic start stays unresolved until the occupancy pass.
 fn inuit-layout-grid-lines(start: Int, end: Int, start-span: Int, end-span: Int, out: Int) -> Int {
