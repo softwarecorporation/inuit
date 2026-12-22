@@ -1,4 +1,4 @@
-//! The binding of `inaug/shrink.in`, the shrinking of the children of a stack.
+//! The binding of `inaug/layout/shrink.in`, the shrinking of the children of a stack.
 //! That file divides a shortage in numbers of 64 bits, which a processor
 //! computes with where it has them, and keeps the sizes as numbers of 32 bits.
 
@@ -15,7 +15,7 @@
 /// `out`.
 pub type Shrinking = unsafe extern "C" fn(children: *mut usize, count: usize, deficit: u32, out: *mut usize) -> usize;
 
-/// The functions of `inaug/shrink.in`, each with the C calling convention.
+/// The functions of `inaug/layout/shrink.in`, each with the C calling convention.
 pub struct Shrink {
     /// Freezes children at their minima and divides what is left over again.
     pub shrink: Shrinking,
@@ -33,7 +33,7 @@ impl Shrink {
     }
 }
 
-// The functions of `inaug/shrink.in`, which only a build that has linked their
+// The functions of `inaug/layout/shrink.in`, which only a build that has linked their
 // library declares.
 #[cfg(inauguration_shrink)]
 unsafe extern "C" {
@@ -41,11 +41,11 @@ unsafe extern "C" {
     fn shrinking(children: *mut usize, count: usize, deficit: u32, out: *mut usize) -> usize;
 }
 
-/// The functions of `inaug/shrink.in`.
+/// The functions of `inaug/layout/shrink.in`.
 #[cfg(inauguration_shrink)]
 static SHRINK: Shrink = Shrink { shrink: shrinking };
 
-/// The functions of `inaug/shrink.in`, or `None` without the library.
+/// The functions of `inaug/layout/shrink.in`, or `None` without the library.
 #[cfg(inauguration_shrink)]
 pub fn shrink() -> Option<&'static Shrink> {
     crate::given(&SHRINK)

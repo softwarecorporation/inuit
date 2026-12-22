@@ -10,7 +10,7 @@ import "./soft.in";
 // template gives a node, as `leading-5`, `border-t-2` or `rounded-lg`. Three of
 // them name a number in points, and in square brackets the number is written as
 // a decimal: `leading-[1.5]`, `border-[3px]` or `rounded-[4.5px]`. The decimal is
-// read by `inaug/decimal.in`, which this file imports, as the Rust reads it.
+// read by `inaug/layout/decimal.in`, which this file imports, as the Rust reads it.
 //
 // Every function takes the class as a pointer and a length, two words at `out`
 // and `room` words of eight bytes at `work`, which the reader of decimals uses.

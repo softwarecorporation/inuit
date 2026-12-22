@@ -1,4 +1,4 @@
-//! Rust reference for `inaug/viewport.in`, also used without the library.
+//! Rust reference for `inaug/scene/viewport.in`, also used without the library.
 use inuit_core::math::Rect;
 
 fn pad([focus, blur, dx, dy]: [f32; 4]) -> f32 {

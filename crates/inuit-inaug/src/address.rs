@@ -1,4 +1,4 @@
-//! The binding of `inaug/address.in`, the addresses of the items of a list.
+//! The binding of `inaug/data/address.in`, the addresses of the items of a list.
 //!
 //! Each function writes a text to an arena that [`crate::arena`] gives, and
 //! takes two words at `out`. It returns 0 with the address of the text in
@@ -61,7 +61,7 @@ pub type Unnamed = unsafe extern "C" fn(
     out: *mut usize,
 ) -> usize;
 
-/// The functions of `inaug/address.in`, each with the C calling convention.
+/// The functions of `inaug/data/address.in`, each with the C calling convention.
 pub struct Address {
     pub decimal: Decimal,
     pub concat: Concat,
@@ -69,7 +69,7 @@ pub struct Address {
     pub unnamed: Unnamed,
 }
 
-/// The functions of `inaug/address.in`, or `None` without the library.
+/// The functions of `inaug/data/address.in`, or `None` without the library.
 #[cfg(inauguration_address)]
 pub fn address() -> Option<&'static Address> {
     unsafe extern "C" {

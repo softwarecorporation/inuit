@@ -35,7 +35,7 @@ pub struct Mark(usize);
 
 /// Memory the caller owns, handed out from the front.
 ///
-/// The three pointers lie in a row in the order in which `inaug/scratch.in`
+/// The three pointers lie in a row in the order in which `inaug/data/scratch.in`
 /// lends an arena: the base, the end and the next free byte. So a function of
 /// Inauguration can take this arena as it is.
 #[repr(C)]
@@ -68,7 +68,7 @@ impl<'a> Scratch<'a> {
         Mark(self.used())
     }
 
-    /// The arena as the three words that `inaug/scratch.in` lends: the base,
+    /// The arena as the three words that `inaug/data/scratch.in` lends: the base,
     /// the end and the next free byte.
     fn arena(&mut self) -> *mut usize {
         // SAFETY: the three pointers are `usize`-sized, lie in a row in the order of the arena, and are aligned.
@@ -76,7 +76,7 @@ impl<'a> Scratch<'a> {
     }
 
     /// Frees everything allocated after `mark`, through Inauguration when the
-    /// build has linked `inaug/scratch.in` and in the Rust otherwise.
+    /// build has linked `inaug/data/scratch.in` and in the Rust otherwise.
     ///
     /// # Safety
     ///
@@ -93,7 +93,7 @@ impl<'a> Scratch<'a> {
     }
 
     /// Hands out `len` bytes aligned to `align`, through Inauguration when the
-    /// build has linked `inaug/scratch.in` and in the Rust otherwise.
+    /// build has linked `inaug/data/scratch.in` and in the Rust otherwise.
     pub fn alloc(&mut self, len: usize, align: usize) -> Result<&'a mut [u8], Full> {
         if let Some(inaug) = inuit_inaug::arena() {
             let mut needed = 0usize;

@@ -75,9 +75,9 @@ static int named(Span strings, uint32_t offset, const char *name) {
 
 static void *load(Span object, const char *name) {
     const Elf *elf = (const Elf *)slice(object, 0, sizeof(Elf));
-    if (memcmp(elf->ident, "\177ELF\2\1", 6) || elf->type != 1 || elf->machine != 62 ||
+    if (memcmp(elf->ident, "\177ELF\2\1", 6) || (elf->type != 1 && elf->type != 2) || elf->machine != 62 ||
         elf->shentsize != sizeof(Section) || elf->shstrndx >= elf->shnum || elf->shoff % 8)
-        fail("expected a relocatable x86_64 ELF object");
+        fail("expected an x86_64 ELF object or linked image");
     const Section *sections = (const Section *)slice(object, elf->shoff, elf->shnum * sizeof(Section));
     Span names = contents(object, sections[elf->shstrndx]);
     for (unsigned i = 0; i < elf->shnum; ++i) {
@@ -94,6 +94,7 @@ static void *load(Span object, const char *name) {
             if (!named(strings, sym.name, name) || sym.section >= elf->shnum) continue;
             Section section = sections[sym.section];
             if (!named(names, section.name, ".text")) continue;
+            if (section.addr != 0) fail("guest text must be linked at zero");
             Span text = contents(object, section);
             if (sym.value >= text.size || sym.size > text.size - sym.value) fail("invalid function range");
             uint8_t *code = mmap(NULL, text.size, PROT_READ | PROT_WRITE | PROT_EXEC,
@@ -1265,7 +1266,7 @@ static int paint_cases(Span object, Span cases, uint32_t count) {
 }
 
 // Runs the cases of kind 22 as `paint_cases` runs those of kind 21, with the
-// two functions of `inaug/edge.in` that take the bits of the numbers.
+// two functions of `inaug/scene/edge.in` that take the bits of the numbers.
 //
 // The Rust does not say which NaN an operation makes: it depends on the
 // processor. The Rust that is the measure runs on this Mac, and the code of

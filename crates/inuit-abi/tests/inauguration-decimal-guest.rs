@@ -1,7 +1,7 @@
-//! Compare the freestanding x86_64 object of `inaug/decimal.in` with the
+//! Compare the freestanding x86_64 object of `inaug/layout/decimal.in` with the
 //! reader of a decimal in the Rust.
 //!
-//! `inaug/decimal.in` reads a decimal and gives the 32 bits of the nearest
+//! `inaug/layout/decimal.in` reads a decimal and gives the 32 bits of the nearest
 //! number of 32 bits, or -1 when the Rust refuses the text. The harness lends
 //! it the text and 40 words of work and calls it on the same text as
 //! `parse::<f32>()`, over the cases of `inauguration-decimal.rs` in

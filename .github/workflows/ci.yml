@@ -45,6 +45,8 @@ jobs:
         timeout-minutes: 40
         run: |
           cargo install --locked -j 2 --git https://github.com/softwarecorporation/inauguration --rev "${{ matrix.compiler }}" inauguration
+      - if: matrix.compiler
+        run: rustup target add x86_64-unknown-none
       - run: cargo check --workspace --all-targets --all-features -j 2
       - run: cargo test --workspace -j 2 -- --show-output
       - name: Check Windows client pixels and input
@@ -97,8 +99,6 @@ jobs:
           swaymsg focus output HEADLESS-1
           cargo test -j 2 -p inuit-window --test linux -- --ignored --exact companion_pixels_and_input --nocapture
           SESSION
-      - if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-none
       - if: runner.os == 'Linux'
         run: cargo build --target x86_64-unknown-none -p inuit-abi -p inuit-soft -j 2
       - if: runner.os == 'Linux'

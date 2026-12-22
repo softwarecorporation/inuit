@@ -1,7 +1,7 @@
 //! Compares the placing of a picture and the rings of a border as the Rust does
 //! them and as Inauguration does them.
 //!
-//! `inaug/fit.in` holds `place`, `ring_count` and `even` of `inuit_scene`
+//! `inaug/layout/fit.in` holds `place`, `ring_count` and `even` of `inuit_scene`
 //! written in Inauguration, on the arithmetic of numbers of 32 bits in software.
 //! When its library is built, it is linked here and each function is called
 //! through C on the same numbers as the Rust, over the cases of
@@ -21,7 +21,7 @@ const MARK: usize = 0xa5a5_a5a5_a5a5_a5a5;
 #[test]
 fn pictures_and_rings_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::fit() else {
-        println!("inauguration: the library of inaug/fit.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/layout/fit.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
 

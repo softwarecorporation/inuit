@@ -1,12 +1,14 @@
 import "./scratch.in";
+extern c fn inuit_valid_utf8(text: Int, len: Int) -> Int;
+extern c fn memcpy(out: Int, text: Int, len: Int) -> Int;
 
 // The strings of the reader for JSON, written in Inauguration.
 //
 // This is `Reader::string` and `hex4` of crates/inuit-core/src/json.rs, written
 // again in Inauguration so that Rust can call them through C and compare every
 // result. A string with escapes is written to an arena, so this file imports
-// inaug/scratch.in: the compiler puts the functions of both files into one
-// library, and a library cannot call another.
+// inaug/data/scratch.in: the compiler puts the functions of both files into one
+// library.
 //
 // A string is read from the byte at `at` of the source. A string with no escape
 // is borrowed from the source. A string with an escape is written to the arena
@@ -29,59 +31,6 @@ import "./scratch.in";
 // The byte at `p`, which must lie inside memory the caller lent.
 fn json-byte-at(p: Int) -> Int {
   return load8(p);
-}
-
-// True when the `len` bytes at `text` are UTF-8, and false when they are not
-// or when there is no text at all.
-//
-// The first continuation has tighter bounds for overlong encodings, surrogates
-// and values above U+10FFFF. Later ones always span 0x80..0xBF.
-fn json-utf8(text: Int, len: Int) -> Int {
-  if text == 0 && len != 0 {
-    return 0;
-  }
-  let at = 0;
-  while at < len {
-    let lead = load8(text + at);
-    at = at + 1;
-    if lead >= 128 {
-      if lead < 194 || lead > 244 {
-        return 0;
-      }
-      let count = 1;
-      let low = 128;
-      let high = 191;
-      if lead >= 240 {
-        count = 3;
-        if lead == 240 {
-          low = 144;
-        } else if lead == 244 {
-          high = 143;
-        }
-      } else if lead >= 224 {
-        count = 2;
-        if lead == 224 {
-          low = 160;
-        } else if lead == 237 {
-          high = 159;
-        }
-      }
-      if at + count > len {
-        return 0;
-      }
-      while count > 0 {
-        let byte = load8(text + at);
-        if byte < low || byte > high {
-          return 0;
-        }
-        low = 128;
-        high = 191;
-        at = at + 1;
-        count = count - 1;
-      }
-    }
-  }
-  return 1;
 }
 
 // The value of four hexadecimal digits at `pos` of the `len` bytes at `raw`,
@@ -120,11 +69,7 @@ fn json-grow(arena: Int, block: Int, count: Int, needed: Int) -> Int {
   if next == 0 {
     return 0;
   }
-  let at = 0;
-  while at < count {
-    store8(next + at, json-byte-at(block + at));
-    at = at + 1;
-  }
+  memcpy(next, block, count);
   return next;
 }
 
@@ -173,7 +118,7 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
 
   // A string with no escape is borrowed from the source, when it is UTF-8.
   if escaped == 0 {
-    if json-utf8(raw, raw-len) == 0 {
+    if inuit_valid_utf8(raw, raw-len) == 0 {
       after[0] = start;
       return 2;
     }
@@ -317,7 +262,7 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
       }
     }
   }
-  if json-utf8(block, count) == 0 {
+  if inuit_valid_utf8(block, count) == 0 {
     after[0] = start;
     return 2;
   }

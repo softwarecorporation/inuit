@@ -1,4 +1,4 @@
-//! Borrowed path and two pixel offsets for `inaug/motion.in`.
+//! Borrowed path and two pixel offsets for `inaug/animation/motion.in`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Offset<'a> {

@@ -1,7 +1,7 @@
 //! A field edited through the code of Inauguration and through the Rust gives
 //! the same text and the same selection.
 //!
-//! When the build links `inaug/edit.in`, the new text that `insert`,
+//! When the build links `inaug/input/edit.in`, the new text that `insert`,
 //! `delete_backward`, `delete_forward` and `delete_grapheme` write goes through
 //! it, into the arena of the caller. The feature `rust-way` of `inuit-inaug`
 //! lets this test ask for the Rust although the library is linked. Every text
@@ -76,7 +76,7 @@ const INSERTED: [&str; 7] = ["", "a", "é", "你", "😀", "xé你", "ab😀😀
 fn fields_edited_both_ways_are_the_same() {
     if inuit_inaug::edit().is_none() {
         println!(
-            "inauguration: the library of inaug/edit.in is not linked into this test, so no field was edited both ways. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
+            "inauguration: the library of inaug/input/edit.in is not linked into this test, so no field was edited both ways. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
         );
         return;
     }

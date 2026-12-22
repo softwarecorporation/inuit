@@ -1,7 +1,7 @@
-//! The binding of `inaug/soft.in`, the arithmetic of numbers of 32 bits in
+//! The binding of `inaug/layout/soft.in`, the arithmetic of numbers of 32 bits in
 //! software.
 //!
-//! That file is imported by `inaug/style.in`, so the library of `inaug/paint.in`
+//! That file is imported by `inaug/layout/style.in`, so the library of `inaug/layout/paint.in`
 //! holds its functions too.
 
 /// An operation on one number of 32 bits, given as its bits.
@@ -18,7 +18,7 @@ pub type Single = unsafe extern "C" fn(bits: usize) -> usize;
 /// The function reads and writes nothing but its arguments and its result.
 pub type Both = unsafe extern "C" fn(left: usize, right: usize) -> usize;
 
-/// The functions of `inaug/soft.in`, each with the C calling convention. Each
+/// The functions of `inaug/layout/soft.in`, each with the C calling convention. Each
 /// gives the bits IEEE 754 asks for, which are the bits the Rust gives.
 pub struct Soft {
     /// The sum, as `+` gives it in the Rust.
@@ -37,7 +37,7 @@ pub struct Soft {
     pub smaller: Both,
 }
 
-// The functions of `inaug/soft.in`, which only a build that has linked their library declares.
+// The functions of `inaug/layout/soft.in`, which only a build that has linked their library declares.
 #[cfg(inauguration_soft)]
 unsafe extern "C" {
     #[link_name = "inuit-soft-add"]
@@ -57,7 +57,7 @@ unsafe extern "C" {
 
 }
 
-/// The functions of `inaug/soft.in`.
+/// The functions of `inaug/layout/soft.in`.
 #[cfg(inauguration_soft)]
 static SOFT: Soft = Soft {
     add,
@@ -69,7 +69,7 @@ static SOFT: Soft = Soft {
     smaller,
 };
 
-/// The functions of `inaug/soft.in`, or `None` without the library.
+/// The functions of `inaug/layout/soft.in`, or `None` without the library.
 #[cfg(inauguration_soft)]
 pub fn soft() -> Option<&'static Soft> {
     crate::given(&SOFT)

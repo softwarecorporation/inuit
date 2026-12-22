@@ -1,7 +1,7 @@
-//! Compare the freestanding x86_64 object of `inaug/list.in` with the Rust
+//! Compare the freestanding x86_64 object of `inaug/data/list.in` with the Rust
 //! over the cases that the Mac test reads too.
 //!
-//! `inaug/list.in` imports nothing, so the harness sets the three words of
+//! `inaug/data/list.in` imports nothing, so the harness sets the three words of
 //! the arena up itself over a block of the size of the arena, and lends the
 //! five words of a list. It then replays the steps of every list in the order
 //! they come: `inuit-list-open` opens a list in an arena of which some bytes

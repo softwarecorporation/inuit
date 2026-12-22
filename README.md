@@ -522,6 +522,26 @@ and Zig with Rust on Inuit’s work, from reading the companion data to painting
 the screen. It checks results before reporting times. [Inuit in Inauguration](docs/design/inauguration.md)
 explains how the benchmark passes 32-bit floats in memory.
 
+## Where the Inauguration code lives
+
+Screens use `.inui`. The renderer uses `.in`, grouped by responsibility:
+
+| Source | Responsibilities |
+| --- | --- |
+| [Data](inaug/data/) | Bindings, list addresses, JSON, numbers and caller-owned memory |
+| [Input](inaug/input/) | Text editing, password masks, keys and the test-only handler bridge |
+| [Layout](inaug/layout/) | Style values, sizing, picture fit and software distance calculations |
+| [Scene](inaug/scene/) | Geometry, visibility, paths, scrolling and colour |
+| [Animation](inaug/animation/) | Springs, motion and display timing |
+| [Image](inaug/image/) | PNG row operations |
+| [Accessibility](inaug/accessibility/) | Screen-reader identity |
+
+For example, [editing](inaug/input/edit.in) decides which text to replace.
+It calls [Rust core](crates/inuit-inaug/utf8.rs) for character boundaries and
+the native `memcpy` for each nonempty span. The [guest tests](crates/inuit-abi/tests/common/guest.rs)
+link these same operations without an OS. The rest of the migration is tracked
+in [Inuit in Inauguration](docs/design/inauguration.md).
+
 ## Build and run
 
 The build was made with Rust 1.98.1 and 1.100.1 and, on macOS, Xcode. The edition is 2024.
@@ -529,12 +549,13 @@ The build was made with Rust 1.98.1 and 1.100.1 and, on macOS, Xcode. The editio
 [CI](.github/workflows/ci.yml) checks all features and runs the default
 workspace tests on Linux, macOS and Windows. Linux x86_64 and macOS ARM64
 set `INUIT_INAUGURATION=required`: the build fails if any file in `inaug/`
-is missing from the linked libraries. Windows tests the Rust fallback.
+is missing from the linked libraries. Install `rustup target add x86_64-unknown-none`
+for the guest comparisons on either host. Windows tests the Rust fallback.
 Linux also builds `inuit-abi` and `inuit-soft` for
 `x86_64-unknown-none`, and the payload. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
-Twenty-eight parts are written in Inauguration: the editing of a field, the
+The Inauguration implementation covers the editing of a field, the
 colours, the working memory, the list that grows in it, the strings and the
 arithmetic of a number of the JSON reader, the steps of a binding, the
 addresses of the items of a list, [reader identity](docs/design/phones.md#what-a-screen-reader-reads),
@@ -547,11 +568,11 @@ the placing of a picture in its box, viewport visibility, motion offsets,
 the [display clock](docs/design/animation.md#the-macos-window-clock), scroll bands,
 [path masks](docs/design/inauguration.md#path-masks) and the distance and the
 coverage of the painter in software, in `inaug/`. The distance and the coverage are written a
-second time with numbers of 32 bits, in `inaug/edge.in`, and give the bit the
+second time with numbers of 32 bits, in `inaug/scene/edge.in`, and give the bit the
 Rust gives on a desktop and in a guest. Three parts are written with numbers of
-64 bits: the end of a number of JSON in `inaug/number.in`, the shrinking of the
-children of a stack in `inaug/shrink.in` and the construction and sampling of
-springs in `inaug/spring.in`.
+64 bits: the end of a number of JSON in `inaug/data/number.in`, the shrinking of the
+children of a stack in `inaug/layout/shrink.in` and the construction and sampling of
+springs in `inaug/animation/spring.in`.
 **Inuit draws through most of them** when their library is linked: the colours,
 the steps of a binding, the addresses of the items of a list, the hidden text of
 a field, the strings of JSON and the memory they are read into, the editing of
@@ -561,7 +582,7 @@ the placing of a picture, the rings of a border, viewport visibility and, where 
 computed in software, the distance and the coverage of the painter.
 On a desktop the painter draws through the Rust: the compiler computes a number
 of 32 bits in a score of instructions, and a frame would take five to seven
-times longer through `inaug/edge.in`. The
+times longer through `inaug/scene/edge.in`. The
 Rust of each part stays as the measure of its comparison, and it is called
 when nothing is linked.
 

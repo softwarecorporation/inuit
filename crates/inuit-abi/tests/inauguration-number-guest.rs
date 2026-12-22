@@ -1,8 +1,8 @@
-//! Compare the freestanding x86_64 object of `inaug/number.in` with the
+//! Compare the freestanding x86_64 object of `inaug/data/number.in` with the
 //! arithmetic that reads a number of JSON in the Rust, over the cases that the
 //! Mac test reads too.
 //!
-//! `inaug/number.in` computes with numbers of 64 bits; the compiler computes
+//! `inaug/data/number.in` computes with numbers of 64 bits; the compiler computes
 //! them for the guest in software. The harness calls `inuit-number-make` with
 //! the same mantissa, scale and sign as the Rust and demands that whether the
 //! number can be kept and every bit of it are the same. The mantissa is made a

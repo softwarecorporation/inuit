@@ -1,4 +1,4 @@
-//! Compares the colours of `inaug/color.in` through C with `inuit_core::color`.
+//! Compares the colours of `inaug/scene/color.in` through C with `inuit_core::color`.
 
 use inuit_core::color::{alpha, from_hex, rgba};
 use inuit_inaug::Color;
@@ -120,7 +120,7 @@ fn random_texts(check: &mut impl FnMut(&[u8])) {
 #[test]
 fn colours_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::color() else {
-        println!("inauguration: the library of inaug/color.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/scene/color.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
 

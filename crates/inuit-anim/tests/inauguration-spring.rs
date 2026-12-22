@@ -1,7 +1,7 @@
 //! Compares the arithmetic of the springs as the Rust does it and as Inauguration
 //! does it with numbers of 64 bits.
 //!
-//! `inaug/spring.in` holds the square root, the decay and the sine with the
+//! `inaug/animation/spring.in` holds the square root, the decay and the sine with the
 //! cosine of `src/math.rs`, and the arithmetic of `Spring::basis` and of
 //! `Slot::sample`, written again in Inauguration. When the build of
 //! `inuit-inaug` has compiled its library, it is linked here and each function
@@ -21,7 +21,7 @@ use springs::{Ask, Given};
 fn springs_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::spring() else {
         println!(
-            "inauguration: the library of inaug/spring.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
+            "inauguration: the library of inaug/animation/spring.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
         );
         return;
     };

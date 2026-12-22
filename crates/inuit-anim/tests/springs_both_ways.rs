@@ -1,7 +1,7 @@
 //! A spring sampled through the code of Inauguration and through the Rust
 //! gives the same value and the same velocity.
 //!
-//! When the build links `inaug/spring.in`, the arithmetic of the springs is made
+//! When the build links `inaug/animation/spring.in`, the arithmetic of the springs is made
 //! through it. The feature `rust-way` of `inuit-inaug` lets this test ask for
 //! the Rust although the library is linked. Stores of springs that a program
 //! can ask for are driven through their public life: a target is set, the
@@ -39,7 +39,7 @@ fn same(first: f64, second: f64) -> bool {
 fn springs_sampled_both_ways_are_the_same() {
     if inuit_inaug::spring().is_none() {
         println!(
-            "inauguration: the library of inaug/spring.in is not linked into this test, so no spring was sampled both ways. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
+            "inauguration: the library of inaug/animation/spring.in is not linked into this test, so no spring was sampled both ways. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
         );
         return;
     }

@@ -1,10 +1,10 @@
 //! Compares the small helpers of the layout as the Rust does them and as
 //! Inauguration does them.
 //!
-//! `inaug/layout.in` holds `fixed`, `sized`, `along`, `across`, `width_of`,
+//! `inaug/layout/layout.in` holds `fixed`, `sized`, `along`, `across`, `width_of`,
 //! `height_of`, `limit_of`, `gaps` and `clipped` of this crate, written in
 //! Inauguration on the arithmetic of numbers of 32 bits in software, and
-//! `inaug/style.in`, which it imports, holds `gap_points` and `stack_gaps`. When
+//! `inaug/layout/style.in`, which it imports, holds `gap_points` and `stack_gaps`. When
 //! the libraries are built, they are linked here and each function is called
 //! through C on the same numbers and classes as the Rust, over the cases of
 //! `common/layout.rs`. Only computed NaNs may differ in encoding. The gaps of a
@@ -32,7 +32,7 @@ fn read_one(code: isize, out: &[usize; 4], expected: &[u64], ask: &layout::Ask) 
 
 fn main_check() {
     let (Some(inaug), Some(style)) = (inuit_inaug::layout(), inuit_inaug::style()) else {
-        println!("inauguration: the library of inaug/layout.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/layout/layout.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
 

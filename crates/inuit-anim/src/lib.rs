@@ -141,7 +141,7 @@ impl Slot {
             return Ok(self.start);
         }
         // The arithmetic is made through Inauguration when the build has linked
-        // `inaug/spring.in`; what follows is its measure.
+        // `inaug/animation/spring.in`; what follows is its measure.
         if let Some(inaug) = inuit_inaug::spring() {
             let (value, velocity) = inaug.value_of(
                 (self.start.value, self.start.velocity),

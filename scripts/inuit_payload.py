@@ -563,7 +563,7 @@ REPORT = {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "file
 
 
 def soft_library(folder):
-    """The folder of a build of inuit-inaug that linked the library of `inaug/soft.in`, whose object defines the two functions of SOFT."""
+    """The folder of a build of inuit-inaug that linked the library of `inaug/layout/soft.in`, whose object defines the two functions of SOFT."""
     out_dir = os.path.join(folder, "out")
     os.mkdir(out_dir)
     object = elf64([(name, 0x12, 1) for name in SOFT], image=False)
@@ -581,7 +581,7 @@ def image_holding(functions):
 def test_the_inventory_is_taken_from_the_objects_the_build_wrote():
     with tempfile.TemporaryDirectory() as folder:
         out_dir = soft_library(folder)
-        # The object of `inaug/soft.in` defines two functions, the second weak. Its local function and the function another object defines are not counted.
+        # The object of `inaug/layout/soft.in` defines two functions, the second weak. Its local function and the function another object defines are not counted.
         object = elf64([("inuit-soft-add", 0x12, 1), ("soft-width", 0x22, 1), ("helper", 0x02, 1), ("inuit-math-sine", 0x10, 0)], image=False)
         write(os.path.join(out_dir, "libinuit-soft.a"), archive("soft.o", object, SOFT))
         defined = defined_in(out_dir)

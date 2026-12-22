@@ -218,7 +218,7 @@ impl<'a> Reader<'a> {
     /// Reads a string. A string with no escape is borrowed from the input.
     fn string(&mut self, scratch: &mut Scratch<'a>) -> Result<&'a str, JsonError> {
         // The strings of the reader are read through Inauguration when the
-        // build has linked `inaug/json.in`. What follows stays as the measure
+        // build has linked `inaug/data/json.in`. What follows stays as the measure
         // of that part.
         if let Some(inaug) = inuit_inaug::json() {
             return crate::through::json_string(inaug, self.source, self.pos, scratch)
@@ -354,7 +354,7 @@ impl<'a> Reader<'a> {
             parts.scale = parts.scale.saturating_add(exponent);
         }
         // The arithmetic is made through Inauguration when the build has linked
-        // `inaug/number.in`; what follows is its measure.
+        // `inaug/data/number.in`; what follows is its measure.
         let value = match inuit_inaug::number() {
             Some(inaug) => inaug.make_of(parts.mantissa, parts.scale, negative),
             None => {

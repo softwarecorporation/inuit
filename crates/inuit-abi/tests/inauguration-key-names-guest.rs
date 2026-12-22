@@ -1,4 +1,4 @@
-//! Compare the freestanding x86_64 object of `inaug/keys.in` with the Rust
+//! Compare the freestanding x86_64 object of `inaug/input/keys.in` with the Rust
 //! over the cases that the Mac test reads too.
 //!
 //! The harness lends 24 bytes filled with 0xa5 and calls `inuit-key-place` or

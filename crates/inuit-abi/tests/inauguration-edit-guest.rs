@@ -1,4 +1,4 @@
-//! Compare the freestanding x86_64 object of `inaug/edit.in` with Rust. The
+//! Compare the freestanding x86_64 object of `inaug/input/edit.in` with Rust. The
 //! harness loads the object whole so its fixed-distance calls stay intact.
 
 use inuit_core::Selection;

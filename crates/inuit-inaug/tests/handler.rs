@@ -1,4 +1,4 @@
-//! A native program lending declarations and callbacks to inaug/handler.in.
+//! A native program lending declarations and callbacks to inaug/input/handler.in.
 //! No Rust implementation of dispatch: the off build has no bridge to test.
 #![cfg(inauguration_handler)]
 

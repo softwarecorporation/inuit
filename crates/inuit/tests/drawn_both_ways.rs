@@ -8,7 +8,7 @@
 //! although the libraries are linked. Every screen under `examples/` is drawn
 //! through the Rust and twice through Inauguration with the software path: once
 //! as a guest draws it, with the edge of a rounded rectangle in whole numbers,
-//! and once with that edge in numbers of 32 bits where `inaug/edge.in` is
+//! and once with that edge in numbers of 32 bits where `inaug/scene/edge.in` is
 //! linked. On a Mac with a graphics device that has Metal the first two ways
 //! are drawn through Metal too. The records and every pixel must be the same,
 //! and on macOS the wave must match the Apple Color Emoji fixture. Without the

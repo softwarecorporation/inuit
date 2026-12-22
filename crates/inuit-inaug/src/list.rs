@@ -1,4 +1,4 @@
-//! The binding of `inaug/list.in`, the list that grows in an arena. A list is
+//! The binding of `inaug/data/list.in`, the list that grows in an arena. A list is
 //! five words that the caller lends: the address of its block of items in the
 //! arena, how many items the block has room for, how many items the list holds,
 //! the size of one item in bytes and the alignment of one item.
@@ -40,13 +40,13 @@ pub type Pushing = unsafe extern "C" fn(
     needed: *mut usize,
 ) -> usize;
 
-/// The functions of `inaug/list.in`, each with the C calling convention.
+/// The functions of `inaug/data/list.in`, each with the C calling convention.
 pub struct List {
     pub open: Opening,
     pub push: Pushing,
 }
 
-/// The functions of `inaug/list.in`, or `None` without the library.
+/// The functions of `inaug/data/list.in`, or `None` without the library.
 #[cfg(inauguration_list)]
 pub fn list() -> Option<&'static List> {
     unsafe extern "C" {

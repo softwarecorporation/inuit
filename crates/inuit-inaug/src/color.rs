@@ -1,7 +1,7 @@
-//! The binding of `inaug/color.in`. Colours are nonnegative 64-bit integers
+//! The binding of `inaug/scene/color.in`. Colours are nonnegative 64-bit integers
 //! so that `-1` can stand for an invalid notation.
 
-/// The functions of `inaug/color.in`, each with the C calling convention.
+/// The functions of `inaug/scene/color.in`, each with the C calling convention.
 pub struct Color {
     /// Packs four channels in the range 0 to 255 as `0xRRGGBBAA`.
     pub rgba: unsafe extern "C" fn(red: i64, green: i64, blue: i64, alpha: i64) -> i64,
@@ -26,7 +26,7 @@ impl Color {
     }
 }
 
-/// The functions of `inaug/color.in`, or `None` without the library.
+/// The functions of `inaug/scene/color.in`, or `None` without the library.
 #[cfg(inauguration_color)]
 pub fn color() -> Option<&'static Color> {
     unsafe extern "C" {

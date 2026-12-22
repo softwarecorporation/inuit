@@ -7,7 +7,7 @@ import "./style.in";
 // `limit_of`, `gaps` and `clipped` in crates/inuit-layout/src/lib.rs, written
 // again in Inauguration so that Rust can call them through C and compare every
 // result. A length is a number of 32 bits, which comes and goes as its bits.
-// The arithmetic is that of `inaug/soft.in`, which `inaug/style.in` imports and
+// The arithmetic is that of `inaug/layout/soft.in`, which `inaug/layout/style.in` imports and
 // this file imports with it, so everything here is a whole number and a guest
 // can run it.
 //

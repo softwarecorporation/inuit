@@ -1,7 +1,7 @@
 //! Compares the reading of a string of JSON as Rust does it and as Inauguration
 //! does it.
 //!
-//! `inaug/json.in` holds the reading of a string of `inuit_core::json` written
+//! `inaug/data/json.in` holds the reading of a string of `inuit_core::json` written
 //! in Inauguration. When the build of `inuit-inaug` has compiled its library,
 //! it is linked here and the function is called through C with the
 //! same document, the same place in it and the same arena as the Rust gives it.
@@ -32,11 +32,11 @@ fn bytes(words: &mut [u64]) -> &mut [u8] {
 #[test]
 fn strings_of_json_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::json() else {
-        println!("inauguration: the library of inaug/json.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/data/json.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let Some(scratch) = inuit_inaug::arena() else {
-        panic!("inaug/json.in imports inaug/scratch.in, so its library gives the arena.");
+        panic!("inaug/data/json.in imports inaug/data/scratch.in, so its library gives the arena.");
     };
 
     let pattern = u64::from(FILL) * 0x0101_0101_0101_0101;

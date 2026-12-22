@@ -1,7 +1,7 @@
 //! Compares the reader of a decimal number as the Rust does it and as
 //! Inauguration does it.
 //!
-//! `inaug/decimal.in` reads a decimal and gives the 32 bits of the nearest
+//! `inaug/layout/decimal.in` reads a decimal and gives the 32 bits of the nearest
 //! number, as `parse::<f32>()` does in the Rust. Five class names of a style in
 //! `inuit-core` read a decimal this way. When the library is built, it is linked
 //! here and is called through C on the same text as the Rust, over the cases of
@@ -23,7 +23,7 @@ const MARK: usize = 0x5a5a_5a5a_5a5a_5a5a;
 #[test]
 fn decimals_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::decimal() else {
-        println!("inauguration: the library of inaug/decimal.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/layout/decimal.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
 

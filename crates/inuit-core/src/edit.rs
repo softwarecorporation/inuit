@@ -141,7 +141,7 @@ fn replace<'a>(field: &Field<'_>, range: core::ops::Range<usize>, inserted: &str
     // caller holding an old position cannot make a slice fail.
     let range = boundary(field.text, range.start)..boundary(field.text, range.end);
     // The text is written through Inauguration when the build has linked
-    // `inaug/edit.in`. The Rust below stays as the measure of the part written
+    // `inaug/input/edit.in`. The Rust below stays as the measure of the part written
     // in Inauguration.
     if let Some(inaug) = inuit_inaug::edit() {
         return crate::through::replace(inaug, field, range, inserted, scratch);

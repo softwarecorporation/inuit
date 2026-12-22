@@ -1,11 +1,11 @@
-//! The binding of `inaug/float.in`, the arithmetic of a number of JSON in
+//! The binding of `inaug/data/float.in`, the arithmetic of a number of JSON in
 //! software. Every function takes and returns the bits of a number of 64 bits as
 //! one integer. Each rounds to the nearest value and, halfway between two, to
 //! the one whose last bit is 0.
 
 type Bits = u64;
 
-/// The functions of `inaug/float.in`, each with the C calling convention.
+/// The functions of `inaug/data/float.in`, each with the C calling convention.
 pub struct Float {
     /// The bits of the number nearest to a whole number, as `as` makes a float
     /// of 64 bits of it in the Rust.
@@ -19,7 +19,7 @@ pub struct Float {
     pub lives: unsafe extern "C" fn(bits: Bits) -> Bits,
 }
 
-/// The functions of `inaug/float.in`, or `None` without the library.
+/// The functions of `inaug/data/float.in`, or `None` without the library.
 #[cfg(inauguration_float)]
 pub fn float() -> Option<&'static Float> {
     unsafe extern "C" {

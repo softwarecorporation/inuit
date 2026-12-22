@@ -5,7 +5,7 @@
 //! When `in` is on the PATH or in `~/.cargo/bin`, this script compiles each
 //! file of `inaug/` that no other file imports, for the target cargo builds,
 //! into a static library in the folder of the build, and links it. A file
-//! `inaug/<name>.in` gives the library `inuit-<name>` and the configuration
+//! `inaug/<subsystem>/<name>.in` gives the library `inuit-<name>` and the configuration
 //! `inauguration_<name>`, where `_` takes the place of every `-`. The binding
 //! of a library is `src/<name>.rs`, with the same rule for its name. This
 //! script writes the list of the bindings into the folder of the build, and
@@ -45,7 +45,9 @@
 //! name of the library. That object is put into an archive with a table of its
 //! symbols here, which is what a linker reads as a library.
 
+mod sources;
 use std::{
+    collections::BTreeMap,
     env,
     ffi::OsStr,
     fmt::Write as _,
@@ -78,16 +80,16 @@ fn main() {
     }
     bindings(&crate_dir, &out);
 
-    let mut sources = names(&root.join("inaug"), "in");
+    let mut sources = sources::discover(&root);
     // Only the General test lends a program to the handler library.
     if !cfg!(feature = "rust-way") {
-        sources.retain(|name| name != "handler");
+        sources.remove("handler");
     }
     let imported: Vec<String> = sources
-        .iter()
-        .flat_map(|source| imports(&text_of(&root, source)))
+        .values()
+        .flat_map(|source| imports(&fs::read_to_string(source).unwrap()))
         .collect();
-    for source in &sources {
+    for source in sources.keys() {
         println!(
             "cargo::rustc-check-cfg=cfg(inauguration_{})",
             source.replace('-', "_")
@@ -116,7 +118,7 @@ fn main() {
     }
     built.say(&out);
     if mode == "required" {
-        let missing: Vec<_> = sources.iter().filter(|s| !built.files.contains(s)).collect();
+        let missing: Vec<_> = sources.keys().filter(|s| !built.files.contains(s)).collect();
         assert!(
             !sources.is_empty() && missing.is_empty() && built.passed.is_empty(),
             "INUIT_INAUGURATION=required: incomplete linkage for {target}; missing: {missing:?}"
@@ -319,7 +321,7 @@ fn build(
     out: &Path,
     target: &str,
     compiler: &Path,
-    sources: &[String],
+    sources: &BTreeMap<String, PathBuf>,
     imported: &[String],
     built: &mut Built,
 ) {
@@ -329,12 +331,8 @@ fn build(
     // The compiler keeps a cache in a folder `target` of its own, beside what
     // it compiles. Every file of `inaug/` is copied into the room, so that
     // nothing is written beside the sources and an import still finds its file.
-    for source in sources {
-        fs::copy(
-            root.join(format!("inaug/{source}.in")),
-            room.join(format!("{source}.in")),
-        )
-        .unwrap();
+    for (source, path) in sources {
+        fs::copy(path, room.join(format!("{source}.in"))).unwrap();
     }
     // A plain file says whether the compiler has a static library for the target.
     if let Err(reason) = probe(
@@ -371,14 +369,15 @@ fn build(
         });
         return;
     }
-    for source in sources {
+    for source in sources.keys() {
         if imported.contains(source) {
             continue;
         }
         // A library that is not built leaves nothing behind for a program to link.
         let fresh = room.join(format!("libinuit-{source}.a"));
+        let files = held_by(sources, source);
         let built_ok = compile(compiler, &room.join(format!("{source}.in")), target, &fresh)
-            .and_then(|()| exports(&fresh, &declared(root, source)))
+            .and_then(|()| exports(&fresh, &declared(root, &files)))
             .and_then(|()| archive(&fresh))
             .and_then(|()| keep(&fresh, &out.join(format!("libinuit-{source}.a"))));
         if let Err(reason) = built_ok {
@@ -386,7 +385,7 @@ fn build(
             continue;
         }
         built.libraries.push(source.clone());
-        for file in held_by(root, source) {
+        for file in files {
             if !built.files.contains(&file) {
                 built.files.push(file);
             }
@@ -427,9 +426,9 @@ fn why_not(passed: &[(String, String)]) -> String {
 
 /// The functions that the bindings of the files a library holds declare, which
 /// are the ones Rust calls.
-fn declared(root: &Path, source: &str) -> Vec<String> {
+fn declared(root: &Path, files: &[String]) -> Vec<String> {
     let mut names = Vec::new();
-    for file in held_by(root, source) {
+    for file in files {
         let Ok(binding) = fs::read_to_string(root.join(format!("crates/inuit-inaug/src/{file}.rs"))) else {
             continue;
         };
@@ -797,9 +796,10 @@ mod tests {
     fn the_functions_the_bindings_declare_are_asked_of_the_object() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         // The library of paint.in holds six files, and their bindings declare these two.
-        let paint = declared(&root, "paint");
+        let files = sources::discover(&root);
+        let paint = declared(&root, &held_by(&files, "paint"));
         assert!(paint.contains(&"inuit-paint-distance".to_owned()) && paint.contains(&"inuit-soft-add".to_owned()), "{paint:?}");
-        assert!(!declared(&root, "edit").contains(&"inuit-paint-distance".to_owned()));
+        assert!(!declared(&root, &held_by(&files, "edit")).contains(&"inuit-paint-distance".to_owned()));
     }
 }
 
@@ -964,11 +964,6 @@ mod elf {
     }
 }
 
-/// The text of a file of `inaug/`, or nothing when it cannot be read.
-fn text_of(root: &Path, name: &str) -> String {
-    std::fs::read_to_string(root.join(format!("inaug/{name}.in"))).unwrap_or_default()
-}
-
 /// The names of the files that a file of Inauguration imports, as in
 /// `import "./name.in";`.
 fn imports(text: &str) -> Vec<String> {
@@ -985,11 +980,13 @@ fn imports(text: &str) -> Vec<String> {
 /// The files whose functions the library of a file of `inaug/` holds: the
 /// file itself and every file it imports, directly or through another, each
 /// once.
-fn held_by(root: &Path, source: &str) -> Vec<String> {
+fn held_by(sources: &BTreeMap<String, PathBuf>, source: &str) -> Vec<String> {
     let mut files = vec![source.to_owned()];
     let mut at = 0;
     while at < files.len() {
-        for imported in imports(&text_of(root, &files[at])) {
+        let path = &sources[&files[at]];
+        for imported in imports(&fs::read_to_string(path).unwrap()) {
+            assert_eq!(sources[&imported].parent(), path.parent(), "{path:?} imports a non-sibling {imported}");
             if !files.contains(&imported) {
                 files.push(imported);
             }

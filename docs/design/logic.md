@@ -52,7 +52,7 @@ context inputs unchanged (`docs/design/abi.md:39–44`).
 
 The [General experiment](../../crates/inuit-inaug/tests/handler.rs) lends
 native node events and the result of `Frame::hit` and `Screen::pressable`
-to [handler.in](../../inaug/handler.in). It never decodes the CLI event line.
+to [handler.in](../../inaug/input/handler.in). It never decodes the CLI event line.
 The private test adapter encodes a Rust model for `ScreenFrames::show`.
 Neither the public Rust API nor the hosted and guest C interfaces change.
 

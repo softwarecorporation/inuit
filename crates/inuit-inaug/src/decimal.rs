@@ -1,4 +1,4 @@
-//! The binding of `inaug/decimal.in`, the reader of a decimal number of 32
+//! The binding of `inaug/layout/decimal.in`, the reader of a decimal number of 32
 //! bits.
 //!
 //! [`decimal`] gives its function when the library is linked into the program,
@@ -21,13 +21,13 @@
 pub type ReadDecimal =
     unsafe extern "C" fn(text: *const u8, len: usize, work: *mut usize, room: usize) -> isize;
 
-/// The function of `inaug/decimal.in`, with the C calling convention.
+/// The function of `inaug/layout/decimal.in`, with the C calling convention.
 pub struct DecimalReader {
     /// Reads a decimal and gives the 32 bits of the number.
     pub read: ReadDecimal,
 }
 
-// The functions of `inaug/decimal.in`, which only a build that has linked
+// The functions of `inaug/layout/decimal.in`, which only a build that has linked
 // their library declares.
 #[cfg(inauguration_decimal)]
 unsafe extern "C" {
@@ -35,11 +35,11 @@ unsafe extern "C" {
     pub(crate) fn read(text: *const u8, len: usize, work: *mut usize, room: usize) -> isize;
 }
 
-/// The functions of `inaug/decimal.in`.
+/// The functions of `inaug/layout/decimal.in`.
 #[cfg(inauguration_decimal)]
 pub(crate) static DECIMAL: DecimalReader = DecimalReader { read };
 
-/// The function of `inaug/decimal.in`, or `None` without the library.
+/// The function of `inaug/layout/decimal.in`, or `None` without the library.
 #[cfg(inauguration_decimal)]
 pub fn decimal() -> Option<&'static DecimalReader> {
     crate::given(&DECIMAL)

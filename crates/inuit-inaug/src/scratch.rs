@@ -1,4 +1,4 @@
-//! The binding of `inaug/scratch.in`. All six functions have public fields,
+//! The binding of `inaug/data/scratch.in`. All six functions have public fields,
 //! so no private table of internal calls is needed to keep them linked.
 
 /// The functions of the arena over a block the caller lends.

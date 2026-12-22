@@ -1,9 +1,9 @@
-//! The binding of `inaug/spring.in`, the arithmetic of the springs, with
+//! The binding of `inaug/animation/spring.in`, the arithmetic of the springs, with
 //! numbers of 64 bits. Every function
 //! takes and gives numbers of 64 bits as their bits, in registers of whole
 //! numbers.
 
-/// The functions of `inaug/spring.in`, each with the C calling convention.
+/// The functions of `inaug/animation/spring.in`, each with the C calling convention.
 ///
 /// # Safety
 ///
@@ -98,7 +98,7 @@ impl Spring {
     }
 }
 
-// The functions of `inaug/spring.in`, which only a build that has linked their
+// The functions of `inaug/animation/spring.in`, which only a build that has linked their
 // library declares.
 #[cfg(inauguration_spring)]
 unsafe extern "C" {
@@ -118,11 +118,11 @@ unsafe extern "C" {
     fn value(start_value: u64, start_velocity: u64, target: u64, stiffness: u64, half_damping: u64, root_gap: u64, t: u64, out: *mut u64) -> usize;
 }
 
-/// The functions of `inaug/spring.in`.
+/// The functions of `inaug/animation/spring.in`.
 #[cfg(inauguration_spring)]
 static SPRING: Spring = Spring { physical, duration, sqrt, decay, sin_cos, basis, value };
 
-/// The functions of `inaug/spring.in`, or `None` without the library.
+/// The functions of `inaug/animation/spring.in`, or `None` without the library.
 #[cfg(inauguration_spring)]
 pub fn spring() -> Option<&'static Spring> {
     crate::given(&SPRING)

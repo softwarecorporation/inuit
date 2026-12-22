@@ -1,4 +1,4 @@
-//! The binding of `inaug/hidden.in`, the draws that a later solid rectangle
+//! The binding of `inaug/scene/hidden.in`, the draws that a later solid rectangle
 //! hides. That file needs a compiler that has the type `f32`.
 
 /// Takes out of the `count` records at `records` the draws that a later solid
@@ -15,13 +15,13 @@
 pub type Compact =
     unsafe extern "C" fn(records: *mut u8, count: usize, starts: *mut usize, runs: usize) -> usize;
 
-/// The function of `inaug/hidden.in`, with the C calling convention.
+/// The function of `inaug/scene/hidden.in`, with the C calling convention.
 pub struct Hidden {
     /// Removes the hidden draws from a list of records.
     pub compact: Compact,
 }
 
-/// The function of `inaug/hidden.in`, or `None` without the library.
+/// The function of `inaug/scene/hidden.in`, or `None` without the library.
 #[cfg(inauguration_hidden)]
 pub fn hidden() -> Option<&'static Hidden> {
     unsafe extern "C" {

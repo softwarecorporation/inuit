@@ -2,7 +2,7 @@
 //! the coverage of a pixel as the Rust does them and as Inauguration does them
 //! in numbers of 32 bits.
 //!
-//! `inaug/edge.in` holds `distance` and `coverage` of this crate written with
+//! `inaug/scene/edge.in` holds `distance` and `coverage` of this crate written with
 //! the type `f32`, as the Rust writes them. When the build has linked its
 //! library, each function is called through C with the 32 bits of the same
 //! numbers as the Rust, over the cases of
@@ -19,7 +19,7 @@ mod paint;
 fn distances_and_coverage_in_numbers_of_32_bits_match_rust() {
     let Some(inaug) = inuit_inaug::edge() else {
         println!(
-            "inauguration: the library of inaug/edge.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
+            "inauguration: the library of inaug/scene/edge.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
         );
         return;
     };

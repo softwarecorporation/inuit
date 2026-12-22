@@ -1,4 +1,4 @@
-//! The binding of `inaug/png.in`.
+//! The binding of `inaug/image/png.in`.
 
 /// Restore an Up row in place. False leaves the row for the Rust decoder.
 pub fn png_up(line: &mut [u8], above: &[u8]) -> bool {

@@ -6,13 +6,13 @@ import "./layout.in";
 // These are `place`, `ring_count` and `even` in crates/inuit-scene/src/lib.rs,
 // written again in Inauguration so that Rust can call them through C and compare
 // every word they write. A length is a number of 32 bits, which comes and goes
-// as its bits. The arithmetic is that of `inaug/soft.in`, which this file
-// imports through `inaug/layout.in` and `inaug/style.in`, so everything here
+// as its bits. The arithmetic is that of `inaug/layout/soft.in`, which this file
+// imports through `inaug/layout/layout.in` and `inaug/layout/style.in`, so everything here
 // is a whole number and a guest can run it. The library of this file holds
 // every file of `inaug/` that is written with whole numbers alone.
 //
 // A rectangle is four words: the bits of its corner and of its size. A record
-// of the scene is sixteen words, as `inaug/hidden.in` lists them. A way of
+// of the scene is sixteen words, as `inaug/scene/hidden.in` lists them. A way of
 // placing comes as 0 when the picture is stretched to the box, 1 when it is
 // enlarged until the box is covered and 2 when it is shrunk until it fits.
 // Nothing is allocated.

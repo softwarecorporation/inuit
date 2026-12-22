@@ -1,5 +1,5 @@
-//! The binding of `inaug/json.in`, the strings of the reader for JSON. The
-//! library also holds the functions of `inaug/scratch.in`, which that file
+//! The binding of `inaug/data/json.in`, the strings of the reader for JSON. The
+//! library also holds the functions of `inaug/data/scratch.in`, which that file
 //! imports, and the binding of the arena gives them.
 
 /// Reads one string of JSON from the byte at `at` of the `len` bytes at
@@ -26,13 +26,13 @@ pub type Reading = unsafe extern "C" fn(
     out: *mut usize,
 ) -> usize;
 
-/// The functions of `inaug/json.in`, each with the C calling convention.
+/// The functions of `inaug/data/json.in`, each with the C calling convention.
 pub struct Json {
     /// Reads one string of JSON.
     pub string: Reading,
 }
 
-/// The functions of `inaug/json.in`, or `None` without the library.
+/// The functions of `inaug/data/json.in`, or `None` without the library.
 #[cfg(inauguration_json)]
 pub fn json() -> Option<&'static Json> {
     unsafe extern "C" {

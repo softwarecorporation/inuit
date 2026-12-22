@@ -56,7 +56,7 @@ then use that pair for input. `Layout::hit_pressable` handles rectangular
 controls. Use the scene's `local_hit` for transformed or rounded input as
 in `Frame::hit`.
 
-[`motion.in`](../../inaug/motion.in) adds matching translations in device pixels
+[`motion.in`](../../inaug/animation/motion.in) adds matching translations in device pixels
 to the inherited offset. A moving clip travels with its subtree, while a fixed
 parent still clips moving children. Missing paths have no effect. The caller
 owns slot reuse and can stop both axes immediately with a zero duration, even
@@ -72,7 +72,7 @@ exhaustion returns `MotionError::Full` without changing the displayed frame.
 
 On macOS 14 and later, standalone and attached views use the view's display
 link. `Frames::frame_time` receives a per-view request ID, `now` and the
-link's `targetTimestamp` in Core Animation seconds. [The clock](../../inaug/clock.in)
+link's `targetTimestamp` in Core Animation seconds. [The clock](../../inaug/animation/clock.in)
 uses `now` for late predictions, manual draws and the timer on older systems.
 Retarget at `now`. Call `FrameTime::motion` with the original layout, draw
 the result and return its running flag from `needs_frame`. The last sample

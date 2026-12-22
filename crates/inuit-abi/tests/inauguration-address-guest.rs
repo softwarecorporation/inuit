@@ -1,7 +1,7 @@
-//! Compare the freestanding x86_64 object of `inaug/address.in` with the Rust
+//! Compare the freestanding x86_64 object of `inaug/data/address.in` with the Rust
 //! over the cases that the Mac test reads too.
 //!
-//! `inaug/address.in` imports nothing, so the harness sets the three words of
+//! `inaug/data/address.in` imports nothing, so the harness sets the three words of
 //! the arena up itself over a block of the size of the arena, with the bytes
 //! handed out before the call marked as handed out. It then calls
 //! `inuit-address-decimal`, `inuit-address-concat`, `inuit-address-item` or

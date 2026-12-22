@@ -1,4 +1,4 @@
-//! Compare the freestanding x86_64 object of `inaug/binding.in` with the Rust
+//! Compare the freestanding x86_64 object of `inaug/data/binding.in` with the Rust
 //! over the cases that the Mac test reads too.
 //!
 //! The harness lends two words that hold the largest word and calls

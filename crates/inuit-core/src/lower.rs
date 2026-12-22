@@ -1986,7 +1986,7 @@ fn group_blur(class: &str) -> Option<f32> {
 
 /// A colour written as `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or
 /// `transparent`, through Inauguration when the build has linked
-/// `inaug/color.in` and through the Rust otherwise. The Rust function stays
+/// `inaug/scene/color.in` and through the Rust otherwise. The Rust function stays
 /// as it is, as the measure of the part written in Inauguration.
 fn color_through(text: &str) -> Option<color::Color> {
     inuit_inaug::color()
@@ -1995,7 +1995,7 @@ fn color_through(text: &str) -> Option<color::Color> {
 }
 
 /// The leading a class names, through Inauguration when the build has linked
-/// `inaug/style.in` and through the Rust otherwise. The functions above stay
+/// `inaug/layout/style.in` and through the Rust otherwise. The functions above stay
 /// as they are, as the measure of the part written in Inauguration.
 fn leading_through(class: &str) -> Option<Leading> {
     let read = inuit_inaug::style().and_then(|inaug| match inaug.leading_of(class) {
@@ -2007,7 +2007,7 @@ fn leading_through(class: &str) -> Option<Leading> {
 }
 
 /// The border a class names, through Inauguration when the build has linked
-/// `inaug/style.in` and through the Rust otherwise.
+/// `inaug/layout/style.in` and through the Rust otherwise.
 fn border_through(class: &str) -> Option<(u8, f32)> {
     inuit_inaug::style()
         .and_then(|inaug| inaug.border_of(class))
@@ -2015,7 +2015,7 @@ fn border_through(class: &str) -> Option<(u8, f32)> {
 }
 
 /// The radius a class names, through Inauguration when the build has linked
-/// `inaug/style.in` and through the Rust otherwise.
+/// `inaug/layout/style.in` and through the Rust otherwise.
 fn rounding_through(class: &str) -> Option<(u8, f32)> {
     inuit_inaug::style()
         .and_then(|inaug| inaug.rounding_of(class))
@@ -2059,7 +2059,7 @@ pub fn rounding(class: &str) -> Option<(u8, f32)> {
 }
 
 /// The text of a field that hides its text, through Inauguration when the
-/// build has linked `inaug/mask.in` and through the Rust otherwise. The Rust
+/// build has linked `inaug/input/mask.in` and through the Rust otherwise. The Rust
 /// functions here stay as they are, as the measure of the part written in
 /// Inauguration.
 fn hidden_text_through<'a>(text: &str, scratch: &mut Scratch<'a>) -> Result<&'a str, Full> {
@@ -2070,7 +2070,7 @@ fn hidden_text_through<'a>(text: &str, scratch: &mut Scratch<'a>) -> Result<&'a 
 }
 
 /// A caret among the marks of a field that hides its text, through Inauguration
-/// when the build has linked `inaug/mask.in` and through the Rust otherwise.
+/// when the build has linked `inaug/input/mask.in` and through the Rust otherwise.
 fn caret_in_hidden_through(caret: Caret, text: &str) -> Caret {
     match inuit_inaug::mask() {
         Some(inaug) => crate::through::caret_in_hidden(inaug, caret, text),
@@ -2113,7 +2113,7 @@ pub fn caret_in_hidden(caret: Caret, text: &str) -> Caret {
 }
 
 /// Joins pieces of text in the arena, through Inauguration when the build has
-/// linked `inaug/address.in` and through the Rust otherwise, which also joins
+/// linked `inaug/data/address.in` and through the Rust otherwise, which also joins
 /// them when there are more than eight pieces.
 fn concat_through<'a>(scratch: &mut Scratch<'a>, parts: &[&str]) -> Result<&'a str, Full> {
     inuit_inaug::address()
@@ -2122,7 +2122,7 @@ fn concat_through<'a>(scratch: &mut Scratch<'a>, parts: &[&str]) -> Result<&'a s
 }
 
 /// Where the item at a position of a list lies in the context, through
-/// Inauguration when the build has linked `inaug/address.in` and through the
+/// Inauguration when the build has linked `inaug/data/address.in` and through the
 /// Rust otherwise.
 fn item_address_through<'a>(scratch: &mut Scratch<'a>, list: &'a str, position: usize) -> Result<&'a str, Full> {
     match inuit_inaug::address() {
@@ -2132,7 +2132,7 @@ fn item_address_through<'a>(scratch: &mut Scratch<'a>, list: &'a str, position: 
 }
 
 /// The name a node takes when it has none of its own, through Inauguration when
-/// the build has linked `inaug/address.in` and through the Rust otherwise.
+/// the build has linked `inaug/data/address.in` and through the Rust otherwise.
 fn unnamed_through<'a>(scratch: &mut Scratch<'a>, index: u32, turn: Option<Turn<'a>>) -> Result<&'a str, Full> {
     match inuit_inaug::address() {
         Some(inaug) => crate::through::unnamed(inaug, scratch, index, turn.map(|Turn { list, position, alone }| (list, position, alone))),
@@ -2205,7 +2205,7 @@ pub fn name_without_one<'a>(
 }
 
 /// A name and its optional position, or an empty name for a position on its
-/// own, through Inauguration when the build has linked `inaug/binding.in` and
+/// own, through Inauguration when the build has linked `inaug/data/binding.in` and
 /// through the Rust otherwise. The Rust functions here stay as they are, as
 /// the measure of the part written in Inauguration.
 fn parse_step_through(step: &str) -> Option<(&str, Option<usize>)> {
@@ -2215,7 +2215,7 @@ fn parse_step_through(step: &str) -> Option<(&str, Option<usize>)> {
 }
 
 /// True when a binding is a plain path, through Inauguration when the build
-/// has linked `inaug/binding.in` and through the Rust otherwise.
+/// has linked `inaug/data/binding.in` and through the Rust otherwise.
 fn is_path_through(path: &str) -> bool {
     inuit_inaug::binding()
         .map_or_else(|| is_path(path), |inaug| inaug.is_path_of(path))

@@ -12,7 +12,7 @@
 // - `list[3]` is the size of one item in bytes;
 // - `list[4]` is the alignment of one item.
 //
-// The arena is the three words that `inaug/scratch.in` describes. This file
+// The arena is the three words that `inaug/data/scratch.in` describes. This file
 // takes bytes from the arena with a function of its own and does not import that
 // file: two libraries cannot both hold the functions of one file, because the
 // tests link them into one program.
@@ -117,15 +117,7 @@ fn inuit-list-open(arena: Int, list: Int, count: Int, size: Int, align: Int, nee
   return 0;
 }
 
-// Copies `len` bytes from `from` to `out`, which must not overlap it.
-fn list-copy(out: Int, from: Int, len: Int) -> Int {
-  let at = 0;
-  while at < len {
-    store8(out + at, load8(from + at));
-    at = at + 1;
-  }
-  return 0;
-}
+extern c fn memmove(out: Int, from: Int, len: Int) -> Int;
 
 // Appends to the list the item whose `size` bytes are at `value`, as `push` does
 // in the Rust. When the block is full, the list takes a block twice the size
@@ -148,12 +140,12 @@ fn inuit-list-push(arena: Int, list: Int, value: Int, needed: Int) -> Int {
     if next == 0 {
       return 3;
     }
-    list-copy(next, list[0], count * size);
+    if count * size != 0 { memmove(next, list[0], count * size); }
     list[0] = next;
     list[1] = double;
   }
   let block = list[0];
-  list-copy(block + count * size, value, size);
+  if size != 0 { memmove(block + count * size, value, size); }
   list[2] = count + 1;
   return 0;
 }

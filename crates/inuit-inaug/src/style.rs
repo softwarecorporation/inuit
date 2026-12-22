@@ -1,6 +1,6 @@
-//! The binding of `inaug/style.in`, the class names that name a leading, a
-//! border, a radius and a gap. That file imports `inaug/decimal.in` and
-//! `inaug/soft.in`, so the library also holds the functions of the reader of
+//! The binding of `inaug/layout/style.in`, the class names that name a leading, a
+//! border, a radius and a gap. That file imports `inaug/layout/decimal.in` and
+//! `inaug/layout/soft.in`, so the library also holds the functions of the reader of
 //! decimals and of the arithmetic in software.
 
 /// What a class gives: nothing, or two words. The first word says whether the
@@ -47,7 +47,7 @@ pub type StackGaps = unsafe extern "C" fn(
     room: usize,
 ) -> isize;
 
-/// The functions of `inaug/style.in`, each with the C calling convention.
+/// The functions of `inaug/layout/style.in`, each with the C calling convention.
 pub struct Style {
     /// Writes 1 to `out[0]` for a number of points and 2 for a multiple of the
     /// size of the font, and the 32 bits of the number to `out[1]`.
@@ -68,7 +68,7 @@ pub struct Style {
     pub stack_gaps: StackGaps,
 }
 
-// The functions of `inaug/style.in`, which only a build that has linked their library declares.
+// The functions of `inaug/layout/style.in`, which only a build that has linked their library declares.
 #[cfg(inauguration_style)]
 unsafe extern "C" {
     #[link_name = "inuit-style-leading"]
@@ -124,7 +124,7 @@ unsafe extern "C" {
 
 }
 
-/// The functions of `inaug/style.in`.
+/// The functions of `inaug/layout/style.in`.
 #[cfg(inauguration_style)]
 static STYLE: Style = Style {
     leading,
@@ -135,7 +135,7 @@ static STYLE: Style = Style {
     stack_gaps,
 };
 
-/// The functions of `inaug/style.in`, or `None` without the library.
+/// The functions of `inaug/layout/style.in`, or `None` without the library.
 #[cfg(inauguration_style)]
 pub fn style() -> Option<&'static Style> {
     crate::given(&STYLE)

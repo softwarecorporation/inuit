@@ -1,7 +1,7 @@
-//! The binding of `inaug/number.in`, the arithmetic that reads a number of
+//! The binding of `inaug/data/number.in`, the arithmetic that reads a number of
 //! JSON, with numbers of 64 bits.
 
-/// The functions of `inaug/number.in`, each with the C calling convention.
+/// The functions of `inaug/data/number.in`, each with the C calling convention.
 pub struct Number {
     /// Writes to `out[0]` the bits of the number that a mantissa times ten to
     /// the power of a scale names, with a minus when `negative` is not 0.
@@ -34,7 +34,7 @@ impl Number {
     }
 }
 
-// The functions of `inaug/number.in`, which only a build that has linked their
+// The functions of `inaug/data/number.in`, which only a build that has linked their
 // library declares.
 #[cfg(inauguration_number)]
 unsafe extern "C" {
@@ -44,11 +44,11 @@ unsafe extern "C" {
     fn of_word(word: u64) -> u64;
 }
 
-/// The functions of `inaug/number.in`.
+/// The functions of `inaug/data/number.in`.
 #[cfg(inauguration_number)]
 static NUMBER: Number = Number { make, of_word };
 
-/// The functions of `inaug/number.in`, or `None` without the library.
+/// The functions of `inaug/data/number.in`, or `None` without the library.
 #[cfg(inauguration_number)]
 pub fn number() -> Option<&'static Number> {
     crate::given(&NUMBER)

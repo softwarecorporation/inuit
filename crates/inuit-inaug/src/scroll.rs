@@ -1,4 +1,4 @@
-//! Whole-pixel motion and content-space band boundaries from `inaug/scroll.in`.
+//! Whole-pixel motion and content-space band boundaries from `inaug/scene/scroll.in`.
 
 pub struct Scroll {
     pub delta: extern "C" fn(usize, usize, isize) -> isize,

@@ -64,7 +64,7 @@ fn spring-small(bits: Int) -> Int {
 // The whole number `part`, which is below 2^52, as a number of 64 bits,
 // exactly. Its bits are laid under the leading one of one, which makes one and
 // `part` times 2^-52. Both are exact. One is taken away, which is exact too,
-// and the unit of 52 places of two multiplies what is left. `inaug/number.in`
+// and the unit of 52 places of two multiplies what is left. `inaug/data/number.in`
 // makes the same conversion under its own name, since a library cannot share
 // a function with another library.
 fn spring-part(part: Int) -> Float {

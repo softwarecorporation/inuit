@@ -332,7 +332,7 @@ pub fn even(sides: [f32; 4]) -> bool {
 }
 
 /// True when the four sides of a border are as wide, through Inauguration when
-/// the build has linked `inaug/fit.in` and through the Rust otherwise. The
+/// the build has linked `inaug/layout/fit.in` and through the Rust otherwise. The
 /// functions above stay as they are, as the measure of the part written in
 /// Inauguration.
 fn even_through(sides: [f32; 4]) -> bool {
@@ -343,7 +343,7 @@ fn even_through(sides: [f32; 4]) -> bool {
 }
 
 /// How many rings a box draws for its border of four widths, through
-/// Inauguration when the build has linked `inaug/fit.in` and through the Rust
+/// Inauguration when the build has linked `inaug/layout/fit.in` and through the Rust
 /// otherwise.
 fn ring_count_through(sides: [f32; 4]) -> usize {
     match inuit_inaug::fit() {
@@ -353,7 +353,7 @@ fn ring_count_through(sides: [f32; 4]) -> usize {
 }
 
 /// Puts a picture of `width` by `height` pixels into a box, the way `fit`
-/// says, through Inauguration when the build has linked `inaug/fit.in` and
+/// says, through Inauguration when the build has linked `inaug/layout/fit.in` and
 /// through the Rust otherwise.
 fn place_through(
     fit: Fit,

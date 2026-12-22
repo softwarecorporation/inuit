@@ -1,7 +1,7 @@
-//! Compare the freestanding x86_64 object of `inaug/fit.in` with the placing
+//! Compare the freestanding x86_64 object of `inaug/layout/fit.in` with the placing
 //! of a picture and the rings of a border in the Rust.
 //!
-//! `inaug/fit.in` holds `place`, `ring_count` and `even`, and imports every file
+//! `inaug/layout/fit.in` holds `place`, `ring_count` and `even`, and imports every file
 //! that is written with whole numbers alone. All of them are compiled into one
 //! object. The harness calls each function on the same numbers as the Rust, over
 //! the cases of `inauguration-fit.rs` in `inuit-scene`, which calls the library

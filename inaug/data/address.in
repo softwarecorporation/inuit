@@ -6,10 +6,10 @@
 // an item of a list, and a node that has no name of its own takes one from the
 // loop that reads it, as `rows[1].#0` does.
 //
-// Each text is written to an arena, the three words that `inaug/scratch.in`
+// Each text is written to an arena, the three words that `inaug/data/scratch.in`
 // describes: the first byte of the block, the byte after its last, and the
 // first byte not handed out yet. This file takes bytes from the arena with a
-// function of its own and does not import `inaug/scratch.in`: two libraries
+// function of its own and does not import `inaug/data/scratch.in`: two libraries
 // cannot both hold the functions of one file, because the tests link them into
 // one program and the linker finds each function twice.
 //
@@ -73,13 +73,11 @@ fn address-room(arena: Int, len: Int, needed: Int) -> Int {
   return 0;
 }
 
-// Copies `len` bytes from `text` to `out`, which must not overlap it.
+extern c fn memmove(out: Int, text: Int, len: Int) -> Int;
+
+// Empty pieces may have a null address.
 fn address-copy(out: Int, text: Int, len: Int) -> Int {
-  let at = 0;
-  while at < len {
-    store8(out + at, load8(text + at));
-    at = at + 1;
-  }
+  if len > 0 { memmove(out, text, len); }
   return 0;
 }
 

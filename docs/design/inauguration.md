@@ -61,13 +61,13 @@ depends on details of `b77db352` that need checking when the compiler changes:
 
 The functions of [`inuit-core`](../../crates/inuit-core/src/edit.rs) that edit
 the text of a field as a keyboard does are written again in Inauguration, in
-[`inaug/edit.in`](../../inaug/edit.in): `boundary`, `insert`,
+[`inaug/input/edit.in`](../../inaug/input/edit.in): `boundary`, `insert`,
 `delete_backward`, `delete_forward`, `move_caret` and `select_all`. A character
 is one Unicode scalar value and a position is a byte offset in UTF-8, as in the
 Rust.
 
 The Rust stays where it is, as the measure of the code in Inauguration. Inuit
-calls `insert` through `inaug/edit.in` when the build has linked the library,
+calls `insert` through `inaug/input/edit.in` when the build has linked the library,
 and every other function that writes the text of a field goes the same way, as
 [the core reads through Inauguration](#the-core-reads-through-inauguration)
 says. The functions that only move the caret are called by a test alone, which
@@ -80,7 +80,7 @@ lends, and it allocates nothing. The memory for the new text must not overlap
 the text or the text to insert. Every argument and every result is a 64-bit
 integer.
 
-| Function in `inaug/edit.in` | Arguments after the text and its length | Returns |
+| Function in `inaug/input/edit.in` | Arguments after the text and its length | Returns |
 | --- | --- | --- |
 | `inuit-edit-boundary` | `at` | The position nearest to `at` that starts a character, or the end of the text. |
 | `inuit-edit-insert` | `caret`, `anchor`, the text to insert and its length, `out`, `room`, `new-caret`, `new-anchor` | 0, or the room needed. |
@@ -98,15 +98,9 @@ The three functions that write a new text return 0 once it is written. When
 the room lent is too small, they write nothing and return the room they needed,
 as [`Scratch`](../../crates/inuit-core/src/scratch.rs) gives `Full` in Rust.
 
-The room is the length of the new text, and nothing after it is written. Each
-function writes one byte at a time with `store8`, which the compiler installed
-on this Mac has as an instruction. Inauguration `0.9.322` had no store of one
-byte for the Mac, the first reason under [What Inauguration could not
-do](#what-inauguration-could-not-do), so the functions wrote words of eight
-bytes and asked for the length rounded up to eight. That ended when `insert`
-was first called by Inuit: the Rust lends exactly the length of the new text,
-and the bytes after it, which belong to whatever comes next in the arena, must
-not be written.
+The room is the length of the new text. Both entry points use `splice` to copy
+the prefix, insertion and suffix with `memcpy`. Empty spans can be null, so
+`splice` skips them. The next byte belongs to the next allocation in the arena.
 
 ### How it is built and checked
 
@@ -199,16 +193,21 @@ is of that generation, and one that is not builds nothing. The release
 number it gives of itself: the installed one still says `0.9.322`.
 
 The crate [`inuit-inaug`](../../crates/inuit-inaug/src/lib.rs) binds the
-libraries to Rust. Each file of `inaug/` is one library, and its binding is a
+libraries to Rust. [Source discovery](../../crates/inuit-inaug/sources.rs) reads
+`inaug/<subsystem>/<name>.in` for both the build and the guest tests. The stem
+must be unique across subsystems: it names the configuration, the archive
+for an import root, and the binding. Moving a file keeps those names stable.
+The binding is a
 file of the same name in `crates/inuit-inaug/src/`, as
 [`edit.rs`](../../crates/inuit-inaug/src/edit.rs) is for this one. The build
 script of the crate links a library into every program that uses the crate and
 sets the configuration `inauguration_<name>` for the file and for every file
 whose functions the library holds; otherwise it links nothing, and a binding
 gives `None`. It lists the bindings itself, so a new piece needs no change to
-any other file. One library cannot call another, and the
-functions of all the libraries need different names, because the tests link
-them into one program.
+any other file. `extern c fn` declares a call to a separately linked library.
+Keep control flow in `.in` and expose only the library operations needed at
+the boundary. A supported source language alone does not guarantee that a
+package will link for a freestanding target.
 
 A file can import another with `import "./name.in";`. The compiler then puts the
 functions of both into the library of the first, which is how the strings of
@@ -219,8 +218,8 @@ linking both would define them twice. The configuration of such a file is set
 when a library that holds it is linked, so its binding gives the functions from
 that library. Two libraries cannot both import one file, because the tests link
 them into one program and the linker would find each function of that file
-twice. When `inaug/number.in` and `inaug/spring.in` both imported
-`inaug/float.in`, the linker of this Mac reported `duplicate symbol
+twice. When `inaug/data/number.in` and `inaug/animation/spring.in` both imported
+`inaug/data/float.in`, the linker of this Mac reported `duplicate symbol
 '_float-keep'`, `'_float-top'` and `'_inuit-float-from-word'`, once in the
 object of each library, and linked the program all the same. So each of the two
 files now makes the number it needs under its own name.
@@ -230,17 +229,17 @@ library to another carries a relocation, as the revision `0ed6b598` was the
 first to write. So the linker may remove a function that nothing uses, and
 every call that remains still ends where it should. A binding declares only
 the functions that Rust calls: 98 across twenty-eight files, including the
-[prediction and confirmation checks](../../inaug/clock.in) for the macOS window
-and [band boundaries](../../inaug/scroll.in) for the software painter.
+[prediction and confirmation checks](../../inaug/animation/clock.in) for the macOS window
+and [band boundaries](../../inaug/scene/scroll.in) for the software painter.
 Each is declared once, by the binding of its file. With `0.9.322` a call was a
 branch to a fixed distance, and every binding had to name every function of
 its library, or the linker removed a function and the calls around it ended in
-other code. The first painter that drew through `inaug/paint.in` alone
+other code. The first painter that drew through `inaug/layout/paint.in` alone
 crashed for that reason, before the compiler changed.
 
 A file can import a file that imports another, and two files at once. Both
-compilers accept it. So `inaug/layout.in` imports `inaug/style.in`, which
-imports `inaug/decimal.in` and `inaug/soft.in`, and the four files are built
+compilers accept it. So `inaug/layout/layout.in` imports `inaug/layout/style.in`, which
+imports `inaug/layout/decimal.in` and `inaug/layout/soft.in`, and the four files are built
 into one library. Two libraries still cannot both import one file.
 
 The build script also sets the configuration `inauguration_bytes` when a linked
@@ -305,11 +304,11 @@ for these tests alone. Neither a program nor the payload links the shim.
 ### The colours moved the same way
 
 The colours of [`color.rs`](../../crates/inuit-core/src/color.rs) are written
-again in [`inaug/color.in`](../../inaug/color.in), bound by
+again in [`inaug/scene/color.in`](../../inaug/scene/color.in), bound by
 [`color.rs`](../../crates/inuit-inaug/src/color.rs) and compared with the Rust
 by [`inauguration-color.rs`](../../crates/inuit-core/tests/inauguration-color.rs).
 
-| Function in `inaug/color.in` | Arguments | Returns |
+| Function in `inaug/scene/color.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-color-rgba` | `red`, `green`, `blue`, `alpha`, each from 0 to 255 | The colour `0xRRGGBBAA`. |
 | `inuit-color-alpha` | `color` | Its alpha channel, from 0 to 255. |
@@ -330,7 +329,7 @@ prints one line and passes.
 ### The working memory moved the same way
 
 The arena of [`scratch.rs`](../../crates/inuit-core/src/scratch.rs) is written
-again in [`inaug/scratch.in`](../../inaug/scratch.in), bound by
+again in [`inaug/data/scratch.in`](../../inaug/data/scratch.in), bound by
 [`scratch.rs`](../../crates/inuit-inaug/src/scratch.rs) and compared with the
 Rust by
 [`inauguration-scratch.rs`](../../crates/inuit-core/tests/inauguration-scratch.rs).
@@ -341,7 +340,7 @@ An arena is three words in memory the caller lends: the address of the first
 byte of the block, the address after its last byte, and the address of the
 first byte not handed out yet.
 
-| Function in `inaug/scratch.in` | Arguments | Returns |
+| Function in `inaug/data/scratch.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-scratch-start` | `arena`, `base`, `len` | 0, after it has made the arena over the `len` bytes at `base`. |
 | `inuit-scratch-used` | `arena` | The bytes handed out so far. |
@@ -367,17 +366,17 @@ line and passes.
 
 The reading of a string in [`json.rs`](../../crates/inuit-core/src/json.rs),
 `Reader::string` and `hex4`, is written again in
-[`inaug/json.in`](../../inaug/json.in), bound by
+[`inaug/data/json.in`](../../inaug/data/json.in), bound by
 [`json.rs`](../../crates/inuit-inaug/src/json.rs) and compared with the Rust by
 [`inauguration-json.rs`](../../crates/inuit-core/tests/inauguration-json.rs).
 The rest of the reader waits for 32-bit floats, which its numbers need.
 
-| Function in `inaug/json.in` | Arguments | Returns |
+| Function in `inaug/data/json.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-json-string` | `source`, `len`, `at`, `arena`, `after`, `out` | 0 for a string, 1 for a fault of the document, 2 for a malformed string, 3 for an arena that is full. |
 
 The function reads the string that opens at the byte `at` of the `len` bytes at
-`source`, in an arena that `inaug/scratch.in` gives. The caller lends two words
+`source`, in an arena that `inaug/data/scratch.in` gives. The caller lends two words
 at `out` and one at `after`.
 
 - It returns 0 for a string: `out[0]` holds its address and `out[1]` its length
@@ -440,10 +439,14 @@ Both tests draw their cases and the answer of the Rust from one module,
 they cannot drift apart. Without the compiler `in`, or on a machine that cannot
 run a program of x86_64, the test of the guest prints one line and passes.
 
-The check of UTF-8 is written twice, as `edit-utf8` in `edit.in` and as
-`json-utf8` in `json.in`. Two libraries cannot share a function: each can hold
-it only by importing the same file, and the tests link both libraries into one
-program, where the function would be defined twice.
+The JSON reader and the raw edit entry call `inuit_valid_utf8`, a single
+[binding to `core::str::from_utf8`](../../crates/inuit-inaug/utf8.rs). After
+validation the editor uses `floor_char_boundary` and `ceil_char_boundary`.
+Password masking counts UTF-16 units with `encode_utf16` without allocating a
+second string. The `.in` code decides where to put the caret and how many
+bullets to draw. Native copies use `memcpy` for disjoint spans and `memmove`
+for list items and address pieces. The guest links the compiler builtins for
+these calls, so it needs neither libc nor an allocator.
 
 ```sh
 cargo test -p inuit-core --test inauguration-json -j 2 -- --nocapture
@@ -454,12 +457,12 @@ cargo test -p inuit-abi --test inauguration-json-guest -j 2 -- --nocapture
 
 A program on a phone reports a key by its name, as in `{"key":"cmd+a"}`. The
 two tables of names in [`keys.rs`](../../crates/inuit-abi/src/keys.rs), the
-first part of `inuit_key`, are written again in [`inaug/keys.in`](../../inaug/keys.in), bound by
+first part of `inuit_key`, are written again in [`inaug/input/keys.in`](../../inaug/input/keys.in), bound by
 [`keys.rs`](../../crates/inuit-inaug/src/keys.rs) and compared with the Rust by
 [`inauguration-key-names.rs`](../../crates/inuit-abi/tests/inauguration-key-names.rs).
 The rest of `inuit_key` is still Rust.
 
-| Function in `inaug/keys.in` | Arguments | Returns |
+| Function in `inaug/input/keys.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-key-place` | `code`, `out`, `room` | The length of the name of the key with a usage code `code` of a keyboard, or 0 when it has none. |
 | `inuit-key-modifier` | `code`, `out`, `room` | The length of the name of the key with the usage code `code` when it modifies others, or 0. |
@@ -509,12 +512,12 @@ dots, and a step is a name, a name with a position in brackets, or a position on
 its own after a dot, as in `items.0`. `parse_step` and `is_path` of
 [`lower.rs`](../../crates/inuit-core/src/lower.rs), with the two functions they
 are made of, `numeric_step` and `is_name`, are written again in
-[`inaug/binding.in`](../../inaug/binding.in), bound by
+[`inaug/data/binding.in`](../../inaug/data/binding.in), bound by
 [`binding.rs`](../../crates/inuit-inaug/src/binding.rs) and compared with the
 Rust by [`inauguration-binding.rs`](../../crates/inuit-core/tests/inauguration-binding.rs).
 The rest of the lowering waits for 32-bit floats.
 
-| Function in `inaug/binding.in` | Arguments | Returns |
+| Function in `inaug/data/binding.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-binding-parse-step` | `text`, `len`, `name-len`, `position` | 0 when the step is not an address, 1 for a name, 2 for a name with a position in brackets, 3 for a position on its own. |
 | `inuit-binding-is-path` | `text`, `len` | 1 when the text is a plain path, and 0 otherwise. |
@@ -576,11 +579,11 @@ A binding such as `rows.1` names an item of a list, and a node that has no
 name of its own takes one from the loop that reads it, as `rows[1].#0` does.
 Four functions of [`lower.rs`](../../crates/inuit-core/src/lower.rs) write these
 addresses: `decimal`, `concat`, `item_address` and `unnamed`. They are written
-again in [`inaug/address.in`](../../inaug/address.in), bound by
+again in [`inaug/data/address.in`](../../inaug/data/address.in), bound by
 [`address.rs`](../../crates/inuit-inaug/src/address.rs) and compared with the
 Rust by [`inauguration-address.rs`](../../crates/inuit-core/tests/inauguration-address.rs).
 
-| Function in `inaug/address.in` | Arguments | What it writes |
+| Function in `inaug/data/address.in` | Arguments | What it writes |
 | --- | --- | --- |
 | `inuit-address-decimal` | `arena`, `value`, `out` | The value as text. |
 | `inuit-address-concat` | `arena`, `parts`, `count`, `out` | The `count` pieces of text at `parts`, each given by its address and its length, joined into one. |
@@ -594,7 +597,7 @@ arena then holds the same bytes as it holds after the Rust, on every path: what
 the Rust wrote before it found the arena too small is written too.
 
 The file takes bytes from the arena with a function of its own and does not
-import `inaug/scratch.in`. Two libraries cannot both hold the functions of one
+import `inaug/data/scratch.in`. Two libraries cannot both hold the functions of one
 file: the tests link them into one program, and when this file imported the
 arena the linker found each of its functions twice, once in the library of the
 strings of JSON and once here. A number of 64 bits without a sign is also
@@ -647,11 +650,11 @@ character of one, two or three bytes is one unit, and a character of four bytes
 is two. The caret is placed among the bullets so that it is drawn where it
 stands in the text itself. `hidden_text` and `caret_in_hidden` of
 [`lower.rs`](../../crates/inuit-core/src/lower.rs) are written again in
-[`inaug/mask.in`](../../inaug/mask.in), bound by
+[`inaug/input/mask.in`](../../inaug/input/mask.in), bound by
 [`mask.rs`](../../crates/inuit-inaug/src/mask.rs) and compared with the Rust by
 [`inauguration-mask.rs`](../../crates/inuit-core/tests/inauguration-mask.rs).
 
-| Function in `inaug/mask.in` | Arguments | Returns |
+| Function in `inaug/input/mask.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-mask-text` | `arena`, `text`, `len`, `out` | 0 with the address of the bullets in `out[0]` and their length in `out[1]`, or 3 with 0 and the size the arena needed. |
 | `inuit-mask-caret` | `text`, `len`, `caret`, `anchor`, `marked`, `start`, `end`, `out` | 0, after writing the new caret and anchor to `out[0]` and `out[1]`, and, when `marked` is not 0, the new range to `out[2]` and `out[3]`. |
@@ -709,7 +712,7 @@ cargo test -p inuit-abi --test inauguration-mask-guest -j 2 -- --nocapture
 
 A reader keeps the items of a list in a list that grows while it reads them.
 `ScratchVec` of [`scratch.rs`](../../crates/inuit-core/src/scratch.rs) is written
-again in [`inaug/list.in`](../../inaug/list.in), bound by
+again in [`inaug/data/list.in`](../../inaug/data/list.in), bound by
 [`list.rs`](../../crates/inuit-inaug/src/list.rs) and compared with the Rust by
 [`inauguration-list.rs`](../../crates/inuit-core/tests/inauguration-list.rs).
 
@@ -721,7 +724,7 @@ A list is five words in memory the caller lends:
 - the size of one item in bytes;
 - the alignment of one item.
 
-| Function in `inaug/list.in` | Arguments | Returns |
+| Function in `inaug/data/list.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-list-open` | `arena`, `list`, `count`, `size`, `align`, `needed` | 0 after it has opened a list with room for `count` items, or 3. |
 | `inuit-list-push` | `arena`, `list`, `value`, `needed` | 0 after it has appended the item whose bytes are at `value`, or 3. |
@@ -796,12 +799,12 @@ for each digit after them and for the power of ten the number names. Inauguratio
 has no arithmetic for numbers with a fraction that a guest without vector
 registers can run. So the three operations the reader needs are written in
 Inauguration on the bits of the number, with whole numbers only, in
-[`inaug/float.in`](../../inaug/float.in), bound by
+[`inaug/data/float.in`](../../inaug/data/float.in), bound by
 [`float.rs`](../../crates/inuit-inaug/src/float.rs) and compared with the Rust
 by [`inauguration-float.rs`](../../crates/inuit-core/tests/inauguration-float.rs).
 The reader itself stays Rust until the rest of it can move.
 
-| Function in `inaug/float.in` | Arguments | Returns |
+| Function in `inaug/data/float.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-float-from-word` | `word` | The bits of the number of 64 bits nearest to the whole number `word`. |
 | `inuit-float-times-ten` | `bits` | The bits of ten times the number. |
@@ -870,7 +873,7 @@ A rectangle in [`math.rs`](../../crates/inuit-core/src/math.rs) is four numbers
 of 32 bits: the top left corner and the size. The functions of that file,
 `clamp`, `floor`, `ceil`, `round` and `sqrt`, and what a rectangle does with
 its edges, with a point and with another rectangle, are written again in
-[`inaug/math.in`](../../inaug/math.in), bound by
+[`inaug/scene/math.in`](../../inaug/scene/math.in), bound by
 [`math.rs`](../../crates/inuit-inaug/src/math.rs) and compared with the Rust by
 [`inauguration-math.rs`](../../crates/inuit-core/tests/inauguration-math.rs).
 
@@ -897,7 +900,7 @@ way a compiler passes a number of 32 bits through C: it needs only the type
 C in a register of floats, and nothing calls those functions any more. A
 rectangle comes out in four words of eight bytes.
 
-| Function in `inaug/math.in` | Takes | Gives |
+| Function in `inaug/scene/math.in` | Takes | Gives |
 | --- | --- | --- |
 | `inuit-math-clamp` | a value, a lower and a higher bound | The value between the two bounds. A NaN comes back as it is. |
 | `inuit-math-floor` | a value | The largest whole number not greater than it. |
@@ -982,8 +985,8 @@ cargo test -p inuit-abi --test inauguration-math-guest -j 2 -- --nocapture
 A guest edits a field through `inuit_edit`, which
 [`inuit-abi`](../../crates/inuit-abi/src/lib.rs) gives. It takes a request and a
 report as pointers and returns a code. It is written again in
-[`inaug/edit.in`](../../inaug/edit.in) as `inuit-edit-entry`, in the same file
-and the same library as the editing, because a library cannot call another. The
+[`inaug/input/edit.in`](../../inaug/input/edit.in) as `inuit-edit-entry`, in the same file
+and the same library as the editing. The
 Rust entry stays and Inuit still uses it.
 
 The entry gives what `inuit_edit` gives, in the same order. It refuses a null
@@ -1017,10 +1020,13 @@ Both tests draw their cases and the answer of the Rust from one module,
 [`edit_entry.rs`](../../crates/inuit-abi/tests/common/edit_entry.rs), so they
 cannot drift apart.
 
-**How the code of the guest runs on this Mac.** The compiler writes one object
-for the guest's target, with no relocation and no address to repair. A harness,
+**How the code of the guest runs on this Mac.** Install the Rust target with
+`rustup target add x86_64-unknown-none`. The [comparison driver](../../crates/inuit-abi/tests/common/guest.rs)
+links the Inauguration object with the same Rust core bindings and compiler
+builtins as the payload. Its [linker script](../../crates/inuit-abi/tests/guest/runtime.ld)
+keeps code and read-only tables together and rejects runtime state. A harness,
 [`harness.c`](../../crates/inuit-abi/tests/guest/harness.c), is a program in C
-built for x86_64. It copies the code of that object into memory that can be
+built for x86_64. It copies the linked section into memory that can be
 read, written and run, finds a function in the table of symbols, and calls it as
 C does. This Mac runs the harness through Rosetta, so the bytes that run are the
 bytes the guest runs. The same harness compares the editing itself in the code
@@ -1042,7 +1048,7 @@ A screen is a list of records, and each is drawn over the ones before it. At
 the end of `build` in [`inuit-scene`](../../crates/inuit-scene/src/lib.rs),
 `compact` in [`hidden.rs`](../../crates/inuit-scene/src/hidden.rs) takes out
 the records that a later solid rectangle overwrites. It is written again in
-[`inaug/hidden.in`](../../inaug/hidden.in), bound by
+[`inaug/scene/hidden.in`](../../inaug/scene/hidden.in), bound by
 [`hidden.rs`](../../crates/inuit-inaug/src/hidden.rs) and compared with the
 Rust by
 [`inauguration-hidden.rs`](../../crates/inuit-scene/tests/inauguration-hidden.rs).
@@ -1119,7 +1125,7 @@ value in square brackets, as `leading-[1.5]`, `border-[3px]` and `rounded-[4px]`
 `leading`, `border_width` and `rounding`. The reader gives the number of 32
 bits nearest to the value the digits name and, halfway between two, the one
 whose last bit is 0. It is written again in
-[`inaug/decimal.in`](../../inaug/decimal.in) as `inuit-decimal-read`, bound by
+[`inaug/layout/decimal.in`](../../inaug/layout/decimal.in) as `inuit-decimal-read`, bound by
 [`decimal.rs`](../../crates/inuit-inaug/src/decimal.rs) and compared with the
 Rust by
 [`inauguration-decimal.rs`](../../crates/inuit-core/tests/inauguration-decimal.rs).
@@ -1250,8 +1256,8 @@ Three class names of a style in
 `leading-5` or `leading-[1.5]`, `border`, as `border-t-2` or `border-[3px]`, and
 `rounding`, as `rounded-lg` or `rounded-[4.5px]`. The functions `leading`,
 `border_width`, `border` and `rounding` read them. They are written again in
-[`inaug/style.in`](../../inaug/style.in), which imports
-[`inaug/decimal.in`](../../inaug/decimal.in) for the number in square brackets.
+[`inaug/layout/style.in`](../../inaug/layout/style.in), which imports
+[`inaug/layout/decimal.in`](../../inaug/layout/decimal.in) for the number in square brackets.
 They are bound by [`style.rs`](../../crates/inuit-inaug/src/style.rs) and
 compared with the Rust by
 [`inauguration-style.rs`](../../crates/inuit-core/tests/inauguration-style.rs).
@@ -1262,7 +1268,7 @@ by sixteen for one in `rem`, and by the scale of the screen for the gaps of a
 stack. So the file builds with the compiler installed on this Mac and a guest
 can run it. Inuit reads its classes through it when its library is linked.
 
-| Function in `inaug/style.in` | Gives 1, with | Gives 0 when |
+| Function in `inaug/layout/style.in` | Gives 1, with | Gives 0 when |
 | --- | --- | --- |
 | `inuit-style-leading` | `out[0]` 1 for a number of points and 2 for a multiple of the size of the font, and `out[1]` the 32 bits of the number. | The class does not begin with `leading-`, or what follows names nothing and is not a decimal the Rust reads, or the number is not finite. |
 | `inuit-style-border-width` | `out[0]` the 32 bits of a width in points: nothing, `0`, `2`, `4` or `8`, or a decimal in square brackets, with `px` allowed, that is finite and not below zero. | For any other text. |
@@ -1277,7 +1283,7 @@ nothing outside `out` and `work`.
 Two more readers live in the same file, because they stand on the reader of
 decimals and on the arithmetic in software, which the file imports.
 
-| Function in `inaug/style.in` | Takes | Gives 1, with |
+| Function in `inaug/layout/style.in` | Takes | Gives 1, with |
 | --- | --- | --- |
 | `inuit-style-gap-points` | the token of a class that names a gap, as `4`, `px`, `[1.5rem]` or `[2px]` | `out[0]` the 32 bits of the gap in points. A number in `rem` is sixteen times a number of points, and one without a unit is four times. |
 | `inuit-style-stack-gaps` | the classes of a node as `count` pairs of words, an address and a length, and the spacing of the node and the scale of the screen as bits | `out[0]` the gap across the main axis and `out[1]` the gap along it. A class that begins with `gap-` names both, and one that begins with `gap-x-` or `gap-y-` names one. |
@@ -1317,7 +1323,7 @@ checked](#how-it-is-built-and-checked) says.
 **In the code of the guest.** The same cases are given to
 [`inauguration-style-guest.rs`](../../crates/inuit-abi/tests/inauguration-style-guest.rs)
 in `inuit-abi`, which compares them as the compiler writes them for
-`x86_64-unknown-none`. `inaug/style.in` and `inaug/decimal.in` are compiled into
+`x86_64-unknown-none`. `inaug/layout/style.in` and `inaug/layout/decimal.in` are compiled into
 one object, with the installed compiler and with the newer one. The harness
 reads a case of this piece in its kind 17: it lends a reader the class, two
 words and 40 words of work, and compares whether the class is read and every
@@ -1338,7 +1344,7 @@ library. `inuit-core` reads a leading, a border and a radius through
 `leading_through`, `border_through` and `rounding_through` in `lower.rs`, and
 `inuit-layout` reads the gaps of a stack through `stack_gaps_through`. The Rust
 functions stay as they are, as the measure and as the way when nothing is
-linked. A reader of `inaug/style.in` reads a class one byte at a time with
+linked. A reader of `inaug/layout/style.in` reads a class one byte at a time with
 `load8`, so the binding lends the class as it is and nothing beyond its bytes
 is read. A node with more than 48 classes, or a number that needs more than
 eight words of room, is read by the Rust, which gives the same answer. The
@@ -1352,14 +1358,14 @@ numbers of 32 bits, and a guest without vector registers has no instruction
 for them. So the sum, the difference, the product, the quotient, the square
 root, the larger and
 the smaller of two numbers are written again in
-[`inaug/soft.in`](../../inaug/soft.in), on the bits of the numbers and with
+[`inaug/layout/soft.in`](../../inaug/layout/soft.in), on the bits of the numbers and with
 whole numbers alone, bound by
 [`soft.rs`](../../crates/inuit-inaug/src/soft.rs) and compared with the Rust by
 [`inauguration-soft.rs`](../../crates/inuit-core/tests/inauguration-soft.rs).
 The file builds with the compiler installed on this Mac and a guest can run it.
 Inuit still computes with the instructions of the machine.
 
-| Function in `inaug/soft.in` | Takes the bits of | Gives the bits of |
+| Function in `inaug/layout/soft.in` | Takes the bits of | Gives the bits of |
 | --- | --- | --- |
 | `inuit-soft-add` | two numbers | Their sum, as `+` gives it in the Rust. |
 | `inuit-soft-take` | two numbers | The first less the second, as `-` gives it. |
@@ -1437,19 +1443,19 @@ cargo test -p inuit-abi --test inauguration-soft-guest -j 2 -- --nocapture
 Nine functions of [`inuit-layout`](../../crates/inuit-layout/src/lib.rs) work
 on numbers alone: `fixed`, `sized`, `along`, `across`, `width_of`, `height_of`,
 `limit_of`, `gaps` and `clipped`. They are written again in
-[`inaug/layout.in`](../../inaug/layout.in), bound by
+[`inaug/layout/layout.in`](../../inaug/layout/layout.in), bound by
 [`layout.rs`](../../crates/inuit-inaug/src/layout.rs) and compared with the
 Rust by
 [`inauguration-layout.rs`](../../crates/inuit-layout/tests/inauguration-layout.rs).
 They add, compare and take numbers of 32 bits, which they do with
-[`inaug/soft.in`](../../inaug/soft.in). Every argument and every result is a
+[`inaug/layout/soft.in`](../../inaug/layout/soft.in). Every argument and every result is a
 whole number, so the file builds with the compiler installed on this Mac and a
 guest can run it. `gaps` is the one that takes from the count in a number of 32
-bits: the count is made a number of 32 bits with `inaug/soft.in` and one is
+bits: the count is made a number of 32 bits with `inaug/layout/soft.in` and one is
 taken from it in one operation, as the Rust does. Inuit lays out its screens
 through them when their library is linked.
 
-| Function in `inaug/layout.in` | Takes | Gives |
+| Function in `inaug/layout/layout.in` | Takes | Gives |
 | --- | --- | --- |
 | `inuit-layout-fixed` | a size as a kind and the bits of a number | 1 with the bits of the number for a number of points, and 0 for any other size. |
 | `inuit-layout-sized` | the size a node names, a size the caller fixed, a limit and the size of the content | The size of the node along one axis. |
@@ -1522,7 +1528,7 @@ linked.
 
 ### PNG Up rows
 
-[`inuit-png-up`](../../inaug/png.in) restores each filtered byte by adding
+[`inuit-png-up`](../../inaug/image/png.in) restores each filtered byte by adding
 the byte directly above it in the same pass, modulo 256. It adds the low seven
 bits of eight lanes together, then restores each high bit with XOR. No carry
 reaches a neighbour. The first row has no predecessor. The [decoder tests](../../crates/inuit-image/src/png.rs)
@@ -1552,7 +1558,7 @@ number, ink, pixel window and storage. Place the page at that number alongside
 the glyph masks and keep its bytes alive until drawing finishes. A changed mask
 needs a new page identity in a retained frame. No record or guest ABI changes.
 
-[`path.in`](../../inaug/path.in) reads moves, lines, quadratic and cubic curves
+[`path.in`](../../inaug/scene/path.in) reads moves, lines, quadratic and cubic curves
 and closes. Start each contour with a move. Nonzero and even-odd fills close
 open contours. Strokes have round caps and joins and only close explicitly.
 Coordinates and stroke radii use quarter device pixels. The rasterizer samples
@@ -1582,7 +1588,7 @@ device limit still applies. The reader accepts at most 131072 bytes after the
 prefix and 4096 commands. The image uses the foreground colour and nonzero
 fill. Stroke and even-odd options remain scene-only.
 
-[`inuit-path-scale`](../../inaug/path.in) scales all six coordinates in one
+[`inuit-path-scale`](../../inaug/scene/path.in) scales all six coordinates in one
 call per command. The [guest comparison](../../crates/inuit-abi/tests/inauguration-path-reader-guest.rs)
 checks the command words against the Rust fallback at signed half ties,
 adjacent fractional scales and the device limit. Invalid scales fail even
@@ -1596,7 +1602,7 @@ changing the image box.
 
 ### Reader identity
 
-[`reader.in`](../../inaug/reader.in) marks both sides of a duplicate key and
+[`reader.in`](../../inaug/accessibility/reader.in) marks both sides of a duplicate key and
 decides whether a matching action survives a data change. The [host](../../crates/inuit/src/reader.rs)
 supplies the first sibling index of each typed key, including siblings that
 drew nothing. It keeps handles only for the current tree. [The tests](../../crates/inuit/tests/accessibility.rs#L68-L119)
@@ -1604,7 +1610,7 @@ cover reordered, replaced and nested rows.
 
 ### Viewport visibility
 
-[`viewport.in`](../../inaug/viewport.in) imports `edge.in` for its float helpers
+[`viewport.in`](../../inaug/scene/viewport.in) imports `edge.in` for its float helpers
 and, through it, `math.in` for rectangle intersection. The scene uses the same
 tests when reserving records and when drawing. `inuit-scene-offscreen` expands
 the viewport for focus, overhang and shadow. `inuit-scene-visible` intersects
@@ -1623,16 +1629,16 @@ Three functions of [`inuit-scene`](../../crates/inuit-scene/src/lib.rs) work on
 numbers alone. `place` puts a picture into a box the way its class says:
 stretched to the box, enlarged until the box is covered, or shrunk until it
 fits. `ring_count` and `even` say how many rings a border of four widths draws.
-They are written again in [`inaug/fit.in`](../../inaug/fit.in), bound by
+They are written again in [`inaug/layout/fit.in`](../../inaug/layout/fit.in), bound by
 [`fit.rs`](../../crates/inuit-inaug/src/fit.rs) and compared with the Rust by
 [`inauguration-fit.rs`](../../crates/inuit-scene/tests/inauguration-fit.rs).
 `place` divides, multiplies and compares lengths, which it does with the
-arithmetic in software. The file imports `inaug/layout.in` and through it every
+arithmetic in software. The file imports `inaug/layout/layout.in` and through it every
 other file written with whole numbers alone, so its library holds them all and
 every test written with whole numbers links it. A guest can run it. Inuit still
 places its pictures with the Rust.
 
-| Function in `inaug/fit.in` | Takes | Gives |
+| Function in `inaug/layout/fit.in` | Takes | Gives |
 | --- | --- | --- |
 | `inuit-scene-even` | four widths as bits | 1 when they are the same, and 0. |
 | `inuit-scene-ring-count` | four widths as bits | 1 when they are the same, and otherwise how many are above zero. |
@@ -1681,12 +1687,12 @@ the software path of a screen needs to draw a rounded edge. `distance` says how
 far a point lies from the edge of a rounded rectangle, negative inside it and
 positive outside it. `coverage` says how much of a pixel a surface covers at
 that distance, from 0 to 255. They are written again in
-[`inaug/paint.in`](../../inaug/paint.in), bound by
+[`inaug/layout/paint.in`](../../inaug/layout/paint.in), bound by
 [`paint.rs`](../../crates/inuit-inaug/src/paint.rs) and compared with the Rust
 by
 [`inauguration-paint.rs`](../../crates/inuit-soft/tests/inauguration-paint.rs).
 They add, take, multiply, divide and compare numbers of 32 bits, and take a
-square root, all with [`inaug/soft.in`](../../inaug/soft.in). So everything is
+square root, all with [`inaug/layout/soft.in`](../../inaug/layout/soft.in). So everything is
 a whole number: the file builds with the compiler installed on this Mac, and a
 guest without a graphics processor can run it. When the build has linked their
 library and numbers are computed in software, the painter draws the edge of
@@ -1697,7 +1703,7 @@ the painter draws through the Rust, because of the cost below, until
 Inauguration computes with such numbers. The Rust functions stay as they are,
 as the measure of the part.
 
-| Function in `inaug/paint.in` | Takes | Gives |
+| Function in `inaug/layout/paint.in` | Takes | Gives |
 | --- | --- | --- |
 | `inuit-paint-distance` | a point, a rectangle and the radius of each corner, as bits of numbers | The bits of the distance of the point from the edge, in `out[0]`. |
 | `inuit-paint-coverage` | a distance from an edge, as bits | How much of a pixel is covered, from 0 to 255, in `out[0]`. |
@@ -1709,7 +1715,7 @@ It uses the `sqrt` of `inuit_core::math`: three steps of Newton's method after
 a first estimate taken from the bits of the number. The port uses the same
 estimate, written with the arithmetic in software. With the exact root instead
 the port differed from the Rust by one step on its first rectangle. The exact
-root is `inuit-soft-root` in `inaug/soft.in`.
+root is `inuit-soft-root` in `inaug/layout/soft.in`.
 
 **How it is checked.** The Rust's own functions are the measure. The cases are
 in [`paint.rs`](../../crates/inuit-soft/tests/common/paint.rs): the numbers at
@@ -1752,10 +1758,10 @@ cargo run --release -p inuit --example bench
 ### The edge of a rounded rectangle in numbers of 32 bits
 
 The same two functions are written again in
-[`inaug/edge.in`](../../inaug/edge.in), with the type `f32` as the Rust has
+[`inaug/scene/edge.in`](../../inaug/scene/edge.in), with the type `f32` as the Rust has
 it: `inuit-edge-distance` and `inuit-edge-coverage`, bound by
 [`edge.rs`](../../crates/inuit-inaug/src/edge.rs). They take and give numbers
-of 32 bits through C. The square root is `inuit-math-sqrt` of `inaug/math.in`,
+of 32 bits through C. The square root is `inuit-math-sqrt` of `inaug/scene/math.in`,
 which the file imports: the estimate of Inuit and not the exact root, as the
 Rust uses.
 
@@ -1796,14 +1802,14 @@ through the Rust over 40 frames. Through Inauguration in whole numbers it took
 18,594 µs at its shortest and 21,184 µs at its median, and through Inauguration
 in numbers of 32 bits 5,514 µs and 7,019 µs. The three ways gave the same
 pixels. One distance costs about 350 ns and one coverage about 9 ns through
-`inaug/edge.in`, where the Rust takes 1.3 ns and 0.7 ns. In the code of the
+`inaug/scene/edge.in`, where the Rust takes 1.3 ns and 0.7 ns. In the code of the
 guest, which computes every number in software, one distance costs about
 5,800 ns in numbers of 32 bits and about 4,000 ns in whole numbers under
 Rosetta, and one coverage about 390 ns and about 550 ns.
 
 So the painter draws through the Rust on a processor with numbers of 32 bits,
 as it did: through Inauguration in numbers of 32 bits the painting of a frame
-would take from five to seven times longer. In a guest it draws through `inaug/paint.in` in
+would take from five to seven times longer. In a guest it draws through `inaug/layout/paint.in` in
 whole numbers, where the distance costs less. A test can ask for the painter
 in numbers of 32 bits with [`inuit_inaug::choose`](../../crates/inuit-inaug/src/lib.rs)
 and `Way::Numbers`, and
@@ -1823,37 +1829,37 @@ again in Inauguration and compared with the Rust, as the sections above say.
 Until this step only the tests called them. Since it, Inuit calls each of them
 where it called the Rust, when the build has linked its library:
 
-- A colour is read from its text through `inaug/color.in`, wherever a style, a
+- A colour is read from its text through `inaug/scene/color.in`, wherever a style, a
   class of a shadow or the colour of a placeholder names one. `rgba` and
   `alpha`, which take a colour apart and make one, stay in the Rust: a call
   through C for each would cost more than the arithmetic itself.
 - A step of a binding is read, and a binding is told to be a plain path,
-  through `inaug/binding.in`.
+  through `inaug/data/binding.in`.
 - The name of a node, the address of an item of a list and the path of a node
-  are written through `inaug/address.in`. A join of more than eight pieces of
+  are written through `inaug/data/address.in`. A join of more than eight pieces of
   text stays in the Rust, because the function of Inauguration takes eight.
 - The hidden text of a field, and the caret among its marks, come through
-  `inaug/mask.in`.
-- A string of JSON is read through `inaug/json.in`. The arena it is read into
-  is lent through `inaug/scratch.in`: every `alloc` and every `reset_to` of a
+  `inaug/input/mask.in`.
+- A string of JSON is read through `inaug/data/json.in`. The arena it is read into
+  is lent through `inaug/data/scratch.in`: every `alloc` and every `reset_to` of a
   [`Scratch`](../../crates/inuit-core/src/scratch.rs) calls the code of
   Inauguration. So `Scratch` has the layout of C, with its base, its end and
-  its next free byte in a row, which is the order in which `inaug/scratch.in`
+  its next free byte in a row, which is the order in which `inaug/data/scratch.in`
   takes an arena. The list that grows in an arena keeps its `push` in the
   Rust, since one call through C for every value pushed would cost more than
   the push.
-- The new text of a field is written through `inaug/edit.in`. `insert`,
+- The new text of a field is written through `inaug/input/edit.in`. `insert`,
   `delete_backward`, `delete_forward` and `delete_grapheme` all end in one
   function of the Rust, which now lends `inuit-edit-insert` the range to
   replace and the text to put in its place. `boundary`, `move_caret` and
   `select_all` stay in the Rust, for the reason that `rgba` does.
-- The end of a number of JSON is computed through `inaug/number.in`, as
+- The end of a number of JSON is computed through `inaug/data/number.in`, as
   [its section](#the-end-of-a-number-of-json-moved-with-numbers-of-64-bits)
   says.
 
 In `inuit-layout` the children of a stack are shrunk through
-[`inaug/shrink.in`](../../inaug/shrink.in) and in `inuit-anim` a spring is
-sampled through [`inaug/spring.in`](../../inaug/spring.in). Their sections
+[`inaug/layout/shrink.in`](../../inaug/layout/shrink.in) and in `inuit-anim` a spring is
+sampled through [`inaug/animation/spring.in`](../../inaug/animation/spring.in). Their sections
 follow.
 
 **How a call is written.** The crate `inuit-inaug` gives the functions of a
@@ -1896,7 +1902,7 @@ The reader of JSON keeps the first digits of a number as a whole number, the
 mantissa, and the place of its point as a power of ten, the scale. Its last
 step makes a number of the mantissa and multiplies or divides it by ten as
 many times as the scale says, at most four hundred. That step is written again
-in [`inaug/number.in`](../../inaug/number.in) with numbers of 64 bits, each
+in [`inaug/data/number.in`](../../inaug/data/number.in) with numbers of 64 bits, each
 step being one operation as it is in the Rust. So every result is the bit the
 Rust gives on a processor that computes with such numbers as this one does.
 
@@ -1916,11 +1922,11 @@ between two, to the one whose last bit is 0. A shift of a word of 64 bits moves
 its sign down, as it does in the Rust for a number with a sign, so the upper
 half is masked first. Without the mask, `2^63` became `-2^62`.
 
-[`inaug/float.in`](../../inaug/float.in) makes the same number with whole
+[`inaug/data/float.in`](../../inaug/data/float.in) makes the same number with whole
 numbers alone, for a target that has no instruction for a number of 64 bits.
 It costs much more on a desktop, so the reader does not call it there. Two
 libraries cannot both import one file, since the tests link them into one
-program, so `inaug/number.in` and `inaug/spring.in` each make the conversion
+program, so `inaug/data/number.in` and `inaug/animation/spring.in` each make the conversion
 under their own name.
 
 Both functions use `to_bits` and `f64_from_bits` on a number of 64 bits, which
@@ -1961,7 +1967,7 @@ the others again. `shrink_children` of
 [`inuit-layout`](../../crates/inuit-layout/src/lib.rs) does this in numbers of 64
 bits, so that a large factor times a size stays finite, and keeps the sizes as
 numbers of 32 bits. It is written again in
-[`inaug/shrink.in`](../../inaug/shrink.in).
+[`inaug/layout/shrink.in`](../../inaug/layout/shrink.in).
 
 `inuit-layout-shrink` takes the children as `count` triples of words: the size
 of a child along the main axis, its minimum and its factor, each as the 32 bits
@@ -1996,7 +2002,7 @@ for them, the Rust shrinks the children.
 `sqrt`, `decay` and `sin_cos` of
 [`inuit-anim`](../../crates/inuit-anim/src/math.rs), and the arithmetic of
 `Spring::physical`, `Spring::duration`, `Spring::basis` and `Slot::sample`, are written again in
-[`inaug/spring.in`](../../inaug/spring.in) with numbers of 64 bits, each step
+[`inaug/animation/spring.in`](../../inaug/animation/spring.in) with numbers of 64 bits, each step
 being one operation as it is in the Rust. Every number comes and goes as the
 64 bits of a whole number, in a register of whole numbers.
 
@@ -2076,15 +2082,15 @@ library, Inuit calls it where it called the Rust:
   says. Five of these are written with whole numbers alone: the colours, the
   steps of a binding, the addresses, the hidden text and the editing.
 - `inuit-core` reads a leading, a border and a radius through
-  `inaug/style.in`, and `inuit-layout` reads the gaps of a stack through it.
-- `inuit-layout` uses the nine small helpers of `inaug/layout.in` and shrinks
-  the children of a stack through `inaug/shrink.in`.
-- `inuit-anim` samples its springs through `inaug/spring.in`.
+  `inaug/layout/style.in`, and `inuit-layout` reads the gaps of a stack through it.
+- `inuit-layout` uses the nine small helpers of `inaug/layout/layout.in` and shrinks
+  the children of a stack through `inaug/layout/shrink.in`.
+- `inuit-anim` samples its springs through `inaug/animation/spring.in`.
 - `inuit-scene` places a picture and counts the rings of a border through
-  `inaug/fit.in`.
-- `inuit-soft` draws the edge of a rounded rectangle through `inaug/paint.in`
+  `inaug/layout/fit.in`.
+- `inuit-soft` draws the edge of a rounded rectangle through `inaug/layout/paint.in`
   where numbers are computed in software, which is the guest.
-- The arithmetic in software, `inaug/soft.in`, is called by the four others.
+- The arithmetic in software, `inaug/layout/soft.in`, is called by the four others.
 
 The Rust of every part stays where it is. It is the measure of the comparison
 of that part, and it is called when the build has linked nothing.
@@ -2098,14 +2104,14 @@ iOS, a device with iOS and Android are such targets today: for them the
 compiler answers `native-target-not-implemented`, so Inuit draws with the Rust
 there, as it does on a machine without the compiler.
 
-**How a class is lent.** A reader of `inaug/style.in` reads a class one byte
+**How a class is lent.** A reader of `inaug/layout/style.in` reads a class one byte
 at a time with `load8`. So the binding lends the class as it is, and nothing
 beyond its bytes is read, wherever the class ends.
 
 **Pictures.** [`crates/inuit/tests/drawn_both_ways.rs`](../../crates/inuit/tests/drawn_both_ways.rs)
 draws every screen under `examples/` three times in one program: through the
 Rust; through Inauguration everywhere, as a guest draws, with the edge of a
-rounded rectangle in whole numbers; and, where `inaug/edge.in` is linked,
+rounded rectangle in whole numbers; and, where `inaug/scene/edge.in` is linked,
 through Inauguration with that edge in numbers of 32 bits. The records, as
 sixteen words each, and every pixel of the software path are the same in the
 three ways. On a Mac with a graphics device that has Metal, every pixel of
@@ -2141,7 +2147,7 @@ that held them. The tests of the checker are in
 and the seven checks that `main` once made at every build are among them, so a
 build of the payload checks the image alone. The bindings in Rust are not read for this, since they name only the
 functions that Rust calls: by them an image that lost `soft-width` passed,
-although `inaug/soft.in` defines it. The checker reads what the build wrote from the one
+although `inaug/layout/soft.in` defines it. The checker reads what the build wrote from the one
 folder that cargo names for the build script of `inuit-inaug` in its message
 `build-script-executed`, since a build may keep the folder of an older build
 beside it and the newest report is not always the one of the libraries just
@@ -2153,9 +2159,9 @@ symbol, because the compiler writes none in these objects. Built on `3c27024`
 with these repairs, the compiler at `60f62d6d` and rustc 1.98.1, the payload
 with the code of all eighteen files is 1,449,064 bytes, has 1,700 fixups, and
 holds 168 functions that the objects define. Before, when the bindings in Rust
-were counted, the manifest said 73. With `inaug/edge.in` in it too, the payload
+were counted, the manifest said 73. With `inaug/scene/edge.in` in it too, the payload
 holds nineteen files and 180 functions, and is 1,468,936 bytes with 1,702
-fixups. With `inaug/number.in`, `inaug/shrink.in` and `inaug/spring.in` in it
+fixups. With `inaug/data/number.in`, `inaug/layout/shrink.in` and `inaug/animation/spring.in` in it
 too, built on `de57573` with the work of this step, it holds twenty-two files
 and 198 functions, and is 1,557,648 bytes with 1,728 fixups. Two helpers that
 nothing needed were removed since, and it holds 197 functions in 1,557,376
@@ -2422,11 +2428,11 @@ Each ends with `"success": false` and the reason code `verify-unresolved-symbol`
 type `f32` has both.
 
 The compiler at `60f62d6d` has both for a number of 64 bits.
-[`inaug/spring.in`](../../inaug/spring.in) and
-[`inaug/number.in`](../../inaug/number.in) are built with them and pass their
+[`inaug/animation/spring.in`](../../inaug/animation/spring.in) and
+[`inaug/data/number.in`](../../inaug/data/number.in) are built with them and pass their
 comparisons on this Mac and in the code of the guest. So the arithmetic of the
 springs no longer stays in the Rust, and Inuit samples its springs through
-[`inaug/spring.in`](#the-arithmetic-of-the-springs-moved).
+[`inaug/animation/spring.in`](#the-arithmetic-of-the-springs-moved).
 
 A number made from a word that was just loaded is still refused, for 64 bits
 as for 32. This is the smallest example:
@@ -2469,9 +2475,9 @@ Int`. For a number of 32 bits, `value.to_f64()` is `unresolved function call
 of 32 bits and one of 64 bits is accepted, but its result has no `to_bits`, so
 what rounding it applies was not found.
 
-So [`inaug/number.in`](../../inaug/number.in) makes a number of a whole number
+So [`inaug/data/number.in`](../../inaug/data/number.in) makes a number of a whole number
 with arithmetic alone, as [its section](#the-end-of-a-number-of-json-moved-with-numbers-of-64-bits)
-says, and [`inaug/shrink.in`](../../inaug/shrink.in) turns a number of 32 bits
+says, and [`inaug/layout/shrink.in`](../../inaug/layout/shrink.in) turns a number of 32 bits
 into one of 64 bits and back with the bits, in `shrink-wide` and
 `shrink-narrow`. The rounding to 32 bits is written there as `as f32` does it:
 to the nearest and, halfway between two, to the one whose last bit is 0.
@@ -2503,11 +2509,11 @@ compiler installed on this Mac stayed `0.9.322`. The new build says `in 0.9.322`
 as well, so the two are told apart by where they are, not by their number. What
 follows was tried on Inuit's own files with that build.
 
-- **A byte is loaded and stored by an instruction on the Mac.** `inaug/edit.in`
-  builds with no symbol undefined, where `0.9.322` leaves `load8` and `store8`
+- **A byte is loaded and stored by an instruction on the Mac.** The original edit port
+  built with no symbol undefined, where `0.9.322` left `load8` and `store8`
   to be lent. The object holds instructions that load and store one byte.
 - **A call between two functions of a library is a relocation.** The object of
-  `inaug/binding.in` records a relocation at each call. A program in Rust that
+  `inaug/data/binding.in` records a relocation at each call. A program in Rust that
   names only its two public functions, and lets the linker remove the code
   that nothing names, keeps the five helpers and gives the right answers. With
   `0.9.322` the same program ends in other code.
@@ -2531,7 +2537,7 @@ The revision `cdfa540f`, the second on that branch, was built under the same
 folder. It passes a number of 32 bits between native code and C in a register
 of floats.
 
-- **A function of `inaug/math.in` can be called from Rust as the function of
+- **A function of `inaug/scene/math.in` can be called from Rust as the function of
   the Rust is**, through `extern "C"`, with a number of 32 bits as each argument
   and as the result. That holds for a function of three numbers, and for
   `inuit-math-intersect`, which takes eight and a pointer and gives a whole
@@ -2568,13 +2574,13 @@ Three things are still open in both revisions, and none of them is new:
   has none, so the arithmetic of a number of JSON, which is written with whole
   numbers, is what a guest can run for a number. The compiler at `60f62d6d`
   computes a number of 64 bits for that target in software: the objects of
-  `inaug/number.in`, `inaug/shrink.in` and `inaug/spring.in` use no vector
+  `inaug/data/number.in`, `inaug/layout/shrink.in` and `inaug/animation/spring.in` use no vector
   register and no symbol from outside, and they pass their comparisons in the
   code of the guest. A number of 32 bits is not there yet.
 
 Until that compiler, or a later one, is installed in place of `0.9.322`, the
 bindings keep what they lend and name for `0.9.322`, and the libraries of
-Inuit's repository are built with `0.9.322`, except `inaug/math.in`.
+Inuit's repository are built with `0.9.322`, except `inaug/scene/math.in`.
 
 ## What Inauguration needs before a drawing of Inuit can move
 
@@ -2597,16 +2603,16 @@ In the order in which each blocks the work:
 3. **Floating point in software for a guest with no vector registers**, for
    `x86_64-unknown-none`, and code that can be loaded anywhere in memory and
    run without a table of addresses to repair. A first step is taken in
-   [`inaug/float.in`](../../inaug/float.in): making a float of a whole number,
+   [`inaug/data/float.in`](../../inaug/data/float.in): making a float of a whole number,
    multiplying by ten and dividing by ten are written with whole numbers alone,
    to the last bit. That is what the reader of JSON needs for a number. The
    sum, the difference, the product, the quotient, the larger and the smaller
    of two numbers of 32 bits are written the same way in
-   [`inaug/soft.in`](../../inaug/soft.in), and so is the square root of one.
+   [`inaug/layout/soft.in`](../../inaug/layout/soft.in), and so is the square root of one.
    On them stand the distance and the coverage of the painter in
-   [`inaug/paint.in`](../../inaug/paint.in), which run in the code of the guest.
+   [`inaug/layout/paint.in`](../../inaug/layout/paint.in), which run in the code of the guest.
    The compiler at `60f62d6d` computes a number of 64 bits for the guest in
-   software, and `inaug/number.in`, `inaug/shrink.in` and `inaug/spring.in`
+   software, and `inaug/data/number.in`, `inaug/layout/shrink.in` and `inaug/animation/spring.in`
    pass there. A number of 32 bits is still computed with the vector registers,
    which the guest has none of.
 4. **Memory the caller lends**: a way to work in a block of memory that the
@@ -2619,11 +2625,8 @@ In the order in which each blocks the work:
    on `aarch64-apple-darwin`, `load8` and `store8` call two functions that do
    not exist. `x86_64-unknown-none` has them as instructions. The revision
    `0ed6b598` has them on `aarch64-apple-darwin` and `60f62d6d` accepts them
-   for `aarch64-unknown-none` too. The compiler installed on this Mac has them,
-   so the binding of the editing lends nothing, and the functions that write a
-   new text write it one byte at a time and ask for exactly its length.
-   `inaug/edit.in` builds with `store8` for `x86_64-unknown-none`, for
-   `aarch64-unknown-none` and for the Mac.
+   for `aarch64-unknown-none` too. Editing now uses `memcpy` instead of a
+   loop of individual stores.
 6. **A relocation for every call between two functions**, so that a linker can
    remove the code nothing uses and still link the library. In `0.9.322` the
    calls are fixed distances on every target tried. The revision `0ed6b598`

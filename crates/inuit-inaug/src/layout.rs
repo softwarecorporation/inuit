@@ -1,6 +1,6 @@
-//! The binding of `inaug/layout.in`, the small helpers of the layout that work
-//! on numbers alone. That file imports `inaug/style.in`, which imports
-//! `inaug/decimal.in` and `inaug/soft.in`, so the library of `inaug/paint.in`
+//! The binding of `inaug/layout/layout.in`, the small helpers of the layout that work
+//! on numbers alone. That file imports `inaug/layout/style.in`, which imports
+//! `inaug/layout/decimal.in` and `inaug/layout/soft.in`, so the library of `inaug/layout/paint.in`
 //! holds all their functions.
 
 /// Reads a size or a constraint given as a kind and the bits of a number, and
@@ -55,7 +55,7 @@ pub type Clipped = unsafe extern "C" fn(
     out: *mut usize,
 ) -> isize;
 
-/// The functions of `inaug/layout.in`, each with the C calling convention.
+/// The functions of `inaug/layout/layout.in`, each with the C calling convention.
 pub struct Layout {
     /// `kind` is 1 for a number of points: writes its bits to `out[0]` and
     /// gives 1, or gives 0 for any other size.
@@ -87,7 +87,7 @@ pub struct Layout {
     pub clipped: Clipped,
 }
 
-// The functions of `inaug/layout.in`, which only a build that has linked their library declares.
+// The functions of `inaug/layout/layout.in`, which only a build that has linked their library declares.
 #[cfg(inauguration_layout)]
 unsafe extern "C" {
     #[link_name = "inuit-layout-fixed"]
@@ -138,7 +138,7 @@ unsafe extern "C" {
 
 }
 
-/// The functions of `inaug/layout.in`.
+/// The functions of `inaug/layout/layout.in`.
 #[cfg(inauguration_layout)]
 static LAYOUT: Layout = Layout {
     fixed,
@@ -152,7 +152,7 @@ static LAYOUT: Layout = Layout {
     clipped,
 };
 
-/// The functions of `inaug/layout.in`, or `None` without the library.
+/// The functions of `inaug/layout/layout.in`, or `None` without the library.
 #[cfg(inauguration_layout)]
 pub fn layout() -> Option<&'static Layout> {
     crate::given(&LAYOUT)

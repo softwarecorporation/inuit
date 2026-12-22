@@ -1,7 +1,7 @@
 //! Compares the list that grows in an arena as Rust keeps it and as Inauguration
 //! does.
 //!
-//! `inaug/list.in` holds `ScratchVec` of `inuit_core::scratch` written in
+//! `inaug/data/list.in` holds `ScratchVec` of `inuit_core::scratch` written in
 //! Inauguration. When the build of `inuit-inaug` has compiled its library, it
 //! is linked here and a list is opened and pushed into through C,
 //! step by step beside the Rust list, over the cases of `common/lists.rs`:
@@ -24,11 +24,11 @@ use lists::{Step, UNWRITTEN};
 #[test]
 fn lists_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::list() else {
-        println!("inauguration: the library of inaug/list.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/data/list.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let Some(scratch) = inuit_inaug::arena() else {
-        panic!("the arena of inaug/scratch.in is not linked into this test. The build of inuit-inaug links it with the library that holds it.");
+        panic!("the arena of inaug/data/scratch.in is not linked into this test. The build of inuit-inaug links it with the library that holds it.");
     };
 
     let mut block = lists::Block::filled();

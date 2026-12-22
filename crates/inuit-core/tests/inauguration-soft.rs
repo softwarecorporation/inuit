@@ -1,7 +1,7 @@
 //! Compares the arithmetic of numbers of 32 bits as the Rust does it and as
 //! Inauguration does it in software.
 //!
-//! `inaug/soft.in` gives the sum, the difference, the product, the quotient,
+//! `inaug/layout/soft.in` gives the sum, the difference, the product, the quotient,
 //! the larger and the smaller of two numbers of 32 bits from their bits, and
 //! the square root of one, with whole numbers alone. When its library is built, it is linked here and each function is
 //! called through C on the same pairs as the Rust operators, over the cases of
@@ -30,7 +30,7 @@ fn only_nan_encodings_are_interchangeable() {
 #[test]
 fn software_arithmetic_of_32_bits_in_inauguration_matches_rust() {
     let Some(inaug) = inuit_inaug::soft() else {
-        println!("inauguration: the library of inaug/soft.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/layout/soft.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
 

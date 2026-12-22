@@ -1,8 +1,8 @@
-//! Compare the freestanding x86_64 object of `inaug/layout.in` with the small
+//! Compare the freestanding x86_64 object of `inaug/layout/layout.in` with the small
 //! helpers of the layout in the Rust.
 //!
-//! `inaug/layout.in` holds `fixed`, `sized`, `along`, `across`, `width_of`,
-//! `height_of`, `limit_of`, `gaps` and `clipped`, and imports `inaug/style.in`,
+//! `inaug/layout/layout.in` holds `fixed`, `sized`, `along`, `across`, `width_of`,
+//! `height_of`, `limit_of`, `gaps` and `clipped`, and imports `inaug/layout/style.in`,
 //! which holds `gap_points`. All of them are compiled into one object. The
 //! harness calls each function on the same numbers and tokens as the Rust, over
 //! the cases of `inauguration-layout.rs` in `inuit-layout`, which calls the

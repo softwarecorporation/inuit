@@ -1,7 +1,7 @@
 //! Compares the arithmetic of a number of JSON as the Rust does it on this
 //! machine and as Inauguration does it in software.
 //!
-//! `inaug/float.in` holds four functions that work on the bits of a number of 64
+//! `inaug/data/float.in` holds four functions that work on the bits of a number of 64
 //! bits with whole numbers only: making a float of a whole number, multiplying
 //! by ten, dividing by ten and saying whether a number is finite. When the
 //! build of `inuit-inaug` has compiled its library, it is linked here and each
@@ -21,7 +21,7 @@ use floats::Ask;
 #[test]
 fn numbers_of_json_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::float() else {
-        println!("inauguration: the library of inaug/float.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/data/float.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
 

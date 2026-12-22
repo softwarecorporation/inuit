@@ -1,7 +1,7 @@
 //! The code of Inuit that is written in Inauguration, bound so that Rust can
 //! call it.
 //!
-//! Each file `inaug/<name>.in` is one piece, which the build script of this
+//! Each file `inaug/<subsystem>/<name>.in` is one piece, which the build script of this
 //! crate compiles into a static library when it finds Inauguration's compiler
 //! `in` on the PATH or in `~/.cargo/bin`, and links into what uses the crate.
 //! `INUIT_INAUGURATION=off` makes it build nothing, and the Rust of every part
@@ -12,7 +12,7 @@
 //! it is not, so a test can say so and pass on every machine.
 //!
 //! Every argument and every result of these functions is an integer of 64
-//! bits, except in the bindings of `inaug/math.in` and `inaug/edge.in`, where
+//! bits, except in the bindings of `inaug/scene/math.in` and `inaug/scene/edge.in`, where
 //! they are numbers of 32 bits. Each function writes only into memory the
 //! caller lends, as its file of Inauguration says.
 //!
@@ -22,6 +22,10 @@
 //! remains in place. A binding gives only the functions that Rust calls.
 
 #![no_std]
+
+#[cfg(any(inauguration_edit, inauguration_json, inauguration_mask))]
+#[path = "../utf8.rs"]
+mod utf8;
 
 /// How a program draws. Only a build with the feature `rust-way` can be asked
 /// for another way than the one it was built in: a guest has no state of its
@@ -35,10 +39,10 @@ pub enum Way {
     Rust,
     /// Through Inauguration everywhere its library is linked, even where the
     /// processor computes with numbers of 32 bits. The painter takes the edge
-    /// of a rounded rectangle from `inaug/paint.in`, as it does in a guest.
+    /// of a rounded rectangle from `inaug/layout/paint.in`, as it does in a guest.
     Inauguration,
     /// As `Inauguration`, with the edge of a rounded rectangle and the coverage
-    /// of a pixel from `inaug/edge.in`, in numbers of 32 bits, where its
+    /// of a pixel from `inaug/scene/edge.in`, in numbers of 32 bits, where its
     /// library is linked.
     Numbers,
 }
@@ -97,9 +101,9 @@ const SOFTWARE_NUMBERS: bool = false;
 /// coverage of a pixel, from one of two libraries of Inauguration.
 #[derive(Clone, Copy)]
 pub enum Edges {
-    /// `inaug/edge.in`, written with numbers of 32 bits as the Rust is.
+    /// `inaug/scene/edge.in`, written with numbers of 32 bits as the Rust is.
     Numbers(&'static crate::edge::Edge),
-    /// `inaug/paint.in`, written with whole numbers alone.
+    /// `inaug/layout/paint.in`, written with whole numbers alone.
     Whole(&'static crate::paint::Paint),
 }
 
@@ -127,9 +131,9 @@ impl Edges {
 /// and covers a pixel on this target, or `None` when the Rust does both.
 ///
 /// Where numbers are computed in software, as in the guest, the painter draws
-/// through `inaug/paint.in` when the build has linked its library. Where the
+/// through `inaug/layout/paint.in` when the build has linked its library. Where the
 /// processor computes with numbers of 32 bits the painter draws through the
-/// Rust: `inaug/edge.in` gives the same bits there, but each of its calls
+/// Rust: `inaug/scene/edge.in` gives the same bits there, but each of its calls
 /// costs many times more than the Rust. A test can ask for either library with
 /// [`choose`].
 pub fn edges() -> Option<Edges> {

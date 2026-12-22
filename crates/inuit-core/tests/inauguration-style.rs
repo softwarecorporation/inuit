@@ -1,9 +1,9 @@
 //! Compares the class names that name a leading, a border and a radius, as the
 //! Rust reads them and as Inauguration reads them.
 //!
-//! `inaug/style.in` holds `leading`, `border_width`, `border` and `rounding` of
+//! `inaug/layout/style.in` holds `leading`, `border_width`, `border` and `rounding` of
 //! `inuit_core::lower` written in Inauguration, on the reader of decimals of
-//! `inaug/decimal.in`, which that file imports. When the library is built, it is
+//! `inaug/layout/decimal.in`, which that file imports. When the library is built, it is
 //! linked here and each function is called through C on the same classes as the
 //! Rust, over the cases of `common/style_names.rs`: every string of up to three
 //! characters over the letters, digits and signs that the names use, alone and
@@ -23,7 +23,7 @@ const MARK: usize = 0xa5a5_a5a5_a5a5_a5a5;
 #[test]
 fn class_names_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::style() else {
-        println!("inauguration: the library of inaug/style.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/layout/style.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
 

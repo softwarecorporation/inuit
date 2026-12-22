@@ -1,11 +1,11 @@
-//! The binding of `inaug/edit.in`, the editing of the text of a field.
+//! The binding of `inaug/input/edit.in`, the editing of the text of a field.
 //!
 //! [`edit`] gives its functions when the library is linked into the program,
 //! and `None` when it is not, so a test can say so and pass on every machine.
 //!
 //! The C entry takes a request and writes a report. The other functions
 //! take the text as a pointer and a length, and positions as byte offsets.
-//! Their edits write the new text one byte at a time and need exactly as many
+//! Their edits copy the prefix, insertion and suffix and need exactly as many
 //! bytes of room as the new text is long. They return zero on success or the
 //! room needed when nothing fits.
 
@@ -49,7 +49,7 @@ pub type Moving = unsafe extern "C" fn(
     new_anchor: *mut usize,
 ) -> usize;
 
-/// The functions of `inaug/edit.in`, each with the C calling convention.
+/// The functions of `inaug/input/edit.in`, each with the C calling convention.
 ///
 /// # Safety
 ///
@@ -90,7 +90,7 @@ pub struct Edit {
     pub select_all: Moving,
 }
 
-/// The functions of `inaug/edit.in`, or `None` when their library is not linked
+/// The functions of `inaug/input/edit.in`, or `None` when their library is not linked
 /// into this program.
 #[cfg(inauguration_edit)]
 pub fn edit() -> Option<&'static Edit> {

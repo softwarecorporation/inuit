@@ -96,7 +96,7 @@ fn check_write(page: &mut [u8], expected: Field<'_>, call: impl Fn(*mut u8, usiz
 fn editing_stops_at_the_page_boundary() {
     let Some(inaug) = inuit_inaug::edit() else {
         println!(
-            "inauguration: the library of inaug/edit.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
+            "inauguration: the library of inaug/input/edit.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
         );
         return;
     };

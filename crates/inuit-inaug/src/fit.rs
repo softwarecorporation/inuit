@@ -1,6 +1,6 @@
-//! The binding of `inaug/fit.in`, the way a picture is placed in its box and the
-//! count of the rings of a border. That file imports `inaug/layout.in`, which
-//! imports `inaug/style.in`, so the library holds every file written with whole
+//! The binding of `inaug/layout/fit.in`, the way a picture is placed in its box and the
+//! count of the rings of a border. That file imports `inaug/layout/layout.in`, which
+//! imports `inaug/layout/style.in`, so the library holds every file written with whole
 //! numbers alone.
 
 /// Gives how many rings a box draws for its border, from the bits of its four
@@ -31,7 +31,7 @@ pub type Placing = unsafe extern "C" fn(
     out: *mut usize,
 ) -> usize;
 
-/// The functions of `inaug/fit.in`, each with the C calling convention.
+/// The functions of `inaug/layout/fit.in`, each with the C calling convention.
 pub struct Fit {
     /// 1 when the four widths of a border are the same, and 0.
     pub even: Four,
@@ -41,7 +41,7 @@ pub struct Fit {
     pub place: Placing,
 }
 
-// The functions of `inaug/fit.in`, which only a build that has linked their
+// The functions of `inaug/layout/fit.in`, which only a build that has linked their
 // library declares.
 #[cfg(inauguration_fit)]
 unsafe extern "C" {
@@ -62,7 +62,7 @@ unsafe extern "C" {
     ) -> usize;
 }
 
-/// The functions of `inaug/fit.in`.
+/// The functions of `inaug/layout/fit.in`.
 #[cfg(inauguration_fit)]
 static FIT: Fit = Fit {
     even,
@@ -70,7 +70,7 @@ static FIT: Fit = Fit {
     place,
 };
 
-/// The functions of `inaug/fit.in`, or `None` without the library.
+/// The functions of `inaug/layout/fit.in`, or `None` without the library.
 #[cfg(inauguration_fit)]
 pub fn fit() -> Option<&'static Fit> {
     crate::given(&FIT)

@@ -1,7 +1,7 @@
 //! Compares the arithmetic that reads a number of JSON as the Rust does it and
 //! as Inauguration does it with numbers of 64 bits.
 //!
-//! `inaug/number.in` holds one function that makes a number of a mantissa, a
+//! `inaug/data/number.in` holds one function that makes a number of a mantissa, a
 //! scale and a sign, as the reader of JSON does at the end of reading a number.
 //! When the build of `inuit-inaug` has compiled its library, it is linked here
 //! and called through C on the same mantissa, scale and sign as the Rust, over
@@ -18,7 +18,7 @@ mod numbers;
 fn numbers_of_json_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::number() else {
         println!(
-            "inauguration: the library of inaug/number.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
+            "inauguration: the library of inaug/data/number.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off."
         );
         return;
     };

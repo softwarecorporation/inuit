@@ -1,4 +1,4 @@
-//! The binding of `inaug/math.in`, the arithmetic of rectangles and of
+//! The binding of `inaug/scene/math.in`, the arithmetic of rectangles and of
 //! rounding. That file needs a compiler that has the type `f32`. Inauguration
 //! `0.9.322` has no such type.
 //!
@@ -14,7 +14,7 @@
 
 type One = unsafe extern "C" fn(bits: u32) -> u32;
 
-/// The functions of `inaug/math.in` that a test calls, each with the C calling
+/// The functions of `inaug/scene/math.in` that a test calls, each with the C calling
 /// convention. They do what the functions of `inuit_core::math` do.
 ///
 /// # Safety
@@ -55,7 +55,7 @@ pub struct Math {
     pub inflated: unsafe extern "C" fn(x: u32, y: u32, w: u32, h: u32, dx: u32, dy: u32, out: *mut usize) -> usize,
 }
 
-/// The functions of `inaug/math.in`, or `None` without the library.
+/// The functions of `inaug/scene/math.in`, or `None` without the library.
 #[cfg(inauguration_math)]
 pub fn math() -> Option<&'static Math> {
     unsafe extern "C" {

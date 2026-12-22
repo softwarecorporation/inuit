@@ -447,7 +447,7 @@ fn shrink_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut deficit: f
 }
 
 /// Freezes children at their minima and divides the remaining shortage again,
-/// through Inauguration when the build has linked `inaug/shrink.in` and the
+/// through Inauguration when the build has linked `inaug/layout/shrink.in` and the
 /// arena has room for the words of the children, and through the Rust otherwise.
 /// The Rust function above stays as it is, as the measure of the part written
 /// in Inauguration.
@@ -1513,10 +1513,10 @@ pub fn clipped(clip: Option<inuit_core::math::Rect>, rect: inuit_core::math::Rec
 
 // The functions above stay as they are, as the measure of the parts written in
 // Inauguration. The layout calls the functions below, which go through
-// Inauguration when the build has linked `inaug/layout.in` and through the
+// Inauguration when the build has linked `inaug/layout/layout.in` and through the
 // Rust otherwise.
 
-/// The kind of a size, as `inaug/layout.in` reads it: 0 for one the content
+/// The kind of a size, as `inaug/layout/layout.in` reads it: 0 for one the content
 /// decides, 1 for a number of points, 2 for all the room and 3 for the size of
 /// the content.
 fn size_kind(size: Size) -> usize {
@@ -1536,7 +1536,7 @@ fn size_bits(size: Size) -> usize {
     }
 }
 
-/// A constraint as `inaug/layout.in` reads it: its kind and its bits. The kind
+/// A constraint as `inaug/layout/layout.in` reads it: its kind and its bits. The kind
 /// is 0 for a size the caller fixed, 1 for the most the caller lets a node
 /// take and 2 for the size of the content.
 fn constraint_words(value: Constraint) -> (usize, usize) {
@@ -1571,13 +1571,13 @@ fn words(rect: inuit_core::math::Rect) -> [usize; 4] {
     [rect.x, rect.y, rect.w, rect.h].map(word)
 }
 
-/// The axis as `inaug/layout.in` reads it: 0 for a column and 1 for a row.
+/// The axis as `inaug/layout/layout.in` reads it: 0 for a column and 1 for a row.
 fn axis_number(axis: Axis) -> usize {
     usize::from(axis == Axis::Row)
 }
 
 /// The size of a node that the caller fixed, through Inauguration when the
-/// build has linked `inaug/layout.in` and through the Rust otherwise.
+/// build has linked `inaug/layout/layout.in` and through the Rust otherwise.
 fn fixed_through(size: Size) -> Option<f32> {
     let Some(inaug) = inuit_inaug::layout() else {
         return fixed(size);
@@ -1589,7 +1589,7 @@ fn fixed_through(size: Size) -> Option<f32> {
 }
 
 /// The size of a node along one axis, through Inauguration when the build has
-/// linked `inaug/layout.in` and through the Rust otherwise.
+/// linked `inaug/layout/layout.in` and through the Rust otherwise.
 fn sized_through(own: Size, fixed: Option<f32>, limit: Option<f32>, content: f32) -> f32 {
     let Some(inaug) = inuit_inaug::layout() else {
         return sized(own, fixed, limit, content);
@@ -1604,7 +1604,7 @@ fn sized_through(own: Size, fixed: Option<f32>, limit: Option<f32>, content: f32
 }
 
 /// The first of two sizes in a row and the second in a column, through
-/// Inauguration when the build has linked `inaug/layout.in` and through the
+/// Inauguration when the build has linked `inaug/layout/layout.in` and through the
 /// Rust otherwise.
 fn along_through(size: (f32, f32), axis: Axis) -> f32 {
     let Some(inaug) = inuit_inaug::layout() else {
@@ -1614,7 +1614,7 @@ fn along_through(size: (f32, f32), axis: Axis) -> f32 {
 }
 
 /// The second of two sizes in a row and the first in a column, through
-/// Inauguration when the build has linked `inaug/layout.in` and through the
+/// Inauguration when the build has linked `inaug/layout/layout.in` and through the
 /// Rust otherwise.
 fn across_through(size: (f32, f32), axis: Axis) -> f32 {
     let Some(inaug) = inuit_inaug::layout() else {
@@ -1624,7 +1624,7 @@ fn across_through(size: (f32, f32), axis: Axis) -> f32 {
 }
 
 /// The constraint on the width from those on the main axis and on the other,
-/// through Inauguration when the build has linked `inaug/layout.in` and
+/// through Inauguration when the build has linked `inaug/layout/layout.in` and
 /// through the Rust otherwise.
 fn width_through(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
     let Some(inaug) = inuit_inaug::layout() else {
@@ -1645,7 +1645,7 @@ fn width_through(axis: Axis, main: Constraint, cross: Constraint) -> Constraint 
 }
 
 /// The constraint on the height from those on the main axis and on the other,
-/// through Inauguration when the build has linked `inaug/layout.in` and
+/// through Inauguration when the build has linked `inaug/layout/layout.in` and
 /// through the Rust otherwise.
 fn height_through(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
     let Some(inaug) = inuit_inaug::layout() else {
@@ -1666,7 +1666,7 @@ fn height_through(axis: Axis, main: Constraint, cross: Constraint) -> Constraint
 }
 
 /// The limit of a constraint, through Inauguration when the build has linked
-/// `inaug/layout.in` and through the Rust otherwise.
+/// `inaug/layout/layout.in` and through the Rust otherwise.
 fn limit_through(value: Constraint) -> Option<f32> {
     let Some(inaug) = inuit_inaug::layout() else {
         return limit_of(value);
@@ -1679,7 +1679,7 @@ fn limit_through(value: Constraint) -> Option<f32> {
 }
 
 /// How many gaps lie between `count` children, through Inauguration when the
-/// build has linked `inaug/layout.in` and through the Rust otherwise.
+/// build has linked `inaug/layout/layout.in` and through the Rust otherwise.
 fn gaps_through(count: usize) -> f32 {
     let Some(inaug) = inuit_inaug::layout() else {
         return gaps(count);
@@ -1688,7 +1688,7 @@ fn gaps_through(count: usize) -> f32 {
 }
 
 /// The clip of a node inside its rectangle, through Inauguration when the
-/// build has linked `inaug/layout.in` and through the Rust otherwise.
+/// build has linked `inaug/layout/layout.in` and through the Rust otherwise.
 fn clipped_through(
     clip: Option<inuit_core::math::Rect>,
     rect: inuit_core::math::Rect,
@@ -1708,7 +1708,7 @@ fn clipped_through(
 }
 
 /// The gaps across and along the main axis of a stack, through Inauguration
-/// when the build has linked `inaug/style.in` and through the Rust otherwise.
+/// when the build has linked `inaug/layout/style.in` and through the Rust otherwise.
 /// A node with more classes than the binding can lend is read by the Rust.
 fn stack_gaps_through(node: &Node<'_>, scale: f32) -> (f32, f32) {
     let Some(inaug) = inuit_inaug::style() else {

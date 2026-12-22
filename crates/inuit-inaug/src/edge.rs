@@ -1,6 +1,6 @@
-//! The binding of `inaug/edge.in`, the distance of a point from the edge of a
+//! The binding of `inaug/scene/edge.in`, the distance of a point from the edge of a
 //! rounded rectangle and the coverage of a pixel, written with numbers of 32
-//! bits as the Rust writes them. That file imports `inaug/math.in`, which has
+//! bits as the Rust writes them. That file imports `inaug/scene/math.in`, which has
 //! the square root, so the library holds its functions too.
 //!
 //! Rust calls the functions of the file whose names end in `-bits`, which take
@@ -26,7 +26,7 @@ pub type EdgeDistance = unsafe extern "C" fn(px: u32, py: u32, rect: *const usiz
 /// The function reads and writes nothing but its argument and its result.
 pub type EdgeCoverage = unsafe extern "C" fn(bits: u32) -> usize;
 
-/// The functions of `inaug/edge.in`, each with the C calling convention.
+/// The functions of `inaug/scene/edge.in`, each with the C calling convention.
 pub struct Edge {
     /// The distance of a point from the edge of a rounded rectangle.
     pub distance: EdgeDistance,
@@ -53,7 +53,7 @@ impl Edge {
     }
 }
 
-// The functions of `inaug/edge.in`, which only a build that has linked their
+// The functions of `inaug/scene/edge.in`, which only a build that has linked their
 // library declares.
 #[cfg(inauguration_edge)]
 unsafe extern "C" {
@@ -63,11 +63,11 @@ unsafe extern "C" {
     fn coverage(bits: u32) -> usize;
 }
 
-/// The functions of `inaug/edge.in`.
+/// The functions of `inaug/scene/edge.in`.
 #[cfg(inauguration_edge)]
 static EDGE: Edge = Edge { distance, coverage };
 
-/// The functions of `inaug/edge.in`, or `None` without the library.
+/// The functions of `inaug/scene/edge.in`, or `None` without the library.
 #[cfg(inauguration_edge)]
 pub fn edge() -> Option<&'static Edge> {
     crate::given(&EDGE)

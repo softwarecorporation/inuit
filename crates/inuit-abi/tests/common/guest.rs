@@ -1,8 +1,11 @@
-//! Run the same relocatable object and case file under QEMU or macOS arch.
+//! Run the same linked guest code and case file under QEMU or macOS arch.
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, fs, thread};
+
+#[path = "../../../inuit-inaug/sources.rs"]
+mod sources;
 
 struct Temporary(PathBuf);
 
@@ -56,21 +59,25 @@ fn build(dir: &Path, cmd: &mut Command) {
     assert!(status.success(), "{cmd:?}: {status}\n{out}{err}");
 }
 
-fn linker(dir: &Path) -> Option<PathBuf> {
-    // Some distributions omit rust-lld. Also look in rustup's toolchain.
+fn guest_tools(dir: &Path) -> Option<(Command, PathBuf)> {
+    // Use the compiler that owns the guest target, even if a host-only
+    // distribution comes before rustup on PATH.
     for args in [&["rustc"][..], &["rustup", "run", "stable", "rustc"]] {
         let Some(tool) = find(args[0]) else { continue };
         let (status, lib, _) = run(
             dir,
-            Command::new(tool)
+            Command::new(&tool)
                 .args(&args[1..])
                 .args(["--print", "target-libdir"]),
         );
         let lld = Path::new(lib.trim())
             .join("../bin")
             .join(format!("rust-lld{}", env::consts::EXE_SUFFIX));
-        if status.success() && lld.is_file() {
-            return Some(lld);
+        let guest = Path::new(lib.trim()).join("../../x86_64-unknown-none/lib");
+        if status.success() && lld.is_file() && guest.is_dir() {
+            let mut rustc = Command::new(tool);
+            rustc.args(&args[1..]);
+            return Some((rustc, lld));
         }
     }
     None
@@ -116,7 +123,7 @@ enum Runtime {
     Arch,
 }
 
-fn harness(dir: &Path, guest: &Path) -> Result<Runtime, &'static str> {
+fn harness(dir: &Path, guest: &Path, lld: &Path) -> Result<Runtime, &'static str> {
     let clang = clang(dir).ok_or("no clang")?;
     // INUIT_GUEST_ARCH=1 runs the same payload through Rosetta on a Mac, which
     // takes seconds where the emulator takes minutes on a Mac that is busy.
@@ -124,7 +131,6 @@ fn harness(dir: &Path, guest: &Path) -> Result<Runtime, &'static str> {
     if emulated && let Some(qemu) = find("qemu-system-x86_64") {
         let boot = guest.join("qemu");
         let nasm = find("nasm").ok_or("no nasm")?;
-        let lld = linker(dir).ok_or("no rust-lld")?;
         // The shim supplies these headers' interfaces, not the host SDK.
         fs::create_dir(dir.join("sys")).unwrap();
         for header in [
@@ -178,9 +184,11 @@ fn harness(dir: &Path, guest: &Path) -> Result<Runtime, &'static str> {
         if let Some(xcrun) = find("xcrun") {
             let (status, path, _) = run(
                 dir,
-                Command::new(xcrun)
-                    .env("DEVELOPER_DIR", developer)
-                    .args(["--sdk", "macosx", "--show-sdk-path"]),
+                Command::new(xcrun).env("DEVELOPER_DIR", developer).args([
+                    "--sdk",
+                    "macosx",
+                    "--show-sdk-path",
+                ]),
             );
             let path = path.trim();
             if status.success() && Path::new(path).is_dir() {
@@ -218,7 +226,10 @@ pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
     fs::create_dir(dir).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let guest = root.join("tests/guest");
-    let runner = match harness(dir, &guest) {
+    let Some((mut rustc, lld)) = guest_tools(dir) else {
+        return skip("need rust-lld and rustup target add x86_64-unknown-none");
+    };
+    let runner = match harness(dir, &guest, &lld) {
         Ok(runner) => runner,
         Err(reason) => return skip(reason),
     };
@@ -253,14 +264,34 @@ pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
     }
     // The compiler caches beside its source. Copy every file of `inaug/`: the
     // port and whatever it imports, directly or through another file.
-    let source = root.join("../../inaug");
-    for entry in fs::read_dir(source).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|extension| extension == "in") {
-            fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
-        }
+    for (name, path) in sources::discover(&root.join("../..")) {
+        fs::copy(path, dir.join(format!("{name}.in"))).unwrap();
     }
-    build(dir, &mut compile(port, "guest.a"));
+    // Resolve extern calls before the harness moves .text. Use the same
+    // core and compiler-builtins as the freestanding production payload.
+    build(dir, &mut compile(port, "port.o"));
+    build(
+        dir,
+        rustc
+            .args([
+                "--edition=2024",
+                "--target=x86_64-unknown-none",
+                "--crate-type=staticlib",
+                "-Cpanic=abort",
+                "-Crelocation-model=pic",
+                "-Clto",
+                "-O",
+            ])
+            .arg(guest.join("runtime.rs"))
+            .args(["-o", "runtime.a"]),
+    );
+    build(
+        dir,
+        Command::new(lld)
+            .args(["-flavor", "gnu", "--gc-sections", "-e", "0", "-T"])
+            .arg(guest.join("runtime.ld"))
+            .args(["port.o", "runtime.a", "-o", "guest.a"]),
+    );
 
     for cases in files {
         let kind = u32::from_le_bytes(cases[8..12].try_into().unwrap());
@@ -306,7 +337,8 @@ pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
             && err.contains("Library not loaded")
             && let Some(lib) = openssl()
             && let Ok(folders) = env::join_paths(
-                env::split_paths(&env::var_os("DYLD_FALLBACK_LIBRARY_PATH").unwrap_or_default()).chain([lib]),
+                env::split_paths(&env::var_os("DYLD_FALLBACK_LIBRARY_PATH").unwrap_or_default())
+                    .chain([lib]),
             )
         {
             cmd.env("DYLD_FALLBACK_LIBRARY_PATH", folders);

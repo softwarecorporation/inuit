@@ -1,4 +1,4 @@
-//! The binding of `inaug/keys.in`, the names of the keys. A name is written
+//! The binding of `inaug/input/keys.in`, the names of the keys. A name is written
 //! into memory the caller lends, because a library cannot hold read-only data
 //! for the Mac.
 
@@ -13,7 +13,7 @@
 /// Lend `room` writable bytes at `out`.
 pub type Naming = unsafe extern "C" fn(code: usize, out: *mut u8, room: usize) -> usize;
 
-/// The functions of `inaug/keys.in`, each with the C calling convention.
+/// The functions of `inaug/input/keys.in`, each with the C calling convention.
 pub struct Keys {
     /// The name of the key with a usage code of a keyboard, as `place` gives
     /// it in the Rust.
@@ -22,7 +22,7 @@ pub struct Keys {
     pub modifier: Naming,
 }
 
-/// The functions of `inaug/keys.in`, or `None` without the library.
+/// The functions of `inaug/input/keys.in`, or `None` without the library.
 #[cfg(inauguration_keys)]
 pub fn keys() -> Option<&'static Keys> {
     unsafe extern "C" {

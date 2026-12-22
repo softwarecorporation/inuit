@@ -1,7 +1,7 @@
 //! Compares the arithmetic of rectangles and of rounding as the Rust does it
 //! and as Inauguration does it.
 //!
-//! `inaug/math.in` holds `clamp`, `floor`, `ceil`, `round`, `sqrt` and the
+//! `inaug/scene/math.in` holds `clamp`, `floor`, `ceil`, `round`, `sqrt` and the
 //! arithmetic of a rectangle of `inuit_core::math` written in Inauguration with
 //! numbers of 32 bits. That file needs a compiler that has the type `f32`; the
 //! release `0.9.322` of Inauguration builds nothing of `inaug/`. When such a
@@ -24,7 +24,7 @@ const UNWRITTEN: usize = 0xa5a5_a5a5;
 #[test]
 fn rectangles_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::math() else {
-        println!("inauguration: the library of inaug/math.in is not linked into this test, so nothing was compared. It needs a compiler of the generation that has the type f32; the release 0.9.322 builds nothing of inaug/.");
+        println!("inauguration: the library of inaug/scene/math.in is not linked into this test, so nothing was compared. It needs a compiler of the generation that has the type f32; the release 0.9.322 builds nothing of inaug/.");
         return;
     };
 

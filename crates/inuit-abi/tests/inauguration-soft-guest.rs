@@ -1,7 +1,7 @@
-//! Compare the freestanding x86_64 object of `inaug/soft.in` with the
+//! Compare the freestanding x86_64 object of `inaug/layout/soft.in` with the
 //! arithmetic of numbers of 32 bits in the Rust.
 //!
-//! `inaug/soft.in` gives the sum, the difference, the product, the quotient,
+//! `inaug/layout/soft.in` gives the sum, the difference, the product, the quotient,
 //! the larger and the smaller of two numbers, and the square root of one, from
 //! their bits with whole numbers alone. The
 //! harness calls each function on the same pairs as the Rust operators, over the

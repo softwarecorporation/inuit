@@ -1,7 +1,7 @@
-//! Compare the freestanding x86_64 object of `inaug/hidden.in` with the
+//! Compare the freestanding x86_64 object of `inaug/scene/hidden.in` with the
 //! removal of the draws that a later solid rectangle hides in the Rust.
 //!
-//! `inaug/hidden.in` takes a list of records and the starts of its runs, both
+//! `inaug/scene/hidden.in` takes a list of records and the starts of its runs, both
 //! lent by the caller, and gives how many records are left. The harness lends
 //! it a copy of the records and of the starts of each case, calls it on the
 //! same words as the Rust and demands that the count it gives, every word of

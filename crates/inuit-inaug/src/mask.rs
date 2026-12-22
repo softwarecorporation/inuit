@@ -1,4 +1,4 @@
-//! The binding of `inaug/mask.in`, the hidden text of a field. The text a
+//! The binding of `inaug/input/mask.in`, the hidden text of a field. The text a
 //! function reads must be UTF-8.
 
 /// Writes one bullet for each unit of `text` to an arena, as `hidden_text` does
@@ -37,13 +37,13 @@ pub type Caret = unsafe extern "C" fn(
     out: *mut usize,
 ) -> usize;
 
-/// The functions of `inaug/mask.in`, each with the C calling convention.
+/// The functions of `inaug/input/mask.in`, each with the C calling convention.
 pub struct Mask {
     pub text: Text,
     pub caret: Caret,
 }
 
-/// The functions of `inaug/mask.in`, or `None` without the library.
+/// The functions of `inaug/input/mask.in`, or `None` without the library.
 #[cfg(inauguration_mask)]
 pub fn mask() -> Option<&'static Mask> {
     unsafe extern "C" {

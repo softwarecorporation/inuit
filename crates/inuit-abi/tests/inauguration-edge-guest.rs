@@ -1,9 +1,9 @@
-//! Compare the freestanding x86_64 object of `inaug/edge.in` with the distance
+//! Compare the freestanding x86_64 object of `inaug/scene/edge.in` with the distance
 //! of a point from the edge of a rounded rectangle and the coverage of a pixel
 //! in the Rust.
 //!
-//! `inaug/edge.in` holds `distance` and `coverage` of `inuit-soft` written with
-//! numbers of 32 bits, and imports `inaug/math.in`, which has the square root.
+//! `inaug/scene/edge.in` holds `distance` and `coverage` of `inuit-soft` written with
+//! numbers of 32 bits, and imports `inaug/scene/math.in`, which has the square root.
 //! The compiler computes those numbers for the guest in software, with no
 //! instruction of a vector register. The harness calls the two functions that
 //! take the bits of the numbers on the same cases as

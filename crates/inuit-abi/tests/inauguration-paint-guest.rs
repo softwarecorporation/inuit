@@ -1,8 +1,8 @@
-//! Compare the freestanding x86_64 object of `inaug/paint.in` with the
+//! Compare the freestanding x86_64 object of `inaug/layout/paint.in` with the
 //! distance of a point from the edge of a rounded rectangle and the coverage
 //! of a pixel in the Rust.
 //!
-//! `inaug/paint.in` holds `distance` and `coverage` of `inuit-soft`, and imports
+//! `inaug/layout/paint.in` holds `distance` and `coverage` of `inuit-soft`, and imports
 //! every file that is written with whole numbers alone. All of them are compiled
 //! into one object. The harness calls each function on the same numbers as the
 //! Rust, over the cases of `inauguration-paint.rs` in `inuit-soft`, which calls

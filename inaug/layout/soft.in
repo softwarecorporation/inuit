@@ -2,7 +2,7 @@
 //
 // The layout of a screen adds, multiplies and compares lengths in numbers of
 // 32 bits. A guest without vector registers has no instruction for them, as
-// `inaug/float.in` says of the numbers of 64 bits of the reader of JSON. So
+// `inaug/data/float.in` says of the numbers of 64 bits of the reader of JSON. So
 // these functions do that arithmetic on the bits of the numbers with whole
 // numbers alone. They give the bits IEEE 754 asks for, to the last bit, which
 // are the bits the Rust gives on this machine: each rounds to the nearest

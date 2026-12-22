@@ -1,4 +1,4 @@
-//! Borrowed command stream for `inaug/path.in`. Coordinates are signed
+//! Borrowed command stream for `inaug/scene/path.in`. Coordinates are signed
 //! quarter pixels; the first word names the verb, followed by up to three pairs.
 
 #[repr(transparent)]

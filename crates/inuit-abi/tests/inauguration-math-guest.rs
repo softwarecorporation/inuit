@@ -1,7 +1,7 @@
-//! Compare the freestanding x86_64 object of `inaug/math.in` with the
+//! Compare the freestanding x86_64 object of `inaug/scene/math.in` with the
 //! arithmetic of the Rust over the cases that the Mac test reads too.
 //!
-//! `inaug/math.in` needs no memory, no data and nothing lent, except four words
+//! `inaug/scene/math.in` needs no memory, no data and nothing lent, except four words
 //! where two of its functions write a rectangle. The harness calls its eleven
 //! functions whose names end in `-bits`: each takes the 32 bits of its numbers
 //! as integers and gives the 32 bits of its results as integers. It calls them

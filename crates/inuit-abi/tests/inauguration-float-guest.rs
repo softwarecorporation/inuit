@@ -1,7 +1,7 @@
-//! Compare the freestanding x86_64 object of `inaug/float.in` with the
+//! Compare the freestanding x86_64 object of `inaug/data/float.in` with the
 //! arithmetic of the Rust over the cases that the Mac test reads too.
 //!
-//! `inaug/float.in` needs no memory, no data and nothing lent: each of its four
+//! `inaug/data/float.in` needs no memory, no data and nothing lent: each of its four
 //! functions takes the bits of a number of 64 bits and returns the bits of its
 //! result, made with whole numbers only. The harness calls `inuit-float-from-word`,
 //! `inuit-float-times-ten`, `inuit-float-over-ten` or `inuit-float-lives` with the

@@ -1,6 +1,6 @@
-//! The binding of `inaug/paint.in`, the distance of a point from the edge of a
+//! The binding of `inaug/layout/paint.in`, the distance of a point from the edge of a
 //! rounded rectangle and the coverage of a pixel. That file imports
-//! `inaug/fit.in`, so the library holds every file written with whole numbers
+//! `inaug/layout/fit.in`, so the library holds every file written with whole numbers
 //! alone.
 
 /// Gives how far a point is from the edge of a rounded rectangle. The rectangle
@@ -29,7 +29,7 @@ pub type Distance = unsafe extern "C" fn(
 /// Lend one writable word at `out`.
 pub type Coverage = unsafe extern "C" fn(d: usize, out: *mut usize) -> usize;
 
-/// The functions of `inaug/paint.in`, each with the C calling convention.
+/// The functions of `inaug/layout/paint.in`, each with the C calling convention.
 pub struct Paint {
     /// The distance of a point from the edge of a rounded rectangle.
     pub distance: Distance,
@@ -69,7 +69,7 @@ impl Paint {
     }
 }
 
-// The functions of `inaug/paint.in`, which only a build that has linked their
+// The functions of `inaug/layout/paint.in`, which only a build that has linked their
 // library declares. The functions of the five files it holds are declared by
 // their own bindings.
 #[cfg(inauguration_paint)]
@@ -86,11 +86,11 @@ unsafe extern "C" {
     pub(crate) fn coverage(d: usize, out: *mut usize) -> usize;
 }
 
-/// The functions of `inaug/paint.in`.
+/// The functions of `inaug/layout/paint.in`.
 #[cfg(inauguration_paint)]
 static PAINT: Paint = Paint { distance, coverage };
 
-/// The functions of `inaug/paint.in`, or `None` without the library.
+/// The functions of `inaug/layout/paint.in`, or `None` without the library.
 #[cfg(inauguration_paint)]
 pub fn paint() -> Option<&'static Paint> {
     crate::given(&PAINT)

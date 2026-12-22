@@ -1,8 +1,8 @@
-//! Compare the freestanding x86_64 object of `inaug/spring.in` with the
+//! Compare the freestanding x86_64 object of `inaug/animation/spring.in` with the
 //! arithmetic of the springs in the Rust, over the cases that the Mac test reads
 //! too.
 //!
-//! `inaug/spring.in` computes with numbers of 64 bits, which the compiler
+//! `inaug/animation/spring.in` computes with numbers of 64 bits, which the compiler
 //! computes for the guest in software. The harness calls each of its seven
 //! functions with the same numbers as the Rust and demands that every result is
 //! the same to the bit, a NaN being the same as any NaN. One case in forty of

@@ -1,8 +1,8 @@
-//! Compare the freestanding x86_64 object of `inaug/shrink.in` with the
+//! Compare the freestanding x86_64 object of `inaug/layout/shrink.in` with the
 //! shrinking of the children of a stack in the Rust, over the cases that the Mac
 //! test reads too.
 //!
-//! `inaug/shrink.in` divides the shortage in numbers of 64 bits, which the
+//! `inaug/layout/shrink.in` divides the shortage in numbers of 64 bits, which the
 //! compiler computes for the guest in software. The harness calls
 //! `inuit-layout-shrink` with the same children and the same shortage as the
 //! Rust and demands that every size and factor afterwards and the shortage

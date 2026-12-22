@@ -1,7 +1,7 @@
 //! Compares the addresses of the items of a list as Rust writes them and as
 //! Inauguration does.
 //!
-//! `inaug/address.in` holds `decimal`, `concat`, `item_address` and `unnamed` of
+//! `inaug/data/address.in` holds `decimal`, `concat`, `item_address` and `unnamed` of
 //! `inuit_core::lower` written in Inauguration. When the build of `inuit-inaug`
 //! has compiled its library, it is linked here and each function is called
 //! through C in the same arena as the Rust function, over the cases of
@@ -27,11 +27,11 @@ fn bytes(words: &mut [u64]) -> &mut [u8] {
 #[test]
 fn addresses_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::address() else {
-        println!("inauguration: the library of inaug/address.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
+        println!("inauguration: the library of inaug/data/address.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let Some(scratch) = inuit_inaug::arena() else {
-        panic!("the arena of inaug/scratch.in is not linked into this test. The build of inuit-inaug links it with the library that holds it.");
+        panic!("the arena of inaug/data/scratch.in is not linked into this test. The build of inuit-inaug links it with the library that holds it.");
     };
 
     let pattern = u64::from(FILL) * 0x0101_0101_0101_0101;

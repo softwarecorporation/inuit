@@ -9,7 +9,7 @@
 // inside its clip. Such a record is marked, and then the marked ones are taken
 // out.
 //
-// This file needs a compiler that has the type `f32`, as `inaug/math.in` does.
+// This file needs a compiler that has the type `f32`, as `inaug/scene/math.in` does.
 //
 // A record is 64 bytes: sixteen words of 32 bits, with no pointer in it, as
 // the layout of a C structure gives them. In order, they are:

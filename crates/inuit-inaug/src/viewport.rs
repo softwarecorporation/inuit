@@ -1,4 +1,4 @@
-//! The viewport tests of `inaug/viewport.in`. A null effects pointer requests
+//! The viewport tests of `inaug/scene/viewport.in`. A null effects pointer requests
 //! an exact intersection instead of expanding the box for focus and shadow.
 
 pub struct Viewport {

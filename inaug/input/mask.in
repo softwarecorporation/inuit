@@ -16,7 +16,7 @@
 // allocated.
 //
 // `inuit-mask-text` writes the bullets to an arena, the three words that
-// `inaug/scratch.in` describes, and takes two words at `out`. It returns 0 with
+// `inaug/data/scratch.in` describes, and takes two words at `out`. It returns 0 with
 // the address of the text in `out[0]` and its length in `out[1]`. It returns 3
 // when the arena has not the room, with 0 in `out[0]` and the size it needed in
 // `out[1]`. The arena then holds the same bytes as it holds after the Rust.
@@ -24,7 +24,7 @@
 // Takes `len` bytes from the arena for a text, as `Scratch::alloc` does in the
 // Rust for a block that needs no alignment. Returns the address of the block,
 // or 0 when the arena has not the room, with the size it needed through
-// `needed`. This file does not import `inaug/scratch.in`, because two libraries
+// `needed`. This file does not import `inaug/data/scratch.in`, because two libraries
 // cannot both hold the functions of one file.
 fn mask-room(arena: Int, len: Int, needed: Int) -> Int {
   let left = arena[1] - arena[2];
@@ -37,45 +37,17 @@ fn mask-room(arena: Int, len: Int, needed: Int) -> Int {
   return 0;
 }
 
-// How many units of UTF-16 the `len` bytes at `text` take: one for each
-// character, and one more for each character of four bytes.
-fn mask-units(text: Int, len: Int) -> Int {
-  let units = 0;
-  let at = 0;
-  while at < len {
-    let byte = load8(text + at);
-    // A byte from 0x80 to 0xBF continues the character before it, so any other
-    // byte starts a character.
-    if (byte & 192) != 128 {
-      units = units + 1;
-      if byte >= 240 {
-        units = units + 1;
-      }
-    }
-    at = at + 1;
-  }
-  return units;
-}
+extern c fn inuit_utf16_len(text: Int, len: Int) -> Int;
+extern c fn inuit_utf8_floor(text: Int, len: Int, at: Int) -> Int;
+extern c fn memcpy(out: Int, text: Int, len: Int) -> Int;
 
 // Where a position of the text lies among its bullets: three bytes for each
 // unit before it. A position that does not start a character inside the text,
 // or that lies beyond the text, takes the whole text.
 fn mask-place(text: Int, len: Int, at: Int) -> Int {
-  // The comparison is of numbers without a sign. A word with a sign reads the
-  // largest positions as less than nothing, so the top bit is flipped on both
-  // sides before they are compared.
-  let high = 1 << 63;
   let end = at;
-  if (at ^ high) > (len ^ high) {
-    end = len;
-  } else if (at ^ high) < (len ^ high) {
-    // Only a position inside the text is looked at: at the end of the text
-    // there is no byte to read, and the whole text is taken anyway.
-    if (load8(text + at) & 192) == 128 {
-      end = len;
-    }
-  }
-  return mask-units(text, end) * 3;
+  if inuit_utf8_floor(text, len, at) != at { end = len; }
+  return inuit_utf16_len(text, end) * 3;
 }
 
 // Gives the list of `count` bytes whose block is `block` a block twice the
@@ -87,18 +59,14 @@ fn mask-grow(arena: Int, block: Int, count: Int, needed: Int) -> Int {
   if next == 0 {
     return 0;
   }
-  let at = 0;
-  while at < count {
-    store8(next + at, load8(block + at));
-    at = at + 1;
-  }
+  memcpy(next, block, count);
   return next;
 }
 
 // Writes the text of a field that hides its text to the arena: one bullet for
 // each unit of `text`.
 fn inuit-mask-text(arena: Int, text: Int, text-len: Int, out: Int) -> Int {
-  let units = mask-units(text, text-len);
+  let units = inuit_utf16_len(text, text-len);
   // The Rust keeps the bullets in a list that starts with room for four bytes
   // and doubles when it is full.
   let block = mask-room(arena, 4, out + 8);

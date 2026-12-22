@@ -1,4 +1,4 @@
-//! The binding of `inaug/binding.in`, the steps of a binding. The text a
+//! The binding of `inaug/data/binding.in`, the steps of a binding. The text a
 //! function reads must be UTF-8.
 
 /// Reads one step of a binding from the `len` bytes at `text`.
@@ -19,7 +19,7 @@ pub type Parsing = unsafe extern "C" fn(
     position: *mut usize,
 ) -> usize;
 
-/// The functions of `inaug/binding.in`, each with the C calling convention.
+/// The functions of `inaug/data/binding.in`, each with the C calling convention.
 pub struct Binding {
     rebind: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut [usize; 2], usize) -> usize,
     /// Reads one step of a binding, as `parse_step` does in the Rust.
@@ -60,7 +60,7 @@ impl Binding {
     }
 }
 
-/// The functions of `inaug/binding.in`, or `None` without the library.
+/// The functions of `inaug/data/binding.in`, or `None` without the library.
 #[cfg(inauguration_binding)]
 pub fn binding() -> Option<&'static Binding> {
     unsafe extern "C" {

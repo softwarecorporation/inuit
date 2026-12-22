@@ -13,8 +13,8 @@
 //
 // The whole number is made a number of 64 bits by `inuit-number-of-word`
 // below, which rounds it as the Rust does. A library cannot share a function
-// with another library, so `inaug/spring.in` makes the same conversion under
-// its own name. `inaug/float.in` makes it with whole numbers alone for a target
+// with another library, so `inaug/animation/spring.in` makes the same conversion under
+// its own name. `inaug/data/float.in` makes it with whole numbers alone for a target
 // that has no instruction for a number of 64 bits.
 
 // The whole number `part`, which is below 2^52, as a number of 64 bits, exactly.

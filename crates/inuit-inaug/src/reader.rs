@@ -1,4 +1,4 @@
-//! The sibling test in `inaug/reader.in`. Each entry holds the first
+//! The sibling test in `inaug/accessibility/reader.in`. Each entry holds the first
 //! position of its key, or the list length when there is no key.
 pub fn reader_unique(first: &[usize], unique: &mut [usize]) {
     assert_eq!(first.len(), unique.len());
