@@ -146,12 +146,15 @@ call lend a separate buffer, disjoint from the request, result and all other
 buffers. Null is valid only with length zero. An unfiltered scene needs no scratch. For
 the largest positive radius r lend 4 × (64 + 6r) × (65 + 6r) bytes, at most
 804,608. `inuit_render` and `inuit_render_cached` take these from their arena.
+Both use spare arena bytes for wider opacity bands, as does a replay with
+extra scratch. The minimum loan stays the same. `inuit_paint` can still draw
+opacity at every supported depth with no loan.
 
 With eight groups around a 448 × 448 red box, the freestanding x86_64 release
-payload under QEMU reached 9,720 bytes below the stack top for `inuit_paint`
-and 10,200 for `inuit_paint_with_scratch` with outer radius 64. The central
+payload under QEMU reached 9,864 bytes below the stack top for `inuit_paint`
+and 10,344 for `inuit_paint_with_scratch` with outer radius 64. The central
 64 × 64 output clip exercises a full 448 × 448 input tile. On arm64 macOS
-the full frame reached 10,704 and 11,120 bytes. Both probes filled a separate
+the full frame reached 10,840 and 11,256 bytes. Both probes filled a separate
 512 KiB stack with `0xa5` and verified centre red 26 after eight applications
 of 0.75. See `tests/group_stack.rs` in `inuit-abi`.
 

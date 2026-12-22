@@ -73,24 +73,36 @@ fn companion_sheet() {
         assert!(fits(high) && !fits(low));
 
         let mut cpu = Vec::new();
+        let mut bands = Vec::new();
+        let mut work = vec![0; 256 * 1024];
+        let mut wide = vec![0; pixels.len()];
         let mut gpu = Vec::new();
         let mut wall = Vec::new();
-        for i in 0..110 {
+        let draw = |pixels: &mut [u8], scratch: &mut [u8]| {
             pixels.fill(0);
             let start = Instant::now();
-            inuit_soft::paint(
+            inuit_soft::paint_with_scratch(
                 source.records,
-                source.masks,
-                source.pictures,
+                &(source.masks, source.pictures),
                 &mut inuit_soft::Target {
-                    pixels: &mut pixels,
+                    pixels,
                     stride: width as usize * 4,
                     width,
                     height,
                 },
-            );
+                scratch,
+            ).unwrap();
             let elapsed = start.elapsed();
-            std::hint::black_box(&pixels);
+            std::hint::black_box(pixels);
+            elapsed
+        };
+        for i in 0..110 {
+            let (elapsed, band_time) = if i % 2 == 0 {
+                (draw(&mut pixels, &mut []), draw(&mut wide, &mut work))
+            } else {
+                let band = draw(&mut wide, &mut work);
+                (draw(&mut pixels, &mut []), band)
+            };
             let start = Instant::now();
             let commands = renderer.commit(&source, &texture, width, height).unwrap();
             commands.waitUntilCompleted();
@@ -98,11 +110,13 @@ fn companion_sheet() {
             assert!(commands.error().is_none());
             if i >= 10 {
                 cpu.push(elapsed.as_secs_f64() * 1e6);
+                bands.push(band_time.as_secs_f64() * 1e6);
                 gpu.push((commands.GPUEndTime() - commands.GPUStartTime()) * 1e6);
                 wall.push(completed.as_secs_f64() * 1e6);
             }
         }
-        for times in [&mut cpu, &mut gpu, &mut wall] {
+        assert!(pixels == wide);
+        for times in [&mut cpu, &mut bands, &mut gpu, &mut wall] {
             times.sort_unstable_by(f64::total_cmp);
         }
         let picture = renderer.render(&source, width, height).unwrap();
@@ -111,8 +125,8 @@ fn companion_sheet() {
             assert!(a.abs_diff(b) <= inuit_gpu::TOLERANCE);
         }
         eprintln!(
-            "{name}: minimum Host::with_room {high} bytes, CPU {:.2}, GPU {:.2}, submit through completion {:.2} µs, BGR {sample:?}",
-            cpu[50], gpu[50], wall[50]
+            "{name}: minimum Host::with_room {high} bytes, CPU {:.2}, bands {:.2}, GPU {:.2}, submit through completion {:.2} µs, BGR {sample:?}",
+            cpu[50], bands[50], gpu[50], wall[50]
         );
         sample.to_vec()
     };

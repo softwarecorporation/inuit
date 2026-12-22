@@ -49,8 +49,8 @@ pub(super) fn paint(
             let (pixels, line) = scratch.split_at_mut(width * height * 4);
             pixels.fill(0);
             let mut tile = Surface { pixels, stride: width * 4, origin: Some((input.0, input.1)), screen: viewport };
-            // Scene validation excludes a second active blur.
-            paint_into(children, effects, pages, &mut tile, input, &mut []);
+            // Opacity children can borrow the line until filtering starts.
+            paint_into(children, effects, pages, &mut tile, input, line);
             let data = tile.pixels.as_chunks_mut::<4>().0;
             let line = line.as_chunks_mut::<4>().0;
             for _ in 0..PASSES {

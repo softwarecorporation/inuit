@@ -305,13 +305,16 @@ pub fn software(frame: &Frame<'_>) -> Vec<u8> {
         return Vec::new();
     };
     let mut pixels = vec![0u8; bytes];
-    let mut work = vec![0; scratch_bytes(frame.records)];
+    let bands = if frame.records.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.extra == 0) {
+        bytes.min(256 * 1024)
+    } else { 0 };
+    let mut work = vec![0; scratch_bytes(frame.records) + bands];
     paint_with_scratch(
         frame.records,
         &(frame.pages.as_slice(), frame.images.as_slice()),
         &mut Target { pixels: &mut pixels, stride: width * 4, width: width as u32, height: height as u32 },
         &mut work,
-    ).expect("allocated the exact filter workspace for this frame");
+    ).expect("allocated the filter workspace for this frame");
     pixels
 }
 

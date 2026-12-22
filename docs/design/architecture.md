@@ -32,7 +32,13 @@ reach (3r per side) and gather the same halo again for its inputs. A full redraw
 safe conservative repair. Backdrop blur is separate: it would read the
 parent rather than the group's transparent source.
 
-The processor replays opacity into small tiles without a halo. A blurred
+The processor reserves any descendant blur's storage first, then divides
+spare bytes by the maximum open depth in the group. Above 128 pixels per
+layer it paints as many complete rows as fit, splitting a row only if it
+cannot fit one. Otherwise it uses a 16 × 8 stack tile. The desktop lends
+up to 256 KiB extra: a 780 × 1688 sheet takes 21 bands of up to 84 rows
+instead of 10,339 tile replays. On a solid row inside the clip the painter
+scales one source colour and blends the whole span. A blurred
 tile needs its own source and a temporary row or column for in-place
 filtering. Both come from the working memory the caller lends, never the
 stack. For 64 × 64 output the maximum is 4 × (64 + 6r) × (65 + 6r)
@@ -46,10 +52,19 @@ adds a blend per output pixel; six linear steps read at most 774 samples
 per pixel at radius 64 before reuse of running sums. Halo overlap adds
 work at tile boundaries.
 
-`group_cost` (release, Mac, median of 100 paints after ten warmups) measured
-the 780 × 1688 companion at 500 µs on the processor and 159 µs on Metal
-(GPU time). Adding a half-transparent full-screen sheet took the totals to
-7,855 and 646 µs. The smallest host arenas were 731,885 and 740,872 bytes
+`group_cost` (release, Mac, median of 100 paints after ten warmups) alternates
+the two software paths and checks every output byte. With the solid span
+optimization in both, wider bands halved the time for the covered screen.
+The original small tiles without that optimization took 7,855 µs with the
+sheet and 500 µs without in an earlier run. Compare within a run because
+the Mac shares its cores with other builds.
+
+| Companion at 780 × 1688 | No scratch µs | 256 KiB µs | Metal GPU µs |
+| --- | ---: | ---: | ---: |
+| Plain | 815 | 799 | 162 |
+| With half-transparent full-screen sheet | 4,486 | 2,260 | 646 |
+
+The smallest host arenas were 731,885 and 740,872 bytes
 respectively, excluding the output and atlas. The 4 MiB default fits both.
 A smaller arena returns `FrameError::Full` with a lower bound on the bytes
 needed; a host can retry with `Host::with_room`. The sheet's processor tile
@@ -61,11 +76,11 @@ by at most one level per colour channel. Scratch excludes the target.
 
 | Radius (device pixels) | Scratch bytes | Software µs | Metal GPU µs |
 | ---: | ---: | ---: | ---: |
-| 0 | 0 | 145 | 89 |
-| 4 | 31,328 | 1,520 | 467 |
-| 12 | 74,528 | 5,408 | 927 |
-| 24 | 173,888 | 10,771 | 1,601 |
-| 64 | 804,608 | 29,284 | 3,748 |
+| 0 | 0 | 112 | 91 |
+| 4 | 31,328 | 2,080 | 466 |
+| 12 | 74,528 | 7,500 | 926 |
+| 24 | 173,888 | 15,069 | 1,600 |
+| 64 | 804,608 | 41,782 | 3,745 |
 
 As in [Impeller's passes](../research/impeller.md#render-passes-and-transparency),
 Metal can isolate each open layer in a 4 × width × height byte texture,

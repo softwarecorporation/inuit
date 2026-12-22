@@ -53,7 +53,16 @@ fn nested_groups_preserve_partial_alpha_and_apply_inherited_clips() {
     let red = DrawRecord::fill(SCREEN, SCREEN, 0xff00_0080);
     let clip = DrawRecord::rounded_clip(SCREEN, [5.; 4], 0);
     let mut pixels = [64; STRIDE * 11];
-    paint(&[outer, inner, red, end(), end(), clip], &[], &[], &mut target(&mut pixels));
+    let records = [outer, inner, red, end(), end(), clip];
+    paint(&records, &[], &[], &mut target(&mut pixels));
+    let pages: (&[MaskPage<'_>], &[RgbaPage<'_>]) = (&[], &[]);
+    for bytes in [1024, 1032, 1401, 4096] {
+        let mut wide = [64; STRIDE * 11];
+        let mut work = vec![42; bytes + 2];
+        inuit_soft::paint_with_scratch(&records, &pages, &mut target(&mut wide), &mut work[1..=bytes]).unwrap();
+        assert_eq!(wide, pixels);
+        assert_eq!((work[0], work[bytes + 1]), (42, 42));
+    }
     let at = |x: usize, y: usize| &pixels[y * STRIDE + x * 4..y * STRIDE + x * 4 + 4];
     // Red and alpha are both 128, then 64, then 32 over the existing pixels.
     assert_eq!(at(29, 9), &[56, 56, 88, 255]);

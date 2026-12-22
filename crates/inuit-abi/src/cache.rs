@@ -218,7 +218,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         cache.needed = full.needed.min(u32::MAX as usize) as u32;
         return Err(no_room(full, report));
     }
-    let work = scratch.filled(inuit_soft::scratch_bytes(&out[..n]), 0u8).map_err(|e| no_room(e, report))?;
+    let work = super::paint_storage(scratch, &out[..n]).map_err(|e| no_room(e, report))?;
     let capacity = payload.len();
     let mut overflow = |full: Full| snapshot_full(store.stats, report, full, capacity);
     let mut bytes = Scratch::new(payload);

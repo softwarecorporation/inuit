@@ -205,11 +205,13 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                 let limit = bounds(record, clip);
                 let mut area = (i32::MAX, i32::MAX, 0, 0);
                 let mut radius = record.extra;
-                let mut depth = 1;
+                let mut depth = 1usize;
+                let mut layers = 1;
                 for (i, child) in rest.iter().enumerate() {
                     match child.operation() {
                         op::BEGIN => {
                             depth += 1;
+                            layers = layers.max(depth);
                             radius = radius.max(child.extra);
                         }
                         op::END => {
@@ -222,7 +224,8 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                                 let area = blur::expand(area, radius, limit);
                                 if record.border > 0.0 && area.0 < area.2 && area.1 < area.3 {
                                     if record.extra == 0 {
-                                        paint_group(record, children, effects, pages, target, area, scratch);
+                                        let capacity = (scratch.len() - blur::bytes(radius)) / layers / 4;
+                                        paint_group(record, children, effects, pages, target, area, scratch, capacity);
                                     } else {
                                         blur::paint(record, children, effects, pages, target, area, scratch);
                                     }
@@ -258,15 +261,24 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
     }
 }
 
-fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecord], pages: &impl PageSource, parent: &mut Surface<'_>, area: Region, scratch: &mut [u8]) {
-    const WIDTH: usize = 16;
-    const HEIGHT: usize = 8;
-    for top in (area.1..area.3).step_by(HEIGHT) {
-        for left in (area.0..area.2).step_by(WIDTH) {
-            let right = left.saturating_add(WIDTH as i32).min(area.2);
-            let bottom = top.saturating_add(HEIGHT as i32).min(area.3);
-            let mut pixels = [0; WIDTH * HEIGHT * 4];
-            let mut tile = Surface { pixels: &mut pixels, stride: WIDTH * 4, origin: Some((left, top)), screen: parent.screen };
+fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecord], pages: &impl PageSource, parent: &mut Surface<'_>, area: Region, scratch: &mut [u8], capacity: usize) {
+    // Prefer complete scanlines. Keep the fixed tile when the caller lends
+    // no extra memory beyond what a descendant blur needs.
+    let mut small = [0; 16 * 8 * 4];
+    let (width, height, pixels, scratch) = if capacity > 16 * 8 {
+        let width = capacity.min((area.2 - area.0) as usize);
+        let height = (capacity / width).min((area.3 - area.1) as usize);
+        let (pixels, rest) = scratch.split_at_mut(width * height * 4);
+        (width, height, pixels, rest)
+    } else {
+        (16, 8, small.as_mut_slice(), scratch)
+    };
+    for top in (area.1..area.3).step_by(height) {
+        for left in (area.0..area.2).step_by(width) {
+            let right = left.saturating_add(width as i32).min(area.2);
+            let bottom = top.saturating_add(height as i32).min(area.3);
+            pixels[..(bottom - top) as usize * width * 4].fill(0);
+            let mut tile = Surface { pixels, stride: width * 4, origin: Some((left, top)), screen: parent.screen };
             let output = (left, top, right, bottom);
             paint_into(children, effects, pages, &mut tile, output, scratch);
             composite(begin, effects, parent, &tile, output);
@@ -277,7 +289,28 @@ fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecor
 fn composite(begin: &DrawRecord, effects: &[DrawRecord], parent: &mut Surface<'_>, tile: &Surface<'_>, (left, top, right, bottom): Region) {
     for y in top..bottom {
         let Some(row) = tile.pixels.get(tile.offset(left, y)..tile.offset(right, y)) else { continue };
-        for (x, pixel) in (left..right).zip(row.as_chunks::<4>().0) {
+        let row = row.as_chunks::<4>().0;
+        // A solid span under a convex clip has one premultiplied source.
+        // Scale it once and blend contiguous destination bytes in place.
+        if let Some(&first) = row.first()
+            && inside(begin, effects, left as f32 + 0.5, y as f32 + 0.5)
+            && inside(begin, effects, right as f32 - 0.5, y as f32 + 0.5)
+            && row.iter().all(|&p| p == first)
+        {
+            let ink = first.map(|v| (f32::from(v) * begin.border + 0.5) as u16);
+            if ink[3] == 0 { continue; }
+            let keep = 255 - ink[3];
+            let range = parent.offset(left, y)..parent.offset(right, y);
+            let Some(dst) = parent.pixels.get_mut(range) else { continue };
+            for pixel in dst.as_chunks_mut::<4>().0 {
+                for (channel, value) in pixel.iter_mut().zip(ink) {
+                    *channel = (value + (u16::from(*channel) * keep + 127) / 255) as u8;
+                }
+                if parent.origin.is_none() { pixel[3] = 255; }
+            }
+            continue;
+        }
+        for (x, pixel) in (left..right).zip(row) {
             if pixel[3] == 0 || !inside(begin, effects, x as f32 + 0.5, y as f32 + 0.5) {
                 continue;
             }
