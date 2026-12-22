@@ -184,6 +184,8 @@ impl Fields {
     pub(crate) fn focus_reporting(&mut self, frame: &Frame<'_>, x: f32, y: f32, change: &mut Option<Change>) -> bool {
         let Some(index) = frame.hit(x, y) else { return self.tap(frame, None) };
         let changed = self.tap(frame, frame.screen.node(index));
+        let Some(map) = inuit_scene::mapping(&frame.screen, &frame.layout, index as usize) else { return changed };
+        let [x, y] = map.point(x, y);
         if self.multiline() {
             self.reflow(frame);
             let laid = &frame.layout.nodes[index as usize];
@@ -197,8 +199,7 @@ impl Fields {
             }
         }
         let Some((_, stops)) = frame.input_stops.iter().find(|(id, _)| *id == index) else { return changed };
-        let Some(map) = inuit_scene::mapping(&frame.screen, &frame.layout, index as usize) else { return changed };
-        let x = map.point(x, y)[0] - frame.layout.nodes[index as usize].text_origin.0;
+        let x = x - frame.layout.nodes[index as usize].text_origin.0;
         // A tap on the field's padding only focuses it.
         if x < 0. || stops.iter().all(|stop| stop.x < x) { return changed; }
         if let Some(field) = &mut self.focused
