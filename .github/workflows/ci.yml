@@ -57,14 +57,18 @@ jobs:
           VK_DRIVER_FILES: C:\no-inuit-driver.json
           VK_ICD_FILENAMES: C:\no-inuit-driver.json
         run: cargo test --locked -j 2 -p inuit-window --test windows companion_reaches_the_client_and_receives_click_and_tab -- --ignored --nocapture --exact
+      - name: Install Linux window test dependencies
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool imagemagick sway grim mesa-vulkan-drivers libvulkan1
       - name: Compare the companion window and inject input on X11 and Wayland
         if: runner.os == 'Linux'
         timeout-minutes: 5
         env:
           VK_DRIVER_FILES: /nonexistent/inuit-software-only.json
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool imagemagick sway grim mesa-vulkan-drivers libvulkan1
           unset WAYLAND_DISPLAY SWAYSOCK
           xvfb-run -a -s '-screen 0 390x844x24' cargo test -j 2 -p inuit-window --test linux -- --ignored --exact companion_pixels_and_input --nocapture
           env -u VK_DRIVER_FILES INUIT_TEST_VULKAN=1 xvfb-run -a -s '-screen 0 390x844x24' cargo test -j 2 -p inuit-window --test linux -- --ignored --exact companion_pixels_and_input --nocapture
