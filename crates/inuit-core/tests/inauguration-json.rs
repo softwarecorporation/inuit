@@ -2,8 +2,8 @@
 //! does it.
 //!
 //! `inaug/json.in` holds the reading of a string of `inuit_core::json` written
-//! in Inauguration. When `scripts/inaugurate.sh` has built its library for this
-//! machine, it is linked here and the function is called through C with the
+//! in Inauguration. When the build of `inuit-inaug` has compiled its library,
+//! it is linked here and the function is called through C with the
 //! same document, the same place in it and the same arena as the Rust gives it.
 //! The cases are those of `common/json_string.rs`: strings with no escape, with
 //! the escapes of JSON and with escapes that are not allowed, characters of one
@@ -33,7 +33,7 @@ fn bytes(words: &mut [u64]) -> &mut [u8] {
 #[test]
 fn strings_of_json_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::json() else {
-        println!("inauguration: the library of inaug/json.in is not linked into this test, so nothing was compared. sh scripts/inaugurate.sh builds it.");
+        println!("inauguration: the library of inaug/json.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let Some(scratch) = inuit_inaug::arena() else {

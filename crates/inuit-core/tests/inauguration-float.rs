@@ -3,9 +3,9 @@
 //!
 //! `inaug/float.in` holds four functions that work on the bits of a number of 64
 //! bits with whole numbers only: making a float of a whole number, multiplying
-//! by ten, dividing by ten and saying whether a number is finite. When
-//! `scripts/inaugurate.sh` has built its library for this machine, it is linked
-//! here and each is called through C on the same bits as the Rust's own
+//! by ten, dividing by ten and saying whether a number is finite. When the
+//! build of `inuit-inaug` has compiled its library, it is linked here and each
+//! is called through C on the same bits as the Rust's own
 //! arithmetic, over the cases of `common/floats.rs`: every exponent with
 //! significands at their edges, the neighbours of every power of ten, every
 //! whole number up to 65,536 and the values halfway between two floats, chains
@@ -22,7 +22,7 @@ use std::path::Path;
 #[test]
 fn numbers_of_json_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::float() else {
-        println!("inauguration: the library of inaug/float.in is not linked into this test, so nothing was compared. sh scripts/inaugurate.sh builds it.");
+        println!("inauguration: the library of inaug/float.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/float.in");

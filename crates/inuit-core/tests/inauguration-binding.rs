@@ -1,8 +1,8 @@
 //! Compares the steps of a binding as Rust reads them and as Inauguration does.
 //!
 //! `inaug/binding.in` holds `parse_step` and `is_path` of `inuit_core::lower`
-//! written in Inauguration. When `scripts/inaugurate.sh` has built its library
-//! for this machine, it is linked here and both functions are called through C
+//! written in Inauguration. When the build of `inuit-inaug` has compiled its
+//! library, it is linked here and both functions are called through C
 //! with the same texts as the Rust functions, over the cases of
 //! `common/binding_steps.rs`: every text of up to five pieces from ten and of
 //! up to four pieces from eighteen, every character of ASCII in the places that
@@ -22,7 +22,7 @@ use std::path::Path;
 #[test]
 fn steps_of_a_binding_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::binding() else {
-        println!("inauguration: the library of inaug/binding.in is not linked into this test, so nothing was compared. sh scripts/inaugurate.sh builds it.");
+        println!("inauguration: the library of inaug/binding.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/binding.in");

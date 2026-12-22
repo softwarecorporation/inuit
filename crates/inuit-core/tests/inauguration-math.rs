@@ -35,7 +35,7 @@ fn not_a_number(bits: u32) -> bool {
 #[test]
 fn rectangles_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::math() else {
-        println!("inauguration: the library of inaug/math.in is not linked into this test, so nothing was compared. It needs a compiler that has the type f32 and passes a number of it through C, and sh scripts/inaugurate.sh builds it with one.");
+        println!("inauguration: the library of inaug/math.in is not linked into this test, so nothing was compared. It needs a compiler that has the type f32 and passes a number of it through C, and the build passes it over without one.");
         return;
     };
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/math.in");

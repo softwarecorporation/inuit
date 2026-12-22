@@ -2,8 +2,9 @@
 //
 // These are the functions of crates/inuit-core/src/edit.rs, written again in
 // Inauguration so that Rust can call them through C and compare every byte of
-// every result. scripts/inaugurate.sh compiles this file into a static library,
-// and docs/design/inauguration.md says what moved and what Inauguration could
+// every result. The build of crates/inuit-inaug compiles this file into a static
+// library when it finds Inauguration's compiler, and
+// docs/design/inauguration.md says what moved and what Inauguration could
 // not do.
 //
 // A character is one Unicode scalar value and a position is a byte offset in

@@ -120,7 +120,7 @@ fn random_texts(check: &mut impl FnMut(&[u8])) {
 #[test]
 fn colours_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::color() else {
-        println!("inauguration: the library of inaug/color.in is not linked into this test, so nothing was compared. sh scripts/inaugurate.sh builds it.");
+        println!("inauguration: the library of inaug/color.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let declared = include_str!("../../../inaug/color.in").lines().filter(|line| line.starts_with("fn ")).count();

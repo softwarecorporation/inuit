@@ -2,9 +2,9 @@
 //! does.
 //!
 //! `inaug/mask.in` holds `hidden_text` and `caret_in_hidden` of
-//! `inuit_core::lower` written in Inauguration. When `scripts/inaugurate.sh` has
-//! built its library for this machine, it is linked here and both functions are
-//! called through C with the same texts as the Rust functions, over the cases
+//! `inuit_core::lower` written in Inauguration. When the build of `inuit-inaug`
+//! has compiled its library, it is linked here and both functions are called
+//! through C with the same texts as the Rust functions, over the cases
 //! of `common/hidden.rs`. The hidden text must be the same in every byte and lie
 //! in an arena that holds the same bytes, with the size it needed when the arena
 //! is too small; a caret, an anchor and a range being composed must land on the
@@ -25,11 +25,11 @@ fn bytes(words: &mut [u64]) -> &mut [u8] {
 #[test]
 fn hidden_text_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::mask() else {
-        println!("inauguration: the library of inaug/mask.in is not linked into this test, so nothing was compared. sh scripts/inaugurate.sh builds it.");
+        println!("inauguration: the library of inaug/mask.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let Some(scratch) = inuit_inaug::arena() else {
-        panic!("the arena of inaug/scratch.in is not linked into this test. sh scripts/inaugurate.sh builds it.");
+        panic!("the arena of inaug/scratch.in is not linked into this test. The build of inuit-inaug links it with the library that holds it.");
     };
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/mask.in");
     let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();

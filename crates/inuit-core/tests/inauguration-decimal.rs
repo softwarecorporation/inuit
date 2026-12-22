@@ -23,7 +23,7 @@ const MARK: usize = 0x5a5a_5a5a_5a5a_5a5a;
 #[test]
 fn decimals_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::decimal() else {
-        println!("inauguration: the library of inaug/decimal.in is not linked into this test, so nothing was compared. Run sh scripts/inaugurate.sh to build it.");
+        println!("inauguration: the library of inaug/decimal.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     // `inaug/style.in` imports `inaug/decimal.in`, so this test links the

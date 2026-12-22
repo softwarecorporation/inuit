@@ -16,7 +16,7 @@ mod paint;
 #[test]
 fn distances_and_coverage_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::paint() else {
-        println!("inauguration: the library of inaug/paint.in is not linked into this test, so nothing was compared. Run sh scripts/inaugurate.sh to build it.");
+        println!("inauguration: the library of inaug/paint.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     // Every function of the library is named, as `keep_whole_numbers` says.

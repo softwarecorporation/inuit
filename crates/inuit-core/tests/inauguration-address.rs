@@ -2,9 +2,9 @@
 //! Inauguration does.
 //!
 //! `inaug/address.in` holds `decimal`, `concat`, `item_address` and `unnamed` of
-//! `inuit_core::lower` written in Inauguration. When `scripts/inaugurate.sh` has
-//! built its library for this machine, it is linked here and each function is
-//! called through C in the same arena as the Rust function, over the cases of
+//! `inuit_core::lower` written in Inauguration. When the build of `inuit-inaug`
+//! has compiled its library, it is linked here and each function is called
+//! through C in the same arena as the Rust function, over the cases of
 //! `common/addresses.rs`: every number up to 20,000 and the edges of the word,
 //! every list of up to three pieces of text, every name of a list of up to
 //! three pieces with positions at the edges, and names in and out of loops.
@@ -28,11 +28,11 @@ fn bytes(words: &mut [u64]) -> &mut [u8] {
 #[test]
 fn addresses_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::address() else {
-        println!("inauguration: the library of inaug/address.in is not linked into this test, so nothing was compared. sh scripts/inaugurate.sh builds it.");
+        println!("inauguration: the library of inaug/address.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let Some(scratch) = inuit_inaug::arena() else {
-        panic!("the arena of inaug/scratch.in is not linked into this test. sh scripts/inaugurate.sh builds it.");
+        panic!("the arena of inaug/scratch.in is not linked into this test. The build of inuit-inaug links it with the library that holds it.");
     };
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/address.in");
     let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
