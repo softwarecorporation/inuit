@@ -216,6 +216,8 @@ pub struct Style {
     pub gradient: Option<Gradient>,
     pub shadow: Option<Shadow>,
     pub opacity: f32,
+    /// Radius of each of the three group filters, in device pixels.
+    pub blur: u8,
     /// Uniform View IR radius, also used by the single-radius image record.
     pub corner_radius: f32,
     /// Rectangle overrides in clockwise order from the top left.
@@ -236,6 +238,10 @@ pub struct Style {
 }
 
 impl Style {
+    pub fn isolated(&self) -> bool {
+        self.opacity < 1. || self.blur != 0
+    }
+
     /// The style of a text that names no style, at a scale.
     pub fn plain_text(scale: f32) -> Self {
         Self {
@@ -260,6 +266,7 @@ impl Style {
             gradient: None,
             shadow: None,
             opacity: 1.,
+            blur: 0,
             corner_radius: 0.0,
             corners: None,
             border_width: 0.0,

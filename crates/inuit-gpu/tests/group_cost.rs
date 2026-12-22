@@ -120,3 +120,88 @@ fn companion_sheet() {
     let covered = measure("companion + sheet", &sheet, true);
     assert_ne!(plain, covered);
 }
+
+#[test]
+#[ignore = "release measurement on a Mac with Metal"]
+fn blur_card() {
+    use inuit_scene::DrawRecord;
+
+    let renderer = Renderer::new().unwrap();
+    let texture = renderer.texture(320, 240).unwrap();
+    let viewport = [0., 0., 320., 240.];
+    let background = DrawRecord::fill(viewport, viewport, 0x15283cff);
+    let card = DrawRecord {
+        detail: [24.; 4],
+        ..DrawRecord::fill([60., 60., 200., 120.], viewport, 0xfc6257ff)
+    };
+    let mut pixels = vec![0; 320 * 240 * 4];
+    for radius in [0, 4, 12, 24, 64] {
+        let begin = DrawRecord {
+            op: op::BEGIN,
+            extra: radius,
+            border: 1.,
+            ..DrawRecord::fill(viewport, viewport, 1)
+        };
+        let records = &[background, begin, card, DrawRecord::end()];
+        let source = Source {
+            records,
+            masks: &[],
+            pictures: &[],
+            marks: &[],
+        };
+        let mut scratch = vec![0; inuit_soft::scratch_bytes(records)];
+        let mut target = inuit_soft::Target {
+            pixels: &mut pixels,
+            stride: 320 * 4,
+            width: 320,
+            height: 240,
+        };
+        let mut cpu = Vec::new();
+        let mut gpu = Vec::new();
+        for i in 0..14 {
+            target.pixels.fill(0);
+            let start = Instant::now();
+            inuit_soft::paint_with_scratch(
+                records,
+                &(source.masks, source.pictures),
+                &mut target,
+                &mut scratch,
+            )
+            .unwrap();
+            let elapsed = start.elapsed();
+            std::hint::black_box(&target.pixels);
+            let commands = renderer.commit(&source, &texture, 320, 240).unwrap();
+            commands.waitUntilCompleted();
+            assert!(commands.error().is_none());
+            if i >= 3 {
+                cpu.push(elapsed.as_secs_f64() * 1e6);
+                gpu.push((commands.GPUEndTime() - commands.GPUStartTime()) * 1e6);
+            }
+        }
+        let picture = renderer.render(&source, 320, 240).unwrap();
+        assert_eq!(picture.pixels.len(), pixels.len());
+        for image in [&pixels, &picture.pixels] {
+            let red = |x: usize| image[(120 * 320 + x) * 4 + 2];
+            assert!(red(160) > red(59));
+            assert_eq!(red(59) > 0x15, radius > 0);
+        }
+        let worst = pixels
+            .chunks_exact(4)
+            .zip(picture.pixels.chunks_exact(4))
+            .flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c])))
+            .max()
+            .unwrap();
+        assert!(
+            worst <= inuit_gpu::TOLERANCE,
+            "radius {radius}: RGB delta {worst}"
+        );
+        cpu.sort_unstable_by(f64::total_cmp);
+        gpu.sort_unstable_by(f64::total_cmp);
+        eprintln!(
+            "320x240 card radius {radius}: {} scratch bytes, CPU {:.2}, GPU {:.2} µs, max RGB delta {worst}",
+            scratch.len(),
+            cpu[5],
+            gpu[5]
+        );
+    }
+}

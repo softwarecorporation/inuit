@@ -80,6 +80,21 @@ uint composite(uint under, uint layer, uint begin, vec2 p) {
     return packPixel(src + (channels(under) * (255u - src.w) + uvec4(127)) / uvec4(255));
 }
 
+// Read only in-bounds samples but divide by the entire window: each pass
+// sees transparent black beyond the viewport, not a replicated edge.
+uint boxStep(uint source, uint pos, uvec2 id, bool horizontal, uint radius) {
+    uint stride = horizontal ? 1u : frame[0];
+    uint coordinate = horizontal ? id.x : id.y;
+    uint extent = horizontal ? frame[0] : frame[1];
+    uint first = pos - min(coordinate, radius) * stride;
+    uint last = pos + min(extent - coordinate - 1u, radius) * stride;
+    uvec4 sum = uvec4(0);
+    for (uint j = first; j <= last; j += stride) {
+        sum += channels(frame[source + j]);
+    }
+    return packPixel((sum + uvec4(radius)) / uvec4(2u * radius + 1u));
+}
+
 void main() {
     uvec2 id = gl_GlobalInvocationID.xy;
     if (id.x >= frame[0] || id.y >= frame[1]) return;
@@ -89,7 +104,35 @@ void main() {
     // before culling: the end has no rectangle, and the clip applies on pop.
     uvec2 parents[8];
     uint depth = 0u;
-    for (uint i = 7u; i < frame[6]; i += 16u) {
+    uint first = 7u;
+    uint stop = frame[6];
+    uint at = frame[5] & 0x7fffffffu;
+    uint imageBase = at + 3u;
+    uint count = frame[0] * frame[1];
+    uint pos = id.y * frame[0] + id.x;
+    uint params = imageBase + count;
+    uint layerBase = params + 12u;
+    if ((frame[5] & 0x80000000u) != 0u) {
+        uint axis = frame[params];
+        if (axis != 0u) {
+            bool horizontal = axis == 1u;
+            uint source = horizontal ? layerBase : imageBase;
+            uint target = horizontal ? imageBase : layerBase;
+            frame[target + pos] = boxStep(source, pos, id, horizontal, frame[params + 1u]);
+            return;
+        }
+        first = frame[params + 1u];
+        stop = frame[params + 2u];
+        depth = frame[params + 3u];
+        if (depth != 0u) {
+            pixel = frame[layerBase + pos];
+            for (uint k = 0u; k < depth; k += 1u) {
+                uint saved = frame[layerBase + (k + 1u) * count + pos];
+                parents[k] = uvec2(saved, frame[params + 4u + k]);
+            }
+        }
+    }
+    for (uint i = first; i < stop; i += 16u) {
         uint packedOp = frame[i];
         uint op = packedOp & 255u;
         if (op == 7u) {
@@ -160,9 +203,17 @@ void main() {
             }
         }
     }
-    // The image starts after the origin and the two pre-rotated pixel steps.
-    uint at = frame[5];
+    if (stop != frame[6]) {
+        // Suspend at a filtered END. Only the isolated layer enters the filter;
+        // the parents stay in view order until the next paint dispatch.
+        frame[layerBase + pos] = pixel;
+        for (uint k = 0u; k < depth; k += 1u) {
+            frame[layerBase + (k + 1u) * count + pos] = parents[k].x;
+        }
+        return;
+    }
+    // Apply the swapchain transform only to the finished picture.
     uint offset = frame[at] + id.x * frame[at + 1u] + id.y * frame[at + 2u];
     // Only the final BGRX output discards alpha; untouched pixels stay zero.
-    frame[at + 3u + offset] = pixel == 0u ? 0u : (pixel | 0xff000000u);
+    frame[imageBase + offset] = pixel == 0u ? 0u : (pixel | 0xff000000u);
 }

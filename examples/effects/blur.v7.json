@@ -1,0 +1,5 @@
+{"version":7,"root":[
+  {"kind":"stack","axis":"column","style":{"width":160,"height":140,"padding":32,"backgroundColor":"#ffffff"},"children":[
+    {"kind":"stack","axis":"row","style":{"width":96,"height":76,"classes":["blur-sm"],"backgroundColor":"#000000"}}
+  ]}
+]}

@@ -4,6 +4,7 @@
 use crate::{Picture, Source};
 use ash::{Entry, vk};
 use core::ffi::{c_char, CStr};
+use inuit_scene::op;
 use std::io::Cursor;
 
 type Result<T> = std::result::Result<T, String>;
@@ -51,17 +52,76 @@ impl Output {
     }
 }
 
-/// Header, unmodified records, page directory (width, height, word offset),
-/// page contents and output addressing. The pixels follow these words.
-pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Vec<u32>> {
+pub(crate) struct Frame {
+    /// Header, records, page directory and contents, then output addressing.
+    /// The output pixels immediately follow, even when there is scratch space.
+    pub(crate) words: Vec<u32>,
+    pub(crate) bytes: u64,
+    // Paint: [0, first, stop, restored depth, eight begin offsets].
+    // Filter: [1 (horizontal) or 2 (vertical), radius, ...].
+    passes: Vec<[u32; 12]>,
+}
+
+pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Frame> {
     crate::validate_effects(source.records)?;
     let (draws, _) = inuit_scene::split_effects(source.records);
     let Output { width, height, .. } = output;
     let count = u64::from(width) * u64::from(height);
-    let capacity = u64::from(limit / 4).checked_sub(count + 3).ok_or(TOO_LARGE)? as usize;
+    let mut capacity = u64::from(limit / 4).checked_sub(count + 3).ok_or(TOO_LARGE)?;
     let effects = 7 + draws.len() * 16;
     let table = 7 + source.records.len() * 16;
     let data = table + (source.masks.len() + source.pictures.len()) * 3;
+    if data as u64 > capacity {
+        return Err(TOO_LARGE.into());
+    }
+    // Pause just before each filtered END. The next paint dispatch resumes
+    // with the same open groups and pops the filtered layer in scene order.
+    let mut passes = Vec::new();
+    let mut paint = [0; 12];
+    paint[1] = 7;
+    let mut begins = [0; 8];
+    let mut depth = 0;
+    let mut saved = 0;
+    for (i, draw) in draws.iter().enumerate() {
+        match draw.operation() {
+            op::BEGIN => {
+                begins[depth] = 7 + i as u32 * 16;
+                depth += 1;
+            }
+            op::END => {
+                let begin = (begins[depth - 1] - 7) / 16;
+                let radius = draws[begin as usize].extra;
+                if radius != 0 {
+                    saved = saved.max(depth);
+                    let stop = 7 + i as u32 * 16;
+                    paint[2] = stop;
+                    passes.push(paint);
+                    for axis in [1, 2, 1, 2, 1, 2] {
+                        let mut filter = [0; 12];
+                        filter[0] = axis;
+                        filter[1] = radius;
+                        passes.push(filter);
+                    }
+                    paint[1] = stop;
+                    paint[3] = depth as u32;
+                    paint[4..].copy_from_slice(&begins);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    // The output doubles as horizontal temporary storage. Siblings reuse
+    // the pass parameters, vertical surface and saved parent surfaces.
+    let scratch = if saved == 0 {
+        0
+    } else {
+        paint[2] = effects as u32;
+        passes.push(paint);
+        12 + count * (1 + saved as u64)
+    };
+    capacity = capacity.checked_sub(scratch).ok_or(TOO_LARGE)?;
+    let capacity = capacity as usize;
     if data > capacity {
         return Err(TOO_LARGE.into());
     }
@@ -108,9 +168,11 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Ve
             });
         }
     }
-    words[5] = words.len() as u32;
+    // A byte-sized Vulkan range fits in 30 bits when addressed in words.
+    words[5] = words.len() as u32 | if saved == 0 { 0 } else { 1 << 31 };
     words.extend_from_slice(&output.addressing());
-    Ok(words)
+    let bytes = (words.len() as u64 + count + scratch) * 4;
+    Ok(Frame { words, bytes, passes })
 }
 
 pub(crate) struct Instance {
@@ -387,10 +449,10 @@ impl Renderer {
         }
     }
 
-    /// Records the pass that draws a frame: the shader is bound to the storage
-    /// buffer and invoked once for each block of 8 by 8 pixels, and a barrier
-    /// follows it that makes its writes available to `then`.
-    pub(crate) fn compute(&self, storage: &Storage, x: u32, y: u32, then: (vk::AccessFlags, vk::PipelineStageFlags)) {
+    /// Records one dispatch without blur, otherwise alternating paint and box
+    /// passes. The last barrier makes the output available to `then`.
+    pub(crate) fn compute(&self, storage: &Storage, frame: &Frame, x: u32, y: u32, then: (vk::AccessFlags, vk::PipelineStageFlags)) {
+        use vk::{AccessFlags as Access, PipelineStageFlags as Stage};
         let d = &self.device;
         // SAFETY: the storage is made, its descriptor set names its whole
         // buffer, and its command buffer is begun.
@@ -404,7 +466,34 @@ impl Renderer {
                 &[storage.set],
                 &[],
             );
-            d.cmd_dispatch(storage.command, x, y, 1);
+            if frame.passes.is_empty() {
+                d.cmd_dispatch(storage.command, x, y, 1);
+            } else {
+                let pixels = u64::from(frame.words[0]) * u64::from(frame.words[1]);
+                let params = (frame.words.len() as u64 + pixels) * 4;
+                for (i, pass) in frame.passes.iter().enumerate() {
+                    if i != 0 {
+                        // Finish reading the old parameters before replacing them,
+                        // and publish the previous surface to the next dispatch.
+                        let written = vk::MemoryBarrier::default()
+                            .src_access_mask(Access::SHADER_WRITE)
+                            .dst_access_mask(Access::SHADER_READ | Access::SHADER_WRITE);
+                        d.cmd_pipeline_barrier(
+                            storage.command, Stage::COMPUTE_SHADER, Stage::TRANSFER | Stage::COMPUTE_SHADER,
+                            vk::DependencyFlags::empty(), &[written], &[], &[],
+                        );
+                    }
+                    d.cmd_update_buffer(storage.command, storage.buffer, params, pass.map(u32::to_ne_bytes).as_flattened());
+                    let updated = vk::MemoryBarrier::default()
+                        .src_access_mask(Access::TRANSFER_WRITE)
+                        .dst_access_mask(Access::SHADER_READ);
+                    d.cmd_pipeline_barrier(
+                        storage.command, Stage::TRANSFER, Stage::COMPUTE_SHADER,
+                        vk::DependencyFlags::empty(), &[updated], &[], &[],
+                    );
+                    d.cmd_dispatch(storage.command, x, y, 1);
+                }
+            }
             let barrier = vk::MemoryBarrier::default()
                 .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                 .dst_access_mask(then.0);
@@ -470,15 +559,15 @@ impl Renderer {
             return Err("Vulkan dispatch too large".into());
         }
         let output = Output { width, height, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
-        let words = pack(source, output, self.limits.max_storage_buffer_range)?;
+        let frame = pack(source, output, self.limits.max_storage_buffer_range)?;
         let mut pixels = vec![0; width as usize * height as usize * 4];
         if !pixels.is_empty() && !source.records.is_empty() {
-            let storage = self.storage(size_of_val(words.as_slice()) as u64 + pixels.len() as u64)?;
-            storage.write(&words)?;
+            let storage = self.storage(frame.bytes)?;
+            storage.write(&frame.words)?;
             // The pixels can be read when the shader has written them.
-            self.compute(&storage, x, y, (vk::AccessFlags::HOST_READ, vk::PipelineStageFlags::HOST));
+            self.compute(&storage, &frame, x, y, (vk::AccessFlags::HOST_READ, vk::PipelineStageFlags::HOST));
             storage.finish(self.queue())?;
-            storage.read(words.len() * 4, &mut pixels)?;
+            storage.read(frame.words.len() * 4, &mut pixels)?;
         }
         Ok(Picture {
             width,
@@ -677,7 +766,7 @@ mod tests {
             let output = Output { width: 3, height: 2, transform };
             let extent = output.extent();
             assert_eq!((extent.width, extent.height), size);
-            let words = pack(&source, output, 64).unwrap();
+            let words = pack(&source, output, 64).unwrap().words;
             assert_eq!(&words[..2], &[3, 2]);
             let at = words[5] as usize;
             let mut image = [0; 6];
@@ -716,13 +805,13 @@ mod tests {
         };
         for (transform, expected) in [(T::ROTATE_90, b"DAEBFC"), (T::ROTATE_180, b"FEDCBA"), (T::ROTATE_270, b"CFBEAD")] {
             let output = Output { width: 3, height: 2, transform };
-            let words = pack(&source, output, renderer.limits.max_storage_buffer_range).unwrap();
+            let frame = pack(&source, output, renderer.limits.max_storage_buffer_range).unwrap();
             let mut image = [0; 24];
-            let storage = renderer.storage((words.len() * 4 + image.len()) as u64).unwrap();
-            storage.write(&words).unwrap();
-            renderer.compute(&storage, 1, 1, (vk::AccessFlags::HOST_READ, vk::PipelineStageFlags::HOST));
+            let storage = renderer.storage(frame.bytes).unwrap();
+            storage.write(&frame.words).unwrap();
+            renderer.compute(&storage, &frame, 1, 1, (vk::AccessFlags::HOST_READ, vk::PipelineStageFlags::HOST));
             storage.finish(renderer.queue()).unwrap();
-            storage.read(words.len() * 4, &mut image).unwrap();
+            storage.read(frame.words.len() * 4, &mut image).unwrap();
             let red: Vec<_> = image.chunks_exact(4).map(|pixel| pixel[2]).collect();
             assert_eq!(red.as_slice(), expected, "{transform:?}");
         }
@@ -764,6 +853,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a Vulkan compute device"]
+    fn sibling_blurs_resume_inside_opacity_and_clip_after_filtering() {
+        use inuit_scene::DrawRecord;
+        let view = [0., 0., 3., 3.];
+        let green = DrawRecord::fill(view, view, 0x00ff00ff);
+        let outer = DrawRecord { op: op::BEGIN, color: 1, border: 0.5, ..green };
+        let blur = DrawRecord { extra: 1, border: 1., ..outer };
+        let dot = [1., 1., 1., 1.];
+        let end = DrawRecord::end();
+        let source = Source {
+            records: &[
+                green, outer,
+                DrawRecord { clip: [0., 0., 1., 3.], ..blur },
+                DrawRecord::fill(dot, view, 0xff0000ff), end,
+                DrawRecord { clip: [1., 0., 2., 3.], ..blur },
+                DrawRecord::fill(dot, view, 0x0000ffff), end, end,
+            ],
+            masks: &[],
+            pictures: &[],
+            marks: &[],
+        };
+        let picture = Renderer::new().unwrap().render(&source, 3, 3).unwrap();
+        // A single opaque sample after six rounded steps and before opacity.
+        for (i, alpha) in [9u8, 12, 9, 13, 17, 13, 9, 12, 9].into_iter().enumerate() {
+            let a = alpha.div_ceil(2);
+            let (blue, red) = if i % 3 == 0 { (0, a) } else { (a, 0) };
+            assert_eq!(&picture.pixels[i * 4..][..4], &[blue, 255 - a, red, 255]);
+        }
+    }
+
+    #[test]
     fn pages_leave_room_for_the_last_output_word() {
         let mask = MaskPage {
             width: 5,
@@ -784,7 +904,7 @@ mod tests {
         // Seven header words, two directory entries, three data words, three
         // addressing words and two pixels.
         let output = Output { width: 2, height: 1, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
-        let words = pack(&source, output, 84).unwrap();
+        let words = pack(&source, output, 84).unwrap().words;
         assert_eq!(
             &words[5..],
             &[16, 7, 5, 1, 13, 1, 1, 15, 0x04030201, 5, 0x0a141e28, 0, 1, 2]

@@ -1,0 +1,5 @@
+vstack w-[320px] h-[320px] p-8 gap-8 items-center bg-[#15283c]
+  hstack w-[256px] h-[112px] items-center justify-center rounded-[24px] bg-gradient-to-r from-[#eb5550] to-[#ffc568]
+    div w-16 h-16 rounded-full bg-[#fff3ba]
+  hstack w-[256px] h-[112px] items-center justify-center rounded-[24px] bg-gradient-to-r from-[#eb5550] to-[#ffc568] blur-md
+    div w-16 h-16 rounded-full bg-[#fff3ba]

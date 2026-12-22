@@ -12,7 +12,7 @@ The contract:
   plus an addend. They are listed in a file beside the payload, for the
   packager to apply where the payload is bound.
 - It needs no memory to be zeroed at load.
-- All seven functions in ENTRIES are exported, and their offsets from the
+- All functions in ENTRIES are exported, and their offsets from the
   start are in the manifest. An entry written in Inauguration has a name with
   hyphens in the image, and the manifest gives it the name the guest knows.
 
@@ -34,7 +34,7 @@ SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_DYNSYM = 2, 4, 8, 11
 # The functions a guest calls. Each must be in the payload, at the offset the
 # manifest names.
 ENTRIES = (b"inuit_render", b"inuit_export_scene", b"inuit_paint", b"inuit_edit", b"inuit_render_cached",
-           b"inuit_controls", b"inuit_focus_next", b"inuit_key")
+           b"inuit_controls", b"inuit_focus_next", b"inuit_key", b"inuit_paint_with_scratch")
 
 # Names in Inauguration keep their hyphens, so an entry written there cannot be
 # `inuit_edit` in the image. The manifest names it as the guest knows it. When
@@ -212,6 +212,7 @@ def main(image, flat, manifest, compiler):
         "format": "inuit payload 1",
         "scene": {"plain": 1, "with_effects": 2, "with_clips": 3, "with_groups": 4, "record_bytes": 64,
                   "begin_group": 7, "end_group": 8, "isolated": 1, "group_depth": 8,
+                  "blur_radius_limit": 64, "blur_tile": 64, "blur_box_pairs": 3,
                   "clip_table_suffix": 6, "rounded_clip": 1, "clip_index_shift": 8,
                   "effect_draw": 4, "effect_table_suffix": 5, "linear_gradient": 1,
                   "shadow": 2, "radial_gradient": 3},
@@ -222,7 +223,7 @@ def main(image, flat, manifest, compiler):
         "sha256": hashlib.sha256(blob).hexdigest(),
         "alignment": 16,
         "entry": {name: address - start for name, address in sorted(entries.items())},
-        "calling_convention": "System V AMD64: RDI is the request, RSI is the report or the export, EAX is the code. For inuit_paint, RSI receives how many records there are. For inuit_edit, RSI is the report. For inuit_render_cached, RSI is the report and RDX points to RenderCache. For inuit_controls, EDX is the focused ID. For inuit_focus_next, EDX is the current ID, ECX the direction and R8D the scope.",
+        "calling_convention": "System V AMD64: RDI is the request, RSI is the report or the export, EAX is the code. For both paint calls RSI points to record count, unsupported kind or bytes needed. inuit_paint_with_scratch takes scratch in RDX and its byte length in ECX. For inuit_edit, RSI is the report. For inuit_render_cached, RSI is the report and RDX points to RenderCache. For inuit_controls, EDX is the focused ID. For inuit_focus_next, EDX is the current ID, ECX the direction and R8D the scope.",
         "fixups": {
             "file": fixup_file,
             "count": len(fixups),

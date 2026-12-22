@@ -117,6 +117,7 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
         }
     }
     let mut depth = 0usize;
+    let mut filtered_at = None;
     for r in draws {
         if !valid_clip(r.clip_index()) { return Err(EffectError::Invalid); }
         match r.operation() {
@@ -124,13 +125,17 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
             op::EFFECT if effects.get(r.color as usize).is_some_and(|s| s.op == op::EFFECT_DATA) => {}
             op::BEGIN => {
                 if r.color != 1 { return Err(EffectError::Unknown(r.color)); }
-                if depth == 8 || !(0.0..=1.0).contains(&r.border) || r.extra != 0 || r.detail != [0.; 4]
+                if depth == 8 || !(0.0..=1.0).contains(&r.border) || r.extra > 64 || r.detail != [0.; 4]
                     || !r.rect.iter().chain(&r.clip).all(|v| v.is_finite()) {
                     return Err(EffectError::Invalid);
                 }
                 depth += 1;
+                if r.extra != 0 && filtered_at.replace(depth).is_some() { return Err(EffectError::Invalid); }
             }
-            op::END if *r == DrawRecord::end() && depth > 0 => depth -= 1,
+            op::END if *r == DrawRecord::end() && depth > 0 => {
+                if filtered_at == Some(depth) { filtered_at = None; }
+                depth -= 1;
+            }
             other if !(1..=8).contains(&other) => return Err(EffectError::Unknown(other)),
             _ => return Err(EffectError::Invalid),
         }
@@ -333,7 +338,7 @@ pub fn record_buffer<'a>(
         let filled = node.style.background.is_some() || node.style.gradient.is_some();
         let merged = filled && border && even(sides) && node.style.border_color & 0xff == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
-            + 2 * usize::from(node.style.opacity < 1.)
+            + 2 * usize::from(node.style.isolated())
             + usize::from(clips_children(node))
             + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
@@ -384,7 +389,7 @@ fn paint_order<'a>(nodes: &'a [Node<'_>], grouped: bool) -> impl Iterator<Item =
         } else {
             index = node.parent as usize;
         }
-        if !event.1 || node.style.opacity < 1. { return Some(event); }
+        if !event.1 || node.style.isolated() { return Some(event); }
     })
 }
 
@@ -419,7 +424,7 @@ pub fn build_cached<'a>(
             } else { inherited };
         }
     }
-    let grouped = screen.nodes.iter().any(|n| n.style.opacity < 1.);
+    let grouped = screen.nodes.iter().any(|n| n.style.isolated());
     // Grouped runs are not contiguous in layout order. Cache one indivisible
     // run, which the ordinary frame path also excludes from reuse below.
     if grouped { starts.fill(0); }
@@ -429,7 +434,7 @@ pub fn build_cached<'a>(
         let Some(laid) = layout.nodes.get(index) else { continue };
         let inherited = clips.get(node.parent as usize).copied().unwrap_or(0);
         if !grouped && let Some(start) = starts.get_mut(index) { *start = written; }
-        if node.style.opacity < 1. {
+        if node.style.isolated() {
             let slot = out.get_mut(written).ok_or(Full { needed: (written + 1) * 64 })?;
             written += 1;
             if leaving {
@@ -439,7 +444,7 @@ pub fn build_cached<'a>(
             let outer = layout.nodes.get(node.parent as usize).and_then(|p| p.clip);
             let clip = outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]);
             *slot = DrawRecord { op: op::BEGIN | inherited << 8, border: node.style.opacity,
-                ..DrawRecord::fill(whole, clip, 1) };
+                extra: u32::from(node.style.blur), ..DrawRecord::fill(whole, clip, 1) };
         }
         // A node that lies outside the screen draws nothing, so its glyphs are
         // not looked for in the atlas. A focus ring and a glyph that overhangs

@@ -46,7 +46,7 @@ use inuit_core::tree::{ReadError, Selection, ROOT};
 use inuit_core::read_view_ir;
 use inuit_layout::layout;
 use inuit_scene::{build, record_buffer, DrawRecord, ImageSource};
-use inuit_soft::{paint_from, PageSource, Target};
+use inuit_soft::{paint_with_scratch, scratch_bytes, PageSource, Target};
 use inuit_text::{Face, FontError, MaskPage, RgbaPage, ScratchMasks, SingleFace};
 
 mod cache;
@@ -417,8 +417,9 @@ pub unsafe extern "C" fn inuit_render(request: *const RenderRequest, report: *mu
     if request.pixels.is_null() || stride < width * 4 {
         return INVALID;
     }
-    let code = match prepare(request, report, |_scratch, scene| {
-        paint_scene(request, scene, stride)?;
+    let code = match prepare(request, report, |scratch, scene, report| {
+        let work = scratch.filled(scratch_bytes(scene.records), 0u8).map_err(|e| no_room(e, report))?;
+        paint_scene(request, scene, stride, work).map_err(|e| no_room(e, report))?;
         Ok(scene.records.len())
     }) {
         Ok(count) => {
@@ -450,7 +451,7 @@ pub unsafe extern "C" fn inuit_export_scene(request: *const RenderRequest, expor
     };
     *export = SceneExport { size: core::mem::size_of::<SceneExport>() as u32, version: SCENE_VERSION, code: OK, node: 0, needed: 0, width: 0, height: 0, scale: 0.0, records: 0, record_offset: 0, record_size: 64, masks: 0, pictures: 0, page_offset: 0, page_size: core::mem::size_of::<PageExport>() as u32, used: 0, warnings: 0 };
     let mut report = RenderReport { code: OK, node: 0, needed: 0, records: 0, warnings: 0 };
-    let code = match prepare(request, &mut report, |scratch, scene| export_scene(request, scene, scratch, export)) {
+    let code = match prepare(request, &mut report, |scratch, scene, _| export_scene(request, scene, scratch, export)) {
         Ok(()) => OK,
         Err(code) => code,
     };
@@ -471,7 +472,8 @@ pub unsafe extern "C" fn inuit_export_scene(request: *const RenderRequest, expor
 ///
 /// Missing pages are skipped. Unknown operations, effects, clip shapes and
 /// group kinds return `UNSUPPORTED` before drawing. `painted` receives the
-/// record count on success or the unsupported number.
+/// record count on success, the unsupported number or the bytes needed on
+/// `NO_ROOM`. For a blur use [`inuit_paint_with_scratch`].
 ///
 /// # Safety
 ///
@@ -482,6 +484,18 @@ pub unsafe extern "C" fn inuit_export_scene(request: *const RenderRequest, expor
 /// `height` rows.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_paint(request: *const PaintRequest, painted: *mut u32) -> u32 {
+    // SAFETY: same contract, no working memory supplied.
+    unsafe { inuit_paint_with_scratch(request, painted, core::ptr::null_mut(), 0) }
+}
+
+/// Like [`inuit_paint`], with temporary storage for filtered layers.
+///
+/// # Safety
+///
+/// The contract of [`inuit_paint`] applies. `scratch` must be writable for
+/// `scratch_len` bytes and disjoint from all other buffers, or null for zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_paint_with_scratch(request: *const PaintRequest, painted: *mut u32, scratch: *mut u8, scratch_len: u32) -> u32 {
     // SAFETY: the caller promises that the pointer is valid, as the function's
     // contract says.
     let Some(request) = (unsafe { request.as_ref() }) else {
@@ -505,13 +519,25 @@ pub unsafe extern "C" fn inuit_paint(request: *const PaintRequest, painted: *mut
                 };
             }
             let stride = request.stride as usize;
-            if request.pixels.is_null() || stride < request.width as usize * 4 {
+            let needed = scratch_bytes(records);
+            if request.pixels.is_null() || stride < request.width as usize * 4 || (scratch.is_null() && scratch_len != 0) {
                 INVALID
+            } else if (scratch_len as usize) < needed {
+                // SAFETY: the optional result is writable for one word.
+                if let Some(out) = unsafe { painted.as_mut() } { *out = needed as u32; }
+                NO_ROOM
             } else {
+                // SAFETY: the length was checked before borrowing either buffer.
+                let work = if needed == 0 { &mut [] } else { unsafe { core::slice::from_raw_parts_mut(scratch, needed) } };
                 // SAFETY: the caller promises that the pixel buffer holds
                 // `stride` bytes for every row of the picture.
                 let pixels = unsafe { core::slice::from_raw_parts_mut(request.pixels, stride * request.height as usize) };
-                paint_from(records, &pages, &mut Target { pixels, stride, width: request.width, height: request.height });
+                let mut target = Target { pixels, stride, width: request.width, height: request.height };
+                if let Err(full) = paint_with_scratch(records, &pages, &mut target, work) {
+                    // SAFETY: the optional result is writable for one word.
+                    if let Some(out) = unsafe { painted.as_mut() } { *out = full.needed as u32; }
+                    return NO_ROOM;
+                }
                 // SAFETY: the caller promises that the pointer is valid or null.
                 if let Some(painted) = unsafe { painted.as_mut() } {
                     *painted = records.len() as u32;
@@ -571,7 +597,7 @@ fn place<'a, T>(request: &RenderRequest, report: &mut RenderReport, scratch: &mu
     with(scratch, screen, &laid, &face, report)
 }
 
-fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, with: impl FnOnce(&mut Scratch<'_>, Scene<'_>) -> Result<T, u32>) -> Result<T, u32> {
+fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, with: impl FnOnce(&mut Scratch<'_>, Scene<'_>, &mut RenderReport) -> Result<T, u32>) -> Result<T, u32> {
     with_layout(request, report, |scratch, screen, laid, face, report| {
         let (width, height) = (request.width * request.scale, request.height * request.scale);
         let records = record_buffer(screen, laid, scratch).map_err(|full| no_room(full, report))?;
@@ -582,7 +608,7 @@ fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, with: impl FnO
             .map_err(|full| no_room(full, report))?;
         let masks = local.pages();
         let scene = Scene { records: &records[..count], masks, pictures, width: width as u32, height: height as u32, scale: request.scale };
-        with(scratch, scene)
+        with(scratch, scene, report)
     })
 }
 
@@ -606,15 +632,11 @@ fn working_memory(request: &RenderRequest) -> Result<Scratch<'_>, u32> {
 }
 
 /// Draws a scene into the pixels of a request, whose stride is `stride`.
-fn paint_scene(request: &RenderRequest, scene: Scene<'_>, stride: usize) -> Result<(), u32> {
-    if stride < scene.width as usize * 4 || request.pixels.is_null() {
-        return Err(INVALID);
-    }
+fn paint_scene(request: &RenderRequest, scene: Scene<'_>, stride: usize, work: &mut [u8]) -> Result<(), Full> {
     // SAFETY: the caller promises that the pixel buffer holds `stride` bytes
     // for every row of the screen.
     let pixels = unsafe { core::slice::from_raw_parts_mut(request.pixels, stride * scene.height as usize) };
-    paint_from(scene.records, &(scene.masks, scene.pictures), &mut Target { pixels, stride, width: scene.width, height: scene.height });
-    Ok(())
+    paint_with_scratch(scene.records, &(scene.masks, scene.pictures), &mut Target { pixels, stride, width: scene.width, height: scene.height }, work)
 }
 
 /// Writes where the scene is in the working memory.

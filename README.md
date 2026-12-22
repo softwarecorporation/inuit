@@ -611,6 +611,13 @@ Crepus takes percentages, including `opacity-12.5`, clamped to 0–100.
 `invisible` sets opacity to zero. See [Groups.inui](examples/effects/Groups.inui).
 At a ninth nested group Inuit warns and draws the content without that opacity.
 
+`blur-sm`, `blur`, `blur-md`, `blur-lg`, `blur-xl`, `blur-2xl` and `blur-3xl`
+soften a box and its children together, with radii of 4, 8, 12, 16, 24, 40
+and 64 points. Use `blur-[6px]` for a custom radius or `blur-none` to cancel.
+Inuit rounds the scaled radius to device pixels. It warns and skips a blur
+inside another blur or above 64 device pixels, keeping the content and its
+opacity. The background behind the box stays sharp. See [Blur.inui](examples/effects/Blur.inui).
+
 Combine `overflow-hidden` with `rounded-[32px]` or any of the corner classes
 to clip children to a panel. Rounded lists and scroll views clip automatically.
 Each ancestor keeps its own corners as the content moves. Taps outside the

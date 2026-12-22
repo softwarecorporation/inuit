@@ -20,7 +20,7 @@ use inuit_layout::{Layout, LayoutNode, Memo};
 use inuit_core::tree::Image as ScreenImage;
 use inuit_scene::{DrawRecord, ImageSource};
 use inuit_text::RgbaPage;
-use inuit_soft::{paint, Target};
+use inuit_soft::{paint_with_scratch, scratch_bytes, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
 pub use fields::{change_line, command_line, new_id, replay, Change, Fields};
 use inuit_window::{Frames, Input, Key};
@@ -305,12 +305,13 @@ pub fn software(frame: &Frame<'_>) -> Vec<u8> {
         return Vec::new();
     };
     let mut pixels = vec![0u8; bytes];
-    paint(
+    let mut work = vec![0; scratch_bytes(frame.records)];
+    paint_with_scratch(
         frame.records,
-        &frame.pages,
-        &frame.images,
+        &(frame.pages.as_slice(), frame.images.as_slice()),
         &mut Target { pixels: &mut pixels, stride: width * 4, width: width as u32, height: height as u32 },
-    );
+        &mut work,
+    ).expect("allocated the exact filter workspace for this frame");
     pixels
 }
 

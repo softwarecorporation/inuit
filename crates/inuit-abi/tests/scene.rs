@@ -223,6 +223,61 @@ fn rectangular_overflow_keeps_the_plain_record_format() {
 }
 
 #[test]
+fn blur_replay_checks_space_before_touching_pixels() {
+    use inuit_abi::{inuit_paint_with_scratch, inuit_render_cached, RenderCache, NO_ROOM};
+    let ir = include_bytes!("../../../examples/effects/blur.v7.json");
+    let mut fixture = Fixture::new(1024 * 1024);
+    let mut request = fixture.request();
+    request.view_ir = ir.as_ptr();
+    request.view_ir_len = ir.len() as u32;
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    let mut export = empty();
+    // SAFETY: the fixture owns both buffers throughout the calls.
+    unsafe {
+        assert_eq!(inuit_render(&request, &mut report), OK);
+        assert_eq!(inuit_export_scene(&request, &mut export), OK);
+    }
+    assert_eq!((export.version, export.record_size, export.warnings), (4, 64, 0));
+    // Three width-nine moving averages across the black edge at x = 32.
+    for (x, grey) in [(19, 255), (25, 236), (31, 138), (32, 117), (42, 1), (44, 0)] {
+        assert_eq!(pixel(&fixture.pixels, x, 70), [grey, grey, grey, 255], "x={x}");
+    }
+    let mut pixels = vec![51; fixture.pixels.len()];
+    let paint = PaintRequest {
+        records: fixture.scratch[export.record_offset as usize..].as_ptr(), records_len: export.records * 64,
+        pages: core::ptr::null(), masks: 0, pictures: 0, base: core::ptr::null(), base_len: 0,
+        pixels: pixels.as_mut_ptr(), stride: 640, width: 160, height: 140,
+    };
+    let needed = 4 * 88 * 89;
+    let mut work = vec![71; needed as usize + 2];
+    let ptr = work[1..].as_mut_ptr();
+    let mut count = 0;
+    // SAFETY: separate live buffers. The first and last bytes guard the loan.
+    unsafe {
+        assert_eq!(inuit_paint(&paint, &mut count), NO_ROOM);
+        assert_eq!(count, needed);
+        assert_eq!(inuit_paint_with_scratch(&paint, &mut count, ptr, needed - 1), NO_ROOM);
+        assert_eq!(count, needed);
+        assert!(pixels.iter().all(|&p| p == 51) && work.iter().all(|&b| b == 71));
+        assert_eq!(inuit_paint_with_scratch(&paint, &mut count, ptr, needed), OK);
+        assert_eq!(count, export.records);
+        assert_eq!(pixels, fixture.pixels);
+        assert_eq!((work[0], work[needed as usize + 1]), (71, 71));
+        pixels.fill(51);
+        request.pixels = pixels.as_mut_ptr();
+        let mut data = vec![0; FONT.len() + 256 * 1024];
+        let mut cache = RenderCache { data: data.as_mut_ptr(), len: data.len() as u32, ..Default::default() };
+        assert_eq!(inuit_render_cached(&request, &mut report, &mut cache), OK);
+        assert_eq!(pixels, fixture.pixels);
+        pixels.fill(51);
+        request.scratch_len = export.used + needed - 1;
+        assert_eq!(inuit_render(&request, &mut report), NO_ROOM);
+        assert_eq!(report.needed, export.used + needed);
+        assert!(pixels.iter().all(|&p| p == 51));
+    }
+}
+
+#[test]
 fn the_ninth_group_warns_but_keeps_its_content() {
     let mut node = r##"{"kind":"stack","axis":"row","style":{"width":40,"height":40,"backgroundColor":"#ff0000"}}"##.to_string();
     for _ in 0..9 {
@@ -240,6 +295,22 @@ fn the_ninth_group_warns_but_keeps_its_content() {
     let [b, g, r, _] = pixel(&fixture.pixels, 5, 5);
     // Eight rounded steps: 255 → 242 → 230 → 219 → 208 → 198 → 188 → 179 → 170.
     assert_eq!((b, g, r), (85, 85, 255));
+}
+
+#[test]
+fn excessive_or_nested_blur_keeps_the_child_and_its_opacity() {
+    for (outer, inner) in [("blur-none", "blur-[65px]"), ("blur-sm", "blur-md")] {
+        let ir = format!(r##"{{"version":7,"root":[{{"kind":"stack","axis":"column","style":{{"classes":["{outer}"]}},"children":[{{"kind":"stack","axis":"row","style":{{"width":80,"height":80,"opacity":0.5,"classes":["{inner}"],"backgroundColor":"#ff0000"}}}}]}}]}}"##);
+        let mut fixture = Fixture::new(512 * 1024);
+        let mut request = fixture.request();
+        request.view_ir = ir.as_ptr();
+        request.view_ir_len = ir.len() as u32;
+        let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+        // SAFETY: the IR and the fixture own the buffers throughout the call.
+        assert_eq!(unsafe { inuit_render(&request, &mut report) }, OK);
+        assert_eq!(report.warnings, 1);
+        assert_eq!(pixel(&fixture.pixels, 40, 40), [127, 127, 255, 255]);
+    }
 }
 
 #[test]
@@ -277,6 +348,9 @@ fn groups_replay_once_and_refuse_bad_pairs_before_painting() {
     // SAFETY: both vectors stay allocated and aligned during the calls.
     unsafe {
         assert_eq!(inuit_paint(&paint, &mut count), OK);
+        assert_eq!(pixels, fixture.pixels);
+        pixels.fill(0);
+        assert_eq!(inuit_abi::inuit_paint_with_scratch(&paint, &mut count, core::ptr::null_mut(), 0), OK);
         assert_eq!(pixels, fixture.pixels);
         pixels.fill(37);
         words[begin + 1] = 712;
