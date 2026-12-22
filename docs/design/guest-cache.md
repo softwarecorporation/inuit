@@ -77,6 +77,14 @@ the cells over the temporary shapes. With a line limit it allocates cells
 only for visible text. The [scratch test](../../crates/inuit-text/src/tests.rs)
 compares both paths when the limit hides nothing and checks a one-line budget.
 
+For a single-line field, the plain measurer can resume at the last placed
+glyph and advance over trailing spaces and tabs. It still probes the prefix
+when there is no reliable glyph position, for example after composition.
+With [four endpoints on blanks](../../crates/inuit-layout/tests/audit_space_wrap.rs)
+in 4,096 bytes of `abc `, the freestanding renderer needed 375,991 bytes
+of scratch instead of 1,436,935. Both rendered the same pixels and returned
+`NO_ROOM` one byte below their minimum. This includes parsing and paint.
+
 Multiline fields keep those cells. Layout rounds the caret down to a
 grapheme boundary before scrolling. For a nonempty selection or marked range,
 the scene rounds the start down and the end up. This covers the same letters

@@ -118,6 +118,35 @@ impl LayoutNode<'_> {
     }
 }
 
+/// A plain field omits spaces from its glyphs. Resume at the last ink and
+/// replay only its advance and the trailing blanks. The prefix probe ends
+/// with a control, so the last advance has spacing but no outgoing kern.
+fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>, at: usize) -> Option<f32> {
+    if laid.lines != 1 || node.style.line_clamp != 0 { return None; }
+    let prefix = node.text.get(..at)?;
+    let ink = prefix.trim_end_matches([' ', '\t']);
+    let start = ink.char_indices().next_back().map_or(0, |(i, _)| i);
+    let mut x = if ink.is_empty() { 0. } else { laid.pen_before(node.text, start)? };
+    let style = &node.style;
+    let px = style.font_size;
+    let styled = face.varied(style.font_weight, style.axes);
+    let face = styled.as_ref().unwrap_or(face);
+    let space = face.glyph(' ');
+    for (i, ch) in prefix.get(start..)?.char_indices() {
+        let glyph = if matches!(ch, ' ' | '\t') { space } else { face.glyph(ch) };
+        let end = start + i + ch.len_utf8();
+        let advance = if ch == '\t' { face.advance(space) * 4. * px } else { face.advance(glyph) * px };
+        let kern = if end < node.text.len() && space != 0 { face.kerning(glyph, space) * px } else { 0. };
+        // Attached marks can move away from the pen. Leave them, missing
+        // glyphs and controls to the shaper, as well as gaps within a cluster.
+        if glyph == 0 || advance + kern == 0. || (ch.is_control() && ch != '\t') { return None; }
+        if style.letter_spacing != 0. && end < at && inuit_core::edit::grapheme_boundary(prefix, end) != end { return None; }
+        x += if end < at { advance + kern } else { advance };
+        x += style.letter_spacing;
+    }
+    Some(x.max(0.))
+}
+
 /// Recover the plain measurer's line positions from its placed glyphs. It
 /// omits spaces and breaks; probe the advance only where no next pen exists.
 fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
@@ -1018,12 +1047,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     /// Where the pen is after the first `at` bytes of `text`, in device pixels.
     ///
     /// Where the character at `at` has a glyph, the pen stands where that glyph
-    /// starts, with the kerning of the pair before it applied. A space, a tab,
-    /// a newline or the end of the text has no glyph: there the text before is
-    /// measured once more with a control character after it, which has no
-    /// advance and no pair kerning, so the width measured is where the pen
-    /// stands. The width of a text alone would not do: it leaves out the
-    /// spaces at its end.
+    /// starts, with the kerning of the pair before it applied. Where neither
+    /// the glyphs nor the plain face give the pen, measure the prefix with
+    /// a control character after it. This adds no advance or pair kerning
+    /// and keeps the spaces at the end in the measured width.
     fn pen_after(&mut self, index: u32, node: &Node<'_>, laid: &TextLayout<'_>, at: usize, scratch: &mut Scratch<'a>) -> Result<f32, Full> {
         let text = node.text;
         let at = boundary(text, at);
@@ -1032,7 +1059,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         if let Some((_, x)) = memo.as_ref().and_then(|m| m.pens.iter().flatten().find(|(pos, _)| *pos == at)) {
             return Ok(*x);
         }
-        let pen = if let Some(x) = laid.pen_before(text, at) {
+        let known = match text.as_bytes().get(at) {
+            None | Some(b' ' | b'\t') => self.text.plain_face().and_then(|face| plain_pen(face, node, laid, at)),
+            _ => laid.pen_before(text, at),
+        };
+        let pen = if let Some(x) = known {
             x
         } else {
             let probed = scratch.alloc(at + 1, 1)?;
