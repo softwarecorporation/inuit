@@ -901,6 +901,8 @@ text. A position inside a character is the start of that character, and one
 past the end is the end of the text. Each change of the text prints the line
 that typing prints. A selection that stays inside the text an input method is
 composing keeps the composition; one outside it ends the composition.
+When confirmation joins characters into one grapheme, a lone caret moves
+past it and a selection expands to include the whole grapheme.
 A tap outside the marked range confirms the text once, just as a keyboard selection does.
 In mixed writing the underline follows each visual run of the marked text.
 

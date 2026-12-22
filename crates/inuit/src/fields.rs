@@ -339,6 +339,9 @@ impl Fields {
     fn apply_key(&mut self, input: &Input, extend_row: bool) -> Result<Option<Change>, String> {
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
         let marked = focused.marked;
+        if marked.is_some() && matches!(input, Input::Unmarked | Input::Key(Key::Backspace | Key::Delete | Key::Move { .. })) {
+            focused.select_whole_graphemes();
+        }
         if let Some(p) = &mut focused.paragraph {
             if let Input::Key(key @ (Key::Up | Key::Down)) = input {
                 let at = focused.selection.caret;
@@ -396,9 +399,7 @@ impl Fields {
                 focused.marked = Some((start, start + text.len()));
                 return Ok(None);
             }
-            Input::Unmarked => {
-                focused.marked = None;
-            }
+            Input::Unmarked => {}
             Input::Replace { range, text } => {
                 // The keyboard counts the range in UTF-16 units of the text as
                 // it stands, and says which characters go, whatever is selected.
@@ -409,7 +410,16 @@ impl Fields {
             }
             Input::Select { caret, anchor } => {
                 let text = &focused.text;
-                return Ok(focused.select(Selection { caret: utf8_offset(text, *caret), anchor: utf8_offset(text, *anchor) }));
+                let caret = scalar_offset(text, *caret);
+                let anchor = scalar_offset(text, *anchor);
+                // The IME counts inside its own text, even when that text joins
+                // a grapheme on either side of the marked range.
+                if let Some((start, end)) = marked && start <= caret.min(anchor) && caret.max(anchor) <= end {
+                    let at = |byte| start + edit::grapheme_boundary(&text[start..end], byte - start);
+                    focused.selection = Selection { caret: at(caret), anchor: at(anchor) };
+                    return Ok(None);
+                }
+                focused.selection = Selection { caret: edit::grapheme_boundary(text, caret), anchor: edit::grapheme_boundary(text, anchor) };
             }
             Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_) | Key::Modifier { .. })
             | Input::PressDown(..) | Input::PressUp(..)
@@ -447,10 +457,7 @@ impl Fields {
             p.dirty |= focused.text != after.0;
         }
         (focused.text, focused.selection) = after;
-        if edit::grapheme_boundary(&focused.text, focused.selection.caret) != focused.selection.caret {
-            let field = Field { text: &focused.text, selection: focused.selection };
-            focused.selection = edit::move_grapheme(&field, Move::Forward, false).selection;
-        }
+        focused.select_whole_graphemes();
         self.scratch = scratch;
         Ok(())
     }
@@ -531,6 +538,23 @@ impl Fields {
 }
 
 impl Focused {
+    // A commit can join neighbouring characters. Put a lone caret after the
+    // join, or include the whole joined grapheme in a nonempty selection.
+    fn select_whole_graphemes(&mut self) {
+        let range = self.selection.range();
+        let mut end = range.end;
+        if edit::grapheme_boundary(&self.text, end) != end {
+            let field = Field { text: &self.text, selection: Selection::at(end) };
+            end = edit::move_grapheme(&field, Move::Forward, false).selection.caret;
+        }
+        let start = if range.is_empty() { end } else { edit::grapheme_boundary(&self.text, range.start) };
+        self.selection = if self.selection.caret < self.selection.anchor {
+            Selection { caret: start, anchor: end }
+        } else {
+            Selection { caret: end, anchor: start }
+        };
+    }
+
     fn select(&mut self, selection: Selection) -> Option<Change> {
         self.selection = selection;
         let range = selection.range();

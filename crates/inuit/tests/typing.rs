@@ -151,6 +151,54 @@ fn marked_text_is_shown_underlined_until_it_is_confirmed() {
 }
 
 #[test]
+fn confirming_a_joiner_keeps_paste_and_selection_deletion_on_whole_emoji() {
+    use inuit_window::{Input, Key};
+    let (mut host, ir) = host();
+    let bound = bytes(&json!({ "query": "👩👧!", "results": [] }));
+    let frame = host.frame(&ir, &bound, 400., 100., 1.).unwrap();
+    for selected in [1..1, 0..1] {
+        let mut fields = Fields::new();
+        fields.focus_key(&frame, "search").unwrap();
+        fields.apply(&Input::Select { caret: 2, anchor: 2 }).unwrap();
+        let collapsed = selected.is_empty();
+        assert_eq!(fields.apply(&Input::Marked { text: "\u{200d}".into(), selected }), Ok(None));
+        assert_eq!(fields.apply(&Input::Unmarked).unwrap().unwrap().value, "👩‍👧!");
+        let field = fields.field().unwrap();
+        assert_eq!((field.caret, field.anchor, field.marked), (if collapsed { 5 } else { 0 }, 5, None));
+        if collapsed {
+            assert_eq!(fields.apply(&Input::Pasted("x".into())).unwrap().unwrap().value, "👩‍👧x!");
+        } else {
+            assert_eq!(fields.apply(&Input::Key(Key::Delete)).unwrap().unwrap().value, "!");
+            assert_eq!(fields.apply(&Input::Pasted("👩‍👧".into())).unwrap().unwrap().value, "👩‍👧!");
+        }
+    }
+    // Backspace can end composition itself, without a preceding Unmarked.
+    let mut fields = Fields::new();
+    fields.focus_key(&frame, "search").unwrap();
+    fields.apply(&Input::Select { caret: 2, anchor: 2 }).unwrap();
+    fields.apply(&Input::Marked { text: "\u{200d}".into(), selected: 1..1 }).unwrap();
+    assert_eq!(fields.apply(&Input::Key(Key::Backspace)).unwrap().unwrap().value, "!");
+    assert_eq!(fields.apply(&Input::Unmarked), Ok(None));
+}
+
+#[test]
+fn echoing_a_marked_selection_does_not_commit_it_before_paste() {
+    use inuit_window::Input;
+    let (mut host, ir) = host();
+    let bound = bytes(&json!({ "query": "👩👧!", "results": [] }));
+    let frame = host.frame(&ir, &bound, 400., 100., 1.).unwrap();
+    let mut fields = Fields::new();
+    fields.focus_key(&frame, "search").unwrap();
+    fields.apply(&Input::Select { caret: 2, anchor: 2 }).unwrap();
+    fields.apply(&Input::Marked { text: "\u{200d}".into(), selected: 0..1 }).unwrap();
+    let field = fields.field().unwrap();
+    assert_eq!((field.caret, field.anchor, field.marked), (2, 3, Some((2, 3))));
+    assert_eq!(fields.apply(&Input::Select { caret: field.caret, anchor: field.anchor }), Ok(None));
+    assert_eq!(fields.apply(&Input::Pasted("x".into())).unwrap().unwrap().value, "👩x👧!");
+    assert_eq!(fields.apply(&Input::Unmarked), Ok(None));
+}
+
+#[test]
 fn the_keyboard_of_a_phone_replaces_a_range_and_sets_a_selection_in_utf16_units() {
     use inuit_window::{Frames, Input};
     let (mut host, ir) = host();
