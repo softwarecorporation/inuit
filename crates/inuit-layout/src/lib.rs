@@ -161,8 +161,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let height = laid.height / laid.lines.max(1) as f32;
     let ascent = face.ascent() * px + (height - face.line_height() * px) * 0.5;
     let mut top = 0.;
-    // This path admits only letters and spaces, so a terminal ellipsis or
-    // three dots came from the line clamp, never from a link.
+    // The caller excludes authored ellipses and ambiguous fallback dots.
     let mut suffix = 0;
     if node.style.line_clamp != 0 {
         let mark = face.glyph('…');
@@ -1247,8 +1246,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let plain_cells = if !self.measuring && laid.cells().is_empty() && !node.text.is_empty() {
             let focused = node.inline.iter().any(|run| run.focused);
             let non_ascii = !node.inline.is_empty() && !node.text.is_ascii();
+            let clamped = !node.inline.is_empty() && style.line_clamp != 0;
             match self.text.plain_face() {
-                Some(face) if (focused || non_ascii || (!node.inline.is_empty() && style.line_clamp != 0))
+                Some(face) if clamped && !non_ascii && node.text.bytes().all(|b| matches!(b, b' '..=b'~'))
+                    && (!node.text.contains('.') || face.glyph('…') != 0)
+                    => mixed_ink(face, node, &mut laid, room, scratch)?,
+                Some(face) if (focused || non_ascii)
                     && node.text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת'))
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 _ if !pairs && !node.multiline && !focused

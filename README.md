@@ -770,7 +770,8 @@ for vowel points and dots, but do not substitute alternate letters or ligatures.
 Hebrew words and ASCII words separated by spaces, as in `A א B`.
 Inline labels can mix unmarked Hebrew letters, ASCII letters and spaces
 across lines. An ellipsis appears at the reading end of the last visible
-line, outside the links. Space places zero-advance
+line, outside the links. This also works for printable ASCII labels such
+as `Item-04` and `1.2.3` when the font supplies an ellipsis. Space places zero-advance
 marks using the font's mark-to-base and adjacent mark-to-mark anchors.
 Space draws `e` plus a combining acute as `é` when the font has that glyph,
 even if it also has a separate accent. [Selection and inline colours](crates/inuit-abi/tests/cache.rs)

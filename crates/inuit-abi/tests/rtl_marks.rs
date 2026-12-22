@@ -42,7 +42,7 @@ fn check_inline_labels(spacing: u8, clamp: Option<(u32, u32)>) {
     } else { None };
     let focus = ["", "one", "two", "", ""];
     for text in ["AV אב", "אב AV", "A א B", "אבגד", "אב גד", "אבגד אבגד", "fi אב five", "א five", "אב five", "אב fly",
-        "אב five  גד", "fi אב  five", "five", "Plain text", "AVA"] {
+        "אב five  גד", "fi אב  five", "five", "Plain text", "AVA", "1234567", "Item-04", "1.2.3", "A, B, C"] {
         for (at, step) in text.char_indices().skip(1).flat_map(|(at, _)| (0..focus.len()).map(move |step| (at, step))) {
             let key = focus[step];
             let (a, b) = text.split_at(at);
