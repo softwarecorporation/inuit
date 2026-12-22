@@ -2,10 +2,11 @@
 use super::{INVALID, OK, RenderReport, RenderRequest, no_room, with_layout};
 use inuit_core::{
     Node, Role, Screen,
-    math::Rect,
+    math::{Rect, ceil},
     scratch::{Full, Scratch},
 };
 use inuit_layout::Layout;
+use inuit_scene::{clip_radii, inside_rounded};
 
 pub const CONTROL_VERSION: u32 = 1;
 
@@ -78,6 +79,67 @@ fn subtree<'a>(screen: &'a Screen<'_>, root: u32) -> impl Iterator<Item = (u32, 
     )
 }
 
+fn visible_bounds(
+    screen: &Screen<'_>,
+    layout: &Layout<'_>,
+    parent: u32,
+    rect: Rect,
+    viewport: Rect,
+) -> Option<Rect> {
+    let clips = core::iter::successors(Some(parent), |&id| {
+        let next = screen.nodes.get(id as usize)?.parent;
+        (next != id).then_some(next)
+    })
+    .filter_map(|id| {
+        let radii = clip_radii(screen.nodes.get(id as usize)?)?;
+        Some((layout.nodes[id as usize].rect, radii))
+    });
+    if clips.clone().next().is_none() {
+        return Some(rect);
+    }
+
+    // Each rounded clip admits one span per row. Intersect the spans before
+    // taking bounds: the bounding boxes alone can overlap in an empty corner.
+    let edge = |v: f32| ceil(v - 0.5) as u32;
+    let x0 = edge(rect.x);
+    let x1 = edge(rect.right()).min(viewport.w as u32);
+    let y0 = edge(rect.y);
+    let y1 = edge(rect.bottom()).min(viewport.h as u32);
+    let (mut left, mut right, mut top, mut bottom) = (x1, x0, y1, y0);
+    for y in y0..y1 {
+        let (mut start, mut end) = (x0, x1);
+        for (r, radii) in clips.clone() {
+            if start >= end {
+                break;
+            }
+            let inside = |x: u32| {
+                inside_rounded([r.x, r.y, r.w, r.h], radii, x as f32 + 0.5, y as f32 + 0.5)
+            };
+            // Membership is monotone on either side of the clip's midpoint.
+            let split = edge(r.x + r.w * 0.5).clamp(start, end);
+            let mut hi = split;
+            while start < hi {
+                let mid = start + (hi - start) / 2;
+                if inside(mid) { hi = mid } else { start = mid + 1 }
+            }
+            let mut lo = split;
+            while lo < end {
+                let mid = lo + (end - lo) / 2;
+                if inside(mid) { lo = mid + 1 } else { end = mid }
+            }
+        }
+        if start < end {
+            left = left.min(start);
+            right = right.max(end);
+            top = top.min(y);
+            bottom = y + 1;
+        }
+    }
+    (left < right).then(|| {
+        Rect::new(left as f32, top as f32, (right - left) as f32, (bottom - top) as f32)
+    })
+}
+
 fn controls<'a>(
     request: &RenderRequest,
     screen: &'a Screen<'_>,
@@ -93,7 +155,8 @@ fn controls<'a>(
         let rect = placed
             .rect
             .intersect(placed.clip.unwrap_or(viewport))
-            .and_then(|r| r.intersect(viewport));
+            .and_then(|r| r.intersect(viewport))
+            .and_then(|r| visible_bounds(screen, layout, node.parent, r, viewport));
         Some((id, node, rect))
     })
 }
