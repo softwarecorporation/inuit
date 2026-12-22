@@ -1646,10 +1646,14 @@ from the same code. The build of `inuit-inaug` compiles the files of `inaug/`
 for `x86_64-unknown-none`, where the compiler writes one relocatable object
 under the name of each library. The build puts each object into an archive
 with a table of its symbols, which is what the linker of cargo reads. The
-manifest of the payload says which files of `inaug/` it holds, and
-`scripts/inuit_payload.py` fails when a function of one of them is not in the
-image, or when the image holds a function with a hyphen in its name and the
-build says it linked none. The checker reads what the build wrote from the one
+manifest of the payload says which files of `inaug/` it holds and how many
+functions their objects define. `scripts/inuit_payload.py` reads the table of
+symbols of each archive that the build wrote, and fails when a function that
+one of these objects defines is not a function of the image, or when the
+image holds a function with a hyphen in its name and the build says it linked
+none. The bindings in Rust are not read for this, since they name only the
+functions that Rust calls: by them an image that lost `soft-width` passed,
+although `inaug/soft.in` defines it. The checker reads what the build wrote from the one
 folder that cargo names for the build script of `inuit-inaug` in its message
 `build-script-executed`, since a build may keep the folder of an older build
 beside it and the newest report is not always the one of the libraries just
@@ -1657,12 +1661,11 @@ built. It checks every rule before it writes the payload, the fixups and the
 manifest, so an image that breaks one leaves the files of the last good image
 as they were. The rules of the payload hold with that code: no
 symbol from outside, no byte written at run, and no relocation that names a
-symbol, because the compiler writes none in these objects. Built on `6dbadfe`
-with the switch, the compiler `f771dbe2` and rustc 1.98.1, the payload with the
-code of all eighteen files is 1,311,080 bytes and holds 164 functions of them; built from
-the Rust alone with `INUIT_INAUGURATION=off` it is 1,161,744 bytes. Both have
-no symbol from outside and no byte written at run, and both export the nine
-entries. The payload has not been run in a guest.
+symbol, because the compiler writes none in these objects. Built on `3c27024`
+with these repairs, the compiler at `60f62d6d` and rustc 1.98.1, the payload
+with the code of all eighteen files is 1,449,064 bytes, has 1,700 fixups, and
+holds 168 functions that the objects define. Before, when the bindings in Rust
+were counted, the manifest said 73. The payload has not been run in a guest.
 
 **What it costs.** The painter draws through the Rust on a processor with
 numbers of 32 bits, so its time does not change: the `paint` stage of the

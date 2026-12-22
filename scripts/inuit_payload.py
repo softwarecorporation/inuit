@@ -23,11 +23,14 @@ The contract:
   start are in the manifest. An entry written in Inauguration has a name with
   hyphens in the image, and the manifest gives it the name the guest knows.
 - What the build says it linked from `inaug/` is in the image. The build of
-  inuit-inaug writes `inauguration.json` into the folder of its build, the
-  last argument, naming the files of `inaug/` whose functions it linked. The
-  manifest repeats them, and the script fails if a function of one of them is
-  not in the image, or if the image holds a function with a hyphen in its
-  name, which only Inauguration writes, when the build says it linked none.
+  inuit-inaug writes, into the folder of its build, `inauguration.json`, which
+  names the libraries it built, and each of them as an archive
+  `libinuit-<name>.a` that holds the object the compiler wrote. Every global
+  or weak symbol that an object defines must be a function of the image, and
+  the manifest counts them. The manifest repeats the files the build names,
+  and the script fails if a function of a library is not in the image, or if
+  the image holds a function with a hyphen in its name, which only Inauguration
+  writes, when the build says it linked none.
 
 The flat file is the image's loadable parts, from the first to the last. The
 script fails with a message when a rule is broken, and writes nothing while
@@ -42,7 +45,6 @@ read here from their own place.
 import hashlib
 import json
 import os
-import re
 import struct
 import sys
 import tempfile
@@ -119,7 +121,8 @@ def flatten(program, data):
 def main(image, flat, manifest, compiler, out_dir):
     test_flatten_keeps_each_part_at_its_own_address()
     test_an_entry_of_inauguration_takes_the_name_of_the_guest()
-    test_the_manifest_names_files_whose_functions_are_in_the_image()
+    test_the_inventory_is_taken_from_the_objects_the_build_wrote()
+    test_the_payload_is_refused_when_the_image_lost_a_function_of_a_library()
     test_nothing_is_written_while_a_rule_is_broken()
     test_the_report_is_read_from_the_folder_given()
     test_the_folder_of_the_build_is_found_in_what_cargo_said()
@@ -129,7 +132,7 @@ def main(image, flat, manifest, compiler, out_dir):
 def check(image, flat, manifest, compiler, out_dir):
     """Checks that the image keeps the contract, then writes the payload, its fixups and the manifest, and gives the manifest.
 
-    `out_dir` is the folder of the build of inuit-inaug, which holds the report of what it linked.
+    `out_dir` is the folder of the build of inuit-inaug, which holds what the build wrote: its report and the libraries.
     """
     data = open(image, "rb").read()
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
@@ -273,7 +276,7 @@ def check(image, flat, manifest, compiler, out_dir):
         "zero_padding": zero_padding,
         # The code written in Inauguration that the payload holds, as the
         # build of inuit-inaug says it linked it. Nothing of it when the way is rust.
-        "inauguration": held_by_inauguration(inauguration(out_dir), functions, declared),
+        "inauguration": held_by_inauguration(inauguration(out_dir), functions, defined_in(out_dir)),
     }
     # Every rule is checked before the first write, so an image that breaks one
     # leaves the payload, the fixups and the manifest of the last good image as
@@ -303,6 +306,18 @@ def inauguration(out_dir):
         fail(f"the build of inuit-inaug wrote no inauguration.json in {out_dir}")
 
 
+def names_inuit_inaug(package_id):
+    """True when the `package_id` of a message of cargo is the one of inuit-inaug.
+
+    A package of the repository is named by its folder and by what follows the
+    last `#`: its version alone when the folder has the name of the package, as
+    `path+file:///repo/crates/inuit-inaug#0.1.0`, and its name and its version
+    otherwise.
+    """
+    folder, _, named = package_id.rpartition("#")
+    return named.split("@", 1)[0] == "inuit-inaug" or folder.rsplit("/", 1)[-1] == "inuit-inaug"
+
+
 def out_dir_of(messages):
     """The folder of the build of inuit-inaug, from what `cargo build` wrote.
 
@@ -325,75 +340,109 @@ def out_dir_of(messages):
     fail("cargo said nothing of the build script of inuit-inaug, so the folder of its build is not known")
 
 
-def names_inuit_inaug(package_id):
-    """True when the `package_id` of a message of cargo is the one of inuit-inaug.
+def defined_in(out_dir):
+    """Gives, for a library the build says it linked, the names of the functions its object defines.
 
-    A package of the repository is named by its folder and by what follows the
-    last `#`: its version alone when the folder has the name of the package, as
-    `path+file:///repo/crates/inuit-inaug#0.1.0`, and its name and its version
-    otherwise.
+    The build of inuit-inaug writes each library of `inaug/` as an archive
+    `libinuit-<name>.a` in `out_dir`: a table of its symbols, then the one
+    object the compiler wrote. What the library defines is read from the table
+    of symbols of that object, which is what the linker was given, and not from
+    the binding in Rust, which names only the functions Rust calls. A library
+    whose archive cannot be read, or whose archive holds no object that defines
+    a function, is refused.
     """
-    folder, _, named = package_id.rpartition("#")
-    return named.split("@", 1)[0] == "inuit-inaug" or folder.rsplit("/", 1)[-1] == "inuit-inaug"
+    def defined(library):
+        path = os.path.join(out_dir, f"libinuit-{library}.a")
+        try:
+            with open(path, "rb") as source:
+                data = source.read()
+        except OSError:
+            fail(f"the build says the library of {library}.in is linked, and its archive {path} cannot be read")
+        names = set()
+        for member in members(data, path):
+            if member[:4] == b"\x7fELF":
+                names |= definitions(member, path)
+        if not names:
+            fail(f"the archive {path} of the library of {library}.in holds no object that defines a function")
+        return names
+    return defined
 
 
-def declared(name):
-    """The names of the functions of the file `inaug/<name>.in`.
+def members(archive, path):
+    """The bytes of each member of an archive that holds a file.
 
-    The binding of the file, `crates/inuit-inaug/src/<name>.rs`, declares
-    every function of it, each under the name it has in the image.
+    An archive begins with `!<arch>\n`. Each member has a header of 60 bytes
+    that gives its size and ends with a back-tick and a line break, and its
+    bytes follow, with a byte of padding to an even place. The table of the
+    symbols, and the table of the names too long for a header, are left out.
     """
-    path = os.path.join("crates", "inuit-inaug", "src", f"{name}.rs")
+    if not archive.startswith(b"!<arch>\n"):
+        fail(f"{path} is not an archive")
+    at = 8
+    while at + 60 <= len(archive):
+        header = archive[at : at + 60]
+        if header[58:60] != b"`\n" or not header[48:58].strip().isdigit():
+            fail(f"{path} is not an archive")
+        size = int(header[48:58])
+        body = archive[at + 60 : at + 60 + size]
+        at += 60 + size + size % 2
+        if header[:16].rstrip(b" ") in (b"/", b"//", b"/SYM64/"):
+            continue
+        yield body
+
+
+def definitions(object, path):
+    """The names of the global and weak symbols that an ELF64 object defines.
+
+    A local symbol belongs to its object alone, and a symbol the object leaves
+    to another has no section. Both are left out, as the build of inuit-inaug
+    leaves them out of the table of symbols of the archive.
+    """
+    if object[:6] != b"\x7fELF\x02\x01":
+        fail(f"the object in {path} is not a little-endian 64-bit ELF file")
     try:
-        with open(path) as source:
-            return set(re.findall(r'link_name = "([^"]+)"', source.read()))
-    except OSError:
-        fail(f"the binding of {name}.in, {path}, cannot be read")
+        section_at, section_size, section_count = u64(object, 40), u16(object, 58), u16(object, 60)
+        sections = [struct.unpack_from("<IIQQQQIIQQ", object, section_at + i * section_size) for i in range(section_count)]
+        names = set()
+        for section in sections:
+            if section[1] != SHT_SYMTAB:
+                continue
+            for at in range(section[4], section[4] + section[5], section[9]):
+                name, info, _, defined, _, _ = struct.unpack_from("<IBBHQQ", object, at)
+                # 1 is a global binding and 2 a weak one.
+                if name and defined and info >> 4 in (1, 2):
+                    start = sections[section[6]][4] + name
+                    names.add(object[start : object.index(b"\0", start)].decode())
+    except (struct.error, ValueError, IndexError, UnicodeDecodeError):
+        fail(f"the object in {path} cannot be read")
+    if not any(section[1] == SHT_SYMTAB for section in sections):
+        fail(f"the object in {path} has no table of symbols")
+    return names
 
 
-def held_by_inauguration(written, functions, declared):
+def held_by_inauguration(written, functions, defined):
     """Checks that the image holds what the build says it linked, and describes it.
 
-    `functions` are the names of the functions the image defines, and
-    `declared` gives the names of the functions of one file of `inaug/`. No
-    function written in Rust has a hyphen in its name.
+    `functions` are the names of the functions the image defines, and `defined`
+    gives the names of the functions the object of one library of `inaug/`
+    defines. Every one of them must be in the image, and the count in the
+    manifest is of all of them. No function written in Rust has a hyphen in its
+    name.
     """
-    written = {key: written.get(key) for key in ("way", "reason", "compiler", "files")}
+    written = {key: written.get(key) for key in ("way", "reason", "compiler", "files", "libraries")}
     hyphenated = sorted(name for name in functions if "-" in name)
     files = written["files"] or []
-    held = 0
+    held = set()
     if written["way"] == "inauguration":
-        for name in files:
-            missing = sorted(declared(name) - functions)
+        for library in written["libraries"] or []:
+            names = defined(library)
+            missing = sorted(names - functions)
             if missing:
-                fail(f"the build says {name}.in is linked, and the image does not hold its function {missing[0]}")
-            held += len(declared(name))
+                fail(f"the build says the library of {library}.in is linked, and the image does not hold its function {missing[0]}")
+            held |= names
     elif hyphenated:
         fail(f"the build says no file of inaug/ is linked, and the image holds {len(hyphenated)} functions with a hyphen in their name, as {hyphenated[:3]}")
-    return {"way": written["way"], "reason": written["reason"], "compiler": written["compiler"], "files": files, "functions": held}
-
-
-def test_the_manifest_names_files_whose_functions_are_in_the_image():
-    declared_by = {"soft": {"inuit-soft-add", "soft-width"}, "paint": {"inuit-paint-distance"}}
-    declared = declared_by.__getitem__
-    written = {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "files": ["soft", "paint"]}
-    functions = {"inuit-paint-distance", "soft-width", "inuit-soft-add", "inuit_render"}
-    held = held_by_inauguration(written, functions, declared)
-    assert held == {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "files": ["soft", "paint"], "functions": 3}, held
-    # Built from the Rust alone: no file is named, and no function has a hyphen.
-    alone = held_by_inauguration({"way": "rust", "reason": "INUIT_INAUGURATION is off", "files": None}, {"inuit_render"}, declared)
-    assert alone["files"] == [] and alone["functions"] == 0, alone
-    # A function of a file the build names must be in the image.
-    for bad, names, wanted in [
-        (written, {"inuit-paint-distance", "inuit-soft-add"}, "does not hold its function soft-width"),
-        ({"way": "rust", "files": []}, {"inuit-soft-add"}, "holds 1 functions"),
-    ]:
-        try:
-            held_by_inauguration(bad, names, declared)
-        except Broken as broken:
-            assert wanted in str(broken), str(broken)
-        else:
-            raise AssertionError(f"accepted {bad} with {names}")
+    return {"way": written["way"], "reason": written["reason"], "compiler": written["compiler"], "files": files, "functions": len(held)}
 
 
 def test_flatten_keeps_each_part_at_its_own_address():
@@ -441,20 +490,21 @@ def refused(rule, wanted):
         raise AssertionError(f"accepted what breaks a rule: {wanted}")
 
 
-def elf64(symbols):
-    """A small ELF64 image for the tests: code, a table of `symbols` and their names.
+def elf64(symbols, image):
+    """A small ELF64 file for the tests: code, a table of `symbols` and their names.
 
     Each symbol is its name, the byte of its binding and its type, and the
-    section that defines it, which is 0 when another object defines it. The
-    image is position-independent and keeps every other rule of the payload:
-    its one part holds it all and can be run.
+    section that defines it, which is 0 when another object defines it. With
+    `image`, the file is a position-independent image that keeps every other
+    rule of the payload: its one part holds it all and can be run. Without it,
+    the file is a relocatable object, as a compiler writes one.
     """
-    code_at = 120
+    code_at = 120 if image else 64
     code = bytes(16 * len(symbols))
     table, names, at = bytes(24), b"\0", 1
     for place, (name, info, defined) in enumerate(symbols):
         # A defined function starts at the 16 bytes of code that are its own.
-        value = 0x1000 + code_at + 16 * place if defined else 0
+        value = (0x1000 if image else 0) + code_at + 16 * place if defined else 0
         table += struct.pack("<IBBHQQ", at, info, 0, defined, value, 16)
         names += name.encode() + b"\0"
         at += len(name) + 1
@@ -467,12 +517,12 @@ def elf64(symbols):
     # holds, in order, the name, the type, the flags, the address, the place in
     # the file, the size, the link, the info, the alignment and the size of an
     # entry.
-    head = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01" + bytes(9), ET_DYN, 62, 1, 0, 64, table_at, 0, 64, 56, 1, 64, 5, 4)
-    program = struct.pack("<IIQQQQQQ", PT_LOAD, PF_X | 4, 0, 0x1000, 0x1000, size, size, 16)
+    head = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01" + bytes(9), ET_DYN if image else 1, 62, 1, 0, 64 if image else 0, table_at, 0, 64, 56 if image else 0, 1 if image else 0, 64, 5, 4)
+    program = struct.pack("<IIQQQQQQ", PT_LOAD, PF_X | 4, 0, 0x1000, 0x1000, size, size, 16) if image else b""
     headers = bytes(64) + b"".join(struct.pack("<IIQQQQIIQQ", *header) for header in [
         # The code, which is allocated and can be run: 2 and 4. The table of
         # symbols takes its names from `.strtab`, the third section.
-        (section_names.index(b".text"), 1, 6, 0x1000 + code_at, code_at, len(code), 0, 0, 16, 0),
+        (section_names.index(b".text"), 1, 6, 0x1000 + code_at if image else 0, code_at, len(code), 0, 0, 16, 0),
         (section_names.index(b".symtab"), SHT_SYMTAB, 0, 0, code_at + len(code), len(table), 3, 1, 8, 24),
         (section_names.index(b".strtab"), 3, 0, 0, strings_at, len(names), 0, 0, 1, 0),
         (section_names.index(b".shstrtab"), 3, 0, 0, shstrtab_at, len(section_names), 0, 0, 1, 0),
@@ -480,30 +530,105 @@ def elf64(symbols):
     return head + program + code + table + names + section_names + headers
 
 
+def archive(name, object, symbols):
+    """An archive as the build of inuit-inaug writes one: a table of `symbols`, then `object` as its member `name`.
+
+    A member has a header of 60 bytes and a byte of padding when its size is
+    odd, so that the next one lies on an even address. A name too long for its
+    header lies in a table of its own, and the header gives its place there.
+    """
+    def header(member, size, mode):
+        return f"{member:<16}{'0':<12}{'0':<6}{'0':<6}{mode:<8}{size:<10}`\n".encode()
+    def padded(data):
+        return data + b"\n" * (len(data) % 2)
+    # The table of the symbols: how many there are, the place of the member that
+    # defines each of them, and their names.
+    size = 4 + 4 * len(symbols) + sum(len(symbol) + 1 for symbol in symbols)
+    strings = f"{name}/\n".encode() if len(name) >= 16 else b""
+    member = 8 + 60 + size + size % 2 + (60 + len(strings) + len(strings) % 2 if strings else 0)
+    table = struct.pack(">I", len(symbols)) + struct.pack(">I", member) * len(symbols) + b"".join(symbol.encode() + b"\0" for symbol in symbols)
+    out = b"!<arch>\n" + header("/", len(table), "0") + padded(table)
+    if strings:
+        out += header("//", len(strings), "0") + padded(strings)
+    member = f"{name}/" if not strings else f"/{len(strings) - len(name) - 2}"
+    return out + header(member, len(object), "644") + padded(object)
+
+
+SOFT = ["inuit-soft-add", "soft-width"]
+REPORT = {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "files": ["soft"], "libraries": ["soft"]}
+
+
+def soft_library(folder):
+    """The folder of a build of inuit-inaug that linked the library of `inaug/soft.in`, whose object defines the two functions of SOFT."""
+    out_dir = os.path.join(folder, "out")
+    os.mkdir(out_dir)
+    object = elf64([(name, 0x12, 1) for name in SOFT], image=False)
+    write(os.path.join(out_dir, "libinuit-soft.a"), archive("soft.o", object, SOFT))
+    write(os.path.join(out_dir, "inauguration.json"), json.dumps(REPORT).encode())
+    return out_dir
+
+
 def image_holding(functions):
     """An image that defines the entries of the guest and `functions`, and keeps every other rule of the payload."""
     names = sorted(name.decode() for name in ENTRIES) + sorted(functions)
-    return elf64([(name, 0x12, 1) for name in names])
+    return elf64([(name, 0x12, 1) for name in names], image=True)
+
+
+def test_the_inventory_is_taken_from_the_objects_the_build_wrote():
+    with tempfile.TemporaryDirectory() as folder:
+        out_dir = soft_library(folder)
+        # The object of `inaug/soft.in` defines two functions, the second weak. Its local function and the function another object defines are not counted.
+        object = elf64([("inuit-soft-add", 0x12, 1), ("soft-width", 0x22, 1), ("helper", 0x02, 1), ("inuit-math-sine", 0x10, 0)], image=False)
+        write(os.path.join(out_dir, "libinuit-soft.a"), archive("soft.o", object, SOFT))
+        defined = defined_in(out_dir)
+        assert defined("soft") == set(SOFT), defined("soft")
+        # A name too long for the header of its member lies in the table of long names.
+        write(os.path.join(out_dir, "libinuit-long-library-name.a"), archive("long-library-name.o", object, SOFT))
+        assert defined("long-library-name") == set(SOFT), defined("long-library-name")
+        held = held_by_inauguration(inauguration(out_dir), {"inuit-soft-add", "soft-width", "inuit_render"}, defined)
+        assert held == {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "files": ["soft"], "functions": 2}, held
+        # An image that lost soft-width, which no binding declares, is refused.
+        refused(lambda: held_by_inauguration(inauguration(out_dir), {"inuit-soft-add"}, defined), "does not hold its function soft-width")
+        # Built from the Rust alone: no file is named, and no function has a hyphen.
+        alone = held_by_inauguration({"way": "rust", "reason": "INUIT_INAUGURATION is off", "files": None, "libraries": []}, {"inuit_render"}, defined)
+        assert alone["files"] == [] and alone["functions"] == 0, alone
+        refused(lambda: held_by_inauguration({"way": "rust", "files": [], "libraries": []}, {"inuit-soft-add"}, defined), "holds 1 functions")
+        # A library the build names must have an archive that holds an object.
+        write(os.path.join(out_dir, "inauguration.json"), json.dumps({**REPORT, "libraries": ["paint"]}).encode())
+        refused(lambda: held_by_inauguration(inauguration(out_dir), set(SOFT), defined), "libinuit-paint.a cannot be read")
+        write(os.path.join(out_dir, "libinuit-soft.a"), archive("soft.o", b"not an object", []))
+        write(os.path.join(out_dir, "inauguration.json"), json.dumps(REPORT).encode())
+        refused(lambda: held_by_inauguration(inauguration(out_dir), set(SOFT), defined), "holds no object")
+
+
+def test_the_payload_is_refused_when_the_image_lost_a_function_of_a_library():
+    with tempfile.TemporaryDirectory() as folder:
+        out_dir = soft_library(folder)
+        image, flat, manifest = [os.path.join(folder, name) for name in ("inuit-render.so", "inuit-render-x86_64.bin", "inuit-render-x86_64.json")]
+        # An image that holds both functions is accepted, and the manifest counts two.
+        write(image, image_holding(SOFT))
+        check(image, flat, manifest, "rustc 1.98.1", out_dir)
+        assert json.load(open(manifest))["inauguration"] == {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "files": ["soft"], "functions": 2}
+        # One that lost soft-width is refused.
+        write(image, image_holding(["inuit-soft-add"]))
+        refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "does not hold its function soft-width")
 
 
 def test_nothing_is_written_while_a_rule_is_broken():
     with tempfile.TemporaryDirectory() as folder:
-        # A build that says it linked no file of `inaug/`.
-        out_dir = os.path.join(folder, "out")
-        os.mkdir(out_dir)
-        write(os.path.join(out_dir, "inauguration.json"), json.dumps({"way": "rust", "reason": "INUIT_INAUGURATION is off", "files": []}).encode())
+        out_dir = soft_library(folder)
         image, flat, manifest = [os.path.join(folder, name) for name in ("inuit-render.so", "inuit-render-x86_64.bin", "inuit-render-x86_64.json")]
         fixups = os.path.join(folder, "inuit-render-x86_64.fixups")
-        # An image that holds a function with a hyphen in its name, which only Inauguration writes, breaks that one rule and keeps the others. It is the last rule checked, after the image is laid out.
+        # An image that lost a function of the library breaks one rule and keeps the others.
         write(image, image_holding(["inuit-soft-add"]))
-        refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "holds 1 functions")
+        refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "soft-width")
         assert not any(os.path.exists(path) for path in (flat, fixups, manifest)), os.listdir(folder)
-        # An image built from the Rust alone is published, and an image refused after it leaves what was published as it was.
-        write(image, image_holding([]))
+        # A good image is published, and an image refused after it leaves what was published as it was.
+        write(image, image_holding(SOFT))
         check(image, flat, manifest, "rustc 1.98.1", out_dir)
         published = [open(path, "rb").read() for path in (flat, fixups, manifest)]
         write(image, image_holding(["inuit-soft-add"]))
-        refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "holds 1 functions")
+        refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "soft-width")
         assert [open(path, "rb").read() for path in (flat, fixups, manifest)] == published, "a refused image replaced the payload accepted before it"
 
 
