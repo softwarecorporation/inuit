@@ -34,11 +34,13 @@ fn run(dir: &Path, cmd: &mut Command) -> (ExitStatus, String, String) {
         .spawn()
         .unwrap_or_else(|e| panic!("{cmd:?}: {e}"));
     let start = Instant::now();
+    // The limit guards against a guest that never answers. A Mac that is busy
+    // with other work takes twice as long over the largest comparison.
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        if start.elapsed() >= Duration::from_secs(60) {
+        if start.elapsed() >= Duration::from_secs(180) {
             let _ = child.kill();
             child.wait().unwrap();
             panic!("timed out: {cmd:?}");
@@ -116,7 +118,10 @@ enum Runtime {
 
 fn harness(dir: &Path, guest: &Path) -> Result<Runtime, &'static str> {
     let clang = clang(dir).ok_or("no clang")?;
-    if let Some(qemu) = find("qemu-system-x86_64") {
+    // INUIT_GUEST_ARCH=1 runs the same payload through Rosetta on a Mac, which
+    // takes seconds where the emulator takes minutes on a Mac that is busy.
+    let emulated = env::var_os("INUIT_GUEST_ARCH").is_none();
+    if emulated && let Some(qemu) = find("qemu-system-x86_64") {
         let boot = guest.join("qemu");
         let nasm = find("nasm").ok_or("no nasm")?;
         let lld = linker(dir).ok_or("no rust-lld")?;
