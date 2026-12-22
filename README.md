@@ -827,7 +827,9 @@ frame, `handle.focus_next(backward)` queues the same move and returns whether
 the frame has controls. Replay `{"focus":"next"}` or `{"focus":"back"}`.
 Keyboard focus draws a 1.5-point blue outline outside the control. Hover
 still fills the row. Use `focus:bg-[#354d77]` to add a keyboard-only fill.
-Clicking a field gives it a caret without the outline.
+Clicking a field gives it a caret without the outline. In a single-line
+field, [clicking before the first letter](crates/inuit/tests/composition_tap.rs)
+clears the selection so the next character goes at the start.
 
 In a replay, `{"key":"search","press":"alt+right"}` moves to the end of
 the next word. Add Shift (`alt+shift+right`) to select that range instead.

@@ -1198,11 +1198,7 @@ impl<'f> BorrowedHost<'f> {
             if node.kind != Kind::Input || node.multiline || node.muted || node.text.is_empty() { continue; }
             let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight, node.style.axes);
             inuit_text::shaping::shape(face, fallbacks, node.text, node.style.font_size, &mut runs);
-            if !node.text.is_ascii() || runs.clusters.len() != node.text.len() || node.style.letter_spacing != 0.
-                || node.caret.is_some_and(|c| c.marked.is_some())
-                || inuit_scene::transformed(&screen, index) {
-                measurer.input_stops.push((index as u32, inuit_text::shaping::stops_spaced(node.text, &runs, node.style.letter_spacing)));
-            }
+            measurer.input_stops.push((index as u32, inuit_text::shaping::stops_spaced(node.text, &runs, node.style.letter_spacing)));
         }
         parallel::prewarm(&screen, &mut measurer);
         let mut update = None;

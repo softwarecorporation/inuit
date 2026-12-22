@@ -122,7 +122,10 @@ pixel of the outline and keeps the four-level frame limit elsewhere.
 
 Use the same mapping for a pointer, checking each ancestor clip in its own
 space before accepting a hit in reverse paint order. Map the pointer into
-the field before choosing a text position. The caret is ordinary group ink.
+the field before choosing a text position. The host keeps shaped insertion
+points even for plain ASCII in single-line fields. A click needs those
+positions to replace a selection with a caret on a cached frame too.
+The caret is ordinary group ink.
 For the input method and screen reader, project all four corners of the
 caret or control, clip in the corresponding ancestor spaces and report the
 enclosing axis-aligned rectangle in screen coordinates. Do not use that
