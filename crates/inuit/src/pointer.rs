@@ -35,16 +35,16 @@ fn ancestors(frame: &Frame<'_>, start: u32) -> impl Iterator<Item = usize> {
 }
 
 impl Frame<'_> {
-    /// Continue behind a rejected child and its clipping box, in reverse paint order.
+    /// Return the topmost node that survives all its ancestor clips.
     pub fn hit(&self, x: f32, y: f32) -> Option<u32> {
-        self.layout.nodes.iter().enumerate().rev().find_map(|(i, laid)| {
-            if !laid.contains(x, y) { return None; }
+        inuit_scene::topmost(self.screen.nodes, |i| {
+            if !self.layout.nodes[i].contains(x, y) { return false; }
             ancestors(self, i as u32).all(|a| {
                 let Some(radii) = inuit_scene::clip_radii(&self.screen.nodes[a]) else { return true };
                 let r = self.layout.nodes[a].rect;
                 inuit_scene::inside_rounded([r.x, r.y, r.w, r.h], radii, x, y)
-            }).then_some(i as u32)
-        })
+            })
+        }).map(|i| i as u32)
     }
 }
 
