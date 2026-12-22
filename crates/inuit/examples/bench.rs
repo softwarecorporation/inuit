@@ -183,7 +183,8 @@ fn measure(case: &Case, font: &[u8], index: u32, out: &mut Vec<Measure>) {
         // SAFETY: every buffer is alive and as long as its length says.
         let code = unsafe { inuit_render(&request, &mut report) };
         times.push(started.elapsed().as_secs_f64() * 1e6);
-        code
+        assert_eq!(code, inuit_abi::OK, "{} render needed {} scratch bytes", case.name, report.needed);
+        assert!(report.records > 0, "{} produced no draw records", case.name);
     });
     push("render", &mut times);
 

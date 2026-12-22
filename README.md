@@ -360,6 +360,8 @@ Repeated frames and edits exercise different paths. A host can replay an
 identical screen, while an edit still binds the data and updates the tree.
 See [what the host keeps](docs/design/architecture.md#what-the-host-keeps)
 when comparing a redraw with a first frame or a changed row.
+The [benchmark](crates/inuit/examples/bench.rs) rejects failed guest renders
+and empty draw lists before publishing timings for these screens.
 
 Each stage of a frame was timed in a release build on the Mac of 2026-12-22
 at a load average of about 67, after the changes described below, on the
