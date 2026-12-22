@@ -1,5 +1,27 @@
 //! The binding of `inaug/png.in`.
 
+/// Restore an Up row in place. False leaves the row for the Rust decoder.
+pub fn png_up(line: &mut [u8], above: &[u8]) -> bool {
+    #[cfg(inauguration_png)]
+    {
+        unsafe extern "C" {
+            #[link_name = "inuit-png-up"]
+            fn up(line: *mut u8, above: *const u8, count: usize) -> usize;
+        }
+        let Some(restore) = crate::given(&up) else { return false };
+        assert_eq!(line.len(), above.len());
+        // SAFETY: Both rows span count bytes. Only line is written, in
+        // complete eight-byte groups followed by individual tail bytes.
+        unsafe { restore(line.as_mut_ptr(), above.as_ptr(), line.len()) };
+        true
+    }
+    #[cfg(not(inauguration_png))]
+    {
+        let _ = (line, above);
+        false
+    }
+}
+
 /// Expand a packed pass row into every `step`th pixel. Returns false for
 /// an out-of-range palette index, or None when using the Rust decoder.
 pub fn png_row(

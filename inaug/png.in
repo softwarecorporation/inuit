@@ -1,3 +1,25 @@
+// Up adds the previous pass row modulo 256. Sum only the low seven bits
+// so carries stay inside each byte, then fold in the two high bits.
+fn inuit-png-up(line: Int, above: Int, count: Int) -> Int {
+  let low = 0x7f7f7f7f7f7f7f7f;
+  while count >= 8 {
+    let a = load64(line);
+    let b = load64(above);
+    let sum = (a & low) + (b & low);
+    store64(line, sum ^ ((a ^ b) & (-1 ^ low)));
+    line = line + 8;
+    above = above + 8;
+    count = count - 8;
+  }
+  while count > 0 {
+    store8(line, load8(line) + load8(above));
+    line = line + 1;
+    above = above + 1;
+    count = count - 1;
+  }
+  return 1;
+}
+
 // Unpack one unfiltered pass row. Samples start at the high bit of each
 // byte; count excludes padding. Step is the Adam7 spacing in output bytes.
 fn inuit-png-row(line: Int, depth: Int, count: Int, colors: Int, entries: Int, out: Int, step: Int) -> Int {

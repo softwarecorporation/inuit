@@ -291,7 +291,7 @@ fn rgba(
 }
 
 fn unfilter(filter: u8, line: &mut [u8], above: &[u8], bpp: usize) -> Result<(), ImageError> {
-    if filter == 0 {
+    if filter == 0 || (filter == 2 && (above.is_empty() || inuit_inaug::png_up(line, above))) {
         return Ok(());
     }
     for x in 0..line.len() {
@@ -334,12 +334,38 @@ fn paeth(left: u8, up: u8, corner: u8) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{TOO_LARGE, checksum, paeth};
+    use super::{TOO_LARGE, checksum, paeth, unfilter};
     use crate::{ImageError, decode};
 
     #[test]
     fn paeth_takes_the_upper_sample_when_it_is_nearest() {
         assert_eq!(paeth(20, 100, 30), 100);
+    }
+
+    #[test]
+    fn up_wraps_each_byte_without_touching_the_next_row() {
+        let linked = inuit_inaug::png_up(&mut [], &[]);
+        match option_env!("INUIT_INAUGURATION") {
+            Some("required") => assert!(linked),
+            Some("off") => assert!(!linked),
+            _ => {}
+        }
+        let above: [u8; 259] = core::array::from_fn(|i| (i * 113 + 239) as u8);
+        let raw: [u8; 259] = core::array::from_fn(|i| (i * 47 + 201) as u8);
+        for bpp in 1..=8 {
+            for width in 1..=32 {
+                let len = bpp * width;
+                let mut actual = raw;
+                unfilter(2, &mut actual[1..=len], &[], bpp).unwrap();
+                assert_eq!(actual, raw, "the first row of each pass has no predecessor");
+                let mut expected = raw;
+                for i in 1..=len {
+                    expected[i] = raw[i].wrapping_add(above[i + 1]);
+                }
+                unfilter(2, &mut actual[1..=len], &above[2..len + 2], bpp).unwrap();
+                assert_eq!(actual, expected, "stride {bpp}, width {width}");
+            }
+        }
     }
 
     fn append(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {

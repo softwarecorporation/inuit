@@ -1520,6 +1520,30 @@ safe method of the binding, which lends the function the words it writes. The
 Rust functions stay as they are, as the measure and as the way when nothing is
 linked.
 
+### PNG Up rows
+
+[`inuit-png-up`](../../inaug/png.in) restores each filtered byte by adding
+the byte directly above it in the same pass, modulo 256. It adds the low seven
+bits of eight lanes together, then restores each high bit with XOR. No carry
+reaches a neighbour. The first row has no predecessor. The [decoder tests](../../crates/inuit-image/src/png.rs)
+exercise unaligned rows, trailing bytes and strides from one through eight.
+
+Median µs per decode, including allocation, inflate and pixel comparison:
+
+| Image | Linux x86-64 Rust → native `.in` | macOS arm64 Rust → native `.in` |
+| --- | ---: | ---: |
+| 513 × 256 RGBA, all Up | 2,631 → 2,160 | 573 → 463 |
+| `adam7.png` | 229.6 → 215.3 | 72.3 → 70.6 |
+| `sixteen.png` | 353.7 → 320.5 | 120.7 → 118.0 |
+
+One release executable alternated the [earlier decoder](../../crates/inuit-image/src/png.rs)
+and the new decoder. After two warmups, each of ten pairs decoded the Up
+fixture 40 times and each mixed image 200 times from memory. Every output
+matched libpng. The all-Up ranges were 2,606–2,909 versus 2,135–2,374 µs on
+Linux and 572–576 versus 459–468 µs on Mac. The mixed images do not isolate
+the filter. A separate port of all filters slowed Adam7 on both hosts, so
+Sub, Average and Paeth still use Rust.
+
 ### Path masks
 
 [`inuit_scene::path::rasterize`](../../crates/inuit-scene/src/path.rs) returns

@@ -146,6 +146,11 @@ high byte of each 16-bit sample, including alpha, without rounding. The
 [PNG tests](crates/inuit-image/tests/png.rs) compare both landscapes with
 libpng pixel by pixel.
 
+Inauguration restores PNG Up rows eight bytes at a time. On a 513 × 256
+image using only that filter, [median decode time](docs/design/inauguration.md#png-up-rows)
+fell from 573 to 463 µs on macOS arm64 and from 2,631 to 2,160 µs on Linux
+x86-64. Mixed-filter images spend less time in this code.
+
 The [example screen](examples/pictures/Pictures.inui) puts an SVG beside
 both PNGs. The host rasterizes SVG at the screen scale and reuses the picture
 until the scale changes. The software and GPU painters receive the same RGBA
