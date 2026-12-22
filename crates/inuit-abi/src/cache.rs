@@ -338,7 +338,7 @@ fn restore<'a, 'b: 'a>(
         {
             // Cells for fields, focused links and composed spans borrow this frame's arena.
             if !node.multiline && node.caret == was.input.caret && !node.inline.iter().any(|run| run.focused)
-                && (node.inline.is_empty() || !(node.text.contains("fi") || node.text.contains("fl")
+                && (node.inline.is_empty() || !(node.text.contains("ff") || node.text.contains("fi") || node.text.contains("fl")
                     || node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}')))) { continue; }
             memo[i].invalidate_caret();
         } else {

@@ -235,7 +235,7 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
             start = node.text.len();
             end = start;
         } else if let Some(&(at, next)) = chars.peek() && at == end
-            && ((ch == 'f' && matches!(next, 'i' | 'l')) || (ch.is_ascii_alphabetic() && matches!(next, '\u{300}'..='\u{36f}')))
+            && ((ch == 'f' && matches!(next, 'f' | 'i' | 'l')) || (ch.is_ascii_alphabetic() && matches!(next, '\u{300}'..='\u{36f}')))
             && glyph.glyph != face.glyph(ch) {
             chars.next();
             end += next.len_utf8();
@@ -278,7 +278,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout
             };
             ink.glyph
         };
-        let pair = ch == b'f' && glyph != f && bytes.next_if(|&(_, b)| matches!(b, b'i' | b'l')).is_some();
+        let pair = ch == b'f' && glyph != f && bytes.next_if(|&(_, b)| matches!(b, b'f' | b'i' | b'l')).is_some();
         let right = if bytes.peek().is_some_and(|&(_, b)| !matches!(b, b' ' | b'\t')) && let Some(next) = glyphs.peek() {
             next.x
         } else {
@@ -1198,7 +1198,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // field.
         let (mut caret, mut shift) = (None, 0.0f32);
         let pairs = !self.measuring && (node.kind == Kind::Input || !node.inline.is_empty()) && visual.is_empty()
-            && self.text.plain_face().is_some() && (node.text.contains("fi") || node.text.contains("fl"));
+            && self.text.plain_face().is_some() && (node.text.contains("ff") || node.text.contains("fi") || node.text.contains("fl"));
         let plain_cells = if !self.measuring && laid.cells().is_empty() && !node.text.is_empty()
             && (pairs || node.multiline || node.inline.iter().any(|run| run.focused)
                 || (!node.inline.is_empty() && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}')))) {

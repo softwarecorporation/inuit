@@ -599,7 +599,7 @@ impl<'a> TextLayout<'a> {
         }
         // Composed accents and ligatures both break the one-to-one mapping.
         #[cfg(not(feature = "shaping"))]
-        if (!text.is_ascii() || text.contains("fi") || text.contains("fl"))
+        if (!text.is_ascii() || text.contains("ff") || text.contains("fi") || text.contains("fl"))
             && self.glyphs.len() != text.chars().filter(|&c| plain_ink(c)).count() {
             return None;
         }
@@ -752,13 +752,14 @@ fn latin_ligature(face: &Face<'_>, second: char) -> Option<u16> {
 // marks still go through GPOS, including mark-to-mark attachment.
 fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bool) -> impl Iterator<Item = (usize, usize, char, Option<u16>)> {
     let mut chars = text.char_indices();
-    let (mut fi, mut fl) = (None, None);
+    let (mut ff, mut fi, mut fl) = (None, None, None);
     core::iter::from_fn(move || {
         let (start, mut ch) = chars.next()?;
-        if join_pairs && ch == 'f' && let Some(next @ ('i' | 'l')) = chars.as_str().chars().next()
+        if join_pairs && ch == 'f' && let Some(next @ ('f' | 'i' | 'l')) = chars.as_str().chars().next()
             && spans.binary_search_by_key(&(start + 1), |span| span.end).is_err()
             && !chars.as_str().chars().nth(1).is_some_and(|c| matches!(c, '\u{300}'..='\u{36f}'))
-            && let Some(glyph) = *(if next == 'i' { &mut fi } else { &mut fl }).get_or_insert_with(|| latin_ligature(face, next))
+            && let Some(glyph) = *match next { 'f' => &mut ff, 'i' => &mut fi, _ => &mut fl }
+                .get_or_insert_with(|| latin_ligature(face, next))
         {
             chars.next();
             return Some((start, chars.offset(), ch, Some(glyph)));
@@ -931,7 +932,7 @@ fn plain_spans<'a>(
     // Only replace an RTL label's logical run if both versions fit one line.
     // Otherwise retain its original wrap, including the clamp marker.
     if rtl_inline && broken.line == 0 && broken.suffix.is_none() && broken.visible == shaped.len()
-        && (text.contains("fi") || text.contains("fl"))
+        && (text.contains("ff") || text.contains("fi") || text.contains("fl"))
         && text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת')) {
         let mut joined = plain_run(face, fallbacks, text, px, spacing, spans, true, scratch)?;
         let fit = break_lines(face, fallbacks, px, spacing, max_width, 0, &mut joined, true);

@@ -84,6 +84,9 @@ fn check_ligatures(font: &[u8], enabled: bool) {
         {"kind":"expr","value":"b","style":{"foregroundColor":"#ff0000"}}]}]}"##;
     for data in [r#"{"a":"fi","b":"ve"}"#, r#"{"a":"f","b":"ive"}"#, r#"{"a":"fi","b":"ve"}"#,
         r#"{"a":"A","b":"VA"}"#, r#"{"a":"AV","b":"A"}"#, r#"{"a":"A","b":"VA"}"#,
+        r#"{"a":"ff","b":"i"}"#, r#"{"a":"f","b":"fi"}"#, r#"{"a":"ffi","b":"ce"}"#,
+        r#"{"a":"ff","b":"er"}"#, r#"{"a":"f","b":"fer"}"#, r#"{"a":"ff","b":"er"}"#,
+        r#"{"a":"f\u200cfi","b":"ce"}"#,
         r#"{"a":"fi\u200cf","b":"ive"}"#, r#"{"a":"fi\u200cfi","b":"ve"}"#,
         r#"{"a":"f","b":"i\u200cfi"}"#, r#"{"a":"f\u200cif","b":"ive"}"#] {
         compare(inline, data);
@@ -98,17 +101,26 @@ fn check_ligatures(font: &[u8], enabled: bool) {
         compare(field, &serde_json::json!({"s":s,"inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string());
     }
     let face = inuit_text::Face::new(font, 0, 400).unwrap();
-    let mem = &mut inuit_core::scratch::Scratch::new(&mut scratch);
-    let screen = inuit_core::read_view_ir(field.as_bytes(), Some(br#"{"s":"five"}"#), 1., mem).unwrap();
-    let laid = inuit_layout::layout(&screen, 300., 100., &mut inuit_text::SingleFace(&face), mem).unwrap();
-    let text = laid.nodes[1].text.unwrap();
-    assert_eq!(text.glyphs.len(), if enabled { 3 } else { 4 });
-    let runs = inuit_text::shape(&face, &[], "five", 24.);
-    let stops = inuit_text::shaping::stops_spaced("five", &runs, 2.);
-    let cells = laid.nodes[1].cells();
-    for stop in stops {
-        assert_eq!(inuit_layout::field_hit("five", cells, text.height, stop.x, 0.), stop.byte);
-        assert!((inuit_layout::field_position("five", cells, text.height, stop.byte).0 - stop.x).abs() < 0.001);
+    for s in ["ffi", "office", "ofice", "ff", "ffl", "five"] {
+        compare(field, &serde_json::json!({"s":s}).to_string());
+        for (caret, anchor) in [(1, 1), (1, 2), (2, 1), (s.len(), 0)] {
+            compare(field, &serde_json::json!({"s":s,"inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string());
+        }
+    }
+    for s in ["five", "ffi", "office", "ff"] {
+        let mem = &mut inuit_core::scratch::Scratch::new(&mut scratch);
+        let data = serde_json::json!({"s":s}).to_string();
+        let screen = inuit_core::read_view_ir(field.as_bytes(), Some(data.as_bytes()), 1., mem).unwrap();
+        let laid = inuit_layout::layout(&screen, 300., 100., &mut inuit_text::SingleFace(&face), mem).unwrap();
+        let text = laid.nodes[1].text.unwrap();
+        let runs = inuit_text::shape(&face, &[], s, 24.);
+        assert_eq!(text.glyphs.len(), s.len() - usize::from(enabled));
+        assert!(text.glyphs.iter().map(|g| g.glyph).eq(runs.glyphs.iter().map(|g| g.id)), "{s}");
+        let cells = laid.nodes[1].cells();
+        for stop in inuit_text::shaping::stops_spaced(s, &runs, 2.) {
+            assert_eq!(inuit_layout::field_hit(s, cells, text.height, stop.x, 0.), stop.byte);
+            assert!((inuit_layout::field_position(s, cells, text.height, stop.byte).0 - stop.x).abs() < 0.001);
+        }
     }
     for s in ["  AV fi  fl\t", "fi\t\tAV  fi", "office fly"] {
         let data = serde_json::json!({"s":s}).to_string();

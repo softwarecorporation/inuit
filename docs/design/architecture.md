@@ -1168,11 +1168,12 @@ with sorted keys and a new `id` for each change.
 - **A window without menus reads Command-A and Command-V itself.** AppKit finds
   those two in the Edit menu, which a window of Inuit has not, so the view takes
   them as select-all and paste after reporting their shortcut lines.
-- **Simple text layout** joins `fi` and `fl` when the font's default Latin
+- **Simple text layout** joins `ff`, `fi` and `fl` when the font's default Latin
   or fallback script enables the pair through its `liga` substitution table.
+  Pairs match from the left, so Geist renders `ffi` as `ff` followed by `i`.
   A span boundary or non-joiner keeps the letters separate. The caret can
   still stop halfway through the pair. Single-line inline labels containing
-  `fi` or `fl` can mix unmarked Hebrew letters, ASCII letters and spaces.
+  these pairs can mix unmarked Hebrew letters, ASCII letters and spaces.
   The guest moves the ink and focus underlines together, keeping span colours
   in source order. Wrapped and truncated mixed labels still lack this visual
   ordering. Pair kerning prefers the Latin script before the default
