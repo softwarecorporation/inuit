@@ -331,7 +331,6 @@ dependencies = [
  "inuit-text",
  "inuit-window",
  "serde_json",
- "unicode-bidi",
 ]
 
 [[package]]

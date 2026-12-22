@@ -124,17 +124,6 @@ pub unsafe extern "C" fn inuit_key(request: *const KeyRequest, report: *mut KeyR
     out.code
 }
 
-// Without a shaped line we have one visual direction for the whole field.
-fn starts_right(text: &str) -> bool {
-    static STRONG: &[(u32, Option<bool>)] = include!(concat!(env!("OUT_DIR"), "/direction.rs"));
-    text.chars()
-        .find_map(|ch| {
-            let end = STRONG.partition_point(|&(start, _)| start <= ch as u32);
-            STRONG.get(end.checked_sub(1)?)?.1
-        })
-        .unwrap_or(false)
-}
-
 fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut KeyReport) -> Result<(), u32> {
     if !(DOWN..=REPEAT).contains(&e.phase)
         || e.modifiers > 0x7ff
@@ -237,7 +226,7 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
     {
         return Err(INVALID);
     }
-    let op = if matches!(named, 79 | 80) && starts_right(field) {
+    let op = if matches!(named, 79 | 80) && inuit_text::starts_right(field) {
         match op {
             edit::MOVE_BACKWARD => edit::MOVE_FORWARD,
             edit::MOVE_FORWARD => edit::MOVE_BACKWARD,

@@ -24,12 +24,34 @@ extern crate alloc;
 #[cfg(feature = "shaping")]
 pub mod shaping;
 
-/// The paragraph's start edge. The allocator-free guest draws left to right.
+/// The first paragraph's start edge. This does not reorder the guest's glyphs.
 pub fn starts_right(text: &str) -> bool {
     #[cfg(feature = "shaping")]
     { unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl }
     #[cfg(not(feature = "shaping"))]
-    { let _ = text; false }
+    { plain_starts_right(text) }
+}
+
+#[cfg(any(not(feature = "shaping"), test))]
+fn plain_starts_right(text: &str) -> bool {
+    enum Class { Left, Right, Break, Isolate, Pop, Other }
+    use Class::*;
+    static CLASSES: &[(u32, Class)] = include!(concat!(env!("OUT_DIR"), "/direction.rs"));
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        if depth == 0 && ch.is_ascii_alphabetic() { return false; }
+        let end = CLASSES.partition_point(|&(start, _)| start <= ch as u32);
+        let Some((_, class)) = CLASSES.get(..end).and_then(|prefix| prefix.last()) else { continue };
+        match class {
+            Break => break,
+            Isolate => depth += 1,
+            Pop => depth = depth.saturating_sub(1),
+            Left if depth == 0 => return false,
+            Right if depth == 0 => return true,
+            _ => (),
+        }
+    }
+    false
 }
 
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};

@@ -8,6 +8,18 @@ fn font() -> Face<'static> {
 }
 
 #[test]
+fn paragraph_start_ignores_isolates_and_stops_at_the_first_break() {
+    for text in ["123 أب", "\u{2066}a\u{2069}ש", "\u{2067}\u{2068}a\u{2069}b\u{2069}א", "\u{2069}א"] {
+        assert!(plain_starts_right(text), "{text:?}");
+        assert!(starts_right(text), "{text:?}");
+    }
+    for text in ["123", "xאב", "123\nא", "\u{2067}א\u{2069}b", "\u{2068}א", "\u{2066}\u{2029}\u{2069}א"] {
+        assert!(!plain_starts_right(text), "{text:?}");
+        assert!(!starts_right(text), "{text:?}");
+    }
+}
+
+#[test]
 fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
     let mono = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let face = Face::new(mono, 0, 400).unwrap();

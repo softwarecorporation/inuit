@@ -982,6 +982,10 @@ it needs.
    Other missing nonspacing marks take no advance in layout or field replay.
    `inuit-text/build.rs` extracts those ranges from `unicode-bidi` at build
    time so the guest needs neither the allocator nor a second Unicode library.
+   The same pass records changes of direction class for alignment and arrow
+   keys. Both use the first strong character outside directional isolates,
+   stopping at the first paragraph break. The plain renderer still draws
+   glyphs in source order. This sets the paragraph edge only.
    `leading-4` sets a 16-point line,
    `leading-[19px]` sets 19 points and `leading-tight` uses 1.25 times the
    inherited or explicit font size. Without units or a class, `lineHeight`

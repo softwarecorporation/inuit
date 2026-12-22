@@ -465,8 +465,9 @@ For those keys, `inuit_key` first rounds both ends down to grapheme
 boundaries, as a host field does. If they meet, the key deletes the
 adjacent grapheme. A direct `inuit_edit` call still uses the supplied
 offsets to decide whether the original selection was empty.
-For plain or Shift+Left/Right, the first strong bidi class sets the field
-direction: R or AL makes Left advance and Right retreat; L or no strong
+For plain or Shift+Left/Right, layout and editing use the first strong
+character outside directional isolates in the first paragraph.
+R or AL makes Left advance and Right retreat; L or no strong
 character gives the reverse. `op` reports the resulting logical operation.
 This is one direction per field, not visual reordering of mixed runs. The
 build host derives the direction table from `unicode-bidi` so the guest

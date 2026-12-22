@@ -13,9 +13,6 @@ inuit-scene = { path = "../inuit-scene" }
 inuit-soft = { path = "../inuit-soft" }
 inuit-text = { path = "../inuit-text" }
 
-[build-dependencies]
-unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
-
 [dev-dependencies]
 inuit = { path = "../inuit" }
 inuit-anim = { path = "../inuit-anim" }

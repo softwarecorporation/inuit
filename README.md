@@ -747,7 +747,8 @@ binding moves the boundary without changing the words. When the caller sets
 in the link's colour. Activation still needs the host. Fields and focused
 links [reuse cell storage for shaping](docs/design/guest-cache.md) when
 the paragraph has no line limit.
-Space maps characters and kerns in source order. It places zero-advance
+Space uses the first paragraph's direction for alignment and arrow keys.
+It still maps characters and kerns in source order. It places zero-advance
 marks using the font's mark-to-base and adjacent mark-to-mark anchors.
 If a subset lacks the accent but has `é`, Space draws `e` plus a combining
 acute as `é`. [Selection and inline colours](crates/inuit-abi/tests/cache.rs)

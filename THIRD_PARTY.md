@@ -1,7 +1,7 @@
 # Third-party code
 
 Every crate that Cargo builds with Inuit is listed here with the licence its
-manifest declares, as read from `cargo metadata` on 2026-12-22. `scripts/third_party.py`
+manifest declares, as read from `cargo metadata` on 2026-12-23. `scripts/third_party.py`
 rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-abi`, `inuit-android`, `inuit-anim`, `inuit-core`, `inuit-crepus`, `inuit-gpu`, `inuit-host`, `inuit-image`, `inuit-inaug`, `inuit-ios`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`, `inuit-window`)
 are under the ISC licence, as `LICENSE` in the root of the repository says.
 
@@ -94,7 +94,7 @@ whose licence is none of the four would be listed at the end.
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 | through cc |
 | `simd_cesu8` | 1.2.1 | Apache-2.0 OR MIT | through jni |
 | `simdutf8` | 0.1.5 | MIT OR Apache-2.0 | through simd_cesu8 |
-| `smallvec` | 1.16.7 | MIT OR Apache-2.0 | through unicode-bidi |
+| `smallvec` | 1.16.7 | MIT OR Apache-2.0 | through harfrust |
 | `spirv` | 0.3.0+sdk-1.3.268.0 | Apache-2.0 | through naga |
 | `stacker` | 0.1.25 | MIT OR Apache-2.0 | through crepuscularity-core |
 | `strum` | 0.26.3 | MIT | through naga |
@@ -113,7 +113,7 @@ whose licence is none of the four would be listed at the end.
 | `tracing-core` | 0.1.37 | MIT | through tracing |
 | `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | inuit-text |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | through hybrid-array |
-| `unicode-bidi` | 0.3.18 | MIT OR Apache-2.0 | inuit-abi |
+| `unicode-bidi` | 0.3.18 | MIT OR Apache-2.0 | inuit-text |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | through proc-macro2 |
 | `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | through crepuscularity-core |
 | `unicode-script` | 0.5.9 | MIT OR Apache-2.0 | inuit-text |

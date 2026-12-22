@@ -21,7 +21,6 @@ dependencies = [
  "inuit-scene",
  "inuit-soft",
  "inuit-text",
- "unicode-bidi",
 ]
 
 [[package]]
