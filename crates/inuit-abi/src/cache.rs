@@ -238,7 +238,11 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         } else {
             nodes[i].write(Saved {
                 input: inputs(node), len: node.text.len(), glyphs: glyphs.len(), binding, end,
-                layout: LayoutNode { text: layout.text.map(|t| TextLayout { glyphs: &[], ..t }), ..layout },
+                layout: LayoutNode { text: layout.text.map(|t| TextLayout {
+                    #[cfg(not(target_os = "none"))]
+                    cells: &[],
+                    glyphs: &[], ..t
+                }), ..layout },
             });
         }
     }
@@ -405,7 +409,11 @@ fn rebind<'a>(
 
 // No reference to either document or to scratch belongs in the snapshot.
 fn inputs(node: Node<'_>) -> Node<'static> {
-    Node { classes: &[], text: "", name: "", src: "", bind: "", event: "", key: "", path: "", ..node }
+    Node {
+        #[cfg(not(target_os = "none"))]
+        inline: &[],
+        classes: &[], text: "", name: "", src: "", bind: "", event: "", key: "", path: "", ..node
+    }
 }
 
 fn shared_bucket(screen: &Screen<'_>, scratch: &mut Scratch<'_>) -> Result<bool, Full> {
@@ -546,6 +554,8 @@ impl TextMeasurer for Text<'_, '_> {
                 };
             }
             return Ok(TextLayout {
+                #[cfg(not(target_os = "none"))]
+                cells: &[],
                 width: f32::from_bits(s.width),
                 height: f32::from_bits(s.height),
                 min_width: f32::from_bits(u32::from_ne_bytes(bits)),

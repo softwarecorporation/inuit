@@ -418,11 +418,20 @@ There is no vertical layout or language-specific feature selection.
 
 Host fields use UTF-8 positions. Arrows follow visual grapheme order. Taps on
 shaped text keep a mark with its base and split a ligature's advance evenly
-between its letters. A selection across directions still draws one rectangle,
-even when the selected letters occupy separate parts of the line.
+between its letters. A selection draws a rectangle for each visual run on
+each line, leaving unselected letters between the runs untouched.
+
+On hosts, [nested spans](examples/inline/paragraph.inui) can change weight,
+family, size and colour within one paragraph. The parts of a `text` node
+inherit the enclosing style. Bindings resolve before Inuit counts UTF-8 bytes.
+The paragraph wraps as a whole. Each line shares a baseline and leaves room
+above and below it for the largest ascent and descent on that line. A host
+can supply the paragraph's `caret` and `anchor` in [the field state](examples/inline/context.json).
+These are display positions, not an editable multiline field.
 
 Space builds without `atlas` or `shaping`. Its text and the `SingleFace`
-guest measurer map characters and apply pair kerning in source order. Arabic
+guest measurer draw the same parts as one string in the paragraph's font
+and colour. They map characters and apply pair kerning in source order. Arabic
 therefore reads correctly on a host with an Arabic font, **not yet in Space**.
 HarfRust builds without `std` but needs a global allocator. The guest needs
 a shaper and bidi resolver that work entirely in memory the caller lends.

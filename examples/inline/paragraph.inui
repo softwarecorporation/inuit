@@ -1,0 +1,13 @@
+div bg-[#fbf8f0] p-8 gap-5
+  p #route text-[26px] text-[#163c36]
+    "Take the "
+    span font-bold text-[38px] text-[#ae422b]
+      "night train "
+      span font-mono text-[26px]
+        "N17"
+    " from platform six. Change at the next stop."
+  p #station text-[30px] text-[#163c36]
+    "Next stop: "
+    span font-bold text-[#ae422b]
+      "תל אביב"
+    " at 21:15."

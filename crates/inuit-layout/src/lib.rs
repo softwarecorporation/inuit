@@ -230,7 +230,9 @@ pub fn layout_cached<'a>(
     // The text of each node as it was last laid out in this pass, with the room
     // it was laid out for. Each stack around a text asks for it at its own
     // width and again at the room the stack has, so a node keeps its last rooms.
-    let texts = scratch.filled(count, [None; ROOMS])?;
+    // Reserve paragraph maps only for text. Four copies of an empty text
+    // layout on every container would exhaust the arena on long lists.
+    let texts = scratch.init_with(count, |_| None)?;
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
     let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, warnings: &mut warnings, text, measuring: false, memo, previous };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
@@ -298,7 +300,7 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     cache: &'p mut [[Option<Cached>; PROBES]],
     /// The text of each node as it was last laid out in this pass, and the
     /// room it was laid out for.
-    texts: &'p mut [[Option<(f32, TextLayout<'a>)>; ROOMS]],
+    texts: &'p mut [Option<&'a mut [Option<(f32, TextLayout<'a>)>]>],
     memo: &'p mut [Memo],
     previous: &'p [LayoutNode<'p>],
     warnings: &'p mut ScratchVec<'a, Warning>,
@@ -504,7 +506,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let at = index as usize;
         let Some(old) = self.previous.get(at) else { return Ok(()) };
         let text = match old.text {
-            Some(t) => Some(TextLayout { glyphs: scratch.put_slice(t.glyphs)?, ..t }),
+            Some(t) => Some(t.copy_into(scratch)?),
             None => None,
         };
         if let Some(node) = self.nodes.get_mut(at) {
@@ -620,21 +622,30 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // A text that was laid out in this pass for this room keeps its glyphs.
         // Each stack around it measures it again, and that lays it out no
         // second time.
-        let kept = self.texts.get(index as usize).and_then(|rooms| rooms.iter().flatten().find_map(|(kept, laid)| (*kept == room).then_some(*laid)));
+        let slot = &mut self.texts[index as usize];
+        let kept = slot.as_ref().and_then(|rooms| rooms.iter().flatten().find_map(|(kept, laid)| (*kept == room).then_some(*laid)));
         let laid = match old {
-            Some(t) => TextLayout { glyphs: scratch.put_slice(t.glyphs)?, ..t },
+            Some(t) => t.copy_into(scratch)?,
             None => match kept {
                 Some(laid) => laid,
                 None => {
-                    let laid = if style.line_height.is_some() || style.line_clamp != 0 {
+                    #[cfg(not(target_os = "none"))]
+                    let inline = !node.inline.is_empty() || (node.kind == Kind::Input && !node.text.is_ascii());
+                    #[cfg(target_os = "none")]
+                    let inline = false;
+                    let laid = if inline {
+                        self.text.measure_inline(&node, room, scratch)?
+                    } else if style.line_height.is_some() || style.line_clamp != 0 {
                         self.text.measure_styled(node.text, &style, room, scratch)?
                     } else {
                         self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?
                     };
-                    if let Some(rooms) = self.texts.get_mut(index as usize) {
-                        rooms.rotate_right(1);
-                        rooms[0] = Some((room, laid));
-                    }
+                    let rooms = match slot {
+                        Some(rooms) => rooms,
+                        None => slot.insert(scratch.filled(ROOMS, None)?),
+                    };
+                    rooms.rotate_right(1);
+                    rooms[0] = Some((room, laid));
                     laid
                 }
             },
@@ -672,7 +683,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // field is shifted left so that the caret is at the right edge of the
         // field.
         let (mut caret, mut shift) = (None, 0.0f32);
-        if node.kind == Kind::Input {
+        if node.kind == Kind::Text && let Some(held) = node.caret
+            && let Some((cx, top, bottom)) = laid.caret_at(held.selection.caret)
+        {
+            let anchor_x = laid.caret_at(held.selection.anchor).map_or(cx, |a| a.0);
+            let origin = y + padding.top + offset_y;
+            caret = Some(Caret { x: cx, anchor_x, top: origin + top, bottom: origin + bottom, marked: None });
+        } else if node.kind == Kind::Input {
             if let Some(held) = node.caret {
                 let caret_x = self.pen_after(index, &node, &laid, held.selection.caret, scratch)?;
                 shift = (caret_x - inner_w).max(0.0);

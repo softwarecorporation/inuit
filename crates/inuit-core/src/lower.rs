@@ -192,6 +192,8 @@ fn root_node(scale: f32) -> Node<'static> {
         pressed: false,
         scroll: 0.0,
         text: "",
+        #[cfg(not(target_os = "none"))]
+        inline: &[],
         muted: false,
         placeholder_color: None,
         src: "",
@@ -580,6 +582,8 @@ impl<'a> Lower<'a> {
             pressed,
             scroll: 0.0,
             text: "",
+            #[cfg(not(target_os = "none"))]
+            inline: &[],
             muted: false,
             placeholder_color: None,
             src: "",
@@ -626,8 +630,16 @@ impl<'a> Lower<'a> {
                 Ok(())
             }
             Kind::Text => {
-                out.text = self.text(node, scope, at, scratch)?;
+                out.text = self.text(node, &mut out, scope, at, scratch)?;
                 out.name = out.text;
+                #[cfg(not(target_os = "none"))]
+                if !out.inline.is_empty() && !disabled {
+                    out.focused = state.field("focusPath").and_then(Json::str) == Some(path);
+                    if out.focused || state.field("focusPath").is_none() {
+                        out.caret = self.caret(key, out.text);
+                        out.focused |= out.caret.is_some();
+                    }
+                }
                 self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Input => {
@@ -775,7 +787,7 @@ impl<'a> Lower<'a> {
                 self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
             }
         } else {
-            let label = self.label(node, scope, at, scratch)?;
+            let label = self.label(node, None, scope, at, scratch)?;
             if !label.is_empty() {
                 let parent = self.nodes.as_mut_slice().get_mut(at as usize).ok_or(ReadError::NoKind { at })?;
                 parent.name = label;
@@ -812,6 +824,8 @@ impl<'a> Lower<'a> {
                     focus_ring: false,
                     pressed: false,
                     scroll: 0.0,
+                    #[cfg(not(target_os = "none"))]
+                    inline: &[],
                     muted: false,
                     placeholder_color: None,
                     src: "",
@@ -1086,6 +1100,7 @@ impl<'a> Lower<'a> {
     fn text(
         &mut self,
         node: Json<'a>,
+        out: &mut Node<'a>,
         scope: Option<&Scope<'a, '_>>,
         at: u32,
         scratch: &mut Scratch<'a>,
@@ -1094,7 +1109,7 @@ impl<'a> Lower<'a> {
         // parts, in the same shape as a button label.
         let parts = node.field("parts").map(Json::arr).unwrap_or(&[]);
         if !parts.is_empty() {
-            return self.label(node, scope, at, scratch);
+            return self.label(node, Some(out), scope, at, scratch);
         }
         let bind = node.field("bind").and_then(Json::str).unwrap_or("");
         if bind.is_empty() {
@@ -1137,10 +1152,12 @@ impl<'a> Lower<'a> {
         Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
     }
 
-    /// The label of a button in View IR: its parts, or else its plain label.
+    /// Resolve a button label or mixed text. A guest reads the same parts but
+    /// needs only the string, not the styles or byte offsets.
     fn label(
         &mut self,
         node: Json<'a>,
+        _target: Option<&mut Node<'a>>,
         scope: Option<&Scope<'a, '_>>,
         at: u32,
         scratch: &mut Scratch<'a>,
@@ -1151,6 +1168,13 @@ impl<'a> Lower<'a> {
         }
         self.direct = false;
         let mut out = ScratchVec::<u8>::new(scratch)?;
+        #[cfg(not(target_os = "none"))]
+        let mut inline = match _target {
+            Some(target) if parts.iter().any(|part| part.field("style").is_some()) => {
+                Some((target, ScratchVec::<crate::tree::Inline>::with_capacity(scratch, parts.len())?))
+            }
+            _ => None,
+        };
         for part in parts {
             let value = part.field("value").and_then(Json::str).unwrap_or("");
             let text = match part.field("kind").and_then(Json::str) {
@@ -1162,6 +1186,29 @@ impl<'a> Lower<'a> {
                 _ => return Err(ReadError::BadField { at, field: "labelParts" }),
             };
             push(&mut out, text, scratch)?;
+            #[cfg(not(target_os = "none"))]
+            if let Some((target, runs)) = &mut inline && !text.is_empty() {
+                let source = part.field("style").unwrap_or(Json::Null);
+                let (_, named) = self.style(source, [None; 3], scope, at, Kind::Text, scratch)?;
+                let run = crate::tree::Inline {
+                    end: out.len(),
+                    family: named.family.unwrap_or(target.style.family),
+                    font_weight: named.font_weight.unwrap_or(target.style.font_weight),
+                    font_size: named.font_size.unwrap_or(target.style.font_size),
+                    color: named.color.unwrap_or(target.style.color),
+                };
+                if let Some(last) = runs.as_mut_slice().last_mut()
+                    && *last == (crate::tree::Inline { end: last.end, ..run })
+                {
+                    last.end = run.end;
+                } else {
+                    runs.push(scratch, run)?;
+                }
+            }
+        }
+        #[cfg(not(target_os = "none"))]
+        if let Some((target, runs)) = inline {
+            target.inline = runs.into_slice();
         }
         Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
     }
@@ -1930,6 +1977,37 @@ mod tests {
     fn read(ir: &str, context: &str, scale: f32) -> Screen<'static> {
         read_view_ir(owned(ir), Some(owned(context)), scale, &mut Scratch::new(arena(64 * 1024)))
             .unwrap()
+    }
+
+    #[test]
+    fn inline_parts_resolve_before_counting_bytes_and_keep_one_caret() {
+        let ir = r##"{"version":7,"root":[
+            {"kind":"text","style":{"id":"line","fontWeight":600,"fontSize":12,"fontFamily":"mono","foregroundColor":"#123456"},"parts":[
+                {"kind":"literal","value":"é","style":{}},
+                {"kind":"expr","value":"missing","style":{"fontSize":10}},
+                {"kind":"expr","value":"title","style":{"fontWeight":700,"foregroundColor":"#abcdef"}},
+                {"kind":"literal","value":"!","style":{"fontSize":16,"fontFamily":"sans"}}]},
+            {"kind":"text","style":{"id":"plain"},"parts":[{"kind":"literal","value":"x"},{"kind":"expr","value":"title"}]}]}"##;
+        let data = r#"{"title":"猫","inuit":{"fields":{"line":{"caret":5,"anchor":0},"plain":{"caret":1}}}}"#;
+        let (screen, direct) = read_for_cache(owned(ir), Some(owned(data)), 2.0, &mut Scratch::new(arena(65536))).unwrap();
+        assert!(!direct);
+        let line = screen.nodes[1];
+        assert_eq!((line.text, line.name, screen.nodes[2].text), ("é猫!", "é猫!", "x猫"));
+        assert_eq!(screen.nodes[2].caret, None);
+        #[cfg(not(target_os = "none"))]
+        {
+            use crate::tree::Inline;
+            let base = Inline { end: 2, family: Family::Mono, font_weight: 600, font_size: 24., color: color::from_hex("#123456").unwrap() };
+            assert_eq!(line.inline, &[
+                base,
+                Inline { end: 5, font_weight: 700, color: color::from_hex("#abcdef").unwrap(), ..base },
+                Inline { end: 6, family: Family::Sans, font_size: 32., ..base },
+            ]);
+            assert_eq!(line.caret.unwrap().selection.range(), 0..5);
+            assert!(line.focused && screen.nodes[2].inline.is_empty());
+            let other = r#"{"title":"猫","inuit":{"focusPath":"screen/other","fields":{"line":{"caret":5}}}}"#;
+            assert_eq!(read(ir, other, 1.).nodes[1].caret, None);
+        }
     }
 
     #[test]

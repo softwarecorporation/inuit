@@ -22,6 +22,7 @@ use inuit_scene::{DrawRecord, ImageSource};
 use inuit_text::RgbaPage;
 use inuit_soft::{paint_with_scratch, scratch_bytes, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
+use inuit_text::shaping::Fonts;
 pub use fields::{change_line, command_line, new_id, replay, Change, Fields};
 use inuit_window::{Frames, Input, Key};
 use serde_json::{json, Value};
@@ -564,6 +565,8 @@ struct Retained {
 
 struct Saved {
     input: inuit_core::Node<'static>,
+    inline: Vec<inuit_core::tree::Inline>,
+    cells: Vec<inuit_text::Cell>,
     text: String,
     layout: LayoutNode<'static>,
     glyphs: Vec<inuit_text::Placed>,
@@ -574,7 +577,7 @@ struct Saved {
 // string, and events, paths and classes are read from the new screen.
 fn inputs(node: inuit_core::Node<'_>) -> inuit_core::Node<'static> {
     inuit_core::Node {
-        classes: &[], text: "", name: "", focused: false, pressed: false,
+        classes: &[], inline: &[], text: "", name: "", focused: false, pressed: false,
         src: "", bind: "", event: "", key: "", path: "", ..node
     }
 }
@@ -595,7 +598,7 @@ impl Retained {
         for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate() {
             // A picture may change dimensions without changing its name.
             let current = inputs(*node);
-            if node.kind != Kind::Image && node.text == old.text
+            if node.kind != Kind::Image && node.text == old.text && node.inline == old.inline
                 && current == (inuit_core::Node { caret: node.caret, ..old.input })
             {
                 if node.caret == old.input.caret { continue; }
@@ -618,7 +621,9 @@ impl Retained {
             let saved = Saved {
                 input: inputs(node),
                 text: node.text.to_owned(),
-                layout: LayoutNode { text: laid.text.map(|t| TextLayout { glyphs: &[], ..t }), ..laid },
+                inline: node.inline.to_vec(),
+                cells: laid.text.map_or_else(Vec::new, |t| t.cells.to_vec()),
+                layout: LayoutNode { text: laid.text.map(|t| TextLayout { glyphs: &[], cells: &[], ..t }), ..laid },
                 glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
                 records: records[self.starts[i]..end].to_vec(),
             };
@@ -794,8 +799,8 @@ impl<'f> BorrowedHost<'f> {
             held: screen.images,
             folder: &self.folder,
         };
-        // Retained layout stores only drawable glyphs. Rebuild the small
-        // field maps even on cache hits, for both clicks and caret placement.
+        // Field maps include visual insertion points at direction changes.
+        // Rebuild them even on cache hits for both clicks and caret placement.
         let mut runs = inuit_text::shaping::Runs::default();
         for (index, node) in screen.nodes.iter().enumerate() {
             if node.kind != Kind::Input || node.muted || node.text.is_empty() { continue; }
@@ -808,7 +813,7 @@ impl<'f> BorrowedHost<'f> {
         let layout = if let Some(cache) = cache.as_deref_mut() {
             cache.prepare(&screen, width, height);
             let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
-                text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, ..t }),
+                text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, cells: &old.cells, ..t }),
                 ..old.layout
             }).collect();
             inuit_layout::layout_cached(&screen, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous)?
@@ -980,6 +985,10 @@ thread_local! {
 }
 
 impl TextMeasurer for Measurer<'_, '_> {
+    fn measure_inline<'a>(&mut self, node: &inuit_core::Node<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        inuit_text::shaping::inline(self, node, room, scratch)
+    }
+
     fn input_pen(&self, node: u32, byte: usize) -> Option<f32> {
         let (_, stops) = self.input_stops.iter().find(|(id, _)| *id == node)?;
         stops.iter().rev().find(|stop| stop.byte <= byte).map(|stop| stop.x)
@@ -1665,6 +1674,20 @@ mod live {
         }
 
         #[test]
+        fn retained_inline_layout_tracks_style_boundaries_when_words_stay_the_same() {
+            let template = "p #title\n  span font-bold\n    \"{first}\"\n  \"{last}\"\n";
+            let data = br#"{"first":"Night","last":" train"}"#;
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (84., 100., 1.);
+            compare(&mut live, &mut full, &[], size);
+            compare(&mut live, &mut full, &[], size);
+            for view in [&mut live, &mut full] {
+                view.handle().set_data(br#"{"first":"Ni","last":"ght train"}"#).unwrap();
+            }
+            compare(&mut live, &mut full, &[], size);
+        }
+
+        #[test]
         fn companion_remeasures_only_the_changed_row() {
             let template = include_str!("../../../examples/companion/CompanionScreen.inui");
             let data = include_bytes!("../../../examples/companion/context.json");
@@ -1816,13 +1839,13 @@ mod live {
     }
 }
 
-impl<'f> Measurer<'_, 'f> {
+impl Fonts for Measurer<'_, '_> {
     /// The font that draws a family at a weight: the monospace font for the
     /// monospace family, and the sans font otherwise, unless the weight is
     /// [`inuit_text::BOLD_FROM`] or more and a bold font was given for a sans
     /// font that is not variable. A font the host has not been given gives way
     /// to the sans font, which draws a serif family too.
-    fn faces(&mut self, text: &str, family: Family, weight: u16) -> (&Face<'f>, &[Face<'f>]) {
+    fn faces(&mut self, text: &str, family: Family, weight: u16) -> (&Face<'_>, &[Face<'_>]) {
         let bucket = weight.clamp(100, 900);
         let font = match family {
             Family::Mono => self.mono.as_deref_mut().unwrap_or(&mut *self.sans),
