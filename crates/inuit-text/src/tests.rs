@@ -8,6 +8,26 @@ fn font() -> Face<'static> {
 }
 
 #[test]
+fn plain_cells_fit_a_compact_replay_and_clamping_keeps_only_visible_cells() {
+    let face = font();
+    let text = "Café\tword/word e\u{301}\n".repeat(128);
+    let style = Style { font_size: 16., letter_spacing: 0.5, ..Style::plain_text(1.) };
+    let count = text.chars().count();
+    let mut bytes = vec![0xa5; (size_of::<Cell>() + 12) * count];
+    let cells = plain_cells(&face, &text, &style, 80., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(cells.len(), count);
+    // A clamp beyond the last line takes the visible-only path with no truncation.
+    let mut reference = vec![0; 256 * 1024];
+    let unclipped = Style { line_clamp: u32::MAX, ..style };
+    assert_eq!(cells, plain_cells(&face, &text, &unclipped, 80., &mut Scratch::new(&mut reference)).unwrap());
+
+    let mut short = vec![0; size_of::<Shaped>() * count + size_of::<Cell>() * 24];
+    let clamped = Style { line_clamp: 1, ..style };
+    let first = plain_cells(&face, &text, &clamped, 80., &mut Scratch::new(&mut short)).unwrap();
+    assert!(!first.is_empty() && first.iter().all(|c| c.top == 0.));
+}
+
+#[test]
 fn width_and_weight_select_the_same_instance_for_measurement_and_masks() {
     let face = font();
     let axes = FontAxes { width: Some(75 << 16), ..FontAxes::default() };

@@ -731,7 +731,9 @@ the paragraph's font and spacing across all parts. Each part can change
 [foreground colour](crates/inuit-abi/tests/cache.rs#L7), including when a
 binding moves the boundary without changing the words. When the caller sets
 `inuit.focus` for an inline link, Space [underlines each wrapped line](crates/inuit-abi/tests/cache.rs#L68)
-in the link's colour. Activation still needs the host.
+in the link's colour. Activation still needs the host. Fields and focused
+links [reuse cell storage for shaping](docs/design/guest-cache.md) when
+the paragraph has no line limit.
 Space maps characters and kerns in source order. Arabic
 therefore reads correctly on a host with an Arabic font, **not yet in Space**.
 HarfRust builds without `std` but needs a global allocator. The guest needs

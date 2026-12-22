@@ -576,7 +576,7 @@ fn plain_run<'a>(
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
-    let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.len())?;
+    let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
     let check_boundaries = spacing != 0. && !text.is_ascii();
     for (start, ch) in text.char_indices() {
         let newline = ch == '\n';
@@ -620,27 +620,54 @@ fn plain_run<'a>(
     Ok(shaped)
 }
 
-/// The guest caches only ink. Replay the same breaks for editable cells,
+/// The guest caches only ink. Replay the same breaks for fields and focused links,
 /// including spaces and tabs that have no placed glyph.
 pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let px = style.font_size;
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
+    let height = style.line_height.unwrap_or(face.line_height() * px);
+    let mut glyph_end = 0;
+    let mut cell = |(start, ch): (usize, char), (left, right, line): (f32, f32, u32)| {
+        if !matches!(ch, ' ' | '\t' | '\n') { glyph_end += 1; }
+        let top = line as f32 * height;
+        Cell { start, end: start + ch.len_utf8(), top, bottom: top + height,
+            left, right, level: 0, span: 0, glyph_end }
+    };
+    // Clamping can hide nearly the entire paragraph. Reserve only visible cells.
+    if style.line_clamp != 0 {
+        let pens = plain_pens(face, text, style, room, scratch)?;
+        let mut cells = ScratchVec::with_capacity(scratch, pens.len())?;
+        for (ch, pen) in text.char_indices().zip(pens) { cells.push(scratch, cell(ch, pen))?; }
+        return Ok(cells.into_slice());
+    }
+
+    // The final cells can lend their storage to shaping. Only the two edges
+    // and row of each scalar need to survive until we overwrite that storage.
+    const { assert!(size_of::<Cell>() >= size_of::<Shaped>() && align_of::<Cell>() >= align_of::<Shaped>()); }
+    let count = text.chars().count();
+    let storage = scratch.alloc(count.saturating_mul(size_of::<Cell>()), align_of::<Cell>())?;
+    let mut pens = ScratchVec::with_capacity(scratch, count)?;
+    for pen in plain_pens(face, text, style, room, &mut Scratch::new(storage))? {
+        pens.push(scratch, pen)?;
+    }
+    let out = &mut Scratch::new(storage);
+    let mut cells = ScratchVec::with_capacity(out, count)?;
+    for (ch, &pen) in text.char_indices().zip(pens.as_slice()) { cells.push(out, cell(ch, pen))?; }
+    Ok(cells.into_slice())
+}
+
+fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>)
+    -> Result<impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a>, Full> {
+    let px = style.font_size;
     let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, scratch)?;
     let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, false);
-    let height = style.line_height.unwrap_or(face.line_height() * px);
-    let mut cells = ScratchVec::with_capacity(scratch, broken.visible)?;
-    let mut glyph_end = 0;
-    let visible = &shaped.as_slice()[..broken.visible];
-    for (i, ((start, ch), item)) in text.char_indices().zip(visible).enumerate() {
-        if !item.space && !item.newline { glyph_end += 1; }
-        let top = item.line as f32 * height;
+    let visible = &shaped.into_slice()[..broken.visible];
+    Ok(visible.iter().enumerate().map(move |(i, item)| {
         let right = visible.get(i + 1).filter(|next| next.line == item.line)
             .map_or(item.x + item.advance, |next| next.x);
-        cells.push(scratch, Cell { start, end: start + ch.len_utf8(), top, bottom: top + height,
-            left: item.x, right, level: 0, span: 0, glyph_end })?;
-    }
-    Ok(cells.into_slice())
+        (item.x, right, item.line)
+    }))
 }
 
 fn plain_lines<'a>(

@@ -66,6 +66,13 @@ scratch using the original wrapping width. The scene underlines each line
 of the focused run. [Moving or clearing focus](../../crates/inuit-abi/tests/cache.rs#L68)
 keeps the cached glyphs and masks. Unfocused links need no extra cells.
 
+For fields and focused links, `plain_cells` counts Unicode scalars rather
+than UTF-8 bytes. Without a line limit it borrows the output buffer for
+shaping, saves two pen positions and a line number per scalar, then writes
+the cells over the temporary shapes. With a line limit it allocates cells
+only for visible text. The [scratch test](../../crates/inuit-text/src/tests.rs)
+compares both paths when the limit hides nothing and checks a one-line budget.
+
 If distinct font sizes share a sixteenth-pixel mask
 bucket in either frame, the scene visits the glyphs in order again so the
 first size wins as it does in `inuit_render`.
