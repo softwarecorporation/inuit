@@ -94,7 +94,7 @@ whose licence is none of the four would be listed at the end.
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 | through cc |
 | `simd_cesu8` | 1.2.1 | Apache-2.0 OR MIT | through jni |
 | `simdutf8` | 0.1.5 | MIT OR Apache-2.0 | through simd_cesu8 |
-| `smallvec` | 1.16.7 | MIT OR Apache-2.0 | through harfrust |
+| `smallvec` | 1.16.7 | MIT OR Apache-2.0 | through unicode-bidi |
 | `spirv` | 0.3.0+sdk-1.3.268.0 | Apache-2.0 | through naga |
 | `stacker` | 0.1.25 | MIT OR Apache-2.0 | through crepuscularity-core |
 | `strum` | 0.26.3 | MIT | through naga |
