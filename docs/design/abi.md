@@ -132,6 +132,26 @@ using zero for coincident points. Interpolate each straight sRGB and alpha
 channel of the `0xRRGGBBAA` colours in words 6 and 7, round to the nearest
 byte, then apply ordinary rectangle coverage and blending. Words 8–15 are zero.
 
+Effect 2 draws a shadow before its box. Words 2–4 are floats `dx, dy, blur`
+in device pixels. Word 6 is `0xRRGGBBAA`. Word 5 and words 7–15 are zero.
+The operation 4 rectangle already includes the offset and extends by `blur`
+on all four sides. Do not add the offset again. Clip to the ancestors of
+the box. The draw keeps the original corner radii and has no border.
+
+Inset the draw rectangle by `blur`. At each pixel centre compute the signed
+distance `d` to this rounded box, negative inside. Choose the corner radius
+`r` by quadrant. With `q = abs(pixel - centre) - half_size + r`, the distance
+is `length(max(q, 0)) + min(max(q.x, q.y), 0) - r`. For positive blur use
+`t = clamp(0.5 - d / (2 * blur), 0, 1)` and coverage `t * t * (3 - 2 * t)`.
+At zero blur use ordinary `clamp(0.5 - d, 0, 1)` coverage. Round coverage
+times 255 to the nearest byte and blend the shadow colour once.
+
+Effect 3 uses floats `cx, cy, radius` in words 2–4, relative to the box
+origin in device pixels. Word 5 and words 8–15 are zero. Use the two colours
+in words 6–7 and the interpolation, coverage and border of effect 1. The
+fraction is `min(1, length(local_pixel_centre - (cx, cy)) / radius)` or
+zero for a zero radius. Both radius and blur must be finite and nonnegative.
+
 An unknown effect returns `UNSUPPORTED` with its number in `SceneExport.node`
 or the second argument of `inuit_paint`, before publishing offsets or touching
 pixels. An index outside the table returns `INVALID`. A short scratch buffer

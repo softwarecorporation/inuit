@@ -49,6 +49,8 @@ pub mod op {
 }
 
 pub const LINEAR_GRADIENT: u32 = 1;
+pub const SHADOW: u32 = 2;
+pub const RADIAL_GRADIENT: u32 = 3;
 
 /// The table entry in the guest's word order. A picture is numbered from one;
 /// zero means that the effect does not read that page.
@@ -86,8 +88,14 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
     let (draws, effects) = split_effects(records);
     for slot in effects {
         let effect = slot.effect();
-        if effect.kind != LINEAR_GRADIENT {
-            return Err(EffectError::Unknown(effect.kind));
+        match effect.kind {
+            LINEAR_GRADIENT => {}
+            SHADOW | RADIAL_GRADIENT => {
+                if slot.rect[2] < 0. || effect.parameters[3] != 0 || (effect.kind == SHADOW && effect.parameters[5] != 0) {
+                    return Err(EffectError::Invalid);
+                }
+            }
+            other => return Err(EffectError::Unknown(other)),
         }
         if !slot.rect.iter().all(|v| v.is_finite()) || effect.pictures != [0; 2] || effect.reserved != [0; 4] {
             return Err(EffectError::Invalid);
@@ -186,6 +194,14 @@ impl DrawRecord {
         }
     }
 
+    pub fn shadow([dx, dy]: [f32; 2], blur: f32, color: u32) -> Self {
+        Self { color: SHADOW, ..Self::linear_gradient([dx, dy, blur, 0.], color, 0) }
+    }
+
+    pub fn radial_gradient([x, y]: [f32; 2], radius: f32, from: u32, to: u32) -> Self {
+        Self { color: RADIAL_GRADIENT, ..Self::linear_gradient([x, y, radius, 0.], from, to) }
+    }
+
     /// A rectangle that fills `rect` with `color`.
     pub fn fill(rect: [f32; 4], clip: [f32; 4], color: u32) -> Self {
         Self {
@@ -242,6 +258,7 @@ pub fn record_buffer<'a>(
         let filled = node.style.background.is_some() || node.style.gradient.is_some();
         let merged = filled && border && even(sides) && node.style.border_color & 0xff == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
+            + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
             + usize::from(border) * ring_count(sides);
         let extras = box_records + usize::from(node.focus_ring)
@@ -292,7 +309,9 @@ pub fn build_cached<'a>(
         // A node that lies outside the screen draws nothing, so its glyphs are
         // not looked for in the atlas. A focus ring and a glyph that overhangs
         // its line reach a little outside the node, so room is left for both.
-        let outside = 2.0 * FOCUS_WIDTH * screen.scale + 2.0;
+        let outside = (2.0 * FOCUS_WIDTH * screen.scale + 2.0).max(node.style.shadow.map_or(0., |s| {
+            s.blur + s.offset[0].abs().max(s.offset[1].abs())
+        }));
         let [x, y, w, h] = [laid.rect.x, laid.rect.y, laid.rect.w, laid.rect.h];
         if x + w <= -outside || y + h <= -outside || x >= layout.width + outside || y >= layout.height + outside {
             continue;
@@ -302,6 +321,7 @@ pub fn build_cached<'a>(
         // depend on which boxes survive compaction, so rebuild effect draws.
         if let Some(Some(run)) = previous.get(index)
             && let (run, _) = split_effects(run) && !run.is_empty() && node.style.gradient.is_none()
+            && node.style.shadow.is_none()
             && !run.iter().any(|r| r.op == op::EFFECT)
             && laid.text.is_none_or(|text| run.iter().filter(|r| r.op == op::BLIT).count() == text.glyphs.len())
         {
@@ -331,6 +351,19 @@ pub fn build_cached<'a>(
             .map(|radius| radius.min(short).max(0.0));
         let sides = style.borders().map(|width| width.min(short));
         let visible_border = ring_count(sides) > 0 && style.border_color & 0xff != 0;
+        if let Some(shadow) = style.shadow {
+            let [dx, dy] = shadow.offset;
+            let b = shadow.blur;
+            let outer = layout.nodes.get(node.parent as usize).and_then(|parent| parent.clip);
+            push(DrawRecord {
+                op: op::EFFECT, color: index as u32,
+                rect: [x + dx - b, y + dy - b, w + 2. * b, h + 2. * b],
+                clip: outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]),
+                detail: radii,
+                // A temporary tag until compaction. A merged border is always opaque.
+                extra: SHADOW, border: 0.,
+            })?;
+        }
         if node.kind == Kind::Divider {
             push(DrawRecord::fill([rect.x, rect.y, rect.w, rect.h], clip, style.border_color))?;
         } else {
@@ -456,14 +489,24 @@ pub fn build_cached<'a>(
     let (draws, table) = out.split_at_mut(count);
     let mut entries = 0;
     for draw in draws.iter_mut().filter(|r| r.op == op::EFFECT) {
-        let gradient = screen.nodes.get(draw.color as usize).and_then(|node| node.style.gradient)
-            .expect("effect draws name their originating node until the table is built");
-        let [dx, dy] = gradient.direction;
-        let [_, _, w, h] = draw.rect;
-        let points = [if dx < 0 { w } else { 0. }, if dy < 0 { h } else { 0. },
-                      if dx > 0 { w } else { 0. }, if dy > 0 { h } else { 0. }];
+        let style = screen.nodes[draw.color as usize].style;
         let slot = table.get_mut(entries).ok_or(Full { needed: (count + entries + 1) * 64 })?;
-        *slot = DrawRecord::linear_gradient(points, gradient.from, gradient.to);
+        *slot = if draw.extra == SHADOW {
+            draw.extra = 0;
+            let shadow = style.shadow.expect("shadow draw names its caster");
+            DrawRecord::shadow(shadow.offset, shadow.blur, shadow.color)
+        } else {
+            let gradient = style.gradient.expect("gradient draw names its box");
+            let [dx, dy] = gradient.direction;
+            let [_, _, w, h] = draw.rect;
+            if [dx, dy] == [0, 0] {
+                DrawRecord::radial_gradient([w / 2., h / 2.], w.min(h) / 2., gradient.from, gradient.to)
+            } else {
+                let points = [if dx < 0 { w } else { 0. }, if dy < 0 { h } else { 0. },
+                              if dx > 0 { w } else { 0. }, if dy > 0 { h } else { 0. }];
+                DrawRecord::linear_gradient(points, gradient.from, gradient.to)
+            }
+        };
         draw.color = entries as u32;
         entries += 1;
     }

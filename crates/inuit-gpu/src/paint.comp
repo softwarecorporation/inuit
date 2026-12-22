@@ -20,12 +20,15 @@ uint coverage(float d) {
     return uint(clamp((0.5 - d) * 255.0 + 0.5, 0.0, 255.0));
 }
 
-uint linear_gradient(uint index, vec2 local) {
-    uint slot = frame[6] + index * 16u;
-    vec4 line = floats(slot + 2u);
-    vec2 axis = line.zw - line.xy;
-    float len2 = dot(axis, axis);
-    float t = len2 > 0.0 ? clamp(dot(local - line.xy, axis) / len2, 0.0, 1.0) : 0.0;
+uint gradient(uint slot, vec2 local, vec4 segment, uint kind) {
+    float t;
+    if (kind == 3u) {
+        t = segment.z > 0.0 ? clamp(length(local - segment.xy) / segment.z, 0.0, 1.0) : 0.0;
+    } else {
+        vec2 axis = segment.zw - segment.xy;
+        float len2 = dot(axis, axis);
+        t = len2 > 0.0 ? clamp(dot(local - segment.xy, axis) / len2, 0.0, 1.0) : 0.0;
+    }
     uvec4 shifts = uvec4(24, 16, 8, 0);
     vec4 a = vec4((uvec4(frame[slot+6]) >> shifts) & uvec4(255));
     vec4 b = vec4((uvec4(frame[slot+7]) >> shifts) & uvec4(255));
@@ -62,7 +65,24 @@ void main() {
         uint extra = frame[i+14];
         float border = uintBitsToFloat(frame[i+15]);
         if (box) {
-            if (op == 4u) color = linear_gradient(color, p - rect.xy);
+            if (op == 4u) {
+                uint slot = frame[6] + color * 16u;
+                uint kind = frame[slot+1];
+                vec4 segment = floats(slot + 2u);
+                if (kind == 2u) {
+                    float blur = segment.z;
+                    vec4 inset = vec4(rect.xy + blur, rect.zw - 2.0 * blur);
+                    float d = rounded(p, inset, detail);
+                    uint strength = coverage(d);
+                    if (blur > 0.0) {
+                        float t = clamp(0.5 - d / (2.0 * blur), 0.0, 1.0);
+                        strength = uint(t * t * (3.0 - 2.0 * t) * 255.0 + 0.5);
+                    }
+                    pixel = blend(pixel, frame[slot+6], strength);
+                    continue;
+                }
+                color = gradient(slot, p - rect.xy, segment, kind);
+            }
             float d = rounded(p, rect, detail);
             uint fill = coverage(d);
             uint inner = coverage(d + max(border, 0.0));

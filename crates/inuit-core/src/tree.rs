@@ -172,12 +172,19 @@ impl Edges {
     }
 }
 
-/// A two-stop background. Each axis runs backwards, stays fixed or runs forwards.
+/// A two-stop background. [0, 0] denotes a radial fill; other pairs name a direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gradient {
     pub direction: [i8; 2],
     pub from: Color,
     pub to: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub offset: [f32; 2],
+    pub blur: f32,
+    pub color: Color,
 }
 
 /// Everything about a node that affects where it is or how it looks.
@@ -207,6 +214,7 @@ pub struct Style {
     pub color: Color,
     pub background: Option<Color>,
     pub gradient: Option<Gradient>,
+    pub shadow: Option<Shadow>,
     /// Uniform View IR radius, also used by the single-radius image record.
     pub corner_radius: f32,
     /// Rectangle overrides in clockwise order from the top left.
@@ -249,6 +257,7 @@ impl Style {
             color: theme::TEXT,
             background: None,
             gradient: None,
+            shadow: None,
             corner_radius: 0.0,
             corners: None,
             border_width: 0.0,

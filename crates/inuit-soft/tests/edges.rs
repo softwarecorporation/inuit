@@ -130,15 +130,75 @@ fn diagonal_gradient_projects_local_pixel_centres_and_mixes_before_blending() {
 }
 
 #[test]
+fn unknown_effect_preserves_the_target_even_before_a_repaint_clear() {
+    let rect = [0., 0., 1., 1.];
+    let mut slot = DrawRecord::shadow([0.; 2], 0., 0);
+    slot.color = 731;
+    let records = [DrawRecord::fill(rect, rect, 0xffffffff), slot];
+    let mut pixels = [37; 4];
+    let mut target = Target { pixels: &mut pixels, stride: 4, width: 1, height: 1 };
+    paint(&records, &[], &[], &mut target);
+    assert_eq!(target.pixels, &[37; 4]);
+    assert_eq!(inuit_soft::repaint(None, &records, &([].as_slice(), [].as_slice()), &mut target), 0);
+    assert_eq!(pixels, [37; 4]);
+}
+
+#[test]
+fn radial_gradient_measures_local_distance_and_clamps_beyond_the_radius() {
+    let rect = [2.0, 1.0, 14.0, 8.0];
+    let draw = DrawRecord { op: op::EFFECT, ..DrawRecord::fill(rect, rect, 0) };
+    let gradient = DrawRecord::radial_gradient([1.5, 2.5], 10.0, 0xff00_00ff, 0x0000_ffff);
+    let mut pixels = [0; 16 * 9 * 4];
+    paint(&[draw, gradient], &[], &[], &mut Target { pixels: &mut pixels, stride: 64, width: 16, height: 9 });
+    let pixel = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * 16 + x];
+    assert_eq!(pixel(3, 3), [0, 0, 255, 255]);
+    assert_eq!(pixel(6, 7), [128, 0, 128, 255]); // 3-4-5 triangle
+    assert_eq!(pixel(8, 3), pixel(6, 7));
+    assert_eq!(pixel(15, 3), [255, 0, 0, 255]);
+}
+
+#[test]
 fn zero_length_gradient_uses_first_colour_with_rectangle_coverage_and_border() {
     let mut rect = DrawRecord::fill([1.25, 2.5, 32.0, 16.0], [0.0, 0.0, 30.25, 24.0], 0x3366_cc80);
     rect.detail = [4.0, 2.0, 0.0, 6.0];
     rect.border = 1.25;
     rect.extra = 0xff00_00ff;
     let draw = DrawRecord { op: op::EFFECT, color: 0, ..rect };
-    let gradient = DrawRecord::linear_gradient([2.0; 4], rect.color, 0xffff_ffff);
+    let mut expected = canvas();
+    plain(&rect, &mut Target { pixels: &mut expected, stride: 512, width: 128, height: 96 });
+    for gradient in [
+        DrawRecord::linear_gradient([2.0; 4], rect.color, 0xffff_ffff),
+        DrawRecord::radial_gradient([2.0; 2], 0.0, rect.color, 0xffff_ffff),
+    ] {
+        let mut actual = canvas();
+        paint(&[draw, gradient], &[], &[], &mut Target { pixels: &mut actual, stride: 512, width: 128, height: 96 });
+        assert!(actual == expected);
+    }
+}
+
+#[test]
+fn shadow_smooths_the_inset_rounded_edge_without_reapplying_the_offset() {
+    let rect = [1.5, 1.5, 14.0, 14.0];
+    let draw = DrawRecord { op: op::EFFECT, detail: [5.0, 0.0, 0.0, 0.0],
+        ..DrawRecord::fill(rect, [0.0, 0.0, 12.0, 16.0], 0) };
+    let shadow = DrawRecord::shadow([3.0, -1.0], 2.0, 0x00ff_00ff);
+    let mut pixels = [0; 16 * 16 * 4];
+    paint(&[draw, shadow], &[], &[], &mut Target { pixels: &mut pixels, stride: 64, width: 16, height: 16 });
+    let green = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * 16 + x][1];
+    // At distances +2 through -2, t advances by quarters.
+    assert_eq!([1, 2, 3, 4, 5].map(|x| green(x, 8)), [0, 40, 128, 215, 255]);
+    assert_eq!(green(5, 4), 128); // Five pixels from the corner centre (8.5, 8.5).
+    assert_eq!(green(12, 8), 0); // Clipped.
+}
+
+#[test]
+fn zero_blur_shadow_blends_like_a_borderless_rounded_rectangle() {
+    let mut rect = DrawRecord::fill([1.25, 2.5, 32.0, 16.0], [0.0, 0.0, 40.0, 24.0], 0x3366_cc80);
+    rect.detail = [4.0, 2.0, 0.0, 6.0];
+    let draw = DrawRecord { op: op::EFFECT, color: 0, border: 2.0, extra: 0xff00_00ff, ..rect };
+    let shadow = DrawRecord::shadow([0.0; 2], 0.0, rect.color);
     let (mut actual, mut expected) = (canvas(), canvas());
-    paint(&[draw, gradient], &[], &[], &mut Target { pixels: &mut actual, stride: 512, width: 128, height: 96 });
+    paint(&[draw, shadow], &[], &[], &mut Target { pixels: &mut actual, stride: 512, width: 128, height: 96 });
     plain(&rect, &mut Target { pixels: &mut expected, stride: 512, width: 128, height: 96 });
     assert!(actual == expected);
 }
