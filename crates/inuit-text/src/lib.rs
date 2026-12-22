@@ -673,7 +673,8 @@ fn directional_control(ch: char) -> bool {
     matches!(ch, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-fn plain_ink(ch: char) -> bool {
+/// Whether a scalar after plain composition takes a slot in the placed glyphs.
+pub fn plain_ink(ch: char) -> bool {
     !matches!(ch, ' ' | '\t' | '\n') && !directional_control(ch)
 }
 

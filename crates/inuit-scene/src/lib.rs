@@ -930,8 +930,8 @@ fn emit<'a, const VIEWPORT: bool>(
         if let Some(text) = laid.text {
             for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
             let mut cells = (if node.inline.is_empty() { &[] } else { laid.cells() }).iter().peekable();
-            // Without composition, plain text has one glyph per nonblank scalar.
-            let mut plain = node.text.char_indices().filter(|(_, ch)| !matches!(ch, ' ' | '\t' | '\n'));
+            // Without composition or cells, match each placed glyph to its source byte.
+            let mut plain = node.text.char_indices().filter(|&(_, ch)| inuit_text::plain_ink(ch));
             let mut spans = node.inline.iter().peekable();
             for (index, glyph) in text.glyphs.iter().enumerate() {
                 while cells.peek().is_some_and(|c| c.glyph_end <= index) { cells.next(); }

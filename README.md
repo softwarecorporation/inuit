@@ -744,17 +744,19 @@ Space builds without `atlas` or `shaping`. Its `SingleFace` measurer keeps
 the paragraph's font and spacing across all parts. Each part can change
 [foreground colour](crates/inuit-abi/tests/cache.rs#L7), including when a
 binding moves the boundary without changing the words. When the caller sets
-`inuit.focus` for an inline link, Space [underlines each wrapped line](crates/inuit-abi/tests/cache.rs#L68)
+`inuit.focus` for an inline link, Space [underlines each wrapped line](crates/inuit-abi/tests/cache.rs#L83)
 in the link's colour. Activation still needs the host. Fields and focused
 links [reuse cell storage for shaping](docs/design/guest-cache.md) when
 the paragraph has no line limit.
 Space uses the first paragraph's direction for alignment and arrow keys.
-It still maps characters and kerns in source order. It places zero-advance
+Single-line Hebrew fields keep numbers in reading order and move the caret
+with the selected glyphs. Mixed scripts still use source order. Space places zero-advance
 marks using the font's mark-to-base and adjacent mark-to-mark anchors.
 If a subset lacks the accent but has `é`, Space draws `e` plus a combining
 acute as `é`. [Selection and inline colours](crates/inuit-abi/tests/cache.rs)
-still use the original byte offsets. Other missing nonspacing marks add no
-width. A mark stays with its base even when the base alone exceeds the row.
+still use the original byte offsets, even after directional controls.
+Other missing nonspacing marks add no width. A mark stays with its base
+even when the base alone exceeds the row.
 Arabic reads correctly on a host with an Arabic font, **not yet in Space**.
 HarfRust builds without `std` but needs a global allocator. The guest needs
 a shaper and bidi resolver that work entirely in memory the caller lends.
