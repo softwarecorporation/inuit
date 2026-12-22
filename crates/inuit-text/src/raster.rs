@@ -55,12 +55,17 @@ const STEPS: u32 = 8;
 /// A glyph with no outline, such as a space, comes back with no segments and
 /// no size.
 pub fn outline<'a>(face: &Face<'_>, glyph: u16, px: f32, scratch: &mut Scratch<'a>) -> Result<Outline<'a>, Full> {
+    transformed_outline(face, glyph, px, ttf_parser::Transform::default(), scratch)
+}
+
+pub(crate) fn transformed_outline<'a>(face: &Face<'_>, glyph: u16, px: f32, transform: ttf_parser::Transform, scratch: &mut Scratch<'a>) -> Result<Outline<'a>, Full> {
     let mut segments = ScratchVec::<Segment>::with_capacity(scratch, 32)?;
     let scale = face.scale(px);
     let mut builder = Builder {
         segments: &mut segments,
         scratch,
         scale,
+        transform: (!transform.is_default()).then_some(transform),
         start: (0.0, 0.0),
         at: (0.0, 0.0),
         min_x: f32::INFINITY,
@@ -75,7 +80,8 @@ pub fn outline<'a>(face: &Face<'_>, glyph: u16, px: f32, scratch: &mut Scratch<'
     }
     let (min_x, min_y, max_x, max_y) = (builder.min_x, builder.min_y, builder.max_x, builder.max_y);
     let segments = segments.into_slice();
-    if segments.is_empty() || !min_x.is_finite() {
+    // Leave room for the difference of any two transformed bearings in i32.
+    if segments.is_empty() || ![min_x, min_y, max_x, max_y].iter().all(|v| v.abs() < i32::MAX as f32 / 2.) {
         return Ok(Outline { segments, left: 0, top: 0, width: 0, height: 0 });
     }
     let left = floor(min_x) as i32;
@@ -169,6 +175,7 @@ struct Builder<'x, 'a> {
     segments: &'x mut ScratchVec<'a, Segment>,
     scratch: &'x mut Scratch<'a>,
     scale: f32,
+    transform: Option<ttf_parser::Transform>,
     start: (f32, f32),
     at: (f32, f32),
     min_x: f32,
@@ -184,6 +191,10 @@ impl Builder<'_, '_> {
     /// Changes a font unit to a device pixel. Y turns over, because the font
     /// counts up from the baseline and a screen counts down.
     fn place(&mut self, x: f32, y: f32) -> (f32, f32) {
+        let (x, y) = match self.transform {
+            Some(t) => (t.a * x + t.c * y + t.e, t.b * x + t.d * y + t.f),
+            None => (x, y),
+        };
         let x = x * self.scale;
         let y = -y * self.scale;
         self.track(x, y);

@@ -874,7 +874,7 @@ it needs.
    Helvetica for ordinary text. The host reads Apple Color Emoji only when
    it measures a symbol in the font's ranges that none of the supplied faces
    covers. It tries once and keeps the font until the host drops. On a cache
-   miss the host atlas tries COLR v0 layers in palette zero, then the glyph's
+   miss the host atlas tries COLR layers in palette zero, then the glyph's
    SVG, then a bitmap (`sbix` PNG or JPEG, CBDT PNG or BGRA), before falling
    back to an outline. It keeps the shaped advance and positions the picture
    relative to the baseline. When the host assembles a frame it gives

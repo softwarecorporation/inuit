@@ -515,7 +515,10 @@ on first use, from either the main font or a fallback. It reads COLR v0
 layers with CPAL palette zero (black for foreground), CBDT PNG and BGRA
 strikes, plain or gzip SVG in Inuit's SVG subset, and PNG or JPEG in `sbix`.
 The font still sets the advance. Software and Metal draw the same untinted
-picture. COLR v1 paint graphs, TIFF and PDF strikes are unsupported.
+picture. For COLR v1 fonts such as Android's Noto Color Emoji, the atlas
+also reads transformed glyph layers with solid, linear or radial fills.
+It does not support nested glyph clips, sweep gradients, composite paint
+nodes, TIFF or PDF strikes.
 
 A program calls `host.add_fallback(bytes, index)?` in preference order. To
 use the readable fonts Inuit finds on macOS, opt in at host setup:

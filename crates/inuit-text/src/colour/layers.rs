@@ -8,40 +8,82 @@ use ttf_parser::{
     colr::{ClipBox, CompositeMode, Paint, Painter},
 };
 
+#[path = "brush.rs"]
+mod brush;
+use brush::Brush;
+
+struct Layer {
+    glyph: GlyphId,
+    shape: Transform,
+    ink: Brush,
+    paint: Transform,
+    clip: Option<ClipBox>,
+}
+
 #[derive(Default)]
-struct Layers {
-    outline: Option<GlyphId>,
-    layers: Vec<(GlyphId, RgbaColor)>,
+struct Layers<'a> {
+    coords: &'a [ttf_parser::NormalizedCoordinate],
+    outline: Option<(GlyphId, Transform)>,
+    glyph_clip: Option<(GlyphId, Transform)>,
+    transforms: Vec<Transform>,
+    clip: Option<ClipBox>,
+    layers: Vec<Layer>,
     unsupported: bool,
 }
 
-impl Painter<'_> for Layers {
+impl Layers<'_> {
+    fn transform(&self) -> Transform {
+        self.transforms.last().copied().unwrap_or_default()
+    }
+}
+
+impl Painter<'_> for Layers<'_> {
     fn outline_glyph(&mut self, id: GlyphId) {
-        self.outline = Some(id);
+        if self.outline.replace((id, self.transform())).is_some() {
+            self.unsupported = true;
+        }
     }
     fn paint(&mut self, paint: Paint<'_>) {
-        if let (Some(id), Paint::Solid(ink)) = (self.outline.take(), paint) {
-            self.layers.push((id, ink));
+        let outline = self.outline.take().or(self.glyph_clip);
+        if let (Some((glyph, shape)), Some(ink)) = (outline, Brush::new(paint, self.coords)) {
+            self.layers.push(Layer {
+                glyph,
+                shape,
+                ink,
+                paint: self.transform(),
+                clip: self.clip,
+            });
         } else {
             self.unsupported = true;
         }
     }
-    // Do not show a partial glyph for unsupported COLRv1 paint graphs.
+    // PaintGlyph clips the next paint to the preceding outline. Its transform
+    // can differ from the gradient's. COLR v0 emits the same pair without clips.
     fn push_clip(&mut self) {
-        self.unsupported = true;
+        self.unsupported |= self.glyph_clip.is_some() || self.outline.is_none();
+        self.glyph_clip = self.outline.take();
     }
-    fn push_clip_box(&mut self, _: ClipBox) {
-        self.unsupported = true;
+    fn push_clip_box(&mut self, bounds: ClipBox) {
+        self.unsupported |=
+            self.clip.is_some() || self.glyph_clip.is_some() || !self.transform().is_default();
+        self.clip = Some(bounds);
     }
-    fn pop_clip(&mut self) {}
+    fn pop_clip(&mut self) {
+        if self.glyph_clip.take().is_none() {
+            self.clip = None;
+        }
+    }
     fn push_layer(&mut self, _: CompositeMode) {
         self.unsupported = true;
     }
     fn pop_layer(&mut self) {}
-    fn push_transform(&mut self, _: Transform) {
-        self.unsupported = true;
+    fn push_transform(&mut self, transform: Transform) {
+        self.transforms
+            .push(Transform::combine(self.transform(), transform));
     }
-    fn pop_transform(&mut self) {}
+    fn pop_transform(&mut self) {
+        self.transforms.pop();
+    }
 }
 
 pub(super) fn read(
@@ -50,7 +92,10 @@ pub(super) fn read(
     px: f32,
     scratch: &mut Scratch<'_>,
 ) -> Result<Option<(GlyphMask, Image)>, Full> {
-    let mut paint = Layers::default();
+    let mut paint = Layers {
+        coords: face.face.variation_coordinates(),
+        ..Layers::default()
+    };
     if face
         .face
         .paint_color_glyph(id, 0, RgbaColor::new(0, 0, 0, 255), &mut paint)
@@ -61,9 +106,9 @@ pub(super) fn read(
     }
     let mut masks = Vec::new();
     let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MIN, i32::MIN, i32::MAX);
-    for (glyph, ink) in paint.layers {
-        let outline = raster::outline(face, glyph.0, px, scratch)?;
-        if outline.segments.is_empty() || ink.alpha == 0 {
+    for layer in paint.layers {
+        let outline = raster::transformed_outline(face, layer.glyph.0, px, layer.shape, scratch)?;
+        if outline.width == 0 || outline.height == 0 {
             continue;
         }
         let mask = raster::rasterize(&outline, scratch)?;
@@ -71,7 +116,7 @@ pub(super) fn read(
         top = top.max(mask.top);
         right = right.max(mask.left + mask.width as i32);
         bottom = bottom.min(mask.top - mask.height as i32);
-        masks.push((mask, ink));
+        masks.push((mask, layer));
     }
     if masks.is_empty() {
         return Ok(None);
@@ -82,12 +127,37 @@ pub(super) fn read(
         return Ok(None);
     };
     let mut pixels = vec![0; count as usize * 4];
-    for (mask, ink) in masks {
+    let scale = face.scale(px);
+    for (mask, layer) in masks {
+        let t = layer.paint;
+        let det = t.a * t.d - t.b * t.c;
+        if det == 0. || !det.is_finite() {
+            continue;
+        }
         let offset = (top - mask.top) as usize * width as usize + (mask.left - left) as usize;
         for (row, coverage) in mask.pixels.chunks_exact(mask.width as usize).enumerate() {
             let start = (offset + row * width as usize) * 4;
             let dest = &mut pixels[start..start + coverage.len() * 4];
-            for (pixel, &alpha) in dest.as_chunks_mut::<4>().0.iter_mut().zip(coverage) {
+            let y = (mask.top as f32 - row as f32 - 0.5) / scale;
+            for (col, (pixel, &alpha)) in dest
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(coverage)
+                .enumerate()
+            {
+                let x = (mask.left as f32 + col as f32 + 0.5) / scale;
+                if alpha == 0
+                    || layer
+                        .clip
+                        .is_some_and(|c| x < c.x_min || x > c.x_max || y < c.y_min || y > c.y_max)
+                {
+                    continue;
+                }
+                let (u, v) = (x - t.e, y - t.f);
+                let ink = layer
+                    .ink
+                    .sample((t.d * u - t.c * v) / det, (t.a * v - t.b * u) / det);
                 over(pixel, ink, alpha);
             }
         }
