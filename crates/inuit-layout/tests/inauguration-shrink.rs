@@ -28,19 +28,18 @@ fn shrinking_children_in_inauguration_match_rust() {
         );
         return;
     };
-    let mut lent = [core::mem::MaybeUninit::<usize>::uninit(); 3 * MOST];
+    let mut lent = [[0usize; 3]; MOST];
     let cases = shrink::for_each(1, |case| {
         assert!(case.children.len() <= MOST, "a case of the seed has at most twelve children");
         for (at, child) in case.children.iter().enumerate() {
-            lent[3 * at].write(child.main.to_bits() as usize);
-            lent[3 * at + 1].write(child.least.to_bits() as usize);
-            lent[3 * at + 2].write(child.factor.to_bits() as usize);
+            lent[at] = [child.main, child.least, child.factor].map(|v| v.to_bits() as usize);
         }
-        let left = inaug.shrink_of(&mut lent, case.children.len(), case.deficit).expect("the words of twelve children are lent");
-        let given: Vec<Child> = (0..case.children.len())
-            .map(|at| {
-                let (main, least, factor) = inaug.child(&lent, at);
-                Child { main: f32::from_bits(main), least: f32::from_bits(least), factor: f32::from_bits(factor) }
+        let children = &mut lent[..case.children.len()];
+        let left = inaug.shrink_of(children, case.deficit).expect("valid child triples");
+        let given: Vec<Child> = children.iter()
+            .map(|words| {
+                let [main, least, factor] = words.map(|word| f32::from_bits(word as u32));
+                Child { main, least, factor }
             })
             .collect();
         let (expected, expected_left) = shrink::answer(&case);

@@ -180,7 +180,7 @@ impl<'a> Scratch<'a> {
     /// it. The function gets the arena and two words: it writes the address of
     /// the text to the first and its length in bytes to the second. Gives what
     /// the function returned and the two words.
-    pub fn lend(&mut self, write: impl FnOnce(*mut usize, *mut usize) -> usize) -> (usize, [usize; 2]) {
+    pub(crate) fn lend(&mut self, write: impl FnOnce(*mut usize, *mut usize) -> usize) -> (usize, [usize; 2]) {
         let mut words = [0usize; 2];
         let code = write(self.arena(), words.as_mut_ptr());
         (code, words)
@@ -189,7 +189,10 @@ impl<'a> Scratch<'a> {
     /// The text that a function of Inauguration wrote, at the address and the
     /// length in `words`. The function lends it from its source or writes it
     /// into this arena as UTF-8, as its binding says.
-    pub fn written(&self, words: [usize; 2]) -> &'a str {
+    ///
+    /// # Safety
+    /// The words must describe valid UTF-8 that remains readable for `'a`.
+    pub(crate) unsafe fn written(&self, words: [usize; 2]) -> &'a str {
         // SAFETY: the binding of the function says that it writes `words[1]`
         // bytes of UTF-8 at `words[0]`, in the source it was lent or in this
         // arena, both of which live as long as the arena.

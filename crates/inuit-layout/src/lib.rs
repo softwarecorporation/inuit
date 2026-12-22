@@ -368,22 +368,19 @@ fn shrink_children_through(scratch: &mut Scratch<'_>, plan: &mut [Child], limits
     let Some(inaug) = inuit_inaug::shrink() else {
         return shrink_children(plan, limits, deficit);
     };
-    let Some(mut words) = plan.len().checked_mul(3).and_then(|words| scratch.reserve::<usize>(words).ok()) else {
+    let Ok(words) = scratch.init_with(plan.len(), |at| {
+        let (least, factor) = limits[at];
+        [plan[at].main, least, factor].map(|v| v.to_bits() as usize)
+    }) else {
         return shrink_children(plan, limits, deficit);
     };
-    // Every child is lent as three words: its size, its minimum and its factor.
-    for (at, (child, (least, factor))) in plan.iter().zip(limits.iter()).enumerate() {
-        words[3 * at].write(child.main.to_bits() as usize);
-        words[3 * at + 1].write(least.to_bits() as usize);
-        words[3 * at + 2].write(factor.to_bits() as usize);
-    }
-    let Some(left) = inaug.shrink_of(&mut words, plan.len(), deficit) else {
+    let Some(left) = inaug.shrink_of(words, deficit) else {
         return shrink_children(plan, limits, deficit);
     };
     for (at, (child, (_, factor))) in plan.iter_mut().zip(limits.iter_mut()).enumerate() {
-        let (main, _, shrunk) = inaug.child(&words, at);
-        child.main = f32::from_bits(main);
-        *factor = f32::from_bits(shrunk);
+        let [main, _, shrunk] = words[at];
+        child.main = f32::from_bits(main as u32);
+        *factor = f32::from_bits(shrunk as u32);
     }
     left
 }

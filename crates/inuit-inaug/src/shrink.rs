@@ -2,8 +2,6 @@
 //! That file divides a shortage in numbers of 64 bits, which a processor
 //! computes with where it has them, and keeps the sizes as numbers of 32 bits.
 
-use core::mem::MaybeUninit;
-
 /// Freezes at their minima the children that cannot give up their share and
 /// divides the shortage among the others again, as `shrink_children` does in
 /// the Rust. The children are `count` triples of words at `children`: the size
@@ -25,27 +23,13 @@ pub struct Shrink {
 
 impl Shrink {
     /// Freezes children at their minima and divides the shortage among the
-    /// others again, as `shrink_children` does in the Rust. `lent` holds, for
-    /// each of the `count` children, three words that were written before the
-    /// call: its size along the main axis, its minimum and its factor, each as
-    /// the bits of a number of 32 bits. The first and the last of the three are
-    /// changed in place. Gives the shortage that is left, or `None` when `lent`
-    /// is too short.
-    pub fn shrink_of(&self, lent: &mut [MaybeUninit<usize>], count: usize, deficit: f32) -> Option<f32> {
-        let words = lent.get_mut(..count.checked_mul(3)?)?;
+    /// others again. Each child holds size, minimum and factor as f32 bits.
+    /// The size and factor change in place.
+    pub fn shrink_of(&self, children: &mut [[usize; 3]], deficit: f32) -> Option<f32> {
         let mut out = [0usize; 1];
-        // SAFETY: the function is lent `3 * count` words that were written before the call, and one word to write.
-        let code = unsafe { (self.shrink)(words.as_mut_ptr().cast(), count, deficit.to_bits(), out.as_mut_ptr()) };
+        // SAFETY: each array contains exactly three initialized, contiguous words.
+        let code = unsafe { (self.shrink)(children.as_mut_ptr().cast(), children.len(), deficit.to_bits(), out.as_mut_ptr()) };
         (code == 1).then(|| f32::from_bits(out[0] as u32))
-    }
-
-    /// The size, the minimum and the factor of the child at `at` after a call
-    /// of [`Self::shrink_of`], as the bits of numbers of 32 bits.
-    pub fn child(&self, lent: &[MaybeUninit<usize>], at: usize) -> (u32, u32, u32) {
-        let words = &lent[3 * at..3 * at + 3];
-        // SAFETY: the three words were written before the call, which changed only the first and the last of them.
-        let read = |word: &MaybeUninit<usize>| unsafe { word.assume_init() } as u32;
-        (read(&words[0]), read(&words[1]), read(&words[2]))
     }
 }
 

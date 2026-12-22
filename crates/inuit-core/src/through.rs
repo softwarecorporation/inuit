@@ -17,7 +17,8 @@ use inuit_inaug::{Address, Edit, Json, Mask};
 /// the size of the arena it needed.
 fn written<'a>(scratch: &Scratch<'a>, code: usize, words: [usize; 2]) -> Result<&'a str, Full> {
     if code == 0 {
-        Ok(scratch.written(words))
+        // SAFETY: successful address and mask calls return UTF-8 in this arena.
+        Ok(unsafe { scratch.written(words) })
     } else {
         Err(Full { needed: words[1] })
     }
@@ -139,13 +140,14 @@ pub(crate) fn replace<'a>(
 
 /// One string of JSON from the byte at `at` of `source`, as `Reader::string`
 /// does in the Rust: the string and the position after its closing quote.
-pub(crate) fn json_string<'a>(inaug: &'static Json, source: &[u8], at: usize, scratch: &mut Scratch<'a>) -> Result<(usize, &'a str), JsonError> {
+pub(crate) fn json_string<'a>(inaug: &'static Json, source: &'a [u8], at: usize, scratch: &mut Scratch<'a>) -> Result<(usize, &'a str), JsonError> {
     let mut after = 0usize;
     let (code, words) = scratch.lend(|arena, out| unsafe {
         (inaug.string)(source.as_ptr(), source.len(), at, arena, &mut after, out)
     });
     match code {
-        0 => Ok((after, scratch.written(words))),
+        // SAFETY: the parser validated the text, and both source and arena live for 'a.
+        0 => Ok((after, unsafe { scratch.written(words) })),
         1 => Err(JsonError::Syntax(after)),
         2 => Err(JsonError::BadString(after)),
         _ => Err(JsonError::Full(Full { needed: words[1] })),
