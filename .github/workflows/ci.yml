@@ -53,7 +53,7 @@ jobs:
             exit 0
           fi
           cargo install --locked --git https://github.com/softwarecorporation/inauguration --rev 60f62d6d inauguration
-          echo "This job builds Inuit with $(in --version) from the revision 60f62d6d of Inauguration: the build of inuit-inaug links the code written in Inauguration."
+          echo "This job builds Inuit with $("$HOME/.cargo/bin/in" --version) from the revision 60f62d6d of Inauguration: the build of inuit-inaug links the code written in Inauguration."
       - run: cargo check --workspace --all-targets --all-features -j 2
       - run: cargo test --workspace -j 2 -- --show-output
       - if: runner.os == 'Linux'
