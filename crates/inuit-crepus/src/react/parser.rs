@@ -323,6 +323,7 @@ impl<'a> ReactScreen<'a> {
             r.eat(";");
             r.need("}")?;
             r.eat(";");
+            r.space();
             components.insert(name, (params, body));
         }
         let entry = entry.ok_or_else(|| error(source, 0, "missing export default function"))?;

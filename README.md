@@ -198,7 +198,8 @@ then calls `screen.render(&state)?` once per new snapshot. Pass that View IR to
 Changing only the data of an already lowered screen does not re-run JSX.
 Space receives View IR alone. No JavaScript runs on either side.
 
-Use named functions with a single JSX return, one `export default function`,
+Use named functions with a single JSX return and one `export default function`.
+A function can end with a semicolon and a newline. The reader accepts
 `props.name` or `{ name, children }` parameters, plain text, `<>…</>`,
 object literals and spreads (last prop wins). Nested JSX replaces an explicit
 `children` prop even when a condition hides the nested child. Indenting JSX
