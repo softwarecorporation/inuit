@@ -31,8 +31,8 @@ pub struct AtlasPage {
 ///
 /// Each mask is kept once for a font, glyph, size, weight and family. Masks
 /// go into pages from left to right in rows, in the order they are first
-/// drawn. The sans font draws every text, and the monospace font draws the
-/// text of the monospace family when one was given.
+/// drawn. The sans font draws text unless a font was registered for its
+/// serif or monospace family.
 pub struct Atlas<'f> {
     pages: Vec<AtlasPage>,
     pictures: Vec<inuit_image::Image>,
@@ -40,6 +40,8 @@ pub struct Atlas<'f> {
     cursor_x: u32,
     cursor_y: u32,
     row_height: u32,
+    // A retained GPU texture can outlive a change of family fonts.
+    revision: u64,
     cache: BTreeMap<(Family, u16, u16, u16, u16), GlyphMask>,
     /// The sans font and the face of it that is drawn. A variable font gives
     /// every weight from here.
@@ -51,6 +53,8 @@ pub struct Atlas<'f> {
     sans_variable: bool,
     /// The monospace font and the face of it, when one was given.
     mono: Option<(&'f [u8], u32)>,
+    /// The serif font and the face of it, when one was given.
+    serif: Option<(&'f [u8], u32)>,
     /// A face for each family and weight asked for so far.
     faces: Vec<(Family, u16, Face<'f>)>,
     fallbacks: Vec<(&'f [u8], u32)>,
@@ -71,8 +75,9 @@ impl<'f> Atlas<'f> {
     /// that is not variable, `bold` is read for the weights of [`BOLD_FROM`]
     /// and above, and the sans font for the others. A variable sans font
     /// gives every weight itself, whichever bold file is named. Text of the
-    /// serif family is drawn with the sans font, and text of the monospace
-    /// family with the monospace font, or with the sans font when there is none.
+    /// serif family uses the sans family until [`Self::set_serif_font`] is
+    /// called. Text of the monospace family uses the monospace font, or the
+    /// sans font when there is none.
     pub fn with_fonts(
         data: &'f [u8],
         index: u32,
@@ -87,22 +92,41 @@ impl<'f> Atlas<'f> {
             cursor_x: 0,
             cursor_y: 0,
             row_height: 0,
+            revision: 0,
             cache: BTreeMap::new(),
             sans: (data, index),
             bold,
             sans_variable: Face::new(data, index, 400).is_ok_and(|face| face.is_variable()),
             mono,
+            serif: None,
             faces: Vec::new(),
             fallbacks: Vec::new(),
             fallback_faces: BTreeMap::new(),
         }
     }
 
-    /// Replaces the family fonts without changing fallback order.
+    /// Replaces the bold and monospace fonts without changing the registered
+    /// serif font or fallback order. Previously packed masks are invalidated.
     pub fn set_family_fonts(&mut self, bold: Option<(&'f [u8], u32)>, mono: Option<(&'f [u8], u32)>) {
         let mut next = Self::with_fonts(self.sans.0, self.sans.1, bold, mono, self.size);
+        next.revision = self.revision;
+        next.serif = self.serif;
         next.fallbacks = core::mem::take(&mut self.fallbacks);
         *self = next;
+    }
+
+    /// Registers or replaces the serif font, keeping the other family fonts
+    /// and fallback order. It takes priority over the sans bold font at every
+    /// weight; a variable serif font is set to the requested weight.
+    ///
+    /// Success invalidates all previously packed masks and pictures. An
+    /// invalid font or face index returns [`FontError::BadFont`] without
+    /// changing the atlas.
+    pub fn set_serif_font(&mut self, data: &'f [u8], index: u32) -> Result<(), FontError> {
+        Face::new(data, index, 400)?;
+        self.serif = Some((data, index));
+        self.set_family_fonts(self.bold, self.mono);
+        Ok(())
     }
 
     /// Appends a font without changing the numbers of already packed masks.
@@ -159,6 +183,9 @@ impl<'f> Atlas<'f> {
 
     /// The font file and the face of it that draws a family at a weight.
     fn font_of(&self, family: Family, weight: u16) -> (&'f [u8], u32) {
+        if family == Family::Serif && let Some(font) = self.serif {
+            return font;
+        }
         match family {
             Family::Mono => self.mono.unwrap_or(self.sans),
             Family::Sans | Family::Serif if weight >= BOLD_FROM && !self.sans_variable => self.bold.unwrap_or(self.sans),
@@ -184,7 +211,7 @@ impl<'f> Atlas<'f> {
                 width: self.size,
                 height: self.size,
                 data: vec![0; (self.size * self.size) as usize],
-                mark: 1,
+                mark: 0,
             });
             self.cursor_x = 0;
             self.cursor_y = 0;
@@ -201,7 +228,8 @@ impl<'f> Atlas<'f> {
                 target.copy_from_slice(source);
             }
         }
-        self.pages[page].mark += 1;
+        self.revision += 1;
+        self.pages[page].mark = self.revision;
         self.cursor_x += mask.width + 1;
         self.row_height = self.row_height.max(mask.height);
         Ok(GlyphMask {

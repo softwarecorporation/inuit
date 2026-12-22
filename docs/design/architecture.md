@@ -888,9 +888,12 @@ it needs.
    if the main font lacks that glyph. A mask is then made from the glyph's
    outline, from TrueType or CFF outlines alike: four scans inside every pixel
    row give an exact coverage along each scan. A variable font is set to the
-   weight a text asks for. A host gives a sans font, a bold file for a sans font
-   that is not variable and a monospace font; the family of a text says which of
-   them draws it. The host can append fallback faces with `Host::add_fallback`
+   weight a text asks for. A host gives a sans font and can add a static bold
+   file for it, a serif face and a monospace face. The shaping cache keys on
+   the family as well as the size and weight. Registering a serif face clears
+   old shapes and masks but keeps the fallback order. A serif run uses the
+   registered face at every weight, or the sans family if none was supplied.
+   The host can append fallback faces with `Host::add_fallback`
    or repeated `--fallback <file>` options to `render` and `window`. The list
    starts empty. On macOS `system_fallbacks()` tries Apple Symbols for keyboard
    signs, Arial Unicode for wider coverage, Zapf Dingbats for ornaments and

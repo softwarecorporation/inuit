@@ -550,6 +550,12 @@ the other weights from `--font`. Text of the monospace family is drawn with
 `--mono`. The fonts under `examples/fonts` are under the SIL Open Font
 License, and `examples/fonts/README.md` says where each came from.
 
+For `font-serif`, call `host.set_serif_font(bytes, index)?` or lend the
+font to `host.borrow_serif_font(&bytes, index)?`. Both select the same face
+for [whole paragraphs and inline spans](crates/inuit/tests/serif.rs). A variable
+serif face supplies its own weights. With no serif face, Inuit uses the sans
+family, including its bold file. Missing glyphs use the usual fallback list.
+
 Both `inuit render` and `inuit window` accept `--fallback <file>` more than
 once. For example, add `--fallback "/System/Library/Fonts/Apple Symbols.ttf"`
 on macOS to draw ⌘⌥⌃⎋⏎ with Geist. The text's own font comes first. For a
@@ -620,7 +626,7 @@ for (bytes, index) in inuit::system_fallbacks() {
 }
 ```
 
-A host that takes a font with `Host::new`, `set_bold_font`, `set_mono_font` or
+A host that takes a font with `Host::new`, `set_bold_font`, `set_serif_font`, `set_mono_font` or
 `add_fallback` owns its bytes. It gives them, and the four megabytes of memory
 its frames lay out in, back when it is dropped. A host that borrows fonts with
 `BorrowedHost::from_font` and the `borrow_` methods keeps them only for as long

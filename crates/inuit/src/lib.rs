@@ -113,6 +113,7 @@ pub struct BorrowedHost<'f> {
     bold: Option<Font<'f>>,
     /// The font of the monospace family, when one was given.
     mono: Option<Font<'f>>,
+    serif: Option<Font<'f>>,
     atlas: Atlas<'f>,
     tried_emoji: bool,
     /// Pictures read from files, each with the name it was asked for by.
@@ -157,7 +158,7 @@ struct Shaping {
     text: String,
     px: f32,
     bucket: u16,
-    mono: bool,
+    family: Family,
     runs: inuit_text::shaping::Runs,
     lines: Vec<Lines>,
 }
@@ -213,11 +214,10 @@ impl Shaping {
 
 impl Shapings {
     /// The place of a text's shaping: the FNV-1a hash of the font size in
-    /// device pixels, the weight, whether the font is the monospace one, and
-    /// the text.
-    fn slot(text: &str, px: f32, bucket: u16, mono: bool) -> usize {
+    /// device pixels, the weight, the family and the text.
+    fn slot(text: &str, px: f32, bucket: u16, family: Family) -> usize {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for byte in px.to_bits().to_le_bytes().into_iter().chain(bucket.to_le_bytes()).chain([u8::from(mono)]).chain(text.bytes()) {
+        for byte in px.to_bits().to_le_bytes().into_iter().chain(bucket.to_le_bytes()).chain([family as u8]).chain(text.bytes()) {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x100_0000_01b3);
         }
@@ -228,17 +228,17 @@ impl Shapings {
     /// none for this text at this font size, weight and family. A shaping is
     /// right only while the fonts and the fallbacks stay what they were.
     /// Returns the runs uncached if they cannot fit even in an empty cache.
-    fn kept(&mut self, text: &str, px: f32, bucket: u16, mono: bool, shape: impl FnOnce() -> inuit_text::shaping::Runs) -> Result<&mut Shaping, inuit_text::shaping::Runs> {
-        let slot = Self::slot(text, px, bucket, mono);
+    fn kept(&mut self, text: &str, px: f32, bucket: u16, family: Family, shape: impl FnOnce() -> inuit_text::shaping::Runs) -> Result<&mut Shaping, inuit_text::shaping::Runs> {
+        let slot = Self::slot(text, px, bucket, family);
         if self.slots.is_empty() {
             self.slots.resize_with(SHAPINGS, || None);
             self.bytes = retained_bytes(&self.slots);
         }
         let same = self.slots[slot].as_ref().is_some_and(|shaping| {
-            shaping.px.to_bits() == px.to_bits() && shaping.bucket == bucket && shaping.mono == mono && shaping.text == text
+            shaping.px.to_bits() == px.to_bits() && shaping.bucket == bucket && shaping.family == family && shaping.text == text
         });
         if !same {
-            let made = Shaping { text: text.to_owned(), px, bucket, mono, runs: shape(), lines: Vec::new() };
+            let made = Shaping { text: text.to_owned(), px, bucket, family, runs: shape(), lines: Vec::new() };
             let bytes = made.bytes();
             if bytes + retained_bytes(&self.slots) > SHAPING_ROOM {
                 return Err(made.runs);
@@ -281,7 +281,7 @@ mod shaping_cache {
     #[test]
     fn room_hits_do_not_change_fifo_eviction() {
         let mut cache = Shapings::default();
-        let entry = cache.kept("a", 12., 400, false, Runs::default).ok().unwrap();
+        let entry = cache.kept("a", 12., 400, Family::Sans, Runs::default).ok().unwrap();
         for room in 1..=KEPT_ROOMS {
             entry.keep_lines(room as f32, None, 0, &EMPTY);
         }
@@ -296,7 +296,7 @@ mod shaping_cache {
     #[test]
     fn charges_spare_capacity_in_every_buffer() {
         let mut cache = Shapings::default();
-        let entry = cache.kept("a", 12., 400, false, Runs::default).ok().unwrap();
+        let entry = cache.kept("a", 12., 400, Family::Sans, Runs::default).ok().unwrap();
         entry.text.reserve(20);
         entry.runs.clusters.reserve(3);
         entry.runs.glyphs.reserve(5);
@@ -313,15 +313,15 @@ mod shaping_cache {
     #[test]
     fn oversized_runs_are_usable_but_never_cached() {
         let mut cache = Shapings::default();
-        assert!(cache.kept("a", 12., 400, false, Runs::default).is_ok());
+        assert!(cache.kept("a", 12., 400, Family::Sans, Runs::default).is_ok());
         cache.clear();
         let table = cache.slots.capacity() * size_of::<Option<Shaping>>();
         let count = (SHAPING_ROOM - table) / size_of::<Glyph>() + 1;
-        let runs = cache.kept("a", 12., 400, false, || Runs { glyphs: Vec::with_capacity(count), clusters: Vec::new() });
+        let runs = cache.kept("a", 12., 400, Family::Sans, || Runs { glyphs: Vec::with_capacity(count), clusters: Vec::new() });
         assert!(matches!(runs, Err(runs) if runs.glyphs.capacity() >= count));
         assert_eq!(cache.bytes, table);
         assert!(cache.slots.iter().all(Option::is_none));
-        let entry = cache.kept("a", 12., 400, false, Runs::default).ok().unwrap();
+        let entry = cache.kept("a", 12., 400, Family::Sans, Runs::default).ok().unwrap();
         let more = entry.keep_lines(20., None, 0, &EMPTY);
         let expected = table + entry.text.capacity() + entry.lines.capacity() * size_of::<Lines>();
         cache.grew(more);
@@ -344,18 +344,21 @@ struct Font<'f> {
 }
 
 impl<'f> Font<'f> {
-    /// Reads face number `index` of a font file.
-    fn new(data: &'f [u8], index: u32) -> Result<Self, String> {
+    /// Keep the supplied face index even if a collection contains siblings.
+    fn exact(data: &'f [u8], index: u32) -> Result<Self, String> {
         let face = Face::new(data, index, 400).map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
-        let variable = face.is_variable();
-        let mut upright = Vec::new();
+        Ok(Self { data, index, variable: face.is_variable(), upright: Vec::new(), faces: Vec::new() })
+    }
+
+    fn new(data: &'f [u8], index: u32) -> Result<Self, String> {
+        let mut font = Self::exact(data, index)?;
         for at in index..index.saturating_add(16) {
             let Ok(face) = Face::new(data, at, 400) else { break };
             if !face.is_italic() {
-                upright.push((at, face.is_bold()));
+                font.upright.push((at, face.is_bold()));
             }
         }
-        Ok(Self { data, index, variable, upright, faces: Vec::new() })
+        Ok(font)
     }
 
     /// The face for a weight, read the first time the weight is asked for.
@@ -943,6 +946,7 @@ impl<'f> BorrowedHost<'f> {
             sans,
             bold: None,
             mono: None,
+            serif: None,
             pictures: Vec::new(),
             picture_scale: 1.0,
             folder: std::path::PathBuf::from("."),
@@ -982,9 +986,7 @@ impl<'f> BorrowedHost<'f> {
 
     /// Gives the host a monospace font: face number `index` of a font file.
     ///
-    /// Text of the monospace family is drawn with it from the next frame on,
-    /// and the other text with the sans font. The masks drawn so far are
-    /// made again.
+    /// Text of the monospace family is drawn with it from the next frame on.
     pub fn set_mono_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
         self.keep(font, |host, font| host.borrow_mono_font(font, index))
     }
@@ -993,6 +995,22 @@ impl<'f> BorrowedHost<'f> {
         let mono = Font::new(font, index)?;
         self.mono = Some(mono);
         self.renew_atlas();
+        Ok(())
+    }
+
+    /// Draw `font-serif` with this face instead of the sans family.
+    pub fn set_serif_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
+        self.keep(font, |host, font| host.borrow_serif_font(font, index))
+    }
+
+    /// Borrow a serif face for the lifetime of the host. The atlas uses the
+    /// exact collection index for every weight, varying the weight axis if present.
+    pub fn borrow_serif_font(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
+        let serif = Font::exact(font, index)?;
+        self.atlas.set_serif_font(font, index)
+            .map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
+        self.serif = Some(serif);
+        self.shaped.clear();
         Ok(())
     }
 
@@ -1062,6 +1080,7 @@ impl<'f> BorrowedHost<'f> {
             sans: &mut self.sans,
             bold: self.bold.as_mut(),
             mono: self.mono.as_mut(),
+            serif: self.serif.as_mut(),
             atlas: &mut self.atlas,
             tried_emoji: &mut self.tried_emoji,
             owned: &mut self.owned,
@@ -1244,6 +1263,7 @@ struct Measurer<'h, 'f> {
     sans: &'h mut Font<'f>,
     bold: Option<&'h mut Font<'f>>,
     mono: Option<&'h mut Font<'f>>,
+    serif: Option<&'h mut Font<'f>>,
     atlas: &'h mut Atlas<'f>,
     tried_emoji: &'h mut bool,
     owned: &'h mut Vec<FontBytes>,
@@ -2299,12 +2319,12 @@ impl<'f> Measurer<'_, 'f> {
     /// its lines for this room, which are copied when it has them and broken
     /// now when it has none.
     fn laid<'a>(&mut self, text: &str, family: Family, weight: u16, px: f32, room: f32, height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
+        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
         if changed {
             self.shaped.clear();
         }
-        let (bucket, mono) = (weight.clamp(100, 900), family == Family::Mono);
-        let kept = self.shaped.kept(text, px, bucket, mono, || {
+        let bucket = weight.clamp(100, 900);
+        let kept = self.shaped.kept(text, px, bucket, family, || {
             #[cfg(test)]
             SHAPED.with_borrow_mut(|texts| texts.push(text.to_owned()));
             inuit_text::shape(face, fallbacks, text, px)
@@ -2326,7 +2346,7 @@ impl<'f> Measurer<'_, 'f> {
 
 impl Fonts for Measurer<'_, '_> {
     fn faces(&mut self, text: &str, family: Family, weight: u16) -> (&Face<'_>, &[Face<'_>]) {
-        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
+        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
         // A fallback that was just added makes every shaping kept before it wrong.
         if changed {
             self.shaped.clear();
@@ -2346,17 +2366,19 @@ impl<'f> Measurer<'_, 'f> {
         sans: &'h mut Font<'f>,
         bold: Option<&'h mut Font<'f>>,
         mono: Option<&'h mut Font<'f>>,
+        serif: Option<&'h mut Font<'f>>,
         atlas: &'h mut Atlas<'f>,
         tried_emoji: &'h mut bool,
         owned: &'h mut Vec<FontBytes>,
     ) -> (&'h Face<'f>, &'h [Face<'f>], bool) {
         let bucket = weight.clamp(100, 900);
-        let font = match family {
-            Family::Mono => mono.unwrap_or(&mut *sans),
-            Family::Sans | Family::Serif if bucket >= inuit_text::BOLD_FROM && !sans.variable => {
+        let font = match (family, serif) {
+            (Family::Serif, Some(font)) => font,
+            (Family::Mono, _) => mono.unwrap_or(&mut *sans),
+            _ if bucket >= inuit_text::BOLD_FROM && !sans.variable => {
                 bold.unwrap_or(&mut *sans)
             }
-            Family::Sans | Family::Serif => &mut *sans,
+            _ => &mut *sans,
         };
         let face = font.face(bucket);
         // Check before line breaking so the first emoji already has the right
