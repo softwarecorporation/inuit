@@ -194,22 +194,26 @@ fn collect_defs<'a>(node: &mut Node<'a>, defs: &mut Vec<Node<'a>>) -> Result<(),
     Ok(())
 }
 
+fn glyph_id<'a>(node: &'a Node<'_>) -> Option<&'a str> {
+    node.attr("id")
+        .and_then(|s| s.strip_prefix("glyph"))
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn has_glyph_ids(node: &Node) -> bool {
+    glyph_id(node).is_some() || node.children.iter().any(has_glyph_ids)
+}
+
 // Keep the ancestor chain for inherited styles and transforms. Leave the
 // document intact if there are no glyph IDs.
-fn select(node: &mut Node, glyph: u16, has_ids: &mut bool) -> bool {
-    if let Some(id) = node.attr("id").and_then(|s| s.strip_prefix("glyph"))
-        && !id.is_empty()
-        && id.bytes().all(|b| b.is_ascii_digit())
-    {
-        *has_ids = true;
-        if id.parse() == Ok(glyph) {
-            return true;
-        }
+fn select(node: &mut Node, glyph: u16) -> bool {
+    if glyph_id(node).is_some_and(|id| id.parse() == Ok(glyph)) {
+        return true;
     }
     if let Some(index) = node
         .children
         .iter_mut()
-        .position(|child| select(child, glyph, has_ids))
+        .position(|child| select(child, glyph))
     {
         node.children.swap(0, index);
         node.children.truncate(1);
@@ -270,10 +274,11 @@ pub(super) fn decode_glyph(
     }
     let mut root = xml::parse(bytes)?;
     let view = view_box(&root)?;
+    // Definitions can contain the only glyph IDs in the document.
+    let has_ids = has_glyph_ids(&root);
     let mut defs = Vec::new();
     collect_defs(&mut root, &mut defs)?;
-    let mut has_ids = false;
-    if !select(&mut root, glyph, &mut has_ids) && has_ids {
+    if has_ids && !select(&mut root, glyph) {
         return Err(ImageError::Damaged("missing SVG glyph"));
     }
     root.children.try_reserve(defs.len()).map_err(|_| FULL)?;

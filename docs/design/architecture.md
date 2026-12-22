@@ -899,7 +899,9 @@ it needs.
    covers. It tries once and keeps the font until the host drops. On a cache
    miss the host atlas tries COLR layers in palette zero, then the glyph's
    SVG, then a bitmap (`sbix` PNG or JPEG, CBDT PNG or BGRA), before falling
-   back to an outline. It keeps the shaped advance and positions the picture
+   back to an outline. If the SVG names glyphs, even in its definitions,
+   an absent ID cannot borrow the rest of the drawing.
+   The atlas keeps the shaped advance and positions the picture
    relative to the baseline. When the host assembles a frame it gives
    each distinct colour glyph in use a picture page after the screen's own
    pictures. Both painters draw it as an ordinary image without tinting it.
