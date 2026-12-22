@@ -411,6 +411,8 @@ dependencies = [
 name = "inuit-inaug"
 version = "0.1.0"
 dependencies = [
+ "inuit",
+ "serde",
  "serde_json",
 ]
 

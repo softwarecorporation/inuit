@@ -49,6 +49,8 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   [Inuit in Inauguration](docs/design/inauguration.md) says what Inauguration
   still lacks and the order in which the parts move.
   The [hosted C interface](docs/design/hosted.md) draws a screen without starting a child process.
+  The [native click experiment](docs/design/logic.md#a-tap-calls-a-declared-function)
+  runs General through Inauguration without adding a public program API.
 
 ## Status
 

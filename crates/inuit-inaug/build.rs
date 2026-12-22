@@ -78,7 +78,11 @@ fn main() {
     }
     bindings(&crate_dir, &out);
 
-    let sources = names(&root.join("inaug"), "in");
+    let mut sources = names(&root.join("inaug"), "in");
+    // Only the General test lends a program to the handler library.
+    if !cfg!(feature = "rust-way") {
+        sources.retain(|name| name != "handler");
+    }
     let imported: Vec<String> = sources
         .iter()
         .flat_map(|source| imports(&text_of(&root, source)))

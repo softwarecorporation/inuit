@@ -15,6 +15,13 @@ serde_json.workspace = true
 # The test that includes the build script reads the same reports.
 [dev-dependencies]
 serde_json.workspace = true
+# The private General adapter drives a real hosted frame and lends native callbacks.
+inuit = { path = "../inuit" }
+serde = { version = "1", features = ["derive"] }
+
+[[test]]
+name = "handler"
+required-features = ["rust-way"]
 
 [features]
 # Lets a test ask that the Rust of every part be called although the libraries

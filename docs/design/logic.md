@@ -24,14 +24,12 @@ named components and accepts `include components.crepus#Card title="Hello"`
 (`parser/mod.rs:144–193,414–420`). An include carries a path, attributes
 evaluated in the caller's scope and children for a slot (`ast.rs:161–175`).
 
-The gap is resolution. In these two parser paths, `SwitchRow` is an element
-tag, not a lookup of a definition (`parser/jsx/tags.rs:122–147`,
-`parser/indent/element.rs:24`, `parser/indent/control_flow.rs:83–98`).
-Inuit even rejects explicit includes (`crates/inuit-crepus/src/inuit.rs:93`).
-Resolve declared names and includes to the same component body before lowering.
-Bind its attributes locally and forward its click to the caller's handler.
-This comparison covers those parser paths only. It establishes neither full
-web parity nor what other Crepus front ends can resolve.
+The parser keeps `SwitchRow` as an element and `include` as a directive.
+Inuit's file reader resolves both to a neighbouring component before lowering.
+The [component tests](../../crates/inuit-crepus/tests/components.rs) compare
+the [two spellings](../../examples/template-components) and check how props
+and event arguments reach the button. Resolving a component does not by
+itself connect that button to a program function.
 
 ## A frame reads the model once
 
@@ -52,23 +50,26 @@ context inputs unchanged (`docs/design/abi.md:39–44`).
 
 ## A tap calls a declared function
 
-Crepus stores handler text and Inuit copies it to `onClick` (core `ast.rs:36–42`,
-`crates/inuit-crepus/src/inuit.rs:270–272`). The CLI prints a JSON line with
-the event, key and path (`crates/inuit/src/main.rs:312`, `crates/inuit/src/lib.rs:361`).
-The hosted render call has no input dispatch (`crates/inuit-host/include/inuit_host.h:26–58`).
+The [General experiment](../../crates/inuit-inaug/tests/handler.rs) lends
+native node events and the result of `Frame::hit` and `Screen::pressable`
+to [handler.in](../../inaug/handler.in). It never decodes the CLI event line.
+The private test adapter encodes a Rust model for `ScreenFrames::show`.
+Neither the public Rust API nor the hosted and guest C interfaces change.
 
-For unchanged General, generate an exact mapping from `toggle:launch_at_login`
-to `toggle('launch_at_login')` from the program's declared binding. For new
-screens, check the call in `@click` against the exported signature. Allow
-literals and field paths as arguments. Capture each row's values when drawing
-and use an opaque event ID to find the call for that frame. This avoids
-splitting IDs on `:` or executing data as code. Both whole-field events and
-interpolated IDs exist (`examples/bar/bar.inui:43`,
-`examples/companion/CompanionScreen.inui:18–20`).
+Inauguration checks every nonempty event against an immutable declaration
+table before publishing a call. It maps the whole `toggle:launch_at_login`
+to `toggle` with a declared string `launch_at_login`. It never splits IDs or
+executes data. Only trusted exports supply native addresses. Each callback
+must match its declared signature and return an integer without unwinding.
 
-After input returns, the bridge dispatches once, then reads the changed model
-and draws again. Reject stale IDs. Keep the raw CLI and `on_event` callback
-for callers that want strings (`README.md:288–290`).
+The caller supplies a unique positive program number and four private words.
+Inauguration advances the frame generation, invalidates the previous ticket
+and consumes the matching ticket before `invoke-native1` or `invoke-native2`.
+Only the `rust-way` test feature includes the handler library. Workspace
+tests enable it through their dev-dependencies. To run just this experiment:
+`INUIT_INAUGURATION=required cargo test -p inuit-inaug --features rust-way --test handler`.
+
+Other languages, generated bindings and field arguments remain proposals.
 
 ## What Inauguration can bind
 

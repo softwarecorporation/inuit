@@ -1,0 +1,87 @@
+// The caller lends immutable declarations for a program's lifetime. A table
+// is [bindings, count, exports, count]. A binding holds three UTF-8 spans:
+// event, export name, optional literal (null means no argument). An export
+// holds [name, len, arity, native address]. Only exports contain code.
+fn handler-find(rows: Int, count: Int, stride: Int, name: Int, len: Int) -> Int {
+  if len == 0 { return -1; }
+  let found = -1;
+  let i = 0;
+  while i < count {
+    let row = i * stride;
+    if rows[row + 1] == len {
+      let text = rows[row];
+      let at = 0;
+      while at < len {
+        if load8(text + at) != load8(name + at) { break; }
+        at = at + 1;
+      }
+      if at == len {
+        if found >= 0 { return -2; }
+        found = row;
+      }
+    }
+    i = i + 1;
+  }
+  return found;
+}
+
+// State is [unique program number, generation, binding + 1, export].
+// Begin before layout, including on failed frames. Never recycle a generation.
+fn inuit-handler-begin(state: Int) -> Int {
+  state[2] = 0;
+  if state[0] <= 0 || state[1] == 0x7fffffffffffffff {
+    state[2] = -1;
+    return -4;
+  }
+  state[1] = state[1] + 1;
+  return 0;
+}
+
+// Events are [text, len] pairs in node order. Validate the entire frame
+// before publishing a ticket, even when a later row fails after a hit.
+// Return 1 for a call, 0 for no hit, -1 unknown, -2 duplicate, -3 signature,
+// -4 stale. Empty events (including disabled buttons) have no binding.
+fn inuit-handler-resolve(state: Int, table: Int, events: Int, count: Int, hit: Int, ticket: Int) -> Int {
+  if state[1] <= 0 || state[2] != 0 { return -4; }
+  state[2] = -1;
+  let bindings = table[0];
+  let exports = table[2];
+  let selected = -1;
+  let i = 0;
+  while i < count {
+    let len = events[i * 2 + 1];
+    if len != 0 {
+      let row = handler-find(bindings, table[1], 6, events[i * 2], len);
+      if row < 0 { return row; }
+      let slot = handler-find(exports, table[3], 4, bindings[row + 2], bindings[row + 3]);
+      if slot < 0 { return slot; }
+      let arity = 0;
+      if bindings[row + 4] != 0 { arity = 1; }
+      if exports[slot + 2] != arity || exports[slot + 3] == 0 { return -3; }
+      if i == hit {
+        selected = row;
+        state[3] = slot;
+      }
+    }
+    i = i + 1;
+  }
+  if selected < 0 { return 0; }
+  state[2] = selected + 1;
+  ticket[0] = state[0];
+  ticket[1] = state[1];
+  return 1;
+}
+
+// Retire before calling out, even if application code reports failure.
+// A consumed frame cannot mint a second ticket until the next begin.
+fn inuit-handler-dispatch(state: Int, table: Int, ticket: Int, model: Int) -> Int {
+  if state[2] <= 0 || state[0] != ticket[0] || state[1] != ticket[1] { return -4; }
+  let row = state[2] - 1;
+  let slot = state[3];
+  state[2] = -1;
+  let exports = table[2];
+  let target = exports[slot + 3];
+  if exports[slot + 2] == 0 { return invoke-native1(target, model); }
+  let argument = table[0] + (row + 4) * 8;
+  return invoke-native2(target, model, argument);
+}
