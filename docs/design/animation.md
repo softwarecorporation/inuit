@@ -52,9 +52,9 @@ let next = present(&screen, &base, &store, &[row], display_time, &mut scratch)?;
 
 Always sample from the original `base`. Give `next` to `inuit_scene::build`.
 Keep the displayed screen and layout together until the new frame is accepted,
-then use that pair for input. `Layout::hit_pressable` handles rectangular
-controls. Use the scene's `local_hit` for transformed or rounded input as
-in `Frame::hit`.
+then use that pair for input. `Layout::hit_pressable` checks rectangular and
+rounded clips, while `Layout::hit` only knows the rectangles. For transformed
+input use the scene's `local_hit` as in `Frame::hit`.
 
 [`motion.in`](../../inaug/animation/motion.in) adds matching translations in device pixels
 to the inherited offset. A moving clip travels with its subtree, while a fixed

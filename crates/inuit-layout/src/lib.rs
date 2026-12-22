@@ -257,16 +257,53 @@ impl Layout<'_> {
         self.paint_indices.iter().map(|&i| i as usize).rfind(|&i| accepts(i))
     }
 
-    /// The topmost node under a point of the screen.
+    /// The topmost rectangular hit, without the screen's corner radii.
     pub fn hit(&self, x: f32, y: f32) -> Option<u32> {
         let index = self.topmost(|i| self.nodes.get(i).is_some_and(|node| node.contains(x, y)))?;
         Some(index as u32)
     }
 
-    /// The node under a point that reports an event when it is pressed.
+    /// The press target after rectangular and rounded clipping, before transforms.
     pub fn hit_pressable(&self, screen: &Screen<'_>, x: f32, y: f32) -> Option<u32> {
-        screen.pressable(self.hit(x, y)?)
+        // A clipped corner can expose a sibling, so reject it during the search.
+        let hit = self.topmost(|i| {
+            self.nodes.get(i).is_some_and(|laid| laid.contains(x, y))
+                && self.inside_corners(screen, i, x, y)
+        })?;
+        screen.pressable(hit as u32)
     }
+
+    fn inside_corners(&self, screen: &Screen<'_>, mut i: usize, x: f32, y: f32) -> bool {
+        while let Some(node) = screen.nodes.get(i) {
+            let style = &node.style;
+            if style.clip {
+                let radii = style.corners.unwrap_or([style.corner_radius; 4]);
+                if radii.iter().any(|&r| r > 0.) {
+                    let Some(laid) = self.nodes.get(i) else { return false };
+                    if !inside_corner(laid.rect, radii, x, y) { return false; }
+                }
+            }
+            if node.parent as usize == i { return true; }
+            i = node.parent as usize;
+        }
+        false
+    }
+}
+
+// LayoutNode::contains has already checked the cumulative rectangular clip.
+fn inside_corner(rect: Rect, radii: [f32; 4], x: f32, y: f32) -> bool {
+    if let Some(viewport) = inuit_inaug::viewport() {
+        return viewport.rounded([rect.x, rect.y, rect.w, rect.h], radii, x, y);
+    }
+    let r = match (x < rect.x + rect.w * 0.5, y < rect.y + rect.h * 0.5) {
+        (true, true) => radii[0],
+        (false, true) => radii[1],
+        (false, false) => radii[2],
+        (true, false) => radii[3],
+    }.min(rect.w.min(rect.h) * 0.5);
+    let dx = x - x.max(rect.x + r).min(rect.right() - r);
+    let dy = y - y.max(rect.y + r).min(rect.bottom() - r);
+    dx * dx + dy * dy <= r * r
 }
 
 /// Lays a screen out in a rectangle of `width` by `height` device pixels.

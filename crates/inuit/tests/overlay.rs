@@ -17,6 +17,37 @@ fn host() -> Host {
 }
 
 #[test]
+fn nested_scroll_hits_match_painted_corners() {
+    let ir = br##"{"version":7,"root":[
+        {"kind":"scroll","axis":"column","style":{"id":"outer","width":48,"height":40,"cornerRadius":17},"children":[
+            {"kind":"scroll","axis":"column","style":{"id":"inner","width":44,"height":48,"cornerRadius":20},"children":[
+                {"kind":"button","onClick":"go","style":{"id":"go","width":44,"height":72,"cornerRadius":0,"backgroundColor":"#00ff00"}}
+            ]}
+        ]}
+    ]}"##;
+    let data = br#"{"inuit":{"scroll":{"screen/outer":4,"screen/outer/inner":9}}}"#;
+    let mut host = host();
+    for scale in [1., 2.] {
+        let frame = host.frame(ir, data, 48., 40., scale).unwrap();
+        for (key, offset) in [("outer", 4.), ("inner", 9.)] {
+            let index = frame.screen.find(key).unwrap() as usize;
+            assert_eq!(frame.layout.nodes[index].scroll, offset * scale);
+        }
+        let button = frame.screen.find("go").unwrap();
+        let pixels = inuit::software(&frame);
+        let width = frame.layout.width as usize;
+        assert!(pixels.chunks_exact(4).any(|p| p[..3] == [0, 255, 0]));
+        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+            let (x, y) = ((i % width) as f32 + 0.5, (i / width) as f32 + 0.5);
+            let green = pixel[..3] == [0, 255, 0];
+            assert_eq!(frame.hit(x, y) == Some(button), green, "{scale}x at {x},{y}");
+            let hit = frame.layout.hit_pressable(&frame.screen, x, y);
+            assert_eq!(hit, green.then_some(button), "{scale}x at {x},{y}");
+        }
+    }
+}
+
+#[test]
 fn overlay_requires_fixed_dimensions_and_nonnegative_offsets() {
     let mut host = host();
     for source in [
