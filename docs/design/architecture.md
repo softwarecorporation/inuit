@@ -693,8 +693,10 @@ grid's end. A span includes the gaps inside it. In a bracketed list like
 `grid-cols-[80px_auto_2fr_1fr]`, fixed tracks scale once, auto tracks take
 content and the fractions share the remainder. An auto track counts a child's
 fixed size after applying its minimum and maximum, then adds the margins.
-Lists use underscores for
-spaces. Named lines, `repeat()` and `minmax()` are outside this subset.
+Fraction weights and shares use double precision until the track size is
+known, so large proportional weights do not overflow the available space.
+Lists use underscores for spaces. Named lines, `repeat()` and `minmax()`
+are outside this subset.
 
 For each grid probe or placement, layout borrows 16 bytes per child for two
 half-open line ranges and 8 bytes per column and row for position and size,

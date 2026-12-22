@@ -296,13 +296,13 @@ impl<'a> Tracks<'a> {
         let range = self.range(lines);
         let Some(items) = self.items.get_mut(range) else { return };
         let room = (size - gaps(items.len()) * self.gap).max(0.);
-        let weight: f32 = items.iter().map(|t| t.weight.max(0.)).sum();
+        let weight: f64 = items.iter().map(|t| f64::from(t.weight.max(0.))).sum();
         let autos = items.iter().filter(|t| t.weight < 0.).count();
         let used: f32 = items.iter().filter(|t| t.weight <= 0.).map(|t| t.size).sum();
         let extra = (room - used).max(0.);
         for t in items {
             if t.weight > 0. {
-                t.size = t.size.max(extra * t.weight / weight);
+                t.size = t.size.max((f64::from(extra) * f64::from(t.weight) / weight) as f32);
             } else if weight == 0. && t.weight < 0. {
                 t.size += extra / autos as f32;
             }
@@ -311,13 +311,13 @@ impl<'a> Tracks<'a> {
 
     fn resolve(&mut self, fixed: Option<f32>, limit: Option<f32>, wrap: bool) -> f32 {
         let mut rigid = gaps(self.items.len()) * self.gap;
-        let (mut auto, mut count, mut weight, mut unit) = (0., 0usize, 0., 0f32);
+        let (mut auto, mut count, mut weight, mut unit) = (0., 0usize, 0f64, 0f64);
         for t in self.items.iter() {
             if t.weight > 0. {
-                weight += t.weight;
+                weight += f64::from(t.weight);
                 // Only a content-sized axis needs a natural fraction size.
                 if fixed.is_none() {
-                    unit = unit.max(t.size / t.weight);
+                    unit = unit.max(f64::from(t.size) / f64::from(t.weight));
                 }
             } else if t.weight < 0. {
                 auto += t.size;
@@ -326,13 +326,16 @@ impl<'a> Tracks<'a> {
                 rigid += t.size;
             }
         }
-        let totals = [rigid, auto, weight, unit, count as f32];
+        // Send one combined fraction: its length can fit in f32 even when
+        // the sum of weights or the length of a single unit cannot.
+        let fractions = if weight > 0. { 1. } else { 0. };
+        let totals = [rigid, auto, fractions, (unit * weight) as f32, count as f32];
         let (spare, shrink, extra) = inuit_inaug::grid_space_of(totals, fixed, limit, wrap)
             .unwrap_or_else(|| grid_space(totals, fixed, limit, wrap));
         let mut offset = 0.;
         for t in self.items.iter_mut() {
             if t.weight > 0. {
-                t.size = spare * t.weight / weight;
+                t.size = (f64::from(spare) * f64::from(t.weight) / weight) as f32;
             } else if t.weight < 0. {
                 if let Some(ratio) = shrink {
                     t.size *= ratio;

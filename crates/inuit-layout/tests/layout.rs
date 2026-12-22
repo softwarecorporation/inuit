@@ -113,6 +113,28 @@ fn grid_stretches_auto_but_only_limits_fit_to_the_cell() {
 }
 
 #[test]
+fn grid_fractions_keep_their_proportions_at_extreme_scales() {
+    for tracks in ["1fr_2fr", "1e37fr_2e37fr", "1.2e38fr_2.4e38fr", "2e-38fr_4e-38fr"] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column",
+            "style":{{"classes":["grid","grid-cols-[{tracks}]","grid-rows-[{tracks}]","gap-x-1","gap-y-2"]}},
+            "children":[{{"kind":"spacer"}},{{"kind":"spacer","style":{{"classes":["col-start-2","row-start-2"]}}}}]}}]}}"#);
+        let (_, layout) = laid(&ir, "{}", 124., 98.);
+        let last = layout.nodes[3].rect;
+        assert_eq!((last.x, last.y, last.w, last.h), (44., 38., 80., 60.), "{tracks}");
+        assert_eq!(layout.hit(44., 38.), Some(3));
+
+        let fit = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"overlay",
+            "style":{{"width":124,"height":98}},"children":[
+            {{"kind":"stack","axis":"column","style":{{"classes":["grid","grid-cols-[{tracks}]","grid-rows-[{tracks}]"]}},
+             "children":[{{"kind":"spacer","style":{{"width":18,"height":12}}}}]}}
+        ]}}]}}"#);
+        let (_, layout) = laid(&fit, "{}", 124., 98.);
+        let grid = layout.nodes[2].rect;
+        assert_eq!((grid.w, grid.h), (54., 36.), "{tracks}");
+    }
+}
+
+#[test]
 fn constrained_stacks_use_their_visible_size_for_placement() {
     for (axis, wrap, x, y) in [("row", false, 11., 11.), ("column", false, 11., 11.), ("row", true, 11., 0.)] {
         let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"{axis}",
