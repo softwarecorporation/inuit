@@ -213,8 +213,16 @@ fn check_rows(ir: &[u8], contexts: &[&[u8]], sentinels: bool) -> Vec<u64> {
             cache.len = font.len() as u32 + 4096;
             assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, NO_ROOM);
             assert!(cache.needed > cache.len && cache.needed == report.needed);
+            assert!(bytes[cache.len as usize..].iter().all(|&b| b == 0));
             bytes.fill(0);
             cache.len = bytes.len() as u32;
+            scratch.fill(0xa5);
+            req.scratch_len = 16;
+            assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, NO_ROOM);
+            assert!(report.needed > req.scratch_len && cache.needed == 0);
+            assert!(scratch[16..].iter().all(|&b| b == 0xa5));
+            assert!(pixels.iter().all(|&b| b == 0));
+            req.scratch_len = scratch.len() as u32;
         }
         assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
         areas.push(cache.repainted);
@@ -235,7 +243,8 @@ fn check_rows(ir: &[u8], contexts: &[&[u8]], sentinels: bool) -> Vec<u64> {
             if i == 0 { continue; }
             assert_eq!(cache.repainted, 18 * 14);
         }
-        assert!(pixels == expected, "{}", String::from_utf8_lossy(context));
+        let different = pixels.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(a, b)| a != b).count();
+        assert_eq!(different, 0, "different pixels for {}", String::from_utf8_lossy(context));
     }
     areas
 }
@@ -274,6 +283,20 @@ fn changing_a_binding_moves_later_offsets_without_damaging_later_rows() {
     ], false);
     assert!((1..50).contains(&areas[1]), "{areas:?}");
     assert_eq!(areas[1], areas[2]);
+}
+
+#[test]
+fn wrapped_mixed_direction_text_keeps_guest_metrics_across_edits() {
+    let first = r#"{"a":"אב 12 CD 34"}"#.as_bytes();
+    let second = r#"{"a":"AB 12 אב 34"}"#.as_bytes();
+    for ir in [
+        br#"{"version":7,"root":[{"kind":"text","bind":"a","style":{"width":32,"fontSize":10}}]}"#.as_slice(),
+        br#"{"version":7,"root":[{"kind":"text","bind":"a","style":{"width":32,"fontSize":10,"lineHeight":14}}]}"#,
+    ] {
+        let areas = check_rows(ir, &[first, second, first, first], false);
+        assert!(areas[1] > 0 && areas[2] > 0);
+        assert_eq!(areas[3], 0);
+    }
 }
 
 #[test]

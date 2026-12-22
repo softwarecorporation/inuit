@@ -545,14 +545,14 @@ struct Text<'a, 'b, 'frame> {
     paths: ScratchVec<'frame, MaskPage<'frame>>,
 }
 
+// Match the uncached guest even when a host enables inuit-text's shaping feature.
 impl TextMeasurer for Text<'_, '_, '_> {
     fn plain_face(&self) -> Option<&Face<'_>> { Some(self.face) }
 
     fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         // The guest's persistent measurement key has no line height or clamp.
         self.store.stats.measured += 1;
-        let varied = self.face.varied(style.font_weight, style.axes);
-        inuit_text::layout_styled(varied.as_ref().unwrap_or(self.face), &[], text, style, room, scratch)
+        SingleFace(self.face).measure_styled(text, style, room, scratch)
     }
 
     fn measure<'a>(
@@ -562,14 +562,13 @@ impl TextMeasurer for Text<'_, '_, '_> {
         weight: u16,
         // The guest draws with one face, so the family of a text does not
         // change what it is measured with, and it is not part of a key.
-        _: Family,
+        family: Family,
         limit: f32,
         scratch: &mut Scratch<'a>,
     ) -> Result<TextLayout<'a>, Full> {
         let store = &mut self.store;
-        let weight = u32::from(weight);
         for s in store.entries() {
-            if s.glyph != 0 || s.px != px || s.limit != limit || s.weight != weight || s.text_len as usize != text.len()
+            if s.glyph != 0 || s.px != px || s.limit != limit || s.weight != u32::from(weight) || s.text_len as usize != text.len()
             {
                 continue;
             }
@@ -602,12 +601,11 @@ impl TextMeasurer for Text<'_, '_, '_> {
             });
         }
         store.stats.measured += 1;
-        let varied = self.face.varied(weight as u16, Default::default());
-        let laid = inuit_text::layout(varied.as_ref().unwrap_or(self.face), text, px, limit, scratch)?;
+        let laid = SingleFace(self.face).measure(text, px, weight, family, limit, scratch)?;
         let slot = Slot {
             px,
             limit,
-            weight,
+            weight: u32::from(weight),
             text_len: text.len() as u32,
             width: laid.width.to_bits(),
             height: laid.height.to_bits(),

@@ -6,6 +6,10 @@ calls. Use `inuit_render` to composite over an arbitrary background. The cache
 belongs at the C boundary: it sees both the input bytes before parsing and the
 destination after painting. No layout or scene pointer survives a call.
 
+Both paths measure text through `SingleFace`, even when a host build enables
+shaping. This keeps line breaks and pixels identical on a cache miss. It does
+not add host bidirectional shaping to the freestanding guest.
+
 On x86_64 the third argument points to this 48-byte C layout:
 
 | Offset | Field | Meaning |
