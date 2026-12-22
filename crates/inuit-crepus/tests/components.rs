@@ -1,0 +1,118 @@
+use crepuscularity_core::{ast::Node, parser::parse_template};
+use inuit_crepus::{LowerError, lower_for_inuit, lower_for_inuit_at};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+fn fixture(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/template-components")
+        .join(file)
+}
+
+#[test]
+fn crepus_keeps_component_tags_as_elements_and_includes_as_directives() {
+    let expected = [
+        ("title", "\"Wi-Fi\""),
+        ("setting", "wifi"),
+        ("locked", "busy"),
+        ("target", "wifi.key"),
+    ];
+    for syntax in ["jsx", "indent"] {
+        let parse = |file| {
+            let source = std::fs::read_to_string(fixture(&format!("{syntax}/{file}"))).unwrap();
+            parse_template(&source).unwrap()
+        };
+        let tag = parse("tag.inui");
+        let [Node::Element(row)] = tag.as_slice() else {
+            panic!("{tag:?}")
+        };
+        assert_eq!(row.tag, "SwitchRow");
+        assert!(row.children.is_empty());
+        assert_eq!(
+            row.bindings
+                .iter()
+                .map(|b| (b.prop.as_str(), b.value.as_str()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+
+        let directive = parse("include.inui");
+        let [Node::Include(include)] = directive.as_slice() else {
+            panic!("{directive:?}")
+        };
+        assert_eq!(include.path, "SwitchRow.crepus");
+        assert!(include.slot.is_empty());
+        assert_eq!(
+            include
+                .props
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn tags_and_includes_expand_to_the_inline_button_in_both_syntaxes() {
+    let inline = lower_for_inuit(
+        r#"button flex-row gap-2 disabled={busy} @click="toggle:{wifi.key}"
+  span
+    "Wi-Fi"
+  span
+    "{wifi.state}"
+"#,
+    )
+    .unwrap();
+    for syntax in ["jsx", "indent"] {
+        for form in ["tag", "include"] {
+            let path = fixture(&format!("{syntax}/{form}.inui"));
+            assert_eq!(
+                lower_for_inuit_at(&path).unwrap(),
+                inline,
+                "{}",
+                path.display()
+            );
+        }
+    }
+    let ir: Value = serde_json::from_str(&inline).unwrap();
+    let button = &ir["root"][0];
+    assert_eq!(button["children"][0]["content"], "Wi-Fi");
+    assert_eq!(button["children"][1]["bind"], "wifi.state");
+    assert_eq!(button["disabled"], "busy");
+    assert_eq!(button["onClick"], "toggle:{wifi.key}");
+}
+
+#[test]
+fn a_field_name_or_a_handler_prefix_is_not_a_prop() {
+    for (syntax, name) in [("jsx", "state"), ("indent", "toggle")] {
+        let error = lower_for_inuit_at(&fixture(&format!("{syntax}/unknown.crepus"))).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("SwitchRow.crepus"), "{message}");
+        assert!(
+            message.contains(&format!("unknown prop `{name}`")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn nonempty_tag_and_include_slots_are_refused() {
+    for syntax in ["jsx", "indent"] {
+        let error = lower_for_inuit_at(&fixture(&format!("{syntax}/slot.crepus"))).unwrap_err();
+        assert!(
+            matches!(&error, LowerError::Unsupported(what) if what.contains("slot")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_tag_and_an_include_share_the_cycle_check() {
+    let message = lower_for_inuit_at(&fixture("First.crepus"))
+        .unwrap_err()
+        .to_string();
+    for part in ["circle", "First.crepus", "Second.crepus"] {
+        assert!(message.contains(part), "{message}");
+    }
+}

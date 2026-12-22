@@ -1,0 +1,1 @@
+<include src="SwitchRow.crepus" title="Wi-Fi" setting={wifi} locked={busy} target={wifi.key} />

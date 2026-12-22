@@ -503,8 +503,8 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="F12"></a>F12 · `input type=password` or `secure` requests masked display (I11) | [S](../../crates/inuit-crepus/src/inuit.rs#L235) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F13"></a>F13 · Plain text in the listed text tags | [S](../../crates/inuit-crepus/src/inuit.rs#L36) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F14"></a>F14 · Nested inline elements and styled runs (hosts; guest draws plain text) | [P](../../crates/inuit/tests/inline.rs) | ? | ? | ? | [P](../research/gpui.md?plain=1#L210) | [S](../research/fabric.md?plain=1#L60) | ? | ? | ? |
-| <a id="F15"></a>F15 · Component tags with props (no child slots) | [P](../../crates/inuit-crepus/src/inuit.rs#L983) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
-| <a id="F16"></a>F16 · `include` with caller scope (nonempty slot refused) | [P](../../crates/inuit-crepus/src/inuit.rs#L139-L144) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
+| <a id="F15"></a>F15 · Component tags match inline controls; unused props refused | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
+| <a id="F16"></a>F16 · `include` with caller scope; cycles, unknown props and nonempty slots refused | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F17"></a>F17 · `embed` | [M](../../crates/inuit-crepus/src/inuit.rs#L145) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F18"></a>F18 · Raw text and raw HTML nodes | [M](../../crates/inuit-crepus/src/inuit.rs#L146) | ? | ? | ? | ? | ? | ? | ? | ? |
 
@@ -540,8 +540,8 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="F22"></a>F22 · Dotted and indexed data paths | [S](../../crates/inuit-core/src/lower.rs#L2141) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
 | <a id="F23"></a>F23 · Literal and bound text parts | [S](../../crates/inuit-core/src/lower.rs#L1056) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F24"></a>F24 · `@click` event strings with interpolation | [S](../../crates/inuit-core/src/lower.rs#L1083) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
-| <a id="F25"></a>F25 · `@input` and `@change` (names lowered, generic edit events) | [P](../../crates/inuit-crepus/src/inuit.rs#L376) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
-| <a id="F26"></a>F26 · Generated calls to declared handlers | [M](../../crates/inuit-host/src/lib.rs#L161) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L165) | ? |
+| <a id="F25"></a>F25 · `@input` and `@change` retain names and arguments in IR; edits remain generic | [P](../../crates/inuit-crepus/tests/handlers.rs) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
+| <a id="F26"></a>F26 · Declared handler lookup and stale-call checks need the program bridge | [M](logic.md#a-tap-calls-a-declared-function) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L165) | ? |
 | <a id="F27"></a>F27 · `if` and `else` on a path or its negation | [S](../../crates/inuit-core/src/lower.rs#L797) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F28"></a>F28 · `for` over arrays with nested item scopes for display | [S](../../crates/inuit-core/src/lower.rs#L1964) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F29"></a>F29 · `match` | [M](../../crates/inuit-crepus/src/inuit.rs#L137) | ? | ? | ? | ? | ? | ? | ? | ? |

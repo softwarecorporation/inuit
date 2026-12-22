@@ -10,7 +10,13 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   component in a file beside the template, and a tag that is not one of the
   tags of the format names one in a file of the same name, as
   `tray-label key="⌘K"` includes `tray-label.crepus`. The attributes of the
-  include or of the tag are the props of the component.
+  include or of the tag are the props of the component. Both spellings of
+  [SwitchRow](examples/template-components) pass text, paths and event
+  arguments to the same button. Inuit refuses cycles, nonempty slots and
+  props the component never reads. A loop variable shadows a prop of the
+  same name. [Field handlers](examples/template-handlers) keep their names
+  and arguments in IR; the host still reports generic edits and does not
+  check declared signatures or stale calls.
   View IR keeps an image's `alt`, a node's `role` and `invalid`, and the
   style fields `ariaLabel`, `htmlFor`, `required`, `formMin`, `formMax`,
   `formStep` and `formValue`. Write `aria-label`, `for`, `min`, `max`,

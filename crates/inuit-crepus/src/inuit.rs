@@ -367,7 +367,11 @@ impl Lower {
         }
         let nodes = crepuscularity_core::parser::parse_template(&source)
             .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
-        let nodes = bind_props(&read_props(props), nodes, &source)?;
+        let props = read_props(props);
+        let nodes = bind_props(&props.iter().collect::<Vec<_>>(), nodes, &source)?;
+        if let Some(prop) = props.iter().find(|prop| !prop.used.get()) {
+            return Err(LowerError::Template(format!("{path}: unknown prop `{}`", prop.name)));
+        }
         let saved = self
             .dir
             .replace(file.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")));
@@ -649,26 +653,24 @@ fn unquote(value: &str) -> String {
 
 /// What an attribute of an include gives to a binding of the component it
 /// names.
-#[derive(Clone)]
-enum Prop {
-    /// A literal text, as `title="About"`.
-    Literal(String),
-    /// A path of the including template, as `label={row.label}`, resolved
-    /// where the include stands, which is inside its loop when it is in one.
-    Path(String),
+struct Prop {
+    name: String,
+    value: Over,
+    // Only a successful lookup counts. A loop variable can shadow a prop.
+    used: std::cell::Cell<bool>,
 }
 
 /// Reads the props of an include as its parser keeps them.
-fn read_props(pairs: &[(String, String)]) -> Vec<(String, Prop)> {
+fn read_props(pairs: &[(String, String)]) -> Vec<Prop> {
     pairs
         .iter()
         .map(|(name, value)| {
             let value = value.trim();
             let prop = match expression(value) {
-                Some(path) => Prop::Path(path.to_string()),
-                None => Prop::Literal(unescape(&value[1..value.len() - 1])),
+                Some(path) => Over::Path(path.to_string()),
+                None => Over::Literal(unescape(&value[1..value.len() - 1])),
             };
-            (name.clone(), prop)
+            Prop { name: name.clone(), value: prop, used: false.into() }
         })
         .collect()
 }
@@ -685,7 +687,7 @@ enum Over {
 /// The prop an expression names, and what it becomes: `title` names `title`,
 /// and `user.name` names `user` and keeps `.name` after it. `None` when the
 /// expression names no prop, which leaves it reading the context it is in.
-fn over<'a>(props: &'a [(String, Prop)], expression: &str) -> Result<Option<(&'a str, Over)>, LowerError> {
+fn over<'a>(props: &[&'a Prop], expression: &str) -> Result<Option<(&'a str, Over)>, LowerError> {
     let trimmed = expression.trim();
     let (negated, name) = match trimmed.strip_prefix('!') {
         Some(name) => (true, name.trim()),
@@ -695,17 +697,15 @@ fn over<'a>(props: &'a [(String, Prop)], expression: &str) -> Result<Option<(&'a
         Some(at) => (&name[..at], &name[at..]),
         None => (name, ""),
     };
-    let Some((prop_name, prop)) = props
-        .iter()
-        .find(|(prop, _)| prop == first)
-        .map(|(name, prop)| (name.as_str(), prop))
-    else {
+    let Some(&prop) = props.iter().find(|prop| prop.name == first) else {
         return Ok(None);
     };
-    let over = match prop {
-        Prop::Path(path) => Over::Path(format!("{path}{rest}")),
-        Prop::Literal(text) if rest.is_empty() => Over::Literal(text.clone()),
-        Prop::Literal(_) => {
+    prop.used.set(true);
+    let prop_name = prop.name.as_str();
+    let over = match &prop.value {
+        Over::Path(path) => Over::Path(format!("{path}{rest}")),
+        Over::Literal(text) if rest.is_empty() => Over::Literal(text.clone()),
+        Over::Literal(_) => {
             return Err(LowerError::Template(format!(
                 "include gives `{prop_name}` a literal, but {prop_name}{rest} is read from it"
             )))
@@ -722,11 +722,11 @@ fn over<'a>(props: &'a [(String, Prop)], expression: &str) -> Result<Option<(&'a
 /// of its bindings reads what the include gave it. A prop that is a literal
 /// becomes the text itself; anywhere else a prop must be a path, and a
 /// literal is refused by name.
-fn bind_props(props: &[(String, Prop)], nodes: Vec<Node>, source: &str) -> Result<Vec<Node>, LowerError> {
+fn bind_props(props: &[&Prop], nodes: Vec<Node>, source: &str) -> Result<Vec<Node>, LowerError> {
     nodes.into_iter().map(|node| bind_node(props, node, source)).collect()
 }
 
-fn bind_node(props: &[(String, Prop)], node: Node, source: &str) -> Result<Node, LowerError> {
+fn bind_node(props: &[&Prop], node: Node, source: &str) -> Result<Node, LowerError> {
     match node {
         Node::Text(parts) => Ok(Node::Text(
             parts
@@ -790,17 +790,19 @@ fn bind_node(props: &[(String, Prop)], node: Node, source: &str) -> Result<Node,
             // of the same name, but must not capture paths supplied by the caller.
             let item = block.pattern.trim();
             let mut local = props.to_vec();
-            local.retain(|(name, _)| name != item);
-            let uses = |name: &str| local.iter().any(|(_, prop)| match prop {
-                Prop::Path(path) => path.trim_start_matches('!').trim().split(['.', '[']).next() == Some(name),
-                Prop::Literal(_) => false,
+            local.retain(|prop| prop.name != item);
+            let uses = |name: &str| local.iter().any(|prop| match &prop.value {
+                Over::Path(path) => path.trim_start_matches('!').trim().split(['.', '[']).next() == Some(name),
+                Over::Literal(_) => false,
             });
+            let renamed;
             if uses(item) {
                 let mut fresh = format!("__inuit_{item}");
                 while source.contains(&fresh) || uses(&fresh) {
                     fresh.push('_');
                 }
-                local.push((item.to_string(), Prop::Path(fresh.clone())));
+                renamed = Prop { name: item.to_string(), value: Over::Path(fresh.clone()), used: false.into() };
+                local.push(&renamed);
                 block.pattern = fresh;
             }
             block.body = bind_props(&local, block.body, source)?;
@@ -826,7 +828,7 @@ fn bind_node(props: &[(String, Prop)], node: Node, source: &str) -> Result<Node,
 
 /// One part of a text: a prop that is a literal becomes the text itself, and
 /// one that is a path keeps being read when the screen is drawn.
-fn bind_text(props: &[(String, Prop)], expression: String) -> Result<TextPart, LowerError> {
+fn bind_text(props: &[&Prop], expression: String) -> Result<TextPart, LowerError> {
     let Some((_, over)) = over(props, &expression)? else {
         return Ok(TextPart::Expr(expression));
     };
@@ -838,7 +840,7 @@ fn bind_text(props: &[(String, Prop)], expression: String) -> Result<TextPart, L
 
 /// Rewrites one expression of a component in place. `what` says what the
 /// expression fills, for the error that names a literal which cannot fill it.
-fn rewrite(props: &[(String, Prop)], expression: &mut String, what: &str) -> Result<(), LowerError> {
+fn rewrite(props: &[&Prop], expression: &mut String, what: &str) -> Result<(), LowerError> {
     let Some((name, over)) = over(props, expression)? else {
         return Ok(());
     };

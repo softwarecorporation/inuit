@@ -1,0 +1,5 @@
+button flex-row gap-2 disabled={locked} @click="toggle:{target}"
+  span
+    "{title}"
+  span
+    "{setting.state}"

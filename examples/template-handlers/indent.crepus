@@ -1,0 +1,4 @@
+div
+  input bind={draft.title} @input="preview:{draft.id}" @change="save:{draft.id}:{draft.title}"
+  button @click="publish:{draft.id}:{draft.title}"
+    "Publish"

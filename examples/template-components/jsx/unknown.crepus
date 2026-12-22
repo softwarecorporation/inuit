@@ -1,0 +1,1 @@
+<SwitchRow state={wifi.state} />

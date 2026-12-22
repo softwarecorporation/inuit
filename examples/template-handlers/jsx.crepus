@@ -1,0 +1,4 @@
+<div>
+  <input bind={draft.title} onInput="preview:{draft.id}" onChange="save:{draft.id}:{draft.title}" />
+  <button onClick="publish:{draft.id}:{draft.title}">Publish</button>
+</div>

@@ -1,0 +1,4 @@
+<button className="flex-row gap-2" disabled={locked} onClick="toggle:{target}">
+  <span>{title}</span>
+  <span>{setting.state}</span>
+</button>
