@@ -227,15 +227,22 @@ impl<'a> Reader<'a> {
                     return Err(self.unexpected("plain JSX text"));
                 }
                 self.rest = &self.rest[end..];
-                let text = if text.contains('\n') {
-                    text.lines()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                } else {
-                    text.to_owned()
-                };
+                let mut lines = text.split('\n').enumerate().peekable();
+                let mut text = String::new();
+                while let Some((index, mut line)) = lines.next() {
+                    if index != 0 {
+                        line = line.trim_start();
+                    }
+                    if lines.peek().is_some() {
+                        line = line.trim_end();
+                    }
+                    if !line.is_empty() {
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(line);
+                    }
+                }
                 if !text.is_empty() {
                     children.push(Child::Text(text));
                 }

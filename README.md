@@ -201,7 +201,8 @@ Space receives View IR alone. No JavaScript runs on either side.
 Use named functions with a single JSX return, one `export default function`,
 `props.name` or `{ name, children }` parameters, plain text, `<>…</>`,
 object literals and spreads (last prop wins). Nested JSX replaces an explicit
-`children` prop even when a condition hides the nested child. [Card](examples/react/card.jsx)
+`children` prop even when a condition hides the nested child. Indenting JSX
+keeps the spaces around `{name}` in `Hello {name} today`. [Card](examples/react/card.jsx)
 shows `children`, `className` with Crepus utilities and `style`. Styles accept
 `#RRGGBB` for `color` and `backgroundColor`, and nonnegative integer points
 for `width`, `height`, `padding`, `borderRadius` and `fontSize`.
