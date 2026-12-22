@@ -1,0 +1,13 @@
+scroll #journal w-[384px] h-[288px] items-center bg-[#f7f1e6]
+  hstack w-[336px] h-[56px] shrink-0 items-center justify-between
+    span text-[22px] font-semibold text-[#272d50] "Evening walks"
+    span text-sm text-[#794454] "05 / 12"
+  zstack w-[336px] h-[208px] shrink-0 overflow-hidden
+    button #landscape @click="enlarge" ml-[16px] mt-[8px] w-[352px] h-[176px] p-0 bg-transparent
+      img src="{landscape}" alt="Sunset between two ridges reflected in the lake" w-[352px] h-[176px] object-cover
+    button #route @click="directions" ml-[0px] mt-[128px] w-[200px] h-[64px] px-4 items-center justify-between bg-[#ffcd87] text-[#272d50]
+      span text-[18px] font-semibold "Lake trail"
+      span text-sm "2.4 km"
+  vstack w-[336px] h-[104px] shrink-0 gap-2
+    span text-[16px] font-semibold text-[#272d50] "West shore, 19:40"
+    span text-[15px] text-[#574758] "Follow the water from the old boathouse to the last bench before the reeds."

@@ -38,7 +38,7 @@ fn ancestors(frame: &Frame<'_>, start: u32) -> impl Iterator<Item = usize> {
 impl Frame<'_> {
     /// Return the topmost node that survives all its ancestor clips.
     pub fn hit(&self, x: f32, y: f32) -> Option<u32> {
-        inuit_scene::topmost(self.screen.nodes, |i| {
+        self.layout.topmost(|i| {
             let Some([x, y]) = inuit_scene::local_hit(&self.screen, &self.layout, i, x, y) else { return false };
             // LayoutNode::contains also tests the pre-transform clip.
             let r = self.layout.nodes[i].rect;

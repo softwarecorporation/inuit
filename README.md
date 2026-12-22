@@ -210,7 +210,7 @@ shows `children`, `className` with Crepus utilities and `style`. Styles accept
 `#RRGGBB` for `color` and `backgroundColor`, and nonnegative integer points
 for `width`, `height`, `padding`, `borderRadius` and `fontSize`.
 Use Crepus text tags, `div`, `view`, `group`, `section`, `list`, `scroll`,
-`hstack`, `vstack` and `button`. A boolean path can guard JSX with `&&`.
+`hstack`, `vstack`, `zstack` and `button`. A boolean path can guard JSX with `&&`.
 `rows.map(row => <Row key={row.id} … />)` follows array order. The row
 parameter hides a same-named component parameter only inside the map. Each key names
 one host root and must be unique among siblings. Use letters, digits, `_` or
@@ -220,6 +220,22 @@ This subset excludes imports, hooks, classes as components, arbitrary calls,
 inline event functions, arithmetic, string escapes, entities and general CSS.
 The reader reports a line and column. Run `sh crates/inuit-crepus/tests/cli-react.sh target/debug/inuit`
 to compare both trees and PNGs with the paired Crepus templates.
+
+## Overlapping controls
+
+Give `zstack` a fixed width and height. Each child starts at the same padded
+corner. Use nonnegative `ml` and `mt` offsets to position it independently.
+Later children paint on top and take taps where they overlap. Add
+`overflow-hidden` to crop both drawing and taps at the stack edge.
+
+```text
+zstack w-[336px] h-[208px] overflow-hidden
+  img src="{landscape}" ml-[16px] mt-[8px] w-[352px] h-[176px]
+  button @click="directions" mt-[128px] w-[200px] h-[64px] "Lake trail"
+```
+
+[Overlay.inui](examples/overlay/Overlay.inui) puts both controls in a scrolling page.
+Run `inuit render examples/overlay/Overlay.inui --context examples/overlay/context.json --width 384 --height 288 --scale 1 --snap overlay.png`.
 
 ## Grid
 

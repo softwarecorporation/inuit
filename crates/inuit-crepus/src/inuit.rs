@@ -178,7 +178,7 @@ impl Lower {
                 classes.push_str(class);
             }
         }
-        let mut known = self.ask(tag, &classes);
+        let mut known = self.ask(if tag == "zstack" { "vstack" } else { tag }, &classes);
         for (axis, path) in sizes {
             let field = if axis == "h" { "heightBind" } else { "widthBind" };
             known["style"][field] = json!(path);
@@ -230,7 +230,7 @@ impl Lower {
             "input" | "textfield" | "textinput" | "textarea" => Ok(vec![self.field(tag, element, &classes, &known)?]),
             "spacer" => Ok(vec![grid_item(json!({ "kind": "spacer" }), element)]),
             "divider" => Ok(vec![grid_item(json!({ "kind": "divider", "axis": "column" }), element)]),
-            "div" | "view" | "group" | "hstack" | "vstack" | "section" | "list" | "scroll" => {
+            "div" | "view" | "group" | "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" => {
                 let mut children = self.nodes(&element.children)?;
                 // A plain container takes the direction and the alignment its
                 // classes name, and is a column that stretches its children
@@ -241,6 +241,7 @@ impl Lower {
                     Some("row") if plain => "row",
                     Some("column") if plain => "column",
                     _ if tag == "hstack" => "row",
+                    _ if tag == "zstack" => "overlay",
                     _ => "column",
                 };
                 let mut value = json!({ "kind": if tag == "list" { "list" } else if tag == "scroll" { "scroll" } else { "stack" }, "axis": axis });
@@ -582,7 +583,7 @@ fn accessibility(element: &Element, node: &mut Value) {
             "alt" if !matches!(tag, "img" | "image") => continue,
             "htmlFor" if tag != "label" => continue,
             "formName" | "inputType" | "formMin" | "formMax" | "formStep" | "formValue" if !field => continue,
-            "required" | "invalid" if !field && !TEXT_TAGS.contains(&tag) && !matches!(tag, "div" | "view" | "group" | "hstack" | "vstack" | "section" | "list" | "scroll" | "button" | "img" | "image") => continue,
+            "required" | "invalid" if !field && !TEXT_TAGS.contains(&tag) && !matches!(tag, "div" | "view" | "group" | "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" | "button" | "img" | "image") => continue,
             _ => {}
         }
         let Some(raw) = raw_attribute(element, name).or_else(|| raw_attribute(element, key)) else { continue };

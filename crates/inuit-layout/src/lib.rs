@@ -210,6 +210,8 @@ pub struct Warning {
 pub struct Layout<'a> {
     /// One entry for each node of the screen, in the same order.
     pub nodes: &'a [LayoutNode<'a>],
+    /// Empty when node storage already follows paint order.
+    pub paint_indices: &'a [u32],
     pub warnings: &'a [Warning],
     /// The size of the screen, in device pixels.
     pub width: f32,
@@ -217,11 +219,17 @@ pub struct Layout<'a> {
 }
 
 impl Layout<'_> {
+    /// Search front to back, stopping at the first accepted node.
+    pub fn topmost(&self, mut accepts: impl FnMut(usize) -> bool) -> Option<usize> {
+        if self.paint_indices.is_empty() {
+            return (0..self.nodes.len()).rfind(|&i| accepts(i));
+        }
+        self.paint_indices.iter().map(|&i| i as usize).rfind(|&i| accepts(i))
+    }
+
     /// The topmost node under a point of the screen.
     pub fn hit(&self, x: f32, y: f32) -> Option<u32> {
-        // A parent is listed before its children and an earlier sibling before
-        // a later one, so the last node under a point is the one on top.
-        let index = self.nodes.iter().rposition(|node| node.contains(x, y))?;
+        let index = self.topmost(|i| self.nodes.get(i).is_some_and(|node| node.contains(x, y)))?;
         Some(index as u32)
     }
 
@@ -303,7 +311,45 @@ pub fn layout_cached<'a>(
     let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, warnings: &mut warnings, text, measuring: false, memo, previous };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
-    Ok(Layout { nodes, warnings: warnings.into_slice(), width, height })
+    let paint_indices = if tree_order(screen.nodes) {
+        let indices = scratch.filled(count, 0u32)?;
+        let visits = paint_order(screen.nodes, true).filter(|&(_, leaving)| !leaving);
+        for (slot, (index, _)) in indices.iter_mut().zip(visits) {
+            *slot = index as u32;
+        }
+        indices
+    } else { &mut [][..] };
+    Ok(Layout { nodes, paint_indices, warnings: warnings.into_slice(), width, height })
+}
+
+/// Siblings are stored together. Groups and overlays must finish each
+/// sibling's descendants before starting the next sibling.
+pub fn tree_order(nodes: &[Node<'_>]) -> bool {
+    nodes.iter().any(|n| n.style.overlay || n.style.isolated())
+}
+
+/// Visit nodes in draw order, reporting an exit only for isolated groups.
+pub fn paint_order<'a>(nodes: &'a [Node<'_>], grouped: bool) -> impl Iterator<Item = (usize, bool)> + 'a {
+    let (mut index, mut leaving) = (0usize, false);
+    core::iter::from_fn(move || loop {
+        let node = nodes.get(index)?;
+        let event = (index, leaving);
+        if !grouped {
+            index += 1;
+        } else if !leaving && node.child_count != 0 {
+            index = node.first_child as usize;
+        } else if !leaving {
+            leaving = true;
+        } else if index == 0 {
+            return None;
+        } else if nodes.get(node.parent as usize)?.children().contains(&(index as u32 + 1)) {
+            index += 1;
+            leaving = false;
+        } else {
+            index = node.parent as usize;
+        }
+        if !event.1 || node.style.isolated() { return Some(event); }
+    })
 }
 
 /// How many sizes measured under different constraints, and how many text
@@ -1042,6 +1088,26 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // left it to its content.
         let stack_w = width.map(|value| (value - padding.horizontal()).max(0.0));
         let stack_h = height.map(|value| (value - padding.vertical()).max(0.0));
+        if style.overlay {
+            let w = clamp(width.or(fixed_through(style.width)).unwrap_or(0.), style.min_width, style.max_width);
+            let h = clamp(height.or(fixed_through(style.height)).unwrap_or(0.), style.min_height, style.max_height);
+            if self.measuring { return Ok((w, h)); }
+            let clip = if style.clip { clipped_through(clip, Rect::new(x, y, w, h)) } else { clip };
+            let offer = |size, room: f32| match size {
+                Size::Points(n) => Constraint::Fixed(n),
+                Size::Fill => Constraint::Fixed(room.max(0.)),
+                Size::Auto | Size::Fit => Constraint::AtMost(room.max(0.)),
+            };
+            for i in node.children() {
+                let Some(child) = self.node(i) else { continue };
+                let margin = child.style.margin;
+                self.place(i,
+                    offer(child.style.width, w - padding.horizontal() - margin.horizontal()),
+                    offer(child.style.height, h - padding.vertical() - margin.vertical()),
+                    x + padding.left + margin.left, y + padding.top + margin.top, clip, scratch)?;
+            }
+            return Ok((w, h));
+        }
         if let Some(template) = grid::template(node) {
             return self.grid(node, index, template, (stack_w, stack_h), (inner_w, inner_h),
                 spacing, x, y, clip, scratch);

@@ -260,6 +260,7 @@ fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result
                 | "scroll"
                 | "hstack"
                 | "vstack"
+                | "zstack"
                 | "button"
         )
     {

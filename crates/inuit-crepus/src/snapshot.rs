@@ -115,6 +115,7 @@ fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerE
                                 | "scroll"
                                 | "vstack"
                                 | "hstack"
+                                | "zstack"
                                 | "divider"
                                 | "spacer"
                         ))

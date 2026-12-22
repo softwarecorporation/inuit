@@ -490,37 +490,12 @@ pub fn build<'a>(
 
 /// Return the last accepted node in drawing order, ignoring group ends.
 pub fn topmost(nodes: &[Node<'_>], mut accepts: impl FnMut(usize) -> bool) -> Option<usize> {
-    if !nodes.iter().any(|node| node.style.isolated()) {
+    if !inuit_layout::tree_order(nodes) {
         return (0..nodes.len()).rfind(|&index| accepts(index));
     }
-    paint_order(nodes, true).filter_map(|(index, leaving)| {
+    inuit_layout::paint_order(nodes, true).filter_map(|(index, leaving)| {
         (!leaving && accepts(index)).then_some(index)
     }).last()
-}
-
-// Layout stores siblings together. Only grouped streams need a tree walk
-// that finishes each subtree before visiting its next sibling.
-fn paint_order<'a>(nodes: &'a [Node<'_>], grouped: bool) -> impl Iterator<Item = (usize, bool)> + 'a {
-    let (mut index, mut leaving) = (0usize, false);
-    core::iter::from_fn(move || loop {
-        let node = nodes.get(index)?;
-        let event = (index, leaving);
-        if !grouped {
-            index += 1;
-        } else if !leaving && node.child_count != 0 {
-            index = node.first_child as usize;
-        } else if !leaving {
-            leaving = true;
-        } else if index == 0 {
-            return None;
-        } else if nodes.get(node.parent as usize)?.children().contains(&(index as u32 + 1)) {
-            index += 1;
-            leaving = false;
-        } else {
-            index = node.parent as usize;
-        }
-        if !event.1 || node.style.isolated() { return Some(event); }
-    })
 }
 
 /// Reuse records from the same viewport and atlas for unchanged nodes.
@@ -554,7 +529,7 @@ pub fn build_cached<'a>(
             } else if node.style.blur != 0 || node.style.transformed() { 0 } else { inherited };
         }
     }
-    let grouped = screen.nodes.iter().any(|n| n.style.isolated());
+    let grouped = !layout.paint_indices.is_empty();
     // Grouped runs are not contiguous in layout order. Cache one indivisible
     // run, which the ordinary frame path also excludes from reuse below.
     if grouped { starts.fill(0); }
@@ -564,7 +539,7 @@ pub fn build_cached<'a>(
     let mut saved = [(None, whole); 8];
     let mut depth = 0usize;
     let mut collapsed = None;
-    for (index, leaving) in paint_order(screen.nodes, grouped) {
+    for (index, leaving) in inuit_layout::paint_order(screen.nodes, grouped) {
         if let Some(skip) = collapsed {
             if leaving && index == skip { collapsed = None; }
             continue;

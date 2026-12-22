@@ -685,7 +685,12 @@ impl<'a> Lower<'a, '_> {
         semantics.explicit_name = !spoken.is_empty() || !self.attribute(node, "label", scope).is_empty();
         let pushed = match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
-                if matches!(kind, Kind::Stack | Kind::Scroll) {
+                if kind == Kind::Stack && node.field("axis").and_then(Json::str) == Some("overlay") {
+                    if !matches!(style.width, Size::Points(_)) || !matches!(style.height, Size::Points(_)) {
+                        return Err(ReadError::BadField { at, field: "overlay width and height" });
+                    }
+                    out.style.overlay = true;
+                } else if matches!(kind, Kind::Stack | Kind::Scroll) {
                     out.axis = self.axis(node, at)?;
                     out.align = self.align_of(node, "alignItems", at, Align::Stretch)?;
                     out.justify = self.justify_of(node, at)?;

@@ -229,6 +229,8 @@ pub struct Style {
     pub fit: Fit,
     /// True when a row that has no room continues on a second line.
     pub wrap: bool,
+    /// Children share the padded origin and paint in sibling order.
+    pub overlay: bool,
     /// Resolved line height in device pixels, or the font's own height.
     pub line_height: Option<f32>,
     /// Maximum visible lines, or zero for unlimited text.
@@ -293,6 +295,7 @@ impl Style {
             line_clamp: 0,
             fit: Fit::Fill,
             wrap: false,
+            overlay: false,
             text_align: Align::Start,
             color: theme::TEXT,
             background: None,
