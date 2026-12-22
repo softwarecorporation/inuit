@@ -36,7 +36,12 @@ map it falls back to US positions. [X11](../../crates/inuit-window/src/linux/x11
 reads the first two columns of `GetKeyboardMapping` and refreshes them on `MappingNotify`.
 Both [compose](../../crates/inuit-window/src/linux/compose.rs) thirteen dead accents
 and a small set of Compose pairs. Focus loss and layout changes clear pending
-composition. The [Xvfb test](../../crates/inuit-window/tests/x11.rs)
+composition. On `wl_keyboard.leave`, Wayland sends the screen a release for
+each modifier it reported as held, even if the physical release goes to another
+window. Left and right Shift share one state. Caps Lock stays a toggle. The
+[Sway test](../../crates/inuit-window/tests/linux/main.rs) releases Shift on
+another output and checks that the screen receives Shift up before the next
+letter. The [Xvfb test](../../crates/inuit-window/tests/x11.rs)
 switches from US international to plain US and then French in one window.
 Other X11 groups and levels, system input methods,
 clipboard, Wayland key repeat, reconnect and GPU memory export remain separate work.

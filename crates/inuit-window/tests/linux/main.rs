@@ -280,6 +280,15 @@ fn companion_pixels_and_input() {
         run("xdotool", &["key", "apostrophe"]);
         keyboard("xkb_variant", "basic");
         text("e", "e");
+        // The other output has no client. Only the press reaches this surface.
+        run("xdotool", &["keydown", "Shift_L"]);
+        assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), modifier("shift", true));
+        run("swaymsg", &["focus", "output", "X11-1"]);
+        run("xdotool", &["keyup", "Shift_L"]);
+        run("swaymsg", &["focus", "output", "HEADLESS-1"]);
+        run("xdotool", &["key", "a"]);
+        assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), modifier("shift", false));
+        assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Text("a".into()));
     }
     run("xdotool", &["key", "Up"]);
     assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Key(Key::Up));

@@ -1,5 +1,6 @@
 use super::{Event, Keyboard, Pacing, Pointer, malformed, message, string};
 use crate::linux::{Host, compose::Pending, host::extent, readable};
+use crate::{Input, Key};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs::File;
@@ -145,6 +146,55 @@ impl Keyboard {
     }
 }
 
+// Track delivered modifiers, not the XKB mask: AltGr can occupy the Alt key
+// without sending Alt, and Caps Lock reports a toggle rather than a held key.
+#[derive(Default)]
+struct HeldModifiers(Vec<(u32, &'static str)>);
+
+impl HeldModifiers {
+    fn update(&mut self, code: u32, input: &mut Vec<Input>, start: usize) {
+        let [Input::Key(Key::Modifier { modifier, pressed })] = &input[start..] else {
+            return;
+        };
+        if *modifier == "caps-lock" {
+            return;
+        }
+        let was_down = self.0.iter().any(|&(_, name)| name == *modifier);
+        self.0.retain(|&(key, _)| key != code);
+        if *pressed {
+            self.0.push((code, modifier));
+        }
+        // Left and right share a single logical modifier in Input.
+        if was_down == self.0.iter().any(|&(_, name)| name == *modifier) {
+            input.pop();
+        }
+    }
+
+    fn leave(&mut self, input: &mut Vec<Input>) {
+        while let Some((_, modifier)) = self.0.pop() {
+            self.0.retain(|&(_, name)| name != modifier);
+            input.push(Input::Key(Key::Modifier { modifier, pressed: false }));
+        }
+    }
+}
+
+#[test]
+fn leave_releases_each_held_modifier_once_without_toggling_caps_lock() {
+    let mut held = HeldModifiers::default();
+    let mut input = vec![];
+    for (code, pressed) in [(58, true), (42, true), (54, true), (42, false), (29, true)] {
+        let start = input.len();
+        crate::linux::keys::key(&mut input, code, pressed, 0, None);
+        held.update(code, &mut input, start);
+    }
+    let key = |modifier, pressed| Input::Key(Key::Modifier { modifier, pressed });
+    assert_eq!(input, [key("caps-lock", true), key("shift", true), key("ctrl", true)]);
+    input.clear();
+    held.leave(&mut input);
+    held.leave(&mut input);
+    assert_eq!(input, [key("ctrl", false), key("shift", false)]);
+}
+
 struct Buffer {
     file: File,
     id: u32,
@@ -217,6 +267,7 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
     let mut pace = Pacing::default();
     let mut pointer = Pointer::default();
     let mut keys = Keyboard::default();
+    let mut held = HeldModifiers::default();
     let mut layout = None;
     let mut compose = Pending::default();
     let (mut mouse, mut keyboard) = (0, 0);
@@ -295,12 +346,17 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
             (id, _) if id == keyboard => {
                 let group = keys.group;
                 if let Some((code, pressed, mods)) = keys.event(&e)? {
+                    let start = host.input.len();
                     if let Some(state) = &mut layout {
                         compose.key(&mut host, code, pressed, mods, keys.symbol(state, code)?);
                     } else {
                         host.key(code, pressed, mods);
                     }
-                } else if e.op == 2 || group != keys.group {
+                    held.update(code, &mut host.input, start);
+                } else if e.op == 2 {
+                    held.leave(&mut host.input);
+                    compose.reset();
+                } else if group != keys.group {
                     compose.reset();
                 }
             }
