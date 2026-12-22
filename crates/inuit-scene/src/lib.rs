@@ -47,6 +47,8 @@ pub mod op {
     /// A table slot after the draws. Never rasterized.
     pub const EFFECT_DATA: u32 = 5;
     pub const CLIP_DATA: u32 = 6;
+    pub const BEGIN: u32 = 7;
+    pub const END: u32 = 8;
 }
 
 pub const LINEAR_GRADIENT: u32 = 1;
@@ -114,11 +116,26 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
             return Err(EffectError::Invalid);
         }
     }
-    if draws.iter().any(|r| matches!(r.operation(), op::EFFECT_DATA | op::CLIP_DATA)
-        || !valid_clip(r.clip_index())
-        || (r.operation() == op::EFFECT && !effects.get(r.color as usize).is_some_and(|s| s.op == op::EFFECT_DATA))) {
-        return Err(EffectError::Invalid);
+    let mut depth = 0usize;
+    for r in draws {
+        if !valid_clip(r.clip_index()) { return Err(EffectError::Invalid); }
+        match r.operation() {
+            op::RECT | op::BLIT | op::IMAGE => {}
+            op::EFFECT if effects.get(r.color as usize).is_some_and(|s| s.op == op::EFFECT_DATA) => {}
+            op::BEGIN => {
+                if r.color != 1 { return Err(EffectError::Unknown(r.color)); }
+                if depth == 8 || !(0.0..=1.0).contains(&r.border) || r.extra != 0 || r.detail != [0.; 4]
+                    || !r.rect.iter().chain(&r.clip).all(|v| v.is_finite()) {
+                    return Err(EffectError::Invalid);
+                }
+                depth += 1;
+            }
+            op::END if *r == DrawRecord::end() && depth > 0 => depth -= 1,
+            other if !(1..=8).contains(&other) => return Err(EffectError::Unknown(other)),
+            _ => return Err(EffectError::Invalid),
+        }
     }
+    if depth != 0 { return Err(EffectError::Invalid); }
     Ok(())
 }
 
@@ -186,6 +203,10 @@ pub fn place(
 }
 
 impl DrawRecord {
+    pub fn end() -> Self {
+        Self { op: op::END, ..Self::fill([0.; 4], [0.; 4], 0) }
+    }
+
     pub fn operation(&self) -> u32 { self.op & 255 }
 
     pub fn clip_index(&self) -> u32 { self.op >> 8 }
@@ -312,6 +333,7 @@ pub fn record_buffer<'a>(
         let filled = node.style.background.is_some() || node.style.gradient.is_some();
         let merged = filled && border && even(sides) && node.style.border_color & 0xff == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
+            + 2 * usize::from(node.style.opacity < 1.)
             + usize::from(clips_children(node))
             + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
@@ -341,6 +363,31 @@ pub fn build<'a>(
     build_cached(screen, layout, masks, images, scratch, out, &[], &mut [])
 }
 
+// Layout stores siblings together. Only grouped streams need a tree walk
+// that finishes each subtree before visiting its next sibling.
+fn paint_order<'a>(nodes: &'a [Node<'_>], grouped: bool) -> impl Iterator<Item = (usize, bool)> + 'a {
+    let (mut index, mut leaving) = (0usize, false);
+    core::iter::from_fn(move || loop {
+        let node = nodes.get(index)?;
+        let event = (index, leaving);
+        if !grouped {
+            index += 1;
+        } else if !leaving && node.child_count != 0 {
+            index = node.first_child as usize;
+        } else if !leaving {
+            leaving = true;
+        } else if index == 0 {
+            return None;
+        } else if nodes.get(node.parent as usize)?.children().contains(&(index as u32 + 1)) {
+            index += 1;
+            leaving = false;
+        } else {
+            index = node.parent as usize;
+        }
+        if !event.1 || node.style.opacity < 1. { return Some(event); }
+    })
+}
+
 /// Reuse records from the same viewport and atlas for unchanged nodes.
 /// `starts` receives each node's first record, including for empty runs.
 #[allow(clippy::too_many_arguments)]
@@ -361,12 +408,7 @@ pub fn build_cached<'a>(
         scratch.filled(screen.nodes.len(), 0u32)?
     } else { &mut [][..] };
     let mut clip_count = 0u32;
-    let mut written = 0usize;
-    for (index, node) in screen.nodes.iter().enumerate() {
-        if let Some(start) = starts.get_mut(index) {
-            *start = written;
-        }
-        let Some(laid) = layout.nodes.get(index) else { continue };
+    for (index, node) in screen.nodes.iter().take(clips.len()).enumerate() {
         let inherited = clips.get(node.parent as usize).copied().unwrap_or(0);
         if let Some(chain) = clips.get_mut(index) {
             *chain = if clips_children(node) {
@@ -375,6 +417,29 @@ pub fn build_cached<'a>(
                 clip_count += 1;
                 clip_count
             } else { inherited };
+        }
+    }
+    let grouped = screen.nodes.iter().any(|n| n.style.opacity < 1.);
+    // Grouped runs are not contiguous in layout order. Cache one indivisible
+    // run, which the ordinary frame path also excludes from reuse below.
+    if grouped { starts.fill(0); }
+    let mut written = 0usize;
+    for (index, leaving) in paint_order(screen.nodes, grouped) {
+        let Some(node) = screen.nodes.get(index) else { continue };
+        let Some(laid) = layout.nodes.get(index) else { continue };
+        let inherited = clips.get(node.parent as usize).copied().unwrap_or(0);
+        if !grouped && let Some(start) = starts.get_mut(index) { *start = written; }
+        if node.style.opacity < 1. {
+            let slot = out.get_mut(written).ok_or(Full { needed: (written + 1) * 64 })?;
+            written += 1;
+            if leaving {
+                *slot = DrawRecord::end();
+                continue;
+            }
+            let outer = layout.nodes.get(node.parent as usize).and_then(|p| p.clip);
+            let clip = outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]);
+            *slot = DrawRecord { op: op::BEGIN | inherited << 8, border: node.style.opacity,
+                ..DrawRecord::fill(whole, clip, 1) };
         }
         // A node that lies outside the screen draws nothing, so its glyphs are
         // not looked for in the atlas. A focus ring and a glyph that overhangs
@@ -389,10 +454,10 @@ pub fn build_cached<'a>(
         // A cover that moved may reveal a whole node or just a few glyphs.
         // The last cached run can include the previous frame's table. Indices
         // depend on which boxes survive compaction, so rebuild effect draws.
-        if let Some(Some(run)) = previous.get(index)
+        if !grouped && let Some(Some(run)) = previous.get(index)
             && let (run, _) = split_effects(run) && !run.is_empty() && node.style.gradient.is_none()
             && node.style.shadow.is_none()
-            && !run.iter().any(|r| r.operation() == op::EFFECT)
+            && !run.iter().any(|r| matches!(r.operation(), op::EFFECT | op::BEGIN))
             && laid.text.is_none_or(|text| run.iter().filter(|r| r.operation() == op::BLIT).count() == text.glyphs.len())
         {
             let end = written + run.len();

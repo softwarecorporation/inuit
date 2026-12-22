@@ -30,6 +30,10 @@ fn contains([x, y, w, h]: [f32; 4], [a, b, width, height]: [f32; 4]) -> bool {
 /// unless every one of them is hidden, and a hidden glyph is taken out on its
 /// own, because the layout says how many glyphs a node draws.
 pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
+    // A solid child covers its isolated layer, not the draws behind it.
+    if records.iter().any(|r| r.operation() == op::BEGIN) {
+        return records.len();
+    }
     // A fill starting below every earlier top edge cannot contain a draw.
     // This keeps a stack of opaque rows linear even with many glyphs per row.
     const HIDDEN: u32 = 1 << 31;

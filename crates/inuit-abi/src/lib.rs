@@ -77,6 +77,8 @@ pub const SCENE_VERSION: u32 = 1;
 pub const EFFECT_SCENE_VERSION: u32 = 2;
 /// The table includes rounded clip chains, indexed by the high bits of word zero.
 pub const CLIP_SCENE_VERSION: u32 = 3;
+/// Isolated groups in the draw stream.
+pub const GROUP_SCENE_VERSION: u32 = 4;
 /// The format of a page of glyph masks: one byte of coverage for each pixel.
 pub const MASK: u32 = 1;
 /// The format of a page of a picture: red, green, blue and alpha for each pixel.
@@ -311,7 +313,7 @@ fn run_edit(request: &EditRequest, report: &mut EditReport) -> Result<(), u32> {
 pub struct SceneExport {
     /// The size of this structure in bytes.
     pub size: u32,
-    /// [`SCENE_VERSION`], [`EFFECT_SCENE_VERSION`] or [`CLIP_SCENE_VERSION`].
+    /// [`SCENE_VERSION`], [`EFFECT_SCENE_VERSION`], [`CLIP_SCENE_VERSION`] or [`GROUP_SCENE_VERSION`].
     pub version: u32,
     /// The code of the result, as [`OK`] or one of the errors.
     pub code: u32,
@@ -467,9 +469,9 @@ pub unsafe extern "C" fn inuit_export_scene(request: *const RenderRequest, expor
 
 /// Draws a list of records with the processor, without reading a screen.
 ///
-/// A record whose page is not described, or whose kind is not known, is
-/// skipped, except that an unknown effect returns `UNSUPPORTED` before drawing.
-/// `painted` receives the number of records on success or the unknown effect ID.
+/// Missing pages are skipped. Unknown operations, effects, clip shapes and
+/// group kinds return `UNSUPPORTED` before drawing. `painted` receives the
+/// record count on success or the unsupported number.
 ///
 /// # Safety
 ///
@@ -625,8 +627,10 @@ fn export_scene(request: &RenderRequest, scene: Scene<'_>, scratch: &mut Scratch
         Err(inuit_scene::EffectError::Invalid) => return Err(INVALID),
         Ok(()) => {}
     }
-    let (_, table) = inuit_scene::split_effects(scene.records);
-    if table.iter().any(|r| r.op == inuit_scene::op::CLIP_DATA) {
+    let (draws, table) = inuit_scene::split_effects(scene.records);
+    if draws.iter().any(|r| r.operation() == inuit_scene::op::BEGIN) {
+        export.version = GROUP_SCENE_VERSION;
+    } else if table.iter().any(|r| r.op == inuit_scene::op::CLIP_DATA) {
         export.version = CLIP_SCENE_VERSION;
     } else if !table.is_empty() {
         export.version = EFFECT_SCENE_VERSION;
@@ -831,8 +835,9 @@ mod tests {
     use std::{format, vec};
 
     #[test]
-    fn unknown_effect_or_clip_is_named_before_exporting_any_offsets() {
-        for mut slot in [DrawRecord::linear_gradient([0.; 4], 0, 0), DrawRecord::rounded_clip([0.; 4], [0.; 4], 0)] {
+    fn unknown_kind_is_named_before_exporting_any_offsets() {
+        let group = DrawRecord { op: inuit_scene::op::BEGIN, ..DrawRecord::end() };
+        for mut slot in [group, DrawRecord::linear_gradient([0.; 4], 0, 0), DrawRecord::rounded_clip([0.; 4], [0.; 4], 0)] {
             slot.color = 731;
             let scene = Scene { records: &[slot], masks: &[], pictures: &[], width: 1, height: 1, scale: 1. };
             // SAFETY: the request and descriptor contain only numbers and raw pointers.

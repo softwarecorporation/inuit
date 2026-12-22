@@ -1,0 +1,122 @@
+//! cargo test --release -p inuit-gpu --test group_cost -- --ignored --nocapture
+#![cfg(target_os = "macos")]
+
+use inuit::Host;
+use inuit_gpu::{Renderer, Source};
+use inuit_scene::op;
+use objc2_metal::MTLCommandBuffer;
+use std::time::Instant;
+
+const SCREEN: &str = include_str!("../../../examples/companion/CompanionScreen.inui");
+const CONTEXT: &[u8] = include_bytes!("../../../examples/companion/context.json");
+
+#[test]
+#[ignore = "release measurement on a Mac with Metal"]
+fn companion_sheet() {
+    let (font, index) = match std::env::var_os("INUIT_TEST_FONT") {
+        Some(path) => (std::fs::read(path).unwrap(), 0),
+        None => inuit::system_font().unwrap_or_else(|_| {
+            (
+                include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(),
+                0,
+            )
+        }),
+    };
+    let mut host = Host::new(font.clone(), index).unwrap();
+    let renderer = Renderer::new().unwrap();
+    let (width, height) = (780, 1688);
+    let texture = renderer.texture(width, height).unwrap();
+    let mut pixels = vec![0; (width * height * 4) as usize];
+
+    // The list keeps its full height but its unclipped parent takes no space,
+    // so the next sibling paints over it from the top of the screen.
+    let list = SCREEN
+        .trim_end()
+        .replacen("list inset", "list inset h-[844px] shrink-0", 1);
+    let sheet = format!(
+        "vstack w-[390px] h-[844px]\n  div max-h-[0px] shrink-0\n    {}\n  div w-[390px] h-[844px] shrink-0 bg-[#15283c] opacity-50",
+        list.replace('\n', "\n    ")
+    );
+    let mut measure = |name: &str, template: &str, grouped: bool| {
+        let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+        let frame = host.frame(ir.as_bytes(), CONTEXT, 390., 844., 2.).unwrap();
+        let source = Source {
+            records: frame.records,
+            masks: &frame.pages,
+            pictures: &frame.images,
+            marks: &frame.marks,
+        };
+        let begin = source
+            .records
+            .iter()
+            .position(|r| r.operation() == op::BEGIN);
+        assert_eq!(begin.is_some(), grouped);
+        if let Some(i) = begin {
+            assert_eq!(source.records[i].border, 0.5);
+            assert_eq!(source.records[i + 1].rect, [0., 0., 780., 1688.]);
+            assert!(source.records[..i].iter().any(|r| r.operation() == op::BLIT));
+        }
+
+        let fits = |room| {
+            let mut probe = Host::with_room(font.clone(), index, room).unwrap();
+            probe.frame(ir.as_bytes(), CONTEXT, 390., 844., 2.).is_ok()
+        };
+        let (mut low, mut high) = (0, 4 * 1024 * 1024);
+        while low + 1 < high {
+            let mid = (low + high) / 2;
+            if fits(mid) {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        assert!(fits(high) && !fits(low));
+
+        let mut cpu = Vec::new();
+        let mut gpu = Vec::new();
+        let mut wall = Vec::new();
+        for i in 0..110 {
+            pixels.fill(0);
+            let start = Instant::now();
+            inuit_soft::paint(
+                source.records,
+                source.masks,
+                source.pictures,
+                &mut inuit_soft::Target {
+                    pixels: &mut pixels,
+                    stride: width as usize * 4,
+                    width,
+                    height,
+                },
+            );
+            let elapsed = start.elapsed();
+            std::hint::black_box(&pixels);
+            let start = Instant::now();
+            let commands = renderer.commit(&source, &texture, width, height).unwrap();
+            commands.waitUntilCompleted();
+            let completed = start.elapsed();
+            assert!(commands.error().is_none());
+            if i >= 10 {
+                cpu.push(elapsed.as_secs_f64() * 1e6);
+                gpu.push((commands.GPUEndTime() - commands.GPUStartTime()) * 1e6);
+                wall.push(completed.as_secs_f64() * 1e6);
+            }
+        }
+        for times in [&mut cpu, &mut gpu, &mut wall] {
+            times.sort_unstable_by(f64::total_cmp);
+        }
+        let picture = renderer.render(&source, width, height).unwrap();
+        let sample = &picture.pixels[..3];
+        for (&a, &b) in sample.iter().zip(&pixels) {
+            assert!(a.abs_diff(b) <= inuit_gpu::TOLERANCE);
+        }
+        eprintln!(
+            "{name}: minimum Host::with_room {high} bytes, CPU {:.2}, GPU {:.2}, submit through completion {:.2} µs, BGR {sample:?}",
+            cpu[50], gpu[50], wall[50]
+        );
+        sample.to_vec()
+    };
+    let plain = measure("companion", SCREEN, false);
+    let covered = measure("companion + sheet", &sheet, true);
+    assert_ne!(plain, covered);
+}

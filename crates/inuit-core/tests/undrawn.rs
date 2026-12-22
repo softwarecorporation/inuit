@@ -22,9 +22,10 @@ fn warnings(extra: &str) -> Vec<&'static str> {
 #[test]
 fn only_the_undrawn_style_warns() {
     assert_eq!(
-        warnings(r#", "flexShrink":0.5, "opacity":0.5"#),
-        ["style `opacity` is not drawn yet and is ignored"]
+        warnings(r#", "flexShrink":0.5, "unknownStyle":0.5"#),
+        ["style `unknownStyle` is not drawn yet and is ignored"]
     );
+    assert!(warnings(r#", "opacity":0.5"#).is_empty());
 }
 
 #[test]

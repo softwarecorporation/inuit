@@ -41,6 +41,8 @@ pub struct Renderer {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    composite: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
     replace: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     screen: RefCell<Option<Screen>>,
@@ -137,6 +139,13 @@ impl Renderer {
         let pipeline = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the drawing pipeline could not be made: {}", message(&error)))?;
+        // Only the intermediate layer needs real coverage in its fourth byte.
+        attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+        let layer = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|error| format!("the layer pipeline could not be made: {}", message(&error)))?;
+        attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
+        let composite = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|error| format!("the group pipeline could not be made: {}", message(&error)))?;
         attachment.setBlendingEnabled(false);
         let replace = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the copy pipeline could not be made: {}", message(&error)))?;
@@ -146,7 +155,7 @@ impl Renderer {
         sampler.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
         sampler.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
         let sampler = device.newSamplerStateWithDescriptor(&sampler).ok_or("Metal made no sampler")?;
-        Ok(Self { device, queue, pipeline, sampler, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
+        Ok(Self { device, queue, pipeline, layer, composite, sampler, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
     }
 
     /// Draws a screen and gives its picture.
@@ -258,7 +267,9 @@ impl Renderer {
         let (masks, masks_changed) = self.textures(&self.masks, source.masks, source.marks, MTLPixelFormat::R8Unorm)?;
         let (pictures, pictures_changed) = self.textures(&self.pictures, source.pictures, &[], MTLPixelFormat::RGBA8Unorm)?;
         let screen = Region::screen(width, height);
-        let damage = previous.as_ref().filter(|_| !masks_changed && !pictures_changed)
+        // Selecting individual records for a scissor could drop a group boundary.
+        let grouped = |records: &[DrawRecord]| records.iter().any(|r| r.operation() == op::BEGIN);
+        let damage = previous.as_ref().filter(|s| !masks_changed && !pictures_changed && !grouped(source.records) && !grouped(&s.records))
             .and_then(|s| damage::changes(&s.records, source.records, screen));
         let backing = if let Some(s) = previous.as_ref() {
             Some(s.texture.clone())
@@ -276,12 +287,7 @@ impl Renderer {
             // the record is not drawn: the pixels are the same, and the
             // graphics processor touches every tile once less.
             let cover = damage.is_none().then(|| covers(source.records.first(), width, height)).flatten();
-            let load = if damage.is_some() { MTLLoadAction::Load } else { MTLLoadAction::Clear };
-            let encoder = Self::pass(&commands, backing.as_deref().unwrap_or(target), load, cover)?;
-            self.bind(&encoder, &viewport);
-            let outcome = self.encode_records(source.records, &encoder, &commands, &masks, &pictures, damage.as_deref(), viewport, usize::from(cover.is_some()));
-            encoder.endEncoding();
-            outcome?;
+            self.encode_records(source.records, backing.as_deref().unwrap_or(target), &commands, &masks, &pictures, damage.as_deref(), viewport, cover)?;
         }
         if let Some(texture) = backing {
             // CAMetalLayer drawables are framebuffer-only. A blit to one is
@@ -344,7 +350,7 @@ impl Renderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn encode_records(&self, scene: &[DrawRecord], encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, commands: &ProtocolObject<dyn MTLCommandBuffer>, masks: &[Texture], pictures: &[Texture], damage: Option<&[Region]>, viewport: [f32; 2], skipped: usize) -> Result<(), String> {
+    fn encode_records(&self, scene: &[DrawRecord], target: &ProtocolObject<dyn MTLTexture>, commands: &ProtocolObject<dyn MTLCommandBuffer>, masks: &[Texture], pictures: &[Texture], damage: Option<&[Region]>, viewport: [f32; 2], cover: Option<u32>) -> Result<(), String> {
         let (draws, effects) = inuit_scene::split_effects(scene);
         let mut selected = Vec::new();
         let mut ends = Vec::new();
@@ -364,15 +370,7 @@ impl Renderer {
         // SAFETY: a record is plain data with no pointer in it.
         let bytes = unsafe { core::slice::from_raw_parts(records.as_ptr().cast(), core::mem::size_of_val(records)) };
         let buffer = self.put_records(bytes, commands)?;
-        // The first records of a frame drawn whole may be already drawn, as the
-        // colour the target was cleared to.
-        let mut first = if damage.is_some() { 0 } else { skipped.min(records.len()) };
-        for (i, end) in ends.into_iter().enumerate() {
-            if let Some(regions) = damage {
-                encoder.setScissorRect(regions[i].scissor());
-                self.replace_screen(encoder, viewport, None);
-            }
-            encoder.setRenderPipelineState(&self.pipeline);
+        let bind_records = |encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>| {
             // SAFETY: this buffer contains every run followed by the validated
             // table. Vertices read effects and fragments read clip chains.
             unsafe {
@@ -380,18 +378,66 @@ impl Renderer {
                 encoder.setVertexBuffer_offset_atIndex(Some(&buffer), effects_offset, 2);
                 encoder.setFragmentBuffer_offset_atIndex(Some(&buffer), effects_offset, 2);
             }
-            Self::runs(encoder, &records[..end], first, masks, pictures);
-            first = end;
+        };
+        let load = if damage.is_some() { MTLLoadAction::Load } else { MTLLoadAction::Clear };
+        let mut encoder = Self::pass(commands, target, load, cover)?;
+        self.bind(&encoder, &viewport);
+        // Siblings reuse the same texture after the parent has sampled it.
+        let mut layers = Vec::new();
+        let mut begins = Vec::new();
+        let mut first = usize::from(cover.is_some());
+        for (i, end) in ends.into_iter().enumerate() {
+            if let Some(regions) = damage {
+                encoder.setScissorRect(regions[i].scissor());
+                self.replace_screen(&encoder, viewport, None);
+            }
+            bind_records(&encoder);
+            loop {
+                encoder.setRenderPipelineState(if begins.is_empty() { &*self.pipeline } else { &*self.layer });
+                first = Self::runs(&encoder, &records[..end], first, masks, pictures);
+                if first == end {
+                    break;
+                }
+                encoder.endEncoding();
+                if records[first].operation() == op::BEGIN {
+                    if layers.len() == begins.len() {
+                        layers.push(self.texture(viewport[0] as u32, viewport[1] as u32)?);
+                    }
+                    encoder = Self::pass(commands, &layers[begins.len()], MTLLoadAction::Clear, None)?;
+                    begins.push(first);
+                    self.bind(&encoder, &viewport);
+                    bind_records(&encoder);
+                } else {
+                    let begin = begins.pop().ok_or("unmatched group end")?;
+                    let (parents, children) = layers.split_at(begins.len());
+                    let parent = parents.last().map_or(target, |layer| &**layer);
+                    encoder = Self::pass(commands, parent, MTLLoadAction::Load, None)?;
+                    self.bind(&encoder, &viewport);
+                    bind_records(&encoder);
+                    encoder.setRenderPipelineState(&self.composite);
+                    // SAFETY: the matching begin supplies the quad and its clips.
+                    // The child pass has ended and its texture is not the parent.
+                    unsafe {
+                        encoder.setFragmentTexture_atIndex(Some(&children[0]), 1);
+                        encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(MTLPrimitiveType::TriangleStrip, 0, 4, 1, begin as NSUInteger);
+                    }
+                }
+                first += 1;
+            }
         }
+        encoder.endEncoding();
         Ok(())
     }
 
-    fn runs(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, records: &[DrawRecord], mut first: usize, masks: &[Texture], pictures: &[Texture]) {
+    fn runs(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, records: &[DrawRecord], mut first: usize, masks: &[Texture], pictures: &[Texture]) -> usize {
         // Records are drawn in order. A run of neighbouring records that use
         // the same page is drawn with one call.
         while first < records.len() {
             let head = &records[first];
             let operation = head.operation();
+            if matches!(operation, op::BEGIN | op::END) {
+                break;
+            }
             let same = |record: &DrawRecord| record.operation() == operation && (operation == op::RECT || record.extra == head.extra);
             let count = records[first..].iter().take_while(|record| same(record)).count();
             match operation {
@@ -426,6 +472,7 @@ impl Renderer {
             }
             first += count;
         }
+        first
     }
 
     /// Puts the records of a frame into the next buffer of the three, after
@@ -583,6 +630,25 @@ mod tests {
     /// A renderer, or none when this machine has no Metal device.
     fn renderer() -> Option<Renderer> {
         Renderer::new().ok()
+    }
+
+    #[test]
+    fn nested_opacity_scales_premultiplied_overlap_once_per_group() {
+        if MTLCreateSystemDefaultDevice().is_none() {
+            return;
+        }
+        let _device = DEVICE.lock().unwrap();
+        let renderer = Renderer::new().unwrap();
+        let viewport = [0., 0., 2., 1.];
+        let begin = DrawRecord { op: op::BEGIN, border: 0.5, ..DrawRecord::fill(viewport, viewport, 1) };
+        let outer = DrawRecord { clip: [0., 0., 1., 1.], ..begin };
+        let end = DrawRecord { op: op::END, ..DrawRecord::fill([0.; 4], [0.; 4], 0) };
+        let red = DrawRecord::fill(viewport, viewport, 0xff00_0080);
+        let records = [outer, begin, red, red, end, end];
+        let source = Source { records: &records, masks: &[], pictures: &[], marks: &[] };
+        let picture = renderer.render(&source, 2, 1).unwrap();
+        // Two half-alpha reds give 192, then each group halves RGB and alpha.
+        assert_eq!(picture.pixels, [0, 0, 48, 48, 0, 0, 0, 0]);
     }
 
     #[test]

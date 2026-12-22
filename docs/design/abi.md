@@ -63,7 +63,7 @@ at 8, `records` at 12 and `warnings` at 16, each a `uint32_t`.
 | Offset | Field | Type |
 | --- | --- | --- |
 | 0 | `size` | `uint32_t`, 68 |
-| 4 | `version` | `uint32_t`, 1 for draws alone, 2 with effects only, 3 with rounded clips and optional effects |
+| 4 | `version` | `uint32_t`, 1 for draws alone, 2 with effects only, 3 with rounded clips, 4 with isolated groups |
 | 8 | `code` | `uint32_t` |
 | 12 | `node` | `uint32_t`, the position of the node that was refused |
 | 16 | `needed` | `uint32_t`, the working memory needed when the code is `NO_ROOM` |
@@ -105,6 +105,38 @@ pixel, and 2 for a picture, red, green, blue and alpha per pixel.
 48. `EditReport` is 16 bytes, aligned to 4: `code`, `needed`, `caret` and
 `anchor`, each a `uint32_t`.
 
+## Isolated groups
+
+Only scenes with groups use version 4. Keep the 68-byte descriptor, 64-byte
+records and optional version 3 table suffix. Read the low byte of word 0
+before culling a draw. Operation 7 pushes a transparent premultiplied BGRA8
+layer. Operation 8 pops it; its other words and high bits are zero.
+
+| Begin words | Meaning |
+| --- | --- |
+| 0 | 7 with the inherited one-based rounded clip index shifted left eight bits |
+| 1 | 1 for isolated source-over |
+| 2–5 | Viewport x, y, width, height as floats in device pixels |
+| 6–9 | Inherited rectangular clip in the same units |
+| 10–14 | Zero |
+| 15 | Finite float opacity in [0,1] |
+
+At pop, test both inherited clips at the pixel centre. Multiply each
+premultiplied channel including alpha by opacity and round to nearest
+(halves up). Add the saved channel scaled by (255 − scaled alpha) / 255,
+rounded to nearest. The parent may itself be a layer. The outer target's
+fourth byte remains unused. Validate the entire stream first: unmatched
+markers, more than eight open groups or invalid fields give `INVALID`.
+Unknown kinds give `UNSUPPORTED` with the number in `SceneExport.node` or
+the second argument of `inuit_paint`. No offsets or pixels are written.
+The View IR reader warns and draws a ninth group without its opacity.
+
+With eight nested opacity groups around a 64 × 64 red box, `inuit_paint`
+reached 9,176 bytes below the caller's stack top on the freestanding x86_64
+release payload under QEMU and 10,352 on arm64 macOS. Both probes filled
+a separate 512 KiB stack with `0xa5` and verified the centre red byte was
+26 after eight applications of 0.75. See `tests/group_stack.rs` in `inuit-abi`.
+
 ## Rounded clips
 
 Version 3 keeps the 68-byte descriptor and 64-byte records. Walk backwards
@@ -113,7 +145,7 @@ from the end of the record span over slots whose first word is 5 (effect) or
 low eight bits of word 0 as the operation. Shift word 0 right by eight for a
 **one-based** clip index into the table, zero for none. Operation 4 still
 indexes the same table from zero in word 1. Without rounded clips the format
-remains version 1 or 2, with unchanged operation words.
+remains version 1 or 2 when there are no groups, with unchanged operation words.
 
 | Clip words | Meaning |
 | --- | --- |

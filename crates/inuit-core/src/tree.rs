@@ -215,6 +215,7 @@ pub struct Style {
     pub background: Option<Color>,
     pub gradient: Option<Gradient>,
     pub shadow: Option<Shadow>,
+    pub opacity: f32,
     /// Uniform View IR radius, also used by the single-radius image record.
     pub corner_radius: f32,
     /// Rectangle overrides in clockwise order from the top left.
@@ -258,6 +259,7 @@ impl Style {
             background: None,
             gradient: None,
             shadow: None,
+            opacity: 1.,
             corner_radius: 0.0,
             corners: None,
             border_width: 0.0,

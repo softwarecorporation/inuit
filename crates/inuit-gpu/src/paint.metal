@@ -153,6 +153,11 @@ fragment float4 inuit_fragment(
         !insideClips(pixel, in.clipIndex, clips)) {
         discard_fragment();
     }
+    if (in.op == 7u) {
+        // The begin quad composites the finished layer. Its RGB is already
+        // premultiplied, so opacity scales all four channels exactly once.
+        return pictures.read(uint2(pixel)) * in.border;
+    }
     if (in.kind == 2u) {
         float blur = in.segment.z;
         float4 rect = float4(in.rect.xy + blur, in.rect.zw - 2.0 * blur);

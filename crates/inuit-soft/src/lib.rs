@@ -98,7 +98,8 @@ pub fn paint_from(records: &[DrawRecord], pages: &impl PageSource, target: &mut 
     if inuit_scene::validate_effects(records).is_err() {
         return;
     }
-    paint_region(split_effects(records), pages, target, (0, 0, i32::MAX, i32::MAX));
+    let screen = (0, 0, target.width as i32, target.height as i32);
+    paint_region(split_effects(records), pages, target, screen);
 }
 
 type Region = (i32, i32, i32, i32);
@@ -117,11 +118,16 @@ pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &
     let mut region = screen;
     if let Some((old, _)) = previous.map(split_effects).filter(|(_, table)| same_effects(table, effects)) {
         region = (screen.2, screen.3, 0, 0);
-        for i in 0..old.len().max(records.len()) {
+        'damage: for i in 0..old.len().max(records.len()) {
             let (before, after) = (old.get(i), records.get(i));
             if before == after && after.is_some_and(|r| r.operation() != op::IMAGE) { continue; }
             for r in [before, after].into_iter().flatten() {
-                let (l, t, r, b) = bounds(r, target, screen);
+                // A moved end can change membership even for unchanged draws.
+                if matches!(r.operation(), op::BEGIN | op::END) {
+                    region = screen;
+                    break 'damage;
+                }
+                let (l, t, r, b) = bounds(r, screen);
                 if l < r && t < b {
                     region = (region.0.min(l), region.1.min(t), region.2.max(r), region.3.max(b));
                 }
@@ -141,8 +147,58 @@ pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &
 }
 
 fn paint_region((records, effects): (&[DrawRecord], &[DrawRecord]), pages: &impl PageSource, target: &mut Target<'_>, clip: Region) {
-    for record in records {
+    let mut screen = Surface { pixels: target.pixels, stride: target.stride, origin: None };
+    paint_into(records, effects, pages, &mut screen, clip);
+}
+
+// Keep geometry, sampling and clip tests in screen coordinates. Only the
+// address changes for a tile, whose fourth byte holds real coverage.
+struct Surface<'a> {
+    pixels: &'a mut [u8],
+    stride: usize,
+    origin: Option<(i32, i32)>,
+}
+
+impl Surface<'_> {
+    fn offset(&self, x: i32, y: i32) -> usize {
+        let (left, top) = self.origin.unwrap_or_default();
+        (y - top) as usize * self.stride + (x - left) as usize * 4
+    }
+}
+
+fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl PageSource, target: &mut Surface<'_>, clip: Region) {
+    while let Some((record, rest)) = records.split_first() {
+        records = rest;
         match record.operation() {
+            op::BEGIN => {
+                // Validation guarantees a matching end and bounds the recursion.
+                // Scan once for the group's footprint, not once per screen tile.
+                let limit = bounds(record, clip);
+                let mut area = (i32::MAX, i32::MAX, 0, 0);
+                let mut depth = 1;
+                for (i, child) in rest.iter().enumerate() {
+                    match child.operation() {
+                        op::BEGIN => depth += 1,
+                        op::END => {
+                            depth -= 1;
+                            if depth == 0 {
+                                let (children, tail) = rest.split_at(i);
+                                records = tail.split_at(1).1;
+                                if record.border > 0.0 && area.0 < area.2 && area.1 < area.3 {
+                                    paint_group(record, children, effects, pages, target, area);
+                                }
+                                break;
+                            }
+                        }
+                        _ => {
+                            let (l, t, r, b) = bounds(child, limit);
+                            if l < r && t < b {
+                                area = (area.0.min(l), area.1.min(t), area.2.max(r), area.3.max(b));
+                            }
+                        }
+                    }
+                }
+            }
             op::RECT => paint_rect(record, effects, clip, target, alpha(record.color) == 255, |_, _| record.color),
             op::EFFECT => {
                 let Some(slot) = effects.get(record.color as usize) else { continue };
@@ -162,6 +218,31 @@ fn paint_region((records, effects): (&[DrawRecord], &[DrawRecord]), pages: &impl
     }
 }
 
+fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecord], pages: &impl PageSource, parent: &mut Surface<'_>, area: Region) {
+    const WIDTH: usize = 16;
+    const HEIGHT: usize = 8;
+    for top in (area.1..area.3).step_by(HEIGHT) {
+        for left in (area.0..area.2).step_by(WIDTH) {
+            let right = left.saturating_add(WIDTH as i32).min(area.2);
+            let bottom = top.saturating_add(HEIGHT as i32).min(area.3);
+            let mut pixels = [0; WIDTH * HEIGHT * 4];
+            let mut tile = Surface { pixels: &mut pixels, stride: WIDTH * 4, origin: Some((left, top)) };
+            paint_into(children, effects, pages, &mut tile, (left, top, right, bottom));
+            for (y, row) in (top..bottom).zip(pixels.chunks_exact(WIDTH * 4)) {
+                for (x, pixel) in (left..right).zip(row.as_chunks::<4>().0) {
+                    if pixel[3] == 0 || !inside(begin, effects, x as f32 + 0.5, y as f32 + 0.5) {
+                        continue;
+                    }
+                    let [b, g, r, a] = pixel.map(|v| (f32::from(v) * begin.border + 0.5) as u32);
+                    if a != 0 {
+                        over(parent, x, y, [b * 255, g * 255, r * 255], a);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Draws every record in order into the target.
 ///
 /// A record of a kind the painter does not know is skipped.
@@ -170,13 +251,13 @@ pub fn paint(records: &[DrawRecord], pages: &[MaskPage<'_>], images: &[RgbaPage<
 }
 
 /// The rows and columns of the target a record can touch, with the clip.
-fn bounds(record: &DrawRecord, target: &Target<'_>, region: Region) -> Region {
+fn bounds(record: &DrawRecord, region: Region) -> Region {
     let (rect, clip) = (record.rect, record.clip);
     let margin = if matches!(record.operation(), op::RECT | op::EFFECT) { 0.5 } else { 0.0 };
     let left = (rect[0] - margin).max(clip[0]).max(0.0);
     let top = (rect[1] - margin).max(clip[1]).max(0.0);
-    let right = (rect[0] + rect[2] + margin).min(clip[0] + clip[2]).min(target.width as f32);
-    let bottom = (rect[1] + rect[3] + margin).min(clip[1] + clip[3]).min(target.height as f32);
+    let right = (rect[0] + rect[2] + margin).min(clip[0] + clip[2]);
+    let bottom = (rect[1] + rect[3] + margin).min(clip[1] + clip[3]);
     (region.0.max(floor(left) as i32), region.1.max(floor(top) as i32),
      region.2.min(ceil(right) as i32), region.3.min(ceil(bottom) as i32))
 }
@@ -210,8 +291,8 @@ fn gradient(slot: &DrawRecord) -> impl Fn(f32, f32) -> u32 {
     }
 }
 
-fn paint_shadow(record: &DrawRecord, table: &[DrawRecord], slot: &DrawRecord, region: Region, target: &mut Target<'_>) {
-    let (x0, y0, x1, y1) = bounds(record, target, region);
+fn paint_shadow(record: &DrawRecord, table: &[DrawRecord], slot: &DrawRecord, region: Region, target: &mut Surface<'_>) {
+    let (x0, y0, x1, y1) = bounds(record, region);
     let blur = slot.rect[2];
     let color = slot.clip[0].to_bits();
     // The scene already applied the offset and expanded the bounds by the blur.
@@ -234,8 +315,8 @@ fn paint_shadow(record: &DrawRecord, table: &[DrawRecord], slot: &DrawRecord, re
     }
 }
 
-fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target: &mut Target<'_>, opaque: bool, color: impl Fn(f32, f32) -> u32) {
-    let (x0, y0, x1, y1) = bounds(record, target, region);
+fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target: &mut Surface<'_>, opaque: bool, color: impl Fn(f32, f32) -> u32) {
+    let (x0, y0, x1, y1) = bounds(record, region);
     let border = record.border;
     let [x, y, width, _] = record.rect;
     let inset = border.max(0.0);
@@ -296,8 +377,8 @@ fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target:
                     }
                 }
             }
-            let row = py as usize * target.stride;
-            if let Some(span) = target.pixels.get_mut(row + middle.start as usize * 4..row + middle.end as usize * 4) {
+            let bytes = target.offset(middle.start, py)..target.offset(middle.end, py);
+            if let Some(span) = target.pixels.get_mut(bytes) {
                 for (px, pixel) in middle.clone().zip(span.as_chunks_mut::<4>().0) {
                     *pixel = color(px as f32 + 0.5 - x, cy - y).rotate_right(8).to_le_bytes();
                 }
@@ -362,9 +443,9 @@ fn edge(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4], inset: f32) -> u32 {
     coverage(distance(px, py, rect, radii) + inset)
 }
 
-fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Target<'_>) {
+fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Surface<'_>) {
     let Some(page) = pages.mask(record.extra) else { return };
-    let (x0, y0, x1, y1) = bounds(record, target, region);
+    let (x0, y0, x1, y1) = bounds(record, region);
     let [left, top] = [record.rect[0] as i32, record.rect[1] as i32];
     for py in y0..y1 {
         for px in x0..x1 {
@@ -385,14 +466,14 @@ fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource
 
 /// Copies a picture into a rectangle. The nearest pixel of the picture is
 /// taken for each pixel of the screen.
-fn paint_image(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Target<'_>) {
+fn paint_image(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Surface<'_>) {
     let Some(image) = pages.picture(record.extra) else { return };
     let [left, top, width, height] = record.rect;
     let [from_x, from_y, source_width, source_height] = record.detail;
     if width <= 0.0 || height <= 0.0 || source_width <= 0.0 || source_height <= 0.0 {
         return;
     }
-    let (x0, y0, x1, y1) = bounds(record, target, region);
+    let (x0, y0, x1, y1) = bounds(record, region);
     for py in y0..y1 {
         for px in x0..x1 {
             let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
@@ -413,25 +494,33 @@ fn paint_image(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSourc
 }
 
 /// Puts a colour over a pixel. `strength` is 0 to 255.
-fn blend(target: &mut Target<'_>, px: i32, py: i32, color: u32, strength: u32) {
+fn blend(target: &mut Surface<'_>, px: i32, py: i32, color: u32, strength: u32) {
     let strength = u32::from(alpha(color)) * strength / 255;
     if strength == 0 {
         return;
     }
-    let at = py as usize * target.stride + px as usize * 4;
-    let Some(pixel) = target.pixels.get_mut(at..at + 4) else { return };
     if strength == 255 {
-        // A pixel that the colour covers whole is the colour itself.
-        pixel.copy_from_slice(&color.rotate_right(8).to_le_bytes());
+        let at = target.offset(px, py);
+        if let Some(pixel) = target.pixels.get_mut(at..at + 4) {
+            pixel.copy_from_slice(&color.rotate_right(8).to_le_bytes());
+        }
         return;
     }
+    let [r, g, b, _] = color.to_be_bytes();
+    over(target, px, py, [b, g, r].map(|c| u32::from(c) * strength), strength);
+}
+
+// Premultiplied channels times 255, so straight ink still rounds only once.
+fn over(target: &mut Surface<'_>, px: i32, py: i32, source: [u32; 3], strength: u32) {
+    let at = target.offset(px, py);
+    let Some(pixel) = target.pixels.get_mut(at..at + 4) else { return };
     let keep = 255 - strength;
-    let rgb = color & 0xffff_ff00;
-    // The bytes of a pixel are blue, green and red; a colour is `0xRRGGBBAA`.
-    for (channel, shift) in [(2usize, 24u32), (1, 16), (0, 8)] {
-        let source = ((rgb >> shift) & 0xff) * strength;
-        let under = u32::from(pixel[channel]) * keep;
-        pixel[channel] = ((source + under + 127) / 255) as u8;
+    for (channel, ink) in pixel.iter_mut().zip(source) {
+        *channel = ((ink + u32::from(*channel) * keep + 127) / 255) as u8;
     }
-    pixel[3] = 255;
+    pixel[3] = if target.origin.is_some() {
+        (strength + (u32::from(pixel[3]) * keep + 127) / 255) as u8
+    } else {
+        255
+    };
 }

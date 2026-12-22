@@ -606,6 +606,11 @@ and `shadow-2xl`. They set blur and downward offset in points to 2/1, 4/2,
 6/3, 10/4, 15/6 and 25/8 respectively. The default colour is `#00000040`.
 `shadow-none` disables the shadow.
 
+`opacity-50` blends a box and all its children once at half strength.
+Crepus takes percentages, including `opacity-12.5`, clamped to 0–100.
+`invisible` sets opacity to zero. See [Groups.inui](examples/effects/Groups.inui).
+At a ninth nested group Inuit warns and draws the content without that opacity.
+
 Combine `overflow-hidden` with `rounded-[32px]` or any of the corner classes
 to clip children to a panel. Rounded lists and scroll views clip automatically.
 Each ancestor keeps its own corners as the content moves. Taps outside the
