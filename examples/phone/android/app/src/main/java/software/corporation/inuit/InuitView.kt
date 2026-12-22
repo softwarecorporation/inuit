@@ -164,10 +164,10 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private external fun nativeTap(handle: Long, x: Float, y: Float)
     private external fun nativeScroll(handle: Long, x: Float, y: Float, dx: Float, dy: Float)
     private external fun nativeReplace(handle: Long, start: Int, end: Int, cursor: Int, text: ByteArray)
-    private external fun nativeConfirmRegion(handle: Long, start: Int, end: Int, text: ByteArray)
+    private external fun nativeConfirmRegion(handle: Long, start: Int, end: Int, cursor: Int, text: ByteArray)
     private external fun nativeComposingRegion(handle: Long, start: Int, end: Int)
-    private external fun nativeText(handle: Long, text: ByteArray)
-    private external fun nativeComposing(handle: Long, text: ByteArray, cursor: Int)
+    private external fun nativeIme(handle: Long, text: ByteArray, composing: Boolean, cursor: Int)
+    private external fun nativeRemove(handle: Long, before: Int, after: Int, codePoints: Boolean)
     private external fun nativeUnmark(handle: Long)
     private external fun nativeKey(handle: Long, key: Int)
     private external fun nativeSelection(handle: Long, selection: IntArray, composing: IntArray): Boolean
@@ -745,7 +745,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         val screen = handle
         if (screen == 0L) return false
         composingRegion = null
-        nativeText(screen, text.toByteArray(Charsets.UTF_8))
+        nativeIme(screen, text.toByteArray(Charsets.UTF_8), false, 1)
         draw()
         return true
     }
@@ -775,22 +775,20 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             if (screen == 0L || text == null) return false
             composingRegion = null
             val bytes = text.toString().toByteArray(Charsets.UTF_8)
-            when {
-                composing -> {
-                    if (region != null) nativeComposingRegion(screen, region.first, region.second)
-                    nativeComposing(screen, bytes, cursor)
-                }
-                region != null -> nativeConfirmRegion(screen, region.first, region.second, bytes)
-                else -> nativeText(screen, bytes)
+            if (!composing && region != null) {
+                nativeConfirmRegion(screen, region.first, region.second, cursor, bytes)
+            } else {
+                if (region != null) nativeComposingRegion(screen, region.first, region.second)
+                nativeIme(screen, bytes, composing, cursor)
             }
             draw()
             return true
         }
 
-        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = send(text, false, 0)
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = send(text, false, newCursorPosition)
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean =
-            send(text, true, if (newCursorPosition > 0) text?.length ?: 0 else 0)
+            send(text, true, newCursorPosition)
 
         override fun finishComposingText(): Boolean {
             composingRegion = null
@@ -805,16 +803,15 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             return true
         }
 
-        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = remove(beforeLength, afterLength)
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = remove(beforeLength, afterLength, false)
 
-        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean = remove(beforeLength, afterLength)
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean = remove(beforeLength, afterLength, true)
 
-        private fun remove(before: Int, after: Int): Boolean {
+        private fun remove(before: Int, after: Int, codePoints: Boolean): Boolean {
             val screen = handle
             if (screen == 0L) return false
             composingRegion = null
-            repeat(before) { nativeKey(screen, KEY_BACKSPACE) }
-            repeat(after) { nativeKey(screen, KEY_DELETE) }
+            nativeRemove(screen, before, after, codePoints)
             draw()
             return true
         }

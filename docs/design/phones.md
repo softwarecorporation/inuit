@@ -200,8 +200,12 @@ the last frame.
   same way: `InuitView` takes `replaceText`, which Android has from API level
   34, and on an older system a composing region followed by the text that is
   committed. The screen is given `Input::Replace`, with the range
-  in UTF-16 units from the start of the field, whatever the field has selected,
-  and the caret stands after the new text.
+  in UTF-16 units from the start of the field, whatever the field has selected.
+  For a replacement, a commit or a composition, Android counts a positive
+  cursor position from the end of the new text (1 is the end), and zero or a
+  negative position from its start. Later edits wait for that move. Surrounding
+  deletion counts UTF-16 units or Unicode code points as requested, skipping
+  the selection and the marked text. It never removes half a surrogate pair.
 
 ## What a screen reader reads
 

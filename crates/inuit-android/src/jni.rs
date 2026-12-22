@@ -231,10 +231,10 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeReplace(unown
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_software_corporation_inuit_InuitView_nativeConfirmRegion(unowned: EnvUnowned, _view: JObject, handle: jlong, start: jint, end: jint, text: JByteArray) {
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeConfirmRegion(unowned: EnvUnowned, _view: JObject, handle: jlong, start: jint, end: jint, cursor: jint, text: JByteArray) {
     run(unowned, |env| {
         let text = env.convert_byte_array(&text)?;
-        screen(handle, |s| s.confirm_region(start, end, &text));
+        screen(handle, |s| s.confirm_region(start, end, cursor, &text));
         Ok(())
     });
 }
@@ -248,19 +248,18 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeComposingRegi
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_software_corporation_inuit_InuitView_nativeText(unowned: EnvUnowned, _view: JObject, handle: jlong, text: JByteArray) {
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeIme(unowned: EnvUnowned, _view: JObject, handle: jlong, text: JByteArray, composing: jboolean, cursor: jint) {
     run(unowned, |env| {
         let text = env.convert_byte_array(&text)?;
-        screen(handle, |s| s.text(&text));
+        screen(handle, |s| s.ime(&text, composing, cursor));
         Ok(())
     });
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_software_corporation_inuit_InuitView_nativeComposing(unowned: EnvUnowned, _view: JObject, handle: jlong, text: JByteArray, cursor: jint) {
-    run(unowned, |env| {
-        let text = env.convert_byte_array(&text)?;
-        screen(handle, |s| s.composing(&text, cursor));
+extern "system" fn Java_software_corporation_inuit_InuitView_nativeRemove(unowned: EnvUnowned, _view: JObject, handle: jlong, before: jint, after: jint, points: jboolean) {
+    run(unowned, |_| {
+        screen(handle, |s| s.remove(before, after, points));
         Ok(())
     });
 }

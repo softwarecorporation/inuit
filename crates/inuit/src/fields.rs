@@ -440,6 +440,45 @@ impl Fields {
         Ok(())
     }
 
+    /// A keyboard may place its caret outside the text it is still composing.
+    pub(crate) fn offset_caret(&mut self, delta: isize) {
+        let Some(field) = &mut self.focused else { return };
+        let at = units(&field.text, field.selection.caret).saturating_add_signed(delta);
+        if let Some(p) = &mut field.paragraph { p.column = None; }
+        field.selection = Selection::at(utf8_offset(&field.text, at));
+    }
+
+    /// Keep both the selection and any composition. Delete only whole scalars
+    /// that fit the budget on each side, even when counted in UTF-16 units.
+    pub(crate) fn delete_surrounding(&mut self, before: usize, after: usize, code_points: bool) -> Option<Change> {
+        let field = self.focused.as_mut()?;
+        let mut keep = field.selection.range();
+        if let Some((start, end)) = field.marked {
+            keep.start = keep.start.min(start);
+            keep.end = keep.end.max(end);
+        }
+        let fits = |mut left: usize| move |ch: &char| {
+            let width = if code_points { 1 } else { ch.len_utf16() };
+            if left < width { return false; }
+            left -= width;
+            true
+        };
+        let left: usize = field.text[..keep.start].chars().rev().take_while(fits(before)).map(char::len_utf8).sum();
+        let right: usize = field.text[keep.end..].chars().take_while(fits(after)).map(char::len_utf8).sum();
+        if left == 0 && right == 0 { return None; }
+        field.text.replace_range(keep.end..keep.end + right, "");
+        field.text.replace_range(keep.start - left..keep.start, "");
+        field.selection.anchor -= left;
+        field.selection.caret -= left;
+        if let Some(p) = &mut field.paragraph { p.column = None; }
+        if let Some((start, end)) = &mut field.marked {
+            *start -= left;
+            *end -= left;
+            return None;
+        }
+        field.confirm()
+    }
+
     /// The state of the field that has the focus, for a keyboard, with its
     /// positions in UTF-16 units of its text. `None` when no field has the
     /// focus.

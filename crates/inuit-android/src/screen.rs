@@ -15,6 +15,7 @@
 //! button or an input can be activated from there.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 #[cfg(target_os = "android")]
@@ -47,23 +48,23 @@ fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
     ix >= x - 1.0 && iy >= y - 1.0 && ix + iw <= x + w + 1.0 && iy + ih <= y + h + 1.0
 }
 
+// Relative edits need the field produced by every preceding input, even when
+// multiple keyboard calls arrive before a frame can draw.
+enum Batch {
+    Inputs(Vec<Input>),
+    Offset(isize),
+    Remove { before: usize, after: usize, code_points: bool },
+}
+
 /// A screen that has no surface: what is kept between two surfaces of one view.
 pub struct Kept {
-    frames: Box<dyn Frames>,
+    frames: Box<inuit::ScreenFrames>,
     /// Takes new data for the screen.
     handle: ScreenHandle,
     /// The device pixels of the surface for each point of the screen.
     scale: f32,
     /// What the view forwarded since the last frame.
-    input: Vec<Input>,
-    /// An input that waits for the frame after the one it was given in: the
-    /// place of the caret after a replacement. The screen puts the caret after
-    /// the new text while it draws the frame that replaced it.
-    later: Option<Input>,
-    /// What was forwarded after such a replacement. It waits for the frame
-    /// that moved the caret, so that text typed afterwards goes in where the
-    /// keyboard asked the caret to stand.
-    waiting: Vec<Input>,
+    input: VecDeque<Batch>,
     /// Whether the screen has to be drawn again.
     dirty: bool,
     /// Set when a frame failed. Nothing is tried again until something changes.
@@ -86,11 +87,11 @@ impl Kept {
     /// the screen. It has no surface until [`attach`](Self::attach). `ended` is
     /// set when the screen is ended, and the event callback reads it before
     /// each event.
-    pub fn new(scale: f32, frames: Box<dyn Frames>, handle: ScreenHandle, ended: Rc<Cell<bool>>) -> Result<Self, String> {
+    pub fn new(scale: f32, frames: Box<inuit::ScreenFrames>, handle: ScreenHandle, ended: Rc<Cell<bool>>) -> Result<Self, String> {
         if !scale.is_finite() || scale <= 0.0 {
             return Err("the scale of the screen must be above zero".into());
         }
-        Ok(Self { frames, handle, scale, input: Vec::new(), later: None, waiting: Vec::new(), dirty: true, failed: false, ended })
+        Ok(Self { frames, handle, scale, input: VecDeque::new(), dirty: true, failed: false, ended })
     }
 
     /// Gives the screen the surface of `window`, which is kept alive until the
@@ -118,12 +119,10 @@ impl Kept {
 
     /// Puts one thing the view forwarded on the list the next frame is given.
     fn push(&mut self, input: Input) {
-        // What waits for the caret of a replacement keeps its order: what is
-        // forwarded after it waits too.
-        if self.waiting.is_empty() {
-            self.input.push(input);
+        if let Some(Batch::Inputs(inputs)) = self.input.back_mut() {
+            inputs.push(input);
         } else {
-            self.waiting.push(input);
+            self.input.push_back(Batch::Inputs(vec![input]));
         }
         self.failed = false;
     }
@@ -301,24 +300,45 @@ impl Screen {
     /// A correction names its own range in UTF-16 units, independent of the selection. The ends of the range are kept inside the text of the field. The keyboard says where the caret stands afterwards: after the new text when `cursor` is 1, which needs nothing more, at `cursor` places from the start of the range for less, and after the end of the new text from 2 on.
     pub fn replace(&mut self, start: i32, end: i32, cursor: i32, text: &[u8]) {
         let Ok(text) = std::str::from_utf8(text) else { return };
-        let range = self.kept.clipped(start, end);
-        let from = range.start as i32;
+        let range = start.min(end).max(0) as usize..start.max(end).max(0) as usize;
         self.kept.push(Input::Replace { range, text: text.to_owned() });
-        if cursor != 1 {
-            let at = if cursor <= 1 { from + cursor } else { from + text.encode_utf16().count() as i32 + cursor - 1 };
-            let at = at.max(0) as usize;
-            self.kept.later = Some(Input::Select { caret: at, anchor: at });
+        self.cursor_after(text, cursor);
+    }
+
+    // Each insertion ends at the new caret. Android counts positive positions
+    // from there (1 means no movement), and nonpositive ones from the start.
+    fn cursor_after(&mut self, text: &str, cursor: i32) {
+        let delta = if cursor > 0 { (cursor - 1) as isize } else {
+            (cursor as isize).saturating_sub_unsigned(text.encode_utf16().count())
+        };
+        if delta != 0 {
+            self.kept.input.push_back(Batch::Offset(delta));
         }
     }
 
-    /// Confirms text over a region of composition that the keyboard named before it gave the text. Android keeps the ends of such a region inside the text, and a region that has no length after that is no region: the text then goes in at the caret, as text committed with no region does.
-    pub fn confirm_region(&mut self, start: i32, end: i32, text: &[u8]) {
+    pub fn ime(&mut self, text: &[u8], composing: bool, cursor: i32) {
         let Ok(text) = std::str::from_utf8(text) else { return };
+        if composing {
+            let end = text.encode_utf16().count();
+            self.kept.push(Input::Marked { text: text.to_owned(), selected: end..end });
+        } else {
+            self.kept.push(Input::Text(text.to_owned()));
+        }
+        self.cursor_after(text, cursor);
+    }
+
+    pub fn remove(&mut self, before: i32, after: i32, code_points: bool) {
+        self.kept.input.push_back(Batch::Remove { before: before.max(0) as usize, after: after.max(0) as usize, code_points });
+        self.kept.failed = false;
+    }
+
+    /// Confirms text over a region of composition that the keyboard named before it gave the text. Android keeps the ends of such a region inside the text, and a region that has no length after that is no region: the text then goes in at the caret, as text committed with no region does.
+    pub fn confirm_region(&mut self, start: i32, end: i32, cursor: i32, text: &[u8]) {
         let range = self.kept.clipped(start, end);
         if start != end && range.is_empty() {
-            self.kept.text(text.as_bytes());
+            self.ime(text, false, cursor);
         } else {
-            self.kept.push(Input::Replace { range, text: text.to_owned() });
+            self.replace(start, end, cursor, text);
         }
     }
 
@@ -422,12 +442,20 @@ impl Screen {
             return false;
         }
         let kept = &mut self.kept;
-        // Whatever was forwarded after a replacement whose caret waits for the
-        // next frame waits one frame longer than that caret.
-        if let Some(after) = kept.later.as_ref().and_then(|_| kept.input.iter().rposition(|input| matches!(input, Input::Replace { .. }))) {
-            kept.waiting.extend(kept.input.split_off(after + 1));
-        }
-        let input = std::mem::take(&mut kept.input);
+        let input = match kept.input.pop_front() {
+            Some(Batch::Inputs(inputs)) => inputs,
+            Some(Batch::Offset(delta)) => {
+                kept.frames.offset_caret(delta);
+                Vec::new()
+            }
+            Some(Batch::Remove { before, after, code_points }) => {
+                if let Err(error) = kept.frames.delete_surrounding(before, after, code_points) {
+                    return self.fail(error);
+                }
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
         let scale = kept.scale;
         let mut busy = false;
         let mut failure = None;
@@ -442,12 +470,6 @@ impl Screen {
         kept.dirty |= kept.frames.needs_frame();
         if let Some(error) = failure.or(drawn.err()) {
             return self.fail(error);
-        }
-        // The caret the keyboard asked for after a replacement goes in now, in a frame of its own.
-        if let Some(input) = kept.later.take() {
-            kept.input.push(input);
-        } else if !kept.waiting.is_empty() {
-            kept.input.append(&mut kept.waiting);
         }
         // The surface gave no image now. The screen is drawn again on the next call.
         if busy {
@@ -481,6 +503,61 @@ impl Screen {
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
+
+    fn editing(window: &mut ANativeWindow, text: &str) -> Screen {
+        let mut screen = crate::capi::attach(window, 1., b"div\n  input #search bind=query w-full h-10\n", Some(&crate::tests::fonts()), |_| {}).unwrap();
+        screen.set_data(serde_json::json!({"query":text}).to_string().as_bytes()).unwrap();
+        assert!(screen.frame());
+        screen.tap(10., 10.);
+        assert!(screen.frame());
+        screen
+    }
+
+    fn field(screen: &mut Screen) -> inuit_window::Field {
+        while screen.pending() { assert!(screen.frame()); }
+        screen.kept.frames.field().unwrap()
+    }
+
+    #[test]
+    fn ime_commit_places_the_next_commit_before_the_inserted_text() {
+        let mut window = ANativeWindow::default();
+        let mut screen = editing(&mut window, "");
+        screen.ime(b"ab", false, 0);
+        screen.ime(b"Z", false, 1);
+        assert_eq!(field(&mut screen).text, "Zab");
+    }
+
+    #[test]
+    fn ime_cursor_can_leave_the_mark_without_confirming_it() {
+        let mut window = ANativeWindow::default();
+        let mut screen = editing(&mut window, "abcd");
+        screen.kept.push(Input::Select { caret: 2, anchor: 2 });
+        screen.ime(b"X", true, -1);
+        assert_eq!(field(&mut screen), inuit_window::Field { text: "abXcd".into(), caret: 1, anchor: 1, marked: Some((2, 3)) });
+        screen.ime(b"YZ", true, 2);
+        assert_eq!(field(&mut screen), inuit_window::Field { text: "abYZcd".into(), caret: 5, anchor: 5, marked: Some((2, 4)) });
+    }
+
+    #[test]
+    fn ime_deletes_utf16_units_or_code_points() {
+        for (count, points) in [(2, false), (1, true)] {
+            let mut window = ANativeWindow::default();
+            let mut screen = editing(&mut window, "x😀");
+            screen.remove(count, 0, points);
+            assert_eq!(field(&mut screen).text, "x");
+        }
+    }
+
+    #[test]
+    fn ime_deletes_around_a_reversed_selection() {
+        for points in [true, false] {
+            let mut window = ANativeWindow::default();
+            let mut screen = editing(&mut window, "abcde");
+            screen.kept.push(Input::Select { caret: 1, anchor: 3 });
+            screen.remove(1, 1, points);
+            assert_eq!(field(&mut screen), inuit_window::Field { text: "bce".into(), caret: 0, anchor: 2, marked: None });
+        }
+    }
 
     #[test]
     fn a_finger_scroll_cancels_a_press_even_if_the_row_does_not_move() {

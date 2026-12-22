@@ -220,9 +220,9 @@ fn a_region_of_composition_outside_the_field_commits_at_the_caret() {
     assert_eq!(screen.selection(), Some(([2, 2], None)));
 
     // A region that ends before the text begins, and one that begins after it ends, name nothing: the text goes in at the caret.
-    screen.confirm_region(-1, 0, b"X");
+    screen.confirm_region(-1, 0, 1, b"X");
     assert!(screen.frame());
-    screen.confirm_region(9, 12, b"Y");
+    screen.confirm_region(9, 12, 1, b"Y");
     assert!(screen.frame());
     assert_eq!(*changes.borrow(), ["abXcd", "abXYcd"]);
     assert_eq!(screen.selection(), Some(([4, 4], None)));

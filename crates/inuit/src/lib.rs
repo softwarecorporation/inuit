@@ -1497,6 +1497,21 @@ mod live {
             self
         }
 
+        /// Move the caret by UTF-16 units without ending an input method's composition.
+        pub fn offset_caret(&mut self, delta: isize) {
+            self.fields.offset_caret(delta);
+            self.handle.0.borrow_mut().edited = true;
+        }
+
+        /// Delete around the selection in UTF-16 units or Unicode code points.
+        pub fn delete_surrounding(&mut self, before: usize, after: usize, code_points: bool) -> Result<(), String> {
+            self.handle.0.borrow_mut().edited = true;
+            if let Some(change) = self.fields.delete_surrounding(before, after, code_points) {
+                (self.event)(&change_line(&change, &new_id()?).to_string());
+            }
+            Ok(())
+        }
+
         /// Applies one input to the field that has the focus at once, before
         /// the next frame is drawn, and reports what it did as a frame does: a
         /// change of the text calls the event callback with its line.
