@@ -1248,7 +1248,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let w = clamp(w, style.min_width, style.max_width);
         let h = sized_through(style.height, height, limit_height, laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();
-        let inner_h = if node.multiline { clamp(h, style.min_height, style.max_height) } else { h } - padding.vertical();
+        let inner_h = clamp(h, style.min_height, style.max_height) - padding.vertical();
         if laid.width > inner_w + 0.5 && node.kind != Kind::Input {
             self.warn(index, WarningKind::TextWiderThanBox, scratch)?;
         }
