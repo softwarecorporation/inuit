@@ -91,7 +91,7 @@ fn shape_paragraphs(face: &Face<'_>, fallbacks: &[Face<'_>], bidi: &BidiInfo<'_>
     out.glyphs.clear();
     out.clusters.clear();
     for para in &bidi.paragraphs {
-        shape_range(face, fallbacks, bidi, px, para.range.clone(), para.level, out);
+        shape_range(face, fallbacks, bidi, px, para.range.clone(), para.level, None, out);
     }
 }
 
@@ -102,6 +102,7 @@ fn shape_range(
     px: f32,
     range: Range<usize>,
     base: Level,
+    context: Option<Range<usize>>,
     out: &mut Runs,
 ) {
     let text = bidi.text;
@@ -114,7 +115,7 @@ fn shape_range(
         } else {
             &fallbacks[usize::from(run.slot - 1)]
         };
-        out.run(source, text, bytes, px, run);
+        out.run(source, text, bytes, px, run, context.as_ref());
     };
     for (offset, grapheme) in text[range.clone()].grapheme_indices(true) {
         let at = range.start + offset;
@@ -166,7 +167,15 @@ fn shape_range(
 }
 
 impl Runs {
-    fn run(&mut self, face: &Face<'_>, text: &str, bytes: Range<usize>, px: f32, run: Run) {
+    fn run(
+        &mut self,
+        face: &Face<'_>,
+        text: &str,
+        bytes: Range<usize>,
+        px: f32,
+        run: Run,
+        context: Option<&Range<usize>>,
+    ) {
         let part = &text[bytes.clone()];
         if part.starts_with(char::is_control) {
             let advance = if part == "\t" {
@@ -191,6 +200,11 @@ impl Runs {
             for ch in grapheme.chars() {
                 buffer.add(ch, offset as u32);
             }
+        }
+        // A change of colour inside an Arabic word is not a joining break.
+        if let Some(line) = context {
+            buffer.set_pre_context(&text[line.start..bytes.start]);
+            buffer.set_post_context(&text[bytes.end..line.end]);
         }
         buffer.set_direction(if run.level.is_rtl() {
             Direction::RightToLeft
@@ -330,6 +344,89 @@ fn trailing_width(text: &str, clusters: &[Cluster]) -> f32 {
         .sum()
 }
 
+/// A host can change the active variable font between spans.
+pub trait Fonts {
+    fn faces(&mut self, text: &str, family: super::Family, weight: u16) -> (&Face<'_>, &[Face<'_>]);
+}
+
+impl Fonts for (&Face<'_>, &[Face<'_>]) {
+    fn faces(&mut self, _: &str, _: super::Family, _: u16) -> (&Face<'_>, &[Face<'_>]) {
+        *self
+    }
+}
+
+struct Span {
+    end: usize,
+    family: super::Family,
+    weight: u16,
+    px: f32,
+    ascent: f32,
+    height: f32,
+}
+
+#[cfg(not(target_os = "none"))]
+pub fn inline<'a>(
+    fonts: &mut impl Fonts,
+    node: &inuit_core::Node<'_>,
+    room: f32,
+    scratch: &mut Scratch<'a>,
+) -> Result<TextLayout<'a>, Full> {
+    let bidi = BidiInfo::new(node.text, None);
+    let mut spans = Vec::new();
+    let mut runs = Runs::default();
+    let mut start = 0;
+    // Resolve direction once, even when numbers or neutral characters occupy
+    // a span of their own. A grapheme takes the style of its first character.
+    let mut boundaries = node.text.grapheme_indices(true).map(|(at, _)| at).peekable();
+    for span in node.inline {
+        while boundaries.peek().is_some_and(|at| *at < span.end) {
+            boundaries.next();
+        }
+        let end = boundaries.peek().copied().unwrap_or(node.text.len());
+        let (face, fallbacks) = fonts.faces(&node.text[start..end], span.family, span.font_weight);
+        spans.push(Span {
+            end,
+            family: span.family,
+            weight: span.font_weight,
+            px: span.font_size,
+            ascent: face.ascent() * span.font_size,
+            height: face.line_height() * span.font_size,
+        });
+        let first = bidi.paragraphs.partition_point(|p| p.range.end <= start);
+        for para in bidi.paragraphs[first..].iter().take_while(|p| p.range.start < end) {
+            shape_range(
+                face,
+                fallbacks,
+                &bidi,
+                span.font_size,
+                start.max(para.range.start)..end.min(para.range.end),
+                para.level,
+                Some(para.range.clone()),
+                &mut runs,
+            );
+        }
+        start = end;
+    }
+    let style = node.style;
+    if spans.is_empty() {
+        let (face, fallbacks) = fonts.faces(node.text, style.family, style.font_weight);
+        shape_paragraphs(face, fallbacks, &bidi, style.font_size, &mut runs);
+    }
+    place(
+        fonts,
+        (style.family, style.font_weight),
+        &bidi,
+        style.font_size,
+        room,
+        style.line_height,
+        style.line_clamp,
+        scratch,
+        runs,
+        &spans,
+        true,
+    )
+}
+
 pub(super) fn layout_lines<'a>(
     face: &Face<'_>,
     fallbacks: &[Face<'_>],
@@ -343,6 +440,37 @@ pub(super) fn layout_lines<'a>(
     let mut runs = Runs::default();
     let bidi = BidiInfo::new(text, None);
     shape_paragraphs(face, fallbacks, &bidi, px, &mut runs);
+    place(
+        &mut (face, fallbacks),
+        Default::default(),
+        &bidi,
+        px,
+        max_width,
+        height,
+        clamp,
+        scratch,
+        runs,
+        &[],
+        false,
+    )
+}
+
+fn place<'a>(
+    fonts: &mut impl Fonts,
+    base: (super::Family, u16),
+    bidi: &BidiInfo<'_>,
+    px: f32,
+    max_width: f32,
+    height: Option<f32>,
+    clamp: u32,
+    scratch: &mut Scratch<'a>,
+    runs: Runs,
+    spans: &[Span],
+    track: bool,
+) -> Result<TextLayout<'a>, Full> {
+    let text = bidi.text;
+    let span_at = |c: &Cluster| spans.partition_point(|s| s.end <= c.bytes.start);
+    let mut cells = Vec::<super::Cell>::new();
     let mut items = ScratchVec::with_capacity(scratch, runs.clusters.len())?;
     for c in &runs.clusters {
         let part = &text[c.bytes.clone()];
@@ -357,8 +485,13 @@ pub(super) fn layout_lines<'a>(
             },
         )?;
     }
+    let (face, fallbacks) = fonts.faces(text, base.0, base.1);
     let broken = break_lines(face, fallbacks, px, max_width, clamp, &mut items, true);
+    let marker = broken.suffix.map_or(0., |(glyph, count, _, step)| {
+        (count - 1) as f32 * step + face.advance(glyph) * px
+    });
     let natural = face.line_height() * px;
+    let requested = height;
     let height = height.unwrap_or(natural);
     let ascent = face.ascent() * px + (height - natural) * 0.5;
     let mut glyphs = ScratchVec::with_capacity(scratch, runs.glyphs.len() + broken.suffix.map_or(0, |s| s.1))?;
@@ -366,6 +499,7 @@ pub(super) fn layout_lines<'a>(
     let mut widest = 0.0f32;
     let mut rtl_lines = Vec::new();
     let mut reshaped = Runs::default();
+    let mut top = 0.;
     for line in 0..=broken.line {
         let rest = &items.as_slice()[first..broken.visible];
         let len = rest.partition_point(|c| c.line == line);
@@ -374,30 +508,82 @@ pub(super) fn layout_lines<'a>(
         // Breaking a joining pair changes the forms on both sides. Keep the
         // original paragraph levels even when the new line begins in digits.
         if let (Some(head), Some(tail)) = (clusters.first(), clusters.last())
-            && (head.unsafe_before || runs.clusters.get(first + len).is_some_and(|c| c.unsafe_before))
+            && (head.unsafe_before
+                || runs.clusters.get(first + len).is_some_and(|c| c.unsafe_before)
+                || (!spans.is_empty() && (head.level.is_rtl() || tail.level.is_rtl()) && broken.line > 0))
         {
             reshaped.glyphs.clear();
             reshaped.clusters.clear();
-            shape_range(
-                face,
-                fallbacks,
-                &bidi,
-                px,
-                head.bytes.start..tail.bytes.end,
-                head.base,
-                &mut reshaped,
-            );
+            let bounds = head.bytes.start..tail.bytes.end;
+            for group in clusters.chunk_by(|a, b| span_at(a) == span_at(b)) {
+                let range = group[0].bytes.start..group[group.len() - 1].bytes.end;
+                let (family, weight, size) = spans
+                    .get(span_at(&group[0]))
+                    .map_or((base.0, base.1, px), |s| (s.family, s.weight, s.px));
+                let (face, fallbacks) = fonts.faces(&text[range.clone()], family, weight);
+                shape_range(
+                    face,
+                    fallbacks,
+                    bidi,
+                    size,
+                    range,
+                    head.base,
+                    (!spans.is_empty()).then(|| bounds.clone()),
+                    &mut reshaped,
+                );
+            }
             clusters = &reshaped.clusters;
             source = &reshaped.glyphs;
         }
         let rtl = clusters.first().is_some_and(|c| c.base.is_rtl());
-        let baseline = ascent + line as f32 * height;
+        let cell_start = cells.len();
+        let (line_height, line_ascent) = if spans.is_empty() || clusters.is_empty() {
+            (height, ascent)
+        } else {
+            let mut above = 0f32;
+            let mut below = 0f32;
+            for c in clusters {
+                let span = &spans[span_at(c)];
+                above = above.max(span.ascent);
+                below = below.max(span.height - span.ascent);
+            }
+            let line_height = requested.unwrap_or(0.).max(above + below);
+            (line_height, above + (line_height - above - below) * 0.5)
+        };
+        if spans.is_empty() {
+            top = line as f32 * height;
+        }
+        let baseline = top + line_ascent;
         let trailing = trailing_width(text, clusters);
         let mut x = 0.;
         let line_start = glyphs.len();
         for i in visual_order(text, clusters) {
             let c = &clusters[i];
-            if matches!(&text[c.bytes.clone()], " " | "\t") {
+            let part = &text[c.bytes.clone()];
+            let space = matches!(part, " " | "\t");
+            if track {
+                let count = part.graphemes(true).count();
+                let from = cells.len();
+                for (j, (offset, g)) in part.grapheme_indices(true).enumerate() {
+                    let i = if c.level.is_rtl() { count - j - 1 } else { j };
+                    let start = c.bytes.start + offset;
+                    cells.push(super::Cell {
+                        start,
+                        end: start + g.len(),
+                        span: span_at(c),
+                        level: c.level.number(),
+                        glyph_end: glyphs.len() + if space { 0 } else { c.glyphs.len() },
+                        left: x + c.advance * i as f32 / count as f32,
+                        right: x + c.advance * (i + 1) as f32 / count as f32,
+                        top,
+                        bottom: top + line_height,
+                    });
+                }
+                if c.level.is_rtl() {
+                    cells[from..].reverse();
+                }
+            }
+            if space {
                 x += c.advance;
                 continue;
             }
@@ -416,7 +602,6 @@ pub(super) fn layout_lines<'a>(
         }
         let mut width = x - trailing;
         if let Some((glyph, count, _, step)) = broken.suffix.filter(|_| line == broken.line) {
-            let marker = (count - 1) as f32 * step + face.advance(glyph) * px;
             let start = if rtl { -marker } else { x };
             width += marker;
             for i in 0..count {
@@ -432,24 +617,54 @@ pub(super) fn layout_lines<'a>(
             }
             if rtl {
                 glyphs.as_mut_slice()[line_start..].rotate_right(count);
+                for cell in &mut cells[cell_start..] {
+                    cell.glyph_end += count;
+                }
+                if track {
+                    cells.insert(
+                        cell_start,
+                        super::Cell {
+                            start: text.len(),
+                            end: text.len(),
+                            glyph_end: line_start + count,
+                            span: spans.len(),
+                            level: 1,
+                            left: -marker,
+                            right: 0.,
+                            top,
+                            bottom: top + line_height,
+                        },
+                    );
+                }
             }
         }
         widest = widest.max(width);
         if rtl {
-            rtl_lines.push((line_start..glyphs.len(), x));
+            rtl_lines.push((line_start..glyphs.len(), cell_start..cells.len(), x));
         }
+        top += line_height;
         first += len;
     }
-    for (range, right) in rtl_lines {
+    for (range, bounds, right) in rtl_lines {
         for g in &mut glyphs.as_mut_slice()[range] {
             g.x += widest - right;
         }
+        for cell in &mut cells[bounds] {
+            cell.left += widest - right;
+            cell.right += widest - right;
+        }
     }
     Ok(TextLayout {
+        #[cfg(not(target_os = "none"))]
+        cells: scratch.put_slice(&cells)?,
         glyphs: glyphs.into_slice(),
         width: widest,
         min_width: broken.min_width,
-        height: (broken.line + 1) as f32 * height,
+        height: if spans.is_empty() {
+            (broken.line + 1) as f32 * height
+        } else {
+            top
+        },
         lines: broken.line + 1,
     })
 }

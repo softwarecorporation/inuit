@@ -383,6 +383,22 @@ fn place_through(
     }
 }
 
+fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>) -> impl Iterator<Item = [f32; 4]> {
+    let range = node.caret.map_or(0..0, |c| c.selection.range());
+    let (x, y) = laid.text_origin;
+    let selected = move |c: &inuit_text::Cell| !range.is_empty() && c.start < range.end && c.end > range.start;
+    let covered = selected.clone();
+    laid.text.as_ref().map_or(&[][..], |t| t.cells()).chunk_by(move |a, b| {
+        a.top == b.top && a.span == b.span && a.level == b.level && selected(a) == selected(b)
+    }).filter_map(move |run| {
+        let first = run.first().filter(|c| covered(c))?;
+        let left = round(x + first.left);
+        let top = round(y + first.top);
+        let width = round(x + run.last()?.right) - left;
+        (width > 0.).then_some([left, top, width, round(y + first.bottom) - top])
+    })
+}
+
 /// Reserves room for every placed glyph, even those whose mask turns out empty.
 /// A node can also draw one box, a focus ring, a picture and, for a field,
 /// the selection, composition underline and caret.
@@ -407,7 +423,8 @@ pub fn record_buffer<'a>(
             + usize::from(border) * ring_count_through(sides);
         let extras = box_records + usize::from(node.focus_ring)
             + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
-        total.checked_add(extras)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
+        let highlights = if laid.caret.is_some() { selections(node, laid).count().saturating_sub(1) } else { 0 };
+        total.checked_add(extras)?.checked_add(highlights)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
     }).ok_or(Full { needed: usize::MAX })?;
     // Every record is a value from the start, also the few that a frame
     // leaves unwritten because a mask turned out empty.
@@ -645,17 +662,31 @@ pub fn build_cached<'a>(
         }
         // The highlight of a selection goes under the glyphs, the caret and
         // the underline of a composition over them.
-        let caret = laid.caret.filter(|_| node.kind == Kind::Input);
+        let caret = laid.caret;
         if let Some(caret) = caret {
             let (from, to) = (round(caret.anchor_x.min(caret.x)), round(caret.anchor_x.max(caret.x)));
-            if to > from {
-                let selection = (style.color & 0xffff_ff00) | u32::from(alpha(style.color) / 4).max(1);
+            let selection = (style.color & 0xffff_ff00) | u32::from(alpha(style.color) / 4).max(1);
+            if laid.text.is_some_and(|t| !t.cells().is_empty()) {
+                for rect in selections(node, laid) { push(DrawRecord::fill(rect, clip, selection))?; }
+            } else if to > from {
                 push(DrawRecord::fill([from, round(caret.top), to - from, round(caret.bottom) - round(caret.top)], clip, selection))?;
             }
         }
         if let Some(text) = laid.text {
-            for glyph in text.glyphs {
-                let mask = masks.placed_mask(glyph, style.font_size, style.font_weight, style.family, scratch)?;
+            #[cfg(not(target_os = "none"))]
+            let mut cells = text.cells.iter().peekable();
+            for (_index, glyph) in text.glyphs.iter().enumerate() {
+                let base = (style.font_size, style.font_weight, style.family, style.color);
+                #[cfg(not(target_os = "none"))]
+                let base = {
+                    while cells.peek().is_some_and(|c| c.glyph_end <= _index) { cells.next(); }
+                    match cells.peek().and_then(|c| node.inline.get(c.span)) {
+                        Some(s) => (s.font_size, s.font_weight, s.family, s.color),
+                        None => base,
+                    }
+                };
+                let (size, weight, family, ink) = base;
+                let mask = masks.placed_mask(glyph, size, weight, family, scratch)?;
                 if mask.is_empty() {
                     continue;
                 }
@@ -664,7 +695,7 @@ pub fn build_cached<'a>(
                 let color = match node.placeholder_color {
                     Some(color) if node.muted => color,
                     _ if node.muted => (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1),
-                    _ => style.color,
+                    _ => ink,
                 };
                 push(DrawRecord {
                     op: op::BLIT,

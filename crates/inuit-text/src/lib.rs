@@ -363,6 +363,21 @@ pub struct Placed {
     pub baseline: f32,
 }
 
+/// A grapheme in visual order, including spaces. Coordinates are relative to
+/// the paragraph. A ligature shares its glyphs between several cells.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell {
+    pub start: usize,
+    pub end: usize,
+    pub glyph_end: usize,
+    pub span: usize,
+    pub level: u8,
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
 /// Text that has been laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextLayout<'a> {
@@ -378,9 +393,36 @@ pub struct TextLayout<'a> {
     pub lines: u32,
     /// The glyphs in visual order, offsets included in x and baseline.
     pub glyphs: &'a [Placed],
+    #[cfg(not(target_os = "none"))]
+    pub cells: &'a [Cell],
 }
 
 impl<'a> TextLayout<'a> {
+    pub fn cells(&self) -> &[Cell] {
+        #[cfg(not(target_os = "none"))]
+        { self.cells }
+        #[cfg(target_os = "none")]
+        { &[] }
+    }
+
+    pub fn copy_into<'b>(&self, scratch: &mut Scratch<'b>) -> Result<TextLayout<'b>, Full> {
+        Ok(TextLayout {
+            glyphs: scratch.put_slice(self.glyphs)?,
+            #[cfg(not(target_os = "none"))]
+            cells: scratch.put_slice(self.cells)?,
+            ..*self
+        })
+    }
+
+    /// The leading edge wins at a wrap, the trailing edge at paragraph end.
+    pub fn caret_at(&self, byte: usize) -> Option<(f32, f32, f32)> {
+        let cells = self.cells();
+        let current = cells.iter().find(|c| c.start <= byte && byte < c.end);
+        let cell = current.or_else(|| cells.iter().max_by_key(|c| c.end))?;
+        let left = current.is_some() == (cell.level % 2 == 0);
+        Some((if left { cell.left } else { cell.right }, cell.top, cell.bottom))
+    }
+
     /// Where the pen stands before the character that starts at byte `at` of
     /// `text`, in device pixels from the left of its line.
     ///
@@ -537,7 +579,10 @@ fn plain_lines<'a>(
             glyphs.push(scratch, Placed { glyph, fallback: 0, x: end + i as f32 * step, baseline })?;
         }
     }
-    Ok(TextLayout { width: widest, min_width, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice() })
+    Ok(TextLayout { width: widest, min_width, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice(),
+        #[cfg(not(target_os = "none"))]
+        cells: &[],
+    })
 }
 
 struct Broken {
@@ -701,6 +746,10 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32,
 
 /// Something that measures text for the layout engine.
 pub trait TextMeasurer {
+    fn measure_inline<'a>(&mut self, node: &inuit_core::Node<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        self.measure_styled(node.text, &node.style, room, scratch)
+    }
+
     /// A shaped input may have several characters per glyph, or vice versa.
     fn input_pen(&self, _node: u32, _byte: usize) -> Option<f32> { None }
 

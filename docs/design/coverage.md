@@ -201,7 +201,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L179
 | <a id="L1"></a>L1 · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | [S](../research/rune.md?plain=1#L118) | [P](../research/masonry.md?plain=1#L143) | [S](../research/gpui.md?plain=1#L132) | ? | [P](../research/fabric.md?plain=1#L48) | [S](../research/halcyon.md?plain=1#L230) | [P](../research/vercel-native.md?plain=1#L115) | ? |
 | <a id="L2"></a>L2 · Grid tracks and spanning cells | [M](../../crates/inuit-layout/src/lib.rs#L758) | [S](../research/rune.md?plain=1#L118) | ? | [S](../research/gpui.md?plain=1#L132) | ? | ? | [M](../research/halcyon.md?plain=1#L239) | [P](../research/vercel-native.md?plain=1#L115) | ? |
 | <a id="L3"></a>L3 · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [S](../research/rune.md?plain=1#L112) | [S](../research/masonry.md?plain=1#L103) | [S](../research/gpui.md?plain=1#L112) | [S](../research/gpui.md?plain=1#L208) | [S](../research/fabric.md?plain=1#L68) | [S](../research/halcyon.md?plain=1#L201) | [S](../research/vercel-native.md?plain=1#L107) | [M](../research/vercel-ui.md?plain=1#L54) |
-| <a id="L4"></a>L4 · Bidirectional paragraph layout (hosts; one selection rectangle) | [P](../../crates/inuit-text/src/shaping.rs#L251) | ? | ? | ? | [S](../research/gpui.md?plain=1#L210) | ? | ? | ? | ? |
+| <a id="L4"></a>L4 · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | ? | ? | ? | [S](../research/gpui.md?plain=1#L210) | ? | ? | ? | ? |
 | <a id="L5"></a>L5 · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L130) | [P](../research/halcyon.md?plain=1#L126) | [P](../research/vercel-native.md?plain=1#L115) | ? |
 | <a id="L6"></a>L6 · Reveal a keyed row | [S](../../crates/inuit/src/pointer.rs#L160) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="L7"></a>L7 · Intersect nested rectangular clips | [S](../../crates/inuit-layout/src/lib.rs#L989) | ? | [S](../research/masonry.md?plain=1#L31) | ? | ? | ? | [S](../research/halcyon.md?plain=1#L150) | [P](../research/vercel-native.md?plain=1#L47) | ? |
@@ -225,7 +225,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L179
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [S](../research/skia.md?plain=1#L181) | [M](../research/impeller.md?plain=1#L165) | [M](../research/rive-renderer.md?plain=1#L165) | ? | ? | [M](../research/vello-sparse-strips.md?plain=1#L20) | ? | ? |
-| [L4](#L4) · Bidirectional paragraph layout (hosts; one selection rectangle) | [P](../../crates/inuit-text/src/shaping.rs#L251) | [P](../research/skia.md?plain=1#L177) | ? | ? | ? | ? | ? | ? | [S](../research/slug.md?plain=1#L98) |
+| [L4](#L4) · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | [P](../research/skia.md?plain=1#L177) | ? | ? | ? | ? | ? | ? | [S](../research/slug.md?plain=1#L98) |
 | [L5](#L5) · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L220) | ? | ? | ? | ? |
 | [L7](#L7) · Intersect nested rectangular clips | [S](../../crates/inuit-layout/src/lib.rs#L989) | [S](../research/skia.md?plain=1#L90) | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | [S](../research/vello-sparse-strips.md?plain=1#L46) | [P](../research/supporting-crates-drawing.md?plain=1#L340) | ? |
 | [L8](#L8) · Rounded ancestor clips for descendants | [M](../../crates/inuit-scene/src/lib.rs#L176) | [S](../research/clipping.md?plain=1#L40) | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | [S](../research/vello-sparse-strips.md?plain=1#L46) | ? | ? |
@@ -235,7 +235,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L179
 | [L1](#L1) · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
 | [L2](#L2) · Grid tracks and spanning cells | [M](../../crates/inuit-layout/src/lib.rs#L758) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | ? | ? | [M](../research/supporting-crates-toolkits.md?plain=1#L107) | [S](../research/supporting-crates-toolkits.md?plain=1#L161) | [M](../research/supporting-crates-toolkits.md?plain=1#L253) | ? | ? |
-| [L4](#L4) · Bidirectional paragraph layout (hosts; one selection rectangle) | [P](../../crates/inuit-text/src/shaping.rs#L251) | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L161) | ? | ? | ? |
+| [L4](#L4) · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L161) | ? | ? | ? |
 | [L9](#L9) · Retain subtree measurements | [S](../../crates/inuit-layout/src/lib.rs#L202) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L90) | ? | ? | ? | ? |
 
 | Capability | Inuit | Core Text | DirectWrite | FreeType | cosmic-text | Swash | rustybuzz | Yoga |
@@ -502,7 +502,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L179
 | <a id="F11"></a>F11 · `textarea` or `multiline` wrapping editor | [M](../../crates/inuit-layout/src/lib.rs#L553) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F12"></a>F12 · `input type=password` or `secure` requests masked display (I11) | [S](https://github.com/softwarecorporation/inuit/blob/0e4e5cd19c75e00fcdba49f4ea8cabaef976075d/crates/inuit-crepus/src/inuit.rs#L235) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F13"></a>F13 · Plain text in the listed text tags | [S](../../crates/inuit-crepus/src/inuit.rs#L36) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F14"></a>F14 · Nested inline elements and styled runs | [M](../../crates/inuit-crepus/src/inuit.rs#L161) | ? | ? | ? | [P](../research/gpui.md?plain=1#L210) | [S](../research/fabric.md?plain=1#L60) | ? | ? | ? |
+| <a id="F14"></a>F14 · Nested inline elements and styled runs (hosts; guest draws plain text) | [P](../../crates/inuit/tests/inline.rs) | ? | ? | ? | [P](../research/gpui.md?plain=1#L210) | [S](../research/fabric.md?plain=1#L60) | ? | ? | ? |
 | <a id="F15"></a>F15 · Component tags with props (no child slots) | [P](../../crates/inuit-crepus/src/inuit.rs#L983) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F16"></a>F16 · `include` with caller scope (nonempty slot refused) | [P](../../crates/inuit-crepus/src/inuit.rs#L139-L144) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F17"></a>F17 · `embed` | [M](../../crates/inuit-crepus/src/inuit.rs#L145) | ? | ? | ? | ? | ? | ? | ? | ? |
@@ -514,7 +514,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L179
 
 | Capability | Inuit | wgpu | AccessKit | Taffy | Parley | Fontique | HarfBuzz | HarfRust |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [F14](#F14) · Nested inline elements and styled runs | [M](../../crates/inuit-crepus/src/inuit.rs#L161) | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L169) | ? | ? | ? |
+| [F14](#F14) · Nested inline elements and styled runs (hosts; guest draws plain text) | [P](../../crates/inuit/tests/inline.rs) | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L169) | ? | ? | ? |
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -662,7 +662,7 @@ After the Rover cases, items 1–6 address the [desktop, phone and guest milesto
 | 27. Assistive technology [A3](#A3) [A4](#A4) [F21](#F21) | Expose image alternatives, control relationships, range, required state and edits on each host. Screen-reader activation targets the right row after reorder. | [AccessKit](../research/supporting-crates-drawing.md?plain=1#L394), [UI Automation](../research/windows-graphics.md?plain=1#L237) |
 | 28. Multiline fields [F11](#F11) | Wrap, insert a newline, move vertically and scroll the selection and composing range into view. | [Paragraph reflow](../research/text-input.md?plain=1#L48) |
 | 29. Flex shrink [L1](#L1) [F44](#F44) | Unequal factors distribute a deficit, respect minima and remeasure affected text without overlap. | [Taffy](../research/supporting-crates-toolkits.md?plain=1#L79), [Halcyon](../research/halcyon.md?plain=1#L230) |
-| 30. Inline runs [F14](#F14) | Nested weight, family and color survive wrapping with one shared baseline and correct inline bounds. | [Parley](../research/supporting-crates-toolkits.md?plain=1#L161) |
+| 30. Inline runs [F14](#F14) | [Nested weight, family and color](../../examples/inline/paragraph.inui) share a baseline per line. [Tests](../../crates/inuit/tests/inline.rs) check wrapped bounds and disjoint selections. [Space draws the parts in source order](../../crates/inuit-abi/tests/cache.rs#L7). | [Parley](../research/supporting-crates-toolkits.md?plain=1#L161) |
 | 31. Adaptive classes [F43](#F43) | Pin the supported variant vocabulary first. Change width and theme independently, then verify precedence with hover and disabled states. | [Native themes](../research/vercel-native.md?plain=1#L123), [class resolution](../../crates/inuit-crepus/src/inuit.rs#L303) |
 | 32. Vector paths [D3](#D3) | Fill holes under both winding rules and stroke curves with joins and caps at multiple scales. | [Impeller](../research/impeller.md?plain=1#L94), [Vello](../research/vello-sparse-strips.md?plain=1#L83) |
 | 33. Grid [L2](#L2) | Resolve fixed and flexible tracks, spanning cells and intrinsic text widths at narrow and wide sizes. | [Taffy](../research/supporting-crates-toolkits.md?plain=1#L79) |

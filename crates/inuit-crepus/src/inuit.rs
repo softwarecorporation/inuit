@@ -171,14 +171,22 @@ impl Lower {
         }
 
         if TEXT_TAGS.contains(&tag) {
-            let mut parts = Vec::new();
-            for child in &element.children {
-                match child {
-                    Node::Text(text) => parts.extend(text.iter().cloned()),
-                    _ => return Err(LowerError::Unsupported(format!("an element inside a {tag}"))),
+            let mut node = if element.children.iter().any(|child| matches!(child, Node::Element(_))) {
+                let mut node = text_node(&[], &known);
+                let mut parts = Vec::new();
+                self.inline_parts(element, &json!({}), &mut parts)?;
+                node["parts"] = Value::Array(parts);
+                node
+            } else {
+                let mut parts = Vec::new();
+                for child in &element.children {
+                    match child {
+                        Node::Text(text) => parts.extend(text.iter().cloned()),
+                        _ => return Err(LowerError::Unsupported(format!("an element inside a {tag}"))),
+                    }
                 }
-            }
-            let mut node = text_node(&parts, &known);
+                text_node(&parts, &known)
+            };
             if let Some(id) = &element.id {
                 node["style"]["id"] = json!(id);
             }
@@ -486,6 +494,34 @@ impl Lower {
         self.oracle.insert(key, known.clone());
         known
     }
+
+    // Keep the outer style on the node: it may still inherit from a box or
+    // change on hover. Each part carries only the overrides inside that node.
+    fn inline_parts(&mut self, element: &Element, style: &Value, parts: &mut Vec<Value>) -> Result<(), LowerError> {
+        for child in &element.children {
+            match child {
+                Node::Text(text) => {
+                    for part in text {
+                        let mut part = text_part(part);
+                        part["style"] = style.clone();
+                        parts.push(part);
+                    }
+                }
+                Node::Element(inner) if TEXT_TAGS.contains(&inner.tag.as_str()) => {
+                    let known = self.ask(&inner.tag, &inner.classes.join(" "));
+                    let mut nested = style.clone();
+                    for field in ["fontWeight", "fontFamily", "fontSize", "foregroundColor"] {
+                        if let Some(value) = known["style"].get(field) {
+                            nested[field] = value.clone();
+                        }
+                    }
+                    self.inline_parts(inner, &nested, parts)?;
+                }
+                _ => return Err(LowerError::Unsupported(format!("an element inside a {}", element.tag))),
+            }
+        }
+        Ok(())
+    }
 }
 
 fn bound_size(class: &str) -> Option<(&str, &str)> {
@@ -509,12 +545,16 @@ fn text_node(parts: &[TextPart], known: &Value) -> Value {
             }
         }
     } else if !parts.is_empty() {
-        node["parts"] = json!(parts.iter().map(|part| match part {
-            TextPart::Literal(value) => json!({ "kind": "literal", "value": value }),
-            TextPart::Expr(value) => json!({ "kind": "expr", "value": value.trim() }),
-        }).collect::<Vec<_>>());
+        node["parts"] = Value::Array(parts.iter().map(text_part).collect());
     }
     node
+}
+
+fn text_part(part: &TextPart) -> Value {
+    match part {
+        TextPart::Literal(value) => json!({ "kind": "literal", "value": value }),
+        TextPart::Expr(value) => json!({ "kind": "expr", "value": value.trim() }),
+    }
 }
 
 fn raw_attribute<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
@@ -908,6 +948,29 @@ mod tests {
         let tree: Value = serde_json::from_str(&lower_for_inuit("button gap-3 items-center\n  span\n    \"x\"\n  spacer\n").unwrap()).unwrap();
         assert_eq!(tree["root"][0]["spacing"], 12.0, "the gap of a row with the same classes: {}", tree["root"][0]);
         assert_eq!(tree["root"][0]["alignItems"], "center");
+    }
+
+    #[test]
+    fn nested_text_keeps_bindings_and_restores_the_enclosing_style() {
+        let source = r#"p text-xl
+  "A"
+  span font-mono font-semibold text-zinc-600
+    span text-xs
+      "{title}"
+    "B"
+  "C"
+"#;
+        let tree: Value = serde_json::from_str(&lower_for_inuit(source).unwrap()).unwrap();
+        assert_eq!(tree["root"].as_array().unwrap().len(), 1);
+        let text = &tree["root"][0];
+        assert_eq!(text["kind"], "text");
+        assert_eq!(text["style"]["fontSize"], 20.0);
+        assert_eq!(text["parts"], json!([
+            {"kind":"literal","value":"A","style":{}},
+            {"kind":"expr","value":"title","style":{"fontFamily":"mono","fontWeight":600,"foregroundColor":"#52525c","fontSize":12.0}},
+            {"kind":"literal","value":"B","style":{"fontFamily":"mono","fontWeight":600,"foregroundColor":"#52525c"}},
+            {"kind":"literal","value":"C","style":{}}
+        ]));
     }
 
     #[test]

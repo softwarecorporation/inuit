@@ -104,6 +104,18 @@ pub enum Family {
     Mono,
 }
 
+/// The resolved style of a run, starting at the previous run's end or zero.
+#[cfg(not(target_os = "none"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Inline {
+    /// Exclusive UTF-8 byte offset in the node's resolved text.
+    pub end: usize,
+    pub family: Family,
+    pub font_weight: u16,
+    pub font_size: f32,
+    pub color: Color,
+}
+
 /// How a picture is placed in its box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fit {
@@ -353,6 +365,9 @@ pub struct Node<'a> {
     pub scroll: f32,
     /// The text of a text node or of an input, in the order a person reads it.
     pub text: &'a str,
+    /// Runs covering `text` in order. Empty for plain text.
+    #[cfg(not(target_os = "none"))]
+    pub inline: &'a [Inline],
     /// True when the text is an input's placeholder, which is drawn fainter.
     pub muted: bool,
     /// The colour a template gives the placeholder of an input, as
@@ -371,8 +386,7 @@ pub struct Node<'a> {
     pub key: &'a str,
     /// The key of this node and of every node above it, joined with `/`.
     pub path: &'a str,
-    /// The caret of an input that has the focus, when the context says where
-    /// it is. It is `None` for every other node.
+    /// The caret supplied by the context for a focused input or inline text.
     pub caret: Option<Caret>,
     /// The position of the parent in the screen. The root is its own parent.
     pub parent: u32,

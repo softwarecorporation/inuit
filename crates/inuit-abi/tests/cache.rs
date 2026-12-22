@@ -4,6 +4,36 @@ const KEY: &[u8] = include_bytes!("../../../examples/keycap/keycap.v7.json");
 const SELECTED: &[u8] = include_bytes!("../../../examples/keycap/selected.json");
 
 #[test]
+fn guest_draws_inline_parts_as_one_plain_string() {
+    let runs = br##"{"version":7,"root":[{"kind":"text","parts":[{"kind":"literal","value":"Ab"},{"kind":"expr","value":"x","style":{"fontSize":31,"fontWeight":700,"foregroundColor":"#ff0000"}}]}]}"##;
+    let plain = br#"{"version":7,"root":[{"kind":"text","content":"Abcd"}]}"#;
+    let context = br#"{"x":"cd"}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut scratch = vec![0; 1 << 20];
+    let mut bytes = vec![0; font.len() + 64 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+    let mut pixels = vec![0; 80 * 32 * 4];
+    let mut expected = vec![0; pixels.len()];
+    let mut req = RenderRequest {
+        view_ir: plain.as_ptr(), view_ir_len: plain.len() as u32,
+        context: context.as_ptr(), context_len: context.len() as u32,
+        font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+        width: 80., height: 32., scale: 1., pixels: expected.as_mut_ptr(), stride: 320,
+        scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+    };
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    // SAFETY: the buffers above stay live and disjoint throughout both calls.
+    assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+    assert!(report.records >= 4 && expected.iter().any(|p| *p != 0));
+    req.view_ir = runs.as_ptr();
+    req.view_ir_len = runs.len() as u32;
+    req.pixels = pixels.as_mut_ptr();
+    assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+    assert_eq!(report.warnings, 0);
+    assert!(pixels == expected);
+}
+
+#[test]
 fn changed_context_reuses_text_without_retaining_scratch() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let mut scratch = vec![0; 1 << 20];
