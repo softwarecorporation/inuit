@@ -161,7 +161,7 @@ static const char *functions[] = {
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
     "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance",
-    "inuit-edge-distance-bits", "inuit-number-make"
+    "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -282,6 +282,12 @@ enum { EDGE = 22 };
 // Kind 23 reads a number of JSON as the Rust keeps it: a mantissa, a scale and
 // a sign, and lends nothing but one word.
 enum { NUMBER = 23 };
+
+// Kind 24 divides a shortage among the children of a stack. A case gives the
+// count of children, the shortage, and for each child three words: its size,
+// its minimum and its factor. The file then gives the shortage the Rust says is
+// left and the three words of every child afterwards.
+enum { SHRINK = 24 };
 
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
@@ -1321,6 +1327,44 @@ static int same_number(Word first, Word second) {
     return first == second || (is_nan(first) && is_nan(second));
 }
 
+// Runs the cases of kind 24 and returns 1 when any of them differs.
+static int shrink_cases(Span object, Span cases, uint32_t count) {
+    Word (*shrink)(Word *, Word, Word, Word *) = load(object, functions[SHRINK]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word children, deficit;
+        memcpy(&children, take(&cases, sizeof children), sizeof children);
+        memcpy(&deficit, take(&cases, sizeof deficit), sizeof deficit);
+        if (children > 4096) fail("a case of kind 24 names too many children");
+        Word *lent = malloc(children ? children * 3 * sizeof(Word) : sizeof(Word));
+        if (!lent) fail("cannot allocate the words of the children");
+        memcpy(lent, take(&cases, children * 3 * sizeof(Word)), children * 3 * sizeof(Word));
+        Word expected_left, out = UINT64_MAX;
+        memcpy(&expected_left, take(&cases, sizeof expected_left), sizeof expected_left);
+        Word *expected = malloc(children ? children * 3 * sizeof(Word) : sizeof(Word));
+        if (!expected) fail("cannot allocate the words of the children");
+        memcpy(expected, take(&cases, children * 3 * sizeof(Word)), children * 3 * sizeof(Word));
+        Word code = shrink(lent, children, deficit, &out);
+        int same = code == 1 && same_number(out, expected_left);
+        Word word = 0;
+        for (; same && word < children * 3; ++word) same = same_number(lent[word], expected[word]);
+        if (!same && ++differed <= 4) {
+            fprintf(stderr, "inuit-layout-shrink case %u: got code %" PRIu64 " and %" PRIx64 " left, expected %" PRIx64 "; in: %" PRIu64 " children, shortage %" PRIx64,
+                    i + 1, code, out, expected_left, children, deficit);
+            // The shortage is the same, so a word of a child differs. The message names the first.
+            if (code == 1 && same_number(out, expected_left)) {
+                fprintf(stderr, "; word %" PRIu64 " of %" PRIu64 ": got %" PRIx64 ", expected %" PRIx64, word, children * 3, lent[word], expected[word]);
+            }
+            fprintf(stderr, "\n");
+        }
+        free(lent);
+        free(expected);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SHRINK, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1346,6 +1390,7 @@ int main(int argc, char **argv) {
     if (kind == PAINT) return paint_cases(read_file(argv[1]), cases, count);
     if (kind == EDGE) return edge_cases(read_file(argv[1]), cases, count);
     if (kind == NUMBER) return number_cases(read_file(argv[1]), cases, count);
+    if (kind == SHRINK) return shrink_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

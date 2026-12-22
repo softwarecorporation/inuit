@@ -1,0 +1,164 @@
+// The shrinking of the children of a stack, written in Inauguration.
+//
+// This is `shrink_children` of crates/inuit-layout/src/lib.rs, written again in
+// Inauguration so that Rust can call it through C and compare every result. A
+// stack that has more content than room freezes the children that cannot shrink
+// at their minima and divides what is left over again, in numbers of 64 bits so
+// that a large factor times a size stays finite, as the Rust does. Only the
+// sizes and the shortage are numbers of 32 bits.
+//
+// The children are lent as three words each: the size along the main axis, its
+// minimum and its factor, each as the 32 bits of a number in the low half of its
+// word. The function changes the size and the factor in place and gives the
+// shortage that is left as the 32 bits of a number in `out[0]`. It returns 1.
+
+// A number of 32 bits as a number of 64 bits, which is exact: the digits move
+// up by 29 places and the exponent changes its bias, a number below the
+// smallest one with a leading one is given one, and an infinity or a NaN keeps
+// its kind.
+fn shrink-wide(bits: Int) -> Float {
+  let sign = (bits & 0x80000000) << 32;
+  let power = (bits >> 23) & 255;
+  let digits = bits & 8388607;
+  if power == 255 {
+    return f64_from_bits(sign | 0x7ff0000000000000 | (digits << 29));
+  }
+  if power == 0 {
+    if digits == 0 {
+      return f64_from_bits(sign);
+    }
+    // The digits are moved up until the leading one is found, which takes
+    // `grown` places, so the unit of the number is 2^-149 moved down by as
+    // many. The number is then `moved` times that unit, and the biased exponent
+    // of `moved` is 1023 + 23.
+    let moved = digits;
+    let grown = 0;
+    while moved < 8388608 {
+      moved = moved << 1;
+      grown = grown + 1;
+    }
+    return f64_from_bits(sign | ((897 - grown) << 52) | ((moved & 8388607) << 29));
+  }
+  return f64_from_bits(sign | ((power + 896) << 52) | (digits << 29));
+}
+
+// `value` moved right by `shift` places, rounded to the nearest and, halfway
+// between two, away from the one whose last bit is 0, as `as f32` rounds.
+// `value` is below 2^53, so a shift of 64 places or more leaves nothing: the
+// language takes the count of a shift modulo 64, as the instruction does.
+fn shrink-rounded(value: Int, shift: Int) -> Int {
+  if shift >= 64 {
+    return 0;
+  }
+  let kept = value >> shift;
+  let halfway = (value >> (shift - 1)) & 1;
+  if halfway == 1 {
+    if (value & ((1 << (shift - 1)) - 1)) != 0 || (kept & 1) == 1 {
+      kept = kept + 1;
+    }
+  }
+  return kept;
+}
+
+// The number of 64 bits as the number of 32 bits nearest to it, and halfway
+// between two the one whose last bit is 0, as `as f32` does in the Rust. A
+// number too large gives an infinity. A NaN keeps its sign and the first bits
+// of what it carries, and is quiet.
+fn shrink-narrow(value: Float) -> Int {
+  let bits = value.to_bits();
+  let sign = (bits >> 32) & 0x80000000;
+  let power = (bits >> 52) & 2047;
+  let digits = bits & 4503599627370495;
+  if power == 2047 {
+    if digits == 0 {
+      return sign | 0x7f800000;
+    }
+    return sign | 0x7f800000 | ((digits >> 29) & 8388607) | 4194304;
+  }
+  if digits == 0 && power == 0 {
+    return sign;
+  }
+  // The power of two of the value, counted as the exponent of a number of 32 bits, before anything is rounded.
+  let exponent = power - 896;
+  if exponent >= 255 {
+    return sign | 0x7f800000;
+  }
+  if exponent <= 0 {
+    // A number below the smallest one with a leading one has the unit 2^-149, and its digits are counted from there.
+    let kept = shrink-rounded(4503599627370496 | digits, 926 - power);
+    if kept == 8388608 {
+      return sign | 8388608;
+    }
+    return sign | kept;
+  }
+  let kept = shrink-rounded(4503599627370496 | digits, 29);
+  if kept == 16777216 {
+    kept = 8388608;
+    exponent = exponent + 1;
+  }
+  if exponent >= 255 {
+    return sign | 0x7f800000;
+  }
+  return sign | (exponent << 23) | (kept & 8388607);
+}
+
+// The weight of the child at `at`: its size times its factor, in numbers of 64 bits.
+fn shrink-weight(children: Int, at: Int) -> Float {
+  let main-bits = children[at * 3];
+  let factor-bits = children[at * 3 + 2];
+  return shrink-wide(main-bits) * shrink-wide(factor-bits);
+}
+
+// Freezes at their minima the children that cannot give up their share, and
+// divides the shortage among the others again, until a child freezes. Returns 1
+// with the shortage that is left in `out[0]`.
+fn inuit-layout-shrink(children: Int, count: Int, deficit-bits: Int, out: Int) -> Int {
+  let deficit = f32_from_bits(deficit-bits);
+  let zero = f64_from_bits(0);
+  let done = 0;
+  while done == 0 {
+    let total = zero;
+    let i = 0;
+    while i < count {
+      total = total + shrink-weight(children, i);
+      i = i + 1;
+    }
+    if total == zero {
+      out[0] = deficit.to_bits();
+      done = 1;
+    } else {
+      let fraction = shrink-wide(deficit.to_bits()) / total;
+      let frozen = 0;
+      let i = 0;
+      while i < count {
+        let factor-bits = children[i * 3 + 2];
+        if shrink-wide(factor-bits) > zero {
+          let main-bits = children[i * 3];
+          let least-bits = children[i * 3 + 1];
+          let main = f32_from_bits(main-bits);
+          let least = f32_from_bits(least-bits);
+          // A child whose share is all of its room, or more, is frozen at its minimum.
+          if fraction * shrink-weight(children, i) >= shrink-wide((main - least).to_bits()) {
+            deficit = deficit - (main - least);
+            children[i * 3] = least-bits;
+            children[i * 3 + 2] = 0;
+            frozen = 1;
+          }
+        }
+        i = i + 1;
+      }
+      if frozen == 0 {
+        let i = 0;
+        while i < count {
+          let less = shrink-narrow(fraction * shrink-weight(children, i));
+          let main-bits = children[i * 3];
+          children[i * 3] = (f32_from_bits(main-bits) - f32_from_bits(less)).to_bits();
+          i = i + 1;
+        }
+        out[0] = 0;
+        done = 1;
+      }
+    }
+  }
+  return 1;
+}

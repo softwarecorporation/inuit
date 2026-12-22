@@ -1837,6 +1837,44 @@ medians moved by 4 µs from one run to the next. The arena alone made no
 difference that those runs could see. The painter is not in these figures: it
 draws through the Rust on a desktop.
 
+### The shrinking of the children of a stack moved
+
+A stack that holds more than its room freezes at their minima the children that
+cannot give up their share of the shortage, and divides what is left over among
+the others again. `shrink_children` of
+[`inuit-layout`](../../crates/inuit-layout/src/lib.rs) does this in numbers of 64
+bits, so that a large factor times a size stays finite, and keeps the sizes as
+numbers of 32 bits. It is written again in
+[`inaug/shrink.in`](../../inaug/shrink.in).
+
+`inuit-layout-shrink` takes the children as `count` triples of words: the size
+of a child along the main axis, its minimum and its factor, each as the 32 bits
+of a number in the low half of its word. It changes the size and the factor in
+place, writes the shortage that is left to a word and returns 1. The compiler
+at `60f62d6d` keeps every number of 32 bits as 64 bits in a register of whole
+numbers, so the function makes one of a number of 64 bits and back with the
+bits alone, as `shrink-wide` and `shrink-narrow` do. `shrink-narrow` rounds to
+the nearest and, halfway between two, to the one whose last bit is 0, as
+`as f32` does.
+
+[`crates/inuit-layout/tests/inauguration-shrink.rs`](../../crates/inuit-layout/tests/inauguration-shrink.rs)
+calls it through C on the same children and the same shortage as the Rust,
+over the cases of
+[`common/shrink.rs`](../../crates/inuit-layout/tests/common/shrink.rs): every
+list of at most three children from four sizes, three minima and three
+factors, with four shortages, and 240,000 patterns of bits from a fixed seed.
+Every size, every factor and the shortage that is left are the same as the
+Rust gives, a NaN being the same as any NaN: 240,576 cases.
+
+In the code of the guest, where the compiler computes a number of 64 bits in
+software,
+[`inauguration-shrink-guest.rs`](../../crates/inuit-abi/tests/inauguration-shrink-guest.rs)
+compares 6,576 cases the same way and finds none that differs.
+
+When the build has linked the library, `inuit-layout` writes the three words of
+every child into its arena and calls the function. When the arena has no room
+for them, the Rust shrinks the children.
+
 ### Inuit draws through the parts that pass in both places
 
 Five parts are written with whole numbers alone and pass in the code of the

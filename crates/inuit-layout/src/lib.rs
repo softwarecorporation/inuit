@@ -359,6 +359,35 @@ fn shrink_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut deficit: f
     }
 }
 
+/// Freezes children at their minima and divides the remaining shortage again,
+/// through Inauguration when the build has linked `inaug/shrink.in` and the
+/// arena has room for the words of the children, and through the Rust otherwise.
+/// The Rust function above stays as it is, as the measure of the part written
+/// in Inauguration.
+fn shrink_children_through(scratch: &mut Scratch<'_>, plan: &mut [Child], limits: &mut [(f32, f32)], deficit: f32) -> f32 {
+    let Some(inaug) = inuit_inaug::shrink() else {
+        return shrink_children(plan, limits, deficit);
+    };
+    let Some(mut words) = plan.len().checked_mul(3).and_then(|words| scratch.reserve::<usize>(words).ok()) else {
+        return shrink_children(plan, limits, deficit);
+    };
+    // Every child is lent as three words: its size, its minimum and its factor.
+    for (at, (child, (least, factor))) in plan.iter().zip(limits.iter()).enumerate() {
+        words[3 * at].write(child.main.to_bits() as usize);
+        words[3 * at + 1].write(least.to_bits() as usize);
+        words[3 * at + 2].write(factor.to_bits() as usize);
+    }
+    let Some(left) = inaug.shrink_of(&mut words, plan.len(), deficit) else {
+        return shrink_children(plan, limits, deficit);
+    };
+    for (at, (child, (_, factor))) in plan.iter_mut().zip(limits.iter_mut()).enumerate() {
+        let (main, _, shrunk) = inaug.child(&words, at);
+        child.main = f32::from_bits(main);
+        *factor = f32::from_bits(shrunk);
+    }
+    left
+}
+
 struct Placer<'p, 'a, T: TextMeasurer> {
     screen: &'p Screen<'p>,
     nodes: &'p mut [LayoutNode<'a>],
@@ -1168,7 +1197,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         *slot = (min, s.flex_shrink);
                     }
                 }
-                let deficit = shrink_children(plan, sizes, -left);
+                let deficit = shrink_children_through(scratch, plan, sizes, -left);
                 continues = row && deficit > 0.01 && plan.iter().any(|item| self.node(item.index).is_some_and(|n| n.kind == Kind::Text));
             }
         }
