@@ -1474,8 +1474,19 @@ the test prints one line and passes. The port had one fault: a NaN was taken
 for a coverage of 255, where the Rust gives 0. A port that takes two steps of
 Newton's method instead of three fails on its first distance.
 
+**In the code of the guest.**
+[`inauguration-paint-guest.rs`](../../crates/inuit-abi/tests/inauguration-paint-guest.rs)
+in `inuit-abi` compares the same cases as the compiler writes them for
+`x86_64-unknown-none`. The harness reads a case of this piece in its kind 21. A
+case with zeros of different signs among its numbers is left out, since the
+Rust does not say which of them `max` and `min` give. One case in ten of those
+drawn from the seed is read. All 621,391 cases run in the code of the guest
+under QEMU with no difference. So the two functions of the painter run in a
+guest without a graphics processor, as whole numbers.
+
 ```sh
 cargo test -p inuit-soft --test inauguration-paint -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-paint-guest -j 2 -- --nocapture
 ```
 
 ### What Inauguration could not do
