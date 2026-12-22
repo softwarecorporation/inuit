@@ -1,4 +1,4 @@
-use inuit::{Frame, Host};
+use inuit::{BorrowedHost, Frame, Host};
 use inuit_scene::op;
 
 const SANS: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
@@ -37,6 +37,79 @@ fn installed_times_matches_a_times_only_host() {
         return;
     };
     compare_families(&times);
+}
+
+#[test]
+fn static_serif_uses_its_bold_face_or_regular_fallback() {
+    compare_serif_weights(SANS, None);
+    compare_serif_weights(SANS, Some(BOLD));
+}
+
+#[test]
+fn variable_serif_ignores_a_separate_bold_face() {
+    compare_serif_weights(SERIF, None);
+    compare_serif_weights(SERIF, Some(BOLD));
+}
+
+#[test]
+fn installed_georgia_matches_a_georgia_only_host() {
+    let (Ok(regular), Ok(bold)) = (
+        std::fs::read("/System/Library/Fonts/Supplemental/Georgia.ttf"),
+        std::fs::read("/System/Library/Fonts/Supplemental/Georgia Bold.ttf"),
+    ) else {
+        eprintln!("Skipping Georgia: regular or bold font not installed");
+        return;
+    };
+    compare_serif_weights(&regular, None);
+    compare_serif_weights(&regular, Some(&bold));
+}
+
+fn compare_serif_weights(regular: &[u8], bold: Option<&[u8]>) {
+    let source = r#"vstack
+  span font-serif text-[24px] w-[54px]
+    "AViiii"
+  span font-serif font-bold text-[24px] w-[54px]
+    "AViiii"
+  p font-serif text-[24px]
+    "AViiii"
+    span font-bold
+      "AViiii"
+"#;
+    let ir = inuit_crepus::lower_for_inuit(source).unwrap();
+    let single = inuit_crepus::lower_for_inuit(&source.replace("font-serif", "font-sans")).unwrap();
+    let check = |host: &mut BorrowedHost<'_>, reference: &mut BorrowedHost<'_>| {
+        let expected = reference
+            .frame(single.as_bytes(), b"{}", 400., 240., 1.)
+            .unwrap();
+        let frame = host.frame(ir.as_bytes(), b"{}", 400., 240., 1.).unwrap();
+        let texts: Vec<_> = frame.layout.nodes.iter().filter_map(|n| n.text).collect();
+        let expected_texts: Vec<_> = expected.layout.nodes.iter().filter_map(|n| n.text).collect();
+        assert_eq!(texts.len(), 3);
+        assert_eq!(texts, expected_texts);
+        let actual = masks(&frame);
+        assert!(!actual.is_empty());
+        assert_eq!(actual, masks(&expected));
+        actual
+    };
+    for owned in [false, true] {
+        // Keep sans bold distinct from both static serif fixtures.
+        let mut host = BorrowedHost::from_font(BOLD, 0).unwrap();
+        host.borrow_bold_font(SERIF, 0).unwrap();
+        host.borrow_serif_font(regular, 0).unwrap();
+        let mut reference = BorrowedHost::from_font(regular, 0).unwrap();
+        let before = check(&mut host, &mut reference);
+        assert_eq!(before, check(&mut host, &mut reference));
+        if let Some(bold) = bold {
+            if owned {
+                host.set_serif_bold_font(bold.to_vec(), 0).unwrap();
+            } else {
+                host.borrow_serif_bold_font(bold, 0).unwrap();
+            }
+            reference.borrow_bold_font(bold, 0).unwrap();
+        }
+        let after = check(&mut host, &mut reference);
+        assert_eq!(after, check(&mut host, &mut reference));
+    }
 }
 
 #[test]

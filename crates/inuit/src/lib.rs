@@ -114,6 +114,7 @@ pub struct BorrowedHost<'f> {
     /// The font of the monospace family, when one was given.
     mono: Option<Font<'f>>,
     serif: Option<Font<'f>>,
+    serif_bold: Option<Font<'f>>,
     atlas: Atlas<'f>,
     tried_emoji: bool,
     /// Pictures read from files, each with the name it was asked for by.
@@ -368,7 +369,7 @@ impl<'f> Font<'f> {
         }
         // A variable font gives each weight its own face. A collection of
         // plain faces gives a bold face to the heavier weights.
-        let bold = bucket >= 600;
+        let bold = bucket >= inuit_text::BOLD_FROM;
         let index = self.upright.iter().find(|(_, is)| *is == bold).or(self.upright.first()).map_or(self.index, |(index, _)| *index);
         let fallback = Face::new(self.data, index, 400).expect("the font was readable when the host was made");
         let face = Face::new(self.data, index, bucket).unwrap_or(fallback);
@@ -947,6 +948,7 @@ impl<'f> BorrowedHost<'f> {
             bold: None,
             mono: None,
             serif: None,
+            serif_bold: None,
             pictures: Vec::new(),
             picture_scale: 1.0,
             folder: std::path::PathBuf::from("."),
@@ -1003,13 +1005,28 @@ impl<'f> BorrowedHost<'f> {
         self.keep(font, |host, font| host.borrow_serif_font(font, index))
     }
 
-    /// Borrow a serif face for the lifetime of the host. The atlas uses the
-    /// exact collection index for every weight, varying the weight axis if present.
+    /// Borrow a serif face for the lifetime of the host. A variable face
+    /// supplies every weight, even when a separate bold face is registered.
     pub fn borrow_serif_font(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
         let serif = Font::exact(font, index)?;
         self.atlas.set_serif_font(font, index)
             .map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
         self.serif = Some(serif);
+        self.shaped.clear();
+        Ok(())
+    }
+
+    /// Supply a bold companion for a static serif face at [`inuit_text::BOLD_FROM`] and above.
+    pub fn set_serif_bold_font(&mut self, font: Vec<u8>, index: u32) -> Result<(), String> {
+        self.keep(font, |host, font| host.borrow_serif_bold_font(font, index))
+    }
+
+    /// Borrow the bold companion instead of transferring its bytes to the host.
+    pub fn borrow_serif_bold_font(&mut self, font: &'f [u8], index: u32) -> Result<(), String> {
+        let bold = Font::exact(font, index)?;
+        self.atlas.set_serif_bold_font(font, index)
+            .map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
+        self.serif_bold = Some(bold);
         self.shaped.clear();
         Ok(())
     }
@@ -1081,6 +1098,7 @@ impl<'f> BorrowedHost<'f> {
             bold: self.bold.as_mut(),
             mono: self.mono.as_mut(),
             serif: self.serif.as_mut(),
+            serif_bold: self.serif_bold.as_mut(),
             atlas: &mut self.atlas,
             tried_emoji: &mut self.tried_emoji,
             owned: &mut self.owned,
@@ -1264,6 +1282,7 @@ struct Measurer<'h, 'f> {
     bold: Option<&'h mut Font<'f>>,
     mono: Option<&'h mut Font<'f>>,
     serif: Option<&'h mut Font<'f>>,
+    serif_bold: Option<&'h mut Font<'f>>,
     atlas: &'h mut Atlas<'f>,
     tried_emoji: &'h mut bool,
     owned: &'h mut Vec<FontBytes>,
@@ -2319,7 +2338,7 @@ impl<'f> Measurer<'_, 'f> {
     /// its lines for this room, which are copied when it has them and broken
     /// now when it has none.
     fn laid<'a>(&mut self, text: &str, family: Family, weight: u16, px: f32, room: f32, height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
+        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.serif_bold.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
         if changed {
             self.shaped.clear();
         }
@@ -2346,7 +2365,7 @@ impl<'f> Measurer<'_, 'f> {
 
 impl Fonts for Measurer<'_, '_> {
     fn faces(&mut self, text: &str, family: Family, weight: u16) -> (&Face<'_>, &[Face<'_>]) {
-        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
+        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.serif_bold.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
         // A fallback that was just added makes every shaping kept before it wrong.
         if changed {
             self.shaped.clear();
@@ -2367,12 +2386,16 @@ impl<'f> Measurer<'_, 'f> {
         bold: Option<&'h mut Font<'f>>,
         mono: Option<&'h mut Font<'f>>,
         serif: Option<&'h mut Font<'f>>,
+        serif_bold: Option<&'h mut Font<'f>>,
         atlas: &'h mut Atlas<'f>,
         tried_emoji: &'h mut bool,
         owned: &'h mut Vec<FontBytes>,
     ) -> (&'h Face<'f>, &'h [Face<'f>], bool) {
         let bucket = weight.clamp(100, 900);
         let font = match (family, serif) {
+            (Family::Serif, Some(font)) if bucket >= inuit_text::BOLD_FROM && !font.variable => {
+                serif_bold.unwrap_or(font)
+            }
             (Family::Serif, Some(font)) => font,
             (Family::Mono, _) => mono.unwrap_or(&mut *sans),
             _ if bucket >= inuit_text::BOLD_FROM && !sans.variable => {

@@ -49,6 +49,7 @@ fn unregistered_serif_uses_sans_including_its_static_bold() {
 fn registered_serif_uses_its_own_weight_before_sans_bold() {
     let mut atlas = Atlas::with_fonts(REGULAR, 0, Some((BOLD, 0)), Some((MONO, 0)), 256);
     atlas.set_serif_font(VARIABLE, 0).unwrap();
+    atlas.set_serif_bold_font(BOLD, 0).unwrap();
     for weight in [400, 600, 700] {
         let glyph = Face::new(VARIABLE, 0, weight).unwrap().glyph('I');
         matches_direct(&mut atlas, VARIABLE, glyph, weight, Family::Serif);
@@ -61,6 +62,50 @@ fn registered_serif_uses_its_own_weight_before_sans_bold() {
         let glyph = Face::new(data, 0, weight).unwrap().glyph('I');
         matches_direct(&mut atlas, data, glyph, weight, family);
     }
+}
+
+#[test]
+fn static_serif_uses_its_bold_at_600_and_never_falls_back_to_sans_bold() {
+    let mut atlas = Atlas::with_fonts(REGULAR, 0, Some((BOLD, 0)), None, 256);
+    atlas.set_serif_font(REGULAR, 0).unwrap();
+    let regular = Face::new(REGULAR, 0, 700).unwrap().glyph('I');
+    matches_direct(&mut atlas, REGULAR, regular, 700, Family::Serif);
+
+    atlas.set_serif_bold_font(BOLD, 0).unwrap();
+    assert!(atlas.pages().is_empty());
+    for (weight, data) in [(599, REGULAR), (600, BOLD), (700, BOLD)] {
+        let glyph = Face::new(data, 0, weight).unwrap().glyph('I');
+        matches_direct(&mut atlas, data, glyph, weight, Family::Serif);
+    }
+}
+
+#[test]
+fn invalid_serif_bold_replacement_keeps_the_installed_font_and_cache() {
+    let mut atlas = Atlas::new(REGULAR, 0, 256);
+    atlas.set_serif_font(REGULAR, 0).unwrap();
+    atlas.set_serif_bold_font(BOLD, 0).unwrap();
+    let glyph = Face::new(BOLD, 0, 700).unwrap().glyph('I');
+    matches_direct(&mut atlas, BOLD, glyph, 700, Family::Serif);
+    for (data, index) in [(b"not a font".as_slice(), 0), (REGULAR, u32::MAX)] {
+        let pages = atlas.pages().to_vec();
+        assert_eq!(
+            atlas.set_serif_bold_font(data, index),
+            Err(FontError::BadFont)
+        );
+        assert_eq!(atlas.pages(), pages);
+        matches_direct(&mut atlas, BOLD, glyph, 700, Family::Serif);
+    }
+}
+
+#[test]
+fn changing_family_fonts_keeps_static_serif_bold_registered() {
+    let mut atlas = Atlas::new(REGULAR, 0, 256);
+    atlas.set_serif_font(REGULAR, 0).unwrap();
+    atlas.set_serif_bold_font(BOLD, 0).unwrap();
+    let glyph = Face::new(BOLD, 0, 700).unwrap().glyph('I');
+    matches_direct(&mut atlas, BOLD, glyph, 700, Family::Serif);
+    atlas.set_family_fonts(None, Some((MONO, 0)));
+    matches_direct(&mut atlas, BOLD, glyph, 700, Family::Serif);
 }
 
 #[test]

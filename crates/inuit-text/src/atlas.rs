@@ -55,6 +55,8 @@ pub struct Atlas<'f> {
     mono: Option<(&'f [u8], u32)>,
     /// The serif font and the face of it, when one was given.
     serif: Option<(&'f [u8], u32)>,
+    serif_variable: bool,
+    serif_bold: Option<(&'f [u8], u32)>,
     /// A face for each family and weight asked for so far.
     faces: Vec<(Family, u16, Face<'f>)>,
     fallbacks: Vec<(&'f [u8], u32)>,
@@ -99,6 +101,8 @@ impl<'f> Atlas<'f> {
             sans_variable: Face::new(data, index, 400).is_ok_and(|face| face.is_variable()),
             mono,
             serif: None,
+            serif_variable: false,
+            serif_bold: None,
             faces: Vec::new(),
             fallbacks: Vec::new(),
             fallback_faces: BTreeMap::new(),
@@ -111,6 +115,8 @@ impl<'f> Atlas<'f> {
         let mut next = Self::with_fonts(self.sans.0, self.sans.1, bold, mono, self.size);
         next.revision = self.revision;
         next.serif = self.serif;
+        next.serif_variable = self.serif_variable;
+        next.serif_bold = self.serif_bold;
         next.fallbacks = core::mem::take(&mut self.fallbacks);
         *self = next;
     }
@@ -123,8 +129,16 @@ impl<'f> Atlas<'f> {
     /// invalid font or face index returns [`FontError::BadFont`] without
     /// changing the atlas.
     pub fn set_serif_font(&mut self, data: &'f [u8], index: u32) -> Result<(), FontError> {
-        Face::new(data, index, 400)?;
+        self.serif_variable = Face::new(data, index, 400)?.is_variable();
         self.serif = Some((data, index));
+        self.set_family_fonts(self.bold, self.mono);
+        Ok(())
+    }
+
+    /// Use this face at [`BOLD_FROM`] and above when the registered serif is static.
+    pub fn set_serif_bold_font(&mut self, data: &'f [u8], index: u32) -> Result<(), FontError> {
+        Face::new(data, index, BOLD_FROM)?;
+        self.serif_bold = Some((data, index));
         self.set_family_fonts(self.bold, self.mono);
         Ok(())
     }
@@ -184,6 +198,9 @@ impl<'f> Atlas<'f> {
     /// The font file and the face of it that draws a family at a weight.
     fn font_of(&self, family: Family, weight: u16) -> (&'f [u8], u32) {
         if family == Family::Serif && let Some(font) = self.serif {
+            if weight >= BOLD_FROM && !self.serif_variable {
+                return self.serif_bold.unwrap_or(font);
+            }
             return font;
         }
         match family {

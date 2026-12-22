@@ -891,8 +891,10 @@ it needs.
    weight a text asks for. A host gives a sans font and can add a static bold
    file for it, a serif face and a monospace face. The shaping cache keys on
    the family as well as the size and weight. Registering a serif face clears
-   old shapes and masks but keeps the fallback order. A serif run uses the
-   registered face at every weight, or the sans family if none was supplied.
+   old shapes and masks but keeps the fallback order. For a static serif,
+   shaping and the atlas use its optional bold companion at weights of 600
+   and above. Otherwise the registered serif supplies every weight. Without
+   a regular serif, both use the sans family.
    The host can append fallback faces with `Host::add_fallback`
    or repeated `--fallback <file>` options to `render` and `window`. The list
    starts empty. On macOS `system_fallbacks()` tries Apple Symbols for keyboard
