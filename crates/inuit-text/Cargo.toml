@@ -6,13 +6,21 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+harfrust = { version = "0.12", optional = true, default-features = false, features = ["libm"] }
+unicode-bidi = { version = "0.3.18", optional = true, default-features = false, features = ["hardcoded-data"] }
+unicode-script = { version = "0.5.9", optional = true, default-features = false }
+unicode-segmentation = { version = "1.14", optional = true, default-features = false }
 inuit-image = { path = "../inuit-image", optional = true }
 ttf-parser = { version = "0.25.1", default-features = false, features = ["no-std-float", "variable-fonts", "opentype-layout"] }
 
 [features]
 # An atlas of glyph masks that grows with `alloc`. A host uses it. A guest
 # brings masks that were made beforehand.
-atlas = ["dep:inuit-image"]
+atlas = ["dep:inuit-image", "shaping"]
+shaping = ["dep:harfrust", "dep:unicode-bidi", "dep:unicode-script", "dep:unicode-segmentation"]
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [dependencies.inuit-core]
 path = "../inuit-core"

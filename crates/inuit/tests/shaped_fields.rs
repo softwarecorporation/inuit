@@ -1,0 +1,78 @@
+use inuit::{Fields, Host};
+use inuit_core::edit::Move;
+use inuit_window::{Input, Key};
+use serde_json::json;
+
+const IR: &[u8] =
+    br#"{"version":7,"root":[{"kind":"input","bind":"query","style":{"fontSize":32,"width":240,"height":60}}]}"#;
+
+fn tap_and_step(font: &[u8], text: &str, from_right: bool, byte: usize, next: usize) {
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    let mut fields = Fields::new();
+    let mut context = json!({"query":text});
+    let data = context.to_string();
+    let frame = host.frame(IR, data.as_bytes(), 240., 60., 1.).unwrap();
+    let input = frame.layout.nodes[1];
+    let laid = input.text.unwrap();
+    let x = if from_right {
+        let edge = input.rect.x + input.rect.w - frame.screen.nodes[1].style.padding.right;
+        assert!((input.text_origin.0 + laid.width - edge).abs() < 0.01);
+        input.text_origin.0 + laid.glyphs[1].x - 1.
+    } else {
+        input.text_origin.0 + 1.
+    };
+    assert!(fields.focus(&frame, x, 20.));
+    fields.bind(&mut context);
+    assert_eq!(context["inuit"]["fields"]["#0"]["caret"], byte);
+    let to = if from_right { Move::Backward } else { Move::Forward };
+    fields.apply(&Input::Key(Key::Move { to, extend: true })).unwrap();
+    fields.bind(&mut context);
+    let selection = &context["inuit"]["fields"]["#0"];
+    assert_eq!(selection["anchor"], byte);
+    assert_eq!(selection["caret"], next);
+    let data = context.to_string();
+    let frame = host.frame(IR, data.as_bytes(), 240., 60., 1.).unwrap();
+    let node = frame.layout.nodes[1];
+    let caret = node.caret.unwrap();
+    assert_eq!(caret.x < caret.anchor_x, from_right);
+    let expected = if from_right {
+        0.
+    } else {
+        node.text.unwrap().glyphs.last().unwrap().x
+    };
+    assert!((caret.x - node.text_origin.0 - expected).abs() < 0.01);
+}
+
+#[test]
+fn left_moves_from_bet_to_the_end() {
+    let Ok(font) = std::fs::read("/System/Library/Fonts/SFHebrew.ttf") else {
+        eprintln!("Skipping Hebrew: SFHebrew.ttf not installed");
+        return;
+    };
+    tap_and_step(&font, "אב", true, 2, 4);
+}
+
+#[test]
+fn right_moves_over_the_base_and_its_acute() {
+    tap_and_step(
+        include_bytes!("../../../examples/fonts/Geist-Regular.ttf"),
+        "a\u{301}b",
+        false,
+        0,
+        3,
+    );
+}
+
+#[test]
+fn tapping_inside_the_ligature_selects_the_second_letter() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    let mut fields = Fields::new();
+    let frame = host.frame(IR, br#"{"query":"fi"}"#, 240., 60., 1.).unwrap();
+    let input = frame.layout.nodes[1];
+    let line = input.text.unwrap();
+    assert_eq!(line.glyphs.len(), 1);
+    assert!(fields.focus(&frame, input.text_origin.0 + line.width * 0.5, 20.));
+    let change = fields.apply(&Input::Text("!".into())).unwrap().unwrap();
+    assert_eq!(change.value, "f!i");
+}

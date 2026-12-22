@@ -390,8 +390,27 @@ once. For example, add `--fallback "/System/Library/Fonts/Apple Symbols.ttf"`
 on macOS to draw ⌘⌥⌃⎋⏎ with Geist. The text's own font comes first. For a
 missing non-space character the first fallback that has it supplies both the
 outline and the advance, so line breaks account for its width. If none has it,
-Inuit keeps the main font's missing glyph. Shaping is plain: pair kerning
-within a face, no ligatures or mark positioning.
+Inuit keeps the main font's missing glyph. A host prefers one face that covers
+the whole grapheme, so a combining mark and its base use the same tables.
+
+The `atlas` feature enables `inuit-text/shaping`. HarfRust applies the font's
+default horizontal OpenType substitutions and positioning, including Arabic
+joining, Indic reordering, marks, ligatures and kerning. `unicode-bidi` resolves
+paragraph levels before wrapping and orders clusters on each line. A paragraph
+starting in Hebrew or Arabic starts at the right. Supply a font for the script:
+see [five examples compared with HarfBuzz](examples/shaping/README.md).
+There is no vertical layout or language-specific feature selection.
+
+Host fields use UTF-8 positions. Arrows follow visual grapheme order. Taps on
+shaped text keep a mark with its base and split a ligature's advance evenly
+between its letters. A selection across directions still draws one rectangle,
+even when the selected letters occupy separate parts of the line.
+
+Space builds without `atlas` or `shaping`. Its text and the `SingleFace`
+guest measurer map characters and apply pair kerning in source order. Arabic
+therefore reads correctly on a host with an Arabic font, **not yet in Space**.
+HarfRust builds without `std` but needs a global allocator. The guest needs
+a shaper and bidi resolver that work entirely in memory the caller lends.
 
 A program calls `host.add_fallback(bytes, index)?` in preference order. To
 use the readable fonts Inuit finds on macOS, opt in at host setup:

@@ -170,6 +170,7 @@ impl<'f> Font<'f> {
 
 /// One frame of a screen.
 pub struct Frame<'a> {
+    input_stops: Vec<(u32, Vec<inuit_text::shaping::Stop>)>,
     pub screen: Screen<'a>,
     pub layout: Layout<'a>,
     pub records: &'a [DrawRecord],
@@ -781,6 +782,7 @@ impl<'f> BorrowedHost<'f> {
             self.picture_scale = scale;
         }
         let mut measurer = Measurer {
+            input_stops: Vec::new(),
             sans: &mut self.sans,
             bold: self.bold.as_mut(),
             mono: self.mono.as_mut(),
@@ -792,6 +794,17 @@ impl<'f> BorrowedHost<'f> {
             held: screen.images,
             folder: &self.folder,
         };
+        // Retained layout stores only drawable glyphs. Rebuild the small
+        // field maps even on cache hits, for both clicks and caret placement.
+        let mut runs = inuit_text::shaping::Runs::default();
+        for (index, node) in screen.nodes.iter().enumerate() {
+            if node.kind != Kind::Input || node.muted || node.text.is_empty() { continue; }
+            let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight);
+            inuit_text::shaping::shape(face, fallbacks, node.text, node.style.font_size, &mut runs);
+            if !node.text.is_ascii() || runs.clusters.len() != node.text.len() {
+                measurer.input_stops.push((index as u32, inuit_text::shaping::stops(node.text, &runs)));
+            }
+        }
         let layout = if let Some(cache) = cache.as_deref_mut() {
             cache.prepare(&screen, width, height);
             let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
@@ -802,6 +815,7 @@ impl<'f> BorrowedHost<'f> {
         } else {
             inuit_layout::layout(&screen, width * scale, height * scale, &mut measurer, scratch)?
         };
+        let input_stops = measurer.input_stops;
         let records = inuit_scene::record_buffer(&screen, &layout, scratch)?;
         let mut images = pages(screen.images, &self.pictures);
         let mut pictures = Pictures { held: screen.images, read: &self.pictures };
@@ -839,7 +853,7 @@ impl<'f> BorrowedHost<'f> {
             .map(|page| MaskPage { width: page.width, height: page.height, pixels: page.data.as_slice() })
             .collect();
         let marks = self.atlas.pages().iter().map(|page| page.mark).collect();
-        Ok(Frame { screen, layout, records, pages, marks, images })
+        Ok(Frame { screen, layout, records, pages, marks, images, input_stops })
     }
 }
 
@@ -947,6 +961,7 @@ fn unbase64(text: &str) -> Vec<u8> {
 /// The part of a host that measures text. It is separate so that it can be
 /// lent to the layout engine while the arena is lent too.
 struct Measurer<'h, 'f> {
+    input_stops: Vec<(u32, Vec<inuit_text::shaping::Stop>)>,
     sans: &'h mut Font<'f>,
     bold: Option<&'h mut Font<'f>>,
     mono: Option<&'h mut Font<'f>>,
@@ -965,6 +980,11 @@ thread_local! {
 }
 
 impl TextMeasurer for Measurer<'_, '_> {
+    fn input_pen(&self, node: u32, byte: usize) -> Option<f32> {
+        let (_, stops) = self.input_stops.iter().find(|(id, _)| *id == node)?;
+        stops.iter().rev().find(|stop| stop.byte <= byte).map(|stop| stop.x)
+    }
+
     fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         let (face, fallbacks) = self.faces(text, style.family, style.font_weight);
         inuit_text::layout_styled(face, fallbacks, text, style, room, scratch)

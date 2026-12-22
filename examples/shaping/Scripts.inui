@@ -1,0 +1,15 @@
+div bg-[#faf8f2] p-8 gap-4
+  span text-[20px] text-[#50665d]
+    "Arabic   /   Hebrew   /   Devanagari   /   Thai   /   Latin"
+  span text-[54px] text-[#183c35]
+    "سَلَام"
+  span text-[54px] text-[#183c35]
+    "שָׁלוֹם"
+  span text-[54px] text-[#183c35]
+    "शक्ति"
+  span text-[54px] text-[#183c35]
+    "กุ้ง"
+  span text-[54px] text-[#183c35]
+    "Toffee"
+  span text-[34px] text-[#965029]
+    "Rover 12  ·  שָׁלוֹם 34  ·  سَلَام 56"

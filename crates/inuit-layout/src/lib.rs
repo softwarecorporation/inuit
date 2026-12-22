@@ -658,6 +658,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let extra_x = (inner_w - laid.width).max(0.0);
         let extra_y = (inner_h - laid.height).max(0.0);
         let offset_x = match style.text_align {
+            Align::Start | Align::Stretch if inuit_text::starts_right(node.text) => extra_x,
+            Align::End if inuit_text::starts_right(node.text) => 0.,
             Align::Start | Align::Stretch => 0.0,
             Align::Center => extra_x / 2.0,
             Align::End => extra_x,
@@ -679,7 +681,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     Some((start, end)) => {
                         let from = self.pen_after(index, &node, &laid, start, scratch)? - shift;
                         let to = self.pen_after(index, &node, &laid, end, scratch)? - shift;
-                        Some((from, to))
+                        Some((from.min(to), from.max(to)))
                     }
                     None => None,
                 };
@@ -712,6 +714,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     fn pen_after(&mut self, index: u32, node: &Node<'_>, laid: &TextLayout<'_>, at: usize, scratch: &mut Scratch<'a>) -> Result<f32, Full> {
         let text = node.text;
         let at = boundary(text, at);
+        if let Some(x) = self.text.input_pen(index, at) { return Ok(x); }
         let memo = self.memo.get_mut(index as usize);
         if let Some((_, x)) = memo.as_ref().and_then(|m| m.pens.iter().flatten().find(|(pos, _)| *pos == at)) {
             return Ok(*x);
