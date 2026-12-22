@@ -11,7 +11,10 @@
 
 mod fields;
 mod links;
+mod masks;
+mod parallel;
 mod pointer;
+mod replay;
 pub use pointer::PressScript;
 
 use inuit_core::math::Rect;
@@ -123,6 +126,7 @@ pub struct BorrowedHost<'f> {
     /// The folder a screen's picture names are read beside.
     folder: std::path::PathBuf,
     arena: Box<[u8]>,
+    replay: Option<replay::Replay>,
     /// The font bytes the host owns, which its faces borrow. They come after
     /// the fields that borrow from them, so they are dropped last.
     owned: Vec<FontBytes>,
@@ -821,12 +825,15 @@ fn label_of(screen: &Screen<'_>, index: usize) -> String {
     if name.is_empty() { node.key.to_owned() } else { name }
 }
 
-/// Only the live screen has a fixed template, font set and atlas. A plain
-/// Host can switch all three between calls and always lays out from scratch.
+/// Live screens retain individual subtrees across changes. A plain host
+/// can also switch templates and fonts, so it only replays exact matches.
 #[derive(Default)]
 struct Retained {
     viewport: (f32, f32, f32),
     nodes: Vec<Saved>,
+    // Unchanged runs can still be borrowed by the returned frame. Install
+    // replacements only once that frame has been released.
+    pending: Vec<(usize, Saved)>,
     memo: Vec<Memo>,
     starts: Vec<usize>,
 }
@@ -835,6 +842,7 @@ struct Saved {
     input: inuit_core::Node<'static>,
     inline: Vec<inuit_core::tree::Inline<'static>>,
     cells: Vec<inuit_text::Cell>,
+    plain_cells: Vec<inuit_text::Cell>,
     text: String,
     layout: LayoutNode<'static>,
     glyphs: Vec<inuit_text::Placed>,
@@ -855,7 +863,14 @@ fn paint_runs(node: inuit_core::Node<'_>) -> impl Iterator<Item = inuit_core::tr
 }
 
 impl Retained {
+    fn install(&mut self) {
+        for (i, saved) in self.pending.drain(..) {
+            if i == self.nodes.len() { self.nodes.push(saved); } else { self.nodes[i] = saved; }
+        }
+    }
+
     fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32) {
+        self.install();
         let viewport = (width, height, screen.scale);
         let count = screen.nodes.len();
         if self.viewport != viewport || self.nodes.len() != count {
@@ -886,24 +901,21 @@ impl Retained {
         }
     }
 
-    fn save(&mut self, screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord]) {
+    fn save(pending: &mut Vec<(usize, Saved)>, memo: &[Memo], starts: &[usize], screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord]) {
         for (i, (&node, &laid)) in screen.nodes.iter().zip(layout.nodes).enumerate() {
-            if self.memo[i].reused() { continue; }
-            let end = self.starts.get(i + 1).copied().unwrap_or(records.len());
+            if memo[i].reused() { continue; }
+            let end = starts.get(i + 1).copied().unwrap_or(records.len());
             let saved = Saved {
                 input: inputs(node),
                 text: node.text.to_owned(),
                 inline: paint_runs(node).collect(),
                 cells: laid.text.map_or_else(Vec::new, |t| t.cells.to_vec()),
+                plain_cells: laid.plain_cells.to_vec(),
                 layout: LayoutNode { plain_cells: &[], text: laid.text.map(|t| TextLayout { glyphs: &[], cells: &[], ..t }), ..laid },
                 glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
-                records: records[self.starts[i]..end].to_vec(),
+                records: records[starts[i]..end].to_vec(),
             };
-            if let Some(slot) = self.nodes.get_mut(i) {
-                *slot = saved;
-            } else {
-                self.nodes.push(saved);
-            }
+            pending.push((i, saved));
         }
     }
 }
@@ -912,6 +924,7 @@ impl<'f> BorrowedHost<'f> {
     /// The folder that a screen's pictures are read beside, when their names
     /// are relative. It is the folder of the screen's file.
     pub fn set_folder(&mut self, folder: impl Into<std::path::PathBuf>) {
+        self.replay = None;
         self.folder = folder.into();
     }
 
@@ -958,6 +971,7 @@ impl<'f> BorrowedHost<'f> {
             picture_scale: 1.0,
             folder: std::path::PathBuf::from("."),
             arena: vec![0u8; room].into_boxed_slice(),
+            replay: None,
             owned: Vec::new(),
             shaped: Shapings::default(),
         })
@@ -1017,6 +1031,7 @@ impl<'f> BorrowedHost<'f> {
         self.atlas.set_serif_font(font, index)
             .map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
         self.serif = Some(serif);
+        self.replay = None;
         self.shaped.clear();
         Ok(())
     }
@@ -1032,6 +1047,7 @@ impl<'f> BorrowedHost<'f> {
         self.atlas.set_serif_bold_font(font, index)
             .map_err(|_| "the file is not a TrueType or OpenType font".to_string())?;
         self.serif_bold = Some(bold);
+        self.replay = None;
         self.shaped.clear();
         Ok(())
     }
@@ -1048,6 +1064,7 @@ impl<'f> BorrowedHost<'f> {
         self.atlas.add_fallback(font, index)
             .map_err(|_| "too many fallback fonts".to_string())?;
         // A fallback can supply a glyph that a shaping made before it lacks.
+        self.replay = None;
         self.shaped.clear();
         Ok(())
     }
@@ -1059,6 +1076,7 @@ impl<'f> BorrowedHost<'f> {
         let mono = self.mono.as_ref().map(|font| (font.data, font.index));
         self.atlas.set_family_fonts(bold, mono);
         // Every shaping was made with the fonts there were before.
+        self.replay = None;
         self.shaped.clear();
     }
 
@@ -1084,11 +1102,18 @@ impl<'f> BorrowedHost<'f> {
         width: f32,
         height: f32,
         scale: f32,
-        mut cache: Option<&mut Retained>,
+        cache: Option<&'a mut Retained>,
     ) -> Result<Frame<'a>, FrameError> {
         if !valid_size(width, height, scale) {
             return Err(FrameError::Size);
         }
+        let viewport = (width, height, scale);
+        if cache.is_none() && self.replay.as_ref().is_some_and(|last| last.matches(ir, context, viewport)) {
+            return self.replay.as_ref().expect("matching snapshot").frame(&mut self.arena, &self.atlas);
+        }
+        self.replay = None;
+        let headless = cache.is_none();
+        let tried_emoji = self.tried_emoji;
         let scratch = &mut Scratch::new(&mut *self.arena);
         let mut secure_fields = Vec::new();
         let (screen, _) = inuit_core::lower::read_with_fields(ir, Some(context), scale, scratch,
@@ -1126,29 +1151,35 @@ impl<'f> BorrowedHost<'f> {
                 measurer.input_stops.push((index as u32, inuit_text::shaping::stops_spaced(node.text, &runs, node.style.letter_spacing)));
             }
         }
-        let layout = if let Some(cache) = cache.as_deref_mut() {
+        parallel::prewarm(&screen, &mut measurer);
+        let mut update = None;
+        let layout = if let Some(cache) = cache {
             cache.prepare(&screen, width, height);
             let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
                 text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, cells: &old.cells, ..t }),
+                plain_cells: &old.plain_cells,
                 ..old.layout
             }).collect();
-            inuit_layout::layout_cached(&screen, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous)?
+            let layout = inuit_layout::layout_cached_borrowed(&screen, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous)?;
+            update = Some((&cache.nodes, &cache.memo, &mut cache.starts, &mut cache.pending));
+            layout
         } else {
             inuit_layout::layout(&screen, width * scale, height * scale, &mut measurer, scratch)?
         };
         let input_stops = measurer.input_stops;
-        let records = inuit_scene::record_buffer(&screen, &layout, scratch)?;
+        let records = inuit_scene::viewport_record_buffer(&screen, &layout, scratch)?;
         let mut images = pages(screen.images, &self.pictures);
         let mut pictures = Pictures { held: screen.images, read: &self.pictures };
-        let count = if let Some(cache) = cache {
-            let runs: Vec<_> = cache.nodes.iter().zip(&cache.memo)
+        let mut masks = masks::prepare(&mut self.atlas, &screen, &layout);
+        let count = if let Some((nodes, memo, starts, pending)) = update {
+            let runs: Vec<_> = nodes.iter().zip(memo)
                 .map(|(old, memo)| memo.reused().then_some(old.records.as_slice())).collect();
-            let count = inuit_scene::build_cached(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records, &runs, &mut cache.starts)?;
-            cache.save(&screen, &layout, &records[..count]);
-            count
+            inuit_scene::build_viewport_cached(&screen, &layout, &mut masks, &mut pictures, scratch, records, &runs, starts,
+                |starts, draws| Retained::save(pending, memo, starts, &screen, &layout, draws))?
         } else {
-            inuit_scene::build(&screen, &layout, &mut self.atlas, &mut pictures, scratch, records)?
+            inuit_scene::build_viewport(&screen, &layout, &mut masks, &mut pictures, scratch, records)?
         };
+        drop(masks);
         let records = &mut records[..count];
         // Retain atlas numbers in cached runs. Only this frame knows how many
         // ordinary pictures precede its colour glyphs.
@@ -1174,7 +1205,11 @@ impl<'f> BorrowedHost<'f> {
             .map(|page| MaskPage { width: page.width, height: page.height, pixels: page.data.as_slice() })
             .collect();
         let marks = self.atlas.pages().iter().map(|page| page.mark).collect();
-        Ok(Frame { screen, layout, records, pages, marks, images, input_stops, secure_fields })
+        let frame = Frame { screen, layout, records, pages, marks, images, input_stops, secure_fields };
+        if headless && tried_emoji == self.tried_emoji {
+            self.replay = replay::Replay::capture(ir, context, viewport, &frame);
+        }
+        Ok(frame)
     }
 }
 
@@ -1482,6 +1517,7 @@ mod live {
     /// fields, which the screen keeps.
     pub struct ScreenFrames {
         retained: Option<Retained>,
+        redraw: Vec<DrawRecord>,
         pointer: pointer::Pointer,
         handle: ScreenHandle,
         event: Box<dyn FnMut(&str)>,
@@ -1544,6 +1580,7 @@ mod live {
             })));
             Ok(Self {
                 retained: Some(Retained::default()),
+                redraw: Vec::new(),
                 host,
                 ir,
                 context: parse(data)?,
@@ -1681,14 +1718,26 @@ mod live {
             Ok(true)
         }
 
-        fn frame_context(&self, bind_field: bool) -> Result<Vec<u8>, String> {
-            let mut context = self.context.clone();
-            if bind_field {
-                self.fields.bind(&mut context);
+        fn frame_context(&mut self, bind_field: bool) -> Result<Vec<u8>, String> {
+            let bind = |context: &mut Value| {
+                if bind_field { self.fields.bind(context); }
+                self.pointer.bind(context);
+                self.fields.bind_focus(context);
+                serde_json::to_vec(context).map_err(|e| e.to_string())
+            };
+            // Only a focused editor can replace an application value. Otherwise
+            // save just the interaction state, not every row in the document.
+            if bind_field && self.fields.focused_path().is_some() {
+                return bind(&mut self.context.clone());
             }
-            self.pointer.bind(&mut context);
-            self.fields.bind_focus(&mut context);
-            serde_json::to_vec(&context).map_err(|e| e.to_string())
+            let original = self.context.get("inuit").cloned();
+            let bytes = bind(&mut self.context);
+            if let Some(value) = original {
+                self.context["inuit"] = value;
+            } else if let Some(object) = self.context.as_object_mut() {
+                object.remove("inuit");
+            }
+            bytes
         }
 
         /// Draws the screen with what came in taken, and draws it again when a
@@ -1701,6 +1750,7 @@ mod live {
             scale: f32,
             draw: &mut dyn FnMut(&Frame<'_>),
         ) -> Result<(), String> {
+            self.redraw.clear();
             let mut refocus = None;
             if let Some(data) = self.handle.0.borrow_mut().data.take() {
                 self.context = data;
@@ -1717,14 +1767,14 @@ mod live {
             let mut hovered = false;
             loop {
                 let context = self.frame_context(refocus.is_none())?;
-                let frame = self
-                    .host
-                    .make_frame(&self.ir, &context, width, height, scale, self.retained.as_mut())
-                    .map_err(|error| {
+                let frame = match self.host.make_frame(&self.ir, &context, width, height, scale, self.retained.as_mut()) {
+                    Ok(frame) => frame,
+                    Err(error) => {
                         // A failed frame can have updated only part of the memo.
                         self.retained = Some(Retained::default());
-                        error.to_string()
-                    })?;
+                        return Err(error.to_string());
+                    }
+                };
                 self.pointer.clamp(&frame, scale);
                 self.handle.0.borrow_mut().has_controls = frame.screen.nodes.iter()
                     .any(|node| !node.disabled && (matches!(node.kind, Kind::Button | Kind::Input) || node.inline.iter().any(|r| r.link.is_some())));
@@ -1924,7 +1974,12 @@ mod live {
                     });
                     placed(&nodes);
                 }
+                if self.layout.is_none() && frame.images.is_empty() && !hovered
+                    && !frame.screen.nodes.iter().any(|n| matches!(n.kind, Kind::Image | Kind::Input)) {
+                    self.redraw.extend_from_slice(frame.records);
+                }
                 draw(&frame);
+                if let Some(cache) = &mut self.retained { cache.install(); }
                 return Ok(());
             }
         }
@@ -1963,6 +2018,15 @@ mod live {
             input: &[Input],
             draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
         ) -> Result<(), String> {
+            if input.is_empty() && !self.needs_frame() && !self.autofocus && self.layout.is_none()
+                && !self.redraw.is_empty() && self.retained.as_ref().is_some_and(|r| r.viewport == (width, height, scale)) {
+                let pages: Vec<_> = self.host.atlas.pages().iter().map(|p| MaskPage {
+                    width: p.width, height: p.height, pixels: &p.data,
+                }).collect();
+                let marks: Vec<_> = self.host.atlas.pages().iter().map(|p| p.mark).collect();
+                draw(inuit_gpu::Source { records: &self.redraw, masks: &pages, pictures: &[], marks: &marks });
+                return Ok(());
+            }
             self.show(input, width, height, scale, &mut |frame| draw(inuit_gpu::Source {
                 records: frame.records,
                 masks: &frame.pages,
@@ -1985,6 +2049,33 @@ mod live {
             let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
             ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), template, data)
                 .unwrap().on_event(|_| {})
+        }
+
+        #[test]
+        fn redraw_keeps_controls_and_observes_data_scale_and_layout_callbacks() {
+            let mut view = screen("span\n  \"{label}\"\n", br#"{"label":"A","inuit":{"fields":{"other":1}}}"#);
+            let original = view.context.clone();
+            let draw = |view: &mut ScreenFrames, scale| {
+                let mut records = Vec::new();
+                view.frame(200., 100., scale, &[], &mut |source| records.extend_from_slice(source.records)).unwrap();
+                records
+            };
+            let first = draw(&mut view, 1.);
+            assert!(!view.redraw.is_empty());
+            assert_eq!(draw(&mut view, 1.), first);
+            assert_eq!(view.context, original);
+            assert!(view.accessibility().iter().any(|c| c.name == "A"));
+            view.handle().set_data(br#"{"label":"Changed"}"#).unwrap();
+            let changed = draw(&mut view, 1.);
+            assert_ne!(first, changed);
+            assert!(view.accessibility().iter().any(|c| c.name == "Changed"));
+            assert_ne!(changed, draw(&mut view, 2.));
+            let calls = Rc::new(Cell::new(0));
+            let count = calls.clone();
+            let mut view = view.on_layout(move |_| count.set(count.get() + 1));
+            draw(&mut view, 2.);
+            draw(&mut view, 2.);
+            assert_eq!(calls.get(), 2);
         }
 
         #[test]

@@ -256,13 +256,25 @@ pub fn layout<'a>(
 pub struct Memo {
     // Intrinsic size, remaining row, whole row and final cross-axis probe.
     probes: [Option<Cached>; 4],
-    placement: Option<(Constraint, Constraint, f32, f32, Option<Rect>)>,
+    placement: Option<(Constraint, Constraint, Option<Rect>)>,
+    // Keep the operands of (parent + inset) + offset, not the difference
+    // of rounded screen positions. Fractional scrolling must not drift.
+    offset: (f32, f32),
+    replay: Replay,
     room: Option<f32>,
     min_width: Option<f32>,
     // Caret, anchor and the two ends of an input method's marked text.
     pens: [Option<(usize, f32)>; 4],
     warnings: [Option<WarningKind>; 2],
     reused: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Replay {
+    #[default]
+    None,
+    Stack,
+    Text { dx: f32, dy: f32 },
 }
 
 impl Memo {
@@ -289,6 +301,34 @@ pub fn layout_cached<'a>(
     memo: &mut [Memo],
     previous: &[LayoutNode<'_>],
 ) -> Result<Layout<'a>, Full> {
+    layout_from(screen, width, height, text, scratch, memo, previous, &[])
+}
+
+/// Like [`layout_cached`], but lend the previous glyphs and cells to the
+/// result instead of copying them into scratch. Their backing storage must
+/// outlive the frame; the slice of node descriptors itself need not.
+pub fn layout_cached_borrowed<'a>(
+    screen: &Screen<'_>,
+    width: f32,
+    height: f32,
+    text: &mut impl TextMeasurer,
+    scratch: &mut Scratch<'a>,
+    memo: &mut [Memo],
+    previous: &[LayoutNode<'a>],
+) -> Result<Layout<'a>, Full> {
+    layout_from(screen, width, height, text, scratch, memo, previous, previous)
+}
+
+fn layout_from<'a>(
+    screen: &Screen<'_>,
+    width: f32,
+    height: f32,
+    text: &mut impl TextMeasurer,
+    scratch: &mut Scratch<'a>,
+    memo: &mut [Memo],
+    previous: &[LayoutNode<'_>],
+    borrowed: &[LayoutNode<'a>],
+) -> Result<Layout<'a>, Full> {
     let count = screen.nodes.len();
     // A partial snapshot cannot supply all the children of a cache hit.
     if previous.len() != count || memo.len() != count {
@@ -308,7 +348,7 @@ pub fn layout_cached<'a>(
     // layout on every container would exhaust the arena on long lists.
     let texts = scratch.init_with(count, |_| None)?;
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
-    let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, warnings: &mut warnings, text, measuring: false, memo, previous };
+    let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, warnings: &mut warnings, text, measuring: false, memo, previous, borrowed };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
     let paint_indices = if tree_order(screen.nodes) {
@@ -441,6 +481,7 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     texts: &'p mut [Option<&'a mut [Option<(f32, TextLayout<'a>)>]>],
     memo: &'p mut [Memo],
     previous: &'p [LayoutNode<'p>],
+    borrowed: &'p [LayoutNode<'a>],
     warnings: &'p mut ScratchVec<'a, Warning>,
     text: &'p mut T,
     /// True while a node is measured for its size. A warning found there may
@@ -647,23 +688,33 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         Ok(size)
     }
 
-    // Children are grouped by parent, not contiguous by subtree. Visit them
-    // in placement order so warnings retain their order as well.
-    fn restore(&mut self, index: u32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+    fn restore_node(&mut self, index: u32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
         let at = index as usize;
         let Some(old) = self.previous.get(at) else { return Ok(()) };
-        let text = match old.text {
-            Some(t) => Some(t.copy_into(scratch)?),
-            None => None,
-        };
         if let Some(node) = self.nodes.get_mut(at) {
-            *node = LayoutNode { text, plain_cells: scratch.put_slice(old.plain_cells)?, ..*old };
+            *node = match self.borrowed.get(at) {
+                Some(saved) => *saved,
+                None => LayoutNode {
+                    text: old.text.map(|t| t.copy_into(scratch)).transpose()?,
+                    plain_cells: scratch.put_slice(old.plain_cells)?,
+                    ..*old
+                },
+            };
         }
-        if let Some(entry) = self.memo.get_mut(at) {
-            entry.reused = true;
+        if let Some(entry) = self.memo.get(at) {
             for kind in entry.warnings.into_iter().flatten() {
                 self.warnings.push(scratch, Warning { node: index, kind })?;
             }
+        }
+        Ok(())
+    }
+
+    // Children are grouped by parent, not contiguous by subtree. Visit them
+    // in placement order so warnings retain their order as well.
+    fn restore(&mut self, index: u32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+        self.restore_node(index, scratch)?;
+        if let Some(entry) = self.memo.get_mut(index as usize) {
+            entry.reused = true;
         }
         if let Some(node) = self.screen.node(index) {
             for child in node.children() {
@@ -687,14 +738,43 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     ) -> Result<(f32, f32), Full> {
         let Some(node) = self.node(index) else { return Ok((0.0, 0.0)) };
         if !self.measuring && let Some(entry) = self.memo.get_mut(index as usize) {
-            let placement = Some((width, height, x, y, clip));
-            if entry.placement == placement && let Some(old) = self.previous.get(index as usize) {
-                let rect = old.rect;
-                self.restore(index, scratch)?;
-                return Ok((rect.w, rect.h));
-            }
+            let prior = entry.placement.replace((width, height, clip));
             entry.reused = false;
-            entry.placement = placement;
+            if let Some((w, h, old_clip)) = prior
+                && (w, h) == (width, height)
+                && let Some(old) = self.previous.get(index as usize)
+            {
+                let rect = Rect { x, y, ..old.rect };
+                if old.rect == rect && old_clip == clip {
+                    self.restore(index, scratch)?;
+                    return Ok((rect.w, rect.h));
+                }
+                // A moved row cannot reuse absolute draw records. Replay its
+                // local plan instead of measuring and distributing space again.
+                // Overflowing children can still be visible, so each receives
+                // the real inherited clip, not an assumed empty rectangle.
+                let replay = entry.replay;
+                if !matches!(replay, Replay::None) && clip.is_some_and(|area| area.intersect(rect).is_none()) {
+                    self.restore_node(index, scratch)?;
+                    let clip = if node.style.clip { clipped_through(clip, rect) } else { clip };
+                    let pad = inset(&node.style);
+                    if let Some(out) = self.nodes.get_mut(index as usize) {
+                        out.rect = rect;
+                        out.clip = clip;
+                        if let Replay::Text { dx, dy } = replay {
+                            out.text_origin = (x + pad.left + dx, y + pad.top + dy);
+                        }
+                    }
+                    for child in node.children() {
+                        let Some(plan) = self.memo.get(child as usize) else { continue };
+                        let Some((cw, ch, _)) = plan.placement else { continue };
+                        let (dx, dy) = plan.offset;
+                        self.place(child, cw, ch, x + pad.left + dx, y + pad.top + dy, clip, scratch)?;
+                    }
+                    return Ok((rect.w, rect.h));
+                }
+            }
+            entry.replay = Replay::None;
             entry.warnings = [None; 2];
         }
         let style = node.style;
@@ -777,7 +857,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let slot = &mut self.texts[index as usize];
         let kept = slot.as_ref().and_then(|rooms| rooms.iter().flatten().find_map(|(kept, laid)| (*kept == room).then_some(*laid)));
         let laid = match old {
-            Some(t) => t.copy_into(scratch)?,
+            Some(t) => match self.borrowed.get(index as usize).and_then(|saved| saved.text) {
+                Some(saved) => saved,
+                None => t.copy_into(scratch)?,
+            },
             None => match kept {
                 Some(laid) => laid,
                 None => {
@@ -879,6 +962,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 let top = y + padding.top + offset_y;
                 caret = Some(Caret { x: caret_x - shift, anchor_x, top, bottom: top + laid.height, marked });
             }
+        }
+        if !self.measuring && node.caret.is_none() && let Some(entry) = self.memo.get_mut(index as usize) {
+            entry.replay = Replay::Text { dx: offset_x, dy: offset_y };
         }
         if let Some(entry) = self.nodes.get_mut(index as usize) {
             entry.text = Some(laid);
@@ -1350,6 +1436,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
 
         // Third pass: each child is laid out at its final size and position.
+        if let Some(entry) = self.memo.get_mut(index as usize) {
+            // A clipped stack can use its final rect for the children's clip
+            // only when the outer min/max clamp leaves that rect unchanged.
+            if !style.clip || (rect.w == clamp(rect.w, style.min_width, style.max_width)
+                && rect.h == clamp(rect.h, style.min_height, style.max_height)) {
+                entry.replay = Replay::Stack;
+            }
+        }
         let gap = match node.justify {
             Justify::Between if count > 1 => ((main - used) / gaps_through(count)).max(main_gap),
             _ => main_gap,
@@ -1385,6 +1479,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             };
             let main_offset = cursor + before;
             let (dx, dy) = if row { (main_offset, cross_offset) } else { (cross_offset, main_offset) };
+            if let Some(entry) = self.memo.get_mut(child.index as usize) {
+                entry.offset = (dx, dy);
+            }
             self.place(
                 child.index,
                 width_through(axis, Constraint::Fixed(child.main), offered),

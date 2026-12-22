@@ -1,0 +1,196 @@
+use inuit_core::math::Rect;
+use inuit_core::scratch::{Full, Scratch};
+use inuit_core::tree::Family;
+use inuit_core::{Screen, read_view_ir};
+use inuit_layout::{Layout, layout};
+use inuit_scene::{DrawRecord, ImageSource, build_viewport as build, build_viewport_cached as build_cached,
+    op, viewport_record_buffer as record_buffer, validate_effects};
+use inuit_text::{Face, GlyphMask, MaskSource, Placed, SingleFace};
+
+struct NoPictures;
+
+impl ImageSource for NoPictures {
+    fn image(&mut self, _: &str) -> Option<(u32, u32, u32)> {
+        None
+    }
+}
+
+#[derive(Default)]
+struct Masks(usize);
+
+impl<'a> MaskSource<'a> for Masks {
+    fn mask(&mut self, glyph: u16, _: f32, _: u16, _: Family, _: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.0 += 1;
+        Ok(GlyphMask {
+            page: u32::from(glyph), x: 0, y: 0, width: 4, height: 4,
+            left: if glyph == 2 { -80 } else { 0 }, top: 4,
+        })
+    }
+}
+
+fn paragraph<'a>(scratch: &mut Scratch<'a>, glyphs: &'a [Placed]) -> (Screen<'a>, Layout<'a>) {
+    let ir = br#"{"version":7,"root":[{"kind":"text","content":"X"}]}"#;
+    let screen = read_view_ir(ir, None, 1., scratch).unwrap();
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let laid = layout(&screen, 64., 32., &mut SingleFace(&face), scratch).unwrap();
+    let nodes = scratch.put_slice_mut(laid.nodes).unwrap();
+    nodes[1].text.as_mut().unwrap().glyphs = glyphs;
+    nodes[1].text_origin = (0., 0.);
+    (screen, Layout { nodes, ..laid })
+}
+
+fn placed(glyph: u16, x: f32, baseline: f32) -> Placed {
+    Placed { glyph, fallback: 0, x, baseline }
+}
+
+#[test]
+fn default_builders_keep_the_full_run_and_its_scratch_requirement() {
+    let glyphs = vec![placed(1, 8., 900.); 10_000];
+    let mut bytes = vec![0; 1024 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut short = vec![0; 10_000 * core::mem::size_of::<DrawRecord>()];
+    assert!(inuit_scene::record_buffer(&screen, &laid, &mut Scratch::new(&mut short)).is_err());
+    let out = inuit_scene::record_buffer(&screen, &laid, &mut scratch).unwrap();
+    assert_eq!(out.len(), 10_001);
+    let mut masks = Masks::default();
+    let n = inuit_scene::build(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out).unwrap();
+    assert_eq!((n, masks.0), (10_001, 10_000));
+    let mut starts = [0; 2];
+    let n = inuit_scene::build_cached(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out, &[], &mut starts).unwrap();
+    assert_eq!((n, starts, masks.0), (10_001, [0, 1], 20_000));
+}
+
+#[test]
+fn a_distant_unclipped_row_needs_no_reservation_or_masks() {
+    let glyphs = [placed(1, 8., 4.); 6000];
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut nodes = laid.nodes.to_vec();
+    nodes[1].rect.y = 900.;
+    nodes[1].text_origin.1 = 900.;
+    nodes[1].clip = None;
+    let laid = Layout { nodes: &nodes, ..laid };
+    let mut masks = Masks::default();
+    let out = record_buffer(&screen, &laid, &mut scratch).unwrap();
+    let n = build(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out).unwrap();
+    assert_eq!((out.len(), n, masks.0), (1, 1, 0));
+}
+
+#[test]
+fn only_visible_ink_needs_output_slots_and_scrolling_rebuilds_a_partial_run() {
+    let glyphs: Vec<_> = (0..6000).map(|i| placed(1, 8., 4. + i as f32 * 8.)).collect();
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut masks = Masks::default();
+    let mut out = [DrawRecord::end(); 5];
+    let mut starts = [0; 2];
+    let mut previous = Vec::new();
+    let n = build_cached(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, &mut out, &[], &mut starts,
+        |starts, draws| previous.extend_from_slice(&draws[starts[1]..])).unwrap();
+    assert_eq!((n, starts, masks.0), (5, [0, 1], 1));
+    assert_eq!(out[1].rect, [8., 0., 4., 4.]);
+    let n = build_cached(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, &mut out,
+        &[None, Some(&previous)], &mut starts, |_, _| {}).unwrap();
+    assert_eq!((n, masks.0), (5, 1));
+
+    let mut nodes = laid.nodes.to_vec();
+    nodes[1].text_origin.1 = -801.;
+    nodes[1].clip = Some(Rect::new(0., 5., 64., 8.));
+    let scrolled = Layout { nodes: &nodes, ..laid };
+    let n = build_cached(&screen, &scrolled, &mut masks, &mut NoPictures, &mut scratch, &mut out,
+        &[None, None], &mut starts, |_, _| {}).unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(out[1].rect, [8., 7., 4., 4.]);
+}
+
+#[test]
+fn a_pen_and_its_box_can_both_be_outside_while_ink_overhangs_the_edge() {
+    let glyphs = [placed(2, 0., 4.), placed(2, 1., 4.), placed(1, 0., 4.)];
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut nodes = laid.nodes.to_vec();
+    nodes[1].rect.x = 143.;
+    nodes[1].text_origin.0 = 143.;
+    let laid = Layout { nodes: &nodes, ..laid };
+    let out = record_buffer(&screen, &laid, &mut scratch).unwrap();
+    let n = build(&screen, &laid, &mut Masks::default(), &mut NoPictures, &mut scratch, out).unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(out[1].rect, [63., 0., 4., 4.]);
+}
+
+#[test]
+fn an_empty_clip_needs_neither_a_mask_nor_paragraph_storage() {
+    let glyphs = [placed(1, 0., 8.); 6000];
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut nodes = laid.nodes.to_vec();
+    nodes[1].clip = Some(Rect::ZERO);
+    let laid = Layout { nodes: &nodes, ..laid };
+    let mut masks = Masks::default();
+    let out = record_buffer(&screen, &laid, &mut scratch).unwrap();
+    assert_eq!(out.len(), 1);
+    let n = build(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out).unwrap();
+    assert_eq!((n, masks.0), (1, 0));
+}
+
+#[test]
+fn transformed_text_uses_local_bounds_and_its_group_obeys_the_outer_clip() {
+    let glyphs = [placed(1, 100., 8.), placed(1, 140., 8.)];
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut tree = screen.nodes.to_vec();
+    tree[1].style.scale = [0.5, 1.];
+    tree[1].style.origin = [0., 0.];
+    let screen = Screen { nodes: &tree, ..screen };
+    let mut nodes = laid.nodes.to_vec();
+    nodes[1].rect = Rect::new(0., 0., 160., 32.);
+    for clipped in [false, true] {
+        nodes[0].clip = clipped.then_some(Rect::ZERO);
+        let laid = Layout { nodes: &nodes, paint_indices: &[0, 1], ..laid };
+        let out = record_buffer(&screen, &laid, &mut scratch).unwrap();
+        let mut masks = Masks::default();
+        let n = build(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out).unwrap();
+        validate_effects(&out[..n]).unwrap();
+        if clipped {
+            assert!(out.len() <= 1);
+            assert_eq!(masks.0, 0);
+            assert!(!out[..n].iter().any(|r| r.operation() == op::BEGIN));
+        } else {
+            assert_eq!(n, 4);
+            assert_eq!(out[2].operation(), op::BLIT);
+            assert_eq!(out[2].rect, [100., 4., 4., 4.]);
+        }
+    }
+}
+
+#[test]
+fn a_clipped_list_branch_does_not_consume_the_next_siblings_run() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"height":12,"overflowHidden":true},
+         "children":[{"kind":"text","content":"X"}]},
+        {"kind":"text","content":"Y"}
+    ]}"#;
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let laid = layout(&screen, 64., 64., &mut SingleFace(&face), &mut scratch).unwrap();
+    let mut nodes = laid.nodes.to_vec();
+    let child = screen.nodes[1].first_child as usize;
+    nodes[1].clip = Some(Rect::new(0., -40., 64., 12.));
+    nodes[child].clip = nodes[1].clip;
+    let laid = Layout { nodes: &nodes, ..laid };
+    let out = record_buffer(&screen, &laid, &mut scratch).unwrap();
+    let mut starts = [0; 4];
+    let mut masks = Masks::default();
+    let n = build_cached(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out, &[], &mut starts, |_, _| {}).unwrap();
+    assert_eq!((n, masks.0, out.len()), (2, 1, 2));
+    assert_eq!(out[1].operation(), op::BLIT);
+    assert_eq!(starts[child], starts.get(child + 1).copied().unwrap_or(n));
+}

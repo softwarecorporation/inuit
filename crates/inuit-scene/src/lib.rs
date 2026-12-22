@@ -430,9 +430,35 @@ fn offscreen(node: &Node<'_>, rect: Rect, scale: f32, view: [f32; 4]) -> bool {
         || rect.x >= view[0] + view[2] + pad || rect.y >= view[1] + view[3] + pad
 }
 
-/// Reserves room for visible glyphs, even those whose mask turns out empty.
-/// A node can also draw one box, a focus ring, a picture and, for a field,
-/// the selection, composition underline and caret.
+fn visible(view: [f32; 4], clip: Option<Rect>) -> Option<Rect> {
+    let [x, y, w, h] = view;
+    let viewport = Rect::new(x, y, w, h);
+    viewport.intersect(clip.unwrap_or(viewport))
+}
+
+// A box does not bound its text or its children. Only the inherited clip
+// confines the shadow and focus ring; the node's own clip confines the ink.
+fn box_visible(node: &Node<'_>, rect: Rect, scale: f32, view: Rect) -> bool {
+    let pad = if node.focus_ring { FOCUS_WIDTH * scale } else { 0. };
+    let pad = 1. + pad.max(node.style.shadow.map_or(0., |s| {
+        s.blur + s.offset[0].abs().max(s.offset[1].abs())
+    }));
+    rect.inflated(pad, pad).intersect(view).is_some()
+}
+
+// Keep the whole row when its box or its overflowing text reaches the screen.
+// As in offscreen, reject distant rows before reserving or probing any masks.
+fn distant_row(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32, view: [f32; 4]) -> bool {
+    if laid.caret.is_some() || !offscreen(node, laid.rect, scale, view) { return false; }
+    let Some(text) = laid.text else { return true };
+    let pad = node.style.font_size;
+    #[cfg(not(target_os = "none"))]
+    let pad = node.inline.iter().fold(pad, |size, span| size.max(span.font_size));
+    laid.text_origin.1 + text.height + pad <= view[1] || laid.text_origin.1 - pad >= view[1] + view[3]
+}
+
+/// Reserve complete node runs for `build` and `build_cached`, including
+/// glyphs whose masks turn out empty or are outside the viewport.
 pub fn record_buffer<'a>(
     screen: &Screen<'_>,
     layout: &Layout<'_>,
@@ -442,9 +468,56 @@ pub fn record_buffer<'a>(
     let whole = [0., 0., layout.width, layout.height];
     let count = screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
         let markers = 2 * usize::from(node.style.isolated()) + usize::from(clips_children(node));
+        let total = total.checked_add(markers)?;
         if !transformed && offscreen(node, laid.rect, screen.scale, whole) {
-            return total.checked_add(markers);
+            return Some(total);
         }
+        record_count(total, node, laid, screen.scale, true, true)
+    }).ok_or(Full { needed: usize::MAX })?;
+    scratch.filled(count, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
+}
+
+/// Reserve host records for `build_viewport` and `build_viewport_cached`.
+pub fn viewport_record_buffer<'a>(
+    screen: &Screen<'_>,
+    layout: &Layout<'_>,
+    scratch: &mut Scratch<'a>,
+) -> Result<&'a mut [DrawRecord], Full> {
+    let whole = [0., 0., layout.width, layout.height];
+    // Outside a filter or transform the layout's cumulative clip is exact.
+    // Keep a conservative reservation inside one, not for all its siblings.
+    let mut layer = None;
+    let mut collapsed = None;
+    let mut visits = inuit_layout::paint_order(screen.nodes, !layout.paint_indices.is_empty());
+    let count = visits.try_fold(0usize, |total, (index, leaving)| {
+        if leaving {
+            if collapsed == Some(index) { collapsed = None; }
+            if layer == Some(index) { layer = None; }
+            return Some(total);
+        }
+        let node = screen.nodes.get(index)?;
+        let laid = layout.nodes.get(index)?;
+        let total = total.checked_add(usize::from(clips_children(node)))?;
+        if collapsed.is_some() { return Some(total); }
+        let outer = visible(whole, layout.nodes.get(node.parent as usize).and_then(|p| p.clip));
+        if node.style.opacity == 0. || (layer.is_none() && outer.is_none()) {
+            if node.style.isolated() { collapsed = Some(index); }
+            return Some(total);
+        }
+        if layer.is_none() && (node.style.transformed() || node.style.blur != 0) { layer = Some(index); }
+        let total = total.checked_add(2 * usize::from(node.style.isolated()))?;
+        if laid.rect.is_empty() || (layer.is_none() && distant_row(node, laid, screen.scale, whole)) {
+            return Some(total);
+        }
+        let has_box = layer.is_some() || outer.is_some_and(|v| box_visible(node, laid.rect, screen.scale, v));
+        let has_ink = (laid.text.is_some() || laid.caret.is_some()) && (layer.is_some() || visible(whole, laid.clip).is_some());
+        record_count(total, node, laid, screen.scale, has_box, has_ink)
+    }).ok_or(Full { needed: usize::MAX })?;
+    scratch.filled(count, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
+}
+
+fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, _scale: f32, has_box: bool, has_ink: bool) -> Option<usize> {
+    let total = if has_box {
         let sides = node.style.borders();
         let border = ring_count_through(sides) > 0 && node.style.border_color & 0xff != 0;
         // A box draws its fill and, over it, a ring for a border that is
@@ -453,23 +526,20 @@ pub fn record_buffer<'a>(
         let filled = node.style.background.is_some() || node.style.gradient.is_some();
         let merged = filled && border && even_through(sides) && node.style.border_color & 0xff == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
-            + markers
             + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
             + usize::from(border) * ring_count_through(sides);
-        let extras = box_records + usize::from(node.focus_ring)
-            + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
-        let mut highlights = if laid.caret.is_some() { selections(node, laid, false).count().saturating_sub(1) } else { 0 };
-        #[cfg(not(target_os = "none"))]
-        { highlights += link_lines(node, laid, screen.scale).count(); }
-        if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
-            highlights += selections(node, laid, true).count().saturating_sub(1);
-        }
-        total.checked_add(extras)?.checked_add(highlights)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
-    }).ok_or(Full { needed: usize::MAX })?;
-    // Every record is a value from the start, also the few that a frame
-    // leaves unwritten because a mask turned out empty.
-    scratch.filled(count, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
+        total.checked_add(box_records + usize::from(node.focus_ring) + usize::from(node.kind == Kind::Image))?
+    } else { total };
+    if !has_ink { return Some(total); }
+    let extras = 3 * usize::from(laid.caret.is_some());
+    let mut highlights = if laid.caret.is_some() { selections(node, laid, false).count().saturating_sub(1) } else { 0 };
+    #[cfg(not(target_os = "none"))]
+    { highlights += link_lines(node, laid, _scale).count(); }
+    if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
+        highlights += selections(node, laid, true).count().saturating_sub(1);
+    }
+    total.checked_add(extras)?.checked_add(highlights)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
 }
 
 /// Turns a laid-out screen into drawing records.
@@ -511,6 +581,39 @@ pub fn build_cached<'a>(
     previous: &[Option<&[DrawRecord]>],
     starts: &mut [usize],
 ) -> Result<usize, Full> {
+    emit::<false>(screen, layout, masks, images, scratch, out, previous, starts, |_, _| {})
+}
+
+/// Draw only visible host ink. Masks must be stable per font and glyph
+/// throughout this call. Allocate `out` with `viewport_record_buffer`.
+pub fn build_viewport<'a>(
+    screen: &Screen<'_>, layout: &Layout<'_>, masks: &mut impl MaskSource<'a>,
+    images: &mut impl ImageSource, scratch: &mut Scratch<'a>, out: &mut [DrawRecord],
+) -> Result<usize, Full> {
+    build_viewport_cached(screen, layout, masks, images, scratch, out, &[], &mut [], |_, _| {})
+}
+
+/// Like `build_viewport`, reusing unchanged runs from the same viewport and atlas.
+/// `save` sees the runs before occlusion removes glyphs. Only pass runs from
+/// that callback, and only for nodes with identical placement, content and clip.
+/// Grouped paint has no per-node runs and supplies an empty record slice.
+#[allow(clippy::too_many_arguments)]
+pub fn build_viewport_cached<'a>(
+    screen: &Screen<'_>, layout: &Layout<'_>, masks: &mut impl MaskSource<'a>,
+    images: &mut impl ImageSource, scratch: &mut Scratch<'a>, out: &mut [DrawRecord],
+    previous: &[Option<&[DrawRecord]>], starts: &mut [usize],
+    save: impl FnOnce(&[usize], &[DrawRecord]),
+) -> Result<usize, Full> {
+    emit::<true>(screen, layout, masks, images, scratch, out, previous, starts, save)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit<'a, const VIEWPORT: bool>(
+    screen: &Screen<'_>, layout: &Layout<'_>, masks: &mut impl MaskSource<'a>,
+    images: &mut impl ImageSource, scratch: &mut Scratch<'a>, out: &mut [DrawRecord],
+    previous: &[Option<&[DrawRecord]>], starts: &mut [usize],
+    save: impl FnOnce(&[usize], &[DrawRecord]),
+) -> Result<usize, Full> {
     let whole = [0.0, 0.0, layout.width, layout.height];
     // Parents precede children. Keep the nearest clip for each branch even
     // if its owner draws nothing or is outside the viewport.
@@ -539,6 +642,11 @@ pub fn build_cached<'a>(
     let mut saved = [(None, whole); 8];
     let mut depth = 0usize;
     let mut collapsed = None;
+    // Placed positions include shaping offsets but no ink bounds. Remember
+    // actual bearings and dimensions, not a guessed multiple of the em. A
+    // repeated line then needs no atlas probes, even far outside the view.
+    let mut font = None;
+    let mut recent = [None; 32];
     for (index, leaving) in inuit_layout::paint_order(screen.nodes, grouped) {
         if let Some(skip) = collapsed {
             if leaving && index == skip { collapsed = None; }
@@ -561,6 +669,12 @@ pub fn build_cached<'a>(
             }
         }
         if !grouped && let Some(start) = starts.get_mut(index) { *start = written; }
+        // This clip applies to the composited result, before entering any
+        // new coordinate system. An unclipped parent may overflow freely.
+        if VIEWPORT && !leaving && (node.style.opacity == 0. || visible(local_view, outer).is_none()) {
+            if node.style.isolated() { collapsed = Some(index); }
+            continue;
+        }
         if node.style.isolated() {
             let slot = out.get_mut(written).ok_or(Full { needed: (written + 1) * 64 })?;
             written += 1;
@@ -594,17 +708,27 @@ pub fn build_cached<'a>(
             }
         }
         let [x, y, w, h] = [laid.rect.x, laid.rect.y, laid.rect.w, laid.rect.h];
-        if offscreen(node, laid.rect, screen.scale, local_view) {
+        if VIEWPORT {
+            if laid.rect.is_empty() || distant_row(node, laid, screen.scale, local_view) { continue; }
+        } else if offscreen(node, laid.rect, screen.scale, local_view) {
+            continue;
+        }
+        let local = if root.is_none() { laid.clip } else if node.style.clip {
+            inuit_layout::clipped(outer, laid.rect)
+        } else { outer };
+        let ink_view = if VIEWPORT { visible(local_view, local) } else { Some(Rect::ZERO) };
+        let has_box = !VIEWPORT || visible(local_view, outer).is_some_and(|v| box_visible(node, laid.rect, screen.scale, v));
+        if !has_box && (ink_view.is_none() || (laid.text.is_none() && laid.caret.is_none())) {
             continue;
         }
         // A cover that moved may reveal a whole node or just a few glyphs.
         // The last cached run can include the previous frame's table. Indices
         // depend on which boxes survive compaction, so rebuild effect draws.
-        if !grouped && let Some(Some(run)) = previous.get(index)
+        if !grouped && has_box && ink_view.is_some() && let Some(Some(run)) = previous.get(index)
             && let (run, _) = split_effects(run) && !run.is_empty() && node.style.gradient.is_none()
             && node.style.shadow.is_none()
             && !run.iter().any(|r| matches!(r.operation(), op::EFFECT | op::BEGIN))
-            && laid.text.is_none_or(|text| run.iter().filter(|r| r.operation() == op::BLIT).count() == text.glyphs.len())
+            && (VIEWPORT || laid.text.is_none_or(|text| run.iter().filter(|r| r.operation() == op::BLIT).count() == text.glyphs.len()))
         {
             let end = written + run.len();
             let dest = out.get_mut(written..end).ok_or(Full { needed: end * core::mem::size_of::<DrawRecord>() })?;
@@ -623,21 +747,16 @@ pub fn build_cached<'a>(
             written += 1;
             Ok(())
         };
-        let local = if root.is_none() { laid.clip } else if node.style.clip {
-            inuit_layout::clipped(outer, laid.rect)
-        } else { outer };
         let clip = local.map_or(local_view, |clip| [clip.x, clip.y, clip.w, clip.h]);
         let rect = laid.rect;
         let style = node.style;
-        if rect.w <= 0.0 || rect.h <= 0.0 {
-            continue;
-        }
+        if rect.w <= 0.0 || rect.h <= 0.0 { continue; }
         let short = rect.w.min(rect.h) / 2.0;
         let radii = style.corners.unwrap_or([style.corner_radius; 4])
             .map(|radius| radius.min(short).max(0.0));
         let sides = style.borders().map(|width| width.min(short));
         let visible_border = ring_count_through(sides) > 0 && style.border_color & 0xff != 0;
-        if let Some(shadow) = style.shadow {
+        if has_box && let Some(shadow) = style.shadow {
             let [dx, dy] = shadow.offset;
             let b = shadow.blur;
             push(DrawRecord {
@@ -649,9 +768,9 @@ pub fn build_cached<'a>(
                 extra: SHADOW, border: 0.,
             })?;
         }
-        if node.kind == Kind::Divider {
+        if has_box && node.kind == Kind::Divider {
             push(DrawRecord::fill([rect.x, rect.y, rect.w, rect.h], clip, style.border_color))?;
-        } else {
+        } else if has_box {
             let drawn = [rect.x, rect.y, rect.w, rect.h];
             // The ring of a border, of the width `width`, drawn only inside `within`.
             let ring = |width: f32, within: [f32; 4]| DrawRecord {
@@ -718,11 +837,21 @@ pub fn build_cached<'a>(
                 }
             }
         }
-        if node.kind == Kind::Image && !node.src.is_empty() {
+        if has_box && node.kind == Kind::Image && !node.src.is_empty() {
             if let Some((page, width, height)) = images.image(node.src) {
                 push(place_through(node.style.fit, rect, width.max(1) as f32, height.max(1) as f32, clip, page, node.style.corner_radius))?;
             }
         }
+        let Some(ink_view) = ink_view else { continue };
+        let mut push = |record: DrawRecord| {
+            if VIEWPORT && record.op == op::RECT {
+                let [x, y, w, h] = record.rect;
+                if Rect::new(x, y, w, h).inflated(0.5, 0.5).intersect(ink_view).is_none() {
+                    return Ok(());
+                }
+            }
+            push(record)
+        };
         // The highlight of a selection goes under the glyphs, the caret and
         // the underline of a composition over them.
         let caret = laid.caret;
@@ -739,7 +868,7 @@ pub fn build_cached<'a>(
             #[cfg(not(target_os = "none"))]
             for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
             #[cfg(not(target_os = "none"))]
-            let mut cells = text.cells.iter().peekable();
+            let mut cells = (if node.inline.is_empty() { &[] } else { text.cells }).iter().peekable();
             for (_index, glyph) in text.glyphs.iter().enumerate() {
                 let base = (style.font_size, style.font_weight, style.family, style.axes, style.color);
                 #[cfg(not(target_os = "none"))]
@@ -751,12 +880,39 @@ pub fn build_cached<'a>(
                     }
                 };
                 let (size, weight, family, axes, ink) = base;
-                let mask = masks.variable_mask(glyph, size, weight, family, axes, scratch)?;
+                let mask = if VIEWPORT {
+                    let instance = (size, weight, family, axes);
+                    if font != Some(instance) {
+                        recent.fill(None);
+                        font = Some(instance);
+                    }
+                    let key = (glyph.glyph, glyph.fallback);
+                    let slot = recent.get_mut(usize::from(glyph.glyph) % 32).expect("bounded mask slot");
+                    match *slot {
+                        Some((found, mask)) if found == key => mask,
+                        _ => {
+                            let mask = masks.variable_mask(glyph, size, weight, family, axes, scratch)?;
+                            *slot = Some((key, mask));
+                            mask
+                        }
+                    }
+                } else {
+                    masks.variable_mask(glyph, size, weight, family, axes, scratch)?
+                };
                 if mask.is_empty() {
                     continue;
                 }
-                let x = round(laid.text_origin.0 + glyph.x) as i32 + mask.left;
-                let y = round(laid.text_origin.1 + glyph.baseline) as i32 - mask.top;
+                let (x, y) = if VIEWPORT {
+                    let y = (round(laid.text_origin.1 + glyph.baseline) as i32).saturating_sub(mask.top) as f32;
+                    if y >= ink_view.bottom() || y + mask.height as f32 <= ink_view.y { continue; }
+                    let x = (round(laid.text_origin.0 + glyph.x) as i32).saturating_add(mask.left) as f32;
+                    if x >= ink_view.right() || x + mask.width as f32 <= ink_view.x { continue; }
+                    (x, y)
+                } else {
+                    let x = round(laid.text_origin.0 + glyph.x) as i32 + mask.left;
+                    let y = round(laid.text_origin.1 + glyph.baseline) as i32 - mask.top;
+                    (x as f32, y as f32)
+                };
                 let color = match node.placeholder_color {
                     Some(color) if node.muted => color,
                     _ if node.muted => (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1),
@@ -765,7 +921,7 @@ pub fn build_cached<'a>(
                 push(DrawRecord {
                     op: op::BLIT,
                     color,
-                    rect: [x as f32, y as f32, mask.width as f32, mask.height as f32],
+                    rect: [x, y, mask.width as f32, mask.height as f32],
                     clip,
                     detail: [mask.x as f32, mask.y as f32, mask.width as f32, mask.height as f32],
                     extra: mask.page,
@@ -789,6 +945,7 @@ pub fn build_cached<'a>(
         }
     }
     let runs = starts.len().min(screen.nodes.len());
+    save(starts, if grouped { &[] } else { &out[..written] });
     let count = hidden::compact(out.split_at_mut(written).0, starts.split_at_mut(runs).0);
     let (draws, table) = out.split_at_mut(count);
     let mut entries = 0;

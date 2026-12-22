@@ -180,6 +180,45 @@ fn a_box_that_cuts_its_content_off_confines_what_is_inside() {
 }
 
 #[test]
+fn clipped_rows_keep_their_geometry_and_warnings_across_fractional_scrolls() {
+    use inuit_layout::{Memo, layout_cached, layout_cached_borrowed};
+
+    let row = r#"{"kind":"stack","axis":"row","style":{"height":24.3,"padding":1.1},"children":[
+        {"kind":"button","label":"Ridge map","onClick":"choose:1","style":{"width":20,"height":20}},
+        {"kind":"text","content":"Label","style":{"height":4}}]}"#;
+    let ir = format!(r#"{{"version":7,"root":[{{"kind":"scroll","axis":"column","style":{{"height":24}},
+        "children":[{row},{row},{row},{row}]}}]}}"#);
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let mut text = SingleFace(&face);
+    let mut memory = vec![0; 2 * 1024 * 1024];
+    let mut scratch = Scratch::new(&mut memory);
+    let screen = read_view_ir(ir.as_bytes(), None, 1., &mut scratch).unwrap();
+    let mut memo = vec![Memo::default(); screen.nodes.len()];
+    let mut last = layout_cached(&screen, 160., 100., &mut text, &mut scratch, &mut memo, &[]).unwrap();
+    assert!(!last.warnings.is_empty());
+    for scroll in [1.7, 50.2, 72.9, 0.] {
+        let mut nodes = screen.nodes.to_vec();
+        nodes[1].scroll = scroll;
+        let moved = Screen { nodes: &nodes, ..screen };
+        memo[..2].fill(Memo::default());
+        let expected = layout(&moved, 160., 100., &mut text, &mut scratch).unwrap();
+        let mut copied = memo.clone();
+        let owned = layout_cached(&moved, 160., 100., &mut text, &mut scratch, &mut copied, last.nodes).unwrap();
+        let next = layout_cached_borrowed(&moved, 160., 100., &mut text, &mut scratch, &mut memo, last.nodes).unwrap();
+        assert_eq!(owned, expected);
+        assert_eq!(next, expected);
+        assert_eq!(next.hit_pressable(&moved, 10., 10.), expected.hit_pressable(&moved, 10., 10.));
+        assert!(!memo[2].reused(), "a translated row cannot reuse draw records");
+        let label = next.nodes.iter().position(|n| n.text.is_some_and(|t| !t.glyphs.is_empty())).unwrap();
+        let glyphs = |frame: inuit_layout::Layout<'_>| frame.nodes[label].text.unwrap().glyphs.as_ptr();
+        assert_eq!(glyphs(next), glyphs(last));
+        assert_ne!(glyphs(owned), glyphs(last));
+        last = next;
+    }
+}
+
+#[test]
 fn a_scroll_box_in_a_column_is_no_taller_than_the_room_left() {
     // A column 100 points tall holds a title of 20 points and a scroll box
     // whose rows are each 20 points tall.

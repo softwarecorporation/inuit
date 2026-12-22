@@ -17,6 +17,102 @@ const PICTURE: u32 = 1 << 31;
 
 // BTreeMap needs an ordered key. Preserve absent coordinates separately from zero.
 type AxisKey = [Option<i32>; 4];
+type Key = (Family, u16, u16, u16, u16, AxisKey);
+
+fn key(family: Family, fallback: u16, glyph: u16, px: f32, weight: u16, axes: FontAxes) -> Key {
+    // Sizes share a cache entry to a sixteenth of a pixel.
+    (family, fallback, glyph, (px * 16.0 + 0.5) as u16, weight, axis_key(axes))
+}
+
+/// One independent coverage mask. Workers never touch the atlas pages.
+pub struct RasterJob<'a, 'f> {
+    face: &'a Face<'f>,
+    glyph: u16,
+    result: &'a mut Pending,
+}
+
+struct Pending {
+    px: f32,
+    mask: Option<(Mask<'static>, Vec<u8>)>,
+}
+
+impl RasterJob<'_, '_> {
+    /// A glyph that exhausts worker storage is retried by the normal scene pass.
+    pub fn rasterize(&mut self, scratch: &mut Scratch<'_>) -> Result<(), Full> {
+        let outline = raster::outline(self.face, self.glyph, self.result.px, scratch)?;
+        let Mask { width, height, left, top, pixels } = raster::rasterize(&outline, scratch)?;
+        self.result.mask = Some((Mask { width, height, left, top, pixels: &[] }, pixels.to_vec()));
+        Ok(())
+    }
+}
+
+/// Speculative masks for one scene. Only a request from the scene packs a
+/// mask, preserving paint order even for cached runs and clipped text.
+pub struct Prepared<'a, 'f> {
+    atlas: &'a mut Atlas<'f>,
+    pending: BTreeMap<Key, Pending>,
+}
+
+impl Prepared<'_, '_> {
+    /// Collect unique misses without retaining the layout or its arena.
+    pub fn add(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, axes: FontAxes) {
+        // Bound speculative storage even for large documents. Later misses
+        // are still drawn through the ordinary path.
+        if placed.fallback != 0 || self.pending.len() >= 256 { return; }
+        let key = key(family, 0, placed.glyph, px, weight, axes);
+        if !self.atlas.cache.contains_key(&key) {
+            self.pending.entry(key).or_insert(Pending { px, mask: None });
+        }
+    }
+
+    /// Resolve faces before lending them to workers. Colour and fallback
+    /// fonts stay on the ordinary path, including their picture numbering.
+    pub fn run(&mut self, minimum: usize, work: impl FnOnce(&mut [RasterJob<'_, '_>])) {
+        if self.pending.len() < minimum {
+            self.pending.clear();
+            return;
+        }
+        let indices: Vec<_> = self.pending.keys().map(|&(family, _, _, _, weight, axes)| {
+            let [width, slant, optical_size, italic] = axes;
+            self.atlas.face_index(family, weight, FontAxes { width, slant, optical_size, italic }).ok()
+        }).collect();
+        let mut jobs: Vec<_> = self.pending.iter_mut().zip(indices).filter_map(|((&(_, _, glyph, ..), result), index)| {
+            let face = &self.atlas.faces.get(index?)?.1;
+            if face.has_colour() { return None; }
+            Some(RasterJob { face, glyph, result })
+        }).collect();
+        if jobs.len() >= minimum { work(&mut jobs); }
+        self.pending.retain(|_, item| item.mask.is_some());
+    }
+}
+
+impl<'a> MaskSource<'a> for Prepared<'_, '_> {
+    fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.atlas.mask(glyph, px, weight, family, scratch)
+    }
+
+    fn placed_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.variable_mask(placed, px, weight, family, FontAxes::default(), scratch)
+    }
+
+    fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        if self.pending.is_empty() {
+            return self.atlas.variable_mask(placed, px, weight, family, axes, scratch);
+        }
+        let key = key(family, placed.fallback, placed.glyph, px, weight, axes);
+        if let Some(pending) = self.pending.remove(&key)
+            && pending.px == px && let Some((mask, pixels)) = pending.mask
+            && !self.atlas.cache.contains_key(&key)
+        {
+            let packed = if pixels.is_empty() { GlyphMask::EMPTY } else {
+                self.atlas.pack(&Mask { pixels: &pixels, ..mask })?
+            };
+            self.atlas.cache.insert(key, packed);
+            return Ok(packed);
+        }
+        self.atlas.variable_mask(placed, px, weight, family, axes, scratch)
+    }
+}
 
 fn axis_key(FontAxes { width, slant, optical_size, italic }: FontAxes) -> AxisKey {
     [width, slant, optical_size, italic]
@@ -49,7 +145,7 @@ pub struct Atlas<'f> {
     row_height: u32,
     // A retained GPU texture can outlive a change of family fonts.
     revision: u64,
-    cache: BTreeMap<(Family, u16, u16, u16, u16, AxisKey), GlyphMask>,
+    cache: BTreeMap<Key, GlyphMask>,
     /// The sans font and the face of it that is drawn. A variable font gives
     /// every weight from here.
     sans: (&'f [u8], u32),
@@ -71,6 +167,11 @@ pub struct Atlas<'f> {
 }
 
 impl<'f> Atlas<'f> {
+    /// Stage coverage masks without writing pages before the scene asks.
+    pub fn prepare(&mut self) -> Prepared<'_, 'f> {
+        Prepared { atlas: self, pending: BTreeMap::new() }
+    }
+
     /// An atlas that draws from face number `index` of a font file, with pages
     /// `size` pixels wide and high. Every text and every weight is drawn with
     /// that font.
@@ -194,16 +295,15 @@ impl<'f> Atlas<'f> {
     }
 
     /// Read each instance of a family from its font on first use.
-    fn face(&mut self, family: Family, weight: u16, axes: FontAxes) -> Result<&Face<'f>, FontError> {
+    fn face_index(&mut self, family: Family, weight: u16, axes: FontAxes) -> Result<usize, FontError> {
         let key = (family, weight, axes);
         if let Some(position) = self.faces.iter().position(|(held, _)| *held == key) {
-            return Ok(&self.faces[position].1);
+            return Ok(position);
         }
         let (data, index) = self.font_of(family, weight);
         let face = Face::with_axes(data, index, weight, axes)?;
         self.faces.push((key, face));
-        let last = self.faces.len() - 1;
-        Ok(&self.faces[last].1)
+        Ok(self.faces.len() - 1)
     }
 
     /// The font file and the face of it that draws a family at a weight.
@@ -272,14 +372,13 @@ impl<'f> Atlas<'f> {
     }
 
     fn mask_in(&mut self, (fallback, glyph): (u16, u16), px: f32, weight: u16, family: Family, axes: FontAxes, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
-        // A size is kept to a sixteenth of a pixel, which is finer than any
-        // mask differs by.
-        let key = (family, fallback, glyph, (px * 16.0 + 0.5) as u16, weight, axis_key(axes));
+        let key = key(family, fallback, glyph, px, weight, axes);
         if let Some(found) = self.cache.get(&key) {
             return Ok(*found);
         }
         let face = if fallback == 0 {
-            self.face(family, weight, axes).map_err(|_| Full { needed: 0 })?
+            let index = self.face_index(family, weight, axes).map_err(|_| Full { needed: 0 })?;
+            &self.faces.get(index).ok_or(Full { needed: 0 })?.1
         } else {
             self.fallback_faces_with_axes(weight, axes).get(usize::from(fallback - 1)).ok_or(Full { needed: 0 })?
         };
@@ -320,6 +419,36 @@ impl<'a> MaskSource<'a> for Atlas<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_masks_pack_only_when_requested_in_scene_order() {
+        let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+        let face = Face::new(font, 0, 400).unwrap();
+        let glyph = |ch| Placed { glyph: face.glyph(ch), fallback: 0, x: 0., baseline: 0. };
+        let mut serial = Atlas::new(font, 0, 32);
+        let mut atlas = Atlas::new(font, 0, 32);
+        let axes = FontAxes { width: Some(85 << 16), ..FontAxes::default() };
+        let mut storage = vec![0; 64 * 1024];
+        let mut batch = atlas.prepare();
+        for ch in "A WAZ".chars() { batch.add(&glyph(ch), 26., 600, Family::Sans, axes); }
+        batch.run(4, |jobs| {
+            assert_eq!(jobs.len(), 4);
+            for job in jobs.iter_mut().rev() {
+                job.rasterize(&mut Scratch::new(&mut storage)).unwrap();
+            }
+        });
+        for ch in "W AA".chars() {
+            let expected = serial.variable_mask(&glyph(ch), 26., 600, Family::Sans, axes, &mut Scratch::new(&mut storage)).unwrap();
+            let actual = batch.variable_mask(&glyph(ch), 26., 600, Family::Sans, axes, &mut Scratch::new(&mut [])).unwrap();
+            assert_eq!(actual, expected);
+        }
+        drop(batch);
+        assert_eq!(atlas.pages(), serial.pages());
+        assert_eq!(atlas.cache, serial.cache);
+        let mut next = atlas.prepare();
+        for ch in "W AAZZ".chars() { next.add(&glyph(ch), 26., 600, Family::Sans, axes); }
+        next.run(2, |_| panic!("only Z is cold"));
+    }
 
     #[test]
     fn a_mask_that_does_not_fit_under_the_last_row_starts_a_new_page() {

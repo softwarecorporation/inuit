@@ -4,6 +4,31 @@ Inuit draws screens that are described in `.inui` files. This document names
 its parts, says how one scene reaches three different drawing backends, and
 lists the milestones in order.
 
+## What the host keeps
+
+`Host::frame` can replay one owned screen when the IR and context bytes,
+viewport and scale match. Changing the fonts, fallbacks or picture folder
+invalidates it. Inputs, pictures, inline spans, semantics and warnings take
+the normal path. The snapshot never borrows JSON or the last frame's arena.
+
+An idle `ScreenFrames::frame` can submit its previous records again when
+there is no input, pending update or layout callback. The host keeps the
+accessibility controls. An edit still binds the document and visits its
+nodes. Unchanged branches lend their glyphs and cells until the frame ends.
+When scrolling moves a clipped stack, layout replays its local offsets and
+updates its descendants' rectangles, clips and warnings in order. It does
+not estimate row heights or drop offscreen controls. The scene saves runs
+before removing covered glyphs so moving a cover can reveal them again.
+
+With an empty shaping cache the host can split a batch of at least 16
+distinct labels with the same face across the caller and one worker. A
+known width also lets them break lines independently. Layout checks the
+actual width before taking those lines. With an empty atlas, batches of at
+least 32 eligible outlines can rasterize in parallel. Only the scene packs
+masks, in draw order. The guest uses its own serial mask source and keeps
+complete runs. See `parallel.rs`, `masks.rs` and `replay.rs` in `crates/inuit/src`,
+the fractional scroll test in `inuit-layout` and `inuit-scene/tests/viewport.rs`.
+
 ## Turning and scaling a group
 
 Layout stays in device pixels before transformation. A turn moves the box,

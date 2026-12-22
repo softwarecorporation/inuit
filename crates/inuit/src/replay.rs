@@ -1,0 +1,174 @@
+//! One immutable, owned snapshot for repeated headless draws. Nothing here
+//! borrows the caller's JSON, working arena, or a mutable atlas page.
+use super::*;
+use inuit_core::{Node, json::Json};
+use std::ops::Range;
+
+pub(super) struct Replay {
+    ir: Vec<u8>,
+    context: Vec<u8>,
+    viewport: (f32, f32, f32),
+    nodes: Vec<Node<'static>>,
+    strings: String,
+    names: Vec<[Range<usize>; 6]>,
+    classes: Vec<Range<usize>>,
+    spans: Vec<Range<usize>>,
+    layout: Vec<LayoutNode<'static>>,
+    glyphs: Vec<inuit_text::Placed>,
+    cells: Vec<inuit_text::Cell>,
+    runs: Vec<(Range<usize>, Range<usize>)>,
+    order: Vec<u32>,
+    records: Vec<DrawRecord>,
+}
+
+impl Replay {
+    pub(super) fn matches(&self, ir: &[u8], context: &[u8], viewport: (f32, f32, f32)) -> bool {
+        self.viewport == viewport && self.ir == ir && self.context == context
+    }
+
+    pub(super) fn capture(ir: &[u8], context: &[u8], viewport: (f32, f32, f32), frame: &Frame<'_>) -> Option<Self> {
+        let screen = &frame.screen;
+        if ir.len().saturating_add(context.len()) > 256 * 1024 || !frame.images.is_empty()
+            || !frame.secure_fields.is_empty() || !screen.warnings.is_empty() || !frame.layout.warnings.is_empty()
+            || screen.nodes.iter().any(|n| matches!(n.kind, Kind::Input | Kind::Image) || !n.inline.is_empty() || n.semantics.is_some())
+            || frame.layout.nodes.iter().any(|n| !n.plain_cells.is_empty()) {
+            return None;
+        }
+        let mut strings = String::new();
+        let mut store = |s: &str| {
+            let start = strings.len();
+            strings.push_str(s);
+            start..strings.len()
+        };
+        let count = screen.nodes.len();
+        let mut nodes = Vec::with_capacity(count);
+        let mut names = Vec::with_capacity(count);
+        let mut classes = Vec::new();
+        let mut spans = Vec::with_capacity(count);
+        for n in screen.nodes {
+            nodes.push(Node { focused: n.focused, pressed: n.pressed, ..inputs(*n) });
+            names.push([n.text, n.name, n.bind, n.event, n.key, n.path].map(&mut store));
+            let first = classes.len();
+            for c in n.classes { classes.push(store(c.str()?)); }
+            spans.push(first..classes.len());
+        }
+        let mut glyphs = Vec::new();
+        let mut cells = Vec::new();
+        let mut runs = Vec::new();
+        let layout = frame.layout.nodes.iter().map(|n| {
+            let text = n.text.map(|t| {
+                let start = (glyphs.len(), cells.len());
+                glyphs.extend_from_slice(t.glyphs);
+                cells.extend_from_slice(t.cells);
+                runs.push((start.0..glyphs.len(), start.1..cells.len()));
+                TextLayout { glyphs: &[], cells: &[], ..t }
+            });
+            LayoutNode { text, plain_cells: &[], ..*n }
+        }).collect();
+        Some(Self { ir: ir.to_vec(), context: context.to_vec(), viewport, nodes, strings, names, classes,
+            spans, layout, glyphs, cells, runs, order: frame.layout.paint_indices.to_vec(), records: frame.records.to_vec() })
+    }
+
+    pub(super) fn frame<'a>(&'a self, arena: &'a mut [u8], atlas: &'a Atlas<'_>) -> Result<Frame<'a>, FrameError> {
+        let scratch = &mut Scratch::new(arena);
+        let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&self.strings[self.classes[i].clone()]))?;
+        let nodes = scratch.init_with(self.nodes.len(), |i| {
+            let [text, name, bind, event, key, path] = self.names[i].each_ref().map(|range| &self.strings[range.clone()]);
+            Node { text, name, bind, event, key, path, classes: &classes[self.spans[i].clone()], ..self.nodes[i] }
+        })?;
+        let mut runs = self.runs.iter();
+        let laid = scratch.init_with(self.layout.len(), |i| {
+            let n = self.layout[i];
+            let text = n.text.map(|t| {
+                let (g, c) = runs.next().expect("one run per text");
+                TextLayout { glyphs: &self.glyphs[g.clone()], cells: &self.cells[c.clone()], ..t }
+            });
+            LayoutNode { text, ..n }
+        })?;
+        let (width, height, scale) = self.viewport;
+        Ok(Frame {
+            screen: Screen { nodes, scale, warnings: &[], images: &[] },
+            layout: Layout { nodes: laid, width: width * scale, height: height * scale, warnings: &[], paint_indices: &self.order },
+            records: &self.records,
+            pages: atlas.pages().iter().map(|p| MaskPage { width: p.width, height: p.height, pixels: &p.data }).collect(),
+            marks: atlas.pages().iter().map(|p| p.mark).collect(),
+            images: Vec::new(), input_stops: Vec::new(), secure_fields: Vec::new(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IR: &[u8] = br#"{"version":7,"root":[
+        {"kind":"text","bind":"title","style":{"classes":["font-bold"],"fontWeight":700}},
+        {"kind":"text","content":"Next"}]}"#;
+    const DATA: &[u8] = br#"{"title":"First","other":"Third"}"#;
+
+    fn host() -> Host {
+        Host::from_font(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0).unwrap()
+    }
+
+    #[test]
+    fn equal_bytes_in_new_allocations_replay_the_whole_frame() {
+        let mut cold = host();
+        let expected = cold.frame(IR, DATA, 200., 80., 2.).unwrap();
+        let mut warm = host();
+        let (ir, data) = (IR.to_vec(), DATA.to_vec());
+        warm.frame(&ir, &data, 200., 80., 2.).unwrap();
+        let records = warm.replay.as_ref().unwrap().records.as_ptr();
+        let (copy, context) = (ir.clone(), data.clone());
+        drop((ir, data));
+        let frame = warm.frame(&copy, &context, 200., 80., 2.).unwrap();
+        assert_eq!(frame.records.as_ptr(), records);
+        assert_eq!(frame.screen, expected.screen);
+        assert_eq!(frame.layout, expected.layout);
+        assert_eq!(frame.records, expected.records);
+        assert_eq!(frame.marks, expected.marks);
+    }
+
+    #[test]
+    fn edits_in_place_and_each_viewport_change_miss_the_snapshot() {
+        let mut host = host();
+        let (mut ir, mut data) = (IR.to_vec(), DATA.to_vec());
+        host.frame(&ir, &data, 200., 80., 1.).unwrap();
+        data.copy_from_slice(br#"{"title":"Later","other":"Third"}"#);
+        let frame = host.frame(&ir, &data, 200., 80., 1.).unwrap();
+        assert_eq!(frame.screen.nodes[1].text, "Later");
+        let title = ir.windows(5).position(|s| s == b"title").unwrap();
+        ir[title..title + 5].copy_from_slice(b"other");
+        let frame = host.frame(&ir, &data, 200., 80., 1.).unwrap();
+        assert_eq!(frame.screen.nodes[1].text, "Third");
+        for (w, h, scale) in [(150., 80., 1.), (150., 90., 1.), (150., 90., 2.)] {
+            let frame = host.frame(&ir, &data, w, h, scale).unwrap();
+            assert_eq!((frame.layout.width, frame.layout.height), (w * scale, h * scale));
+            assert_eq!(frame.screen.scale, scale);
+        }
+    }
+
+    #[test]
+    fn input_values_are_never_kept_in_a_snapshot() {
+        let mut host = host();
+        host.frame(IR, DATA, 200., 80., 1.).unwrap();
+        for secure in [true, false] {
+            let ir = json!({"version":7,"root":[{"kind":"input","bind":"title","secure":secure}]}).to_string();
+            let frame = host.frame(ir.as_bytes(), DATA, 200., 80., 1.).unwrap();
+            assert_eq!(frame.screen.nodes[1].kind, Kind::Input);
+            assert_eq!(!frame.secure_fields.is_empty(), secure);
+            assert!(host.replay.is_none());
+        }
+    }
+
+    #[test]
+    fn installing_bold_replaces_the_snapshot_and_its_glyphs() {
+        let mut host = host();
+        let regular = host.frame(IR, DATA, 200., 80., 1.).unwrap().records.to_vec();
+        assert!(host.replay.is_some());
+        host.borrow_bold_font(include_bytes!("../../../examples/fonts/Geist-Bold.ttf"), 0).unwrap();
+        assert!(host.replay.is_none());
+        let bold = host.frame(IR, DATA, 200., 80., 1.).unwrap().records.to_vec();
+        assert_ne!(bold, regular);
+        assert_eq!(host.frame(IR, DATA, 200., 80., 1.).unwrap().records, bold);
+    }
+}
