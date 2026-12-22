@@ -89,11 +89,7 @@ fn mask-grow(arena: Int, block: Int, count: Int, needed: Int) -> Int {
   }
   let at = 0;
   while at < count {
-    // The byte is read into its own place before the store: on the Mac
-    // Inauguration `0.9.322` loses the first argument of a call when the second
-    // is a call.
-    let byte = load8(block + at);
-    store8(next + at, byte);
+    store8(next + at, load8(block + at));
     at = at + 1;
   }
   return next;

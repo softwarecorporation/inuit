@@ -1769,9 +1769,13 @@ fn put(out: Int, at: Int, from: Int) -> Int {
 In the object, `load8` is called and its result is moved into the register of
 the second argument. Then `store8` is called with that result still in the
 register of the first, so it stores the byte it read at the address of that
-byte. The entry of the guest crashed in its first copy on this Mac. `edit-copy`
-now reads the byte into a named place and stores it after. The compiler of the
-guest's target evaluates both arguments correctly.
+byte. The entry of the guest crashed in its first copy on this Mac. Until the
+revision `0ed6b598` every such call read its first argument into a named place
+first: eight places in `address.in`, `decimal.in`, `edit.in`, `hidden.in`,
+`json.in`, `list.in`, `mask.in` and `soft.in`. The compiler installed on this
+Mac, `60f62d6d`, keeps the argument, so each is one call again, and the
+comparisons of those files pass on the Mac and in the code of the guest. The
+compiler of the guest's target always evaluated both arguments correctly.
 
 **A library cannot hold read-only data.** The names of the keys are tables in
 the Rust. This is the smallest example of a table in Inauguration:
@@ -1990,8 +1994,8 @@ In the order in which each blocks the work:
    it.
 7. **The first argument of a call kept while the second is evaluated**, when
    the second argument is itself a call. In `0.9.322` on the Mac it is lost.
-   The revision `0ed6b598` keeps it. Until a compiler that does is installed
-   here, a byte is read into a named place before it is stored.
+   The revision `0ed6b598` keeps it, and so does the compiler installed on
+   this Mac. The named places that stood in for it are removed.
 
 ## The order in which the parts move
 

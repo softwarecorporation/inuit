@@ -145,12 +145,8 @@ fn soft-is-zero(bits: Int) -> Int {
 // True when the first number is above the second. Neither may be a number
 // that is not a number.
 fn soft-above(left: Int, right: Int) -> Int {
-  // A zero of either sign is not above a zero of either sign. The two answers
-  // are read into their own places: Inauguration `0.9.322` loses the first
-  // argument of a call when the second is a call.
-  let left-zero = soft-is-zero(left);
-  let right-zero = soft-is-zero(right);
-  if left-zero == 1 && right-zero == 1 {
+  // A zero of either sign is not above a zero of either sign.
+  if soft-is-zero(left) == 1 && soft-is-zero(right) == 1 {
     return 0;
   }
   let ls = (left >> 31) & 1;
