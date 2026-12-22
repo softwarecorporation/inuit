@@ -238,7 +238,12 @@ layouts of its text made for different rooms. A stack asks for a child under
 one pair of constraints and then under another, and asks for a text at its own
 width and again at the room the stack has. With one entry each, the stacks
 around a row of the companion screen measured its text 24 times in a frame;
-with four, twice.
+with four, twice. A measurement asks for the size of a stack, or of a row that
+wraps, only, so it returns before the pass that places its children: each
+child was measured at its final size in the pass before, and is placed once,
+where the stack is placed for real. The engine lends a node from the screen instead of
+copying it. A node is 416 bytes and a stack asks for each of its children
+several times; a frame of a list of 320 rows asked 69,000 times.
 
 A host keeps what it measured of the texts of a screen from one frame to the
 next. Shaping a text costs more than laying out everything else around it: on

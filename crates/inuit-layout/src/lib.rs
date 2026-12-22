@@ -501,8 +501,10 @@ pub fn stack_gaps(node: &Node<'_>, scale: f32) -> (f32, f32) {
 }
 
 impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
-    fn node(&self, index: u32) -> Option<Node<'p>> {
-        self.screen.node(index).copied()
+    /// The node at a position, lent by the screen. A node is large, and a
+    /// stack asks for each of its children several times, so none is copied.
+    fn node(&self, index: u32) -> Option<&'p Node<'p>> {
+        (*self.screen).node(index)
     }
 
     fn warn(&mut self, node: u32, kind: WarningKind, scratch: &mut Scratch<'a>) -> Result<(), Full> {
@@ -660,7 +662,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     /// Lays out a text node.
     fn text(
         &mut self,
-        node: Node<'p>,
+        node: &Node<'p>,
         index: u32,
         width: Option<f32>,
         height: Option<f32>,
@@ -846,7 +848,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     #[allow(clippy::too_many_arguments)]
     fn wrapped(
         &mut self,
-        node: Node<'p>,
+        node: &Node<'p>,
         (gap_x, gap_y): (f32, f32),
         index: u32,
         plan: &[Child],
@@ -893,7 +895,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + gap_y * gaps_through(lines.len());
         let cross = inner_cross.unwrap_or(content);
         let rect = Rect::new(x, y, fixed.0.max(0.0), fixed.1.unwrap_or(cross + padding.vertical()).max(0.0));
-        if self.measuring && !self.memo.is_empty() {
+        // A measurement asks for the size of the row only. Its children were
+        // each measured at their final size before, so placing them here would
+        // lay them out again at a position that is thrown away.
+        if self.measuring {
             return Ok((rect.w, rect.h));
         }
         let children_clip = if style.clip { clipped_through(clip, rect) } else { clip };
@@ -954,7 +959,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     /// fixed; under a limit it may take less, as any other child does, and its
     /// text still wraps at the limit. A child that fits its content is never
     /// stretched to the stack.
-    fn cross(&self, child: Node<'p>, stack: Node<'p>, fixed: Option<f32>, limit: Option<f32>) -> Constraint {
+    fn cross(&self, child: &Node<'p>, stack: &Node<'p>, fixed: Option<f32>, limit: Option<f32>) -> Constraint {
         let own = match stack.axis {
             Axis::Row => child.style.height,
             Axis::Column => child.style.width,
@@ -981,7 +986,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     /// Lays out a stack and everything inside it.
     fn stack(
         &mut self,
-        node: Node<'p>,
+        node: &Node<'p>,
         index: u32,
         width: Option<f32>,
         height: Option<f32>,
@@ -1105,7 +1110,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // the view names its own size.
         if node.role == Role::Screen && count == 1 {
             if let Some(only) = plan.first_mut() {
-                if self.node(only.index).is_some_and(|child| fixed_main_of(&child, axis).is_none()) {
+                if self.node(only.index).is_some_and(|child| fixed_main_of(child, axis).is_none()) {
                     if let Some(room) = inner_main {
                         // The view takes the room, so none of it is left to
                         // share out among children that grow.
@@ -1215,7 +1220,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             (w, h, main)
         };
         let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
-        if self.measuring && !self.memo.is_empty() {
+        // A measurement asks for the size of the stack only. Its children were
+        // each measured at their final size in the second pass, so the third
+        // pass would lay them out again at a position that is thrown away.
+        if self.measuring {
             return Ok((rect.w, rect.h));
         }
         let children_clip =
