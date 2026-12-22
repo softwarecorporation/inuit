@@ -620,3 +620,27 @@ fn a_null_pointer_is_refused_by_the_export() {
     // SAFETY: a null pointer is what is being tested.
     assert_eq!(unsafe { inuit_export_scene(std::ptr::null(), &mut export) }, INVALID);
 }
+
+#[test]
+fn inherited_clips_constrain_the_blur_result_not_its_input() {
+    let ir = br##"{"version":7,"root":[
+        {"kind":"scroll","axis":"row","style":{"id":"strip","marginLeft":32,"width":64,"height":64,"cornerRadius":8},"children":[
+            {"kind":"stack","axis":"column","style":{"width":32,"height":64,"classes":["blur-[1px]"],"backgroundColor":"#ff0000"}},
+            {"kind":"stack","axis":"column","style":{"width":64,"height":64}}
+        ]}
+    ]}"##;
+    let mut fixture = Fixture::new(512 * 1024);
+    let context = br#"{"inuit":{"scroll":{"screen/strip":32}}}"#;
+    let mut req = fixture.request();
+    req.context = context.as_ptr();
+    req.context_len = context.len() as u32;
+    req.view_ir = ir.as_ptr();
+    req.view_ir_len = ir.len() as u32;
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    // SAFETY: the fixture owns the live request buffers.
+    assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+    // Three radius-one passes leave 10/27 of the red step just outside it.
+    assert_eq!(pixel(&fixture.pixels, 32, 32), [161, 161, 255, 255]);
+    assert_eq!(pixel(&fixture.pixels, 31, 32), [255; 4]);
+    assert_eq!(pixel(&fixture.pixels, 32, 0), [255; 4]);
+}
