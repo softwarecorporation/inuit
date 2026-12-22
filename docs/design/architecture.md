@@ -4,6 +4,75 @@ Inuit draws screens that are described in `.inui` files. This document names
 its parts, says how one scene reaches three different drawing backends, and
 lists the milestones in order.
 
+## Turning and scaling a group
+
+Layout stays in device pixels before transformation. A turn moves the box,
+its children, ink and clips together, without moving its siblings in layout.
+Crepuscularity Native 0.7.0 (`src/style.rs:732–771`) resolves `rotate-12`
+to `rotate` in degrees, and `scale-150`, `scale-x-75` and `scale-y-2` to
+`scaleX` and `scaleY`. Use those numbers directly: Native divides a class
+value above 10 by 100 and leaves other values alone. It has no origin field.
+Read `origin-center` (default), the four edges and the four corners such as
+`origin-top-left` from the classes. Choose that point on the laid-out border
+box, scale along its axes first, then rotate clockwise in the y-down plane
+and restore the point. Apply the innermost transform first. Snap quarter
+turns to exact axes. Negative factors reflect; a zero factor collapses the
+subtree, leaving its layout space but no ink or hit area.
+
+Only a scene with a transformed group needs **scene version 5**. Keep the
+68-byte descriptor, the table suffix, 64-byte records and version 4 nesting
+limit. Identity transforms add nothing. Reuse begin (7) and end (8) so the
+existing hidden-draw rule still applies. Kind 1 keeps its version 4 meaning.
+Kind 2 replaces the redundant viewport with the **absolute inverse** from
+screen to layout coordinates, including all enclosing transformations:
+
+| Begin words | Kind 2 |
+| --- | --- |
+| 0–1 | Operation 7 with parent rounded clip index in the high bits; kind 2 |
+| 2–5 | Finite binary32 coefficients a, b, c, d |
+| 6–9 | Parent rectangular clip, in the parent's coordinates |
+| 10–13 | Finite binary32 offsets tx, ty, then two zero words |
+| 14–15 | Device-pixel blur radius and opacity as in version 4 |
+
+The guest saves the current mapping at begin, replaces it for kind 2 and
+restores it at end. Kind 1 inherits the mapping. The initial mapping is the
+identity. For each screen pixel centre (x, y), evaluate `(a*x + b*y) + tx`
+and `(c*x + d*y) + ty` in that order, rounding each operation to binary32
+without contraction. The producer computes the inverse once, so no guest
+needs trigonometry or repeated matrix products. Reject an unknown kind as
+`UNSUPPORTED` with its number, or a singular or nonfinite map, nonzero
+reserved word or malformed pair as `INVALID`, before export or paint.
+
+Evaluate shapes, gradients and clips at that local point. A mask or image
+uses the texel containing the mapped sample, with half-open edges. Sample
+the original page once, even under nested transforms. Start a fresh clip
+chain at each change of coordinates: local clips turn with the group;
+ancestor clips apply to its result in the saved parent mapping. Reconstruct
+local clips from the clipping boxes, not an intersection already made across
+coordinate systems. Cull only after mapping bounds to the screen: a child
+outside the original viewport can turn into view. Isolate in screen pixels,
+then apply any blur and opacity once as below. Repaint the full viewport
+when a transformed scene changes until damage accounts for both mappings.
+
+Use the same mapping for a pointer, checking each ancestor clip in its own
+space before accepting a hit in reverse paint order. Map the pointer into
+the field before choosing a text position. The caret is ordinary group ink.
+For the input method and screen reader, project all four corners of the
+caret or control, clip in the corresponding ancestor spaces and report the
+enclosing axis-aligned rectangle in screen coordinates. Do not use that
+larger rectangle for taps.
+
+One transformed node costs one pair (128 bytes), or no additional records
+if it already has opacity or blur. Expect four multiplies and four additions
+per mapped point, plus the existing layer composite. Software bounds work
+by the projected draw and loses the straight-row fill on turned edges.
+Metal bounds fragments by the transformed quad; Vulkan can reuse the local
+point across draws until the mapping changes. No second transformed image
+or new mandatory scratch is needed. Compare the same asymmetric card at
+0° and 12° on software and Metal, holding viewport and content fixed. Check
+nested turns, unequal scales, off-centre origins, a clipped field and taps
+that distinguish the old and new positions against the guest and both GPUs.
+
 ## Isolated groups
 
 A group surrounds a node's own draws and its descendants, in paint order.
