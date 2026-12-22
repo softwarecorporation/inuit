@@ -143,7 +143,8 @@ float2 rounded(float2 point, float4 rect, float4 radii, constant Mapping& mappin
                                       : (point.y < middle.y ? radii.y : radii.z);
     radius = clamp(radius, 0.0, min(half_size.x, half_size.y));
     float2 q = abs(point - middle) - (half_size - radius);
-    float outside = length(max(q, 0.0));
+    float2 positive = max(q, 0.0);
+    float outside = precise::sqrt(dot(positive, positive));
     float d = outside + min(max(q.x, q.y), 0.0) - radius;
     if (mapping.transformed == 0u) return float2(d, 1.0);
     float2 n = outside > 0.0 ? max(q, 0.0) / outside
@@ -162,6 +163,13 @@ float4 channels(uint color) {
 
 float4 rgba(uint color) {
     return channels(color) / 255.0;
+}
+
+// Software and Vulkan round coverage to a byte before truncating the alpha product.
+float4 covered(float4 colour, float strength) {
+    uint coverage = uint(strength * 255.0 + 0.5);
+    uint alpha = uint(colour.a * 255.0 + 0.5) * coverage / 255u;
+    return float4(colour.rgb, float(alpha) / 255.0);
 }
 
 float4 gradient(float2 point, float4 segment, uint2 colours, uint kind) {
@@ -231,22 +239,13 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
             float t = clamp(0.5 - edge.x / (2.0 * blur), 0.0, 1.0);
             strength = t * t * (3.0 - 2.0 * t);
         }
-        float4 colour = rgba(in.colours.x);
-        return float4(colour.rgb, colour.a * strength);
+        return covered(rgba(in.colours.x), strength);
     }
     if (in.op == 1u || in.op == 4u) {
         float4 fill_colour = !plain && in.op == 4u ? gradient(pixel - in.rect.xy, in.segment, in.colours, in.kind) : rgba(in.color);
         float2 edge = rounded(pixel, in.rect, in.detail, mapping);
         float fill = coverage_of(edge.x / edge.y);
-        if (in.border <= 0.0) {
-            if (!plain && in.op == 4u) {
-                // Match software and Vulkan: round coverage, then truncate the alpha product.
-                uint coverage = uint(fill * 255.0 + 0.5);
-                uint alpha = uint(fill_colour.a * 255.0 + 0.5) * coverage / 255u;
-                return float4(fill_colour.rgb, float(alpha) / 255.0);
-            }
-            return float4(fill_colour.rgb, fill_colour.a * fill);
-        }
+        if (in.border <= 0.0) return covered(fill_colour, fill);
         float4 edge_colour = rgba(in.extra);
         float inset = coverage_of((edge.x + in.border) / edge.y);
         float inner = fill_colour.a * inset;
@@ -260,14 +259,13 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
         float2 size = float2(masks.get_width(), masks.get_height());
         float2 texel = in.detail.xy + floor(pixel - in.rect.xy);
         float mask = masks.sample(nearest, (texel + 0.5) / size).r;
-        float4 colour = rgba(in.color);
-        return float4(colour.rgb, colour.a * mask);
+        return covered(rgba(in.color), mask);
     }
     float2 size = float2(pictures.get_width(), pictures.get_height());
     float2 within = (pixel - in.rect.xy) / in.rect.zw * in.detail.zw;
     float4 colour = pictures.sample(nearest, (floor(in.detail.xy + within) + 0.5) / size);
     float2 edge = rounded(pixel, in.rect, float4(in.border), mapping);
-    return float4(colour.rgb, colour.a * coverage_of(edge.x / edge.y));
+    return covered(colour, coverage_of(edge.x / edge.y));
 }
 
 fragment float4 inuit_fragment(VertexOut in [[stage_in]],

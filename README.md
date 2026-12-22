@@ -351,7 +351,8 @@ Inuit is a line of small crates, and one shape passes through all of them.
   `inuit-soft` and the Metal backend in `inuit-gpu` read the same records. The
   distance from a point to a rounded rectangle, and the coverage of a pixel,
   are one function each in the painter and the same two in the shader, so the
-  pictures agree. A test compares them.
+  pictures agree. The [parity test](crates/inuit-gpu/tests/parity.rs) stacks
+  translucent draws to catch small rounding errors in shadows and edges.
 - **The lowest layer of each system.** Metal is called through bindings to
   the Metal framework, with no graphics library above it. If Xcode's Metal
   tools are available, the build embeds a compiled shader. Otherwise Metal

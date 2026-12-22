@@ -198,7 +198,7 @@ fn vulkan_blends_clipped_pages_over_a_border() {
 }
 
 fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
-    translucent_gradients(&mut render);
+    translucent_effects(&mut render);
     narrow_blur(&mut render);
     turned_edges(&mut render);
     turned_picture(&mut render);
@@ -313,7 +313,7 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
     check(&frame, 400, 80);
 }
 
-fn translucent_gradients(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+fn translucent_effects(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
     use inuit_scene::{DrawRecord, op};
     // Repeated fills expose one-byte errors otherwise hidden by the tolerance.
     for scale in [1., 2.] {
@@ -321,22 +321,38 @@ fn translucent_gradients(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit
         let clip = [0., 0., size as f32, size as f32];
         let rect = [4., 3.5, 39.5, 39.5].map(|n| n * scale);
         let draw = DrawRecord { op: op::EFFECT, detail: [8.25 * scale; 4], ..DrawRecord::fill(rect, clip, 0) };
-        let (from, to) = (0xff408001, 0xffd0301f);
-        for gradient in [
-            DrawRecord::linear_gradient([0., 0., rect[2], rect[3]], from, to),
-            DrawRecord::radial_gradient([rect[2] / 2.; 2], rect[2] / 2., from, to),
-        ] {
-            let mut records = [draw; 9];
-            records[8] = gradient;
-            let source = Source { records: &records, masks: &[], pictures: &[], marks: &[] };
+        let (from, to) = (0xff408001, 0xffd0301fu32);
+        let masks = [inuit_text::MaskPage { width: 1, height: 1, pixels: &[8] }];
+        let pictures = [inuit_text::RgbaPage { width: 1, height: 1, pixels: &to.to_be_bytes() }];
+        let mut check = |name: &str, records: &[DrawRecord]| {
+            let source = Source { records, masks: &masks, pictures: &pictures, marks: &[] };
             let gpu = render(&source, size, size);
             let mut cpu = vec![0; gpu.pixels.len()];
-            inuit_soft::paint(&records, &[], &[], &mut inuit_soft::Target {
+            inuit_soft::paint(records, &masks, &pictures, &mut inuit_soft::Target {
                 pixels: &mut cpu, width: size, height: size, stride: 4 * size as usize,
             });
             let (largest, beyond) = compare(&gpu.pixels, &cpu, TOLERANCE);
-            assert_eq!(beyond, 0, "{scale}× gradient {}, largest RGB difference {largest}", gradient.color);
+            eprintln!("{scale}× {name}: {beyond} beyond tolerance, largest RGB difference {largest}");
+            beyond
+        };
+        let mut errors = 0;
+        for (name, effect) in [
+            ("linear", DrawRecord::linear_gradient([0., 0., rect[2], rect[3]], from, to)),
+            ("radial", DrawRecord::radial_gradient([rect[2] / 2.; 2], rect[2] / 2., from, to)),
+            ("hard shadow", DrawRecord::shadow([0., 0.], 0., to)),
+            ("soft shadow", DrawRecord::shadow([0., 0.], 3.25 * scale, to)),
+        ] {
+            let mut records = [draw; 9];
+            records[8] = effect;
+            errors += check(name, &records);
         }
+        errors += check("fill", &[DrawRecord { op: op::RECT, color: to, ..draw }; 8]);
+        // At a half-pixel edge, an approximate length can round coverage to 127 instead of 128.
+        let half_edge = DrawRecord { detail: [13.125 * scale; 4], ..DrawRecord::fill(rect, clip, 0xff408010) };
+        errors += check("half edge", &[half_edge; 8]);
+        errors += check("image", &[DrawRecord { op: op::IMAGE, detail: [0., 0., 1., 1.], border: 8.25 * scale, ..draw }; 8]);
+        errors += check("mask", &[DrawRecord { op: op::BLIT, ..DrawRecord::fill([4., 4., 1., 1.], clip, to) }; 8]);
+        assert_eq!(errors, 0);
     }
 }
 
