@@ -169,6 +169,10 @@ impl Fields {
     /// from every input when the point is on none or on one that is bound to
     /// nothing. Says whether the focus changed, so the caller knows to draw.
     pub fn focus(&mut self, frame: &Frame<'_>, x: f32, y: f32) -> bool {
+        self.focus_reporting(frame, x, y, &mut None)
+    }
+
+    pub(crate) fn focus_reporting(&mut self, frame: &Frame<'_>, x: f32, y: f32, change: &mut Option<Change>) -> bool {
         let Some(index) = frame.hit(x, y) else { return self.tap(frame, None) };
         let changed = self.tap(frame, frame.screen.node(index));
         let Some((_, stops)) = frame.input_stops.iter().find(|(id, _)| *id == index) else { return changed };
@@ -183,7 +187,7 @@ impl Fields {
                 utf8_offset(&field.text, stop.byte / "•".len())
             } else { stop.byte };
             if field.selection == Selection::at(at) { return changed; }
-            field.selection = Selection::at(at);
+            *change = field.select(Selection::at(at));
             return true;
         }
         changed
@@ -306,14 +310,7 @@ impl Fields {
             }
             Input::Select { caret, anchor } => {
                 let text = &focused.text;
-                focused.selection = Selection { caret: utf8_offset(text, *caret), anchor: utf8_offset(text, *anchor) };
-                // A selection that lies inside the text an input method is
-                // composing leaves the composition standing. One that reaches
-                // outside it ends the composition, as a key does.
-                let (from, to) = (focused.selection.caret.min(focused.selection.anchor), focused.selection.caret.max(focused.selection.anchor));
-                if focused.marked.is_some_and(|(start, end)| start <= from && to <= end) {
-                    return Ok(None);
-                }
+                return Ok(focused.select(Selection { caret: utf8_offset(text, *caret), anchor: utf8_offset(text, *anchor) }));
             }
             Input::Key(Key::Enter | Key::Escape | Key::Tab | Key::BackTab | Key::Up | Key::Down | Key::Command(_) | Key::Modifier { .. })
             | Input::PressDown(..) | Input::PressUp(..)
@@ -321,14 +318,7 @@ impl Fields {
                 return Ok(None)
             }
         }
-        let Some(focused) = self.focused.as_mut() else { return Ok(None) };
-        focused.marked = None;
-        // A change is reported when the text differs from the text last
-        // reported, so a composition that was dropped still counts once.
-        Ok((focused.text != focused.confirmed).then(|| {
-            focused.confirmed = focused.text.clone();
-            Change { key: focused.key.clone(), path: focused.path.clone(), value: focused.text.clone() }
-        }))
+        Ok(self.focused.as_mut().and_then(Focused::confirm))
     }
 
     /// Runs an edit of the core on the focused field and keeps what it gives.
@@ -392,6 +382,25 @@ impl Fields {
         if let Some(fields) = fields_of(context) {
             fields.insert(focused.key.clone(), state);
         }
+    }
+}
+
+impl Focused {
+    fn select(&mut self, selection: Selection) -> Option<Change> {
+        self.selection = selection;
+        let range = selection.range();
+        if self.marked.is_some_and(|(start, end)| start <= range.start && range.end <= end) {
+            return None;
+        }
+        self.confirm()
+    }
+
+    fn confirm(&mut self) -> Option<Change> {
+        self.marked = None;
+        (self.text != self.confirmed).then(|| {
+            self.confirmed.clone_from(&self.text);
+            Change { key: self.key.clone(), path: self.path.clone(), value: self.text.clone() }
+        })
     }
 }
 

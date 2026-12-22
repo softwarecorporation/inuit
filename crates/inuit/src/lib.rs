@@ -809,7 +809,7 @@ impl<'f> BorrowedHost<'f> {
             if node.kind != Kind::Input || node.muted || node.text.is_empty() { continue; }
             let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight);
             inuit_text::shaping::shape(face, fallbacks, node.text, node.style.font_size, &mut runs);
-            if !node.text.is_ascii() || runs.clusters.len() != node.text.len() {
+            if !node.text.is_ascii() || runs.clusters.len() != node.text.len() || node.caret.is_some_and(|c| c.marked.is_some()) {
                 measurer.input_stops.push((index as u32, inuit_text::shaping::stops(node.text, &runs)));
             }
         }
@@ -1405,7 +1405,11 @@ mod live {
                                 (self.event)(&tap_line(&frame, *x, *y, Value::Null).to_string());
                             }
                             self.fields.bind(&mut self.context);
-                            changed |= self.fields.focus(&frame, *x, *y);
+                            let mut change = None;
+                            changed |= self.fields.focus_reporting(&frame, *x, *y, &mut change);
+                            if let Some(change) = change {
+                                (self.event)(&change_line(&change, &new_id()?).to_string());
+                            }
                         }
                         Input::Key(key @ (Key::Tab | Key::BackTab)) => {
                             self.fields.bind(&mut self.context);

@@ -562,6 +562,7 @@ text. A position inside a character is the start of that character, and one
 past the end is the end of the text. Each change of the text prints the line
 that typing prints. A selection that stays inside the text an input method is
 composing keeps the composition; one outside it ends the composition.
+A tap outside the marked range confirms the text once, just as a keyboard selection does.
 
 A screen applies the inputs it is given when it draws a frame, so a view that
 must answer the keyboard before then calls `screen.apply(&input)` and reads
