@@ -52,7 +52,7 @@ jobs:
         timeout-minutes: 40
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 nasm xvfb xauth xdotool imagemagick sway grim mesa-vulkan-drivers libvulkan1 fonts-dejavu-core
+          sudo apt-get install -y qemu-system-x86 nasm xvfb xauth xdotool x11-xkb-utils imagemagick sway grim mesa-vulkan-drivers libvulkan1 fonts-dejavu-core
       - run: cargo check --workspace --all-targets --all-features -j 2
       - if: runner.os == 'Linux'
         run: cargo test -j 2 -p inuit-abi --test rtl_marks --test field -- --ignored
@@ -74,6 +74,7 @@ jobs:
           VK_DRIVER_FILES: /nonexistent/inuit-software-only.json
         run: |
           unset WAYLAND_DISPLAY SWAYSOCK
+          xvfb-run -a -s '-noreset' cargo test -j 2 -p inuit-window --test x11 -- --ignored --nocapture
           xvfb-run -a -s '-screen 0 390x844x24' cargo test -j 2 -p inuit-window --test linux -- --ignored --exact companion_pixels_and_input --nocapture
           env -u VK_DRIVER_FILES INUIT_TEST_VULKAN=1 xvfb-run -a -s '-screen 0 390x844x24' cargo test -j 2 -p inuit-window --test linux -- --ignored --exact companion_pixels_and_input --nocapture
           # The second Xvfb supplies Sway's seat with a pointer and a US keyboard.

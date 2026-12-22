@@ -9,7 +9,12 @@ DPI awareness on the calling thread and restores it on exit. It divides client
 pixels by DPI / 96 for layout and sends pointer positions in client pixels.
 Exposure, resize, a DPI change, input or `Frames::needs_frame()` schedules a
 frame. The same screen owns editing through a resize. Windows translates
-printable keys to UTF-16. Clipboard, IME preedit and UI Automation remain open.
+printable keys to UTF-16. The [IMM handler](../../crates/inuit-window/src/windows/ime.rs)
+sends preedit text and a UTF-16 caret to the field, commits a result once and
+cancels any remaining mark on focus loss. Windows owns the candidate list.
+The Wine probe exercised a mixed Japanese and supplementary-character result,
+cancellation and ordinary typing. Installed Windows IMEs still need a native
+run. Clipboard and UI Automation remain open.
 
 ## Vulkan presents without readback
 

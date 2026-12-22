@@ -1,14 +1,16 @@
 //! Win32 owns the client rectangle. Inuit supplies every pixel in it.
 
+mod ime;
 mod input;
 
 use crate::Frames;
+use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
-    UI::{HiDpi::*, WindowsAndMessaging::*},
+    UI::{HiDpi::*, Input::Ime::ISC_SHOWUICOMPOSITIONWINDOW, WindowsAndMessaging::*},
 };
 use windows_sys::core::w;
 
@@ -27,13 +29,14 @@ impl Drop for Dpi {
     }
 }
 
-struct Window(HWND);
+struct Window<'a>(HWND, &'a RefCell<ime::Text>);
 
-impl Drop for Window {
+impl Drop for Window<'_> {
     fn drop(&mut self) {
         // SAFETY: this thread created the window and its presenter is gone.
         unsafe {
             if IsWindow(self.0) != 0 {
+                SetWindowLongPtrW(self.0, GWLP_USERDATA, 0);
                 DestroyWindow(self.0);
             }
         }
@@ -47,6 +50,31 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     // WM_DPICHANGED. The class reserves LONGs at offsets zero and four.
     unsafe {
         match message {
+            WM_IME_SETCONTEXT => {
+                // Inuit paints the preedit. Leave candidate windows to the IME.
+                return DefWindowProcW(
+                    hwnd,
+                    message,
+                    wp,
+                    lp & !(ISC_SHOWUICOMPOSITIONWINDOW as isize),
+                );
+            }
+            WM_IME_STARTCOMPOSITION
+            | WM_IME_COMPOSITION
+            | WM_IME_ENDCOMPOSITION
+            | WM_IME_CHAR
+            | WM_CHAR
+            | WM_KILLFOCUS
+            | WM_SETFOCUS => {
+                // show installs the shared reference before showing the window
+                // and Window clears it before the cell leaves scope.
+                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<ime::Text>;
+                if let Some(text) = ptr.as_ref() {
+                    if ime::handle(text, hwnd, message, wp, lp) {
+                        return 0;
+                    }
+                }
+            }
             WM_CLOSE => {
                 // Let run drop the Vulkan surface before DestroyWindow.
                 SetWindowLongW(hwnd, 4, 1);
@@ -121,7 +149,9 @@ pub fn show(options: Options, mut frames: Box<dyn Frames>) -> Result<(), String>
         if hwnd.is_null() {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        let window = Window(hwnd);
+        let text = RefCell::new(ime::Text::default());
+        let window = Window(hwnd, &text);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, std::ptr::from_ref(&text) as isize);
         let dpi = GetDpiForWindow(hwnd);
         let scale = dpi as f32 / 96.;
         let width = (options.size.0 * scale).round() as u32;
@@ -150,7 +180,7 @@ pub fn show(options: Options, mut frames: Box<dyn Frames>) -> Result<(), String>
     }
 }
 
-impl Window {
+impl Window<'_> {
     fn run(&self, frames: &mut dyn Frames) -> Result<(), String> {
         let hwnd = self.0;
         // SAFETY: Window outlives this loop and owns the HWND on this thread.
@@ -173,7 +203,14 @@ impl Window {
         // messages returned by PeekMessageW are translated and dispatched.
         unsafe {
             loop {
-                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                loop {
+                    let queued = PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE);
+                    // PeekMessage also dispatches sent messages, even when it
+                    // returns zero. Drain them before the next key or frame.
+                    events.input.append(&mut self.1.borrow_mut().input);
+                    if queued == 0 {
+                        break;
+                    }
                     if msg.message == WM_QUIT {
                         PostQuitMessage(msg.wParam as i32);
                         return Ok(());

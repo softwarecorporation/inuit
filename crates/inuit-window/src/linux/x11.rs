@@ -4,6 +4,9 @@
 use crate::Input;
 use std::io::{self, Read, Write};
 
+#[cfg(target_os = "linux")]
+mod compose;
+
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -80,6 +83,7 @@ struct Setup {
     window: u32,
     gc: u32,
     limit: u16, // four-byte units, including the request header
+    keys: [u8; 2],
 }
 
 fn setup(input: &mut impl Read, screen: u8) -> io::Result<Setup> {
@@ -122,7 +126,11 @@ fn setup(input: &mut impl Read, screen: u8) -> io::Result<Setup> {
                 });
         }
         if index == screen && root[38] == 24 && compatible {
-            return Ok(Setup { root: word(root, 0), window: base | first, gc: base | second, limit });
+            let keys = [info[26], info[27]];
+            if keys[0] < 8 || keys[0] > keys[1] {
+                return Err(invalid("invalid X11 keycode range"));
+            }
+            return Ok(Setup { root: word(root, 0), window: base | first, gc: base | second, limit, keys });
         }
     }
     Err(invalid("X11 needs a depth-24 TrueColor BGRX root visual"))
@@ -158,6 +166,12 @@ struct Close {
 }
 
 impl Setup {
+    fn keyboard_mapping(&self, out: &mut impl Write) -> io::Result<()> {
+        let [first, last] = self.keys;
+        self.request(out, 101, &[], &[first, last - first + 1])?;
+        out.flush()
+    }
+
     fn request(&self, out: &mut impl Write, opcode: u8, words: &[u32], data: &[u8]) -> io::Result<()> {
         let units = 1 + words.len() + data.len().div_ceil(4);
         if units > usize::from(self.limit) {
@@ -193,8 +207,8 @@ impl Setup {
         let delete = atom("WM_DELETE_WINDOW")?;
         let net_name = atom("_NET_WM_NAME")?;
         let utf8 = atom("UTF8_STRING")?;
-        // Key, button, crossing, pointer motion, Exposure and StructureNotify.
-        let events = 0x7f | (1 << 15) | (1 << 17);
+        // Key, button, crossing, pointer motion, Exposure, StructureNotify and FocusChange.
+        let events = 0x7f | (1 << 15) | (1 << 17) | (1 << 21);
         self.request(out, 1, &[window, self.root, 0, dims, 1 << 16, 0, 1 << 11, events], &[])?;
         self.request(out, 55, &[self.gc, window, 0], &[])?;
         // ChangeProperty, Replace: ICCCM close protocol and legacy/UTF-8 titles.
@@ -202,6 +216,7 @@ impl Setup {
         let legacy: Vec<u8> = title.chars().map(|c| u8::try_from(c).unwrap_or(b'?')).collect();
         self.request(out, 18, &[window, 39, 31, 8, legacy.len() as u32], &legacy)?;
         self.request(out, 18, &[window, net_name, utf8, 8, title.len() as u32], title.as_bytes())?;
+        self.keyboard_mapping(out)?;
         self.request(out, 8, &[window], &[])?;
         out.flush()?;
         Ok(Close { window, protocols, delete })
@@ -243,6 +258,9 @@ impl Setup {
 enum Event {
     Input(Input),
     Key(u32, bool, u32),
+    FocusOut,
+    MappingChanged,
+    Mapping(u8, u32),
     Resize(u32, u32),
     Expose,
     Close,
@@ -256,6 +274,7 @@ fn event(bytes: &[u8; 32], close: &Close) -> Event {
     let x = half(bytes, 24) as i16 as f32;
     let y = half(bytes, 26) as i16 as f32;
     match kind {
+        1 if bytes[0] == 1 => Event::Mapping(detail, word(bytes, 4)),
         2 | 3 if detail >= 8 => Event::Key(u32::from(detail - 8), kind == 2, state),
         4 if detail == 1 => Event::Input(Input::PressDown(x, y)),
         5 if detail == 1 => Event::Input(Input::PressUp(x, y)),
@@ -267,6 +286,8 @@ fn event(bytes: &[u8; 32], close: &Close) -> Event {
         6 if state & 256 != 0 => Event::Input(Input::Drag(x, y)),
         6 | 7 => Event::Input(Input::Hover(Some((x, y)))),
         8 => Event::Input(Input::Hover(None)),
+        10 if word(bytes, 4) == close.window => Event::FocusOut,
+        34 if bytes[4] == 1 => Event::MappingChanged,
         12 if half(bytes, 16) == 0 => Event::Expose,
         17 if word(bytes, 8) == close.window => Event::Close,
         22 if word(bytes, 8) == close.window => Event::Resize(half(bytes, 20).into(), half(bytes, 22).into()),
@@ -318,6 +339,11 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
     out.flush()?;
     let server = setup(&mut input, screen)?;
     let close = server.open(&mut input, &mut out, host.size, &host.title)?;
+    let mut keyboard = compose::Keyboard::new(server.keys);
+    // Open requests the first map. Keep events behind each mapping change in
+    // wire order, including focus loss and pointer input interleaved with keys.
+    let mut waiting_for_map = true;
+    let mut deferred = std::collections::VecDeque::new();
     let mut dirty = true;
     loop {
         if dirty || host.needs_frame() {
@@ -325,12 +351,22 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
             server.present(&mut out, host.size, &pixels)?;
             dirty = false;
         }
-        if input.buffer().is_empty() && !super::readable(&socket)? {
-            continue;
-        }
         // Drain one buffered batch, without starving frames during motion.
-        for _ in 0..256 {
-            match event(&packet(&mut input)?, &close) {
+        for index in 0..256 {
+            let next = if !waiting_for_map && let Some(queued) = deferred.pop_front() {
+                queued
+            } else {
+                if input.buffer().is_empty() && (index != 0 || !super::readable(&socket)?) {
+                    break;
+                }
+                event(&packet(&mut input)?, &close)
+            };
+            match next {
+                Event::Mapping(columns, count) => {
+                    keyboard.mapping(&mut input, columns, count)?;
+                    waiting_for_map = false;
+                }
+                _ if waiting_for_map => deferred.push_back(next),
                 Event::Close => return Ok(()),
                 Event::Expose => dirty = true,
                 Event::Resize(w, h) if host.size != (w, h) => {
@@ -339,11 +375,13 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
                     dirty = true;
                 }
                 Event::Input(action) => host.input.push(action),
-                Event::Key(code, pressed, state) => host.key(code, pressed, state),
+                Event::Key(code, pressed, state) => keyboard.key(&mut host, code, pressed, state),
+                Event::FocusOut => keyboard.reset(),
+                Event::MappingChanged => {
+                    server.keyboard_mapping(&mut out)?;
+                    waiting_for_map = true;
+                }
                 _ => {}
-            }
-            if input.buffer().is_empty() {
-                break;
             }
         }
     }

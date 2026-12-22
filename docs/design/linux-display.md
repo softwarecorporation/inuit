@@ -28,7 +28,12 @@ decodes wire events into ordered `Input` batches. As on macOS a click is
 press then release, positions are device pixels and wheel motion is in points.
 The [keyboard](../../crates/inuit-window/src/linux/keys.rs) uses US evdev positions
 and conventional XKB modifier bits, including Shift, shortcuts and key capture.
-It does not interpret the compositor's keymap. Other layouts, composition,
+For text, [X11](../../crates/inuit-window/src/linux/x11/compose.rs) reads the
+first two columns of `GetKeyboardMapping` and refreshes them on `MappingNotify`.
+It accepts Latin-1, Euro and Unicode keysyms, thirteen dead accents and a small
+set of Compose pairs. Focus loss clears pending composition. The [Xvfb test](../../crates/inuit-window/tests/x11.rs)
+switches from US international to plain US and then French in one window.
+Other XKB groups and levels, system input methods, the Wayland keymap,
 clipboard, Wayland key repeat, reconnect and GPU memory export remain separate work.
 
 The host draws the borrowed records with [Vulkan](../../crates/inuit-gpu/src/vulkan.rs)

@@ -123,10 +123,11 @@ font is available. Set `INUIT_TEST_FONT` to try another TrueType font.
 The command-line renderer still uses the processor
 for headless output. The [Linux host](docs/design/linux-display.md) uses
 `WAYLAND_DISPLAY` when set, otherwise local X11 (`DISPLAY`). It tries Vulkan
-first and falls back to software. The keyboard assumes a US layout.
+first and falls back to software. X11 follows the server's basic and shifted
+text mappings and supports common dead keys. Wayland still assumes US keys.
 Direct scanout is separate work.
 [Windows display](docs/design/windows-display.md) describes the Win32 host,
-its Vulkan swapchain and the software fallback. To open the companion on
+its inline IME composition, Vulkan swapchain and software fallback. To open the companion on
 either platform, run `cargo run -j 2 -p inuit --bin inuit -- window examples/companion/CompanionScreen.inui --context examples/companion/context.json --font examples/fonts/Geist-Regular.ttf --width 360 --height 400`.
 [The architecture](docs/design/architecture.md) lists the milestones in order
 and says what is built.

@@ -24,6 +24,7 @@ fn reply() -> [u8; 124] {
     data[12] = 64;
     data[16] = 15;
     data[24..30].copy_from_slice(&[3, 0, 64, 0, 1, 1]);
+    data[34..36].copy_from_slice(&[8, 255]);
     data[40..47].copy_from_slice(b"x11\0\x18\x20\x20");
     data[52] = 9;
     data[84] = 42;
@@ -38,7 +39,7 @@ fn reply() -> [u8; 124] {
 
 #[test]
 fn require_compatible_root_visual_format_and_complete_records() {
-    assert_eq!(setup(&mut &reply()[..], 0).unwrap(), Setup { root: 9, window: 65, gc: 66, limit: 64 });
+    assert_eq!(setup(&mut &reply()[..], 0).unwrap(), Setup { root: 9, window: 65, gc: 66, limit: 64, keys: [8, 255] });
     for offset in [0, 26, 30, 44, 45, 46, 84, 90, 92, 94, 104, 110, 113, 116] {
         let mut bad = reply();
         bad[offset] ^= if offset == 26 { 64 } else { 1 };
@@ -69,9 +70,10 @@ fn register_delete_and_titles_before_mapping_then_accept_only_our_close() {
     let mut wire = Vec::new();
     let close = server.open(&mut &atoms[..], &mut wire, (300, 200), "Aé").unwrap();
     let sent = requests(&wire);
-    assert_eq!(sent.iter().map(|r| r[0]).collect::<Vec<_>>(), [16, 16, 16, 16, 1, 55, 18, 18, 18, 8]);
+    assert_eq!(sent.iter().map(|r| r[0]).collect::<Vec<_>>(), [16, 16, 16, 16, 1, 55, 18, 18, 18, 101, 8]);
+    assert_eq!(sent[9], [101, 0, 2, 0, 8, 248, 0, 0]);
     assert_eq!(&sent[1][8..], b"WM_DELETE_WINDOW");
-    assert_eq!(word(sent[4], 32), 0x2807f);
+    assert_eq!(word(sent[4], 32), 0x22807f);
     assert_eq!(word(sent[6], 24), 81);
     assert_eq!(&sent[7][24..], b"A\xe9\0\0");
     assert_eq!(&sent[8][24..], b"A\xc3\xa9\0");

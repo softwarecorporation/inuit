@@ -9,7 +9,6 @@ use windows_sys::Win32::{
 #[derive(Default)]
 pub(super) struct Events {
     pub input: Vec<Input>,
-    high: Option<u16>,
 }
 
 impl Events {
@@ -65,20 +64,6 @@ impl Events {
                         dx,
                         dy,
                     }
-                }
-                WM_CHAR => {
-                    if (0xd800..=0xdbff).contains(&vk) {
-                        self.high = Some(vk);
-                        return true;
-                    }
-                    let text: String = char::decode_utf16(self.high.take().into_iter().chain([vk]))
-                        .flatten()
-                        .filter(|c| !c.is_control())
-                        .collect();
-                    if text.is_empty() {
-                        return true;
-                    }
-                    Input::Text(text)
                 }
                 WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
                     let down = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
@@ -169,5 +154,31 @@ impl Events {
             self.input.push(event);
         }
         true
+    }
+}
+
+#[test]
+fn altgr_leaves_the_printable_key_for_translation() {
+    let mut events = Events::default();
+    let msg = MSG {
+        message: WM_KEYDOWN,
+        wParam: VK_Q.into(),
+        ..Default::default()
+    };
+    // SAFETY: USER32 reads and writes 256 bytes for this test thread only.
+    unsafe {
+        let mut saved = [0; 256];
+        assert_ne!(GetKeyboardState(saved.as_mut_ptr()), 0);
+        let mut keys = [0; 256];
+        keys[VK_CONTROL as usize] = 0x80;
+        assert_ne!(SetKeyboardState(keys.as_ptr()), 0);
+        let shortcut = Events::default().consume(&msg, None);
+        keys[VK_MENU as usize] = 0x80;
+        keys[VK_RMENU as usize] = 0x80;
+        assert_ne!(SetKeyboardState(keys.as_ptr()), 0);
+        let consumed = events.consume(&msg, None);
+        assert_ne!(SetKeyboardState(saved.as_ptr()), 0);
+        assert!(shortcut);
+        assert!(!consumed && events.input.is_empty());
     }
 }

@@ -392,7 +392,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 ## Windows and platforms
 
-[Linux](linux-display.md) and [Windows](windows-display.md) are partial. X11 and Wayland passed resize and input trials, but the Linux keyboard assumes a US layout. Win32 passed bitmap and input checks under Wine. Native GPU, DPI changes and composed input still need device tests.
+[Linux](linux-display.md) and [Windows](windows-display.md) are partial. X11 reads basic and shifted text mappings and handles common dead keys. Wayland still assumes US keys. Win32 passed bitmap and input checks under Wine, including a separate IMM composition probe. Physical GPU, DPI changes and installed input methods still need device tests.
 
 [W15](#W15): without a language version, Xcode 27.3 chose Metal 4.1 and iOS refused the library. The [build now requests 3.1](../../crates/inuit-gpu/build.rs#L29-L33).
 
