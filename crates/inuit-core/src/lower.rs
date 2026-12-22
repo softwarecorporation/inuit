@@ -1267,7 +1267,7 @@ impl<'a> Lower<'a> {
             style.corners = None;
         }
         for class in source.field("classes").map(Json::arr).unwrap_or(&[]) {
-            let Some((mask, points)) = class.str().and_then(rounding) else { continue };
+            let Some((mask, points)) = class.str().and_then(rounding_through) else { continue };
             let radius = self.pixels(points, at)?;
             rounded = true;
             if mask == 0b1111 {
@@ -1293,7 +1293,7 @@ impl<'a> Lower<'a> {
             style.border_sides = None;
         }
         for class in source.field("classes").map(Json::arr).unwrap_or(&[]) {
-            let Some((mask, points)) = class.str().and_then(border) else { continue };
+            let Some((mask, points)) = class.str().and_then(border_through) else { continue };
             let width = self.pixels(points, at)?;
             if mask == 0b1111 {
                 style.border_width = width;
@@ -1337,7 +1337,7 @@ impl<'a> Lower<'a> {
             self.borders(&mut style, source, at)?;
             let mut height = None;
             for class in source.field("classes").map(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str()) {
-                height = leading(class).or(height);
+                height = leading_through(class).or(height);
                 if class == "truncate" {
                     truncate = true;
                 } else if let Some(n) = class.strip_prefix("line-clamp-").and_then(|s| s.parse::<i32>().ok()).filter(|n| *n > 0) {
@@ -1648,6 +1648,34 @@ fn group_blur(class: &str) -> Option<f32> {
         _ => class.strip_prefix("blur-[")?.strip_suffix("px]")?.parse::<f32>().ok()
             .filter(|v| v.is_finite() && *v >= 0.)?,
     })
+}
+
+/// The leading a class names, through Inauguration when the build has linked
+/// `inaug/style.in` and through the Rust otherwise. The functions above stay
+/// as they are, as the measure of the part written in Inauguration.
+fn leading_through(class: &str) -> Option<Leading> {
+    let read = inuit_inaug::style().and_then(|inaug| match inaug.leading_of(class) {
+        Some((1, value)) => Some(Leading::Points(value)),
+        Some((_, value)) => Some(Leading::Multiple(value)),
+        None => None,
+    });
+    read.or_else(|| leading(class))
+}
+
+/// The border a class names, through Inauguration when the build has linked
+/// `inaug/style.in` and through the Rust otherwise.
+fn border_through(class: &str) -> Option<(u8, f32)> {
+    inuit_inaug::style()
+        .and_then(|inaug| inaug.border_of(class))
+        .or_else(|| border(class))
+}
+
+/// The radius a class names, through Inauguration when the build has linked
+/// `inaug/style.in` and through the Rust otherwise.
+fn rounding_through(class: &str) -> Option<(u8, f32)> {
+    inuit_inaug::style()
+        .and_then(|inaug| inaug.rounding_of(class))
+        .or_else(|| rounding(class))
 }
 
 /// Crepuscularity Native 0.7's radius scale. Bit zero is top left, then clockwise.

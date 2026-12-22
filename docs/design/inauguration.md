@@ -1263,6 +1263,17 @@ cargo test -p inuit-core --test inauguration-style -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-style-guest -j 2 -- --nocapture
 ```
 
+**Inuit reads a class through Inauguration** when the build has linked their
+library. `inuit-core` reads a leading, a border and a radius through
+`leading_through`, `border_through` and `rounding_through` in `lower.rs`, and
+`inuit-layout` reads the gaps of a stack through `stack_gaps_through`. The Rust
+functions stay as they are, as the measure and as the way when nothing is
+linked. A reader of `inaug/style.in` reads a byte through the word of eight
+bytes that holds it, so the binding copies a class into words of its own
+before it lends it. A class longer than 64 bytes, a node with more than 48
+classes, or a number that needs more than eight words of room is read by the
+Rust, which gives the same answer.
+
 ### The arithmetic of numbers of 32 bits moved, in software
 
 The layout of a screen adds, multiplies, divides and compares lengths in
@@ -1410,6 +1421,15 @@ cargo test -p inuit-layout --test inauguration-layout -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-layout-guest -j 2 -- --nocapture
 ```
 
+**Inuit lays a screen out through Inauguration** when the build has linked
+their library. The nine helpers are called through `fixed_through`,
+`sized_through`, `along_through`, `across_through`, `width_through`,
+`height_through`, `limit_through`, `gaps_through` and `clipped_through` in
+`inuit-layout/src/lib.rs`. That crate forbids unsafe code, so each call is a
+safe method of the binding, which lends the function the words it writes. The
+Rust functions stay as they are, as the measure and as the way when nothing is
+linked.
+
 ### A picture in its box and the rings of a border moved
 
 Three functions of [`inuit-scene`](../../crates/inuit-scene/src/lib.rs) work on
@@ -1461,6 +1481,12 @@ cargo test -p inuit-scene --test inauguration-fit -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-fit-guest -j 2 -- --nocapture
 ```
 
+**Inuit places a picture and counts the rings of a border through
+Inauguration** when the build has linked their library, by `place_through`,
+`even_through` and `ring_count_through` in `inuit-scene/src/lib.rs`. The Rust
+functions stay as they are, as the measure and as the way when nothing is
+linked.
+
 ### The distance and the coverage of the painter moved, in software
 
 Two functions of [`inuit-soft`](../../crates/inuit-soft/src/lib.rs) give what
@@ -1476,10 +1502,13 @@ They add, take, multiply, divide and compare numbers of 32 bits, and take a
 square root, all with [`inaug/soft.in`](../../inaug/soft.in). So everything is
 a whole number: the file builds with the compiler installed on this Mac, and a
 guest without a graphics processor can run it. When the build has linked their
-library, the painter draws the edge of every rounded rectangle through them,
-by the functions `distance_through` and `coverage_through` of
-`inuit-soft/src/lib.rs`. The Rust functions stay as they are, as the measure
-of the part and as the way when nothing is linked.
+library and numbers are computed in software, the painter draws the edge of
+every rounded rectangle through them, by the functions `distance_through` and
+`coverage_through` of `inuit-soft/src/lib.rs`. That is so in the guest, which
+is x86_64 without SSE. Where the processor computes with numbers of 32 bits
+the painter draws through the Rust, because of the cost below, until
+Inauguration computes with such numbers. The Rust functions stay as they are,
+as the measure of the part.
 
 | Function in `inaug/paint.in` | Takes | Gives |
 | --- | --- | --- |
@@ -1523,7 +1552,9 @@ no number of 32 bits: every sum, product and comparison is a call in software,
 and one addition takes 50.7 ns where the processor takes 1.09 ns. So the
 `paint` stage of the bench example takes 0.5 ms through the Rust and from 18
 to 22 ms through Inauguration for that screen, with `cargo run --release -p
-inuit --example bench`. The other stages of the bench do not change.
+inuit --example bench`. That is why the painter draws through Inauguration
+only where numbers are computed in software. A test can ask for it anywhere
+with [`inuit_inaug::choose`](../../crates/inuit-inaug/src/lib.rs).
 
 ```sh
 cargo test -p inuit-soft --test inauguration-paint -j 2 -- --nocapture
