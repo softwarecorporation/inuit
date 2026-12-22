@@ -243,13 +243,14 @@ static const char *style_functions[] = {
     "inuit-style-leading", "inuit-style-border-width", "inuit-style-border", "inuit-style-rounding"
 };
 
-// Kind 18 works on the bits of two numbers of 32 bits with one of five
+// Kind 18 works on the bits of two numbers of 32 bits with one of six
 // functions, which the case names. Its case has a loop of its own too, and
 // `functions` holds only the first of its names, so that the kind passes the
 // check.
 enum { SOFT = 18 };
 static const char *soft_functions[] = {
-    "inuit-soft-add", "inuit-soft-take", "inuit-soft-times", "inuit-soft-larger", "inuit-soft-smaller"
+    "inuit-soft-add", "inuit-soft-take", "inuit-soft-times", "inuit-soft-over", "inuit-soft-larger",
+    "inuit-soft-smaller"
 };
 
 // Kind 19 reads one of the helpers of the layout and the token of a gap, with
@@ -1011,8 +1012,8 @@ static int style_cases(Span object, Span cases, uint32_t count) {
 // gives the operation asked, the bits of two numbers and the bits of the result
 // the Rust gives.
 static int soft_cases(Span object, Span cases, uint32_t count) {
-    Soft *asked[5];
-    for (int ask = 0; ask < 5; ++ask) asked[ask] = load(object, soft_functions[ask]);
+    Soft *asked[6];
+    for (int ask = 0; ask < 6; ++ask) asked[ask] = load(object, soft_functions[ask]);
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
         Word operation, left, right, expected;
@@ -1020,7 +1021,7 @@ static int soft_cases(Span object, Span cases, uint32_t count) {
         memcpy(&left, take(&cases, sizeof left), sizeof left);
         memcpy(&right, take(&cases, sizeof right), sizeof right);
         memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
-        if (operation > 4) fail("a case of kind 18 names an operation that is above 4");
+        if (operation > 5) fail("a case of kind 18 names an operation that is above 5");
         Word got = asked[operation](left, right);
         if (got != expected && ++differed == 1) {
             fprintf(stderr, "%s case %u (%" PRIx64 " and %" PRIx64 "): got %" PRIx64 ", expected %" PRIx64 "\n",
