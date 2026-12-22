@@ -303,6 +303,11 @@ control. At either boundary, or if the current ID is absent from the scope,
 `OK` with `handled` and `id` both zero leaves the decision to the guest. An
 unknown scope or direction returns `INVALID`.
 
+For a rounded ancestor, bound the pixel centres that survive every ancestor
+clip and report the enclosing whole pixels. If none survive, the control has
+zero bounds, lacks the visible flag and cannot receive focus. Rectangular
+clips alone preserve fractional bounds.
+
 These three structures align to 4 bytes. All fields are `uint32_t` except
 the four `float` coordinates. Offsets and lengths count bytes.
 

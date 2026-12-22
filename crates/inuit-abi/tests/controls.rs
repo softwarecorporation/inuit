@@ -162,3 +162,19 @@ fn a_control_inside_a_disabled_box_is_disabled_and_the_focus_skips_it() {
     assert_eq!(step(&req, 0, 0, 0), search.id);
     assert_eq!(step(&req, search.id, 1, 0), 0, "nothing before the input can be used");
 }
+
+#[test]
+fn an_excluded_corner_has_no_geometry_or_focus() {
+    let ir = r#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"width":100,"height":100,"cornerRadius":50,"overflowHidden":true},"children":[
+            {"kind":"button","style":{"width":8,"height":8,"padding":0},"onClick":"hidden"},
+            {"kind":"button","style":{"width":100,"height":24,"padding":0},"onClick":"visible"}]},
+        {"kind":"input","bind":"query","style":{"width":100,"height":32}}
+    ]}"#;
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(ir, &mut scratch);
+    let (_, [hidden, visible, _]) = read(&req, 0);
+    assert_eq!((hidden.flags & 8, hidden.w, hidden.h), (0, 0., 0.));
+    assert_eq!(step(&req, 0, 0, 0), visible.id);
+    assert!(visible.x > 0. && visible.w < 200.);
+}
