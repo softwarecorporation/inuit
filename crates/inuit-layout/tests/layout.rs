@@ -103,6 +103,22 @@ fn clipped_stacks_confine_children_to_the_final_box() {
 }
 
 #[test]
+fn grid_auto_tracks_use_constrained_sizes_before_margins_and_gaps() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-[auto_1fr]","grid-rows-[auto_1fr]","gap-x-1","gap-y-2"]},
+        "children":[
+          {"kind":"spacer","style":{"width":60,"maxWidth":20,"height":10,"minHeight":24,
+            "marginRight":3,"marginBottom":2}},
+          {"kind":"spacer","style":{"classes":["col-start-2","row-start-2"]}}
+        ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 100., 80.);
+    let next = layout.nodes[3].rect;
+    assert_eq!((next.x, next.y, next.w, next.h), (27., 34., 73., 46.));
+    assert_eq!(layout.hit(27., 34.), Some(3));
+    assert_eq!(layout.hit(68., 33.), Some(1));
+}
+
+#[test]
 fn grid_scroll_uses_its_axis_and_clamped_viewport() {
     for (axis, max, origin) in [("row", 52., (-50., 2.)), ("column", 22., (2., -20.))] {
         let ir = format!(r#"{{"version":7,"root":[{{"kind":"scroll","axis":"{axis}",

@@ -401,7 +401,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             {
                 let Some(child) = self.node(i) else { continue };
                 let width = match child.style.width {
-                    Size::Points(n) => n,
+                    Size::Points(n) => clamp(n, child.style.min_width, child.style.max_width),
                     _ => self.measure(i, Constraint::Content, Constraint::Content, scratch)?.0,
                 };
                 cols.contribute(a.col, width + child.style.margin.horizontal());
@@ -420,7 +420,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             {
                 let Some(child) = self.node(i) else { continue };
                 let height = match child.style.height {
-                    Size::Points(n) => n,
+                    Size::Points(n) => clamp(n, child.style.min_height, child.style.max_height),
                     _ => self.measure(i, width(child, a), Constraint::Content, scratch)?.1,
                 };
                 rows.contribute(a.row, height + child.style.margin.vertical());
