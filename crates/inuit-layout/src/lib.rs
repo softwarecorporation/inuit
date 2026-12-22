@@ -383,8 +383,8 @@ pub fn limit_of(value: Constraint) -> Option<f32> {
 
 fn fixed_main_of(node: &Node<'_>, axis: Axis) -> Option<f32> {
     match axis {
-        Axis::Row => fixed(node.style.width),
-        Axis::Column => fixed(node.style.height),
+        Axis::Row => fixed_through(node.style.width),
+        Axis::Column => fixed_through(node.style.height),
     }
 }
 
@@ -557,12 +557,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             Constraint::Fixed(value) => Some(value),
             _ => None,
         };
-        let (limit_width, limit_height) = (limit_of(width), limit_of(height));
+        let (limit_width, limit_height) = (limit_through(width), limit_through(height));
         let size = match node.kind {
             Kind::Text | Kind::Input => self.text(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, scratch)?,
             Kind::Spacer => (
-                fixed_width.or(fixed(style.width)).unwrap_or(0.0),
-                fixed_height.or(fixed(style.height)).unwrap_or(0.0),
+                fixed_width.or(fixed_through(style.width)).unwrap_or(0.0),
+                fixed_height.or(fixed_through(style.height)).unwrap_or(0.0),
             ),
             Kind::Image => {
                 let (width, height) = self.text.image_size(&node.src).unwrap_or((0.0, 0.0));
@@ -583,7 +583,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let w = clamp(size.0, style.min_width, style.max_width);
         let h = clamp(size.1, style.min_height, style.max_height);
         let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
-        let clip = if style.clip { clipped(clip, rect) } else { clip };
+        let clip = if style.clip { clipped_through(clip, rect) } else { clip };
         if let Some(entry) = self.nodes.get_mut(index as usize) {
             entry.rect = rect;
             entry.clip = clip;
@@ -643,8 +643,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         if let Some(entry) = self.memo.get_mut(index as usize) {
             entry.min_width = Some(laid.min_width);
         }
-        let w = sized(style.width, width, limit_width, laid.width + padding.horizontal());
-        let h = sized(style.height, height, limit_height, laid.height + padding.vertical());
+        let w = sized_through(style.width, width, limit_width, laid.width + padding.horizontal());
+        let h = sized_through(style.height, height, limit_height, laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();
         let inner_h = h - padding.vertical();
         if laid.width > inner_w + 0.5 && node.kind != Kind::Input {
@@ -785,13 +785,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             tallest = tallest.max(across_of(position));
         }
         lines.push(scratch, (first, plan.len() - first, tallest))?;
-        let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + gap_y * gaps(lines.len());
+        let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + gap_y * gaps_through(lines.len());
         let cross = inner_cross.unwrap_or(content);
         let rect = Rect::new(x, y, fixed.0.max(0.0), fixed.1.unwrap_or(cross + padding.vertical()).max(0.0));
         if self.measuring && !self.memo.is_empty() {
             return Ok((rect.w, rect.h));
         }
-        let children_clip = if style.clip { clipped(clip, rect) } else { clip };
+        let children_clip = if style.clip { clipped_through(clip, rect) } else { clip };
         if !style.clip && inner_cross.is_some_and(|room| content > room + 0.5) {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
@@ -800,14 +800,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // children is empty, so no child is placed.
         for (first, count, tallest) in lines.as_slice().iter().copied() {
             let used = (first..first + count).map(main_of).sum::<f32>();
-            let leftover = (room - used - gap_x * gaps(count)).max(0.0);
+            let leftover = (room - used - gap_x * gaps_through(count)).max(0.0);
             let mut cursor = match node.justify {
                 Justify::Start | Justify::Between => 0.0,
                 Justify::Center => leftover / 2.0,
                 Justify::End => leftover,
             };
             let gap = match node.justify {
-                Justify::Between if count > 1 => ((room - used) / gaps(count)).max(gap_x),
+                Justify::Between if count > 1 => ((room - used) / gaps_through(count)).max(gap_x),
                 _ => gap_x,
             };
             for position in first..first + count {
@@ -891,8 +891,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let padding = inset(&style);
         let axis = node.axis;
         let row = axis == Axis::Row;
-        let spacing = stack_gaps(&node, self.screen.scale);
-        let main_gap = along(spacing, axis);
+        let spacing = stack_gaps_through(&node, self.screen.scale);
+        let main_gap = along_through(spacing, axis);
         let scrollable = matches!(node.kind, Kind::Scroll | Kind::List);
         let inner_w = limit_width.map(|value| (value - padding.horizontal()).max(0.0));
         let inner_h = limit_height.map(|value| (value - padding.vertical()).max(0.0));
@@ -938,8 +938,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let margins = child.style.margin;
             let around = if row { margins.horizontal() } else { margins.vertical() };
             let fixed_main = match axis {
-                Axis::Row => fixed(child.style.width),
-                Axis::Column => fixed(child.style.height),
+                Axis::Row => fixed_through(child.style.width),
+                Axis::Column => fixed_through(child.style.height),
             };
             let main = match fixed_main {
                 Some(size) => size,
@@ -957,7 +957,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         if row && (node.style.wrap || (shrink && !fills)) {
                             room
                         } else {
-                            (room - used - main_gap * gaps(count)).max(0.0)
+                            (room - used - main_gap * gaps_through(count)).max(0.0)
                         }
                     });
                     let main = match axis {
@@ -967,7 +967,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         Axis::Column if child.style.height == Size::Fill => left.map_or(Constraint::Content, Constraint::AtMost),
                         Axis::Column => Constraint::Content,
                     };
-                    let mut size = self.measure(child_index, width_of(axis, main, cross), height_of(axis, main, cross), scratch)?;
+                    let mut size = self.measure(child_index, width_through(axis, main, cross), height_through(axis, main, cross), scratch)?;
                     // A text whose longest word does not fit in the room that is
                     // left is not broken to fit there. It is measured against the
                     // whole row instead, and the row continues on a new line for it,
@@ -976,10 +976,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         && left.is_some_and(|room| self.longest_word(child_index) + inset(&child.style).horizontal() > room + 0.01)
                     {
                         let whole = inner_main.map_or(Constraint::Content, Constraint::AtMost);
-                        size = self.measure(child_index, width_of(axis, whole, cross), height_of(axis, whole, cross), scratch)?;
+                        size = self.measure(child_index, width_through(axis, whole, cross), height_through(axis, whole, cross), scratch)?;
                         continues = true;
                     }
-                    let main = along(size, axis);
+                    let main = along_through(size, axis);
                     // A box that scrolls is no taller than the room that is left
                     // in the column, and scrolls what does not fit.
                     if !row && matches!(child.kind, Kind::Scroll | Kind::List) {
@@ -1012,7 +1012,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         // A child that grows shares out the room that is left.
         if let Some(room) = inner_main {
-            let left = room - used - main_gap * gaps(count);
+            let left = room - used - main_gap * gaps_through(count);
             if left > 0.0 && growing > 0.0 {
                 for child in plan.iter_mut() {
                     if child.grow > 0.0 {
@@ -1036,7 +1036,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     };
                     if child.kind == Kind::Text && !s.clip {
                         if row && s.line_clamp == 0 {
-                            if fixed(s.width).is_some() {
+                            if fixed_through(s.width).is_some() {
                                 self.measure(item.index, Constraint::Fixed(item.main), Constraint::Content, scratch)?;
                             }
                             min = min.max(self.longest_word(item.index) + inset(&s).horizontal());
@@ -1066,12 +1066,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     Axis::Row => (child.main, across),
                     Axis::Column => (across, child.main),
                 },
-                _ => self.measure(child.index, width_of(axis, main, cross), height_of(axis, main, cross), scratch)?,
+                _ => self.measure(child.index, width_through(axis, main, cross), height_through(axis, main, cross), scratch)?,
             };
             sizes[position] = size;
             let margins = child_node.style.margin;
-            used += along(size, axis) + if row { margins.horizontal() } else { margins.vertical() };
-            cross_content = cross_content.max(across(size, axis) + if row { margins.vertical() } else { margins.horizontal() });
+            used += along_through(size, axis) + if row { margins.horizontal() } else { margins.vertical() };
+            cross_content = cross_content.max(across_through(size, axis) + if row { margins.vertical() } else { margins.horizontal() });
         }
         // A row that has no room continues on a second line: one that is told
         // to wrap, and one where a word would otherwise have to be broken.
@@ -1082,14 +1082,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 return Ok(size);
             }
         }
-        let content_main = used + main_gap * gaps(count);
+        let content_main = used + main_gap * gaps_through(count);
         // A stack takes the size the caller fixed for it, or else the size of
         // its content. Only a stack that asks for all the room fills a size it
         // was merely limited to: a button beside another is as wide as its
         // label and its padding, and fills its container when the template
         // says so.
-        let main = sized(if row { style.width } else { style.height }, stack_main, inner_main, content_main);
-        let cross = sized(if row { style.height } else { style.width }, stack_cross, inner_cross, cross_content);
+        let main = sized_through(if row { style.width } else { style.height }, stack_main, inner_main, content_main);
+        let cross = sized_through(if row { style.height } else { style.width }, stack_cross, inner_cross, cross_content);
         let (w, h) = if row {
             (main + padding.horizontal(), cross + padding.vertical())
         } else {
@@ -1114,7 +1114,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             return Ok((rect.w, rect.h));
         }
         let children_clip =
-            if style.clip { clipped(clip, rect) } else { clip };
+            if style.clip { clipped_through(clip, rect) } else { clip };
         if !style.clip
             && (inner_main.is_some_and(|room| content_main > room + 0.5)
                 || inner_cross.is_some_and(|room| cross_content > room + 0.5))
@@ -1124,10 +1124,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 
         // Third pass: each child is laid out at its final size and position.
         let gap = match node.justify {
-            Justify::Between if count > 1 => ((main - used) / gaps(count)).max(main_gap),
+            Justify::Between if count > 1 => ((main - used) / gaps_through(count)).max(main_gap),
             _ => main_gap,
         };
-        let leftover = (main - used - gap * gaps(count)).max(0.0);
+        let leftover = (main - used - gap * gaps_through(count)).max(0.0);
         let mut cursor = match node.justify {
             Justify::Start | Justify::Between => 0.0,
             Justify::Center => leftover / 2.0,
@@ -1150,7 +1150,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let (above, below) = if row { (margins.top, margins.bottom) } else { (margins.left, margins.right) };
             let align = child_node.style.align_self.unwrap_or(node.align);
             let offered = self.cross(child_node, node, stack_cross, inner_cross);
-            let across_size = across(size, axis);
+            let across_size = across_through(size, axis);
             let cross_offset = match align {
                 Align::Stretch | Align::Start => above,
                 Align::Center => (cross - across_size - above - below) / 2.0 + above,
@@ -1160,14 +1160,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let (dx, dy) = if row { (main_offset, cross_offset) } else { (cross_offset, main_offset) };
             self.place(
                 child.index,
-                width_of(axis, Constraint::Fixed(child.main), offered),
-                height_of(axis, Constraint::Fixed(child.main), offered),
+                width_through(axis, Constraint::Fixed(child.main), offered),
+                height_through(axis, Constraint::Fixed(child.main), offered),
                 rect.x + padding.left + dx,
                 rect.y + padding.top + dy,
                 children_clip,
                 scratch,
             )?;
-            cursor += along(size, axis) + before + after + gap;
+            cursor += along_through(size, axis) + before + after + gap;
         }
         Ok((rect.w, rect.h))
     }
@@ -1182,6 +1182,225 @@ pub fn clipped(clip: Option<inuit_core::math::Rect>, rect: inuit_core::math::Rec
     Some(clip.map_or(rect, |outer| {
         outer.intersect(rect).unwrap_or(inuit_core::math::Rect { x: outer.x, y: outer.y, w: 0.0, h: 0.0 })
     }))
+}
+
+// The functions above stay as they are, as the measure of the parts written in
+// Inauguration. The layout calls the functions below, which go through
+// Inauguration when the build has linked `inaug/layout.in` and through the
+// Rust otherwise.
+
+/// The kind of a size, as `inaug/layout.in` reads it: 0 for one the content
+/// decides, 1 for a number of points, 2 for all the room and 3 for the size of
+/// the content.
+fn size_kind(size: Size) -> usize {
+    match size {
+        Size::Auto => 0,
+        Size::Points(_) => 1,
+        Size::Fill => 2,
+        Size::Fit => 3,
+    }
+}
+
+/// The bits of a size when it is a number of points, and 0 for any other size.
+fn size_bits(size: Size) -> usize {
+    match size {
+        Size::Points(value) => value.to_bits() as usize,
+        _ => 0,
+    }
+}
+
+/// A constraint as `inaug/layout.in` reads it: its kind and its bits. The kind
+/// is 0 for a size the caller fixed, 1 for the most the caller lets a node
+/// take and 2 for the size of the content.
+fn constraint_words(value: Constraint) -> (usize, usize) {
+    match value {
+        Constraint::Fixed(value) => (0, value.to_bits() as usize),
+        Constraint::AtMost(value) => (1, value.to_bits() as usize),
+        Constraint::Content => (2, 0),
+    }
+}
+
+/// A constraint from its kind and its bits.
+fn constraint_from_words(kind: usize, bits: usize) -> Constraint {
+    match kind {
+        1 => Constraint::AtMost(f32::from_bits(bits as u32)),
+        2 => Constraint::Content,
+        _ => Constraint::Fixed(f32::from_bits(bits as u32)),
+    }
+}
+
+/// The bits of a length as a word.
+fn word(value: f32) -> usize {
+    value.to_bits() as usize
+}
+
+/// The length a word holds.
+fn length(word: usize) -> f32 {
+    f32::from_bits(word as u32)
+}
+
+/// The four lengths of a rectangle as words.
+fn words(rect: inuit_core::math::Rect) -> [usize; 4] {
+    [rect.x, rect.y, rect.w, rect.h].map(word)
+}
+
+/// The axis as `inaug/layout.in` reads it: 0 for a column and 1 for a row.
+fn axis_number(axis: Axis) -> usize {
+    usize::from(axis == Axis::Row)
+}
+
+/// The size of a node that the caller fixed, through Inauguration when the
+/// build has linked `inaug/layout.in` and through the Rust otherwise.
+fn fixed_through(size: Size) -> Option<f32> {
+    let Some(inaug) = inuit_inaug::layout() else {
+        return fixed(size);
+    };
+    inaug
+        .fixed_of(size_kind(size), size_bits(size))
+        .map(length)
+        .or_else(|| fixed(size))
+}
+
+/// The size of a node along one axis, through Inauguration when the build has
+/// linked `inaug/layout.in` and through the Rust otherwise.
+fn sized_through(own: Size, fixed: Option<f32>, limit: Option<f32>, content: f32) -> f32 {
+    let Some(inaug) = inuit_inaug::layout() else {
+        return sized(own, fixed, limit, content);
+    };
+    length(inaug.sized_of(
+        size_kind(own),
+        size_bits(own),
+        fixed.map(word),
+        limit.map(word),
+        word(content),
+    ))
+}
+
+/// The first of two sizes in a row and the second in a column, through
+/// Inauguration when the build has linked `inaug/layout.in` and through the
+/// Rust otherwise.
+fn along_through(size: (f32, f32), axis: Axis) -> f32 {
+    let Some(inaug) = inuit_inaug::layout() else {
+        return along(size, axis);
+    };
+    length(inaug.along_of(word(size.0), word(size.1), axis_number(axis)))
+}
+
+/// The second of two sizes in a row and the first in a column, through
+/// Inauguration when the build has linked `inaug/layout.in` and through the
+/// Rust otherwise.
+fn across_through(size: (f32, f32), axis: Axis) -> f32 {
+    let Some(inaug) = inuit_inaug::layout() else {
+        return across(size, axis);
+    };
+    length(inaug.across_of(word(size.0), word(size.1), axis_number(axis)))
+}
+
+/// The constraint on the width from those on the main axis and on the other,
+/// through Inauguration when the build has linked `inaug/layout.in` and
+/// through the Rust otherwise.
+fn width_through(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
+    let Some(inaug) = inuit_inaug::layout() else {
+        return width_of(axis, main, cross);
+    };
+    let (main_kind, main_bits) = constraint_words(main);
+    let (cross_kind, cross_bits) = constraint_words(cross);
+    inaug
+        .width_of_words(
+            axis_number(axis),
+            main_kind,
+            main_bits,
+            cross_kind,
+            cross_bits,
+        )
+        .map(|(kind, bits)| constraint_from_words(kind, bits))
+        .unwrap_or_else(|| width_of(axis, main, cross))
+}
+
+/// The constraint on the height from those on the main axis and on the other,
+/// through Inauguration when the build has linked `inaug/layout.in` and
+/// through the Rust otherwise.
+fn height_through(axis: Axis, main: Constraint, cross: Constraint) -> Constraint {
+    let Some(inaug) = inuit_inaug::layout() else {
+        return height_of(axis, main, cross);
+    };
+    let (main_kind, main_bits) = constraint_words(main);
+    let (cross_kind, cross_bits) = constraint_words(cross);
+    inaug
+        .height_of_words(
+            axis_number(axis),
+            main_kind,
+            main_bits,
+            cross_kind,
+            cross_bits,
+        )
+        .map(|(kind, bits)| constraint_from_words(kind, bits))
+        .unwrap_or_else(|| height_of(axis, main, cross))
+}
+
+/// The limit of a constraint, through Inauguration when the build has linked
+/// `inaug/layout.in` and through the Rust otherwise.
+fn limit_through(value: Constraint) -> Option<f32> {
+    let Some(inaug) = inuit_inaug::layout() else {
+        return limit_of(value);
+    };
+    let (kind, bits) = constraint_words(value);
+    inaug
+        .limit_of_bits(kind, bits)
+        .map(length)
+        .or_else(|| limit_of(value))
+}
+
+/// How many gaps lie between `count` children, through Inauguration when the
+/// build has linked `inaug/layout.in` and through the Rust otherwise.
+fn gaps_through(count: usize) -> f32 {
+    let Some(inaug) = inuit_inaug::layout() else {
+        return gaps(count);
+    };
+    length(inaug.gaps_of(count))
+}
+
+/// The clip of a node inside its rectangle, through Inauguration when the
+/// build has linked `inaug/layout.in` and through the Rust otherwise.
+fn clipped_through(
+    clip: Option<inuit_core::math::Rect>,
+    rect: inuit_core::math::Rect,
+) -> Option<inuit_core::math::Rect> {
+    let Some(inaug) = inuit_inaug::layout() else {
+        return clipped(clip, rect);
+    };
+    inaug
+        .clipped_of(clip.map(words), words(rect))
+        .map(|out| inuit_core::math::Rect {
+            x: length(out[0]),
+            y: length(out[1]),
+            w: length(out[2]),
+            h: length(out[3]),
+        })
+        .or_else(|| clipped(clip, rect))
+}
+
+/// The gaps across and along the main axis of a stack, through Inauguration
+/// when the build has linked `inaug/style.in` and through the Rust otherwise.
+/// A node with more classes than the binding can lend is read by the Rust.
+fn stack_gaps_through(node: &Node<'_>, scale: f32) -> (f32, f32) {
+    let Some(inaug) = inuit_inaug::style() else {
+        return stack_gaps(node, scale);
+    };
+    const MOST: usize = 48;
+    let mut classes = [""; MOST];
+    let mut count = 0;
+    for class in node.classes {
+        let Some(text) = class.str() else { continue };
+        if count == MOST {
+            return stack_gaps(node, scale);
+        }
+        classes[count] = text;
+        count += 1;
+    }
+    inaug
+        .stack_gaps_of(&classes[..count], node.spacing, scale)
+        .unwrap_or_else(|| stack_gaps(node, scale))
 }
 
 pub fn role_name(role: Role) -> &'static str {
