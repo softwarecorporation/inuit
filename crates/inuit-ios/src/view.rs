@@ -291,7 +291,7 @@ define_class!(
             // A new touch ends a fling at once. A point of the view has its origin
             // at the top left corner, with y going down, as a point of the screen
             // does. It is in points here and in device pixels on the screen.
-            let scale = self.contentScaleFactor() as f32;
+            let scale = self.display_scale() as f32;
             let mut shared = self.ivars().borrow_mut();
             shared.fling = None;
             if let Some(touch) = touches.iter().next() {
@@ -327,7 +327,7 @@ define_class!(
             // A finger that drags, a mouse that drags and a wheel or a trackpad
             // that scrolls all move the content with them: a movement up the
             // screen shows what lies below.
-            let scale = self.contentScaleFactor() as f32;
+            let scale = self.display_scale() as f32;
             let at = gesture.locationInView(Some(self));
             let moved = gesture.translationInView(Some(self));
             gesture.setTranslation_inView(CGPoint::ZERO, Some(self));
@@ -639,6 +639,12 @@ define_class!(
 );
 
 impl InuitView {
+    // UIKit can leave a Metal-backed view at 1× even on a Retina display.
+    // The window, not the view's backing store, identifies the current screen.
+    fn display_scale(&self) -> f64 {
+        self.window().map_or_else(|| self.contentScaleFactor(), |window| window.screen().nativeScale())
+    }
+
     /// Text the keyboard or an input method confirmed, which goes into the field
     /// that has the focus.
     fn typed(&self, text: &NSString) {
@@ -1205,7 +1211,14 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     let app = &mut *guard;
     let bounds = app.view.bounds();
     let (width, height) = (bounds.size.width as f32, bounds.size.height as f32);
-    let scale = app.view.contentScaleFactor() as f32;
+    let native = app.view.display_scale();
+    if app.view.contentScaleFactor() != native {
+        app.view.setContentScaleFactor(native);
+    }
+    if app.layer.contentsScale() != native {
+        app.layer.setContentsScale(native);
+    }
+    let scale = native as f32;
     let (pixels_w, pixels_h) = ((width * scale).round() as u32, (height * scale).round() as u32);
     if pixels_w == 0 || pixels_h == 0 {
         // Nothing can be drawn into a view with no pixels. The display link

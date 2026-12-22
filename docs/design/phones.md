@@ -113,8 +113,11 @@ a new one, and gives the data again.
 view of its own, adds it to that view over `frame` and draws into it with Metal:
 the layer of the new view is the Metal layer. No window is made, and no view
 library and no graphics library sits between Inuit and UIKit and Metal. The
-rectangle is in points. Inuit multiplies by the scale of the view to get pixels,
-and `inuit_ios_set_frame` moves the screen when the layout changes.
+rectangle is in points. A Metal-backed view can start at 1× on a 2× screen.
+Inuit takes the native scale from the screen of the current window, sets it on
+the view and layer and multiplies the point size by it to size the drawable in
+pixels. Taps and drags use the same scale. `inuit_ios_set_frame` moves the
+screen when the layout changes.
 
 **On Android** the program gives Inuit a surface, an `ANativeWindow` that
 `ANativeWindow_fromSurface` makes from the surface of a `SurfaceView`. Android
@@ -400,9 +403,11 @@ gradle -p examples/phone/android :app:assembleDebug
   window, was scrolled by a drag of the mouse, which went on as a fling, and
   by the wheel of the mouse in both directions.
 - **iOS, on the simulator.** Both `InuitHostUITests` accessibility audits
-  passed on an iPhone 17 simulator running iOS 26.4. The tests found the five
-  companion actions, the two pairing fields and both pairing actions. The
-  simulator checks the accessibility tree, not spoken VoiceOver output.
+  passed on an iPhone 17 simulator running iOS 26.4. The tests found the
+  buttons and text fields. On an iPhone SE (3rd generation) simulator the
+  same audits passed, and edits survived a move between fields. Both
+  screens drew a 343 × 844 point view into a 686 × 1688 pixel Metal texture.
+  The simulator checks the accessibility tree, not spoken VoiceOver output.
 - **iOS, on a phone.** The host app was linked but not run on a physical
   phone. The software keyboard and composition on a phone remain untested.
 - **Android, on the emulator.** `libinuit_android.so` for arm64-v8a was built

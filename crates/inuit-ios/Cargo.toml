@@ -47,6 +47,7 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
     "UIPress",
     "UIPressesEvent",
     "UIResponder",
+    "UIScreen",
     "UITextInput",
     "UITextInputTraits",
     "UIKey",
