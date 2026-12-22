@@ -55,14 +55,29 @@ uint gradient(uint slot, vec2 local, vec4 segment, uint kind) {
     return (rgba.r << 24u) | (rgba.g << 16u) | (rgba.b << 8u) | rgba.a;
 }
 
+uvec4 channels(uint pixel) {
+    return (uvec4(pixel) >> uvec4(0, 8, 16, 24)) & uvec4(255);
+}
+
+uint packPixel(uvec4 bgra) {
+    return bgra.x | (bgra.y << 8u) | (bgra.z << 16u) | (bgra.w << 24u);
+}
+
 uint blend(uint under, uint color, uint strength) {
     uint a = (color & 255u) * strength / 255u;
     if (a == 0u) return under;
-    uvec3 shifts = uvec3(0, 8, 16);
-    uvec3 src = (uvec3(color >> 8u) >> shifts) & uvec3(255);
-    uvec3 dst = (uvec3(under) >> shifts) & uvec3(255);
-    uvec3 bgr = (src * a + dst * (255u - a) + uvec3(127)) / uvec3(255);
-    return 0xff000000u | bgr.x | (bgr.y << 8u) | (bgr.z << 16u);
+    uvec4 src = channels((color >> 8u) | 0xff000000u);
+    return packPixel((src * a + channels(under) * (255u - a) + uvec4(127)) / uvec4(255));
+}
+
+uint composite(uint under, uint layer, uint begin, vec2 p) {
+    vec4 clip = floats(begin + 6u);
+    if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.xy + clip.zw))) return under;
+    if (!insideClips(p, frame[begin] >> 8u)) return under;
+    // The layer's colour already includes its alpha. Scale all four bytes once.
+    float opacity = uintBitsToFloat(frame[begin + 15u]);
+    uvec4 src = uvec4(vec4(channels(layer)) * opacity + 0.5);
+    return packPixel(src + (channels(under) * (255u - src.w) + uvec4(127)) / uvec4(255));
 }
 
 void main() {
@@ -70,9 +85,25 @@ void main() {
     if (id.x >= frame[0] || id.y >= frame[1]) return;
     vec2 p = vec2(id) + 0.5;
     uint pixel = 0u;
+    // Validation bounds nesting and pairs each begin with an end. Handle both
+    // before culling: the end has no rectangle, and the clip applies on pop.
+    uvec2 parents[8];
+    uint depth = 0u;
     for (uint i = 7u; i < frame[6]; i += 16u) {
         uint packedOp = frame[i];
         uint op = packedOp & 255u;
+        if (op == 7u) {
+            parents[depth] = uvec2(pixel, i);
+            depth += 1u;
+            pixel = 0u;
+            continue;
+        }
+        if (op == 8u) {
+            depth -= 1u;
+            uvec2 parent = parents[depth];
+            pixel = composite(parent.x, pixel, parent.y, p);
+            continue;
+        }
         vec4 rect = floats(i+2u);
         bool box = op == 1u || op == 4u;
         float margin = box ? 0.5 : 0.0;
@@ -132,5 +163,6 @@ void main() {
     // The image starts after the origin and the two pre-rotated pixel steps.
     uint at = frame[5];
     uint offset = frame[at] + id.x * frame[at + 1u] + id.y * frame[at + 2u];
-    frame[at + 3u + offset] = pixel;
+    // Only the final BGRX output discards alpha; untouched pixels stay zero.
+    frame[at + 3u + offset] = pixel == 0u ? 0u : (pixel | 0xff000000u);
 }

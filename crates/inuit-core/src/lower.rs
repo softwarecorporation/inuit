@@ -510,6 +510,19 @@ impl<'a> Lower<'a> {
         if style.hidden {
             return Ok(());
         }
+        if style.opacity < 1. {
+            let mut ancestor = parent;
+            let mut groups = 0;
+            while ancestor != ROOT {
+                let node = &self.nodes.as_slice()[ancestor as usize];
+                groups += usize::from(node.style.opacity < 1.);
+                ancestor = node.parent;
+            }
+            if groups >= 8 {
+                self.warn_around(at, "more than eight nested groups: ", "opacity", " ignored", scratch)?;
+                style.opacity = 1.;
+            }
+        }
         // A size, a weight, a family, a colour or a line height named on a node
         // reaches the text inside it. A text that names one of them itself
         // keeps its own.
@@ -1493,11 +1506,7 @@ impl<'a> Lower<'a> {
                 b"overflowHidden" => style.clip = truth(value),
                 b"hidden" => style.hidden = truth(value),
                 b"flexWrap" => style.wrap = truth(value),
-                b"opacity" => {
-                    if factor(self, value)? < 1.0 {
-                        self.undrawn(at, name, scratch)?;
-                    }
-                }
+                b"opacity" => style.opacity = factor(self, value)?.min(1.),
 
                 b"id" | b"flexDirection" | b"htmlTag" | b"htmlDisplayContents" | b"htmlFor" | b"formName"
                 | b"formValue" | b"inputType" | b"formMin" | b"formMax" | b"formStep" | b"required"
@@ -2295,7 +2304,8 @@ mod tests {
     fn a_style_that_is_not_drawn_is_named_in_a_warning() {
         let ir = r##"{"version":7,"root":[{"kind":"text","content":"x","style":{"shadowColor":"#000000","opacity":0.5,"htmlTag":"span"}}]}"##;
         let screen = read(ir, "{}", 1.0);
-        assert_eq!(screen.warnings.len(), 2, "{:?}", screen.warnings);
+        assert_eq!(screen.nodes[1].style.opacity, 0.5);
+        assert_eq!(screen.warnings.len(), 1, "{:?}", screen.warnings);
         assert_eq!(screen.warnings[0].node, 1);
         assert!(screen.warnings.iter().all(|w| w.text.contains("not drawn")));
     }

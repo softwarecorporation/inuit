@@ -729,6 +729,41 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a Vulkan compute device"]
+    fn nested_opacity_composites_the_overlap_once_inside_the_group_clip() {
+        use inuit_scene::{DrawRecord, op};
+        let end = DrawRecord {
+            op: op::END,
+            color: 0,
+            rect: [0.; 4],
+            clip: [0.; 4],
+            detail: [0.; 4],
+            extra: 0,
+            border: 0.,
+        };
+        let view = [0., 0., 2., 1.];
+        let rect = DrawRecord { op: op::RECT, color: 0x00ff00ff, rect: view, clip: view, ..end };
+        let begin = DrawRecord { op: op::BEGIN, color: 1, border: 0.5, ..rect };
+        let source = Source {
+            records: &[
+                rect,
+                DrawRecord { clip: [0., 0., 1., 1.], ..begin },
+                begin,
+                DrawRecord { color: 0xff0000ff, ..rect },
+                DrawRecord { color: 0x0000ff80, ..rect },
+                end,
+                end,
+            ],
+            masks: &[],
+            pictures: &[],
+            marks: &[],
+        };
+        let picture = Renderer::new().unwrap().render(&source, 2, 1).unwrap();
+        // Half-blue over red becomes opaque purple, then quarter-opacity over green.
+        assert_eq!(picture.pixels, [32, 191, 32, 255, 0, 255, 0, 255]);
+    }
+
+    #[test]
     fn pages_leave_room_for_the_last_output_word() {
         let mask = MaskPage {
             width: 5,

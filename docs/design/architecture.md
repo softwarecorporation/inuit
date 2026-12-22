@@ -44,7 +44,16 @@ sheet. A short arena returns `NO_ROOM` and the required byte count before
 drawing. Tiling trades repeated record scans for bounded storage. Opacity
 adds a blend per output pixel; six linear steps read at most 774 samples
 per pixel at radius 64 before reuse of running sums. Halo overlap adds
-work at tile boundaries. Measure a companion sheet and a blurred card.
+work at tile boundaries.
+
+`group_cost` (release, Mac, median of 100 paints after ten warmups) measured
+the 780 × 1688 companion at 500 µs on the processor and 159 µs on Metal
+(GPU time). Adding a half-transparent full-screen sheet took the totals to
+7,855 and 646 µs. The smallest host arenas were 731,885 and 740,872 bytes
+respectively, excluding the output and atlas. The 4 MiB default fits both.
+A smaller arena returns `FrameError::Full` with a lower bound on the bytes
+needed; a host can retry with `Host::with_room`. The sheet's processor tile
+uses 16 × 8 × 4 = 512 bytes per active group on the stack.
 
 As in [Impeller's passes](../research/impeller.md#render-passes-and-transparency),
 Metal can isolate each open layer in a 4 × width × height byte texture,

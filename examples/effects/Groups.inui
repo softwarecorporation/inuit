@@ -1,0 +1,7 @@
+vstack w-[320px] h-[320px] p-5 gap-5 bg-[#15283c]
+  hstack w-[280px] h-[130px] items-center justify-center rounded-[24px] bg-[#f8b763]
+    div w-20 h-20 rounded-full bg-[#fc6257]
+    div w-20 h-20 rounded-full bg-[#fff3ba]
+  hstack w-[280px] h-[130px] items-center justify-center rounded-[24px] bg-[#f8b763] opacity-50
+    div w-20 h-20 rounded-full bg-[#fc6257]
+    div w-20 h-20 rounded-full bg-[#fff3ba]

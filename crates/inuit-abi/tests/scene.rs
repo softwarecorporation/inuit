@@ -223,6 +223,75 @@ fn rectangular_overflow_keeps_the_plain_record_format() {
 }
 
 #[test]
+fn the_ninth_group_warns_but_keeps_its_content() {
+    let mut node = r##"{"kind":"stack","axis":"row","style":{"width":40,"height":40,"backgroundColor":"#ff0000"}}"##.to_string();
+    for _ in 0..9 {
+        node = format!(r#"{{"kind":"stack","axis":"column","style":{{"opacity":0.95}},"children":[{node}]}}"#);
+    }
+    let ir = format!(r#"{{"version":7,"root":[{node}]}}"#);
+    let mut fixture = Fixture::new(512 * 1024);
+    let mut request = fixture.request();
+    request.view_ir = ir.as_ptr();
+    request.view_ir_len = ir.len() as u32;
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    // SAFETY: the fixture owns both buffers and the IR remains alive.
+    assert_eq!(unsafe { inuit_render(&request, &mut report) }, OK);
+    assert_eq!((report.warnings, report.records), (1, 18));
+    let [b, g, r, _] = pixel(&fixture.pixels, 5, 5);
+    // Eight rounded steps: 255 → 242 → 230 → 219 → 208 → 198 → 188 → 179 → 170.
+    assert_eq!((b, g, r), (85, 85, 255));
+}
+
+#[test]
+fn groups_replay_once_and_refuse_bad_pairs_before_painting() {
+    let ir = include_bytes!("../../../examples/effects/group.v7.json");
+    let mut fixture = Fixture::new(512 * 1024);
+    let mut request = fixture.request();
+    request.view_ir = ir.as_ptr();
+    request.view_ir_len = ir.len() as u32;
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    let mut export = empty();
+    // SAFETY: the fixture owns the buffers through both calls.
+    unsafe {
+        assert_eq!(inuit_render(&request, &mut report), OK);
+        assert_eq!(inuit_export_scene(&request, &mut export), OK);
+    }
+    assert_eq!((export.version, export.record_size, export.warnings), (4, 64, 0));
+    for (x, y) in [(10, 10), (135, 62)] {
+        assert_eq!(pixel(&fixture.pixels, x, y), [127, 0, 128, 255]);
+    }
+    assert_eq!(pixel(&fixture.pixels, 40, 90), [191, 64, 0, 255]);
+    assert_eq!(pixel(&fixture.pixels, 40, 120), [0, 255, 255, 255]);
+    let start = export.record_offset as usize;
+    let len = export.records as usize * 64;
+    let mut words: Vec<u32> = fixture.scratch[start..start + len].chunks_exact(4)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let begin = words.chunks_exact(16).position(|r| r[0] == 7).unwrap() * 16;
+    let mut pixels = vec![0; fixture.pixels.len()];
+    let mut paint = PaintRequest {
+        records: words.as_ptr().cast(), records_len: len as u32, pages: core::ptr::null(),
+        masks: 0, pictures: 0, base: core::ptr::null(), base_len: 0,
+        pixels: pixels.as_mut_ptr(), stride: 640, width: 160, height: 140,
+    };
+    let mut count = 0;
+    // SAFETY: both vectors stay allocated and aligned during the calls.
+    unsafe {
+        assert_eq!(inuit_paint(&paint, &mut count), OK);
+        assert_eq!(pixels, fixture.pixels);
+        pixels.fill(37);
+        words[begin + 1] = 712;
+        paint.records = words.as_ptr().cast();
+        assert_eq!(inuit_paint(&paint, &mut count), inuit_abi::UNSUPPORTED);
+        assert_eq!(count, 712);
+        words[begin + 1] = 1;
+        paint.records = words.as_ptr().cast();
+        paint.records_len = (begin + 16) as u32 * 4;
+        assert_eq!(inuit_paint(&paint, &mut count), INVALID);
+        assert!(pixels.iter().all(|p| *p == 37));
+    }
+}
+
+#[test]
 fn nested_scrolled_clips_replay_and_reject_unknown_or_cyclic_shapes() {
     let ir = include_bytes!("../../../examples/effects/rounded.v7.json");
     let context = include_bytes!("../../../examples/effects/scrolled.json");
