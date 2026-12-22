@@ -414,7 +414,9 @@ the payload before it writes the payload, its fixups and the manifest.
 Inauguration names its functions with hyphens, so an entry written
 in Inauguration is `inuit-edit-entry` in the image, and the manifest gives it
 the name the guest knows, `inuit_edit`. When the image holds both names, the
-manifest gives the offset of `inuit_edit`.
+manifest gives the offset of `inuit_edit`. The manifest also names the files
+of `inaug/` in the payload and counts the functions their objects define,
+which the script checks against the image.
 
 ## The rules of the core
 
