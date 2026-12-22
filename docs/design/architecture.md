@@ -34,9 +34,11 @@ parent rather than the group's transparent source.
 
 The processor replays opacity into small tiles without a halo. A blurred
 tile needs its own source and a temporary row or column for in-place
-filtering. For 64 × 64 output this costs at most 4 × 448 × 448 bytes
-plus a line on the caller's stack, independent of screen size. Only a
-blur needs this larger frame. Measure the worst case by a stack watermark.
+filtering. Both come from the working memory the caller lends, never the
+stack. For 64 × 64 output the maximum is 4 × (64 + 6r) × (65 + 6r)
+bytes, including the line. Reuse this storage across tiles and siblings.
+If it does not fit, return `NO_ROOM` and the required byte count before
+painting. Measure the remaining stack by a watermark with eight groups.
 The scene arena pays 128 bytes per pair, not another 4 × width × height
 sheet. A short arena returns `NO_ROOM` and the required byte count before
 drawing. Tiling trades repeated record scans for bounded storage. Opacity
