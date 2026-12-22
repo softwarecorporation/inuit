@@ -45,6 +45,17 @@ typedef struct {                    /* 32 bytes */
     size_t message_len;             /* 24 : 8 */
 } InuitHostReport;
 
+typedef struct {                    /* 248 bytes */
+    InuitHostRequest frame;         /* 0 : 216 */
+    InuitHostBytes steps;           /* 216 : 16 */
+    InuitHostBuffer events;         /* 232 : 16 */
+} InuitHostReplayRequest;
+
+typedef struct {                    /* 40 bytes */
+    InuitHostReport frame;          /* 0 : 32 */
+    size_t events_len;              /* 32 : 8 */
+} InuitHostReplayReport;
+
 /* Initialize the request to zero, then set version, kind, screen, context
  * (JSON object), width and height in points, and scale in pixels per point.
  * Empty sans selects the system font. Strings are UTF-8 without a terminator.
@@ -53,7 +64,16 @@ typedef struct {                    /* 32 bytes */
  * NO_ROOM writes neither output; retry with png_len and tree_len bytes.
  * On error message_len is the full length, even if only a prefix fits. */
 #ifdef __cplusplus
-extern "C"
+extern "C" {
 #endif
 uint32_t inuit_host_render(const InuitHostRequest *request, InuitHostReport *report);
+
+/* Same borrowing rules. steps is a UTF-8 JSON array, for example
+ * [{"x":12,"y":8},{"type":"hello"},{"press":"backspace"}]. Points, not pixels.
+ * Returns all event lines and the final PNG and tree. NO_ROOM writes none
+ * of the three. Each call starts fresh; include earlier steps to replay them. */
+uint32_t inuit_host_replay(const InuitHostReplayRequest *request, InuitHostReplayReport *report);
+#ifdef __cplusplus
+}
+#endif
 #endif

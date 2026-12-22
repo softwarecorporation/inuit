@@ -35,6 +35,8 @@ fn mac_header_matches_every_field() {
         message
     );
     layout!(Report, code, png_len, tree_len, message_len);
+    layout!(ReplayRequest, frame, steps, events);
+    layout!(ReplayReport, frame, events_len);
     drop(source);
     assert!(cc.wait().unwrap().success());
 }
@@ -132,4 +134,52 @@ fn refusals_report_full_length_but_only_write_what_fits() {
     r.context = input(b"[]");
     assert_eq!(unsafe { inuit_host_render(&r, &mut out) }, INVALID);
     assert_eq!(&message, b"cont\xaa");
+}
+
+#[test]
+fn a_tap_focuses_the_field_and_short_events_publish_nothing() {
+    let mut r = ReplayRequest {
+        frame: keycap(),
+        steps: input(br#"[{"x":10,"y":10},{"type":"tap"},{"press":"backspace"}]"#),
+        ..ReplayRequest::default()
+    };
+    r.frame.kind = 0;
+    r.frame.screen = input(b"div\n  input #search bind=query w-full h-6\n");
+    r.frame.context = input(br#"{"query":""}"#);
+    r.frame.scale = 2.;
+    let mut out = ReplayReport::default();
+    assert_eq!(unsafe { inuit_host_replay(&r, &mut out) }, NO_ROOM);
+    let mut png = vec![0xaa; out.frame.png_len];
+    let mut tree = vec![0xaa; out.frame.tree_len];
+    let mut lines = vec![0xaa; out.events_len];
+    r.frame.png = Buffer { data: png.as_mut_ptr(), capacity: png.len() };
+    r.frame.tree = Buffer { data: tree.as_mut_ptr(), capacity: tree.len() };
+    r.events = Buffer { data: lines.as_mut_ptr(), capacity: lines.len() - 1 };
+    assert_eq!(unsafe { inuit_host_replay(&r, &mut out) }, NO_ROOM);
+    assert_eq!(out.events_len, lines.len());
+    assert!(png.iter().chain(&tree).chain(&lines).all(|&b| b == 0xaa));
+    r.events.capacity += 1;
+    assert_eq!(unsafe { inuit_host_replay(&r, &mut out) }, 0);
+    let events: Vec<Value> = from_utf8(&lines).unwrap().lines()
+        .map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0]["type"], "tap");
+    assert_eq!(events[1]["change"], "tap");
+    assert_eq!(events[2]["change"], "ta");
+    let tree: Value = serde_json::from_slice(&tree).unwrap();
+    assert!(tree["elements"].as_array().unwrap().iter().any(|e| e["key"] == "search" && e["text"] == "ta"));
+}
+
+#[test]
+fn invalid_steps_refuse_the_whole_replay() {
+    let mut r = ReplayRequest { frame: keycap(), ..ReplayRequest::default() };
+    let mut out = ReplayReport::default();
+    for steps in [b"{}".as_slice(), br#"[{"x":0,"y":0},{"press":"unknown"}]"#,
+        br#"[{"type":123}]"#, br#"[{"x":1e80,"y":0}]"#, br#"[{"press":"enter","type":"a"}]"#] {
+        r.steps = input(steps);
+        assert_eq!(unsafe { inuit_host_replay(&r, &mut out) }, INVALID);
+        assert_eq!(out.frame.code, INVALID);
+        assert!(out.frame.message_len > 0);
+        assert_eq!((out.frame.png_len, out.frame.tree_len, out.events_len), (0, 0, 0));
+    }
 }

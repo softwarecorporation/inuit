@@ -9,6 +9,7 @@ is separate and needs neither this library nor an operating system.
 
 ```c
 uint32_t inuit_host_render(const InuitHostRequest *request, InuitHostReport *report);
+uint32_t inuit_host_replay(const InuitHostReplayRequest *request, InuitHostReplayReport *report);
 ```
 
 ## What to lend
@@ -48,6 +49,54 @@ reported sizes and call again. Each call renders afresh, so keep the inputs
 and picture files the same. On refusal, `message_len` gives the full length
 of the UTF-8 diagnostic. Only the first `min(message_len, message.capacity)`
 bytes are written, which may split a character.
+
+## Send input and read the events
+
+For `inuit_host_replay`, fill `request.frame` as for `inuit_host_render`.
+Lend `steps` as a UTF-8 JSON array. Each object describes one input:
+
+| Step | What reaches `ScreenFrames` |
+| --- | --- |
+| `{"x":12.5,"y":18}` | A tap in points from the top left. Inuit multiplies both coordinates by `scale`. |
+| `{"press":"tab"}` | A key. Use `tab`, `shift+tab`, `enter`, `escape`, `up`, `down`, `backspace`, `delete` or `cmd+a` (select all). `space` commits a space. |
+| `{"type":"café"}` | Committed text for the focused field. Even `"tap"` is literal text here. |
+
+Inuit applies each input to the screen left by the previous step. Tapping
+a field gives it focus. Tapping a disabled control emits nothing. An empty
+array draws without input. An unsupported key, malformed step or nonfinite
+pixel coordinate refuses the whole call.
+
+```c
+InuitHostReplayRequest replay = {0};
+InuitHostReplayReport result;
+replay.frame = r; /* the initialized render request */
+static const uint8_t steps[] = "[{\"press\":\"tab\"},{\"type\":\"abc\"},{\"press\":\"backspace\"}]";
+replay.steps = (InuitHostBytes){steps, sizeof steps - 1};
+if (inuit_host_replay(&replay, &result) != INUIT_HOST_NO_ROOM) return 1;
+replay.frame.png = (InuitHostBuffer){malloc(result.frame.png_len), result.frame.png_len};
+replay.frame.tree = (InuitHostBuffer){malloc(result.frame.tree_len), result.frame.tree_len};
+replay.events = (InuitHostBuffer){malloc(result.events_len), result.events_len};
+if (inuit_host_replay(&replay, &result) != INUIT_HOST_OK) return 1;
+if (result.events_len) fwrite(replay.events.data, 1, result.events_len, stdout);
+free(replay.events.data);
+free(replay.frame.tree.data);
+free(replay.frame.png.data);
+```
+
+`result.frame` describes the final PNG and tree. `events_len` counts all
+event bytes, one JSON object per line including its final newline. A step
+can emit zero or more lines. If any buffer is short, code 4 gives all three
+sizes and writes none of the three outputs. Code 1 sets all three lengths
+to zero. The diagnostic still uses `frame.message`.
+
+No pointer or screen survives the call. To continue from the same snapshot,
+append a step and replay the array. Dispatch only the new lines after a
+successful call: earlier lines recur, and each change has a fresh UUID.
+When a handler changes the model, supply the new context for the next draw.
+
+After building both targets below, run `python3 crates/inuit-host/tests/replay.py
+target/debug` on the Mac. It links a C caller and compares events (except
+change UUIDs), PNG and tree with the command after each prefix of a script.
 
 ## Compare with `inuit render`
 
