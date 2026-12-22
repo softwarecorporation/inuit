@@ -28,6 +28,31 @@ pub struct Binding {
     pub is_path: unsafe extern "C" fn(text: *const u8, len: usize) -> usize,
 }
 
+impl Binding {
+    /// Reads one step of a binding, as `parse_step` does in the Rust: a name
+    /// and, when the step has a position in brackets or is a position on its
+    /// own, that position. An empty name goes with a position on its own.
+    /// Gives `None` for a malformed step.
+    pub fn parse_step_of<'a>(&self, step: &'a str) -> Option<(&'a str, Option<usize>)> {
+        let (mut name_len, mut position) = (0usize, 0usize);
+        // SAFETY: the reader is lent the bytes of the step and two words.
+        let code = unsafe { (self.parse_step)(step.as_ptr(), step.len(), &mut name_len, &mut position) };
+        let name = step.get(..name_len)?;
+        match code {
+            1 => Some((name, None)),
+            2 | 3 => Some((name, Some(position))),
+            _ => None,
+        }
+    }
+
+    /// True when the binding is a plain path with whitespace allowed at either
+    /// end, as `is_path` says in the Rust.
+    pub fn is_path_of(&self, path: &str) -> bool {
+        // SAFETY: the reader is lent the bytes of the path.
+        unsafe { (self.is_path)(path.as_ptr(), path.len()) == 1 }
+    }
+}
+
 /// The functions of `inaug/binding.in`, or `None` without the library.
 #[cfg(inauguration_binding)]
 pub fn binding() -> Option<&'static Binding> {

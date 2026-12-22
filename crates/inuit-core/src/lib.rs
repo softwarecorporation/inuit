@@ -17,6 +17,7 @@ pub mod lower;
 pub mod math;
 pub mod scratch;
 pub mod theme;
+mod through;
 pub mod tree;
 
 pub use lower::read_view_ir;

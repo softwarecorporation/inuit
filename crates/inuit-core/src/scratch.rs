@@ -34,6 +34,11 @@ pub struct Full {
 pub struct Mark(usize);
 
 /// Memory the caller owns, handed out from the front.
+///
+/// The three pointers lie in a row in the order in which `inaug/scratch.in`
+/// lends an arena: the base, the end and the next free byte. So a function of
+/// Inauguration can take this arena as it is.
+#[repr(C)]
 pub struct Scratch<'a> {
     start: *mut u8,
     end: *mut u8,
@@ -63,19 +68,45 @@ impl<'a> Scratch<'a> {
         Mark(self.used())
     }
 
-    /// Frees everything allocated after `mark`.
+    /// The arena as the three words that `inaug/scratch.in` lends: the base,
+    /// the end and the next free byte.
+    fn arena(&mut self) -> *mut usize {
+        // SAFETY: the three pointers are `usize`-sized, lie in a row in the order of the arena, and are aligned.
+        core::ptr::addr_of_mut!(self.start).cast::<usize>()
+    }
+
+    /// Frees everything allocated after `mark`, through Inauguration when the
+    /// build has linked `inaug/scratch.in` and in the Rust otherwise.
     ///
     /// # Safety
     ///
     /// Nothing allocated after `mark` may be used after this call.
     pub unsafe fn reset_to(&mut self, mark: Mark) {
+        if let Some(inaug) = inuit_inaug::arena() {
+            // SAFETY: the arena is this scratch, and the mark is a place in it.
+            unsafe { (inaug.reset_to)(self.arena(), mark.0) };
+            return;
+        }
         if mark.0 <= self.used() {
             self.next = self.start.wrapping_add(mark.0);
         }
     }
 
-    /// Hands out `len` bytes aligned to `align`.
+    /// Hands out `len` bytes aligned to `align`, through Inauguration when the
+    /// build has linked `inaug/scratch.in` and in the Rust otherwise.
     pub fn alloc(&mut self, len: usize, align: usize) -> Result<&'a mut [u8], Full> {
+        if let Some(inaug) = inuit_inaug::arena() {
+            let mut needed = 0usize;
+            // SAFETY: the arena is this scratch, and `needed` is one writable word.
+            let start = unsafe { (inaug.alloc)(self.arena(), len, align, &mut needed) };
+            if start.is_null() {
+                return Err(Full { needed });
+            }
+            // SAFETY: the arena lent `len` bytes at `start`, inside the buffer
+            // and never handed out before, since `next` only moves forward
+            // until a reset, which is the caller's side of the contract.
+            return Ok(unsafe { core::slice::from_raw_parts_mut(start, len) });
+        }
         if !align.is_power_of_two() {
             return Err(Full { needed: usize::MAX });
         }
@@ -143,6 +174,26 @@ impl<'a> Scratch<'a> {
     /// Copies plain values into the arena and hands them out as mutable.
     pub fn put_slice_mut<T: Copy>(&mut self, values: &[T]) -> Result<&'a mut [T], Full> {
         Ok(self.reserve(values.len())?.write_copy_of_slice(values))
+    }
+
+    /// Lends the arena to a function of Inauguration that writes a text into
+    /// it. The function gets the arena and two words: it writes the address of
+    /// the text to the first and its length in bytes to the second. Gives what
+    /// the function returned and the two words.
+    pub fn lend(&mut self, write: impl FnOnce(*mut usize, *mut usize) -> usize) -> (usize, [usize; 2]) {
+        let mut words = [0usize; 2];
+        let code = write(self.arena(), words.as_mut_ptr());
+        (code, words)
+    }
+
+    /// The text that a function of Inauguration wrote, at the address and the
+    /// length in `words`. The function lends it from its source or writes it
+    /// into this arena as UTF-8, as its binding says.
+    pub fn written(&self, words: [usize; 2]) -> &'a str {
+        // SAFETY: the binding of the function says that it writes `words[1]`
+        // bytes of UTF-8 at `words[0]`, in the source it was lent or in this
+        // arena, both of which live as long as the arena.
+        unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(words[0] as *const u8, words[1])) }
     }
 
     /// Copies a string into the arena.

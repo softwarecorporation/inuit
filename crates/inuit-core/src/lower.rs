@@ -19,7 +19,7 @@ use crate::tree::{
 
 fn pressed_fill(base: Json<'_>, hover: Option<Json<'_>>) -> color::Color {
     let background = |style: Json<'_>| {
-        style.field("backgroundColor")?.str().and_then(color::from_hex)
+        style.field("backgroundColor")?.str().and_then(color_through)
             .filter(|&c| color::alpha(c) != 0)
     };
     let Some(fill) = background(base).or_else(|| hover.and_then(background)) else {
@@ -404,7 +404,7 @@ impl<'a> Lower<'a, '_> {
         after: &str,
         scratch: &mut Scratch<'a>,
     ) -> Result<(), ReadError> {
-        let text = concat(scratch, &[before, middle, after])?;
+        let text = concat_through(scratch, &[before, middle, after])?;
         self.warnings.push(scratch, Warning { node, text })?;
         Ok(())
     }
@@ -462,18 +462,18 @@ impl<'a> Lower<'a, '_> {
                 let chosen = if alone {
                     None
                 } else {
-                    let plain = unnamed(scratch, position as u32, turn)?;
+                    let plain = unnamed_through(scratch, position as u32, turn)?;
                     if !(direct || self.taken(parent, plain)) {
                         None
                     } else {
                         let own = match named {
                             Some(own) => own,
-                            None => unnamed(scratch, index, turn)?,
+                            None => unnamed_through(scratch, index, turn)?,
                         };
-                        let plain = unnamed(scratch, position as u32, None)?;
-                        let mut key = concat(scratch, &[own, ".", plain])?;
+                        let plain = unnamed_through(scratch, position as u32, None)?;
+                        let mut key = concat_through(scratch, &[own, ".", plain])?;
                         while self.taken(parent, key) {
-                            key = concat(scratch, &[key, ".", plain])?;
+                            key = concat_through(scratch, &[key, ".", plain])?;
                         }
                         Some(key)
                     }
@@ -509,12 +509,12 @@ impl<'a> Lower<'a, '_> {
                 None => bind,
                 Some(_) if list != bind => list,
                 Some(_) => match scope.map(|scope| scope.path) {
-                    Some(outer) => concat(scratch, &[outer, ".", bind])?,
+                    Some(outer) => concat_through(scratch, &[outer, ".", bind])?,
                     None => bind,
                 },
             };
             for (position, item) in items.iter().enumerate() {
-                let path = item_address(scratch, list, position)?;
+                let path = item_address_through(scratch, list, position)?;
                 let scope = Scope { name: item_name, value: *item, path, parent: scope };
                 let turn = Turn { list: named, position, alone: body.len() == 1 };
                 for (index, child) in body.iter().enumerate() {
@@ -540,10 +540,10 @@ impl<'a> Lower<'a, '_> {
 
         let key = match id_of(node).or(named) {
             Some(id) => id,
-            None => unnamed(scratch, index, turn)?,
+            None => unnamed_through(scratch, index, turn)?,
         };
         let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
-        let path = concat(scratch, &[parent_path, "/", key])?;
+        let path = concat_through(scratch, &[parent_path, "/", key])?;
         let base = node.field("style").unwrap_or(Json::Null);
         let disabled = match node.field("disabled") {
             Some(Json::Bool(flag)) => flag,
@@ -741,7 +741,7 @@ impl<'a> Lower<'a, '_> {
                 // that is empty. Whoever draws the screen may also say, in the
                 // context, where the caret of the field that has the focus is.
                 let bind = node.field("bind").and_then(Json::str).unwrap_or("");
-                if !bind.is_empty() && !is_path(bind) {
+                if !bind.is_empty() && !is_path_through(bind) {
                     return Err(unsupported_expression(at, bind));
                 }
                 // A binding with no value yet leaves the field empty.
@@ -762,7 +762,7 @@ impl<'a> Lower<'a, '_> {
                     // keeps `:placeholder` among the classes.
                     out.text = if placeholder.is_empty() { label } else { placeholder };
                 }
-                out.placeholder_color = node.field("placeholderColor").and_then(Json::str).and_then(color::from_hex);
+                out.placeholder_color = node.field("placeholderColor").and_then(Json::str).and_then(color_through);
                 if !disabled {
                     // Whoever keeps the state of the field writes its text back
                     // through the binding, so an input inside a loop keeps the
@@ -775,7 +775,7 @@ impl<'a> Lower<'a, '_> {
                     // focus when the context says which one does, because two
                     // inputs can share a key.
                     if out.focused || state.field("focusPath").is_none() {
-                        out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| if hidden { caret_in_hidden(caret, text) } else { caret });
+                        out.caret = self.caret(out.key, if out.muted { out.text } else { text }).map(|caret| if hidden { caret_in_hidden_through(caret, text) } else { caret });
                         out.focused |= out.caret.is_some();
                     }
                 }
@@ -1027,7 +1027,7 @@ impl<'a> Lower<'a, '_> {
         let Some((head, _)) = bind.split_once('(') else {
             return match self.lookup(bind, scope) {
                 Ok(value) => Ok(Some(value)),
-                Err(()) if is_path(bind) => Ok(None),
+                Err(()) if is_path_through(bind) => Ok(None),
                 Err(()) => Err(refused()),
             };
         };
@@ -1040,7 +1040,7 @@ impl<'a> Lower<'a, '_> {
                 JsonError::Full(full) => ReadError::Scratch(full),
                 _ => refused(),
             })?)
-        } else if is_path(path) {
+        } else if is_path_through(path) {
             self.lookup(path, scope).ok()
         } else {
             return Err(refused());
@@ -1118,11 +1118,11 @@ impl<'a> Lower<'a, '_> {
         let (name, index) = split_index(first);
         let Some(item) = scope.holding(name) else { return Ok(binding) };
         let path = match index {
-            Some(position) => item_address(scratch, item.path, position)?,
+            Some(position) => item_address_through(scratch, item.path, position)?,
             None => item.path,
         };
         match rest {
-            Some(rest) => Ok(concat(scratch, &[path, ".", rest])?),
+            Some(rest) => Ok(concat_through(scratch, &[path, ".", rest])?),
             None => Ok(path),
         }
     }
@@ -1164,7 +1164,7 @@ impl<'a> Lower<'a, '_> {
     /// text in the way a keyboard counts, so that the caret is drawn where it
     /// stands in the text itself.
     fn masked(&mut self, text: &str, scratch: &mut Scratch<'a>) -> Result<&'a str, ReadError> {
-        hidden_text(text, scratch).map_err(ReadError::from)
+        hidden_text_through(text, scratch).map_err(ReadError::from)
     }
 
     /// The value that a binding names.
@@ -1178,7 +1178,7 @@ impl<'a> Lower<'a, '_> {
         let binding = binding.trim();
         let mut names = binding.split('.');
         let first = names.next().ok_or(())?;
-        let (name, index) = parse_step(first).ok_or(())?;
+        let (name, index) = parse_step_through(first).ok_or(())?;
         if name.is_empty() {
             return Err(());
         }
@@ -1199,7 +1199,7 @@ impl<'a> Lower<'a, '_> {
     /// `name[position]`, or an item of a list named by its position alone, as
     /// `0` is in `items.0`.
     fn step(&self, value: Json<'a>, step: &str) -> Result<Json<'a>, ()> {
-        let (name, index) = parse_step(step).ok_or(())?;
+        let (name, index) = parse_step_through(step).ok_or(())?;
         let value = if name.is_empty() { value } else { value.field(name).ok_or(())? };
         match index {
             Some(position) => item_at(value, position),
@@ -1551,7 +1551,7 @@ impl<'a> Lower<'a, '_> {
             let color = |value: Json<'a>| {
                 value
                     .str()
-                    .and_then(color::from_hex)
+                    .and_then(color_through)
                     .ok_or(ReadError::BadField { at, field: "a colour" })
             };
             match name.as_bytes() {
@@ -1589,7 +1589,7 @@ impl<'a> Lower<'a, '_> {
                 b"height" => style.height = self.size(value, at)?,
                 b"widthBind" | b"heightBind" => {
                     let path = value.str().ok_or(ReadError::BadField { at, field: "a size binding" })?;
-                    if !is_path(path) {
+                    if !is_path_through(path) {
                         return Err(unsupported_expression(at, path));
                     }
                     if let Some(points) = self.lookup(path, scope).ok().and_then(Json::num) {
@@ -1663,7 +1663,7 @@ impl<'a> Lower<'a, '_> {
                             shadow_none = true;
                         } else if let Some(hex) = class.strip_prefix("shadow-[").and_then(|s| s.strip_suffix(']')) {
                             // Native 0.7 keeps literal hex shadows only in the class list.
-                            shadow_color = color::from_hex(hex).or(shadow_color);
+                            shadow_color = color_through(hex).or(shadow_color);
                         }
                     }
                 }
@@ -1845,6 +1845,16 @@ fn group_blur(class: &str) -> Option<f32> {
     })
 }
 
+/// A colour written as `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or
+/// `transparent`, through Inauguration when the build has linked
+/// `inaug/color.in` and through the Rust otherwise. The Rust function stays
+/// as it is, as the measure of the part written in Inauguration.
+fn color_through(text: &str) -> Option<color::Color> {
+    inuit_inaug::color()
+        .and_then(|inaug| inaug.from_hex_of(text))
+        .or_else(|| color::from_hex(text))
+}
+
 /// The leading a class names, through Inauguration when the build has linked
 /// `inaug/style.in` and through the Rust otherwise. The functions above stay
 /// as they are, as the measure of the part written in Inauguration.
@@ -1909,6 +1919,26 @@ pub fn rounding(class: &str) -> Option<(u8, f32)> {
     Some((mask, radius))
 }
 
+/// The text of a field that hides its text, through Inauguration when the
+/// build has linked `inaug/mask.in` and through the Rust otherwise. The Rust
+/// functions here stay as they are, as the measure of the part written in
+/// Inauguration.
+fn hidden_text_through<'a>(text: &str, scratch: &mut Scratch<'a>) -> Result<&'a str, Full> {
+    match inuit_inaug::mask() {
+        Some(inaug) => crate::through::hidden_text(inaug, scratch, text),
+        None => hidden_text(text, scratch),
+    }
+}
+
+/// A caret among the marks of a field that hides its text, through Inauguration
+/// when the build has linked `inaug/mask.in` and through the Rust otherwise.
+fn caret_in_hidden_through(caret: Caret, text: &str) -> Caret {
+    match inuit_inaug::mask() {
+        Some(inaug) => crate::through::caret_in_hidden(inaug, caret, text),
+        None => caret_in_hidden(caret, text),
+    }
+}
+
 /// The text of a field that hides its text: one bullet for each unit of the
 /// text in the way a keyboard counts, so that the caret is drawn where it
 /// stands in the text itself.
@@ -1940,6 +1970,34 @@ pub fn caret_in_hidden(caret: Caret, text: &str) -> Caret {
     Caret {
         selection: Selection { caret: units(caret.selection.caret), anchor: units(caret.selection.anchor) },
         marked: caret.marked.map(|(start, end)| (units(start), units(end))),
+    }
+}
+
+/// Joins pieces of text in the arena, through Inauguration when the build has
+/// linked `inaug/address.in` and through the Rust otherwise, which also joins
+/// them when there are more than eight pieces.
+fn concat_through<'a>(scratch: &mut Scratch<'a>, parts: &[&str]) -> Result<&'a str, Full> {
+    inuit_inaug::address()
+        .and_then(|inaug| crate::through::concat(inaug, scratch, parts))
+        .unwrap_or_else(|| concat(scratch, parts))
+}
+
+/// Where the item at a position of a list lies in the context, through
+/// Inauguration when the build has linked `inaug/address.in` and through the
+/// Rust otherwise.
+fn item_address_through<'a>(scratch: &mut Scratch<'a>, list: &'a str, position: usize) -> Result<&'a str, Full> {
+    match inuit_inaug::address() {
+        Some(inaug) => crate::through::item(inaug, scratch, list, position),
+        None => item_address(scratch, list, position),
+    }
+}
+
+/// The name a node takes when it has none of its own, through Inauguration when
+/// the build has linked `inaug/address.in` and through the Rust otherwise.
+fn unnamed_through<'a>(scratch: &mut Scratch<'a>, index: u32, turn: Option<Turn<'a>>) -> Result<&'a str, Full> {
+    match inuit_inaug::address() {
+        Some(inaug) => crate::through::unnamed(inaug, scratch, index, turn.map(|Turn { list, position, alone }| (list, position, alone))),
+        None => unnamed(scratch, index, turn),
     }
 }
 
@@ -2007,6 +2065,23 @@ pub fn name_without_one<'a>(
     unnamed(scratch, index, turn.map(|(list, position, alone)| Turn { list, position, alone }))
 }
 
+/// A name and its optional position, or an empty name for a position on its
+/// own, through Inauguration when the build has linked `inaug/binding.in` and
+/// through the Rust otherwise. The Rust functions here stay as they are, as
+/// the measure of the part written in Inauguration.
+fn parse_step_through(step: &str) -> Option<(&str, Option<usize>)> {
+    inuit_inaug::binding()
+        .and_then(|inaug| inaug.parse_step_of(step))
+        .or_else(|| parse_step(step))
+}
+
+/// True when a binding is a plain path, through Inauguration when the build
+/// has linked `inaug/binding.in` and through the Rust otherwise.
+fn is_path_through(path: &str) -> bool {
+    inuit_inaug::binding()
+        .map_or_else(|| is_path(path), |inaug| inaug.is_path_of(path))
+}
+
 /// A name and its optional position, or an empty name for a position on its own.
 /// A malformed step has no address.
 pub fn parse_step(step: &str) -> Option<(&str, Option<usize>)> {
@@ -2022,7 +2097,7 @@ pub fn parse_step(step: &str) -> Option<(&str, Option<usize>)> {
 
 /// When resolving a loop address, leave a non-path expression intact.
 fn split_index(step: &str) -> (&str, Option<usize>) {
-    parse_step(step).unwrap_or((step, None))
+    parse_step_through(step).unwrap_or((step, None))
 }
 
 /// The item of a list at a position, or an error when the value is no list or

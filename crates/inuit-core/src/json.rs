@@ -217,6 +217,16 @@ impl<'a> Reader<'a> {
 
     /// Reads a string. A string with no escape is borrowed from the input.
     fn string(&mut self, scratch: &mut Scratch<'a>) -> Result<&'a str, JsonError> {
+        // The strings of the reader are read through Inauguration when the
+        // build has linked `inaug/json.in`. What follows stays as the measure
+        // of that part.
+        if let Some(inaug) = inuit_inaug::json() {
+            return crate::through::json_string(inaug, self.source, self.pos, scratch)
+                .map(|(after, text)| {
+                    self.pos = after;
+                    text
+                });
+        }
         self.expect(b'"')?;
         let start = self.pos;
         loop {

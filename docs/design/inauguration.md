@@ -66,8 +66,12 @@ the text of a field as a keyboard does are written again in Inauguration, in
 is one Unicode scalar value and a position is a byte offset in UTF-8, as in the
 Rust.
 
-The Rust stays where it is and Inuit still uses it. Only a test calls the code
-in Inauguration, which is how a part is checked before its Rust goes.
+The Rust stays where it is, as the measure of the code in Inauguration. Inuit
+calls `insert` through `inaug/edit.in` when the build has linked the library,
+and every other function that writes the text of a field goes the same way, as
+[the core reads through Inauguration](#the-core-reads-through-inauguration)
+says. The functions that only move the caret are called by a test alone, which
+is how a part is checked before Inuit calls it.
 
 Each function takes the text as a pointer and a length, the caret and the
 anchor as byte offsets and the text to insert as a pointer and a length. It
@@ -1758,6 +1762,80 @@ drawn from the seed and every other case: 11,736 cases, and none differs.
 
 When the build has linked the library, the reader of JSON makes its numbers
 through `inuit-number-make`.
+
+### The core reads through Inauguration
+
+The parts of `inuit-core` that work on bytes and on whole numbers were written
+again in Inauguration and compared with the Rust, as the sections above say.
+Until this step only the tests called them. Since it, Inuit calls each of them
+where it called the Rust, when the build has linked its library:
+
+- A colour is read from its text through `inaug/color.in`, wherever a style, a
+  class of a shadow or the colour of a placeholder names one. `rgba` and
+  `alpha`, which take a colour apart and make one, stay in the Rust: a call
+  through C for each would cost more than the arithmetic itself.
+- A step of a binding is read, and a binding is told to be a plain path,
+  through `inaug/binding.in`.
+- The name of a node, the address of an item of a list and the path of a node
+  are written through `inaug/address.in`. A join of more than eight pieces of
+  text stays in the Rust, because the function of Inauguration takes eight.
+- The hidden text of a field, and the caret among its marks, come through
+  `inaug/mask.in`.
+- A string of JSON is read through `inaug/json.in`. The arena it is read into
+  is lent through `inaug/scratch.in`: every `alloc` and every `reset_to` of a
+  [`Scratch`](../../crates/inuit-core/src/scratch.rs) calls the code of
+  Inauguration. So `Scratch` has the layout of C, with its base, its end and
+  its next free byte in a row, which is the order in which `inaug/scratch.in`
+  takes an arena. The list that grows in an arena keeps its `push` in the
+  Rust, since one call through C for every value pushed would cost more than
+  the push.
+- The new text of a field is written through `inaug/edit.in`. `insert`,
+  `delete_backward`, `delete_forward` and `delete_grapheme` all end in one
+  function of the Rust, which now lends `inuit-edit-insert` the range to
+  replace and the text to put in its place. `boundary`, `move_caret` and
+  `select_all` stay in the Rust, for the reason that `rgba` does.
+- The end of a number of JSON is computed through `inaug/number.in`, as
+  [its section](#the-end-of-a-number-of-json-moved-with-numbers-of-64-bits)
+  says.
+
+In `inuit-layout` the children of a stack are shrunk through
+[`inaug/shrink.in`](../../inaug/shrink.in) and in `inuit-anim` a spring is
+sampled through [`inaug/spring.in`](../../inaug/spring.in). Their sections
+follow.
+
+**How a call is written.** The crate `inuit-inaug` gives the functions of a
+library to a program that links it, and `None` to one that links none. Beside
+each Rust function that has a double in Inauguration there is now a function
+with the same name and `_through` at its end, as `color_through` is beside
+`color::from_hex`. It calls the code of Inauguration and, when no library is
+linked, the Rust function beside it. The Rust functions are not changed: they
+stay as the measure of each comparison. The calls that lend a pointer are in
+[`crates/inuit-core/src/through.rs`](../../crates/inuit-core/src/through.rs),
+the one place in the core, beside the arena, where a pointer becomes a slice.
+
+**How it is checked.** Each part is compared with the Rust on this Mac and in
+the code of the guest, with the counts that its section gives.
+[`crates/inuit-core/tests/editing_both_ways.rs`](../../crates/inuit-core/tests/editing_both_ways.rs)
+edits the same fields through Inauguration and through the Rust in one program
+and compares them: eleven texts with characters of one, two, three and four
+bytes, a mark that follows a letter and a pair of flags, with the caret and
+the anchor at every byte, inside a character and beyond the text, with seven
+texts to put in. Each edit is made with one byte too little room, with exactly
+enough and with room to spare. The text, the caret, the anchor, the size asked
+for when the arena is too small and every byte of the arena afterwards are the
+same: 20,753 edits of a field, among them 9,310 that had too little
+room. [`drawn_both_ways.rs`](../../crates/inuit/tests/drawn_both_ways.rs)
+draws every screen under `examples/` both ways, as
+[below](#inuit-draws-through-the-parts-that-pass-in-both-places) says. Without the libraries the tests print one line and pass.
+
+**What it costs.** In a release build on this Mac, while other builds ran on
+it, a frame of the previous companion fixture, from the reading of its
+context to its 253 records, took 44 µs through the Rust, 71 µs through
+Inauguration with the five parts that were switched before, and 86 µs with
+every part of this step. Each figure is the median of 200 frames, and the
+medians moved by 4 µs from one run to the next. The arena alone made no
+difference that those runs could see. The painter is not in these figures: it
+draws through the Rust on a desktop.
 
 ### Inuit draws through the parts that pass in both places
 

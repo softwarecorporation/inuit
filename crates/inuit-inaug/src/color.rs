@@ -10,9 +10,20 @@ pub struct Color {
     /// Reads a colour, or returns -1. The text need not be UTF-8.
     ///
     /// # Safety
-    /// Every aligned eight-byte word intersecting the `len` bytes at `text`
-    /// must be readable for the duration of the call.
+    /// The `len` bytes at `text` must be readable for the duration of the call.
+    /// The reader reads one byte at a time and nothing beyond them.
     pub from_hex: unsafe extern "C" fn(text: *const u8, len: usize) -> i64,
+}
+
+impl Color {
+    /// Reads a colour written as `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or
+    /// `transparent`, as `from_hex` does in the Rust. Gives `None` when the
+    /// text names none.
+    pub fn from_hex_of(&self, text: &str) -> Option<u32> {
+        // SAFETY: the reader is lent the bytes of the text, and reads no byte beyond them.
+        let color = unsafe { (self.from_hex)(text.as_ptr(), text.len()) };
+        (color >= 0).then_some(color as u32)
+    }
 }
 
 /// The functions of `inaug/color.in`, or `None` without the library.
