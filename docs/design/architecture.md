@@ -14,35 +14,43 @@ the viewport in words 2–5, the inherited rectangular clip in 6–9, zeros
 in 10–13, integer box-blur reach in device pixels in 14 and opacity as a
 finite float in [0,1] in 15. End has zero payload. Validate the entire
 stream before publishing or drawing: balanced pairs, at most eight open
-groups and at most 16 pixels of combined open reach. Unknown kinds are
-unsupported; malformed streams are invalid. With no pairs keep versions
-1–3 byte for byte.
+groups and one active blur of radius at most 64 device pixels. Unknown
+kinds are unsupported; malformed streams are invalid. When lowering a
+screen, omit an excessive effect and warn at its node, retaining the
+content and any supported opacity. With no pairs keep versions 1–3.
 
-Push transparent premultiplied BGRA on begin. At end average each channel
-over the square of side 2r+1, counting offscreen samples as zero, round to
-nearest, then scale all channels by opacity and composite once over the
+Push transparent premultiplied BGRA on begin. At end approximate a Gaussian
+by three box filters, each horizontal then vertical. In each step average
+each channel over 2r+1 pixels, counting offscreen samples as zero, round to
+nearest, then scale the final channels by opacity and composite once over the
 saved parent within the inherited clips. Distributing alpha to children
-would darken overlaps. Never cull an earlier draw behind a group member.
+would darken overlaps. Skip compaction for streams with groups: a solid
+child can leave the entire earlier background visible through its parent.
 Like [WebRender's capture](../research/webrender.md#a-filter-can-need-clean-pixels),
 the source can include clean pixels: expand the output repair by the blur
-reach and gather the same halo again for its inputs. A full redraw is a
+reach (3r per side) and gather the same halo again for its inputs. A full redraw is a
 safe conservative repair. Backdrop blur is separate: it would read the
 parent rather than the group's transparent source.
 
-The processor replays into tiles of at most 16 × 8 output pixels plus
-the nested halo. One live layer takes at most 4 × 48 × 40 = 7,680 bytes
-of caller stack, independent of screen size (61,440 bytes for eight).
+The processor replays opacity into small tiles without a halo. A blurred
+tile needs its own source and a temporary row or column for in-place
+filtering. For 64 × 64 output this costs at most 4 × 448 × 448 bytes
+plus a line on the caller's stack, independent of screen size. Only a
+blur needs this larger frame. Measure the worst case by a stack watermark.
 The scene arena pays 128 bytes per pair, not another 4 × width × height
 sheet. A short arena returns `NO_ROOM` and the required byte count before
 drawing. Tiling trades repeated record scans for bounded storage. Opacity
-adds a blend per output pixel; a direct box filter reads (2r+1)² samples.
+adds a blend per output pixel; six linear steps read at most 774 samples
+per pixel at radius 64 before reuse of running sums. Halo overlap adds
+work at tile boundaries. Measure a companion sheet and a blurred card.
 
 As in [Impeller's passes](../research/impeller.md#render-passes-and-transparency),
 Metal can isolate each open layer in a 4 × width × height byte texture,
 ending the pass to sample it when resuming the parent. Vulkan can keep
 opacity in per-invocation accumulators and materialize filtered inputs in
 device storage. Expect extra pass setup and bandwidth on Metal, extra
-registers on Vulkan, and filter cost growing with the sample count on both.
+registers on Vulkan, and six filter passes with a reusable intermediate
+surface on both. At radius zero no filter passes or halo are needed.
 
 ## The parts
 
