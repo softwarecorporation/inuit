@@ -454,3 +454,29 @@ over 1,024 alternating edits and 1,024 consecutive appends. In five fresh
 processes per build, peak requested heap stayed at 7,265,831 bytes for
 alternating edits and went from 15,538,819 to 15,503,073 bytes for appends.
 Peak resident memory ranges overlapped in both workloads.
+
+## Cold layout of printable ASCII
+
+For a 6,000-character subtitle, passing one left-to-right run to HarfRust
+reduced the median time inside a fresh `Host::frame` by 26%. The ordinary
+Companion and the 320-row variant showed no clear frame-time change.
+These measurements exclude host creation, display and GPU submission.
+
+| Long subtitle, µs | Before | After |
+| --- | ---: | ---: |
+| Text layout alone | 2,079 [2,052–2,233] | 1,300 [1,259–1,638] |
+| Fresh `Host::frame` | 3,399 [3,190–3,928] | 2,507 [2,413–2,686] |
+
+Start with `474c699` and change only `crates/inuit-text/src/shaping.rs` to
+its version at `2f35555`. Use the Companion fixture at 390 × 844 points,
+scale 2, with `Geist[wght].ttf` at weight 400. Repeat `Choose what Atlas
+should do next. ` including the final space and take the first 6,000 bytes
+as `subtitle`. In each Linux release run, discard three warmups. Time
+`layout_styled` on all nonempty texts at width 780 for 32 samples and
+`Host::frame` on a new host for 12 samples. The table gives the median and
+range of the middle samples (upper middle) from nine alternating run pairs.
+
+Layout requested 1,359,628 bytes instead of 1,810,663, counting each
+allocation and the full new size of each reallocation. Peak resident memory
+ranges overlapped. The layout, draw records and software pixels matched on
+all eight inputs, including the keycap, panel and two subtitle lengths.
