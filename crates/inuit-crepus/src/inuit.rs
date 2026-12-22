@@ -92,8 +92,8 @@ fn lower_from(source: &str, file: Option<(PathBuf, PathBuf)>) -> Result<String, 
 
 pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
     let mut lower = match file {
-        Some((dir, file)) => Lower { oracle: HashMap::new(), dir: Some(dir), open: vec![file] },
-        None => Lower { oracle: HashMap::new(), dir: None, open: Vec::new() },
+        Some((dir, file)) => Lower { oracle: HashMap::new(), dir: Some(dir), open: vec![file], slot: None },
+        None => Lower { oracle: HashMap::new(), dir: None, open: Vec::new(), slot: None },
     };
     let root = lower.nodes(nodes)?;
     Ok(json!({ "version": IR_VERSION, "producer": "inuit-crepus", "root": root }).to_string())
@@ -109,6 +109,12 @@ struct Lower {
     /// The files being lowered, from the template down, so that a circle of
     /// includes is seen before it is lowered twice.
     open: Vec<PathBuf>,
+    slot: Option<Slot>,
+}
+
+struct Slot {
+    children: Vec<Value>,
+    used: bool,
 }
 
 impl Lower {
@@ -151,12 +157,7 @@ impl Lower {
             })]),
             Node::Match(_) => Err(LowerError::Unsupported("match".into())),
             Node::LetDecl(_) => Err(LowerError::Unsupported("let".into())),
-            Node::Include(include) => {
-                if !include.slot.is_empty() {
-                    return Err(LowerError::Unsupported("the slot of a component".into()));
-                }
-                self.component(&include.path, &include.props)
-            }
+            Node::Include(include) => self.component(&include.path, &include.props, &include.slot),
             Node::Embed(embed) => {
                 let surface = embed.adapter.as_deref().unwrap_or("embedded island");
                 Err(LowerError::Unsupported(format!("embed {} needs a {surface} host surface", embed.src)))
@@ -169,6 +170,19 @@ impl Lower {
     /// The tree node for an element and everything inside it.
     fn element(&mut self, element: &Element) -> Result<Vec<Value>, LowerError> {
         let original = element.tag.as_str();
+        if original == "slot" && self.open.len() > 1 {
+            if element.id.is_some() || !element.bindings.is_empty() || !element.classes.is_empty()
+                || !element.conditional_classes.is_empty() || !element.event_handlers.is_empty()
+                || !element.animations.is_empty()
+            {
+                return Err(LowerError::Unsupported("attributes on a slot".into()));
+            }
+            if let Some(slot) = &mut self.slot {
+                slot.used = true;
+                return Ok(slot.children.clone());
+            }
+            return self.nodes(&element.children);
+        }
         web::validate(element, false)?;
         let tag = if web::container(original) { "div" } else { original };
         // Native evaluates classes against an empty context. Keep size paths
@@ -340,8 +354,7 @@ impl Lower {
     /// The nodes of the component a tag names.
     ///
     /// The attributes of the tag are the props of the component. A class, an
-    /// id or a handler on the tag has no meaning yet and is refused by name,
-    /// and so is content inside the tag, which is a slot.
+    /// id or a handler on the tag has no meaning yet and is refused by name.
     fn component_tag(&mut self, tag: &str, element: &Element) -> Result<Vec<Value>, LowerError> {
         if !element.classes.is_empty() || !element.conditional_classes.is_empty() {
             return Err(LowerError::Unsupported(format!("a class on the component {tag}")));
@@ -352,16 +365,13 @@ impl Lower {
         if !element.event_handlers.is_empty() {
             return Err(LowerError::Unsupported(format!("a handler on the component {tag}")));
         }
-        if !element.children.is_empty() {
-            return Err(LowerError::Unsupported("the slot of a component".into()));
-        }
         let props = element
             .bindings
             .iter()
             .filter(|binding| !matches!(binding.prop.trim_start_matches(':'), "role" | "aria-label" | "ariaLabel"))
             .map(|binding| (binding.prop.clone(), binding.value.clone()))
             .collect::<Vec<_>>();
-        self.component(&format!("{tag}.crepus"), &props)
+        self.component(&format!("{tag}.crepus"), &props, &element.children)
     }
 
     /// The nodes of a component: the file an `include` names, or the file a
@@ -370,7 +380,7 @@ impl Lower {
     ///
     /// A file that includes itself in a circle is refused by name, with the
     /// path of the circle.
-    fn component(&mut self, path: &str, props: &[(String, String)]) -> Result<Vec<Value>, LowerError> {
+    fn component(&mut self, path: &str, props: &[(String, String)], children: &[Node]) -> Result<Vec<Value>, LowerError> {
         if Path::new(path).has_root() {
             return Err(LowerError::Template(format!("include {path} is not beside the template")));
         }
@@ -400,8 +410,12 @@ impl Lower {
         }
         let nodes = crepuscularity_core::parser::parse_template(&source)
             .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
+        // Resolve nested files and forwarded slots before leaving the caller's scope.
+        let children = self.nodes(children)?;
+        let slot = (!children.is_empty()).then_some(Slot { children, used: false });
         let props = read_props(props);
-        let nodes = bind_props(&props.iter().collect::<Vec<_>>(), nodes, &source)?;
+        let scope = Scope { source: &source, slot: slot.as_ref() };
+        let nodes = bind_props(&props.iter().collect::<Vec<_>>(), nodes, &scope)?;
         if let Some(prop) = props.iter().find(|prop| !prop.used.get()) {
             return Err(LowerError::Template(format!("{path}: unknown prop `{}`", prop.name)));
         }
@@ -409,9 +423,14 @@ impl Lower {
             .dir
             .replace(file.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")));
         self.open.push(file);
+        let outer = std::mem::replace(&mut self.slot, slot);
         let lowered = self.nodes(&nodes);
+        let slot = std::mem::replace(&mut self.slot, outer);
         self.open.pop();
         self.dir = saved;
+        if lowered.is_ok() && slot.is_some_and(|slot| !slot.used) {
+            return Err(LowerError::Unsupported(format!("{path} has no slot for its children")));
+        }
         lowered
     }
 
@@ -834,15 +853,37 @@ fn over<'a>(props: &[&'a Prop], expression: &str) -> Result<Option<(&'a str, Ove
     Ok(Some((prop_name, over)))
 }
 
+struct Scope<'a> {
+    source: &'a str,
+    slot: Option<&'a Slot>,
+}
+
+impl Scope<'_> {
+    // Caller paths can occur inside handler strings as well as ordinary bindings.
+    fn slot_mentions(&self, name: &str) -> bool {
+        fn mentions(value: &Value, name: &str) -> bool {
+            match value {
+                Value::String(text) => text
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| word == name),
+                Value::Array(items) => items.iter().any(|item| mentions(item, name)),
+                Value::Object(fields) => fields.values().any(|field| mentions(field, name)),
+                _ => false,
+            }
+        }
+        self.slot.is_some_and(|slot| slot.children.iter().any(|child| mentions(child, name)))
+    }
+}
+
 /// Rewrites the expressions of a component so that every one that names one
 /// of its bindings reads what the include gave it. A prop that is a literal
 /// becomes the text itself; anywhere else a prop must be a path, and a
 /// literal is refused by name.
-fn bind_props(props: &[&Prop], nodes: Vec<Node>, source: &str) -> Result<Vec<Node>, LowerError> {
-    nodes.into_iter().map(|node| bind_node(props, node, source)).collect()
+fn bind_props(props: &[&Prop], nodes: Vec<Node>, scope: &Scope<'_>) -> Result<Vec<Node>, LowerError> {
+    nodes.into_iter().map(|node| bind_node(props, node, scope)).collect()
 }
 
-fn bind_node(props: &[&Prop], node: Node, source: &str) -> Result<Node, LowerError> {
+fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, LowerError> {
     match node {
         Node::RawText(expr) => Ok(Node::Text(vec![bind_text(props, expr)?])),
         Node::Text(parts) => Ok(Node::Text(
@@ -879,14 +920,14 @@ fn bind_node(props: &[&Prop], node: Node, source: &str) -> Result<Node, LowerErr
             for handler in &mut element.event_handlers {
                 rewrite_action(props, &mut handler.handler)?;
             }
-            element.children = bind_props(props, element.children, source)?;
+            element.children = bind_props(props, element.children, scope)?;
             Ok(Node::Element(element))
         }
         Node::If(mut block) => {
             rewrite(props, &mut block.condition, "condition of an if")?;
-            block.then_children = bind_props(props, block.then_children, source)?;
+            block.then_children = bind_props(props, block.then_children, scope)?;
             if let Some(otherwise) = &mut block.else_children {
-                *otherwise = bind_props(props, std::mem::take(otherwise), source)?;
+                *otherwise = bind_props(props, std::mem::take(otherwise), scope)?;
             }
             Ok(Node::If(block))
         }
@@ -902,16 +943,16 @@ fn bind_node(props: &[&Prop], node: Node, source: &str) -> Result<Node, LowerErr
                 Over::Literal(_) => false,
             });
             let renamed;
-            if uses(item) {
+            if uses(item) || scope.slot_mentions(item) {
                 let mut fresh = format!("__inuit_{item}");
-                while source.contains(&fresh) || uses(&fresh) {
+                while scope.source.contains(&fresh) || uses(&fresh) || scope.slot_mentions(&fresh) {
                     fresh.push('_');
                 }
                 renamed = Prop { name: item.to_string(), value: Over::Path(fresh.clone()), used: false.into() };
                 local.push(&renamed);
                 block.pattern = fresh;
             }
-            block.body = bind_props(&local, block.body, source)?;
+            block.body = bind_props(&local, block.body, scope)?;
             Ok(Node::For(block))
         }
         // An include inside a component reads its own props from the bindings
@@ -926,6 +967,7 @@ fn bind_node(props: &[&Prop], node: Node, source: &str) -> Result<Node, LowerErr
                     Over::Literal(text) => *value = quote(&text),
                 }
             }
+            include.slot = bind_props(props, include.slot, scope)?;
             Ok(Node::Include(include))
         }
         node => Ok(node),

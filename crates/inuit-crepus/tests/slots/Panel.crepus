@@ -1,0 +1,4 @@
+<include src="inner/List.crepus">
+  <span>{item.title}</span>
+  <slot />
+</include>

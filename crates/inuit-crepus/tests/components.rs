@@ -111,7 +111,60 @@ fn a_field_name_or_a_handler_prefix_is_not_a_prop() {
 }
 
 #[test]
-fn nonempty_tag_and_include_slots_are_refused() {
+fn forwarded_slots_keep_the_callers_loop_and_props() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slots");
+    let nested = lower_for_inuit_at(&dir.join("rows.inui")).unwrap();
+    let tree: Value = serde_json::from_str(&nested).unwrap();
+    let inner = tree["root"][0]["itemBody"][0]["itemName"].as_str().unwrap();
+    assert_ne!(inner, "row");
+    let inline = r#"for row in {rows}
+  for INNER in {options}
+    span
+      "{INNER.label}"
+    span
+      "{row.title}"
+    button @click="pick:{row.id}"
+      span
+        "{row.name}"
+"#;
+    assert_eq!(
+        nested,
+        lower_for_inuit(&inline.replace("INNER", inner)).unwrap()
+    );
+}
+
+#[test]
+fn slot_children_resolve_beside_the_caller_and_fallback_uses_the_callee() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slots");
+    let inline = r#"div
+  span
+    "{other.title}"
+  span
+    "{item.title}"
+  span
+    "{other.title}"
+"#;
+    assert_eq!(
+        lower_for_inuit_at(&dir.join("card.inui")).unwrap(),
+        lower_for_inuit(inline).unwrap()
+    );
+    let fallback = r#"for row in {options}
+  span
+    "{row.label}"
+  span
+    "{row.fallback}"
+"#;
+    for path in ["empty.inui", "forward-empty.inui"] {
+        assert_eq!(
+            lower_for_inuit_at(&dir.join(path)).unwrap(),
+            lower_for_inuit(fallback).unwrap(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn components_without_a_slot_refuse_children() {
     for syntax in ["jsx", "indent"] {
         let error = lower_for_inuit_at(&fixture(&format!("{syntax}/slot.crepus"))).unwrap_err();
         assert!(

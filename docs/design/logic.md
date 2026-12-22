@@ -31,6 +31,12 @@ the [two spellings](../../examples/template-components) and check how props
 and event arguments reach the button. Resolving a component does not by
 itself connect that button to a program function.
 
+A component places its caller's children at `slot` or `<slot />`. They keep
+the caller's file and bindings even when another component forwards them or
+uses the same loop variable. With no supplied children, the slot's own
+children use the component's bindings. A component without a slot rejects
+supplied children. Only an unnamed slot without attributes is supported.
+
 ## A frame reads the model once
 
 General tests `{launch_at_login}` and repeats `positions` using

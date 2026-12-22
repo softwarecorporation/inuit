@@ -1,0 +1,6 @@
+for row in {options}
+  span
+    "{row.label}"
+  slot
+    span
+      "{row.fallback}"
