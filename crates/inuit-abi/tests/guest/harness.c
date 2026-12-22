@@ -244,14 +244,14 @@ static const char *style_functions[] = {
     "inuit-style-leading", "inuit-style-border-width", "inuit-style-border", "inuit-style-rounding"
 };
 
-// Kind 18 works on the bits of two numbers of 32 bits with one of six
-// functions, which the case names. Its case has a loop of its own too, and
+// Kind 18 works on the bits of two numbers of 32 bits with one of eight
+// functions, which the case names; the last two take the root of one number. Its case has a loop of its own too, and
 // `functions` holds only the first of its names, so that the kind passes the
 // check.
 enum { SOFT = 18 };
 static const char *soft_functions[] = {
     "inuit-soft-add", "inuit-soft-take", "inuit-soft-times", "inuit-soft-over", "inuit-soft-larger",
-    "inuit-soft-smaller"
+    "inuit-soft-smaller", "inuit-soft-root"
 };
 
 // Kind 19 reads one of the helpers of the layout and the token of a gap, with
@@ -1020,8 +1020,10 @@ static int style_cases(Span object, Span cases, uint32_t count) {
 // gives the operation asked, the bits of two numbers and the bits of the result
 // the Rust gives.
 static int soft_cases(Span object, Span cases, uint32_t count) {
-    Soft *asked[6];
+    Soft *asked[8];
     for (int ask = 0; ask < 6; ++ask) asked[ask] = load(object, soft_functions[ask]);
+    asked[6] = load(object, soft_functions[6]);
+    asked[7] = asked[6];
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
         Word operation, left, right, expected;
@@ -1029,8 +1031,10 @@ static int soft_cases(Span object, Span cases, uint32_t count) {
         memcpy(&left, take(&cases, sizeof left), sizeof left);
         memcpy(&right, take(&cases, sizeof right), sizeof right);
         memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
-        if (operation > 5) fail("a case of kind 18 names an operation that is above 5");
-        Word got = asked[operation](left, right);
+        if (operation > 7) fail("a case of kind 18 names an operation that is above 7");
+        // The two last operations take the root of one of the numbers.
+        Word got = operation == 6 ? asked[operation](left, left) : asked[operation](right, right);
+        if (operation < 6) got = asked[operation](left, right);
         if (got != expected && ++differed == 1) {
             fprintf(stderr, "%s case %u (%" PRIx64 " and %" PRIx64 "): got %" PRIx64 ", expected %" PRIx64 "\n",
                     soft_functions[operation], i + 1, left, right, got, expected);
