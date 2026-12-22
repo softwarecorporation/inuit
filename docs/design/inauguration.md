@@ -1487,12 +1487,12 @@ software. A port that does not take one from the count of children differs on
 
 **In the code of the guest.** [`inauguration-layout-guest.rs`](../../crates/inuit-abi/tests/inauguration-layout-guest.rs)
 in `inuit-abi` compares the same cases as the compiler writes them for
-`x86_64-unknown-none`. The harness reads a case of this piece in its kind 19
-and one with the reader of a gap in its kind 17. The gaps of a stack are not
-read there. The guest runs one case in fifty from the seed and all the
-fixed cases, including both signed-zero limits. With compiler `f65ca486`,
-the Linux x86_64 host passed 6,654,433 layout helper calls. QEMU ran
-525,615 guest layout cases (kind 19) with zero differences.
+`x86_64-unknown-none`. Kind 19 includes individual gap tokens and stacks
+of classes borrowed from the case buffer. The harness checks both axes
+and the boundaries of the output and scratch buffers. It runs the fixed
+cases, including both signed-zero limits, and one in fifty seeded cases.
+QEMU and Rosetta each matched 609,759 cases, including 84,144 stack gaps.
+Swapping the two axes in a control run caused 15,237 mismatches.
 
 ```sh
 cargo test -p inuit-layout --test inauguration-layout -j 2 -- --nocapture

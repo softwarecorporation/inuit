@@ -3,16 +3,16 @@
 //!
 //! `inaug/layout/layout.in` holds `fixed`, `sized`, `along`, `across`, `width_of`,
 //! `height_of`, `limit_of`, `gaps` and `clipped`, and imports `inaug/layout/style.in`,
-//! which holds `gap_points`. All of them are compiled into one object. The
+//! which holds `gap_points` and `stack_gaps`. All are compiled into one object. The
 //! harness calls each function on the same numbers and tokens as the Rust, over
 //! the cases of `inauguration-layout.rs` in `inuit-layout`, which calls the
-//! library on this Mac. Every word written must be the same, and a word that is
-//! not written must stay as it was. The gaps of a stack are not read here. One
-//! case in fifty of those drawn from the seed is read. Without the compiler
+//! library on the host. Every result word must be the same, and a word that is
+//! not written must stay as it was. The guest reads every edge case and one
+//! in fifty of those drawn from the seed. Without the compiler
 //! `in`, without `clang` or without QEMU or a runtime of x86_64 the test prints
 //! one line and passes.
 
-/// The cases of the Mac test `inauguration-layout.rs` in `inuit-layout`. A guest
+/// The cases of the host test `inauguration-layout.rs` in `inuit-layout`. A guest
 /// test reads the same cases, so the two cannot drift apart.
 #[path = "../../inuit-layout/tests/common/layout.rs"]
 mod layout;
@@ -44,9 +44,6 @@ fn cases() -> Vec<u8> {
         }
     };
     layout::for_each(EVERY, |ask| {
-        if matches!(ask, layout::Ask::Stack(_)) {
-            return;
-        }
         let expected = layout::answer(ask);
         let (helper, mut words, results): (u64, Vec<u64>, Vec<u64>) = match ask {
             layout::Ask::Fixed(kind, number) => (0, vec![u64::from(*kind), u64::from(*number)], code(&expected)),
@@ -84,17 +81,30 @@ fn cases() -> Vec<u8> {
                 (8, words, expected)
             }
             layout::Ask::Gap(token) => (9, vec![token.len() as u64], code(&expected)),
-            layout::Ask::Stack(_) => unreachable!("stacks are not read in the guest"),
+            layout::Ask::Stack(stack) => {
+                let mut words = vec![u64::from(stack.spacing), u64::from(stack.scale)];
+                words.extend(stack.classes.iter().map(|class| class.len() as u64));
+                (10, words, code(&expected))
+            }
         };
         bytes.extend(helper.to_le_bytes());
         bytes.extend((words.len() as u64).to_le_bytes());
         for word in words.drain(..) {
             bytes.extend(word.to_le_bytes());
         }
-        if let layout::Ask::Gap(token) = ask {
+        let mut write_token = |token: &str| {
             bytes.extend(token.as_bytes());
             let padding = (8 - token.len() % 8) % 8;
             bytes.resize(bytes.len() + padding, 0);
+        };
+        match ask {
+            layout::Ask::Gap(token) => write_token(token),
+            layout::Ask::Stack(stack) => {
+                for class in &stack.classes {
+                    write_token(class);
+                }
+            }
+            _ => {}
         }
         bytes.extend((results.len() as u64).to_le_bytes());
         for word in results {

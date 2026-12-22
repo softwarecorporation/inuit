@@ -1098,6 +1098,8 @@ static int soft_cases(Span object, Span cases, uint32_t count) {
 //                rectangle
 //   9 gap        the length of a token and the token in a block whose size is
 //                a multiple of eight bytes
+//  10 stack      spacing, scale and one length per class, followed by the
+//                padded class blocks in order. Returns a code and both gaps.
 static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*fixed)(Word, Word, Word *) = load(object, "inuit-layout-fixed");
     Sized *sized = load(object, "inuit-layout-sized");
@@ -1109,20 +1111,32 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Count *gaps = load(object, "inuit-layout-gaps");
     Word (*clipped)(Word, const Word *, const Word *, Word *) = load(object, "inuit-layout-clipped");
     Style *gap_points = load(object, "inuit-style-gap-points");
+    Word (*stack_gaps)(const Word *, Word, Word, Word, Word *, Word *, Word) = load(object, "inuit-style-stack-gaps");
     const Word MARK = UINT64_C(0xa5a5a5a5a5a5a5a5);
+    uint32_t stacks = 0;
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 9 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 10 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
         Word in[9] = {0};
+        Word classes[2 * (9 - 2)];
         memcpy(in, take(&cases, words * sizeof(Word)), words * sizeof(Word));
         if (helper == 9) {
             size_t block = ((size_t)in[0] + 7) & ~(size_t)7;
             in[8] = (Word)(uintptr_t)take(&cases, block);
+        } else if (helper == 10) {
+            if (words < 2) fail("missing stack spacing or scale");
+            for (Word c = 0; c < words - 2; ++c) {
+                Word len = in[c + 2];
+                classes[2 * c] = (Word)(uintptr_t)take(&cases, len);
+                classes[2 * c + 1] = len;
+                take(&cases, (8 - len % 8) % 8);
+            }
         }
         memcpy(&results, take(&cases, sizeof results), sizeof results);
+        if (helper == 10 && results != 3) fail("expected a stack status and two gaps");
         if (results > 5) fail("a case of kind 19 gives more than five results");
         Word expected[5] = {MARK, MARK, MARK, MARK, MARK};
         memcpy(expected, take(&cases, results * sizeof(Word)), results * sizeof(Word));
@@ -1153,9 +1167,16 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             break;
         case 7: got[0] = gaps(in[0]); break;
         case 8: clipped(in[0], in + 1, in + 5, out); memcpy(got, out, 4 * sizeof(Word)); break;
-        default:
+        case 9:
             got[0] = gap_points(copy, in[0], out, work, 40);
             got[1] = out[0];
+            break;
+        case 10:
+            got[0] = stack_gaps(classes, words - 2, in[0], in[1], out, work, 40);
+            ++stacks;
+            got[1] = out[0];
+            got[2] = out[1];
+            if (out[3] != MARK) fail("stack gaps wrote beyond the three lent words");
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.
@@ -1164,14 +1185,16 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         for (Word w = 0; same && w < results; ++w) same = got[w] == expected[w];
         for (int w = 40; same && w < 64; ++w) same = work[w] == MARK;
         if (!same && ++differed == 1) {
-            fprintf(stderr, "layout case %u (helper %" PRIu64 "): got %" PRIx64 " %" PRIx64 ", expected %" PRIx64
-                    " %" PRIx64 "\n",
-                    i + 1, helper, got[0], got[1], expected[0], expected[1]);
+            fprintf(stderr, "layout case %u (helper %" PRIu64 "): got %" PRIx64 " %" PRIx64 " %" PRIx64
+                    ", expected %" PRIx64 " %" PRIx64 " %" PRIx64 "\n",
+                    i + 1, helper, got[0], got[1], got[2], expected[0], expected[1], expected[2]);
         }
         free(copy);
     }
     if (cases.size) fail("trailing case data");
+    if (!stacks) fail("no stack gaps compared");
     printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, LAYOUT, differed);
+    printf("%u stack gap cases.\n", stacks);
     return differed ? 1 : 0;
 }
 
