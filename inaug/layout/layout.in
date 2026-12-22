@@ -154,11 +154,8 @@ fn inuit-layout-gaps(count: Int) -> Int {
   if count <= 1 {
     return 0;
   }
-  // The count as a number of 32 bits, less one.
-  // The number of children is a whole number that is not below zero, which
-  // `soft-make` turns into the bits of the nearest number of 32 bits, as `as
-  // f32` does in the Rust.
-  return (f32_from_bits(soft-make(0, count, 0)) - 1.0).to_bits();
+  let children: f32 = count;
+  return (children - 1.0).to_bits();
 }
 
 // Place one stack or wrapped line. Between expands the gap but never

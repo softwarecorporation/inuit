@@ -295,6 +295,14 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         visit(&Ask::Gaps(count));
         given += 1;
     }
+    // Both sides of a halfway case expose double rounding through f64.
+    for exponent in 24..63 {
+        let halfway = (1u64 << exponent) + (1u64 << (exponent - 24));
+        for count in halfway - 1..=halfway + 1 {
+            visit(&Ask::Gaps(count));
+            given += 1;
+        }
+    }
     // Rectangles on a small set of corners and sizes, with a clip and without.
     let places = [0x0000_0000, 0x8000_0000, 0x3f80_0000, 0xbf80_0000, 0x4280_0000, 0x3f00_0000];
     let sizes = [0x0000_0000, 0x8000_0000, 0x3f80_0000, 0x3f00_0000, 0x4280_0000, 0xbf80_0000, 0x7f80_0000, 0x7fc0_0000];

@@ -1537,7 +1537,9 @@ size of the content. An axis comes as 0 for a column and 1 for a row.
 in [`layout.rs`](../../crates/inuit-layout/tests/common/layout.rs): the
 twenty-eight numbers at the edges two, three and four at a time; rectangles on
 a small set of corners and sizes, with a clip and without; every count of
-children up to three thousand; patterns of bits from a fixed seed; and every
+children up to three thousand; counts around the halfway point between
+successive `f32` values at powers of two from 2²⁴ to 2⁶²; patterns of bits
+from a fixed seed; and every
 short string over the alphabet of the class names as the token of a gap.
 When content and its limit are zeros of opposite signs, `sized` keeps the
 negative zero on both paths. Rust's `f32::min` alone can choose either sign.
