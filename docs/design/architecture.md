@@ -4,6 +4,46 @@ Inuit draws screens that are described in `.inui` files. This document names
 its parts, says how one scene reaches three different drawing backends, and
 lists the milestones in order.
 
+## Isolated groups
+
+A group surrounds a node's own draws and its descendants, in paint order.
+Version 4 adds two 64-byte instructions before the existing table suffix.
+The low byte of word 0 is 7 for begin, 8 for end. Begin carries the inherited
+rounded clip in the high bits, kind 1 (isolated source-over) in word 1,
+the viewport in words 2–5, the inherited rectangular clip in 6–9, zeros
+in 10–13, integer box-blur reach in device pixels in 14 and opacity as a
+finite float in [0,1] in 15. End has zero payload. Validate the entire
+stream before publishing or drawing: balanced pairs, at most eight open
+groups and at most 16 pixels of combined open reach. Unknown kinds are
+unsupported; malformed streams are invalid. With no pairs keep versions
+1–3 byte for byte.
+
+Push transparent premultiplied BGRA on begin. At end average each channel
+over the square of side 2r+1, counting offscreen samples as zero, round to
+nearest, then scale all channels by opacity and composite once over the
+saved parent within the inherited clips. Distributing alpha to children
+would darken overlaps. Never cull an earlier draw behind a group member.
+Like [WebRender's capture](../research/webrender.md#a-filter-can-need-clean-pixels),
+the source can include clean pixels: expand the output repair by the blur
+reach and gather the same halo again for its inputs. A full redraw is a
+safe conservative repair. Backdrop blur is separate: it would read the
+parent rather than the group's transparent source.
+
+The processor replays into tiles of at most 16 × 8 output pixels plus
+the nested halo. One live layer takes at most 4 × 48 × 40 = 7,680 bytes
+of caller stack, independent of screen size (61,440 bytes for eight).
+The scene arena pays 128 bytes per pair, not another 4 × width × height
+sheet. A short arena returns `NO_ROOM` and the required byte count before
+drawing. Tiling trades repeated record scans for bounded storage. Opacity
+adds a blend per output pixel; a direct box filter reads (2r+1)² samples.
+
+As in [Impeller's passes](../research/impeller.md#render-passes-and-transparency),
+Metal can isolate each open layer in a 4 × width × height byte texture,
+ending the pass to sample it when resuming the parent. Vulkan can keep
+opacity in per-invocation accumulators and materialize filtered inputs in
+device storage. Expect extra pass setup and bandwidth on Metal, extra
+registers on Vulkan, and filter cost growing with the sample count on both.
+
 ## The parts
 
 Inuit is a set of small crates. The six in the first group build without the
