@@ -26,13 +26,22 @@ bool insideClips(vec2 p, uint index) {
     return true;
 }
 
-float rounded(vec2 p, vec4 rect, vec4 radii) {
+// Local distance and its change per device pixel along the screen normal.
+vec2 rounded(vec2 p, vec4 rect, vec4 radii, vec4 j, bool mapped) {
     vec2 half_size = rect.zw * 0.5;
     vec2 middle = rect.xy + half_size;
     vec2 pair = p.y < middle.y ? radii.xy : radii.wz;
     float r = clamp(p.x < middle.x ? pair.x : pair.y, 0.0, min(half_size.x, half_size.y));
     vec2 q = abs(p - middle) - (half_size - r);
-    return length(max(q, vec2(0))) + min(max(q.x, q.y), 0.0) - r;
+    vec2 outside = max(q, vec2(0));
+    float arc = length(outside);
+    float d = arc + min(max(q.x, q.y), 0.0) - r;
+    if (!mapped) return vec2(d, 1.0);
+    vec2 n = q.x >= q.y ? vec2(1, 0) : vec2(0, 1);
+    if (arc > 0.0) n = outside / arc;
+    if (p.x < middle.x) n.x = -n.x;
+    if (p.y < middle.y) n.y = -n.y;
+    return vec2(d, length(j.xy * n.x + j.zw * n.y));
 }
 
 uint coverage(float d) {
@@ -70,9 +79,11 @@ uint blend(uint under, uint color, uint strength) {
     return packPixel((src * a + channels(under) * (255u - a) + uvec4(127)) / uvec4(255));
 }
 
-uint composite(uint under, uint layer, uint begin, vec2 p) {
-    vec4 rect = floats(begin + 2u);
-    if (any(lessThan(p, floor(rect.xy))) || any(greaterThanEqual(p, ceil(rect.xy + rect.zw)))) return under;
+uint composite(uint under, uint layer, uint begin, vec2 p, bool mapped) {
+    if (!mapped && frame[begin + 1u] == 1u) {
+        vec4 rect = floats(begin + 2u);
+        if (any(lessThan(p, floor(rect.xy))) || any(greaterThanEqual(p, ceil(rect.xy + rect.zw)))) return under;
+    }
     vec4 clip = floats(begin + 6u);
     if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.xy + clip.zw))) return under;
     if (!insideClips(p, frame[begin] >> 8u)) return under;
@@ -103,11 +114,17 @@ uint boxStep(uint source, uint pos, uvec2 id, bool horizontal, uint params) {
 void main() {
     uvec2 id = gl_GlobalInvocationID.xy;
     if (id.x >= frame[0] || id.y >= frame[1]) return;
-    vec2 p = vec2(id) + 0.5;
+    vec2 screen = vec2(id) + 0.5;
+    vec2 p = screen;
+    vec4 j = vec4(1, 0, 0, 1);
+    uint mapping = 0u;
+    uint cached = 0u;
+    float fringe = 0.5;
     uint pixel = 0u;
     // Validation bounds nesting and pairs each begin with an end. Handle both
     // before culling: the end has no rectangle, and the clip applies on pop.
-    uvec2 parents[8];
+    // Parent pixel, begin offset, enclosing absolute inverse (zero at root).
+    uvec3 parents[8];
     uint depth = 0u;
     uint first = 7u;
     uint stop = frame[6];
@@ -133,7 +150,9 @@ void main() {
             pixel = frame[layerBase + pos];
             for (uint k = 0u; k < depth; k += 1u) {
                 uint saved = frame[layerBase + (k + 1u) * count + pos];
-                parents[k] = uvec2(saved, frame[params + 4u + k]);
+                uint begin = frame[params + 4u + k];
+                parents[k] = uvec3(saved, begin, mapping);
+                if (frame[begin + 1u] == 2u) mapping = begin;
             }
         }
     }
@@ -141,22 +160,40 @@ void main() {
         uint packedOp = frame[i];
         uint op = packedOp & 255u;
         if (op == 7u) {
-            parents[depth] = uvec2(pixel, i);
+            parents[depth] = uvec3(pixel, i, mapping);
+            if (frame[i + 1u] == 2u) mapping = i;
             depth += 1u;
             pixel = 0u;
             continue;
         }
         if (op == 8u) {
             depth -= 1u;
-            uvec2 parent = parents[depth];
-            pixel = composite(parent.x, pixel, parent.y, p);
+            mapping = parents[depth].z;
+        }
+        bool mapped = mapping != 0u;
+        if (cached != mapping) {
+            cached = mapping;
+            p = screen;
+            fringe = 0.5;
+            if (mapped) {
+                j = floats(mapping + 2u);
+                p = (j.xz * screen.x + j.yw * screen.y) + floats(mapping + 10u).xy;
+                // The Frobenius norm bounds the gradient for every normal.
+                fringe = 0.5 * length(j);
+            }
+        }
+        if (op == 8u) {
+            uvec3 parent = parents[depth];
+            pixel = composite(parent.x, pixel, parent.y, p, mapped);
             continue;
         }
         vec4 rect = floats(i+2u);
         bool box = op == 1u || op == 4u;
-        float margin = box ? 0.5 : 0.0;
-        if (any(lessThan(vec2(id), floor(rect.xy - margin))) ||
-            any(greaterThanEqual(vec2(id), ceil(rect.xy + rect.zw + margin)))) continue;
+        float margin = box ? fringe : 0.0;
+        if (mapped) {
+            if (any(lessThan(p, rect.xy - margin)) || any(greaterThanEqual(p, rect.xy + rect.zw + margin))) continue;
+        } else if (any(lessThan(vec2(id), floor(rect.xy - margin))) ||
+                   any(greaterThanEqual(vec2(id), ceil(rect.xy + rect.zw + margin)))) continue;
         vec4 clip = floats(i+6u);
         if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.xy + clip.zw))) continue;
         if (!insideClips(p, packedOp >> 8u)) continue;
@@ -172,10 +209,10 @@ void main() {
                 if (kind == 2u) {
                     float blur = segment.z;
                     vec4 inset = vec4(rect.xy + blur, rect.zw - 2.0 * blur);
-                    float d = rounded(p, inset, detail);
-                    uint strength = coverage(d);
+                    vec2 edge = rounded(p, inset, detail, j, mapped);
+                    uint strength = coverage(edge.x / edge.y);
                     if (blur > 0.0) {
-                        float t = clamp(0.5 - d / (2.0 * blur), 0.0, 1.0);
+                        float t = clamp(0.5 - edge.x / (2.0 * blur), 0.0, 1.0);
                         strength = uint(t * t * (3.0 - 2.0 * t) * 255.0 + 0.5);
                     }
                     pixel = blend(pixel, frame[slot+6], strength);
@@ -183,19 +220,23 @@ void main() {
                 }
                 color = gradient(slot, p - rect.xy, segment, kind);
             }
-            float d = rounded(p, rect, detail);
-            uint fill = coverage(d);
-            uint inner = coverage(d + max(border, 0.0));
+            vec2 edge = rounded(p, rect, detail, j, mapped);
+            uint fill = coverage(edge.x / edge.y);
+            uint inner = coverage((edge.x + max(border, 0.0)) / edge.y);
             pixel = blend(blend(pixel, color, inner), extra, fill - inner);
         } else if (op == 2u || op == 3u) {
             bool mask = op == 2u;
             if (extra >= (mask ? frame[3] : frame[4])) continue;
             uint page = frame[2] + 3u * (extra + (mask ? 0u : frame[3]));
             uvec2 size = uvec2(frame[page], frame[page+1]);
-            ivec2 xy = ivec2(detail.xy) + ivec2(id) - ivec2(rect.xy);
-            if (!mask) {
+            ivec2 xy;
+            if (mask) {
+                xy = mapped ? ivec2(detail.xy + floor(p - rect.xy))
+                            : ivec2(detail.xy) + ivec2(id) - ivec2(rect.xy);
+            } else {
                 if (any(lessThanEqual(rect.zw, vec2(0))) || any(lessThanEqual(detail.zw, vec2(0)))) continue;
-                xy = ivec2(detail.xy + (p - rect.xy) / rect.zw * detail.zw);
+                vec2 within = (p - rect.xy) / rect.zw * detail.zw;
+                xy = ivec2(detail.xy + within);
             }
             if (any(greaterThanEqual(uvec2(xy), size))) continue;
             uint index = uint(xy.y) * size.x + uint(xy.x);
@@ -204,7 +245,8 @@ void main() {
                 uint value = (frame[base + index/4u] >> ((index%4u)*8u)) & 255u;
                 pixel = blend(pixel, color, value);
             } else {
-                pixel = blend(pixel, frame[base + index], coverage(rounded(p, rect, vec4(border))));
+                vec2 edge = rounded(p, rect, vec4(border), j, mapped);
+                pixel = blend(pixel, frame[base + index], coverage(edge.x / edge.y));
             }
         }
     }

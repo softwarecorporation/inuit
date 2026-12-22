@@ -1,4 +1,4 @@
-use super::{DrawRecord, PageSource, Region, Surface, bounds, composite, op, paint_into};
+use super::{DrawRecord, PageSource, Region, Surface, bounds, composite, group_map, op, paint_into};
 
 const TILE: usize = 64;
 const PASSES: usize = 3;
@@ -37,7 +37,12 @@ pub(super) fn paint(
 ) {
     // Only the result sees the inherited clip. Input pixels can also lie
     // outside the damage or the enclosing opacity tile, but not the viewport.
-    let viewport = bounds(&DrawRecord { clip: begin.rect, ..*begin }, parent.screen);
+    let map = group_map(begin, parent.map);
+    let viewport = if map.is_some() {
+        parent.screen
+    } else {
+        bounds(&DrawRecord { clip: begin.rect, ..*begin }, parent.screen)
+    };
     for top in (area.1..area.3).step_by(TILE) {
         for left in (area.0..area.2).step_by(TILE) {
             let right = left.saturating_add(TILE as i32).min(area.2);
@@ -48,7 +53,7 @@ pub(super) fn paint(
             let height = (input.3 - input.1) as usize;
             let (pixels, line) = scratch.split_at_mut(width * height * 4);
             pixels.fill(0);
-            let mut tile = Surface { pixels, stride: width * 4, origin: Some((input.0, input.1)), screen: viewport };
+            let mut tile = Surface { pixels, stride: width * 4, origin: Some((input.0, input.1)), screen: viewport, map };
             // Opacity children can borrow the line until filtering starts.
             paint_into(children, effects, pages, &mut tile, input, line);
             let data = tile.pixels.as_chunks_mut::<4>().0;

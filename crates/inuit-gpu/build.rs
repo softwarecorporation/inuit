@@ -57,7 +57,26 @@ fn compile() {
     // name when SPIR-V carries debug names. Emit identical code in both builds.
     let mut options = spv::Options::default();
     options.flags.remove(spv::WriterFlags::DEBUG);
-    let words = spv::write_vec(&module, &info, &options, None).unwrap();
+    let mut words = spv::write_vec(&module, &info, &options, None).unwrap();
+    // Naga 24 lacks GLSL `precise`. Decorate the SPIR-V arithmetic at build
+    // time so a fused multiply-add cannot move a mapped texel boundary.
+    const OP_DECORATE: u32 = 71;
+    const NO_CONTRACTION: u32 = 42;
+    let mut annotations = None;
+    let mut decorations = Vec::new();
+    let mut at = 5; // Skip the SPIR-V header.
+    while at < words.len() {
+        match words[at] & 0xffff {
+            OP_DECORATE => { annotations.get_or_insert(at); }
+            129 | 133 | 142 => { // OpFAdd, OpFMul, OpVectorTimesScalar
+                decorations.extend([(3 << 16) | OP_DECORATE, words[at + 2], NO_CONTRACTION]);
+            }
+            _ => {}
+        }
+        at += (words[at] >> 16) as usize;
+    }
+    let at = annotations.expect("paint shader has a descriptor binding");
+    words.splice(at..at, decorations);
     let path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("paint.spv");
     std::fs::write(
         path,

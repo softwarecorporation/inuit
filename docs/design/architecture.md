@@ -4,6 +4,127 @@ Inuit draws screens that are described in `.inui` files. This document names
 its parts, says how one scene reaches three different drawing backends, and
 lists the milestones in order.
 
+## Turning and scaling a group
+
+Layout stays in device pixels before transformation. A turn moves the box,
+its children, ink and clips together, without moving its siblings in layout.
+Crepuscularity Native 0.7.0 (`src/style.rs:732–771`) resolves `rotate-12`
+to `rotate` in degrees, and `scale-150`, `scale-x-75` and `scale-y-2` to
+`scaleX` and `scaleY`. Use those numbers directly: Native divides a class
+value above 10 by 100 and leaves other values alone. It has no origin field.
+Read `origin-center` (default), the four edges and the four corners such as
+`origin-top-left` from the classes. Choose that point on the laid-out border
+box, scale along its axes first, then rotate clockwise in the y-down plane
+and restore the point. Apply the innermost transform first. Snap quarter
+turns to exact axes. Negative factors reflect; a zero factor collapses the
+subtree, leaving its layout space but no ink or hit area.
+
+Only a scene with a transformed group needs **scene version 5**. Keep the
+68-byte descriptor, the table suffix, 64-byte records and version 4 nesting
+limit. Identity transforms add nothing. Reuse begin (7) and end (8) so the
+existing hidden-draw rule still applies. Kind 1 keeps its version 4 meaning.
+Kind 2 replaces the redundant viewport with the **absolute inverse** from
+screen to layout coordinates, including all enclosing transformations:
+
+| Begin words | Kind 2 |
+| --- | --- |
+| 0–1 | Operation 7 with parent rounded clip index in the high bits; kind 2 |
+| 2–5 | Finite binary32 coefficients a, b, c, d |
+| 6–9 | Parent rectangular clip, in the parent's coordinates |
+| 10–13 | Finite binary32 offsets tx, ty, then two zero words |
+| 14–15 | Device-pixel blur radius and opacity as in version 4 |
+
+The guest saves the current mapping at begin, replaces it for kind 2 and
+restores it at end. Kind 1 inherits the mapping. The initial mapping is the
+identity. For each screen pixel centre (x, y), evaluate `(a*x + b*y) + tx`
+and `(c*x + d*y) + ty` in that order, rounding each operation to binary32
+without contraction. The producer computes the inverse once, so no guest
+needs trigonometry or repeated matrix products. Reject an unknown kind as
+`UNSUPPORTED` with its number, or a singular or nonfinite map, nonzero
+reserved word or malformed pair as `INVALID`, before export or paint.
+
+Evaluate shapes, gradients and clips at that local point. A mask or image
+uses the texel containing the mapped sample, with half-open edges. Sample
+the original page once, even under nested transforms. Start a fresh clip
+chain at each change of coordinates: local clips turn with the group;
+ancestor clips apply to its result in the saved parent mapping. Reconstruct
+local clips from the clipping boxes, not an intersection already made across
+coordinate systems. Cull only after mapping bounds to the screen: a child
+outside the original viewport can turn into view. Isolate in screen pixels,
+then apply any blur and opacity once as below. Repaint the full viewport
+when a transformed scene changes until damage accounts for both mappings.
+
+### A stretched edge still fades over one device pixel
+
+Let J be the linear part `[[a,b],[c,d]]` of the absolute inverse. At the
+local sample take the signed distance D and outward unit normal `(nx,ny)`
+of the rounded box. Use the same `across` and `down` as `inuit_soft::distance`.
+Normalize their positive parts and restore the signs of the offsets from
+the box centre. If both parts are zero, use the axis with the larger signed
+distance, choosing x on a tie. Use positive signs at the centre. The length
+of the screen gradient of D is `g = hypot(a*nx + c*ny, b*nx + d*ny)`.
+Pass `D/g` to `coverage`, or `(D + inset)/g` for the inset edge of a ring.
+This is exact on a straight edge and a local tangent approximation on an
+arc. A pure turn gives g = 1. Leave binary ancestor clips binary. Include
+the half-device-pixel fringe when bounding fragments and software spans.
+
+Test a square-cornered rectangle starting at (10.25, 8.25) with width 20
+and height 16. Double x only about its top left. Compare against a direct
+40 × 16 draw at the same origin and against the original 20 × 16 draw at
+their shared edges, away from the corners. At (10.5, 16.5) the stretched
+local distance is −0.125 and g is 0.5. The corrected coverage is 191, as
+on the unscaled left edge; omitting the correction gives 159. At (18.5,
+8.5) the top edge must still give 191. A single scale for both axes fails.
+
+### Measure the turned edge separately
+
+The [parity test](../../crates/inuit-gpu/tests/parity.rs) computes the
+outer outline independently in double precision. On the M5 Pro, Metal
+differed from software at 10 edge pixels and no other pixels upright,
+and at 66 edge pixels and 46 others at 12°. No RGB channel differed by
+more than one level. Vulkan through MoltenVK matched both frames exactly.
+The x86_64 guest in QEMU matched all RGB bytes of the 12° frame.
+
+At (46.5, 24.5) the 12° inverse maps to (37.7721, 32.4593) on the card.
+The red child's top edge covers 0.9593 of the pixel in device space.
+Software rounds coverage to 245 before blending: 236 × 245 / 255 rounds
+to 227. Metal blends with floating coverage: 236 × 0.9593 rounds to 226.
+The parent contributes another 10 red levels. The final BGR bytes are
+(75, 88, 237) and (75, 88, 236). The test allows one level within half a
+pixel of the outline and keeps the four-level frame limit elsewhere.
+
+### Input and cost
+
+Use the same mapping for a pointer, checking each ancestor clip in its own
+space before accepting a hit in reverse paint order. Map the pointer into
+the field before choosing a text position. The caret is ordinary group ink.
+For the input method and screen reader, project all four corners of the
+caret or control, clip in the corresponding ancestor spaces and report the
+enclosing axis-aligned rectangle in screen coordinates. Do not use that
+larger rectangle for taps.
+
+One transformed node costs one pair (128 bytes), or no additional records
+if it already has opacity or blur. Expect four multiplies and four additions
+per mapped point, plus the existing layer composite. Software bounds work
+by the projected draw and loses the straight-row fill on turned edges.
+Metal bounds fragments by the transformed quad; Vulkan can reuse the local
+point across draws until the mapping changes. No second transformed image
+or new mandatory scratch is needed.
+
+The [release measurement](../../crates/inuit-gpu/tests/transform_cost.rs)
+alternates the same 160 × 140 card at 0° and 12°, keeping its scaled child
+in both. The upright parent needs no isolated layer. After ten warmups per
+angle, the medians of 100 frames on a shared M5 Pro were:
+
+| Time in microseconds | Upright | 12° |
+| --- | ---: | ---: |
+| Software paint | 83.08 | 374.94 |
+| Metal GPU start to end | 78.81 | 107.13 |
+| Metal submit through completion | 594.21 | 706.50 |
+
+These include the extra group composite and exclude layout. Scheduling
+varied under load: the 12° submit-to-completion samples spanned 456–6819 µs.
+
 ## Isolated groups
 
 A group surrounds a node's own draws and its descendants, in paint order.
