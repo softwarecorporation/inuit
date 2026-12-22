@@ -8,6 +8,6 @@ license.workspace = true
 [dependencies]
 inuit-core = { path = "../inuit-core" }
 inuit-text = { path = "../inuit-text" }
-
-[dev-dependencies]
+# The layout reads the classes of a gap and uses its small helpers through
+# Inauguration when the build has linked them.
 inuit-inaug = { path = "../inuit-inaug" }

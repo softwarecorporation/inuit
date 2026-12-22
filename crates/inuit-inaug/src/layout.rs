@@ -181,3 +181,152 @@ impl Layout {
         self.keeps
     }
 }
+
+impl Layout {
+    /// Gives the bits of a size when its kind is 1, and `None` for any other
+    /// kind.
+    pub fn fixed_of(&self, kind: usize, bits: usize) -> Option<usize> {
+        let mut out = [0usize; 1];
+        // SAFETY: the function is lent one word to write.
+        let code = unsafe { (self.fixed)(kind, bits, out.as_mut_ptr()) };
+        (code == 1).then_some(out[0])
+    }
+
+    /// Gives the size of a node along one axis as its bits. `fixed` and
+    /// `limit` are the bits of a size when the caller gives one.
+    pub fn sized_of(
+        &self,
+        kind: usize,
+        bits: usize,
+        fixed: Option<usize>,
+        limit: Option<usize>,
+        content: usize,
+    ) -> usize {
+        // SAFETY: the function reads and writes nothing but its arguments and its result.
+        unsafe {
+            (self.sized)(
+                kind,
+                bits,
+                usize::from(fixed.is_some()),
+                fixed.unwrap_or(0),
+                usize::from(limit.is_some()),
+                limit.unwrap_or(0),
+                content,
+            )
+        }
+    }
+
+    /// Gives the first of two sizes in a row and the second in a column, as
+    /// its bits. An axis is 0 for a column and 1 for a row.
+    pub fn along_of(&self, first: usize, second: usize, axis: usize) -> usize {
+        // SAFETY: the function reads and writes nothing but its arguments and its result.
+        unsafe { (self.along)(first, second, axis) }
+    }
+
+    /// Gives the second of two sizes in a row and the first in a column, as
+    /// its bits. An axis is 0 for a column and 1 for a row.
+    pub fn across_of(&self, first: usize, second: usize, axis: usize) -> usize {
+        // SAFETY: the function reads and writes nothing but its arguments and its result.
+        unsafe { (self.across)(first, second, axis) }
+    }
+
+    /// Gives the constraint on the width as the kind and the bits it writes.
+    /// A constraint is a kind and the bits of a number, and an axis is 0 for a
+    /// column and 1 for a row.
+    pub fn width_of_words(
+        &self,
+        axis: usize,
+        main_kind: usize,
+        main_bits: usize,
+        cross_kind: usize,
+        cross_bits: usize,
+    ) -> Option<(usize, usize)> {
+        self.two(
+            self.width_of,
+            axis,
+            main_kind,
+            main_bits,
+            cross_kind,
+            cross_bits,
+        )
+    }
+
+    /// Gives the constraint on the height as the kind and the bits it writes.
+    pub fn height_of_words(
+        &self,
+        axis: usize,
+        main_kind: usize,
+        main_bits: usize,
+        cross_kind: usize,
+        cross_bits: usize,
+    ) -> Option<(usize, usize)> {
+        self.two(
+            self.height_of,
+            axis,
+            main_kind,
+            main_bits,
+            cross_kind,
+            cross_bits,
+        )
+    }
+
+    /// Reads two constraints and gives the kind and the bits the function
+    /// wrote, or `None` when it wrote nothing.
+    fn two(
+        &self,
+        read: Two,
+        axis: usize,
+        main_kind: usize,
+        main_bits: usize,
+        cross_kind: usize,
+        cross_bits: usize,
+    ) -> Option<(usize, usize)> {
+        let mut out = [0usize; 2];
+        // SAFETY: the function is lent two words to write.
+        let code = unsafe {
+            read(
+                axis,
+                main_kind,
+                main_bits,
+                cross_kind,
+                cross_bits,
+                out.as_mut_ptr(),
+            )
+        };
+        (code == 1).then_some((out[0], out[1]))
+    }
+
+    /// Gives the bits of the limit of a constraint of a kind, and `None` when
+    /// the size is left to the content.
+    pub fn limit_of_bits(&self, kind: usize, bits: usize) -> Option<usize> {
+        let mut out = [0usize; 1];
+        // SAFETY: the function is lent one word to write.
+        let code = unsafe { (self.limit_of)(kind, bits, out.as_mut_ptr()) };
+        (code == 1).then_some(out[0])
+    }
+
+    /// Gives how many gaps lie between `count` children, as the bits of a
+    /// number.
+    pub fn gaps_of(&self, count: usize) -> usize {
+        // SAFETY: the function reads and writes nothing but its arguments and its result.
+        unsafe { (self.gaps)(count) }
+    }
+
+    /// Gives the clip of a node inside its rectangle, both as four words with
+    /// the bits of a corner and a size. A clip that is absent is `None`.
+    pub fn clipped_of(&self, clip: Option<[usize; 4]>, rect: [usize; 4]) -> Option<[usize; 4]> {
+        let present = clip.is_some();
+        let clip = clip.unwrap_or([0; 4]);
+        let mut out = [0usize; 4];
+        // SAFETY: the function is lent two rectangles of four words and four words to write.
+        let code = unsafe {
+            (self.clipped)(
+                usize::from(present),
+                clip.as_ptr(),
+                rect.as_ptr(),
+                out.as_mut_ptr(),
+            )
+        };
+        (code == 1).then_some(out)
+    }
+}
