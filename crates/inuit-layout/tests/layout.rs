@@ -58,6 +58,34 @@ fn grid_stretches_auto_but_only_limits_fit_to_the_cell() {
 }
 
 #[test]
+fn clipped_stacks_confine_children_to_the_final_box() {
+    for wrap in [false, true] {
+        let row = format!(r#"{{"kind":"stack","axis":"row",
+            "style":{{"width":100,"height":80,"maxWidth":42,"maxHeight":32,
+                "overflowHidden":true,"flexWrap":{wrap}}},
+            "children":[{{"kind":"spacer","style":{{"width":80,"height":60}}}}]}}"#);
+        let ir = format!(r#"{{"version":7,"root":[{row}]}}"#);
+        let (_, layout) = laid(&ir, "{}", 100., 80.);
+        let viewport = layout.nodes[1].rect;
+        assert_eq!((viewport.w, viewport.h), (42., 32.));
+        assert_eq!(layout.nodes[2].clip, Some(viewport), "wrap={wrap}");
+        assert_eq!(layout.hit(41., 31.), Some(2));
+        assert_eq!(layout.hit(42., 31.), Some(0));
+        assert_eq!(layout.hit(41., 32.), Some(0));
+
+        let scroll = format!(r#"{{"version":7,"root":[{{"kind":"scroll","axis":"column",
+            "style":{{"id":"port","width":57,"height":40}},
+            "children":[{row},{{"kind":"spacer","style":{{"height":100}}}}]}}]}}"#);
+        for offset in [13, 32, 55] {
+            let context = format!(r#"{{"inuit":{{"scroll":{{"screen/port":{offset}}}}}}}"#);
+            let (_, moved) = laid(&scroll, &context, 100., 80.);
+            assert_eq!(moved.nodes[1].scroll, offset as f32);
+            assert_eq!(moved.nodes[4].clip, moved.nodes[2].clip, "wrap={wrap}, offset={offset}");
+        }
+    }
+}
+
+#[test]
 fn grid_scroll_uses_its_axis_and_clamped_viewport() {
     for (axis, max, origin) in [("row", 52., (-50., 2.)), ("column", 22., (2., -20.))] {
         let ir = format!(r#"{{"version":7,"root":[{{"kind":"scroll","axis":"{axis}",

@@ -428,10 +428,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         let h = rows.resolve(fixed.1, limit.1, false);
         let pad = inset(&node.style);
-        let size = (
-            clamp(sized(node.style.width, fixed.0, limit.0, w) + pad.horizontal(), node.style.min_width, node.style.max_width),
-            clamp(sized(node.style.height, fixed.1, limit.1, h) + pad.vertical(), node.style.min_height, node.style.max_height),
+        let rect = final_box(&node.style, x, y,
+            sized(node.style.width, fixed.0, limit.0, w) + pad.horizontal(),
+            sized(node.style.height, fixed.1, limit.1, h) + pad.vertical(),
         );
+        let size = (rect.w, rect.h);
         if self.measuring {
             return Ok(size);
         }
@@ -439,7 +440,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
         let clip = if node.style.clip {
-            clipped_through(clip, Rect::new(x, y, size.0, size.1))
+            clipped_through(clip, rect)
         } else {
             clip
         };

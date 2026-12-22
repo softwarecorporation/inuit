@@ -535,6 +535,8 @@ Layout clamps each offset to the excess content size, translates children
 and keeps the clip fixed. A [grid](../../crates/inuit-layout/src/grid.rs)
 uses the scroll axis, independent of cell placement order. It subtracts
 padding from the constrained viewport before computing the scroll limit.
+With `overflowHidden`, ordinary and wrapping stacks clip their children to the
+final box after minimum and maximum sizes apply, on first placement and replay.
 `scroll_into_view` looks up the row by key and
 moves its scroll ancestors just enough to show it.
 

@@ -781,6 +781,12 @@ fn inset(style: &Style) -> Edges {
     Edges { top: padding.top + top, right: padding.right + right, bottom: padding.bottom + bottom, left: padding.left + left }
 }
 
+fn final_box(style: &Style, x: f32, y: f32, w: f32, h: f32) -> Rect {
+    let w = clamp(w, style.min_width, style.max_width);
+    let h = clamp(h, style.min_height, style.max_height);
+    Rect::new(x, y, w.max(0.0), h.max(0.0))
+}
+
 /// The size of a node along one axis, from the size the caller fixed for it,
 /// the most the caller lets it take there, the size of its content and the
 /// size it names for itself.
@@ -1077,12 +1083,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             _ => None,
         };
         let (limit_width, limit_height) = (limit_through(width), limit_through(height));
-        let size = match node.kind {
-            Kind::Text | Kind::Input => self.text(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, scratch)?,
-            Kind::Spacer => (
+        let leaf = |(w, h)| final_box(&style, x, y, w, h);
+        let rect = match node.kind {
+            Kind::Text | Kind::Input => leaf(self.text(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, scratch)?),
+            Kind::Spacer => leaf((
                 fixed_width.or(fixed_through(style.width)).unwrap_or(0.0),
                 fixed_height.or(fixed_through(style.height)).unwrap_or(0.0),
-            ),
+            )),
             Kind::Image => {
                 let (width, height) = if node.src.starts_with("path:") {
                     (0.0, 0.0)
@@ -1091,23 +1098,21 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 } else {
                     self.text.image_size(node.src).unwrap_or((0.0, 0.0))
                 };
-                (fixed_width.unwrap_or(width), fixed_height.unwrap_or(height))
+                leaf((fixed_width.unwrap_or(width), fixed_height.unwrap_or(height)))
             }
             Kind::Divider => {
                 let thickness = if style.border_width > 0.0 { style.border_width } else { 1.0 };
                 if node.axis == Axis::Row {
-                    (fixed_width.unwrap_or(0.0), thickness)
+                    leaf((fixed_width.unwrap_or(0.0), thickness))
                 } else {
-                    (thickness, fixed_height.unwrap_or(0.0))
+                    leaf((thickness, fixed_height.unwrap_or(0.0)))
                 }
             }
             Kind::Stack | Kind::Button | Kind::Scroll | Kind::List | Kind::ListItem => {
-                self.stack(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, clip, scratch)?
+                let (w, h) = self.stack(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, clip, scratch)?;
+                Rect::new(x, y, w, h)
             }
         };
-        let w = clamp(size.0, style.min_width, style.max_width);
-        let h = clamp(size.1, style.min_height, style.max_height);
-        let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
         let clip = if style.clip { clipped_through(clip, rect) } else { clip };
         if let Some(entry) = self.nodes.get_mut(index as usize) {
             entry.rect = rect;
@@ -1419,7 +1424,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         lines.push(scratch, (first, plan.len() - first, tallest, widths))?;
         let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + gap_y * gaps_through(lines.len());
         let cross = inner_cross.unwrap_or(content);
-        let rect = Rect::new(x, y, fixed.0.max(0.0), fixed.1.unwrap_or(cross + padding.vertical()).max(0.0));
+        let rect = final_box(&style, x, y, fixed.0, fixed.1.unwrap_or(cross + padding.vertical()));
         // A measurement asks for the size of the row only. Its children were
         // each measured at their final size before, so placing them here would
         // lay them out again at a position that is thrown away.
@@ -1537,10 +1542,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let stack_w = width.map(|value| (value - padding.horizontal()).max(0.0));
         let stack_h = height.map(|value| (value - padding.vertical()).max(0.0));
         if style.overlay {
-            let w = clamp(width.or(fixed_through(style.width)).unwrap_or(0.), style.min_width, style.max_width);
-            let h = clamp(height.or(fixed_through(style.height)).unwrap_or(0.), style.min_height, style.max_height);
+            let rect = final_box(&style, x, y, width.or(fixed_through(style.width)).unwrap_or(0.),
+                height.or(fixed_through(style.height)).unwrap_or(0.));
+            let (w, h) = (rect.w, rect.h);
             if self.measuring { return Ok((w, h)); }
-            let clip = if style.clip { clipped_through(clip, Rect::new(x, y, w, h)) } else { clip };
+            let clip = if style.clip { clipped_through(clip, rect) } else { clip };
             let room_w = Some(w - padding.horizontal());
             let room_h = Some(h - padding.vertical());
             for i in node.children() {
@@ -1760,15 +1766,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             width.filter(|_| style.width != Size::Fit).unwrap_or(w),
             height.filter(|_| style.height != Size::Fit).unwrap_or(h),
         );
-        let (w, h, main) = if scrollable {
-            let w = clamp(w, style.min_width, style.max_width);
-            let h = clamp(h, style.min_height, style.max_height);
-            let room = if row { w - padding.horizontal() } else { h - padding.vertical() };
-            (w, h, room.max(0.0))
+        let rect = final_box(&style, x, y, w, h);
+        let main = if scrollable {
+            let room = if row { rect.w - padding.horizontal() } else { rect.h - padding.vertical() };
+            room.max(0.0)
         } else {
-            (w, h, main)
+            main
         };
-        let rect = Rect::new(x, y, w.max(0.0), h.max(0.0));
         // A measurement asks for the size of the stack only. Its children were
         // each measured at their final size in the second pass, so the third
         // pass would lay them out again at a position that is thrown away.
@@ -1786,12 +1790,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 
         // Third pass: each child is laid out at its final size and position.
         if let Some(entry) = self.memo.get_mut(index as usize) {
-            // A clipped stack can use its final rect for the children's clip
-            // only when the outer min/max clamp leaves that rect unchanged.
-            if !style.clip || (rect.w == clamp(rect.w, style.min_width, style.max_width)
-                && rect.h == clamp(rect.h, style.min_height, style.max_height)) {
-                entry.replay = Replay::Stack;
-            }
+            entry.replay = Replay::Stack;
         }
         let (mut cursor, gap) = justify_line(node.justify, main, used, main_gap, count);
         if scrollable && !self.measuring {
