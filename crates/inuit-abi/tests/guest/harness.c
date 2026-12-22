@@ -161,7 +161,7 @@ static const char *functions[] = {
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
     "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance",
-    "inuit-edge-distance-bits"
+    "inuit-edge-distance-bits", "inuit-number-make"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -278,6 +278,11 @@ enum { PAINT = 21 };
 // Kind 22 reads the same cases as kind 21 from the functions written with
 // numbers of 32 bits, which the harness calls with the bits of each number.
 enum { EDGE = 22 };
+
+// Kind 23 reads a number of JSON as the Rust keeps it: a mantissa, a scale and
+// a sign, and lends nothing but one word.
+enum { NUMBER = 23 };
+
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert. A flag of 32 names
@@ -1281,6 +1286,41 @@ static int edge_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// A case of kind 23: what the call takes, then whether the Rust keeps the
+// number and the bits of the number when it does.
+typedef struct {
+    Word mantissa, scale, negative, kept, bits;
+} NumberCase;
+
+// Runs the cases of kind 23 and returns 1 when any of them differs. The word
+// lent for the number holds the largest word before the call, and must still
+// hold it when the number cannot be kept.
+static int number_cases(Span object, Span cases, uint32_t count) {
+    Word (*make)(Word, Word, Word, Word *) = load(object, functions[NUMBER]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        NumberCase c;
+        memcpy(&c, take(&cases, sizeof c), sizeof c);
+        Word out = UINT64_MAX;
+        Word got = make(c.mantissa, c.scale, c.negative, &out);
+        if (got != c.kept || out != (got ? c.bits : UINT64_MAX)) {
+            if (++differed <= 8) {
+                fprintf(stderr, "inuit-number-make case %u: mantissa %" PRIx64 ", scale %" PRId64 ", negative %" PRIu64 ": got (%" PRIu64 ", %" PRIx64 "), expected (%" PRIu64 ", %" PRIx64 ")\n",
+                        i + 1, c.mantissa, c.scale, c.negative, got, out, c.kept, c.bits);
+            }
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, NUMBER, differed);
+    return differed ? 1 : 0;
+}
+
+// True when two words hold the same number of 32 bits in their low half, a NaN
+// being the same as any NaN.
+static int same_number(Word first, Word second) {
+    return first == second || (is_nan(first) && is_nan(second));
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1305,6 +1345,7 @@ int main(int argc, char **argv) {
     if (kind == FIT) return fit_cases(read_file(argv[1]), cases, count);
     if (kind == PAINT) return paint_cases(read_file(argv[1]), cases, count);
     if (kind == EDGE) return edge_cases(read_file(argv[1]), cases, count);
+    if (kind == NUMBER) return number_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

@@ -1,0 +1,75 @@
+// The arithmetic that reads a number of JSON, written in Inauguration with
+// numbers of 64 bits.
+//
+// This is the end of `Reader::number` of crates/inuit-core/src/json.rs, written
+// again in Inauguration so that Rust can call it through C and compare every
+// result. The reader keeps the first digits of a number as a whole number, the
+// mantissa, and the place of its point as a power of ten, the scale. The value
+// is the mantissa as a number of 64 bits, then ten times that or a tenth of it,
+// as many times as the scale says and at most four hundred. Each step is one
+// operation on numbers of 64 bits, as it is in the Rust, so every result is
+// the bit the Rust gives where a processor computes with such numbers as this
+// one does.
+//
+// The whole number is made a number of 64 bits by `inuit-number-of-word`
+// below, which rounds it as the Rust does. A library cannot share a function
+// with another library, so `inaug/spring.in` makes the same conversion under
+// its own name. `inaug/float.in` makes it with whole numbers alone for a target
+// that has no instruction for a number of 64 bits.
+
+// The whole number `part`, which is below 2^52, as a number of 64 bits, exactly.
+// Its bits are laid under the leading one of one, which makes one and `part`
+// times 2^-52. Both are exact. One is taken away, which is exact too, and the
+// unit of 52 places of two multiplies what is left.
+fn number-part(part: Int) -> Float {
+  let under = f64_from_bits(0x3ff0000000000000 + part) - f64_from_bits(0x3ff0000000000000);
+  return under * f64_from_bits(0x4330000000000000);
+}
+
+// The bits of the number of 64 bits nearest to the whole number `word`, as `as`
+// does in the Rust when it makes a number of a whole number. The word is cut in
+// halves of 32 bits. Each half is made a number exactly, and the upper half is
+// multiplied by 2^32, which is exact. The sum of the two is rounded once, to
+// the nearest and, halfway between two, to the one whose last bit is 0. The
+// upper half is masked, since a shift moves the sign of a word down.
+fn inuit-number-of-word(word: Int) -> Int {
+  let upper = (word >> 32) & 0xffffffff;
+  let high = number-part(upper) * f64_from_bits(0x41f0000000000000);
+  return (high + number-part(word & 0xffffffff)).to_bits();
+}
+
+// Gives in `out[0]` the bits of the number that `mantissa` times ten to the
+// power of `scale` names, with a minus when `negative` is not 0, as the Rust
+// makes it in the reader of JSON. Returns 1, or 0 when the number is too large
+// for its exponent, which the reader does not keep: then nothing is written.
+fn inuit-number-make(mantissa: Int, scale: Int, negative: Int, out: Int) -> Int {
+  let value = f64_from_bits(inuit-number-of-word(mantissa));
+  let times = scale;
+  if times < 0 {
+    times = 0 - times;
+  }
+  if times > 400 {
+    times = 400;
+  }
+  // Ten, as the bits of a number of 64 bits.
+  let ten = f64_from_bits(0x4024000000000000);
+  let i = 0;
+  while i < times {
+    if scale > 0 {
+      value = value * ten;
+    } else {
+      value = value / ten;
+    }
+    i = i + 1;
+  }
+  let bits = value.to_bits();
+  // An infinity or a NaN has every bit of its exponent set.
+  if (bits & 0x7ff0000000000000) == 0x7ff0000000000000 {
+    return 0;
+  }
+  if negative != 0 {
+    bits = bits ^ (1 << 63);
+  }
+  out[0] = bits;
+  return 1;
+}

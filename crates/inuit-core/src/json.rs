@@ -343,15 +343,20 @@ impl<'a> Reader<'a> {
             let exponent = if negative_exponent { -exponent } else { exponent };
             parts.scale = parts.scale.saturating_add(exponent);
         }
-        let mut value = parts.mantissa as f64;
-        for _ in 0..parts.scale.unsigned_abs().min(400) {
-            value = if parts.scale > 0 { value * 10.0 } else { value / 10.0 };
-        }
+        // The arithmetic is made through Inauguration when the build has linked
+        // `inaug/number.in`; what follows is its measure.
+        let value = match inuit_inaug::number() {
+            Some(inaug) => inaug.make_of(parts.mantissa, parts.scale, negative),
+            None => {
+                let mut value = parts.mantissa as f64;
+                for _ in 0..parts.scale.unsigned_abs().min(400) {
+                    value = if parts.scale > 0 { value * 10.0 } else { value / 10.0 };
+                }
+                value.is_finite().then_some(if negative { -value } else { value })
+            }
+        };
         // A number too large for a float holds no value the reader can keep.
-        if !value.is_finite() {
-            return Err(JsonError::Syntax(self.pos));
-        }
-        Ok(if negative { -value } else { value })
+        value.ok_or(JsonError::Syntax(self.pos))
     }
 }
 

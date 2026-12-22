@@ -1696,6 +1696,69 @@ cargo test -p inuit-soft --test inauguration-edge -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-edge-guest -j 2 -- --nocapture
 ```
 
+### The end of a number of JSON moved, with numbers of 64 bits
+
+The reader of JSON keeps the first digits of a number as a whole number, the
+mantissa, and the place of its point as a power of ten, the scale. Its last
+step makes a number of the mantissa and multiplies or divides it by ten as
+many times as the scale says, at most four hundred. That step is written again
+in [`inaug/number.in`](../../inaug/number.in) with numbers of 64 bits, each
+step being one operation as it is in the Rust. So every result is the bit the
+Rust gives on a processor that computes with such numbers as this one does.
+
+`inuit-number-make` takes the mantissa, the scale and a sign, and writes the
+bits of the number to a word the caller lends. It returns 1, or 0 when the
+number is too large for its exponent, which the reader does not keep.
+`inuit-number-of-word` gives the bits of the number nearest to a whole number,
+which is what `as` does in the Rust.
+
+The language has no other way to make a number of a whole number. `f64_from_word`,
+`f64_from_int`, `to_f64` and `to_float` are unresolved symbols, `word as Float`
+is an unresolved identifier, and `word * 1.0` is refused. So the word is cut in
+halves of 32 bits. Each half is made a number exactly, by laying its bits under
+the leading one of one, and the upper half is multiplied by 2^32, which is
+exact too. The sum of the two is rounded once, to the nearest and, halfway
+between two, to the one whose last bit is 0. A shift of a word of 64 bits moves
+its sign down, as it does in the Rust for a number with a sign, so the upper
+half is masked first. Without the mask, `2^63` became `-2^62`.
+
+[`inaug/float.in`](../../inaug/float.in) makes the same number with whole
+numbers alone, for a target that has no instruction for a number of 64 bits.
+It costs much more on a desktop, so the reader does not call it there. Two
+libraries cannot both import one file, since the tests link them into one
+program, so `inaug/number.in` and `inaug/spring.in` each make the conversion
+under their own name.
+
+Both functions use `to_bits` and `f64_from_bits` on a number of 64 bits, which
+the compiler at `60f62d6d` has. The revision `cdfa540f` had them for numbers of
+32 bits alone, as [What Inauguration could not do](#what-inauguration-could-not-do)
+says, which is why the springs stayed in the Rust then.
+
+[`crates/inuit-core/tests/inauguration-number.rs`](../../crates/inuit-core/tests/inauguration-number.rs)
+calls `inuit-number-make` through C with the same mantissa, scale and sign as
+the Rust, over the cases of
+[`common/numbers.rs`](../../crates/inuit-core/tests/common/numbers.rs): the
+mantissas and the scales at their edges, among the mantissas the numbers that
+lie halfway between two numbers of 64 bits, every scale from which a number
+can grow to the limit of its exponent, and 400,000 patterns of bits from a
+fixed seed. It calls `inuit-number-of-word` on 1,003,311 whole numbers: the
+small ones, every power of two with its neighbours, every number that lies
+halfway between two numbers of 64 bits near the powers of two from 2^53, with
+its neighbours, and a million patterns of bits, a quarter of them with few bits
+set around the place where the rounding decides. Whether a number can be kept
+and every bit of it, and every bit of every number made of a whole number, are
+the same as the Rust gives: 401,736 numbers on this Mac.
+
+In the code of the guest the compiler computes a number of 64 bits in software,
+and the object it writes for `x86_64-unknown-none` uses no vector register and
+no symbol from outside.
+[`inauguration-number-guest.rs`](../../crates/inuit-abi/tests/inauguration-number-guest.rs)
+runs the same cases of `inuit-number-make` there, one case in forty of those
+drawn from the seed and every other case: 11,736 cases, and none differs.
+
+When the build has linked the library, the reader of JSON makes its numbers
+through `inuit-number-make`.
+
 ### Inuit draws through the parts that pass in both places
 
 Five parts are written with whole numbers alone and pass in the code of the
