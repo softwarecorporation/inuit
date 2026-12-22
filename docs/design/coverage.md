@@ -639,7 +639,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="T1"></a>T1 · Inauguration migration with both consumer gates (22 source files, Rust fallback remains) | [P](../../README.md#L502-L535) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="T1"></a>T1 · Inauguration migration with both consumer gates (30 source files, Rust fallback remains) | [P](../../README.md#L572-L592) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T2"></a>T2 · Matched language benchmarks (data, edits and springs across all three languages) | [P](../../examples/bench-languages/run.sh#L2) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T3"></a>T3 · GPUI and Rune comparison (first, steady and changed frames; not a full input replay) | [P](../benchmarks/renderers.md?plain=1#L3-L14) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T4"></a>T4 · Field editing written in Inauguration and compared with Rust | [S](../../crates/inuit-core/tests/inauguration.rs#L213) | ? | ? | ? | ? | ? | ? | ? | ? |

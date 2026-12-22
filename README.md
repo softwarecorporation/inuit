@@ -446,13 +446,13 @@ own program with Metal, at the shortest, a steady frame fell from 322 to
 1.0 ms for 80 rows and from 15.6 to 3.6 ms for 320 rows. A paragraph of 6000
 characters fell from 1.54 to 0.32 ms.
 
-**The helpers of the layout run through Inauguration.** Since `4467461` the
-layout calls the helpers that Inauguration wrote, with every number turned into
-words and back. The stage `layout` rose from 38 to 78 µs for the companion
-screen, and a row of a long list costs about 4 µs more than before. Counting
-the gaps between children costs 96 ns through Inauguration and 0.3 ns through
-the Rust, and reading the classes of a stack for its gaps 513 ns against 4:
-both turn a number from one form to another in the code of Inauguration.
+**Layout runs through Inauguration.** The first port at `4467461` raised
+the companion's layout time from 38 to 78 µs. Counting gaps, limiting a
+child's size and measuring available space now use typed `f32` arithmetic
+inside [the binding](inaug/layout/layout.in). The Mac and freestanding guest
+check the same cases, including rounding boundaries and signed zeros.
+The individual calls got faster. Repeated companion runs showed no clear
+change in whole-frame time or peak memory.
 
 **Metal clears to the colour of the page.** The first record of a screen is
 usually a plain rectangle over the whole target. The target is now cleared to

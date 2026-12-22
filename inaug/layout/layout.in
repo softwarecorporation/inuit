@@ -51,7 +51,14 @@ fn inuit-layout-sized(kind: Int, bits: Int, fixed: Int, fixed-bits: Int, limit: 
   if kind == 2 {
     return limit-bits;
   }
-  return inuit-soft-smaller(content, limit-bits);
+  let size = f32_from_bits(content);
+  let bound = f32_from_bits(limit-bits);
+  if size == 0.0 && bound == 0.0 { return content | limit-bits; }
+  // Native min may select either NaN. Keep the first payload and quiet it.
+  if (content & 0x7fffffff) > 0x7f800000 && (limit-bits & 0x7fffffff) > 0x7f800000 {
+    return content | 0x00400000;
+  }
+  return size.min(bound).to_bits();
 }
 
 // Fill takes the available room. Stretch fixes an automatic size only when
@@ -143,7 +150,9 @@ fn inuit-layout-limit-of(kind: Int, bits: Int, out: Int) -> Int {
   if kind == 2 {
     return 0;
   }
-  out[0] = inuit-soft-larger(bits, 0);
+  let length = f32_from_bits(bits);
+  out[0] = 0;
+  if length > 0.0 { out[0] = bits; }
   return 1;
 }
 

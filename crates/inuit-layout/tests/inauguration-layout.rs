@@ -7,7 +7,7 @@
 //! `inaug/layout/style.in`, which it imports, holds `gap_points` and `stack_gaps`. When
 //! the libraries are built, they are linked here and each function is called
 //! through C on the same numbers and classes as the Rust, over the cases of
-//! `common/layout.rs`. Only computed NaNs may differ in encoding. The gaps of a
+//! `common/layout.rs`. Only clipped NaNs may differ in encoding. The gaps of a
 //! stack are also read through the binding that the layout of a screen calls,
 //! `stack_gaps_of`, which lends the classes as they are. Without the libraries
 //! the test prints one line and passes.
@@ -134,7 +134,7 @@ fn main_check() {
             }
         };
         match ask {
-            layout::Ask::Sized(0 | 1, _, None, Some(_), _) | layout::Ask::Clipped(Some(_), _) => {
+            layout::Ask::Clipped(Some(_), _) => {
                 assert_eq!(given.len(), expected.len(), "{ask:?}");
                 for (&got, &want) in given.iter().zip(&expected) {
                     assert!(arithmetic::same_f32(got, want), "{ask:?}: {got:08x} != {want:08x}");

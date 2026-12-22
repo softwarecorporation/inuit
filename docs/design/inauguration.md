@@ -1477,7 +1477,11 @@ Rust by
 `clipped` intersects the parent and child bounds in `f32`. If the boxes
 only touch or miss entirely, it returns an empty clip at the parent's
 origin. With no parent clip it copies the child rectangle unchanged.
-`sized` keeps the signed-zero rule in [`soft.in`](../../inaug/layout/soft.in).
+`sized` takes the smaller `f32` directly. When both lengths are zero it
+keeps the negative sign if either length has it. For two NaNs the binding
+quiets the content NaN and preserves its sign and payload, since Rust leaves
+the choice unspecified. `limit_of` keeps a positive
+length and returns positive zero for a negative length, either zero or NaN.
 `gaps` rounds the child count to `f32` before subtracting one, as Rust does.
 
 For each child, `inuit-layout-cross` decides how much room the stack offers
@@ -1559,7 +1563,7 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 617,628 cases include 84,144 stack gaps, 525 single-line caret positions,
+The 617,970 cases include six NaN bounds, 84,144 stack gaps, 525 single-line caret positions,
 1,152 multiline shifts, 240 text origins, 4,320 justification cases,
 1,152 cross-axis constraints with independent fixed sizes and limits and
 480 offsets for rows and columns with unequal margins and overflowing children.

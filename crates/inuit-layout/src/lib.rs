@@ -825,7 +825,7 @@ pub fn sized(own: Size, fixed: Option<f32>, limit: Option<f32>, content: f32) ->
         Size::Fit => content,
         Size::Fill => fixed.or(limit).unwrap_or(content),
         Size::Auto | Size::Points(_) => fixed.unwrap_or_else(|| match limit {
-            // Rust's min can choose either zero. inuit-soft-smaller keeps the negative one.
+            // Rust's min can choose either zero. Match the negative tie in inuit-layout-sized.
             Some(room) if content == 0.0 && room == 0.0 => {
                 f32::from_bits(content.to_bits() | room.to_bits())
             }

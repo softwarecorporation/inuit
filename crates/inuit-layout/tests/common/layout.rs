@@ -115,6 +115,11 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
     let rect_words = |rect: Rect| vec![bits(rect.x), bits(rect.y), bits(rect.w), bits(rect.h)];
     match ask {
         Ask::Fixed(kind, number) => fixed(size(*kind, *number)).map(bits).into_iter().collect(),
+        // The native binding quiets the first NaN when neither length is a number.
+        Ask::Sized(AUTO | POINTS, _, None, Some(limit), content)
+            if f32::from_bits(*content).is_nan() && f32::from_bits(*limit).is_nan() => {
+            vec![u64::from(*content | 0x0040_0000)]
+        }
         Ask::Sized(kind, number, fixed_size, limit, content) => {
             vec![bits(sized(size(*kind, *number), fixed_size.map(f32::from_bits), limit.map(f32::from_bits), f32::from_bits(*content)))]
         }
@@ -252,6 +257,12 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
                 visit(&Ask::LimitOf(kind, number));
             }
             given += 1 + usize::from(kind < 3);
+        }
+    }
+    for bound in [0x7fc0_0000, 0xff81_2345] {
+        for content in [0x3f80_0000, 0xffc0_0012, 0x7f81_2345] {
+            visit(&Ask::Sized(AUTO, 0, None, Some(bound), content));
+            given += 1;
         }
     }
     for kind in [AUTO, POINTS, FILL, FIT] {
