@@ -8,11 +8,9 @@
 // calls it through C. Each step is one operation on numbers of 64 bits, as it is
 // in the Rust, so every result is the bit the Rust gives.
 //
-// A whole number is made from a number by `as u64` and `as u32` in the Rust:
-// the digits below the unit are dropped, and a number below one, a NaN or one
-// too large gives 0, 0 and the largest whole number of that width. A number is
-// made from a whole number exactly, by `spring-part` below, since every whole
-// number this file needs is small.
+// Both series reduce their arguments to a whole number and a remainder.
+// Decay stops at 708, so its largest rounded exponent is 1021. It fits the
+// same unsigned 32-bit conversion as the quadrant in sin_cos.
 
 // The number with the other sign, as the `-` of the Rust is: its sign bit is
 // turned over.
@@ -26,28 +24,10 @@ fn spring-power(bits: Int) -> Int {
   return (bits >> 52) & 2047;
 }
 
-// A number of 64 bits as the nearest whole number below it, as `as u64` makes
-// one in the Rust. The digits below the unit are dropped.
-fn spring-whole(bits: Int) -> Int {
-  // A negative number, a number below one and a NaN give nothing.
-  if bits < 0 || spring-power(bits) < 1023 {
-    return 0;
-  }
-  let power = spring-power(bits) - 1023;
-  let digits = (bits & 4503599627370495) | 4503599627370496;
-  if power > 63 {
-    return 0 - 1;
-  }
-  if power >= 52 {
-    return digits << (power - 52);
-  }
-  return digits >> (52 - power);
-}
-
-// A number of 64 bits as the nearest whole number below it, as `as u32` makes
-// one in the Rust, which gives the largest whole number of 32 bits above it.
-fn spring-small(bits: Int) -> Int {
-  if bits < 0 || spring-power(bits) < 1023 {
+// Round nonnegative arguments to the nearest whole number, saturating at u32::MAX.
+fn spring-round(value: Float) -> Int {
+  let bits = (value + 0.5).to_bits();
+  if bits < 0 || spring-power(bits) < 1023 || value != value {
     return 0;
   }
   let power = spring-power(bits) - 1023;
@@ -55,9 +35,6 @@ fn spring-small(bits: Int) -> Int {
     return 4294967295;
   }
   let digits = (bits & 4503599627370495) | 4503599627370496;
-  if power >= 52 {
-    return digits << (power - 52);
-  }
   return digits >> (52 - power);
 }
 
@@ -77,16 +54,15 @@ fn spring-part(part: Int) -> Float {
 // biased exponent.
 fn inuit-spring-sqrt(bits: Int) -> Int {
   let value = f64_from_bits(bits);
-  if value == f64_from_bits(0) {
+  if value == 0.0 {
     return 0;
   }
   // The bits are moved right by one place without their sign, as a whole number
   // without a sign is in the Rust.
   let guess = f64_from_bits(((bits >> 1) & 0x7fffffffffffffff) + (1023 << 51));
-  let half = f64_from_bits(0x3fe0000000000000);
   let i = 0;
   while i < 5 {
-    guess = (guess + value / guess) * half;
+    guess = (guess + value / guess) * 0.5;
     i = i + 1;
   }
   return guess.to_bits();
@@ -96,18 +72,18 @@ fn inuit-spring-sqrt(bits: Int) -> Int {
 // stiffness, half damping, root gap and seconds, in that order.
 fn inuit-spring-physical(stiffness: Int, damping: Int, out: Int) -> Int {
   let k = f64_from_bits(stiffness);
-  let a = f64_from_bits(damping) * f64_from_bits(0x3fe0000000000000);
+  let a = f64_from_bits(damping) * 0.5;
   let delta = k - a * a;
   if stiffness <= 0 || spring-power(stiffness) == 0 || spring-power(delta.to_bits()) == 2047 { return 0; }
   if a.to_bits() <= 0 { return 0; }
   let gap = f64_from_bits(inuit-spring-sqrt(delta.to_bits() & 0x7fffffffffffffff));
   let slow = a;
   // Rationalise a - gap to avoid cancellation for large damping.
-  if delta < f64_from_bits(0) { slow = k / (a + gap); }
-  let seconds = f64_from_bits(0x4030000000000000) / slow;
+  if delta < 0.0 { slow = k / (a + gap); }
+  let seconds = 16.0 / slow;
   let power = spring-power(seconds.to_bits());
   if power == 0 || power == 2047 { return 0; }
-  if gap * seconds > f64_from_bits(0x4197d78400000000) { return 0; }
+  if gap * seconds > 100000000.0 { return 0; }
   out[0] = stiffness;
   out[1] = a.to_bits();
   out[2] = gap.to_bits();
@@ -121,17 +97,16 @@ fn inuit-spring-duration(seconds: Int, bounce: Int, out: Int) -> Int {
   if spring-power(seconds) == 2047 || spring-power(bounce) == 2047 { return 0; }
   let time = f64_from_bits(seconds);
   let amount = f64_from_bits(bounce);
-  let zero = f64_from_bits(0);
-  if time < zero || amount < zero || amount > f64_from_bits(0x3ff0000000000000) { return 0; }
-  if time == zero {
+  if time < 0.0 || amount < 0.0 || amount > 1.0 { return 0; }
+  if time == 0.0 {
     out[0] = 0;
     out[1] = 0;
     out[2] = 0;
     out[3] = 0;
     return 1;
   }
-  let a = f64_from_bits(0x4030000000000000) / time;
-  let gap = f64_from_bits(0x4000000000000000) * a * amount;
+  let a = 16.0 / time;
+  let gap = 2.0 * a * amount;
   let k = a * a + gap * gap;
   let power = spring-power(k.to_bits());
   if power == 0 || power == 2047 { return 0; }
@@ -146,17 +121,16 @@ fn inuit-spring-duration(seconds: Int, bounce: Int, out: Int) -> Int {
 // `decay` does in the Rust.
 fn inuit-spring-decay(bits: Int) -> Int {
   let value = f64_from_bits(bits);
-  if value >= f64_from_bits(0x4086200000000000) {
+  if value >= 708.0 {
     return 0;
   }
-  // The base two logarithm of e, as the Rust keeps it.
-  let log-two = f64_from_bits(0x3fe62e42fefa39ef);
-  let n = spring-whole((value / log-two + f64_from_bits(0x3fe0000000000000)).to_bits());
+  let log-two = 0.6931471805599453;
+  let n = spring-round(value / log-two);
   let r = spring-part(n) * log-two - value;
-  let sum = f64_from_bits(0x3ff0000000000000);
+  let sum = 1.0;
   let i = 13;
   while i >= 1 {
-    sum = f64_from_bits(0x3ff0000000000000) + r * sum / spring-part(i);
+    sum = 1.0 + r * sum / spring-part(i);
     i = i - 1;
   }
   return (f64_from_bits((1023 - n) << 52) * sum).to_bits();
@@ -167,18 +141,17 @@ fn inuit-spring-decay(bits: Int) -> Int {
 fn inuit-spring-sin-cos(bits: Int, out: Int) -> Int {
   let angle = f64_from_bits(bits);
   // Pi over two, as the Rust keeps it.
-  let quarter = f64_from_bits(0x3ff921fb54442d18);
-  let quadrant = spring-small((angle / quarter + f64_from_bits(0x3fe0000000000000)).to_bits());
+  let quarter = 1.5707963267948966;
+  let quadrant = spring-round(angle / quarter);
   let x = angle - spring-part(quadrant) * quarter;
-  let one = f64_from_bits(0x3ff0000000000000);
-  let sin = one;
-  let cos = one;
+  let sin = 1.0;
+  let cos = 1.0;
   let square = x * x;
   let i = 8;
   while i >= 1 {
     let n = 2 * i;
-    sin = one - square * sin / spring-part(n * (n + 1));
-    cos = one - square * cos / spring-part(n * (n - 1));
+    sin = 1.0 - square * sin / spring-part(n * (n + 1));
+    cos = 1.0 - square * cos / spring-part(n * (n - 1));
     i = i - 1;
   }
   let sin = x * sin;
@@ -207,25 +180,22 @@ fn inuit-spring-basis(stiffness: Int, half-damping: Int, root-gap: Int, t: Int, 
   let a = f64_from_bits(half-damping);
   let b = f64_from_bits(root-gap);
   let time = f64_from_bits(t);
-  let zero = f64_from_bits(0);
-  let one = f64_from_bits(0x3ff0000000000000);
-  let half = f64_from_bits(0x3fe0000000000000);
-  if b == zero {
+  if b == 0.0 {
     let e = f64_from_bits(inuit-spring-decay((a * time).to_bits()));
     out[0] = e.to_bits();
     out[1] = (time * e).to_bits();
   } else if f64_from_bits(stiffness) < a * a {
     let z = b * time;
-    if z < f64_from_bits(0x3f1a36e2eb1c432d) {
+    if z < 0.0001 {
       // Near a repeated root the two nearly equal exponentials are not subtracted: the series is used.
       let e = f64_from_bits(inuit-spring-decay((a * time).to_bits()));
-      out[0] = (e * (one + z * z / f64_from_bits(0x4000000000000000))).to_bits();
-      out[1] = (e * time * (one + z * z / f64_from_bits(0x4018000000000000))).to_bits();
+      out[0] = (e * (1.0 + z * z / 2.0)).to_bits();
+      out[1] = (e * time * (1.0 + z * z / 6.0)).to_bits();
     } else {
       let slow = f64_from_bits(inuit-spring-decay((f64_from_bits(stiffness) / (a + b) * time).to_bits()));
       let fast = f64_from_bits(inuit-spring-decay(((a + b) * time).to_bits()));
-      out[0] = ((slow + fast) * half).to_bits();
-      out[1] = ((slow - fast) * half / b).to_bits();
+      out[0] = ((slow + fast) * 0.5).to_bits();
+      out[1] = ((slow - fast) * 0.5 / b).to_bits();
     }
   } else {
     let sine = 0;

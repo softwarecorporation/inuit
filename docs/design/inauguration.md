@@ -2016,12 +2016,11 @@ being one operation as it is in the Rust. Every number comes and goes as the
 | `inuit-spring-basis` | the stiffness, half the damping, the gap between the roots, the time, and four words | The two functions a spring is made of, in the first two words. Returns 1. |
 | `inuit-spring-value` | where the spring started, its value and velocity, the target, the three of the spring, the time, and four words | The value and the velocity, in the first two words. Returns 1. |
 
-A whole number is made from a number as `as u64` and `as u32` do in the Rust:
-the digits below the unit are dropped, and a number below one, a NaN or one too
-large gives 0 or the largest whole number of that width. `spring-whole` and
-`spring-small` write that with the bits. A number is made from a whole number
-exactly by `spring-part`, as [the end of a number of JSON](#the-end-of-a-number-of-json-moved-with-numbers-of-64-bits)
-says, since every whole number this file needs is below 2^52.
+`spring-round` rounds the exponent for decay and the quadrant for sine and
+cosine. Both fit the same unsigned 32-bit conversion: decay returns zero at
+708, so its largest rounded exponent is 1,021. `spring-part` converts the
+result back to `Float` exactly because it is below 2^52. The spring equations
+use decimal literals. The C boundary still passes each `Float` as integer bits.
 
 The first `inuit-spring-value` wrote the sine and the cosine into the fifth and
 the sixth word after `out`, and the Rust lent four. Nothing saw it: the
