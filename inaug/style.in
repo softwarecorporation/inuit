@@ -93,33 +93,16 @@ fn style-above-two(bits: Int) -> Int {
 }
 
 // Two to the power of `up` times the number, as `* 4.0` and `* 16.0` do in the
-// Rust: exact, unless a number too large gives an infinity. The power of two
-// of a number with a leading one grows by `up`. A number below the smallest one
-// with a leading one has its digits moved up, and when they reach a leading one
-// the power is counted from there.
+// Rust: one product of numbers of 32 bits, which is exact unless a number too
+// large gives an infinity.
 fn style-times-power(bits: Int, up: Int) -> Int {
-  let sign = bits & 0x80000000;
-  let power = (bits >> 23) & 255;
-  let digits = bits & 8388607;
-  if power == 255 {
-    return bits;
+  let times = f32_from_bits(0x3f800000);
+  if up == 2 {
+    times = f32_from_bits(0x40800000);
+  } else if up == 4 {
+    times = f32_from_bits(0x41800000);
   }
-  if power == 0 {
-    let moved = digits << up;
-    let grown = 0;
-    while moved >= 16777216 {
-      moved = moved >> 1;
-      grown = grown + 1;
-    }
-    if moved >= 8388608 {
-      return sign | ((1 + grown) << 23) | (moved & 8388607);
-    }
-    return sign | moved;
-  }
-  if power + up >= 255 {
-    return sign | 0x7f800000;
-  }
-  return sign | ((power + up) << 23) | digits;
+  return (f32_from_bits(bits) * times).to_bits();
 }
 
 // Reads the token of a class that names a gap, as `4`, `px`, `[1.5rem]` or
@@ -488,7 +471,8 @@ fn inuit-style-stack-gaps(classes: Int, count: Int, spacing: Int, scale: Int, ou
         return 0 - 42;
       }
       if read == 1 {
-        let pixels = inuit-soft-times(out[2], scale);
+        let points = out[2];
+        let pixels = (f32_from_bits(points) * f32_from_bits(scale)).to_bits();
         // A number that is not finite or that is below zero is passed over. A
         // zero with a minus is not below zero.
         if style-lives(pixels) == 1 && style-not-negative(pixels) == 1 {

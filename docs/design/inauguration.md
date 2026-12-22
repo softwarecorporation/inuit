@@ -1100,9 +1100,24 @@ whose last bit is 0. It is written again in
 [`decimal.rs`](../../crates/inuit-inaug/src/decimal.rs) and compared with the
 Rust by
 [`inauguration-decimal.rs`](../../crates/inuit-core/tests/inauguration-decimal.rs).
-It is written with whole numbers alone, so it builds with the compiler installed
-on this Mac and a guest can run it. The class names stay in the Rust until they
-move.
+It builds with the compiler installed on this Mac and a guest can run it. The
+class names stay in the Rust until they move.
+
+**A decimal with few digits is read in numbers of 32 bits.** `decimal-quick`
+reads an optional sign, digits with at most one point and at least one digit,
+and nothing else, when the digits name a whole number below 2^24 and at most
+ten of them follow the point. The value is that whole number divided by a power
+of ten up to 10^10, and each of the two is exact in a number of 32 bits. So the
+one division rounds it to the nearest as the Rust does, and halfway to the one
+whose last bit is 0. Any other text, as one with an exponent or with `inf`,
+gives -1 from the quick reader and goes the whole road below, which is written
+with whole numbers alone and rounds a number of many digits exactly. On this
+Mac the quick reader takes 14 ns for `3`, where the whole road takes from 160
+to 230 ns. In the code of the guest, under Rosetta, it takes 39 ns where the
+whole road takes 450 ns. The comparison found one fault in the first writing of
+the quick reader: it let the whole number grow to 16777218, which a number of 32
+bits does not hold exactly, and `16777218` came back as 16777216. The number
+must now stay below 2^24.
 
 `inuit-decimal-read` takes a text as a pointer and a length and `room` words of
 eight bytes at `work`. It gives the 32 bits of the number, or -1 when the Rust
@@ -1218,9 +1233,11 @@ They are bound by [`style.rs`](../../crates/inuit-inaug/src/style.rs) and
 compared with the Rust by
 [`inauguration-style.rs`](../../crates/inuit-core/tests/inauguration-style.rs).
 Every argument and every result is a whole number: a number of points or of
-pixels comes out as its 32 bits, and the one multiplication, by four, is done on
-the bits. So the file builds with the compiler installed on this Mac and a
-guest can run it. Inuit still reads its classes with the Rust.
+pixels comes out as its 32 bits. The products are made in numbers of 32 bits,
+each with one operation as the Rust does it: by four for a token without a unit,
+by sixteen for one in `rem`, and by the scale of the screen for the gaps of a
+stack. So the file builds with the compiler installed on this Mac and a guest
+can run it. Inuit reads its classes through it when its library is linked.
 
 | Function in `inaug/style.in` | Gives 1, with | Gives 0 when |
 | --- | --- | --- |
@@ -1401,7 +1418,10 @@ Rust by
 They add, compare and take numbers of 32 bits, which they do with
 [`inaug/soft.in`](../../inaug/soft.in). Every argument and every result is a
 whole number, so the file builds with the compiler installed on this Mac and a
-guest can run it. Inuit still lays out its screens with the Rust.
+guest can run it. `gaps` is the one that takes from the count in a number of 32
+bits: the count is made a number of 32 bits with `inaug/soft.in` and one is
+taken from it in one operation, as the Rust does. Inuit lays out its screens
+through them when their library is linked.
 
 | Function in `inaug/layout.in` | Takes | Gives |
 | --- | --- | --- |
@@ -1451,6 +1471,21 @@ of the guest with no difference, under QEMU.
 cargo test -p inuit-layout --test inauguration-layout -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-layout-guest -j 2 -- --nocapture
 ```
+
+**What the two that read a number cost.** The comparison of the second wave of
+speed-ups timed each helper alone, through Inauguration as the layout calls it
+and through the Rust. The gaps between the children of a node with 320 children
+cost 96 ns through Inauguration and 0.3 ns through the Rust, and the classes of
+a stack with two classes 513 ns and 4 ns. Both read a number: the first makes a
+count a number of 32 bits and the second reads a class such as `gap-3`. So
+`gaps` takes from the count in a number of 32 bits, the reader of decimals
+reads a decimal with few digits with one division, and the products of the class
+names are made in numbers of 32 bits. In the library of this Mac the gaps
+between 320 children now cost 28 ns, where they cost from 64 to 78 ns, and the
+classes of a stack with two classes 71 ns, where they cost from 340 to 460 ns.
+Through the binding, as the layout calls them, they cost 30 ns and 98 ns in a
+release build on this Mac. In the code of the guest, under Rosetta, they cost
+264 ns and 608 ns, where they cost 277 ns and 1,047 ns.
 
 **Inuit lays a screen out through Inauguration** when the build has linked
 their library. The nine helpers are called through `fixed_through`,
@@ -1734,7 +1769,9 @@ symbol, because the compiler writes none in these objects. Built on `3c27024`
 with these repairs, the compiler at `60f62d6d` and rustc 1.98.1, the payload
 with the code of all eighteen files is 1,449,064 bytes, has 1,700 fixups, and
 holds 168 functions that the objects define. Before, when the bindings in Rust
-were counted, the manifest said 73. The payload has not been run in a guest.
+were counted, the manifest said 73. With `inaug/edge.in` in it too, the payload
+holds nineteen files and 180 functions, and is 1,468,936 bytes with 1,702
+fixups. The payload has not been run in a guest.
 
 **What it costs.** The painter draws through the Rust on a processor with
 numbers of 32 bits, so its time does not change: the `paint` stage of the
@@ -2134,6 +2171,13 @@ In the order in which each blocks the work:
    operations, the painter of a desktop draws through the Rust, as [The edge of
    a rounded rectangle in numbers of 32 bits](#the-edge-of-a-rounded-rectangle-in-numbers-of-32-bits)
    says.
+10. **A number of 32 bits made from a word that was just loaded.**
+    `f32_from_bits(a[2])`, where `a` is a pointer the caller lends, is refused
+    with `native-target-not-implemented: target 'aarch64-apple-darwin' with
+    linkage 'staticlib' is not implemented by the owned backend`, although
+    nothing else is wrong with the file. A name for the word first makes it
+    build: `let left = a[2];` and then `f32_from_bits(left)`. The files lend
+    the word a name.
 
 ## The order in which the parts move
 

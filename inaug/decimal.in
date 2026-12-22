@@ -5,8 +5,9 @@
 // brackets such as `leading-[1.5]` or `border-[3px]`. It gives the number of 32
 // bits nearest to the value the digits name and, halfway between two, the one
 // whose last bit is 0. This file reads the same text and gives the same 32
-// bits, with whole numbers alone: nothing here is a number of 32 bits, so the
-// guest can run it.
+// bits. A decimal with few digits is one division of two numbers of 32 bits
+// that are exact, which rounds it as the Rust does; every other text is read
+// with whole numbers alone, so a number of many digits is rounded exactly.
 //
 // `inuit-decimal-read` takes `len` bytes at `text` and `room` words of eight
 // bytes at `work`. It gives the 32 bits of the number. It gives -1 when the Rust
@@ -309,6 +310,104 @@ fn decimal-round(big: Int, negative: Int, remains: Int, sticky: Int) -> Int {
   return decimal-special(negative, significand);
 }
 
+// Ten to the power of `size`, for `size` from 1 to 10, as the bits of a number
+// of 32 bits. Each is exact in it.
+fn decimal-ten-up(size: Int) -> Int {
+  if size == 1 {
+    return 0x41200000;
+  } else if size == 2 {
+    return 0x42c80000;
+  } else if size == 3 {
+    return 0x447a0000;
+  } else if size == 4 {
+    return 0x461c4000;
+  } else if size == 5 {
+    return 0x47c35000;
+  } else if size == 6 {
+    return 0x49742400;
+  } else if size == 7 {
+    return 0x4b189680;
+  } else if size == 8 {
+    return 0x4cbebc20;
+  } else if size == 9 {
+    return 0x4e6e6b28;
+  }
+  return 0x501502f9;
+}
+
+// The bits of a whole number below 2^24, which a number of 32 bits holds
+// exactly.
+fn decimal-small(number: Int) -> Int {
+  if number == 0 {
+    return 0;
+  }
+  // How many bits the number takes, and its 23 bits below the leading one.
+  let bits = 0;
+  let top = number;
+  while top != 0 {
+    top = top >> 1;
+    bits = bits + 1;
+  }
+  return ((126 + bits) << 23) | ((number << (24 - bits)) & 8388607);
+}
+
+// Reads a decimal with few digits as the Rust reads it, with one operation on
+// numbers of 32 bits. The text is an optional sign, digits with at most one
+// point and at least one digit, and nothing else. The digits name a whole
+// number below 2^24, and at most ten of them follow the point. So the value is
+// that whole number divided by a power of ten that a number of 32 bits holds
+// exactly, and the one division rounds it as the Rust does, to the nearest and
+// halfway to the one whose last bit is 0. Gives the 32 bits, or -1 when the
+// text is not of this kind: then the reader below must say what the Rust gives.
+fn decimal-quick(text: Int, len: Int) -> Int {
+  let at = 0;
+  let negative = 0;
+  if len > 0 {
+    let first = decimal-byte(text);
+    if first == 43 || first == 45 {
+      if first == 45 {
+        negative = 1;
+      }
+      at = 1;
+    }
+  }
+  let digits = 0;
+  let number = 0;
+  let point = 0;
+  let any = 0;
+  while at < len {
+    let byte = decimal-byte(text + at);
+    if byte == 46 {
+      if point == 1 {
+        return 0 - 1;
+      }
+      point = 1;
+    } else if byte >= 48 && byte <= 57 {
+      any = 1;
+      if point == 1 {
+        digits = digits + 1;
+      }
+      number = number * 10 + (byte - 48);
+      // The digits so far must name a number below 2^24, and at most ten of them may follow the point.
+      if number > 16777215 || digits > 10 {
+        return 0 - 1;
+      }
+    } else {
+      return 0 - 1;
+    }
+    at = at + 1;
+  }
+  // A sign alone or a point alone names no number.
+  if any == 0 {
+    return 0 - 1;
+  }
+  let bits = decimal-small(number);
+  if digits > 0 {
+    bits = (f32_from_bits(bits) / f32_from_bits(decimal-ten-up(digits))).to_bits();
+  }
+  return bits | (negative << 31);
+}
+
 // Reads the `len` bytes at `text` as the Rust reads a decimal of 32 bits, with
 // `room` words of eight bytes at `work`. Gives the 32 bits of the number, -1
 // when the Rust does not read the text, or -2 less than the room needed.
@@ -316,6 +415,12 @@ fn inuit-decimal-read(text: Int, len: Int, work: Int, room: Int) -> Int {
   // A number with no limb yet takes two words. Nothing is written before this.
   if room < 2 {
     return 0 - 42;
+  }
+  // A decimal with few digits is read with one division, which costs far less
+  // than the whole road below.
+  let quick = decimal-quick(text, len);
+  if quick != 0 - 1 {
+    return quick;
   }
   let at = 0;
   let negative = 0;
