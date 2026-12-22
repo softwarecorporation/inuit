@@ -67,17 +67,6 @@ pub struct Address {
     pub concat: Concat,
     pub item: Item,
     pub unnamed: Unnamed,
-    // Internal branches have no relocations. Keep every helper in place even
-    // though Rust never calls it directly.
-    called: [unsafe extern "C" fn(); 11],
-}
-
-impl Address {
-    /// How many functions of `inaug/address.in` this binding names, which keeps
-    /// them all for the linker.
-    pub fn kept(&self) -> usize {
-        4 + self.called.len()
-    }
 }
 
 /// The functions of `inaug/address.in`, or `None` without the library.
@@ -107,37 +96,12 @@ pub fn address() -> Option<&'static Address> {
             alone: usize,
             out: *mut usize,
         ) -> usize;
-        #[link_name = "address-bracket"]
-        fn bracket();
-        #[link_name = "address-copy"]
-        fn copy();
-        #[link_name = "address-digits"]
-        fn digits();
-        #[link_name = "address-div-ten"]
-        fn div_ten();
-        #[link_name = "address-dot"]
-        fn dot();
-        #[link_name = "address-hash"]
-        fn hash();
-        #[link_name = "address-inner"]
-        fn inner();
-        #[link_name = "address-mod-ten"]
-        fn mod_ten();
-        #[link_name = "address-number"]
-        fn number();
-        #[link_name = "address-take"]
-        fn take();
-        #[link_name = "address-room"]
-        fn room();
     }
     static ADDRESS: Address = Address {
         decimal,
         concat,
         item,
         unnamed,
-        called: [
-            bracket, copy, digits, div_ten, dot, hash, inner, mod_ten, number, room, take,
-        ],
     };
     crate::given(&ADDRESS)
 }

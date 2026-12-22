@@ -162,9 +162,7 @@ script of the crate links a library into every program that uses the crate and
 sets the configuration `inauguration_<name>` for the file and for every file
 whose functions the library holds; otherwise it links nothing, and a binding
 gives `None`. It lists the bindings itself, so a new piece needs no change to
-any other file. A binding also names every function of its library, for the
-second reason under [What Inauguration could not
-do](#what-inauguration-could-not-do). One library cannot call another, and the
+any other file. One library cannot call another, and the
 functions of all the libraries need different names, because the tests link
 them into one program.
 
@@ -179,18 +177,16 @@ that library. Two libraries cannot both import one file, because the tests link
 them into one program and the linker would find each function of that file
 twice.
 
-With the compiler installed on this Mac a call is a branch to a fixed distance.
-So when the functions of a file call those of the file it imports, every
-function of the library must be named, and not only those of the file a
-program calls: when the linker removes one function, every call that lies
-after it ends in other code. The library of `inaug/paint.in` holds the six
-files written with whole numbers alone. Its binding names all 65 functions,
-and the other four bindings keep the library through it, so that a program
-which calls only one of them still links the whole. Each function is declared
-once, by the binding of its file. Six tests call
-`inuit_inaug::keep_whole_numbers` first and check that it says 65. The first
-painter that drew through `inaug/paint.in` alone crashed, because nothing
-named the functions of the other five files.
+With the compiler installed on this Mac, a call from one function of a
+library to another carries a relocation, as the revision `0ed6b598` was the
+first to write. So the linker may remove a function that nothing uses, and
+every call that remains still ends where it should. A binding declares only
+the functions that Rust calls: 66 of all the functions of the eighteen files.
+Each is declared once, by the binding of its file. With `0.9.322` a call was a
+branch to a fixed distance, and every binding had to name every function of
+its library, or the linker removed a function and the calls around it ended in
+other code. The first painter that drew through `inaug/paint.in` alone
+crashed for that reason, before the compiler changed.
 
 A file can import a file that imports another, and two files at once. Both
 compilers accept it. So `inaug/layout.in` imports `inaug/style.in`, which
@@ -1753,11 +1749,15 @@ twice(21) returned 42      linked with -dead_strip -Wl,-u,_double
 ```
 
 In the second program `_double` is gone, and the branch in `twice` ends in
-another function. The binding in `inuit-inaug` holds a pointer to every function
-of the library, so the linker keeps them all where the compiler put them, and
-the test fails when `inaug/edit.in` declares a function that the binding does
-not name. A program that links the library without that cannot rely on its
-calls.
+another function. Until the revision `0ed6b598` every binding in `inuit-inaug`
+held a pointer to each function of its library, so that the linker kept them
+all where the compiler put them. The revision `0ed6b598` records a relocation
+at each call on the Mac, and so does `60f62d6d`: the smallest example gives
+`ARM64_RELOC_BRANCH26` against `_double`. The pointers are removed, and the
+comparisons pass with nothing lent to the linker. For `x86_64-unknown-none`
+a call is still a branch to a fixed distance, and nothing there removes a
+function: the payload is linked as a whole and the harness of the guest reads
+the whole object.
 
 **On the Mac a call loses its first argument when its second argument is a
 call.** The compiler computes the first argument, then evaluates the second, and
@@ -1994,9 +1994,10 @@ In the order in which each blocks the work:
 6. **A relocation for every call between two functions**, so that a linker can
    remove the code nothing uses and still link the library. In `0.9.322` the
    calls are fixed distances on every target tried. The revision `0ed6b598`
-   writes a relocation for each call on the Mac. Until a compiler that does is
-   installed here, a program that links the library must name every function of
-   it.
+   writes a relocation for each call on the Mac, and so does the compiler
+   installed on this Mac, so a binding names only the functions Rust calls.
+   For `x86_64-unknown-none` the calls are still fixed distances, which is no
+   matter while nothing removes a function of the payload.
 7. **The first argument of a call kept while the second is evaluated**, when
    the second argument is itself a call. In `0.9.322` on the Mac it is lost.
    The revision `0ed6b598` keeps it, and so does the compiler installed on

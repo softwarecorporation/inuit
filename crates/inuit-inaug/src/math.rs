@@ -11,7 +11,7 @@
 //! Each function has a second one beside it in the file, whose name ends in
 //! `-bits` and which takes and gives the 32 bits of each number as integers.
 //! The harness of the guest calls those, because its cases hold whole numbers
-//! alone. This binding names them, so that the linker keeps them.
+//! alone.
 
 type One = unsafe extern "C" fn(value: f32) -> f32;
 
@@ -62,17 +62,6 @@ pub struct Math {
         dy: f32,
         out: *mut usize,
     ) -> usize,
-    // The same functions with the 32 bits of each number as an integer, which
-    // the harness of the guest calls, and `math-negate`, which only the library
-    // itself calls.
-    called: [unsafe extern "C" fn(); 12],
-}
-
-impl Math {
-    /// How many functions of `inaug/math.in` this binding names.
-    pub fn kept(&self) -> usize {
-        11 + self.called.len()
-    }
 }
 
 /// The functions of `inaug/math.in`, or `None` without the library.
@@ -111,30 +100,6 @@ pub fn math() -> Option<&'static Math> {
         ) -> usize;
         #[link_name = "inuit-math-inflated"]
         fn inflated(x: f32, y: f32, w: f32, h: f32, dx: f32, dy: f32, out: *mut usize) -> usize;
-        #[link_name = "inuit-math-clamp-bits"]
-        fn bits_clamp();
-        #[link_name = "inuit-math-floor-bits"]
-        fn bits_floor();
-        #[link_name = "inuit-math-ceil-bits"]
-        fn bits_ceil();
-        #[link_name = "inuit-math-round-bits"]
-        fn bits_round();
-        #[link_name = "inuit-math-sqrt-bits"]
-        fn bits_sqrt();
-        #[link_name = "inuit-math-right-bits"]
-        fn bits_right();
-        #[link_name = "inuit-math-bottom-bits"]
-        fn bits_bottom();
-        #[link_name = "inuit-math-is-empty-bits"]
-        fn bits_is_empty();
-        #[link_name = "inuit-math-contains-bits"]
-        fn bits_contains();
-        #[link_name = "inuit-math-intersect-bits"]
-        fn bits_intersect();
-        #[link_name = "inuit-math-inflated-bits"]
-        fn bits_inflated();
-        #[link_name = "math-negate"]
-        fn with_negate();
     }
     static MATH: Math = Math {
         clamp,
@@ -148,20 +113,6 @@ pub fn math() -> Option<&'static Math> {
         contains,
         intersect,
         inflated,
-        called: [
-            bits_clamp,
-            bits_floor,
-            bits_ceil,
-            bits_round,
-            bits_sqrt,
-            bits_right,
-            bits_bottom,
-            bits_is_empty,
-            bits_contains,
-            bits_intersect,
-            bits_inflated,
-            with_negate,
-        ],
     };
     crate::given(&MATH)
 }

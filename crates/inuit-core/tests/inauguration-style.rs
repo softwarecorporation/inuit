@@ -26,9 +26,6 @@ fn class_names_in_inauguration_match_rust() {
         println!("inauguration: the library of inaug/style.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
-    // The library holds the functions of every file written with whole numbers
-    // alone, and all of them are named, as `keep_whole_numbers` says.
-    assert_eq!(inuit_inaug::keep_whole_numbers(), 65, "the bindings must name every function the library holds");
 
     let mut work = [MARK; 64];
     let (mut cases, mut read) = (0, 0);

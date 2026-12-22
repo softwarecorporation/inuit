@@ -1,9 +1,7 @@
 //! The binding of `inaug/layout.in`, the small helpers of the layout that work
 //! on numbers alone. That file imports `inaug/style.in`, which imports
 //! `inaug/decimal.in` and `inaug/soft.in`, so the library of `inaug/paint.in`
-//! holds all their functions. The binding of `inaug/paint.in` names every
-//! function of the library, and this binding keeps it through that one, so a
-//! program that uses only this binding links the whole library.
+//! holds all their functions.
 
 /// Reads a size or a constraint given as a kind and the bits of a number, and
 /// writes one word.
@@ -87,11 +85,6 @@ pub struct Layout {
     /// `clip` when the first argument is 1, and absent when it is 0. The
     /// rectangle is four words at `rect`. Writes four words to `out`.
     pub clipped: Clipped,
-    // A call from one function of the library to another is a branch to a fixed
-    // distance, and the linker removes a function that nothing names. The
-    // binding of `inaug/paint.in` names every function of the library, and
-    // this keeps it through that binding.
-    keeps: &'static crate::paint::Paint,
 }
 
 // The functions of `inaug/layout.in`, which only a build that has linked their library declares.
@@ -142,16 +135,12 @@ unsafe extern "C" {
         rect: *const usize,
         out: *mut usize,
     ) -> isize;
-    #[link_name = "layout-above"]
-    pub(crate) fn above();
-    #[link_name = "layout-whole"]
-    pub(crate) fn whole();
 
 }
 
 /// The functions of `inaug/layout.in`.
 #[cfg(inauguration_layout)]
-pub(crate) static LAYOUT: Layout = Layout {
+static LAYOUT: Layout = Layout {
     fixed,
     sized,
     along,
@@ -161,7 +150,6 @@ pub(crate) static LAYOUT: Layout = Layout {
     limit_of,
     gaps,
     clipped,
-    keeps: &crate::paint::PAINT,
 };
 
 /// The functions of `inaug/layout.in`, or `None` without the library.
@@ -173,13 +161,6 @@ pub fn layout() -> Option<&'static Layout> {
 #[cfg(not(inauguration_layout))]
 pub fn layout() -> Option<&'static Layout> {
     None
-}
-
-impl Layout {
-    /// The binding that names every function of the library this one belongs to.
-    pub fn library(&self) -> &'static crate::paint::Paint {
-        self.keeps
-    }
 }
 
 impl Layout {

@@ -20,17 +20,6 @@ pub struct Keys {
     pub place: Naming,
     /// The name of a key that modifies others, as `modifier` gives it.
     pub modifier: Naming,
-    // Internal branches have no relocations. Keep every helper in place even
-    // though Rust never calls it directly.
-    called: [unsafe extern "C" fn(); 6],
-}
-
-impl Keys {
-    /// How many functions of `inaug/keys.in` this binding names, which keeps
-    /// them all for the linker.
-    pub fn kept(&self) -> usize {
-        2 + self.called.len()
-    }
 }
 
 /// The functions of `inaug/keys.in`, or `None` without the library.
@@ -41,31 +30,8 @@ pub fn keys() -> Option<&'static Keys> {
         fn place(code: usize, out: *mut u8, room: usize) -> usize;
         #[link_name = "inuit-key-modifier"]
         fn modifier(code: usize, out: *mut u8, room: usize) -> usize;
-        #[link_name = "key-bytes"]
-        fn bytes();
-        #[link_name = "key-write"]
-        fn write();
-        #[link_name = "key-place-head"]
-        fn place_head();
-        #[link_name = "key-place-tail"]
-        fn place_tail();
-        #[link_name = "key-modifier-head"]
-        fn modifier_head();
-        #[link_name = "key-modifier-tail"]
-        fn modifier_tail();
     }
-    static KEYS: Keys = Keys {
-        place,
-        modifier,
-        called: [
-            bytes,
-            write,
-            place_head,
-            place_tail,
-            modifier_head,
-            modifier_tail,
-        ],
-    };
+    static KEYS: Keys = Keys { place, modifier };
     crate::given(&KEYS)
 }
 

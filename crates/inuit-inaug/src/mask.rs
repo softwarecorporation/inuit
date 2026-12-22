@@ -41,17 +41,6 @@ pub type Caret = unsafe extern "C" fn(
 pub struct Mask {
     pub text: Text,
     pub caret: Caret,
-    // Internal branches have no relocations. Keep every helper in place even
-    // though Rust never calls it directly.
-    called: [unsafe extern "C" fn(); 4],
-}
-
-impl Mask {
-    /// How many functions of `inaug/mask.in` this binding names, which keeps
-    /// them all for the linker.
-    pub fn kept(&self) -> usize {
-        2 + self.called.len()
-    }
 }
 
 /// The functions of `inaug/mask.in`, or `None` without the library.
@@ -71,20 +60,8 @@ pub fn mask() -> Option<&'static Mask> {
             end: usize,
             out: *mut usize,
         ) -> usize;
-        #[link_name = "mask-grow"]
-        fn grow();
-        #[link_name = "mask-place"]
-        fn place();
-        #[link_name = "mask-room"]
-        fn room();
-        #[link_name = "mask-units"]
-        fn units();
     }
-    static MASK: Mask = Mask {
-        text,
-        caret,
-        called: [grow, place, room, units],
-    };
+    static MASK: Mask = Mask { text, caret };
     crate::given(&MASK)
 }
 

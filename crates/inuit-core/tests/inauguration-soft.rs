@@ -22,10 +22,6 @@ fn software_arithmetic_of_32_bits_in_inauguration_matches_rust() {
         println!("inauguration: the library of inaug/soft.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
-    // `inaug/style.in` imports `inaug/soft.in`, so this test links the library
-    // that holds the class names too. Every function of it is named, as
-    // `keep_whole_numbers` says.
-    assert_eq!(inuit_inaug::keep_whole_numbers(), 65, "the bindings must name every function the library holds");
 
     let readers: [Box<dyn Fn(usize, usize) -> usize>; 8] = [
         Box::new(|left, right| unsafe { (inaug.add)(left, right) }),

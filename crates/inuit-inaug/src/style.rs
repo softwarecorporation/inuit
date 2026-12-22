@@ -1,9 +1,7 @@
 //! The binding of `inaug/style.in`, the class names that name a leading, a
 //! border, a radius and a gap. That file imports `inaug/decimal.in` and
 //! `inaug/soft.in`, so the library also holds the functions of the reader of
-//! decimals and of the arithmetic in software. The binding of `inaug/paint.in`
-//! names every function of the library, and this binding keeps it through that
-//! one, so a program that uses only this binding links the whole library.
+//! decimals and of the arithmetic in software.
 
 /// What a class gives: nothing, or two words. The first word says whether the
 /// class is read and what it names, as each function says.
@@ -69,11 +67,6 @@ pub struct Style {
     /// Writes the gap across the main axis to `out[0]` and the gap along it to
     /// `out[1]`.
     pub stack_gaps: StackGaps,
-    // A call from one function of the library to another is a branch to a fixed
-    // distance, and the linker removes a function that nothing names. The
-    // binding of `inaug/paint.in` names every function of the library, and
-    // this keeps it through that binding.
-    keeps: &'static crate::paint::Paint,
 }
 
 // The functions of `inaug/style.in`, which only a build that has linked their library declares.
@@ -129,35 +122,18 @@ unsafe extern "C" {
         work: *mut usize,
         room: usize,
     ) -> isize;
-    #[link_name = "style-matches"]
-    pub(crate) fn matches();
-    #[link_name = "style-is"]
-    pub(crate) fn is();
-    #[link_name = "style-ends"]
-    pub(crate) fn ends();
-    #[link_name = "style-lives"]
-    pub(crate) fn lives();
-    #[link_name = "style-not-negative"]
-    pub(crate) fn not_negative();
-    #[link_name = "style-above-two"]
-    pub(crate) fn above_two();
-    #[link_name = "style-times-power"]
-    pub(crate) fn times_power();
-    #[link_name = "style-four-times"]
-    pub(crate) fn four_times();
 
 }
 
 /// The functions of `inaug/style.in`.
 #[cfg(inauguration_style)]
-pub(crate) static STYLE: Style = Style {
+static STYLE: Style = Style {
     leading,
     border_width,
     border,
     rounding,
     gap_points,
     stack_gaps,
-    keeps: &crate::paint::PAINT,
 };
 
 /// The functions of `inaug/style.in`, or `None` without the library.
@@ -169,13 +145,6 @@ pub fn style() -> Option<&'static Style> {
 #[cfg(not(inauguration_style))]
 pub fn style() -> Option<&'static Style> {
     None
-}
-
-impl Style {
-    /// The binding that names every function of the library this one belongs to.
-    pub fn library(&self) -> &'static crate::paint::Paint {
-        self.keeps
-    }
 }
 
 /// How many words of work a reader of a class is lent. A number in a class

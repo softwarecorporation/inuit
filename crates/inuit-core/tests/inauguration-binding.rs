@@ -17,7 +17,6 @@
 mod binding_steps;
 
 use binding_steps::UNWRITTEN;
-use std::path::Path;
 
 #[test]
 fn steps_of_a_binding_in_inauguration_match_rust() {
@@ -25,9 +24,6 @@ fn steps_of_a_binding_in_inauguration_match_rust() {
         println!("inauguration: the library of inaug/binding.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/binding.in");
-    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
-    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/binding.in");
 
     let mut name = UNWRITTEN as usize;
     let mut position = UNWRITTEN as usize;
