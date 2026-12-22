@@ -61,7 +61,7 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
     }
     let mut raw = Vec::new();
     let mut palette: &[u8] = &[];
-    let mut transparency: &[u8] = &[];
+    let mut transparency = None;
     let mut inflater = DecompressorOxide::new();
     let mut written = 0;
     let mut done = false;
@@ -72,7 +72,7 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
             b"PLTE" => {
                 if !raw.is_empty()
                     || !palette.is_empty()
-                    || !transparency.is_empty()
+                    || transparency.is_some()
                     || matches!(colour, 0 | 4)
                     || !(3..=768).contains(&data.len())
                     || data.len() % 3 != 0
@@ -84,21 +84,14 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
             }
             b"tRNS" => {
                 let valid = match colour {
-                    0 | 2 => {
-                        data.len() == channels * 2
-                            && data
-                                .as_chunks::<2>()
-                                .0
-                                .iter()
-                                .all(|&v| usize::from(u16::from_be_bytes(v)) < 1 << depth)
-                    }
-                    3 => !data.is_empty() && data.len() <= palette.len() / 3,
+                    0 | 2 => data.len() == channels * 2,
+                    3 => !palette.is_empty() && data.len() <= palette.len() / 3,
                     _ => false,
                 };
-                if !raw.is_empty() || !transparency.is_empty() || !valid {
+                if !raw.is_empty() || transparency.is_some() || !valid {
                     return Err(Damaged("invalid PNG transparency"));
                 }
-                transparency = data;
+                transparency = Some(data);
             }
             b"IDAT" => {
                 if after_data || (colour == 3 && palette.is_empty()) || (done && !data.is_empty()) {
@@ -137,6 +130,19 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
             _ => after_data = !raw.is_empty(),
         }
     }
+
+    // PNG §11.3.1.1: ignore unused high bits of each 16-bit key sample.
+    // Match the unpacked pixel bytes, before scaling greys or stripping 16-bit samples.
+    let mut key = [0; 3];
+    let transparency = match transparency {
+        Some(data) if colour != 3 && depth < 16 => {
+            for (dst, pair) in key.iter_mut().zip(data.as_chunks::<2>().0) {
+                *dst = pair[1] & (255 >> (8 - depth));
+            }
+            &key[..channels]
+        }
+        other => other.unwrap_or_default(),
+    };
 
     // Packed greys form a small palette too. Match tRNS before scaling.
     let mut colors = [[0; 4]; 16];
@@ -254,21 +260,7 @@ fn rgba(
     palette: &[u8],
     transparency: &[u8],
 ) -> Result<[u8; 4], ImageError> {
-    let alpha = || {
-        // tRNS stores a 16-bit key even for an 8-bit image. Compare before
-        // stripping low bytes, including for colours that collapse to one RGB.
-        let clear = if sample == 2 {
-            transparency == pixel
-        } else {
-            transparency
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|v| v[1])
-                .eq(pixel.iter().copied())
-        };
-        if clear { 0 } else { 255 }
-    };
+    let alpha = || if transparency == pixel { 0 } else { 255 };
     let first = pixel[0];
     Ok(match colour {
         0 => [first, first, first, alpha()],
@@ -530,7 +522,35 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_packed_rows_palettes_and_keys() {
+    fn transparency_ignores_unused_sample_bits_before_expansion() {
+        // libpng 1.6.48 with png_set_expand and png_set_strip_16. The key
+        // names sample one even with every unused bit set (PNG §11.3.1.1).
+        for (depth, byte, grey) in [(1, 0x40, 255), (2, 0x10, 85), (4, 0x01, 17)] {
+            let header = [0, 0, 0, 2, 0, 0, 0, 1, depth, 0, 0, 0, 0];
+            let key = [255, (255 << depth) | 1];
+            let image = decode(&picture(header, &key, &[0, byte])).unwrap();
+            assert_eq!(image.pixels, [0, 0, 0, 255, grey, grey, grey, 0]);
+        }
+        let key = [255, 7, 128, 8, 1, 9];
+        let image = decode(&picture(RGB, &key, &[0, 7, 8, 9, 7, 8, 10])).unwrap();
+        assert_eq!(image.pixels, [7, 8, 9, 0, 7, 8, 10, 255]);
+    }
+
+    #[test]
+    fn an_empty_indexed_alpha_table_defaults_to_opaque_but_cannot_repeat() {
+        let header = [0, 0, 0, 2, 0, 0, 0, 1, 1, 3, 0, 0, 0];
+        let mut bytes = picture(header, &[], &[0, 0x40]);
+        let at = bytes.windows(4).position(|w| w == b"IDAT").unwrap() - 4;
+        let mut chunk = Vec::new();
+        append(&mut chunk, b"tRNS", &[]);
+        bytes.splice(at..at, chunk.iter().copied());
+        assert_eq!(decode(&bytes).unwrap().pixels, [9, 8, 7, 255, 6, 5, 4, 255]);
+        bytes.splice(at..at, chunk);
+        assert!(decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_packed_rows_palettes_and_key_lengths() {
         let mut header = [0, 0, 0, 3, 0, 0, 0, 1, 1, 3, 0, 0, 0];
         for palette in [&[][..], &[0; 9]] {
             assert!(matches!(
@@ -559,7 +579,7 @@ mod tests {
             let mut grey = header;
             grey[9] = 0;
             assert!(matches!(
-                decode(&picture(grey, &[0, 1 << depth], rows)),
+                decode(&picture(grey, &[0], rows)),
                 Err(ImageError::Damaged(_))
             ));
         }
