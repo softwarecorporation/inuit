@@ -415,13 +415,13 @@ pub fn inline<'a>(
     place(
         fonts,
         (style.family, style.font_weight),
-        &bidi,
+        node.text,
         style.font_size,
         room,
         style.line_height,
         style.line_clamp,
         scratch,
-        runs,
+        &runs,
         &spans,
         true,
     )
@@ -440,35 +440,42 @@ pub(super) fn layout_lines<'a>(
     let mut runs = Runs::default();
     let bidi = BidiInfo::new(text, None);
     shape_paragraphs(face, fallbacks, &bidi, px, &mut runs);
-    place(
-        &mut (face, fallbacks),
-        Default::default(),
-        &bidi,
-        px,
-        max_width,
-        height,
-        clamp,
-        scratch,
-        runs,
-        &[],
-        false,
-    )
+    layout_runs(face, fallbacks, text, px, max_width, height, clamp, &runs, scratch)
 }
 
+/// Lays `text` out from a shaping of it, which [`super::shape`] makes for the
+/// same text in the same faces at the same `px`. Only the lines are broken and
+/// the glyphs placed, so a host that keeps shapings does not shape a text
+/// again.
+#[allow(clippy::too_many_arguments)]
+pub fn layout_runs<'a>(
+    face: &Face<'_>,
+    fallbacks: &[Face<'_>],
+    text: &str,
+    px: f32,
+    max_width: f32,
+    height: Option<f32>,
+    clamp: u32,
+    runs: &Runs,
+    scratch: &mut Scratch<'a>,
+) -> Result<TextLayout<'a>, Full> {
+    place(&mut (face, fallbacks), Default::default(), text, px, max_width, height, clamp, scratch, runs, &[], false)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn place<'a>(
     fonts: &mut impl Fonts,
     base: (super::Family, u16),
-    bidi: &BidiInfo<'_>,
+    text: &str,
     px: f32,
     max_width: f32,
     height: Option<f32>,
     clamp: u32,
     scratch: &mut Scratch<'a>,
-    runs: Runs,
+    runs: &Runs,
     spans: &[Span],
     track: bool,
 ) -> Result<TextLayout<'a>, Full> {
-    let text = bidi.text;
     let span_at = |c: &Cluster| spans.partition_point(|s| s.end <= c.bytes.start);
     let mut cells = Vec::<super::Cell>::new();
     let mut items = ScratchVec::with_capacity(scratch, runs.clusters.len())?;
@@ -499,6 +506,12 @@ fn place<'a>(
     let mut widest = 0.0f32;
     let mut rtl_lines = Vec::new();
     let mut reshaped = Runs::default();
+    // Only a line broken inside a joining pair, or a line of styled spans that
+    // runs right to left, is shaped again. That needs the levels of the
+    // paragraph, which are made once for all its lines.
+    let again = runs.clusters.iter().any(|c| c.unsafe_before)
+        || (!spans.is_empty() && broken.line > 0 && runs.clusters.iter().any(|c| c.level.is_rtl()));
+    let bidi = again.then(|| BidiInfo::new(text, None));
     let mut top = 0.;
     for line in 0..=broken.line {
         let rest = &items.as_slice()[first..broken.visible];
@@ -524,7 +537,7 @@ fn place<'a>(
                 shape_range(
                     face,
                     fallbacks,
-                    bidi,
+                    bidi.as_ref().expect("a line shaped again needs the levels of the paragraph"),
                     size,
                     range,
                     head.base,

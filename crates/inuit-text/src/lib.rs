@@ -520,6 +520,21 @@ pub fn layout_styled<'a>(
     layout_lines(face, fallbacks, text, style.font_size, max_width, style.line_height, style.line_clamp, scratch)
 }
 
+/// Shapes `text` as [`layout_with_fallbacks`] does before it breaks lines, in
+/// a font of `px` device pixels per em.
+///
+/// A host that measures the same text again, in another frame or at another
+/// width, keeps the shaping and gives it to [`shaping::layout_runs`], which
+/// then only breaks the lines and places the glyphs. The shaping is right only
+/// for the same faces, so it must not outlive a change of the font or of its
+/// fallbacks.
+#[cfg(feature = "shaping")]
+pub fn shape(face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32) -> shaping::Runs {
+    let mut runs = shaping::Runs::default();
+    shaping::shape(face, fallbacks, text, px, &mut runs);
+    runs
+}
+
 #[cfg(feature = "shaping")]
 use shaping::layout_lines;
 #[cfg(not(feature = "shaping"))]
