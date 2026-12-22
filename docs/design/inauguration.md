@@ -229,7 +229,7 @@ With the compiler installed on this Mac, a call from one function of a
 library to another carries a relocation, as the revision `0ed6b598` was the
 first to write. So the linker may remove a function that nothing uses, and
 every call that remains still ends where it should. A binding declares only
-the functions that Rust calls: 94 across twenty-seven files, including the
+the functions that Rust calls: 96 across twenty-eight files, including the
 [prediction and confirmation checks](../../inaug/clock.in) for the macOS window
 and [band boundaries](../../inaug/scroll.in) for the software painter.
 Each is declared once, by the binding of its file. With `0.9.322` a call was a
@@ -1544,6 +1544,14 @@ calculated as `window area × (edge count + 1)`. Errors leave pixels untouched. 
 compares coverage bytes and limits against Rust, and paints the host records.
 This is a scene API. Templates and View IR do not yet provide commands or
 assign mask pages for a path.
+
+### Reader identity
+
+[`reader.in`](../../inaug/reader.in) marks both sides of a duplicate key and
+decides whether a matching action survives a data change. The [host](../../crates/inuit/src/reader.rs)
+supplies the first sibling index of each typed key, including siblings that
+drew nothing. It keeps handles only for the current tree. [The tests](../../crates/inuit/tests/accessibility.rs#L68-L119)
+cover reordered, replaced and nested rows.
 
 ### Viewport visibility
 

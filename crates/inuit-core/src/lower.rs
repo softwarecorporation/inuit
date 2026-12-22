@@ -14,7 +14,7 @@ use crate::edit;
 use crate::theme;
 use crate::tree::{
     unknown_kind, unsupported_expression, Align, Axis, Caret, Edges, Family, Fit, FontAxes, Justify, Kind, Node, ReadError,
-    Role, Screen, Selection, Semantics, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
+    Role, Row, Screen, Selection, Semantics, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
 };
 
 fn pressed_fill(base: Json<'_>, hover: Option<Json<'_>>) -> color::Color {
@@ -53,17 +53,30 @@ pub fn read_for_cache<'a>(
     scale: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, scale, scratch, false, &mut |_, _, _| Ok(()))
+    read(ir, context, scale, scratch, false, None, &mut |_, _, _| Ok(()))
 }
 
 /// Give the editor the resolved binding before masking. No clear value is
 /// stored in the display tree, its debug output or a retained layout.
-/// Unlike the drawing-only cache, live frames also expose events and names.
 pub fn read_with_fields<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
     secure_field: &mut dyn FnMut(&'a str, &'a str),
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, scale, scratch, true, &mut |path, text, _| {
+    read(ir, context, scale, scratch, true, None, &mut |path, text, _| {
+        secure_field(path, text);
+        Ok(())
+    })
+}
+
+/// Live controls also need their loop scopes. Keep this metadata out of
+/// headless replay and the guest's fixed layout arena.
+#[cfg(not(target_os = "none"))]
+pub fn read_with_rows<'a>(
+    ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
+    rows: &mut &'a [Row<'a>],
+    secure_field: &mut dyn FnMut(&'a str, &'a str),
+) -> Result<(Screen<'a>, bool), ReadError> {
+    read(ir, context, scale, scratch, true, Some(rows), &mut |path, text, _| {
         secure_field(path, text);
         Ok(())
     })
@@ -75,7 +88,7 @@ pub fn read_for_edit<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>, focused: u32,
 ) -> Result<(Screen<'a>, Option<&'a str>), ReadError> {
     let mut fields = ScratchVec::with_capacity(scratch, 0)?;
-    let (screen, _) = read(ir, context, scale, scratch, false, &mut |path, text, arena| fields.push(arena, (path, text)))?;
+    let (screen, _) = read(ir, context, scale, scratch, false, None, &mut |path, text, arena| fields.push(arena, (path, text)))?;
     let source = screen.node(focused).and_then(|node| fields.into_slice().iter()
         .find(|(path, _)| *path == node.path).map(|(_, text)| *text));
     Ok((screen, source))
@@ -86,6 +99,7 @@ type SecureField<'a, 'f> = dyn FnMut(&'a str, &'a str, &mut Scratch<'a>) -> Resu
 fn read<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
     live: bool,
+    rows: Option<&mut &'a [Row<'a>]>,
     secure_field: &mut SecureField<'a, '_>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
     if !(scale > 0.0 && scale <= MAX_SCALE) {
@@ -120,6 +134,9 @@ fn read<'a>(
         context,
         scale,
         template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
+        #[cfg(not(target_os = "none"))]
+        location: rows.is_some().then_some([0; json::MAX_DEPTH as usize]),
+        rows: ScratchVec::with_capacity(scratch, 0)?,
         inherited: Inherited::default(),
         // Live frames insert empty interaction maps even before any input.
         live,
@@ -133,7 +150,12 @@ fn read<'a>(
     // A node lowered inside another is appended after it, so the root's own
     // children are found by their parent rather than counted.
     let source = lower.nodes.into_slice();
-    let screen = Screen { nodes: group_children(source, scratch)?, images: lower.pictures.into_slice(), warnings: lower.warnings.into_slice(), scale };
+    let (nodes, map) = group_children(source, scratch)?;
+    if let Some(rows) = rows {
+        for row in lower.rows.as_mut_slice() { row.index = map[row.index] as usize; }
+        *rows = lower.rows.into_slice();
+    }
+    let screen = Screen { nodes, images: lower.pictures.into_slice(), warnings: lower.warnings.into_slice(), scale };
     Ok((screen, lower.direct))
 }
 
@@ -143,7 +165,7 @@ fn read<'a>(
 /// of a node are separated by the families of earlier children. The layout
 /// engine wants the children of a node in one run, so they are written again:
 /// the children of a node as one run, and under each of them its own children.
-fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Result<&'a [Node<'a>], ReadError> {
+fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Result<(&'a [Node<'a>], &'a [u32]), ReadError> {
     let Some(root) = source.first().copied() else { return Err(ReadError::NoRoot) };
     // Prepending children in reverse keeps siblings in document order without
     // storing a tail for every parent.
@@ -191,7 +213,7 @@ fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Resu
         slot.child_count = count;
     }
     link_labels(out.as_mut_slice(), scratch)?;
-    Ok(out.into_slice())
+    Ok((out.into_slice(), map))
 }
 
 // Resolve after grouping: forward references are legal and grouping changes IDs.
@@ -274,6 +296,9 @@ struct Lower<'a, 'f> {
     context: Json<'a>,
     scale: f32,
     template: bool,
+    #[cfg(not(target_os = "none"))]
+    location: Option<[u32; json::MAX_DEPTH as usize]>,
+    rows: ScratchVec<'a, Row<'a>>,
     /// What the nodes around this one have said about text, which reaches the
     /// text inside them as a stylesheet's do.
     inherited: Inherited,
@@ -371,6 +396,8 @@ struct Turn<'a> {
 /// nest, and an inner name hides an outer one of the same name.
 struct Scope<'a, 'p> {
     name: &'a str,
+    #[cfg(not(target_os = "none"))]
+    items: &'a [(&'a str, usize)],
     value: Json<'a>,
     path: &'a str,
     parent: Option<&'p Scope<'a, 'p>>,
@@ -452,11 +479,15 @@ impl<'a> Lower<'a, '_> {
             return Err(ReadError::Json(JsonError::TooDeep));
         }
         let at = (self.nodes.len() as u32).max(1);
+        #[cfg(not(target_os = "none"))]
+        if let Some(location) = &mut self.location { location[depth as usize] = index; }
         let kind = node.field("kind").and_then(Json::str).ok_or(ReadError::NoKind { at })?;
 
         if kind == "if" {
             let condition = node.field("condition").and_then(Json::str).unwrap_or("");
             let chosen = self.condition(condition, scope, at, scratch)?;
+            #[cfg(not(target_os = "none"))]
+            if !chosen && let Some(location) = &mut self.location { location[depth as usize] |= 1 << 31; }
             let branches = if chosen { "thenChildren" } else { "elseChildren" };
             let children = node.field(branches).map(Json::arr).unwrap_or(&[]);
             // A conditional leaves its children where it stood. Each takes the
@@ -534,7 +565,15 @@ impl<'a> Lower<'a, '_> {
             };
             for (position, item) in items.iter().enumerate() {
                 let path = item_address_through(scratch, list, position)?;
-                let scope = Scope { name: item_name, value: *item, path, parent: scope };
+                #[cfg(not(target_os = "none"))]
+                let items: &[_] = if self.location.is_some() {
+                    let outer = scope.map_or(&[][..], |s| s.items);
+                    scratch.init_with(outer.len() + 1, |i| if i == 0 { (list, position) } else { outer[i - 1] })?
+                } else { &[] };
+                let scope = Scope { name: item_name, value: *item, path, parent: scope,
+                    #[cfg(not(target_os = "none"))]
+                    items,
+                };
                 let turn = Turn { list: named, position, alone: body.len() == 1 };
                 for (index, child) in body.iter().enumerate() {
                     self.node(*child, Some(&scope), parent, depth + 1, index as u32, Some(turn), None, body, scratch)?;
@@ -584,6 +623,12 @@ impl<'a> Lower<'a, '_> {
         }
         self.inherited = outer;
         if let Some(entry) = self.nodes.as_mut_slice().get_mut(at as usize) {
+            #[cfg(not(target_os = "none"))]
+            if let (Some(scope), Some(location)) = (scope, &self.location)
+                && (matches!(role, Role::Button | Role::Input | Role::Text | Role::Image) || semantics != Semantics::default()) {
+                let template = scratch.put_slice(&location[1..=depth as usize])?;
+                self.rows.push(scratch, Row { index: at as usize, template, items: scope.items })?;
+            }
             if !spoken.is_empty() { entry.name = spoken; }
             if semantics != Semantics::default() {
                 entry.semantics = scratch.filled(1, semantics)?.first();
@@ -2565,6 +2610,9 @@ mod tests {
             context: Json::Null,
             scale: 1.0,
             template: false,
+            #[cfg(not(target_os = "none"))]
+            location: None,
+            rows: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             inherited: Inherited::default(),
             live: false,
             direct: true,

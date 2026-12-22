@@ -15,6 +15,7 @@ mod links;
 mod masks;
 mod parallel;
 mod pointer;
+mod reader;
 mod replay;
 pub use pointer::PressScript;
 
@@ -392,6 +393,8 @@ impl<'f> Font<'f> {
 /// One frame of a screen.
 pub struct Frame<'a> {
     rebound: &'a [Memo],
+    // None only when a direct edit proves the previous row keys still apply.
+    rows: Option<&'a [inuit_core::tree::Row<'a>]>,
     secure_fields: Vec<(&'a str, &'a str)>,
     input_stops: Vec<(u32, Vec<inuit_text::shaping::Stop>)>,
     pub screen: Screen<'a>,
@@ -1103,7 +1106,7 @@ impl<'f> BorrowedHost<'f> {
         height: f32,
         scale: f32,
     ) -> Result<Frame<'a>, FrameError> {
-        self.make_frame(ir, context, width, height, scale, None)
+        self.make_frame(ir, context, width, height, scale, true, None)
     }
 
     fn make_frame<'a>(
@@ -1113,17 +1116,17 @@ impl<'f> BorrowedHost<'f> {
         width: f32,
         height: f32,
         scale: f32,
+        headless: bool,
         mut cache: Option<&'a mut Retained>,
     ) -> Result<Frame<'a>, FrameError> {
         if !valid_size(width, height, scale) {
             return Err(FrameError::Size);
         }
         let viewport = (width, height, scale);
-        if cache.is_none() && self.replay.as_ref().is_some_and(|last| last.matches(ir, context, viewport)) {
+        if headless && self.replay.as_ref().is_some_and(|last| last.matches(ir, context, viewport)) {
             return self.replay.as_ref().expect("matching snapshot").frame(&mut self.arena, &self.atlas);
         }
         self.replay = None;
-        let headless = cache.is_none();
         let tried_emoji = self.tried_emoji;
         let scratch = &mut Scratch::new(&mut *self.arena);
         let mut secure_fields = Vec::new();
@@ -1135,13 +1138,18 @@ impl<'f> BorrowedHost<'f> {
             }
         }
         let reused = rebound.is_some();
-        let screen = if let Some(screen) = rebound { screen } else {
-            let (screen, direct) = inuit_core::lower::read_with_fields(ir, Some(context), scale, scratch,
-                &mut |path, text| secure_fields.push((path, text)))?;
+        let (screen, rows) = if let Some(pair) = rebound { pair } else {
+            let mut rows = &[][..];
+            let mut field = |path, text| secure_fields.push((path, text));
+            let (screen, direct) = if headless {
+                inuit_core::lower::read_with_fields(ir, Some(context), scale, scratch, &mut field)?
+            } else {
+                inuit_core::lower::read_with_rows(ir, Some(context), scale, scratch, &mut rows, &mut field)?
+            };
             if let Some(cache) = cache.as_deref_mut() {
-                cache.bindings = if direct { bindings::Bindings::capture(&screen, context, scratch.used()) } else { None };
+                cache.bindings = if direct { bindings::Bindings::capture(&screen, rows, context, scratch.used()) } else { None };
             }
-            screen
+            (screen, Some(rows))
         };
         if self.picture_scale != scale {
             self.pictures.clear();
@@ -1237,7 +1245,7 @@ impl<'f> BorrowedHost<'f> {
             .map(|page| MaskPage { width: page.width, height: page.height, pixels: page.data.as_slice() })
             .collect();
         let marks = self.atlas.pages().iter().map(|page| page.mark).collect();
-        let frame = Frame { screen, layout, records, pages, marks, images, input_stops, secure_fields, rebound };
+        let frame = Frame { screen, layout, records, pages, marks, images, input_stops, secure_fields, rebound, rows };
         if headless && tried_emoji == self.tried_emoji {
             self.replay = replay::Replay::capture(ir, context, viewport, &frame);
         }
@@ -1452,29 +1460,20 @@ mod live {
 
     enum Activation {
         Key(String),
+        Row(u64),
         Link { path: String, name: String, event: String },
         Reader { path: String, name: String, event: String, role: Role },
     }
 
     impl Activation {
-        fn target<'s, 'a>(&self, screen: &'s Screen<'a>) -> Option<&'s inuit_core::Node<'a>> {
+        fn target<'s, 'a>(&self, screen: &'s Screen<'a>, ids: &reader::Readers) -> Option<&'s inuit_core::Node<'a>> {
             let controls = screen.nodes.iter().enumerate().filter(|(_, n)| matches!(n.role, Role::Button | Role::Input));
             match self {
-                Self::Link { .. } => None,
+                Self::Link { .. } | Self::Row(_) => None,
                 Self::Key(key) => controls.map(|(_, n)| n).find(|n| n.path == key || n.key == key),
-                Self::Reader { path, name, event, role } => {
-                    // A loop path names a position. Follow a unique named action
-                    // across a reorder, never the replacement in its old slot.
-                    let mut candidate = None;
-                    let mut count = 0;
-                    for (i, n) in controls {
-                        if n.role != *role || n.event != event || label_of(screen, i) != *name { continue; }
-                        if n.path == path { return Some(n); }
-                        candidate = Some(n);
-                        count += 1;
-                    }
-                    candidate.filter(|_| count == 1 && !event.is_empty())
-                }
+                Self::Reader { path, name, event, role } => controls.filter(|(i, _)| ids.id(*i, 0).is_none())
+                    .find(|(i, n)| n.path == path && n.role == *role && n.event == event && label_of(screen, *i) == *name)
+                    .map(|(_, n)| n),
             }
         }
     }
@@ -1559,6 +1558,8 @@ mod live {
         context: Value,
         fields: Fields,
         controls: Vec<inuit_window::Control>,
+        row_ids: Vec<Option<u64>>,
+        readers: reader::Readers,
         caret: Option<(f32, f32, f32, f32)>,
         layout: Option<Box<dyn FnMut(&[Placed])>>,
     }
@@ -1617,6 +1618,8 @@ mod live {
                 context: parse(data)?,
                 fields: Fields::new(),
                 controls: Vec::new(),
+                row_ids: Vec::new(),
+                readers: reader::Readers::default(),
                 caret: None,
                 layout: None,
                 handle,
@@ -1784,6 +1787,7 @@ mod live {
             self.redraw.clear();
             let mut refocus = None;
             if let Some(data) = self.handle.0.borrow_mut().data.take() {
+                if self.context != data { self.readers.changed(); }
                 self.context = data;
                 // The field that had the focus is found again by its path,
                 // because two inputs can share a key.
@@ -1798,7 +1802,7 @@ mod live {
             let mut hovered = false;
             loop {
                 let context = self.frame_context(refocus.is_none())?;
-                let frame = match self.host.make_frame(&self.ir, &context, width, height, scale, self.retained.as_mut()) {
+                let frame = match self.host.make_frame(&self.ir, &context, width, height, scale, false, self.retained.as_mut()) {
                     Ok(frame) => frame,
                     Err(error) => {
                         // A failed frame can have updated only part of the memo.
@@ -1825,6 +1829,7 @@ mod live {
                         continue;
                     }
                 }
+                let ids = self.readers.frame(&self.context, &frame);
                 for activation in activations.by_ref() {
                     if let Activation::Link { path, name, event } = activation {
                         if let Some(link) = frame.link_by_path(path, Some(name)) && link.event == event {
@@ -1836,7 +1841,20 @@ mod live {
                         (self.event)(&links::event(link).to_string());
                         continue;
                     }
-                    let Some(node) = activation.target(&frame.screen) else { continue };
+                    let node = if let Activation::Row(id) = activation {
+                        let Some((index, part)) = ids.target(*id) else { continue };
+                        let node = &frame.screen.nodes[index];
+                        if let Some(parts) = frame.reading_parts(index) {
+                            if !node.disabled && !boxed(&frame.screen, node.parent) && let Some(link) = parts[part].link {
+                                (self.event)(&links::event(link).to_string());
+                            }
+                            continue;
+                        }
+                        node
+                    } else {
+                        let Some(node) = activation.target(&frame.screen, ids) else { continue };
+                        node
+                    };
                     if node.disabled || boxed(&frame.screen, node.parent) {
                         continue;
                     }
@@ -1942,20 +1960,25 @@ mod live {
                 self.handle.0.borrow_mut().edited = false;
                 // Direct edits preserve control order and actions. A changed
                 // descendant invalidates its button's spoken label too.
-                if frame.rebound.is_empty() { self.controls.clear(); }
+                if frame.rebound.is_empty() {
+                    self.controls.clear();
+                    self.row_ids.clear();
+                }
                 let mut next_control = 0;
                 visit(&frame.screen, 0, &mut |index, node| {
                     if let Some(parts) = frame.reading_parts(index) {
-                        for part in parts {
+                        for (i, part) in parts.into_iter().enumerate() {
                             let rect = reader_rect(&frame, index, part.rect);
                             let mut semantics = inuit_window::Semantics::default();
+                            let row_id = ids.id(index, i);
+                            self.row_ids.push(row_id);
                             let activate: Rc<dyn Fn()> = if let Some(link) = part.link {
                                 semantics.role = "link".into();
                                 let handle = self.handle.clone();
                                 let (path, name, event) = (part.path.clone(), part.text.to_owned(), link.event.to_owned());
-                                Rc::new(move || handle.0.borrow_mut().activations.push(Activation::Link {
+                                Rc::new(move || handle.0.borrow_mut().activations.push(row_id.map_or_else(|| Activation::Link {
                                     path: path.clone(), name: name.clone(), event: event.clone(),
-                                }))
+                                }, Activation::Row)))
                             } else { Rc::new(|| {}) };
                             self.controls.push(inuit_window::Control {
                                 path: part.path, role: if part.link.is_some() { Role::Button } else { Role::Text },
@@ -1976,7 +1999,9 @@ mod live {
                     let rect = [rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale];
                     let slot = next_control;
                     next_control += 1;
-                    if frame.rebound.get(index).is_some_and(Memo::reused) {
+                    let row_id = ids.id(index, 0);
+                    if frame.rebound.get(index).is_some_and(Memo::reused)
+                        && self.row_ids[slot] == row_id {
                         self.controls[slot].rect = rect;
                         return;
                     }
@@ -1996,12 +2021,18 @@ mod live {
                         pressed: node.pressed,
                         value: (node.role == Role::Input).then(|| if node.muted { String::new() } else { node.text.to_owned() }),
                         activate: if !matches!(role, Role::Button | Role::Input) { Rc::new(|| {}) } else {
-                            Rc::new(move || handle.0.borrow_mut().activations.push(Activation::Reader {
+                            Rc::new(move || handle.0.borrow_mut().activations.push(row_id.map_or_else(|| Activation::Reader {
                                 path: path.clone(), name: name.clone(), event: event.clone(), role,
-                            }))
+                            }, Activation::Row)))
                         },
                     };
-                    if frame.rebound.is_empty() { self.controls.push(control); } else { self.controls[slot] = control; }
+                    if frame.rebound.is_empty() {
+                        self.controls.push(control);
+                        self.row_ids.push(row_id);
+                    } else {
+                        self.controls[slot] = control;
+                        self.row_ids[slot] = row_id;
+                    }
                 });
                 if let Some(placed) = self.layout.as_mut() {
                     // Every node is given, in the order a reader meets them.
@@ -2035,6 +2066,13 @@ mod live {
 
         fn accessibility(&self) -> &[inuit_window::Control] {
             &self.controls
+        }
+
+        fn reader_key(&self, index: usize) -> std::borrow::Cow<'_, str> {
+            match self.row_ids[index] {
+                Some(id) => format!("row:{id}").into(),
+                None => self.controls[index].path.as_str().into(),
+            }
         }
 
         fn key_capture(&mut self) -> Option<Rc<Cell<bool>>> {
@@ -2253,6 +2291,7 @@ mod live {
                 calls = MEASURED.take();
             }).unwrap();
             assert_eq!(live.controls.len(), full.controls.len());
+            assert_eq!(live.row_ids, full.row_ids);
             for (a, b) in live.controls.iter().zip(&full.controls) {
                 assert_eq!((&a.path, &a.name, a.rect, a.role, a.disabled), (&b.path, &b.name, b.rect, b.role, b.disabled));
             }
@@ -2275,6 +2314,56 @@ mod live {
                 for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
                 let (_, hit) = compare_edit(&mut live, &mut full, &[], size);
                 assert_eq!(hit, direct && inuit_inaug::binding().is_some(), "{a:?} {b:?}");
+            }
+        }
+
+        #[test]
+        fn direct_label_edits_retire_renamed_and_ambiguous_actions_only() {
+            let template = "for item in {items}\n  button @click=\"open\"\n    \"{item.label}\"\n";
+            let data = |name| serde_json::to_vec(&json!({"items":[
+                {"id":"a","label":name}, {"id":"b","label":"Open"}, {"label":"Open"}
+            ]})).unwrap();
+            let mut live = screen(template, &data("Open")).on_event(|_| panic!("retired action fired"));
+            live.show(&[], 200., 240., 1., &mut |_| {}).unwrap();
+            let buttons = |view: &ScreenFrames| view.controls.iter().enumerate().filter(|(_, c)| c.role == Role::Button)
+                .map(|(i, c)| (view.reader_key(i).into_owned(), c.activate.clone())).collect::<Vec<_>>();
+            let old = buttons(&live);
+            live.handle().set_data(&data("Rename")).unwrap();
+            old[0].1();
+            old[2].1();
+            live.show(&[], 200., 240., 1., &mut |frame| assert_eq!(frame.rows.is_none(), inuit_inaug::binding().is_some())).unwrap();
+            let new = buttons(&live);
+            assert_ne!(old[0].0, new[0].0);
+            assert_eq!(old[1].0, new[1].0);
+            assert_ne!(old[2].0, new[2].0);
+        }
+
+        #[test]
+        fn replacing_only_a_bound_row_key_retires_the_cached_button_action() {
+            for field in ["id", "key"] {
+                let template = format!("for item in {{items}}\n  vstack\n    span\n      \"{{item.{field}}}\"\n    button @click=\"open\"\n      \"Open\"\n");
+                let data = |first| serde_json::to_vec(&json!({"items":[{(field):first},{(field):"b"}]})).unwrap();
+                let count = Rc::new(Cell::new(0));
+                let log = count.clone();
+                let mut live = screen(&template, &data("a")).on_event(move |_| log.set(log.get() + 1));
+                let mut full = screen(&template, &data("a"));
+                let size = (200., 240., 1.);
+                compare(&mut live, &mut full, &[], size);
+                let buttons = |view: &ScreenFrames| view.controls.iter().filter(|c| c.role == Role::Button)
+                    .map(|c| c.activate.clone()).collect::<Vec<_>>();
+                let old = buttons(&live);
+                for view in [&live, &full] { view.handle().set_data(&data("c")).unwrap(); }
+                let (_, hit) = compare_edit(&mut live, &mut full, &[], size);
+                assert_eq!(hit, inuit_inaug::binding().is_some());
+                let new = buttons(&live);
+                assert!(!Rc::ptr_eq(&old[0], &new[0]));
+                if hit { assert!(Rc::ptr_eq(&old[1], &new[1])); }
+                old[0]();
+                live.show(&[], 200., 240., 1., &mut |_| {}).unwrap();
+                assert_eq!(count.get(), 0);
+                new[0]();
+                live.show(&[], 200., 240., 1., &mut |_| {}).unwrap();
+                assert_eq!(count.get(), 1);
             }
         }
 

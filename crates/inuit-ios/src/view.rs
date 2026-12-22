@@ -34,7 +34,7 @@ use std::rc::{Rc, Weak};
 
 use inuit_core::edit::Move;
 use inuit_core::tree::Role;
-use inuit_window::{Control, Field, Frames, Input, Key};
+use inuit_window::{Field, Frames, Input, Key};
 use objc2::rc::{Retained, Weak as ObjcWeak};
 use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -129,14 +129,12 @@ pub struct Shared {
     delegate: ObjcWeak<ProtocolObject<dyn UITextInputDelegate>>,
     /// The focused field as the screen reported it after the last edit or frame.
     field: Option<Field>,
-    /// The path of the control that has the focus after the last frame that
+    /// The reader key of the control that has the focus after the last frame that
     /// was drawn, or none. VoiceOver is told when the focus moves to another
     /// control.
     focused: Option<String>,
     /// One element for each control of the last frame that was drawn, in
-    /// reading order with the path and the name of its control. An element
-    /// stays while the screen draws a control with the same path and the same
-    /// name.
+    /// reading order with the reader key and the name of its control.
     elements: Vec<(String, String, Retained<Element>)>,
     /// Whether a touch landed on the view since the last frame that was drawn.
     /// The software keyboard comes up after such a frame and not when a screen
@@ -206,7 +204,7 @@ impl Shared {
 }
 
 // One control of the screen, as VoiceOver reads and presses it. The element is
-// the same object while the screen draws a control with the same path, so it
+// the same object while the screen draws the same reader control, so it
 // keeps what the last frame said in cells that a later frame changes: the
 // action of the control, whether it is disabled and whether it has the focus. A control that is gone
 // takes its action with it, so an element that VoiceOver still holds presses
@@ -731,14 +729,13 @@ impl InuitView {
     /// drawn, and tells VoiceOver what changed.
     ///
     /// An element stays the same object while the screen draws a control with
-    /// the same path and the same name, and it is given what the last frame
+    /// the same reader key and name, and it is given what the last frame
     /// says about the control: its value, its state, its place and its action.
     /// So VoiceOver keeps its place on a control while the screen is drawn
     /// again, and an element presses the control as the screen has it now. A
-    /// control that is gone, or one whose place now holds a control with
-    /// another name, takes its action with it, so an element that VoiceOver
-    /// still holds presses nothing. VoiceOver is told that the layout changed when a
-    /// control appeared or went away, and it is told to move to a control that
+    /// control that is gone takes its action with it, even if its replacement
+    /// has the same name. VoiceOver is told that the layout changed when a
+    /// control appeared, moved or went away, and it is told to move to a control that
     /// the focus came to. It is told nothing after a frame that changed neither.
     ///
     /// A text inside a button or an input gets no element: the name of the
@@ -752,13 +749,15 @@ impl InuitView {
     /// in an element that is in the tree, so no element made for the field
     /// could take the typing. For as long as the field has the keyboard, the
     /// view is given the name, the text and the place of that field.
-    fn publish_controls(&self, controls: &[Control]) {
+    fn publish_controls(&self, frames: &dyn Frames) {
+        let controls = frames.accessibility();
         // UIKit takes the drawing view, which is a text input, for an element
         // of its own, and an element holds no elements: the elements belong to
         // the plain view around it, which fills the same rectangle.
         let Some(holder) = self.superview() else { return };
         let mut shared = self.ivars().borrow_mut();
         let mut kept = std::mem::take(&mut shared.elements);
+        kept.reverse();
         let mut children: Vec<(String, String, Retained<Element>)> = Vec::with_capacity(controls.len());
         let mut focused = None;
         // The control whose element is this view, because it has the keyboard.
@@ -768,9 +767,13 @@ impl InuitView {
         // has the focus.
         let takes_keyboard = self.isFirstResponder() || shared.tapped || on_mac();
         let mut changed = false;
-        for (control, pressable) in voice_over(controls) {
-            let element = match kept.iter().position(|(path, name, _)| path == &control.path && name == &control.name) {
-                Some(at) => kept.swap_remove(at).2,
+        for (index, control, pressable) in voice_over(controls) {
+            let key = frames.reader_key(index);
+            let element = match kept.iter().rposition(|(old, name, _)| old.as_str() == key && name == &control.name) {
+                Some(at) => {
+                    changed |= at + 1 != kept.len();
+                    kept.swap_remove(at).2
+                }
                 None => {
                     changed = true;
                     let allocated = Element::alloc(self.mtm()).set_ivars((RefCell::new(None), Cell::new(false), Cell::new(false)));
@@ -841,10 +844,10 @@ impl InuitView {
             if control.focused {
                 focused = Some(element.clone());
             }
-            children.push((control.path.clone(), control.name.clone(), element));
+            children.push((key.into_owned(), control.name.clone(), element));
         }
         // The elements that are left stand for controls that are gone or were
-        // replaced by one with another name.
+        // replaced, even if a new row has the same name and path.
         changed |= !kept.is_empty();
         for (_, _, element) in kept {
             element.ivars().0.borrow_mut().take();
@@ -856,9 +859,9 @@ impl InuitView {
             Some(element) => Some(element),
             None => None,
         };
-        let path = controls.iter().find(|control| control.focused).map(|control| control.path.as_str());
-        let moved = focused.is_some() && shared.focused.as_deref() != path;
-        shared.focused = path.map(str::to_owned);
+        let key = controls.iter().position(|control| control.focused).map(|i| frames.reader_key(i).into_owned());
+        let moved = focused.is_some() && shared.focused != key;
+        shared.focused = key;
         shared.elements = children;
         let children: Vec<&AnyObject> = shared.elements.iter().enumerate().map(|(at, (_, _, element))| -> &AnyObject {
             if Some(at) == keyboard { self } else { element }
@@ -1264,7 +1267,7 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         eprintln!("inuit: {error}");
     } else {
         // The controls are those of the frame that was just drawn.
-        app.view.publish_controls(frames.accessibility());
+        app.view.publish_controls(frames);
     }
     // The caret is told to the view in points of the view, where the keyboard
     // places the candidates of an input method.

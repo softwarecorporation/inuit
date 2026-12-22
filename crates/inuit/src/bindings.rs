@@ -1,23 +1,27 @@
 //! A live screen owns one immutable template. Keep the names omitted from
 //! layout inputs as offsets, never references into the previous frame.
 use super::{Full, Kind, Saved, Scratch, Screen};
-use inuit_core::{Node, json::Json};
+use inuit_core::{Node, json::Json, tree::Row};
 use std::ops::Range;
 
 pub(super) struct Bindings {
     context: Vec<u8>,
     text: Vec<[usize; 2]>,
+    key_bindings: Vec<usize>,
     strings: String,
     classes: Vec<Range<usize>>,
     names: Vec<[Range<usize>; 5]>,
+    rows: Vec<(usize, Range<usize>, Range<usize>)>,
+    templates: Vec<u32>,
+    items: Vec<(Range<usize>, usize)>,
 }
 
 impl Bindings {
-    pub(super) fn capture(screen: &Screen<'_>, context: &[u8], budget: usize) -> Option<Self> {
+    pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], budget: usize) -> Option<Self> {
         inuit_inaug::binding()?;
         if !screen.warnings.is_empty() || context.len() > 256 * 1024 { return None; }
         let mut strings = String::new();
-        let mut room = budget.checked_sub(std::mem::size_of_val(screen.nodes) + 2 * align_of::<Node>())?;
+        let mut room = budget.checked_sub(std::mem::size_of_val(screen.nodes) + 5 * align_of::<Node>())?;
         let mut store = |s: &str| {
             room = room.checked_sub(s.len())?;
             let start = strings.len();
@@ -27,7 +31,9 @@ impl Bindings {
         let mut classes = Vec::new();
         let mut names = Vec::with_capacity(screen.nodes.len());
         let mut text = Vec::with_capacity(screen.nodes.len());
-        for n in screen.nodes {
+        let mut key_bindings = Vec::new();
+        let (mut rows, mut templates, mut items) = (Vec::new(), Vec::new(), Vec::new());
+        for (index, n) in screen.nodes.iter().enumerate() {
             if n.semantics.is_some() || !n.inline.is_empty() || n.focused || n.pressed
                 || n.name != n.text
                 || matches!(n.kind, Kind::Input | Kind::Image) { return None; }
@@ -38,15 +44,31 @@ impl Bindings {
             }
             let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
             let bound = !n.text.is_empty() && offset < context.len();
+            // frame_context serializes compact JSON. Rebind can only replace
+            // one of these exact string values, never its property name.
+            if bound && (context[..offset].ends_with(b"\"id\":\"") || context[..offset].ends_with(b"\"key\":\"")) {
+                key_bindings.push(index);
+            }
             text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
             names.push([store(n.key)?, store(n.path)?, store(n.event)?, store(if bound { "" } else { n.text })?, first..classes.len()]);
         }
-        if classes.len() * size_of::<Json>() > room { return None; }
-        text.iter().any(|p| p[1] != 0).then(|| Self { context: context.to_vec(), text, strings, classes, names })
+        // A string edit cannot change an unbound key. Only screens that
+        // display a key as text need scope addresses on a direct rebind.
+        if !key_bindings.is_empty() {
+            for row in scopes {
+                let start = (templates.len(), items.len());
+                templates.extend_from_slice(row.template);
+                for &(list, position) in row.items { items.push((store(list)?, position)); }
+                rows.push((row.index, start.0..templates.len(), start.1..items.len()));
+            }
+        }
+        if classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
+            + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>() > room { return None; }
+        text.iter().any(|p| p[1] != 0).then(|| Self { context: context.to_vec(), text, key_bindings, strings, classes, names, rows, templates, items })
     }
 
     pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>)
-        -> Result<Option<Screen<'a>>, Full>
+        -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>)>, Full>
     {
         if context.len() > 256 * 1024 || !inuit_inaug::binding().is_some_and(|b| b.rebind(&self.context, context, &mut self.text)) {
             return Ok(None);
@@ -65,6 +87,16 @@ impl Bindings {
             Node { text, name: text, key: &strings[key.clone()],
                 path: &strings[path.clone()], event: &strings[event.clone()], classes: &classes[span.clone()], ..input }
         })?;
-        Ok(Some(Screen { nodes, scale, warnings: &[], images: &[] }))
+        let screen = Screen { nodes, scale, warnings: &[], images: &[] };
+        if self.key_bindings.iter().all(|&i| nodes[i].text == saved[i].text) {
+            return Ok(Some((screen, None)));
+        }
+        let templates = scratch.put_slice(&self.templates)?;
+        let items = scratch.init_with(self.items.len(), |i| (&strings[self.items[i].0.clone()], self.items[i].1))?;
+        let rows = scratch.init_with(self.rows.len(), |i| {
+            let (index, template, scope) = &self.rows[i];
+            Row { index: *index, template: &templates[template.clone()], items: &items[scope.clone()] }
+        })?;
+        Ok(Some((screen, Some(rows))))
     }
 }

@@ -259,6 +259,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
      * same, and the screen reader is told nothing. */
     private data class Control(
         val path: String,
+        val readerKey: String,
         val role: String,
         val semanticRole: String,
         val required: Boolean,
@@ -279,16 +280,9 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     /** The virtual children of the last frame that drew, in reading order. */
     private var controls: List<Child> = emptyList()
 
-    /** The number of the virtual child of each control on the screen. A control
-     * keeps its number while the screen draws a control with the same path and
-     * the same name, and a number is never given to another control: an
-     * element the screen reader kept from an earlier frame stands for the same
-     * control or for none. A path that now holds a control with another name
-     * is another control. */
-    private val numbers = HashMap<String, Int>()
-
-    /** What a control is known by in that map: its path and its name. */
-    private fun number(control: Control) = control.path + "\n" + control.name
+    /** A moved row keeps its number. A replacement never inherits it. */
+    private val numbers = HashMap<Pair<String, String>, Int>()
+    private fun number(control: Control) = control.readerKey to control.name
 
     /** The number the next control gets, which no control had before. */
     private var nextNumber = 1
@@ -354,6 +348,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             val top = rect.getDouble(1).toFloat()
             Control(
                 path = entry.getString("path"),
+                readerKey = entry.getString("readerKey"),
                 role = entry.getString("role"),
                 semanticRole = entry.getString("semanticRole"),
                 required = entry.getBoolean("required"),
@@ -463,7 +458,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
      * anymore or it is disabled. */
     private fun activate(control: Control): Boolean {
         val screen = handle
-        if (screen == 0L || !nativeActivate(screen, control.path)) return false
+        if (screen == 0L || !nativeActivate(screen, control.readerKey)) return false
         composingRegion = null
         if (control.role == "input") {
             requestFocus()

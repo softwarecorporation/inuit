@@ -410,3 +410,17 @@ dimensions and draw counts, including one extra draw on each longer label.
 The Inuit builds produced identical PNGs at frames 140 and 279. The other
 renderers use different text and draw primitives. These results cover one
 label edit, not scrolling, cold launch or time to display.
+
+### Reader identity during a label edit
+
+Rebuilding every row identity on each edit raised median submission from
+243 to 568 µs in ten alternating pairs on the M5 Pro. The revised host keeps
+row identities when an edit preserves keys and checks the affected names.
+It still resolves keys again when the displayed value is itself an item key.
+
+In ten new pairs against `b49ab93`, the revised candidate took 241 µs
+[237–560] versus 240 [234–271]. Median run p95 was 311 versus 281 µs, and
+peak footprint was 102.59 versus 102.01 MiB. All 5,620 frame sizes and draw
+counts matched. These samples cover frames 161–280 with PNG capture disabled,
+before the additional negative-index guard. The large slowdown disappeared;
+the spread does not establish equal tail latency.

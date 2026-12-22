@@ -64,6 +64,60 @@ fn a_reader_action_follows_the_row_instead_of_its_old_index() {
     assert_eq!(events.borrow().len(), 1);
 }
 
+#[test]
+fn a_retained_action_never_follows_a_same_name_replacement() {
+    use inuit_window::Frames;
+    use std::{cell::RefCell, rc::Rc};
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemBody":[
+        {"kind":"button","onClick":"open","label":"Open"}]}]}"#;
+    for (before, after, expected) in [
+        (json!([{"id":7},{"id":9}]), json!([{"id":9},{"id":7}]), Some("screen/rows[1]")),
+        (json!([{"key":"a"}]), json!([{"key":"b"}]), None),
+        (json!([{"id":7}]), json!([{"id":"7"}]), None),
+        (json!([{"id":7}]), json!([{"id":7},{"id":7}]), None),
+        (json!([{"id":7},{"id":7}]), json!([{"id":7}]), None),
+        (json!([{"id":7},{"id":7}]), json!([{"id":7,"new":true},{"id":7}]), None),
+        (json!([{"other":1}]), json!([{"other":2}]), None),
+        (json!([{}]), json!([{}]), Some("screen/rows[0]")),
+    ] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let data = |rows: &Value| json!({"rows":rows}).to_string();
+        let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), data(&before).as_bytes())
+            .unwrap().on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+        app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+        let press = app.accessibility()[0].activate.clone();
+        press();
+        app.handle().set_data(data(&after).as_bytes()).unwrap();
+        app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+        assert_eq!(events.borrow().len(), usize::from(expected.is_some()), "{before} -> {after}");
+        if let Some(path) = expected { assert_eq!(events.borrow()[0]["path"], path); }
+    }
+}
+
+#[test]
+fn a_nested_link_needs_the_right_group_even_when_the_inner_id_is_unique() {
+    use inuit_window::Frames;
+    use std::{cell::RefCell, rc::Rc};
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"groups","itemName":"group","itemBody":[
+        {"kind":"forEach","bind":"group.rows","itemBody":[{"kind":"text","parts":[
+            {"kind":"literal","value":"Open","link":"open","onClick":"open"}]}]}]}]}"#;
+    let data = |a, b| json!({"groups":[{"id":a,"rows":[{"id":1}]},{"id":b,"rows":[{"id":1}]}]}).to_string();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), data(1, 2).as_bytes())
+        .unwrap().on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    let press = app.accessibility()[0].activate.clone();
+    for update in [data(2, 1), data(2, 3)] {
+        app.handle().set_data(update.as_bytes()).unwrap();
+        press();
+        app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    }
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(events.borrow()[0]["path"], "screen/groups[1].rows[0]/open");
+}
+
 fn entry<'a>(tree: &'a Value, key: &str) -> &'a Value {
     let find = |section: &str| {
         tree[section]

@@ -45,7 +45,7 @@ pub(crate) fn speech(control: &Control) -> (String, Option<&str>, Option<String>
     (label, value, (!hint.is_empty()).then(|| hint.join(". ")))
 }
 
-pub(crate) fn voice_over(controls: &[Control]) -> impl Iterator<Item = (&Control, bool)> {
+pub(crate) fn voice_over(controls: &[Control]) -> impl Iterator<Item = (usize, &Control, bool)> {
     controls.iter().enumerate().filter_map(|(at, control)| {
         if !control.semantics.label_for.is_empty() {
             return None;
@@ -58,7 +58,7 @@ pub(crate) fn voice_over(controls: &[Control]) -> impl Iterator<Item = (&Control
         if control.role == Role::Text && controls.get(at + 1).is_some_and(|next| next.role == Role::Input && next.name == control.name) {
             return None;
         }
-        Some((control, matches!(control.role, Role::Button | Role::Input)))
+        Some((at, control, matches!(control.role, Role::Button | Role::Input)))
     })
 }
 
@@ -138,6 +138,29 @@ mod tests {
     const EMPTY: Pending = Pending { size: (400., 100., 2.), input: Vec::new(), data: false };
 
     #[test]
+    fn voice_over_keeps_only_the_original_row_across_updates() {
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemBody":[
+            {"kind":"button","label":"Open","onClick":"open"}]}]}"#;
+        let first = br#"{"rows":[{"key":"a"},{"key":"b"}]}"#;
+        let mut app = ScreenFrames::from_ir(inuit::Host::new(font.to_vec(), 0).unwrap(), ir.to_vec(), first)
+            .unwrap().on_event(|line| panic!("stale action: {line}"));
+        let draw = |app: &mut ScreenFrames, data: &[u8]| {
+            app.handle().set_data(data).unwrap();
+            app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+            voice_over(app.accessibility()).filter(|(_, _, press)| *press).map(|(i, _, _)| app.reader_key(i).into_owned()).collect::<Vec<_>>()
+        };
+        let original = draw(&mut app, first);
+        let press = app.accessibility()[0].activate.clone();
+        assert_eq!(draw(&mut app, first), original);
+        assert_eq!(draw(&mut app, br#"{"rows":[{"key":"b"},{"key":"a"}]}"#), [original[1].clone(), original[0].clone()]);
+        let replaced = draw(&mut app, br#"{"rows":[{"key":"b"},{"key":"c"}]}"#);
+        assert!(!replaced.contains(&original[0]));
+        press();
+        assert!(!draw(&mut app, first).contains(&original[0]));
+    }
+
+    #[test]
     fn voice_over_reads_the_linked_name_once_and_cannot_press_the_picture() {
         let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
         let ir = br#"{"version":7,"root":[
@@ -148,7 +171,7 @@ mod tests {
         ]}"#;
         let mut screen = ScreenFrames::from_ir(inuit::Host::new(font.to_vec(), 0).unwrap(), ir.to_vec(), br#"{"q":"1"}"#).unwrap();
         screen.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
-        let elements = voice_over(screen.accessibility()).map(|(c, press)| (c.role, c.name.as_str(), press)).collect::<Vec<_>>();
+        let elements = voice_over(screen.accessibility()).map(|(_, c, press)| (c.role, c.name.as_str(), press)).collect::<Vec<_>>();
         assert_eq!(elements, [(Role::Image, "Fox", false), (Role::Input, "Count", true)]);
         let controls = screen.accessibility();
         assert_eq!(speech(&controls[1]), ("Fox".into(), None, None));

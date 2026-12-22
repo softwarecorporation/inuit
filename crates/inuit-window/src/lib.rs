@@ -184,6 +184,12 @@ pub trait Frames {
         &[]
     }
 
+    /// Identity of a control in the current accessibility slice. Wrappers
+    /// should forward this with `accessibility` when paths name list slots.
+    fn reader_key(&self, index: usize) -> std::borrow::Cow<'_, str> {
+        self.accessibility()[index].path.as_str().into()
+    }
+
     /// Connect a native keyboard before it starts delivering input. A wrapper
     /// around another screen should forward this call along with `frame`.
     /// The keyboard consumes the flag once, before interpreting a key down.

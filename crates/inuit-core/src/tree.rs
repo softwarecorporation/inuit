@@ -408,6 +408,15 @@ pub struct Semantics<'a> {
     pub labelled_by: u32,
 }
 
+/// The list addresses enclosing a reader control, innermost first. The
+/// template location distinguishes controls even when they share an id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row<'a> {
+    pub index: usize,
+    pub template: &'a [u32],
+    pub items: &'a [(&'a str, usize)],
+}
+
 /// One node of a screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Node<'a> {

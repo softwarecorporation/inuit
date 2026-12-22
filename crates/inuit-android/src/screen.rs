@@ -227,9 +227,10 @@ impl Kept {
             .iter()
             .enumerate()
             .filter(|(at, control)| !matches!(control.role, Role::Text | Role::Image) || !belongs(all, *at))
-            .map(|(_, control)| {
+            .map(|(index, control)| {
                 serde_json::json!({
                     "path": control.path,
+                    "readerKey": self.frames.reader_key(index),
                     "role": inuit::role_name(control.role),
                     "semanticRole": control.semantics.role,
                     "required": control.semantics.required,
@@ -246,18 +247,20 @@ impl Kept {
         serde_json::to_string(&controls).unwrap_or_else(|_| "[]".to_owned())
     }
 
-    /// Activates the button or the input whose path is `path`: the next frame
+    /// Activates a button or input by its reader key. A positional path is
+    /// not a handle for a loop item. The next frame
     /// presses it, as a tap on it does. Returns false when the last drawing has
     /// no control there that can be pressed, because it is gone or disabled: an
     /// element the screen reader keeps from an earlier frame then presses
     /// nothing. The action is always the one of the last drawing, never the one
     /// of an earlier frame.
     pub fn activate(&self, path: &str) -> bool {
-        let Some(control) = self
+        let Some((_, control)) = self
             .frames
             .accessibility()
             .iter()
-            .find(|control| control.path == path && !control.disabled && matches!(control.role, inuit_core::tree::Role::Button | inuit_core::tree::Role::Input))
+            .enumerate()
+            .find(|(i, control)| !control.disabled && matches!(control.role, Role::Button | Role::Input) && self.frames.reader_key(*i) == path)
         else {
             return false;
         };
@@ -395,7 +398,7 @@ impl Screen {
         self.kept.controls()
     }
 
-    /// Activates the button or the input whose path is given, as
+    /// Activates the button or the input whose reader key is given, as
     /// [`Kept::activate`] does.
     pub fn activate(&self, path: &str) -> bool {
         self.kept.activate(path)
@@ -582,6 +585,37 @@ mod tests {
         screen.kept.push(Input::PressUp(32., 32.));
         assert!(screen.frame());
         assert_eq!(taps.get(), 1);
+    }
+
+    #[test]
+    fn talkback_rejects_a_retired_child_even_at_the_same_path() {
+        let mut window = ANativeWindow::default();
+        let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemBody":[
+            {"kind":"button","label":"Open","onClick":"open"}]}]}"#;
+        let lines = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = lines.clone();
+        let mut screen = crate::capi::attach(&raw mut window, 1., ir, Some(&crate::tests::fonts()), move |line| {
+            log.borrow_mut().push(serde_json::from_str::<serde_json::Value>(line).unwrap());
+        }).unwrap();
+        let draw = |screen: &mut Screen, rows: &[u8]| {
+            screen.set_data(rows).unwrap();
+            assert!(screen.frame());
+            serde_json::from_str::<serde_json::Value>(&screen.controls()).unwrap()
+        };
+        let a = draw(&mut screen, br#"{"rows":[{"id":1},{"id":2}]}"#);
+        let old = a[0]["readerKey"].as_str().unwrap();
+        assert!(!screen.activate("screen/rows[0]"));
+        let b = draw(&mut screen, br#"{"rows":[{"id":2},{"id":1}]}"#);
+        assert_eq!(b[1]["readerKey"], old);
+        assert!(screen.activate(old));
+        assert!(screen.frame());
+        assert_eq!(lines.borrow()[0]["path"], "screen/rows[1]");
+        let c = draw(&mut screen, br#"{"rows":[{"id":2},{"id":3}]}"#);
+        assert_eq!(c[1]["path"], b[1]["path"]);
+        assert!(!screen.activate(old));
+        assert!(screen.activate(c[1]["readerKey"].as_str().unwrap()));
+        assert!(screen.frame());
+        assert_eq!(lines.borrow().len(), 2);
     }
 
     #[test]

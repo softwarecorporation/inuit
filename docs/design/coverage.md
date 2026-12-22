@@ -6,7 +6,7 @@
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 95 | 39 | 8 | 0 |
+| Inuit | 96 | 39 | 7 | 0 |
 | [Rune](../research/rune.md?plain=1#L1) | 42 | 61 | 5 | 34 |
 | [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 115 |
 | [GPUI](../research/gpui.md?plain=1#L3) | 33 | 55 | 9 | 45 |
@@ -91,7 +91,7 @@ The [host](#L10) and [guest](../../crates/inuit-abi/src/lib.rs#L804-L832) handle
 
 On main, [placeholder colour](#F50) and [disabled ancestors](#I12) reach the screen. The guest [rejects infinite dimensions before parsing](#W18), and [`inuit_key`](#I13) handles [shortcuts, capture and editing](../../crates/inuit-abi/tests/keys.rs#L108-L185). The [Inauguration sources](../../inaug/) include [shrink](../../inaug/shrink.in) and [springs](../../inaug/spring.in). [Layout can still call Rust](../../crates/inuit-layout/src/lib.rs#L453-L465). A passing fallback test does not prove that the Inauguration implementation ran.
 
-**Control identity remains open.** [A5](#A5): UIKit reuses an element when path and name match. [Loop paths include positions](#F19), so replacing an item with another of the same name can redirect a retained action. [L15](#L15) now has a regression case: at 108 points the sibling shrinks while “Approval” keeps its width unless clamped. [Crepus defaults to shrink](../../crates/inuit-core/src/lower.rs#L1537-L1541); bare View IR opts in. The exact GPUI and Rune row remains unknown.
+**A list position cannot identify a control.** [A5](#A5): [Loop paths include positions](#F19). A [reader action](phones.md#what-a-screen-reader-reads) follows a unique item key across a reorder and retires on replacement. If keys are missing or ambiguous, a data change retires the action. [L15](#L15) has a separate regression case: at 108 points the sibling shrinks while the label keeps its width unless clamped. [Crepus defaults to shrink](../../crates/inuit-core/src/lower.rs#L1593-L1597); bare View IR opts in. The exact GPUI and Rune row remains unknown.
 
 ### Reproduce the comparison
 
@@ -346,7 +346,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="A2"></a>A2 · Invoke a control by its current identity | [S](../../crates/inuit/tests/accessibility.rs#L184) | [S](../research/rune.md?plain=1#L113) | [P](../research/masonry.md?plain=1#L242) | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/window.rs#L7887-L7908) | ? | ? | ? | ? | [P](../research/vercel-ui.md?plain=1#L143) |
 | <a id="A3"></a>A3 · AppKit roles, labels, values, ranges and required state; invalid and step in help. Other desktop bridges pending | [P](../../crates/inuit-window/tests/panel/appkit.rs#L75) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-a11y/src/macos/text_tests.rs#L71-L144) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_platform_macos/src/window.rs#L2726-L2757) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L179) | ? |
 | <a id="A4"></a>A4 · View IR image descriptions from `alt`; decorative images omitted | [S](../../crates/inuit/tests/accessibility.rs#L12) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/el/pills/inline_image_tests.rs#L135-L172) | ? | ? | ? | ? | ? | ? | ? |
-| <a id="A5"></a>A5 · Distinguish a replacement row with the same name and path after a list update | [M](../../crates/inuit-ios/src/view.rs#L772-L773) | ? | ? | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L136-L139) | ? |
+| <a id="A5"></a>A5 · Distinguish a replacement row with the same name and path after a list update | [S](../../crates/inuit/tests/accessibility.rs#L68-L119) | ? | ? | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L136-L139) | ? |
 
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -651,7 +651,7 @@ This list orders open rows by consumer impact. The numbered cases below are acce
 
 | Priority | Open Inuit rows | First proof to collect |
 |---|---|---|
-| P0 Atlas | `A5` `I9` `A3` `W3` `W4` | Replace and reorder identical labels, then compose and cancel an edit across suspend and resume on real phones. |
+| P0 Phones | `I9` `A3` `W3` `W4` | Compose and cancel an edit across suspend and resume on real phones. |
 | P0 Space | `W10` `D9` `L4` `F14` | Boot and replay a mixed-direction paragraph through the compositor with caller-owned storage and an undersized buffer. |
 | P0 Desktop | `W5` `W6` | Replay a composed edit and a scale change on native Wayland, X11 and Win32 with physical GPUs. |
 | P0 Evidence | `T1` `T2` `T3` | Identify linked Inauguration stages and compare both consumers with Rust before timing matching scenes. |

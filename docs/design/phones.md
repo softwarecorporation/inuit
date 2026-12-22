@@ -230,13 +230,22 @@ accessibility of AppKit with the same controls.
 
 A text inside a button or an input is not listed: the name of the control joins
 the text inside it, and an element of its own would take the touch from the
-control, where pressing it would do nothing. An element stays while the screen
-draws a control at the same path with the same name, and it presses the control
-as the screen has it now. A control that is gone, or one whose place now holds
-a control with another name, takes its element with it, so an element that a
-screen reader still holds presses nothing. A path is all a control is known by:
-one with another name at the same path is taken for a replacement, and one with
-the same name is not.
+control, where pressing it would do nothing. Outside a loop a control keeps its
+element by path and name. Inside `forEach`, a path names a position. The phone
+instead keeps an opaque reader key for the same template control, name and
+action in the same item. Each enclosing list must identify its item by a unique
+`id`, or `key` if there is no usable `id` (nonempty string or integer, with
+types kept distinct). The application must not reuse a key for a different item.
+Missing or duplicate keys keep their elements on unchanged redraws only.
+When the data changes, those elements retire. An action queued before the
+update checks its reader key against the new frame, so a moved row reports
+its current path and a retired action does nothing.
+
+`ScreenFrames` keeps the numbers privately. Wrappers that forward
+`Frames::accessibility` should also forward `Frames::reader_key` with the same
+slice index. Its default uses the path. A direct text edit preserves list order
+and events. Unless the edit changes a bound `id` or `key`, the host rechecks
+only invalidated names and retires ambiguous actions without rebuilding keys.
 
 Both views use the names the screen supplies, including the alternative text
 of an image and the label linked to a field. A linked label is read with the
@@ -266,19 +275,19 @@ for the screen reader too: they are read but cannot be activated.
   when a control appears or goes away, and it is told to move to a control that
   the focus comes to. It is told nothing after a frame that changed neither.
 - **On Android** the view has one virtual child for each control, which keeps
-  its number while the screen draws a control with the same path and the same
+  its number while the screen draws a control with the same reader key and
   name. Android reads a named image as an image, a button as a button and an
   input as an edit box with its value. A more specific role can identify a
   switch, a checkbox or a number picker. The view reports invalid fields and,
   from Android 11, marks required fields in their state description.
   In touch exploration the finger hovers over a child to hear it, and a double
   tap presses the child that has the accessibility focus. Pressing activates
-  the control of the last drawing at the path of the child; a control that is
+  the control of the last drawing with the child's reader key; a control that is
   gone or disabled is not activated. The screen reader is told when the
   controls change, and nothing is sent while no screen reader runs. The Kotlin
   view reaches the controls through two functions of its own layer, which are
   not in the header: one returns the controls of the last drawing as JSON, and
-  one activates the control whose path is given.
+  one activates the control by `readerKey`. The public `path` is unchanged.
 
 ## How fonts are found
 
