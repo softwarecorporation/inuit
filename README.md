@@ -540,7 +540,8 @@ Four ideas from the studies guide the next changes:
 
 The [language benchmark](docs/benchmarks/languages.md) compares Inauguration
 and Zig with Rust on Inuit’s work, from reading the companion data to painting
-the screen. It checks results before reporting times. [Inuit in Inauguration](docs/design/inauguration.md)
+the screen. It disables native ports in the Rust reference and checks results
+before reporting times. [Inuit in Inauguration](docs/design/inauguration.md)
 explains how the benchmark passes 32-bit floats in memory.
 
 ## Where the Inauguration code lives

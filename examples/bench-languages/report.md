@@ -60,9 +60,11 @@ Below a one-minute load average of 10 the default is 12 rounds at 100%:
 100 frames per paint or layout. Under load the script limits the run to
 three rounds at 1%. To repeat this size append `{rounds} {percent}` (rounds and percent).
 
-On an Apple Silicon Mac with the Cargo dependencies cached, put the `in`
-binary from Inauguration `0ed6b598` first on `PATH` for this command only.
-Set `IN_REVISION=0ed6b598` to record the revision alongside the version.
+On an Apple Silicon Mac with the Cargo dependencies cached, use an `in`
+compiler with `f64_from_bits` and `to_bits` for spring samples. Set
+`IN_REVISION` to record its revision alongside the version. The driver
+builds the Rust reference with `INUIT_INAUGURATION=off` so it cannot call
+the engine's native ports. The Inauguration column links separate libraries.
 `IN` and `ZIG` override the compiler paths.
 Use `--extract` to regenerate the frozen inputs before a run. The driver
 rotates which language starts each round for each workload. It prints

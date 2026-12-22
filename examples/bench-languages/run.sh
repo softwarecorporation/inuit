@@ -31,6 +31,8 @@ for part in edit data springs paint layout; do
 done
 build "$zig" build-obj bench.zig -O ReleaseFast -fllvm -mcpu=native -j2 -femit-bin="$BENCH_NATIVE/bench.o"
 export RUSTFLAGS='-C target-cpu=native'
+# Keep the Rust reference independent of the .in ports linked above.
+export INUIT_INAUGURATION=off
 # b77db352 resolves calls within each object by offset, without relocations.
 # Removing or folding a helper would leave those branches pointing elsewhere.
 build cargo rustc --locked --offline --release -j 2 --bin bench-languages -- \

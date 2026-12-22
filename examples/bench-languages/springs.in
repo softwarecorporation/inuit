@@ -1,20 +1,14 @@
-// At b77db352 the Mach-O writer emits these declarations as identity
-// functions (x0 in, x0 out). Both types use the same register. This is
-// specific to that backend, not a portable C floating-point interface.
-extern c fn as_double(bits: Int) -> Float;
-extern c fn as_bits(x: Float) -> Int;
-
 // Counts here are nonnegative and smaller than 1024. Shift out the
 // fractional bits, or encode a count as the low bits of 2^52 + count.
 fn truncate_count(x: Float) -> Int {
-  let bits = as_bits(x);
+  let bits = x.to_bits();
   let exponent = bits >> 52;
   if exponent < 1023 { return 0; }
   return ((bits & 4503599627370495) + 4503599627370496) >> (1075 - exponent);
 }
 
 fn double_count(n: Int) -> Float {
-  return as_double((1075 << 52) + n) - 4503599627370496.0;
+  return f64_from_bits((1075 << 52) + n) - 4503599627370496.0;
 }
 
 fn decay(x: Float) -> Float {
@@ -27,18 +21,18 @@ fn decay(x: Float) -> Float {
     sum = 1.0 + r * sum / i;
     i = i - 1.0;
   }
-  return as_double((1023 - n) << 52) * sum;
+  return f64_from_bits((1023 - n) << 52) * sum;
 }
 
 // All samples are in flight, outside the repeated-root series threshold.
 fn sample_spring(p: Int, time: Float, dst: Int) -> void {
-  let target: Float = as_double(load64(p + 16));
-  let x: Float = as_double(load64(p)) - target;
-  let v: Float = as_double(load64(p + 8));
-  let k: Float = as_double(load64(p + 24));
-  let a: Float = as_double(load64(p + 32));
-  let b: Float = as_double(load64(p + 40));
-  let t: Float = time - as_double(load64(p + 56));
+  let target: Float = f64_from_bits(load64(p + 16));
+  let x: Float = f64_from_bits(load64(p)) - target;
+  let v: Float = f64_from_bits(load64(p + 8));
+  let k: Float = f64_from_bits(load64(p + 24));
+  let a: Float = f64_from_bits(load64(p + 32));
+  let b: Float = f64_from_bits(load64(p + 40));
+  let t: Float = time - f64_from_bits(load64(p + 56));
   let c: Float = 0.0;
   let s: Float = 0.0;
   if b == 0.0 {
@@ -82,8 +76,8 @@ fn sample_spring(p: Int, time: Float, dst: Int) -> void {
     s = e * s / b;
   }
   let d: Float = a * s;
-  let value = as_bits(target + (c + d) * x + s * v);
-  let velocity = as_bits((c - d) * v - k * s * x);
+  let value = (target + (c + d) * x + s * v).to_bits();
+  let velocity = ((c - d) * v - k * s * x).to_bits();
   store64(dst, value);
   store64(dst + 8, velocity);
   return;
@@ -92,7 +86,7 @@ fn sample_spring(p: Int, time: Float, dst: Int) -> void {
 fn in_springs(segments: Int, times: Int, count: Int, dst: Int) -> void {
   let i: Int = 0;
   while i < count {
-    let time: Float = as_double(load64(times + i * 8));
+    let time: Float = f64_from_bits(load64(times + i * 8));
     let j: Int = 0;
     while j < 1000 {
       sample_spring(segments + j * 64, time, dst + (i * 1000 + j) * 16);
