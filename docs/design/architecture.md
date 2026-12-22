@@ -778,7 +778,7 @@ The same list feeds three backends.
 | --- | --- | --- |
 | The processor, `inuit-soft` | Everywhere, and alone in Space's guest | Built and tested |
 | Metal | macOS, iOS and Mac Catalyst | Built, shown in a window on macOS and in a view of a host app on Mac Catalyst |
-| Vulkan | Linux and Windows cross-checked, macOS tested with MoltenVK, Android | Offscreen with feature `vulkan`. On Android the same shader presents on the surface of a window, shown in a host app on the Android emulator |
+| Vulkan | Linux, Windows, Android and macOS through MoltenVK | Linux copies offscreen pixels to the window. Win32 and Android can present through a swapchain. Physical device trials remain open. |
 
 [`vulkan::Renderer`](../../crates/inuit-gpu/src/vulkan.rs) calls Vulkan through
 `ash`. One compute invocation owns one pixel and walks the 64-byte records in
@@ -816,8 +816,10 @@ abstractions as possible. Inuit follows that rule in this order.
 - On macOS and iOS it calls Metal directly and presents through a Metal layer.
 - The window on macOS is made with AppKit directly. No window library sits
   between Inuit and the system.
-- On Linux and Windows Vulkan draws to memory. The [Linux display design](linux-display.md)
-  uses Wayland or X11 for windows and DRM/KMS when the caller owns the display.
+- On [Linux](linux-display.md), Wayland and X11 receive pixels from Vulkan
+  or the software painter. Direct DRM/KMS scanout remains separate work.
+- On [Windows](windows-display.md), Win32 tries a Vulkan swapchain first,
+  then offscreen Vulkan or software through a bitmap.
 - On Android it calls Vulkan directly. The same compute shader draws the
   records into a storage buffer, and a copy presents the pixels through a
   swapchain on the surface of a window.
@@ -1031,7 +1033,7 @@ with sorted keys and a new `id` for each change.
 3. **Draw on Linux and Windows with Vulkan**, and on a screen without a
    compositor through DRM and KMS. The offscreen backend and the tested
    [flip sequence](../../crates/inuit-gpu/src/kms.rs) exist. Native driver
-   tests, Linux host calls and actual scanout remain.
+   tests, DRM/KMS host calls and actual scanout remain.
 4. **Reach phones.** The same screen on iOS and Android, with the platform's
    own font service beside Inuit's own. A program on a phone reaches Inuit in
    its own language, directly with Objective-C, Objective-C++ or Kotlin, or

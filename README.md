@@ -408,10 +408,11 @@ paint and presentation. The shortest time fell from **264 to 23 µs** on
 the companion and **48 to 17 µs** on the panel (`5c5061f` and `95f40c1` in the
 history). Structural changes still read the documents again.
 
-**One changed label in 320 rows.** Rebinding a plain string in `.in` cut
-median frame submission from 1,501 to 737 µs on the Mac. Rune took 318 µs
-and GPUI 3,179 µs. The [matched runs](docs/benchmarks/renderers.md#one-label-in-320-rows)
-exclude screenshots, which added 82 MiB to Inuit's peak memory footprint.
+**One changed label in 320 rows.** On the M5 Pro, Inuit took **240 µs**
+to submit an edit, Rune 315 µs and GPUI 2,618 µs. Inuit reuses repeated
+clips and skips rows it knows still draw nothing. Peak footprint was
+102.0, 104.3 and 123.6 MiB respectively. The [five runs](docs/benchmarks/renderers.md#reuse-empty-rows-and-repeated-clips)
+exclude screenshots and display wait. Text rendering differs across engines.
 The [coverage matrix](docs/design/coverage.md) tracks behavior separately.
 
 **Scrolling still redraws the rows.** Moving a 320-row companion list by
@@ -457,7 +458,7 @@ frame on a screen, animation and memory in a guest. All of it is kept under
 
 | Renderer | What Inuit takes from it | Where it is in Inuit |
 | --- | --- | --- |
-| [Core Animation](docs/research/core-animation.md) and [Rune](docs/research/animation.md) | A spring keeps the target separate from the value on screen and carries speed through a change of target. | [`inuit-anim`](docs/design/animation.md), not yet connected to nodes |
+| [Core Animation](docs/research/core-animation.md) and [Rune](docs/research/animation.md) | A spring keeps the target separate from the value on screen and carries speed through a change of target. | [Keyed translation](docs/design/animation.md) in `inuit-layout` samples `inuit-anim` for drawing and taps. |
 | [Rune](docs/research/rune.md) | Every visible thing is one plain record in a flat list. One shader draws the list, and a painter on the processor reads the same list. | `inuit-scene`, `inuit-soft`, `inuit-gpu` |
 | [GPUI](docs/research/gpui.md) | Each effect is a short formula evaluated for every pixel, the same on a graphics processor and on the processor. | `distance` and `coverage` in the painter, and the same two in the shader |
 | [Halcyon](docs/research/halcyon.md) | The renderer reads only a list built on the processor, and the list holds no handle to a graphics processor. | `inuit_scene::build` |
@@ -484,10 +485,10 @@ The best parts not taken yet are these, in the order they matter:
    keeps tiles and Core Animation keeps a rasterized layer. The
    [WebRender study](docs/research/webrender.md) shows how tiles are reused
    while a list scrolls.
-3. **Bind a motion to a property of a node**, as Core Animation does, so that
-   an animation keeps time when the program stalls. The springs exist in
-   [`inuit-anim`](docs/design/animation.md), and no property of a node uses
-   one yet.
+3. **Schedule motion in the window loop.** The caller can already
+   [translate a keyed subtree](docs/design/animation.md) on its own clock.
+   The window still needs to supply predicted display times and confirm
+   which frame reached the screen.
 4. **Present through a test, a commit and the event of a page flip**, as the
    [study of the kernel's display calls](docs/research/linux-drm-compositors.md)
    describes, where Inuit meets a screen without a compositor.

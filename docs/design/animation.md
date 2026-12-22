@@ -33,11 +33,40 @@ one clock, real or scripted.
    `any_running(display_time)?` is true or the screen has other changes.
    Reclaim removed keys only when the new tree has been accepted.
 
-These are steps for a host. **No node property is connected yet**, so adding
-the crate alone moves nothing. Samples do not change the store: predicting
+Samples do not change the store: predicting
 a future frame does not prevent an earlier tap. Only the latest segment of
 each slot survives. Reads before its start, missing indices, invalid times,
 nonfinite results and unsupported spring parameters return `Error`.
+
+## Translate a keyed subtree without measuring it again
+
+[`inuit_layout::motion::present`](../../crates/inuit-layout/src/motion.rs)
+binds two slots to a full `Node::path`. Use stable IDs along the path. For
+example, with a two-slot `store` starting at zero:
+
+```rust
+let row = Translation { path: "screen/port/row", x: 0, y: 1 };
+store.set_target(row.x, 64., Spring::duration(1., 0.)?, now)?;
+let next = present(&screen, &base, &store, &[row], display_time, &mut scratch)?;
+```
+
+Always sample from the original `base`. Give `next` to `inuit_scene::build`.
+Keep the displayed screen and layout together until the new frame is accepted,
+then use that pair for input. `Layout::hit_pressable` handles rectangular
+controls. Use the scene's `local_hit` for transformed or rounded input as
+in `Frame::hit`. The window loop does not yet schedule or confirm these frames.
+
+[`motion.in`](../../inaug/motion.in) adds matching translations in device pixels
+to the inherited offset. A moving clip travels with its subtree, while a fixed
+parent still clips moving children. Missing paths have no effect. The caller
+owns slot reuse and can stop both axes immediately with a zero duration, even
+when the target is unchanged. The [render and tap tests](../../crates/inuit-soft/tests/motion.rs)
+exercise this switch during a reversal.
+
+With no bindings, `present` returns the base without using scratch. Otherwise the caller
+lends one `LayoutNode` copy and two `f32` offsets per node, plus four machine
+words per binding and alignment. Each node scans the sampled bindings. Scratch
+exhaustion returns `MotionError::Full` without changing the displayed frame.
 
 ## The start and the elapsed time determine the answer
 

@@ -436,6 +436,7 @@ dependencies = [
 name = "inuit-layout"
 version = "0.1.0"
 dependencies = [
+ "inuit-anim",
  "inuit-core",
  "inuit-inaug",
  "inuit-text",

@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+inuit-anim = { path = "../inuit-anim" }
 inuit-core = { path = "../inuit-core" }
 inuit-text = { path = "../inuit-text" }
 # The layout reads the classes of a gap and uses its small helpers through

@@ -50,6 +50,7 @@ use inuit_core::math::Rect;
 use inuit_text::{Cell, TextLayout, TextMeasurer};
 
 mod grid;
+pub mod motion;
 
 /// A size the caller has fixed, or one the content decides.
 #[derive(Clone, Copy, Debug, PartialEq)]
