@@ -72,9 +72,9 @@ fn plain_directional_controls_follow_line_breaks_without_moving_marks() {
     let style = Style { font_size: 20., line_height: Some(24.), ..Style::plain_text(1.) };
     let mut bytes = [0; 8192];
     let scratch = &mut Scratch::new(&mut bytes);
-    let text = "x\n\u{2068}e\u{301}\u{2069}z";
+    let text = "x\n\u{2068}q\u{301}\u{2069}z";
     let laid = SingleFace(&face).measure_styled(text, &style, 12., scratch).unwrap();
-    let expected = SingleFace(&face).measure_styled("x\ne\u{301}z", &style, 12., scratch).unwrap();
+    let expected = SingleFace(&face).measure_styled("x\nq\u{301}z", &style, 12., scratch).unwrap();
     assert_eq!(laid, expected);
     let cells = plain_cells(&face, text, &style, 12., scratch).unwrap();
     let [_, _, open, _, _, close, z] = cells else { panic!("{cells:?}") };
@@ -89,9 +89,9 @@ fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
     let face = Face::new(mono, 0, 400).unwrap();
     let mut bytes = [0; 8192];
     let mut scratch = Scratch::new(&mut bytes);
-    // Geist Mono's 1000-unit em: acute (258,530) meets e (303,528);
-    // dieresis (300,530) meets A (300,710). Font y increases upwards.
-    for (text, dx, dy) in [("abce\u{301}z", 0.9, 0.04), ("abcA\u{308}z", 0., -3.6)] {
+    // Geist Mono's 1000-unit em: acute (258,530) meets q (300,530);
+    // dieresis (300,530) meets Q (300,710). Font y increases upwards.
+    for (text, dx, dy) in [("abcq\u{301}z", 0.84, 0.), ("abcQ\u{308}z", 0., -3.6)] {
         let laid = SingleFace(&face).measure_styled(text, &Style { font_size: 20., ..Style::plain_text(1.) }, 36., &mut scratch).unwrap();
         let [_, _, _, base, mark, next] = laid.glyphs else { panic!("{:?}", laid.glyphs) };
         assert_eq!((laid.lines, base.x, next.x), (2, 0., 12.));
@@ -101,7 +101,7 @@ fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
 }
 
 #[test]
-fn plain_subset_composes_missing_accents_at_original_byte_offsets() {
+fn plain_composes_at_original_byte_offsets_with_or_without_the_mark_glyph() {
     // Limit the font's format 6 cmap to Latin-1, like a guest font subset.
     let original = font();
     let mut bytes = FONT.to_vec();
@@ -114,6 +114,20 @@ fn plain_subset_composes_missing_accents_at_original_byte_offsets() {
     }
     let face = Face::new(&bytes, 0, 400).unwrap();
     assert_eq!(face.glyph('\u{301}'), 0);
+    assert_ne!(original.glyph('\u{301}'), 0);
+    // Ā is outside the subset. Keep A in the primary face and fall back for the mark.
+    let mut storage = [0; 4096];
+    let laid = plain_lines(&face, core::slice::from_ref(&original), "A\u{304}", 16., 0., 96., None, 0,
+        &mut Scratch::new(&mut storage)).unwrap();
+    let [base, mark] = laid.glyphs else { panic!("{:?}", laid.glyphs) };
+    assert_eq!((base.glyph, base.fallback), (face.glyph('A'), 0));
+    assert_eq!((mark.glyph, mark.fallback), (original.glyph('\u{304}'), 1));
+    for face in [original, face] {
+        check_composed_offsets(face);
+    }
+}
+
+fn check_composed_offsets(face: Face<'_>) {
     assert_ne!(face.glyph('é'), 0);
     let text = "aae\u{301}b";
     let style = Style { font_size: 16., letter_spacing: 1., ..Style::plain_text(1.) };
@@ -153,6 +167,7 @@ fn missing_nonspacing_marks_do_not_advance_field_cells() {
 fn plain_stacks_match_shaped_ink() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     for (text, room) in [
+        ("e\u{301}\u{300}\u{308}z", 100.),
         ("q\u{301}\u{300}\u{308}z", 100.),
         ("q\u{301}\u{300}", 8.), // The base alone exceeds the available width.
         ("abcq\u{323}\u{323}z", 36.),
@@ -195,7 +210,7 @@ fn plain_cells_fit_a_compact_replay_and_clamping_keeps_only_visible_cells() {
     let count = text.chars().count();
     let mut bytes = vec![0xa5; (size_of::<Cell>() + 12) * count];
     let cells = plain_cells(&face, &text, &style, 80., &mut Scratch::new(&mut bytes)).unwrap();
-    assert_eq!(cells.len(), count);
+    assert_eq!(cells.len(), "Café\tword/word é\n".chars().count() * 128);
     // A clamp beyond the last line takes the visible-only path with no truncation.
     let mut reference = vec![0; 256 * 1024];
     let unclipped = Style { line_clamp: u32::MAX, ..style };

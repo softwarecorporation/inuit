@@ -756,8 +756,8 @@ with the selected glyphs. They use the font's [Hebrew anchors](crates/inuit-abi/
 for vowel points and dots, but do not substitute alternate letters or ligatures.
 Mixed scripts still use source order. Space places zero-advance
 marks using the font's mark-to-base and adjacent mark-to-mark anchors.
-If a subset lacks the accent but has `é`, Space draws `e` plus a combining
-acute as `é`. [Selection and inline colours](crates/inuit-abi/tests/cache.rs)
+Space draws `e` plus a combining acute as `é` when the font has that glyph,
+even if it also has a separate accent. [Selection and inline colours](crates/inuit-abi/tests/cache.rs)
 still use the original byte offsets, even after directional controls.
 Other missing nonspacing marks add no width. A mark stays with its base
 even when the base alone exceeds the row.

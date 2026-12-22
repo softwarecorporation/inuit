@@ -5,6 +5,22 @@ const SELECTED: &[u8] = include_bytes!("../../../examples/keycap/selected.json")
 
 #[test]
 fn guest_recolors_adjacent_expr_parts_when_only_the_boundary_moves() {
+    let original = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = inuit_text::Face::new(original, 0, 400).unwrap();
+    assert_ne!(face.glyph('\u{301}'), 0);
+    check_inline_colours(original);
+    // Keep Latin-1 glyphs but omit combining marks, as in Space's subset.
+    let mut font = original.to_vec();
+    let cmap = original[12..].chunks_exact(16).find(|entry| &entry[..4] == b"cmap").unwrap();
+    let offset = u32::from_be_bytes(cmap[8..12].try_into().unwrap()) as usize;
+    let header = [0, 1, 3, 1, 0, 12, 6, 522, 0, 0, 256];
+    for (out, value) in font[offset..].chunks_exact_mut(2).zip(header.into_iter().chain((0..=255u8).map(|c| face.glyph(c.into())))) {
+        out.copy_from_slice(&value.to_be_bytes());
+    }
+    check_inline_colours(&font);
+}
+
+fn check_inline_colours(font: &[u8]) {
     let runs = br##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"width":80,"height":32,"backgroundColor":"#000000"},"children":[{"kind":"text","style":{"fontSize":16,"foregroundColor":"#ffffff"},"parts":[{"kind":"expr","value":"a"},{"kind":"expr","value":"b","style":{"fontSize":31,"fontWeight":700,"foregroundColor":"#ff0000"}}]}]}]}"##;
     let plain = r##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"width":80,"height":32,"backgroundColor":"#000000"},"children":[{"kind":"text","content":"A é B","style":{"fontSize":16,"foregroundColor":"#ffffff"}}]}]}"##.as_bytes();
     let contexts = [
@@ -16,19 +32,10 @@ fn guest_recolors_adjacent_expr_parts_when_only_the_boundary_moves() {
         (br#"{"a":"A \u200f","b":"\u00e9 B"}"#.as_slice(), 1),
         (br#"{"a":"A e\u0301 ","b":"B"}"#.as_slice(), 2),
         (br#"{"a":"A ","b":"e\u0301 B"}"#.as_slice(), 1),
+        (br#"{"a":"A e","b":"\u0301 B"}"#.as_slice(), 2),
         (br#"{"a":"A e\u0301 ","b":"B"}"#.as_slice(), 2),
     ];
     let context = contexts[0].0;
-    // Keep Latin-1 glyphs but omit combining marks, as in Space's subset.
-    let original = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
-    let face = inuit_text::Face::new(original, 0, 400).unwrap();
-    let mut font = original.to_vec();
-    let cmap = original[12..].chunks_exact(16).find(|entry| &entry[..4] == b"cmap").unwrap();
-    let offset = u32::from_be_bytes(cmap[8..12].try_into().unwrap()) as usize;
-    let header = [0, 1, 3, 1, 0, 12, 6, 522, 0, 0, 256];
-    for (out, value) in font[offset..].chunks_exact_mut(2).zip(header.into_iter().chain((0..=255u8).map(|c| face.glyph(c.into())))) {
-        out.copy_from_slice(&value.to_be_bytes());
-    }
     let mut scratch = vec![0; 1 << 20];
     let mut bytes = vec![0; font.len() + 64 * 1024];
     let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };

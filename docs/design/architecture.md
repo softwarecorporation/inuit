@@ -976,9 +976,9 @@ it needs.
    preceding zero-advance mark's placed origin, then `mark` anchors from the
    original base. Without either pair the mark stays at the pen. Only the ink
    moves. A space, a missing glyph or a change of line or face ends the stack.
-   When a font lacks a combining mark, the plain shaper tries the precomposed
-   glyph for 161 canonical pairs of an ASCII letter and a mark in Latin-1
-   and Latin Extended-A. It leaves the source untouched. Both the line and
+   For 161 canonical pairs of an ASCII letter and a mark in Latin-1 and
+   Latin Extended-A, the plain shaper prefers the primary font's precomposed
+   glyph when available. It leaves the source untouched. Both the line and
    [its cells](../../crates/inuit-text/src/tests.rs) consume the same bytes.
    Inline paint uses those positions so the next glyph keeps its own colour
    even if the boundary between two bindings moves on a cached frame.

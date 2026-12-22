@@ -7,6 +7,52 @@ const SCREEN: &str = include_str!("../../../examples/dark-field/Search.v7.json")
 
 const FONT: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 
+#[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn composed_launcher_ink_matches_the_shaped_host() {
+    use inuit_abi::{RenderCache, inuit_render_cached};
+    let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
+    let font = std::fs::read(path).unwrap();
+    let face = inuit_text::Face::new(&font, 0, 400).unwrap();
+    assert_ne!(face.glyph('\u{301}'), 0);
+    assert_ne!(face.glyph('é'), 0);
+    let mut host = inuit::Host::new(font.clone(), 0).unwrap();
+    let ir = br##"{"version":7,"root":[{"kind":"input","bind":"query","style":{"width":643,"height":16,"padding":0,"fontSize":16,"lineHeight":16,"foregroundColor":"#000000","backgroundColor":"#ffffff","cornerRadius":0}}]}"##;
+    let mut scratch = vec![0; 1 << 20];
+    let mut bytes = vec![0; font.len() + 128 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+    let mut retained = vec![0; 643 * 16 * 4];
+    let mut differences = Vec::new();
+    for (caret, anchor) in [(0, 0), (3, 3), (0, 3), (3, 0)] {
+        let data = serde_json::json!({"query":"e\u{301}","inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string();
+        let frame = host.frame(ir, data.as_bytes(), 643., 16., 1.).unwrap();
+        let [glyph] = frame.layout.nodes[1].text.unwrap().glyphs else { panic!("expected one host glyph") };
+        assert_eq!(glyph.glyph, face.glyph('é'));
+        assert!(inuit::caret_rect(&frame).is_some());
+        let expected = inuit::software(&frame);
+        let mut direct = vec![0; retained.len()];
+        let mut req = RenderRequest {
+            view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
+            context: data.as_ptr(), context_len: data.len() as u32,
+            font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+            width: 643., height: 16., scale: 1., pixels: direct.as_mut_ptr(), stride: 643 * 4,
+            scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+        };
+        let mut report = RenderReport::default();
+        // SAFETY: all buffers are disjoint and the cache and retained pixels survive each call.
+        assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+        req.pixels = retained.as_mut_ptr();
+        for _ in 0..2 {
+            scratch.fill(0xa5);
+            assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+            assert!(direct == retained, "caret={caret} anchor={anchor}");
+        }
+        assert_eq!((cache.measured, cache.rasterized, cache.repainted), (0, 0, 0));
+        differences.push(direct.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(a, b)| a != b).count());
+    }
+    assert_eq!(differences, [0; 4]);
+}
+
 /// Draws the screen, 300 by 80 points at scale 2, with `query` as the text of
 /// the input, and gives the pixels: blue, green and red for each.
 fn draw(query: &str) -> (u32, RenderReport, Vec<u8>) {

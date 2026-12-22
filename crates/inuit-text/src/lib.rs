@@ -719,15 +719,15 @@ fn latin_pair(base: char, mark: char) -> Option<char> {
     pairs.split_once(base)?.1.chars().next()
 }
 
-// Layout and field replay must consume the same original byte ranges. Leave
-// available marks separate for GPOS, including mark-to-mark attachment.
+// Match host composition without changing source byte ranges. Remaining
+// marks still go through GPOS, including mark-to-mark attachment.
 fn plain_chars(face: &Face<'_>, text: &str) -> impl Iterator<Item = (usize, usize, char)> {
     let mut chars = text.char_indices();
     core::iter::from_fn(move || {
         let (start, mut ch) = chars.next()?;
         if ch.is_ascii_alphabetic() && let Some(mark) = chars.as_str().chars().next()
             && let Some(pair) = latin_pair(ch, mark)
-            && face.glyph(mark) == 0 && face.glyph(pair) != 0
+            && face.glyph(pair) != 0
         {
             chars.next();
             ch = pair;
