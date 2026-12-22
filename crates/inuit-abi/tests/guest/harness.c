@@ -161,7 +161,8 @@ static const char *functions[] = {
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
     "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance",
-    "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink", "inuit-spring-sqrt"
+    "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink", "inuit-spring-sqrt",
+    "inuit-scene-offscreen"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -1427,6 +1428,35 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// A rectangle, viewport and effects, followed by two decisions and two
+// intersections. A miss must leave all four output words untouched.
+enum { VIEWPORT = 26 };
+static int viewport_cases(Span object, Span cases, uint32_t count) {
+    Word (*offscreen)(const Word *, const Word *, const Word *) = load(object, functions[VIEWPORT]);
+    Word (*outside)(Word, Word, Word, Word, Word) = load(object, "inuit-scene-outside");
+    Word (*visible)(const Word *, const Word *, const Word *, Word *) = load(object, "inuit-scene-visible");
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word rect[4], view[4], effects[4], expected[12], got[13];
+        memcpy(rect, take(&cases, sizeof rect), sizeof rect);
+        memcpy(view, take(&cases, sizeof view), sizeof view);
+        memcpy(effects, take(&cases, sizeof effects), sizeof effects);
+        memcpy(expected, take(&cases, sizeof expected), sizeof expected);
+        memset(got, 0xff, sizeof got);
+        got[0] = offscreen(rect, view, effects);
+        got[1] = outside(rect[1], rect[3], effects[0], view[1], view[3]);
+        got[2] = visible(rect, view, NULL, got + 3);
+        if (got[7] != UINT64_MAX) fail("clip wrote past its rectangle");
+        got[7] = visible(rect, view, effects, got + 8);
+        if (got[12] != UINT64_MAX) fail("box wrote past its rectangle");
+        if (memcmp(got, expected, sizeof expected) && ++differed <= 4)
+            fprintf(stderr, "viewport case %u differed\n", i + 1);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, VIEWPORT, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1454,6 +1484,7 @@ int main(int argc, char **argv) {
     if (kind == NUMBER) return number_cases(read_file(argv[1]), cases, count);
     if (kind == SHRINK) return shrink_cases(read_file(argv[1]), cases, count);
     if (kind == SPRING) return spring_cases(read_file(argv[1]), cases, count);
+    if (kind == VIEWPORT) return viewport_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

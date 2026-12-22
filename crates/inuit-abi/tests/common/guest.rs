@@ -241,7 +241,7 @@ pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
             .arg(dir.join(output));
         cmd
     };
-    if matches!(port, "math" | "hidden" | "edge") {
+    if matches!(port, "math" | "hidden" | "edge" | "viewport") {
         fs::write(
             dir.join("probe.in"),
             "fn probe(value: f32) -> f32 {\n  return value;\n}\n",

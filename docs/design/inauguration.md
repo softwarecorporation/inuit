@@ -229,7 +229,7 @@ With the compiler installed on this Mac, a call from one function of a
 library to another carries a relocation, as the revision `0ed6b598` was the
 first to write. So the linker may remove a function that nothing uses, and
 every call that remains still ends where it should. A binding declares only
-the functions that Rust calls: 83 of all the functions of the twenty-two files.
+the functions that Rust calls: 86 of all the functions of the twenty-three files.
 Each is declared once, by the binding of its file. With `0.9.322` a call was a
 branch to a fixed distance, and every binding had to name every function of
 its library, or the linker removed a function and the calls around it ended in
@@ -1517,6 +1517,21 @@ their library. The nine helpers are called through `fixed_through`,
 safe method of the binding, which lends the function the words it writes. The
 Rust functions stay as they are, as the measure and as the way when nothing is
 linked.
+
+### Viewport visibility
+
+[`viewport.in`](../../inaug/viewport.in) imports `edge.in` for its float helpers
+and, through it, `math.in` for rectangle intersection. The scene uses the same
+tests when reserving records and when drawing. `inuit-scene-offscreen` expands
+the viewport for focus, overhang and shadow. `inuit-scene-visible` intersects
+an exact clip or a box expanded for its effects. `inuit-scene-outside` checks
+one axis with a font-size allowance for overflowing text and none for a glyph
+mask. Touching an edge alone does not make a glyph visible.
+
+The [Rust comparison](../../crates/inuit-scene/src/viewport.rs) also runs when
+the library is absent or `Way::Rust` is selected. The linked test and guest
+kind 26 share [the same cases](../../crates/inuit-scene/tests/common/viewport.rs),
+including the bits of both intersections. A miss leaves the output untouched.
 
 ### A picture in its box and the rings of a border moved
 

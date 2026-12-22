@@ -1,0 +1,101 @@
+//! Identical inputs for the linked library and the freestanding object.
+#[path = "../../src/viewport.rs"]
+mod rust;
+use inuit_core::math::Rect;
+
+#[derive(Debug)]
+pub struct Case {
+    pub rect: [f32; 4],
+    pub view: [f32; 4],
+    pub effects: [f32; 4],
+}
+
+impl Case {
+    pub fn expected(&self) -> [u64; 12] {
+        let [x, y, w, h] = self.rect;
+        let [left, top, width, height] = self.view;
+        let rect = Rect::new(x, y, w, h);
+        let view = Rect::new(left, top, width, height);
+        let mut words = [u64::MAX; 12];
+        words[0] = rust::offscreen(rect, self.view, self.effects) as u64;
+        words[1] = rust::outside(y, h, self.effects[0], top, height) as u64;
+        for (i, effects) in [(2, None), (7, Some(self.effects))] {
+            let part = rust::visible(rect, view, effects);
+            words[i] = part.is_some() as u64;
+            if let Some(r) = part {
+                words[i + 1..i + 5]
+                    .copy_from_slice(&[r.x, r.y, r.w, r.h].map(|n| u64::from(n.to_bits())));
+            }
+        }
+        words
+    }
+}
+
+pub fn cases() -> impl Iterator<Item = Case> {
+    let view = [3., -5., 64., 32.];
+    // Exact contact and quarter pixels either side, with and without effects.
+    let edges = [
+        [0.; 4],
+        [1.5, 0., 0., 0.],
+        [5., 2., -7., 3.],
+        [16., 4., 2., -15.],
+    ]
+    .into_iter()
+    .flat_map(move |effects| {
+        let [focus, blur, dx, dy]: [f32; 4] = effects;
+        let pad = focus.max(blur + dx.abs().max(dy.abs()));
+        [0., focus, pad, pad + 1.].into_iter().flat_map(move |p| {
+            [-0.25, 0., 0.25].into_iter().flat_map(move |d| {
+                [
+                    [-1. - p + d, 0., 4., 2.],
+                    [67. + p + d, 0., 4., 2.],
+                    [5., -7. - p + d, 4., 2.],
+                    [5., 27. + p + d, 4., 2.],
+                ]
+                .map(|rect| Case {
+                    rect,
+                    view,
+                    effects,
+                })
+            })
+        })
+    });
+    let special = [
+        [0.; 4],
+        [4., 5., -1., 3.],
+        [4., 5., 3., 0.],
+        [5., 6., f32::MAX, f32::MAX],
+        [f32::MAX; 4],
+        [3., -5., 0.125, 0.25],
+    ]
+    .into_iter()
+    .flat_map(move |rect| {
+        [
+            Case {
+                rect,
+                view,
+                effects: [0.; 4],
+            },
+            Case {
+                rect: view,
+                view: rect,
+                effects: [0.; 4],
+            },
+        ]
+    });
+    let mut seed = 47u32;
+    let mut number = move || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 16) as f32 / 257.
+    };
+    edges.chain(special).chain((0..4096).map(move |_| Case {
+        rect: [number() - 128., number() - 128., number(), number()],
+        view: [number() - 128., number() - 128., number(), number()],
+        effects: [
+            number() / 16.,
+            number() / 8.,
+            number() - 128.,
+            number() - 128.,
+        ],
+    }))
+}

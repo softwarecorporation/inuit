@@ -29,6 +29,7 @@ use inuit_text::MaskSource;
 
 mod hidden;
 mod transform;
+mod viewport;
 
 pub use hidden::compact;
 pub use transform::{Map, local_hit, mapping, projected_rect, transformed};
@@ -421,29 +422,48 @@ fn link_lines(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32) 
     })
 }
 
+fn effects(node: &Node<'_>, focus: f32) -> [f32; 4] {
+    node.style.shadow.map_or([focus, 0., 0., 0.], |s| [focus, s.blur, s.offset[0], s.offset[1]])
+}
+
+fn bounds(rect: Rect) -> [f32; 4] {
+    [rect.x, rect.y, rect.w, rect.h]
+}
+
 fn offscreen(node: &Node<'_>, rect: Rect, scale: f32, view: [f32; 4]) -> bool {
     // Include the focus ring, glyph overhang and offset shadow.
-    let pad = (2.0 * FOCUS_WIDTH * scale + 2.0).max(node.style.shadow.map_or(0., |s| {
-        s.blur + s.offset[0].abs().max(s.offset[1].abs())
-    }));
-    rect.right() <= view[0] - pad || rect.bottom() <= view[1] - pad
-        || rect.x >= view[0] + view[2] + pad || rect.y >= view[1] + view[3] + pad
+    let effects = effects(node, 2.0 * FOCUS_WIDTH * scale + 2.0);
+    match inuit_inaug::viewport() {
+        Some(inaug) => inaug.offscreen(bounds(rect), view, effects),
+        None => viewport::offscreen(rect, view, effects),
+    }
+}
+
+fn visible_through(rect: Rect, view: Rect, effects: Option<[f32; 4]>) -> Option<Rect> {
+    match inuit_inaug::viewport() {
+        Some(inaug) => inaug.visible(bounds(rect), bounds(view), effects).map(|[x, y, w, h]| Rect::new(x, y, w, h)),
+        None => viewport::visible(rect, view, effects),
+    }
+}
+
+fn outside(start: f32, size: f32, pad: f32, origin: f32, extent: f32) -> bool {
+    match inuit_inaug::viewport() {
+        Some(inaug) => inaug.outside(start, size, pad, origin, extent),
+        None => viewport::outside(start, size, pad, origin, extent),
+    }
 }
 
 fn visible(view: [f32; 4], clip: Option<Rect>) -> Option<Rect> {
     let [x, y, w, h] = view;
     let viewport = Rect::new(x, y, w, h);
-    viewport.intersect(clip.unwrap_or(viewport))
+    visible_through(viewport, clip.unwrap_or(viewport), None)
 }
 
 // A box does not bound its text or its children. Only the inherited clip
 // confines the shadow and focus ring; the node's own clip confines the ink.
 fn box_visible(node: &Node<'_>, rect: Rect, scale: f32, view: Rect) -> bool {
-    let pad = if node.focus_ring { FOCUS_WIDTH * scale } else { 0. };
-    let pad = 1. + pad.max(node.style.shadow.map_or(0., |s| {
-        s.blur + s.offset[0].abs().max(s.offset[1].abs())
-    }));
-    rect.inflated(pad, pad).intersect(view).is_some()
+    let focus = if node.focus_ring { FOCUS_WIDTH * scale } else { 0. };
+    visible_through(rect, view, Some(effects(node, focus))).is_some()
 }
 
 // Keep the whole row when its box or its overflowing text reaches the screen.
@@ -454,7 +474,7 @@ fn distant_row(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32,
     let pad = node.style.font_size;
     #[cfg(not(target_os = "none"))]
     let pad = node.inline.iter().fold(pad, |size, span| size.max(span.font_size));
-    laid.text_origin.1 + text.height + pad <= view[1] || laid.text_origin.1 - pad >= view[1] + view[3]
+    outside(laid.text_origin.1, text.height, pad, view[1], view[3])
 }
 
 /// Reserve complete node runs for `build` and `build_cached`, including
@@ -846,7 +866,7 @@ fn emit<'a, const VIEWPORT: bool>(
         let mut push = |record: DrawRecord| {
             if VIEWPORT && record.op == op::RECT {
                 let [x, y, w, h] = record.rect;
-                if Rect::new(x, y, w, h).inflated(0.5, 0.5).intersect(ink_view).is_none() {
+                if visible_through(Rect::new(x, y, w, h).inflated(0.5, 0.5), ink_view, None).is_none() {
                     return Ok(());
                 }
             }
@@ -904,9 +924,9 @@ fn emit<'a, const VIEWPORT: bool>(
                 }
                 let (x, y) = if VIEWPORT {
                     let y = (round(laid.text_origin.1 + glyph.baseline) as i32).saturating_sub(mask.top) as f32;
-                    if y >= ink_view.bottom() || y + mask.height as f32 <= ink_view.y { continue; }
+                    if outside(y, mask.height as f32, 0., ink_view.y, ink_view.h) { continue; }
                     let x = (round(laid.text_origin.0 + glyph.x) as i32).saturating_add(mask.left) as f32;
-                    if x >= ink_view.right() || x + mask.width as f32 <= ink_view.x { continue; }
+                    if outside(x, mask.width as f32, 0., ink_view.x, ink_view.w) { continue; }
                     (x, y)
                 } else {
                     let x = round(laid.text_origin.0 + glyph.x) as i32 + mask.left;

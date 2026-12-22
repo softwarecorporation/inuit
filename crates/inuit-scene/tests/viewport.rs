@@ -79,6 +79,24 @@ fn a_distant_unclipped_row_needs_no_reservation_or_masks() {
 }
 
 #[test]
+fn overflowing_ink_must_cross_the_clip_not_just_touch_it() {
+    let glyphs = [placed(1, 4., 8.), placed(1, 5., 8.), placed(1, 15., 8.), placed(1, 16., 8.),
+        placed(1, 8., 4.), placed(1, 8., 12.)];
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut nodes = laid.nodes.to_vec();
+    nodes[1].rect.y = 900.;
+    nodes[1].clip = Some(Rect::new(8., 4., 8., 4.));
+    let laid = Layout { nodes: &nodes, ..laid };
+    let out = record_buffer(&screen, &laid, &mut scratch).unwrap();
+    let n = build(&screen, &laid, &mut Masks::default(), &mut NoPictures, &mut scratch, out).unwrap();
+    assert_eq!(n, 3);
+    assert_eq!(out[1].rect, [5., 4., 4., 4.]);
+    assert_eq!(out[2].rect, [15., 4., 4., 4.]);
+}
+
+#[test]
 fn only_visible_ink_needs_output_slots_and_scrolling_rebuilds_a_partial_run() {
     let glyphs: Vec<_> = (0..6000).map(|i| placed(1, 8., 4. + i as f32 * 8.)).collect();
     let mut bytes = vec![0; 256 * 1024];

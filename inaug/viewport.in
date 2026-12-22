@@ -1,0 +1,51 @@
+import "./edge.in";
+
+// Rectangles and effects each occupy four caller-owned words of f32 bits.
+// Effects give the focus allowance, blur and signed shadow offsets.
+fn viewport-pad(effects: Int) -> f32 {
+  let dx = edge-absolute(edge-number(effects[2]));
+  let dy = edge-absolute(edge-number(effects[3]));
+  let shadow = edge-number(effects[1]) + edge-larger(dx, dy);
+  return edge-larger(edge-number(effects[0]), shadow);
+}
+
+// Reject a whole row against the expanded viewport, not the clipped ink.
+fn inuit-scene-offscreen(rect: Int, view: Int, effects: Int) -> Int {
+  let pad = viewport-pad(effects);
+  let x = edge-number(rect[0]);
+  let y = edge-number(rect[1]);
+  let left = edge-number(view[0]);
+  let top = edge-number(view[1]);
+  if x + edge-number(rect[2]) <= left - pad { return 1; }
+  if y + edge-number(rect[3]) <= top - pad { return 1; }
+  if x >= left + edge-number(view[2]) + pad { return 1; }
+  if y >= top + edge-number(view[3]) + pad { return 1; }
+  return 0;
+}
+
+// A clip is exact. A box also covers its effects and a pixel at the edge.
+// Keep the order of inflation and intersection: each sum rounds to f32.
+fn inuit-scene-visible(rect: Int, view: Int, effects: Int, out: Int) -> Int {
+  let x = edge-number(rect[0]);
+  let y = edge-number(rect[1]);
+  let w = edge-number(rect[2]);
+  let h = edge-number(rect[3]);
+  if effects != 0 {
+    let pad = 1.0 + viewport-pad(effects);
+    x = x - pad;
+    y = y - pad;
+    w = w + 2.0 * pad;
+    h = h + 2.0 * pad;
+  }
+  return inuit-math-intersect(x, y, w, h, edge-number(view[0]), edge-number(view[1]), edge-number(view[2]), edge-number(view[3]), out);
+}
+
+// Overflowing text gets a font-size allowance. Glyph masks have exact bounds.
+fn inuit-scene-outside(start: Int, size: Int, pad: Int, origin: Int, extent: Int) -> Int {
+  let pos = edge-number(start);
+  let extra = edge-number(pad);
+  let low = edge-number(origin);
+  if pos + edge-number(size) + extra <= low { return 1; }
+  if pos - extra >= low + edge-number(extent) { return 1; }
+  return 0;
+}
