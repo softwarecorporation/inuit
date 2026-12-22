@@ -12,7 +12,7 @@ use objc2::rc::Retained;
 use objc2::{DefinedClass, define_class, msg_send};
 use objc2_app_kit::{NSAccessibility, NSAccessibilityElement, NSTextInputClient};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPanel, NSView,
+    NSApplication, NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSEventType, NSPanel, NSView,
     NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{MainThreadMarker, NSNumber, NSPoint, NSRange, NSRect, NSSize, NSString};
@@ -24,6 +24,11 @@ struct Panel(Rc<RefCell<Vec<Asked>>>, Vec<Control>);
 impl Frames for Panel {
     fn accessibility(&self) -> &[Control] {
         &self.1
+    }
+
+    fn pointing_hand(&self) -> bool {
+        let frames = self.0.borrow();
+        matches!(frames.last().and_then(|frame| frame.3.last()), Some(Input::Hover(Some(_))))
     }
 
     fn frame(
@@ -274,6 +279,14 @@ pub(super) fn run() {
     assert!(!attached.draw(), "a control character drew nothing");
     let last = asked.borrow().last().cloned().expect("a frame was asked for");
     assert_eq!(last.3, vec![Input::Key(Key::Down), Input::Key(Key::Command(Chord::named("cmd+k")))]);
+
+    view.mouseMoved(&mouse(&window, NSEventType::MouseMoved, 70., 70.));
+    assert!(attached.draw());
+    assert_eq!(NSCursor::currentCursor(), NSCursor::pointingHandCursor());
+    view.mouseExited(&mouse(&window, NSEventType::MouseMoved, 40., 40.));
+    assert_eq!(NSCursor::currentCursor(), NSCursor::arrowCursor());
+    assert!(attached.draw());
+    assert_eq!(NSCursor::currentCursor(), NSCursor::arrowCursor());
 
     attached.detach();
     assert_eq!(parent.subviews().count(), 0);

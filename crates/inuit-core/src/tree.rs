@@ -104,16 +104,27 @@ pub enum Family {
     Mono,
 }
 
+/// The same anchor may cover several styles or lines of a paragraph.
+#[cfg(not(target_os = "none"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Link<'a> {
+    pub key: &'a str,
+    pub path: &'a str,
+    pub event: &'a str,
+}
+
 /// The resolved style of a run, starting at the previous run's end or zero.
 #[cfg(not(target_os = "none"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Inline {
+pub struct Inline<'a> {
     /// Exclusive UTF-8 byte offset in the node's resolved text.
     pub end: usize,
     pub family: Family,
     pub font_weight: u16,
     pub font_size: f32,
     pub color: Color,
+    pub link: Option<&'a Link<'a>>,
+    pub focused: bool,
 }
 
 /// How a picture is placed in its box.
@@ -400,7 +411,7 @@ pub struct Node<'a> {
     pub text: &'a str,
     /// Runs covering `text` in order. Empty for plain text.
     #[cfg(not(target_os = "none"))]
-    pub inline: &'a [Inline],
+    pub inline: &'a [Inline<'a>],
     /// True when the text is an input's placeholder, which is drawn fainter.
     pub muted: bool,
     /// A textarea wraps and accepts hard line breaks.

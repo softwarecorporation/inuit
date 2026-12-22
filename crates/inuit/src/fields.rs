@@ -100,10 +100,14 @@ impl Fields {
     }
 
     // Siblings are contiguous in storage, but Tab visits their subtrees in order.
-    fn controls(frame: &Frame<'_>, index: u32, order: &mut Vec<u32>) {
+    fn controls<'a>(frame: &Frame<'a>, index: u32, order: &mut Vec<(u32, &'a str)>) {
         let node = &frame.screen.nodes[index as usize];
-        if !node.disabled && matches!(node.kind, Kind::Button | Kind::Input) {
-            order.push(index);
+        if node.disabled { return; }
+        if matches!(node.kind, Kind::Button | Kind::Input) {
+            order.push((index, node.path));
+        }
+        for group in node.inline.chunk_by(|a, b| a.link == b.link) {
+            if let Some(link) = group[0].link { order.push((index, link.path)); }
         }
         for child in node.children() {
             Self::controls(frame, child, order);
@@ -118,10 +122,15 @@ impl Fields {
         }
         let path = self.keyboard.as_ref().map(|(path, _)| path.as_str())
             .or_else(|| self.focused.as_ref().map(|field| field.path.as_str()));
-        let current = controls.iter().position(|&i| Some(frame.screen.nodes[i as usize].path) == path);
+        let current = controls.iter().position(|&(_, target)| Some(target) == path);
         let next = current.and_then(|at| controls.get(at + 1)).or_else(|| controls.first());
-        let Some(&i) = next else { return Ok(None) };
+        let Some(&(i, target)) = next else { return Ok(None) };
         let node = &frame.screen.nodes[i as usize];
+        if target != node.path {
+            self.focus_node(frame, None);
+            self.keyboard = Some((target.to_owned(), json!({})));
+            return Ok(Some((i, json!({"focus":target, "type":"focus"}))));
+        }
         // The `focus:` utilities of the control are extracted as its `hover:`
         // and `active:` utilities are, and resolved once for the screen. A
         // control with none keeps the focus border the scene draws by default.
@@ -159,7 +168,7 @@ impl Fields {
         self.bind(context);
         let Some((index, line)) = self.advance(frame, backward)? else { return Ok(None) };
         let mut scroll = crate::pointer::Pointer::default();
-        scroll.reveal_index(frame, frame.screen.scale, index, inuit_scene::FOCUS_WIDTH);
+        scroll.reveal_focus(frame, frame.screen.scale, index, self.keyboard_focus());
         scroll.bind(context);
         Ok(Some(line))
     }

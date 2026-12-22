@@ -407,6 +407,20 @@ fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool
     })
 }
 
+#[cfg(not(target_os = "none"))]
+fn link_lines(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32) -> impl Iterator<Item = DrawRecord> {
+    let (x, y) = laid.text_origin;
+    let cells = if node.inline.iter().any(|s| s.focused) { laid.cells() } else { &[] };
+    cells.chunk_by(|a, b| a.top == b.top && a.span == b.span).filter_map(move |row| {
+        let first = row.first()?;
+        let span = node.inline.get(first.span).filter(|s| s.focused)?;
+        let left = round(x + first.left);
+        let width = round(x + row.last()?.right) - left;
+        let h = round(2. * scale).max(1.);
+        (width > 0.).then(|| DrawRecord::fill([left, round(y + first.bottom) - h, width, h], [0.; 4], span.color))
+    })
+}
+
 fn offscreen(node: &Node<'_>, rect: Rect, scale: f32, view: [f32; 4]) -> bool {
     // Include the focus ring, glyph overhang and offset shadow.
     let pad = (2.0 * FOCUS_WIDTH * scale + 2.0).max(node.style.shadow.map_or(0., |s| {
@@ -446,6 +460,8 @@ pub fn record_buffer<'a>(
         let extras = box_records + usize::from(node.focus_ring)
             + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
         let mut highlights = if laid.caret.is_some() { selections(node, laid, false).count().saturating_sub(1) } else { 0 };
+        #[cfg(not(target_os = "none"))]
+        { highlights += link_lines(node, laid, screen.scale).count(); }
         if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
             highlights += selections(node, laid, true).count().saturating_sub(1);
         }
@@ -745,6 +761,8 @@ pub fn build_cached<'a>(
             }
         }
         if let Some(text) = laid.text {
+            #[cfg(not(target_os = "none"))]
+            for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
             #[cfg(not(target_os = "none"))]
             let mut cells = text.cells.iter().peekable();
             for (_index, glyph) in text.glyphs.iter().enumerate() {

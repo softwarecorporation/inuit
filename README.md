@@ -576,6 +576,18 @@ above and below it for the largest ascent and descent on that line. A host
 can supply the paragraph's `caret` and `anchor` in [the field state](examples/inline/context.json).
 These are display positions, not an editable multiline field.
 
+Try the same paragraph in [indented](examples/inline/links.inui) or
+[HTML](examples/inline/links-html.inui) form. The [tap script](examples/inline/tap-links.json)
+hits both lines of the guide, each half of `EastWest`, then the red link.
+The host reports `/guide` twice, `/east`, `/west` and `show:delays` as events.
+The program decides how to open a destination. Tab and Shift+Tab visit each
+anchor once, even when it wraps or changes style. Enter activates the link.
+
+```sh
+cargo run -p inuit -- render examples/inline/links.inui --width 410 --height 230 \
+  --scale 2 --font examples/fonts/Geist-Regular.ttf --script examples/inline/tap-links.json
+```
+
 Space builds without `atlas` or `shaping`. Its text and the `SingleFace`
 guest measurer draw the same parts as one string in the paragraph's font
 and colour. They map characters and apply pair kerning in source order. Arabic

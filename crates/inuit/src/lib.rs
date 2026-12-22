@@ -10,6 +10,7 @@
 //! of a field's text prints.
 
 mod fields;
+mod links;
 mod pointer;
 pub use pointer::PressScript;
 
@@ -582,7 +583,10 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 fn control_rect(frame: &Frame<'_>, index: usize) -> Rect {
-    let rect = frame.layout.nodes[index].rect;
+    reader_rect(frame, index, frame.layout.nodes[index].rect)
+}
+
+fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect) -> Rect {
     if !inuit_scene::transformed(&frame.screen, index) {
         return rect;
     }
@@ -639,6 +643,17 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         .collect();
     let mut accessibility = Vec::new();
     visit(&frame.screen, 0, &mut |index, node| {
+        if let Some(parts) = frame.reading_parts(index) {
+            for part in parts {
+                accessibility.push(json!({
+                    "path": part.path, "key": part.link.map_or(node.key, |l| l.key),
+                    "role": if part.link.is_some() { "link" } else { "text" },
+                    "name": part.text, "label": part.text, "rect": points(reader_rect(frame, index, part.rect)),
+                    "focused": part.focused, "disabled": node.disabled || boxed(&frame.screen, node.parent), "pressed": false,
+                }));
+            }
+            return;
+        }
         if matches!(node.role, Role::Group | Role::Screen) && !node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty())
             || node.role == Role::Image && node.name.is_empty() {
             return;
@@ -691,6 +706,7 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
 /// button alone, whoever lies over its middle.
 pub fn focused_press(frame: &Frame<'_>, fields: &Fields) -> Option<Value> {
     let path = fields.keyboard_focus()?;
+    if let Some(link) = frame.link_by_path(path, None) { return Some(links::event(link)); }
     let node = frame.screen.nodes.iter().find(|node| node.path == path)?;
     (node.role == Role::Button && !node.disabled && !boxed(&frame.screen, node.parent) && node.is_pressable())
         .then(|| event_line(node))
@@ -729,7 +745,9 @@ pub struct Placed {
 /// gives that event with the key and the path of the node. Any other tap says
 /// that it hit nothing, and names the key the tap was given.
 pub fn tap_line(frame: &Frame<'_>, x: f32, y: f32, key: Value) -> Value {
-    match frame.hit(x, y).and_then(|hit| frame.screen.pressable(hit)) {
+    let hit = frame.hit(x, y);
+    if let Some(link) = hit.and_then(|i| frame.link_at(i, x, y)) { return links::event(link); }
+    match hit.and_then(|hit| frame.screen.pressable(hit)) {
         Some(index) => {
             let Some(node) = frame.screen.node(index) else {
                 return json!({ "type": "tap", "key": key, "hit": false });
@@ -806,7 +824,7 @@ struct Retained {
 
 struct Saved {
     input: inuit_core::Node<'static>,
-    inline: Vec<inuit_core::tree::Inline>,
+    inline: Vec<inuit_core::tree::Inline<'static>>,
     cells: Vec<inuit_text::Cell>,
     text: String,
     layout: LayoutNode<'static>,
@@ -821,6 +839,10 @@ fn inputs(node: inuit_core::Node<'_>) -> inuit_core::Node<'static> {
         semantics: None, classes: &[], inline: &[], text: "", name: "", focused: false, pressed: false,
         src: "", bind: "", event: "", key: "", path: "", ..node
     }
+}
+
+fn paint_runs(node: inuit_core::Node<'_>) -> impl Iterator<Item = inuit_core::tree::Inline<'static>> {
+    node.inline.iter().map(|run| inuit_core::tree::Inline { link: None, ..*run })
 }
 
 impl Retained {
@@ -839,7 +861,7 @@ impl Retained {
         for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate() {
             // A picture may change dimensions without changing its name.
             let current = inputs(*node);
-            if node.kind != Kind::Image && node.text == old.text && node.inline == old.inline
+            if node.kind != Kind::Image && node.text == old.text && paint_runs(*node).eq(old.inline.iter().copied())
                 && current == (inuit_core::Node { caret: node.caret, ..old.input })
             {
                 if node.caret == old.input.caret { continue; }
@@ -862,7 +884,7 @@ impl Retained {
             let saved = Saved {
                 input: inputs(node),
                 text: node.text.to_owned(),
-                inline: node.inline.to_vec(),
+                inline: paint_runs(node).collect(),
                 cells: laid.text.map_or_else(Vec::new, |t| t.cells.to_vec()),
                 layout: LayoutNode { plain_cells: &[], text: laid.text.map(|t| TextLayout { glyphs: &[], cells: &[], ..t }), ..laid },
                 glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
@@ -1319,6 +1341,7 @@ mod live {
 
     enum Activation {
         Key(String),
+        Link { path: String, name: String, event: String },
         Reader { path: String, name: String, event: String, role: Role },
     }
 
@@ -1326,6 +1349,7 @@ mod live {
         fn target<'s, 'a>(&self, screen: &'s Screen<'a>) -> Option<&'s inuit_core::Node<'a>> {
             let controls = screen.nodes.iter().enumerate().filter(|(_, n)| matches!(n.role, Role::Button | Role::Input));
             match self {
+                Self::Link { .. } => None,
                 Self::Key(key) => controls.map(|(_, n)| n).find(|n| n.path == key || n.key == key),
                 Self::Reader { path, name, event, role } => {
                     // A loop path names a position. Follow a unique named action
@@ -1374,7 +1398,7 @@ mod live {
             self.0.borrow_mut().activations.push(Activation::Key(key.to_owned()));
         }
 
-        /// Queue a Tab step if the last frame contained a button or input.
+        /// Queue a Tab step if the last frame contained a button, input or link.
         pub fn focus_next(&self, backward: bool) -> bool {
             let mut updates = self.0.borrow_mut();
             if updates.has_controls {
@@ -1572,6 +1596,9 @@ mod live {
         /// screen drawn last has one there that can be pressed.
         fn focused_button(&self) -> Option<String> {
             let path = self.fields.keyboard_focus()?;
+            if self.controls.iter().any(|c| c.path == path && c.semantics.role == "link" && !c.disabled) {
+                return Some(path.to_owned());
+            }
             self.retained.as_ref()?.nodes.iter().find(|saved| saved.input.path == path).filter(|saved| {
                 saved.input.role == Role::Button && !saved.input.disabled && saved.input.is_pressable()
             })?;
@@ -1655,7 +1682,7 @@ mod live {
                     })?;
                 self.pointer.clamp(&frame, scale);
                 self.handle.0.borrow_mut().has_controls = frame.screen.nodes.iter()
-                    .any(|node| !node.disabled && matches!(node.kind, Kind::Button | Kind::Input));
+                    .any(|node| !node.disabled && (matches!(node.kind, Kind::Button | Kind::Input) || node.inline.iter().any(|r| r.link.is_some())));
                 let mut changed = false;
                 if self.autofocus || refocus.is_some() {
                     let field = frame.screen.nodes.iter().find(|node| {
@@ -1673,6 +1700,16 @@ mod live {
                     }
                 }
                 for activation in activations.by_ref() {
+                    if let Activation::Link { path, name, event } = activation {
+                        if let Some(link) = frame.link_by_path(path, Some(name)) && link.event == event {
+                            (self.event)(&links::event(link).to_string());
+                        }
+                        continue;
+                    }
+                    if let Activation::Key(path) = activation && let Some(link) = frame.link_by_path(path, None) {
+                        (self.event)(&links::event(link).to_string());
+                        continue;
+                    }
                     let Some(node) = activation.target(&frame.screen) else { continue };
                     if node.disabled || boxed(&frame.screen, node.parent) {
                         continue;
@@ -1728,7 +1765,7 @@ mod live {
                         Input::Key(key @ (Key::Tab | Key::BackTab)) => {
                             self.fields.bind(&mut self.context);
                             if let Some((index, line)) = self.fields.advance(&frame, *key == Key::BackTab)? {
-                                self.pointer.reveal_index(&frame, scale, index, inuit_scene::FOCUS_WIDTH);
+                                self.pointer.reveal_focus(&frame, scale, index, self.fields.keyboard_focus());
                                 (self.event)(&line.to_string());
                                 changed = true;
                                 break;
@@ -1778,9 +1815,29 @@ mod live {
                 self.caret = caret_rect(&frame);
                 self.handle.0.borrow_mut().edited = false;
                 self.controls.clear();
-                // Text is listed with the controls, so that a screen reader can
-                // read it. It has no action.
                 visit(&frame.screen, 0, &mut |index, node| {
+                    if let Some(parts) = frame.reading_parts(index) {
+                        for part in parts {
+                            let rect = reader_rect(&frame, index, part.rect);
+                            let mut semantics = inuit_window::Semantics::default();
+                            let activate: Rc<dyn Fn()> = if let Some(link) = part.link {
+                                semantics.role = "link".into();
+                                let handle = self.handle.clone();
+                                let (path, name, event) = (part.path.clone(), part.text.to_owned(), link.event.to_owned());
+                                Rc::new(move || handle.0.borrow_mut().activations.push(Activation::Link {
+                                    path: path.clone(), name: name.clone(), event: event.clone(),
+                                }))
+                            } else { Rc::new(|| {}) };
+                            self.controls.push(inuit_window::Control {
+                                path: part.path, role: if part.link.is_some() { Role::Button } else { Role::Text },
+                                semantics, name: part.text.to_owned(), activate,
+                                rect: [rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale],
+                                focused: part.focused, disabled: node.disabled || boxed(&frame.screen, node.parent),
+                                pressed: false, value: None,
+                            });
+                        }
+                        return;
+                    }
                     if !matches!(node.role, Role::Button | Role::Input | Role::Text)
                         && !(node.role == Role::Image && !node.name.is_empty())
                         && !(node.role == Role::Group && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty())) {
@@ -1829,6 +1886,8 @@ mod live {
     }
 
     impl Frames for ScreenFrames {
+        fn pointing_hand(&self) -> bool { self.pointer.pointing_hand }
+
         fn accessibility(&self) -> &[inuit_window::Control] {
             &self.controls
         }

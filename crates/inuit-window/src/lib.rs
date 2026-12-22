@@ -186,6 +186,12 @@ pub trait Frames {
         false
     }
 
+    /// Whether the pointer is over a button or link in the last frame.
+    /// Wrappers should forward this along with `frame`.
+    fn pointing_hand(&self) -> bool {
+        false
+    }
+
     /// Gives the drawing records of the screen at a size to `draw`.
     ///
     /// `width` and `height` are in points, and `scale` is device pixels per

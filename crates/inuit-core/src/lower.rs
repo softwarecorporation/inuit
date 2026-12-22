@@ -1281,7 +1281,7 @@ impl<'a> Lower<'a, '_> {
         let mut out = ScratchVec::<u8>::new(scratch)?;
         #[cfg(not(target_os = "none"))]
         let mut inline = match _target {
-            Some(target) if parts.iter().any(|part| part.field("style").is_some()) => {
+            Some(target) if parts.iter().any(|part| part.field("style").is_some() || part.field("link").is_some()) => {
                 Some((target, ScratchVec::<crate::tree::Inline>::with_capacity(scratch, parts.len())?))
             }
             _ => None,
@@ -1301,8 +1301,20 @@ impl<'a> Lower<'a, '_> {
             if let Some((target, runs)) = &mut inline && !text.is_empty() {
                 let source = part.field("style").unwrap_or(Json::Null);
                 let (_, named) = self.style(source, [None; 3], scope, at, Kind::Text, scratch)?;
+                let link = if let Some(key) = part.field("link").and_then(Json::str).filter(|s| !s.is_empty())
+                    && let event = self.event(*part, scope, at, scratch)? && !event.is_empty() {
+                    if let Some(previous) = runs.as_slice().last().and_then(|r| r.link)
+                        && previous.key == key && previous.event == event {
+                        Some(previous)
+                    } else {
+                        let path = concat(scratch, &[target.path, "/", key])?;
+                        scratch.put_slice(&[crate::tree::Link { key, path, event }])?.first()
+                    }
+                } else { None };
                 let run = crate::tree::Inline {
                     end: out.len(),
+                    link,
+                    focused: !target.disabled && link.is_some_and(|l| self.state("focus", l.path).is_some()),
                     family: named.family.unwrap_or(target.style.family),
                     font_weight: named.font_weight.unwrap_or(target.style.font_weight),
                     font_size: named.font_size.unwrap_or(target.style.font_size),
@@ -2171,7 +2183,7 @@ mod tests {
         #[cfg(not(target_os = "none"))]
         {
             use crate::tree::Inline;
-            let base = Inline { end: 2, family: Family::Mono, font_weight: 600, font_size: 24., color: color::from_hex("#123456").unwrap() };
+            let base = Inline { end: 2, family: Family::Mono, font_weight: 600, font_size: 24., color: color::from_hex("#123456").unwrap(), link: None, focused: false };
             assert_eq!(line.inline, &[
                 base,
                 Inline { end: 5, font_weight: 700, color: color::from_hex("#abcdef").unwrap(), ..base },

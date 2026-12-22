@@ -27,7 +27,7 @@ use objc2::rc::Retained;
 use inuit_core::edit::Move;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadOnly};
-use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions as Tracking};
+use objc2_app_kit::{NSCursor, NSTrackingArea, NSTrackingAreaOptions as Tracking};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityStaticTextRole, NSAccessibilityTextFieldRole,
     NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityPostNotification, NSAccessibilityValueChangedNotification,
@@ -57,6 +57,7 @@ const TICK: f64 = 1.0 / 60.0;
 #[derive(Default)]
 pub struct Shared {
     standalone: bool,
+    pointing_hand: bool,
     focused: Option<Retained<NSAccessibilityElement>>,
     capture: Option<Rc<std::cell::Cell<bool>>>,
     /// What came in through the view since the last frame.
@@ -227,6 +228,7 @@ define_class!(
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
+            self.set_pointing_hand(false);
             self.push(Input::Hover(None));
         }
 
@@ -538,6 +540,17 @@ impl InputView {
                 }
             }
         }
+    }
+
+    fn set_pointing_hand(&self, hand: bool) {
+        // The cursor belongs to the application. An idle panel must not
+        // replace the cursor set by another view when it redraws.
+        if hand {
+            NSCursor::pointingHandCursor().set();
+        } else if self.ivars().borrow().pointing_hand {
+            NSCursor::arrowCursor().set();
+        }
+        self.ivars().borrow_mut().pointing_hand = hand;
     }
 
     fn point(&self, event: &NSEvent) -> (f32, f32) {
@@ -964,6 +977,7 @@ impl Attached {
 impl Drop for Attached {
     fn drop(&mut self) {
         self.timer.invalidate();
+        self.view.set_pointing_hand(false);
         self.view.removeFromSuperview();
     }
 }
@@ -1114,6 +1128,7 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         app.dirty = failure.is_some();
         return false;
     }
+    app.view.set_pointing_hand(app.frames.pointing_hand());
     app.view.publish_controls(app.frames.accessibility());
     // The caret is told to the view in the coordinates of the screen, where
     // an input method places its candidates.

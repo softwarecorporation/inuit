@@ -1,0 +1,14 @@
+div bg-[#fbf8f0] p-6
+  p #route text-[22px] text-[#233332]
+    "Before you board, read the "
+    a href="/guide" text-[#126653]
+      "guide to night trains across the Alps"
+    ". Compare "
+    a href="/east" text-[#126653]
+      "East"
+    a href="/west" text-[#126653]
+      "West"
+    " departures or check "
+    a @click="show:delays" text-[#ac4129]
+      "service updates"
+    "."

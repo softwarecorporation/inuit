@@ -20,6 +20,7 @@ pub(super) struct Pointer {
     /// The pointer is a finger that scrolled. A finger is no pointer: it marks
     /// no row as hovered until a pointer says where it is.
     finger: bool,
+    pub pointing_hand: bool,
     offsets: HashMap<String, f32>,
     hover: Option<(String, String)>,
     down: Option<(String, String)>,
@@ -63,16 +64,17 @@ pub(super) fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(St
     (!classes.is_empty()).then(|| (node.path.to_owned(), classes))
 }
 
-fn target<'a>(frame: &'a Frame<'_>, point: Option<(f32, f32)>) -> Option<&'a inuit_core::Node<'a>> {
+fn target<'a>(frame: &'a Frame<'_>, point: Option<(f32, f32)>) -> Option<(&'a str, &'a str)> {
     let (x, y) = point?;
     let hit = frame.hit(x, y)?;
+    if let Some(link) = frame.link_at(hit, x, y) { return Some((link.path, link.event)); }
     if let Some(index) = frame.screen.pressable(hit) {
-        return frame.screen.node(index);
+        return frame.screen.node(index).map(|n| (n.path, n.event));
     }
     // Inputs and buttons without an event still report a held pointer.
     ancestors(frame, hit).map(|i| &frame.screen.nodes[i])
         .take_while(|node| !node.disabled)
-        .find(|node| matches!(node.kind, Kind::Button | Kind::Input))
+        .find(|node| matches!(node.kind, Kind::Button | Kind::Input)).map(|n| (n.path, n.event))
 }
 
 pub(super) fn disabled(frame: &Frame<'_>, x: f32, y: f32) -> bool {
@@ -118,7 +120,7 @@ impl Pointer {
     pub fn down(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) {
         self.finger = false;
         self.position = Some((x / scale, y / scale));
-        self.down = target(frame, Some((x, y))).map(|n| (n.path.to_owned(), n.event.to_owned()));
+        self.down = target(frame, Some((x, y))).map(|(path, event)| (path.to_owned(), event.to_owned()));
     }
 
     pub fn up(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) -> Option<Value> {
@@ -137,7 +139,7 @@ impl Pointer {
         }
         self.position = point.map(|(x, y)| (x / scale, y / scale));
         if let Some((path, event)) = &self.down {
-            if target(frame, point).is_none_or(|n| n.path != path || n.event != event) {
+            if target(frame, point) != Some((path.as_str(), event.as_str())) {
                 self.down = None;
             }
         }
@@ -147,16 +149,18 @@ impl Pointer {
     pub fn hover(&mut self, frame: &Frame<'_>, scale: f32) -> Result<bool, String> {
         let point = self.position.map(|(x, y)| (x * scale, y * scale));
         self.track(frame, point, scale);
+        self.pointing_hand = false;
         let next = point.and_then(|(x, y)| {
             let hit = frame.hit(x, y)?;
+            self.pointing_hand = frame.link_at(hit, x, y).is_some() || frame.screen.pressable(hit).is_some();
             ancestors(frame, hit).take_while(|&i| !frame.screen.nodes[i].disabled)
                 .find_map(|i| utilities(&frame.screen.nodes[i], "hover:"))
         });
-        let pressed = self.down.as_ref()
-            .and_then(|_| utilities(target(frame, point)?, "active:"));
+        let held = self.down.as_ref().and_then(|(path, _)| frame.screen.nodes.iter().find(|n| n.path == path));
+        let pressed = held.and_then(|n| utilities(n, "active:"));
         if self.hover == next && self.pressed == pressed {
             let drawn = frame.screen.nodes.iter().find(|n| n.pressed).map(|n| n.path);
-            return Ok(drawn != self.down.as_ref().map(|(path, _)| path.as_str()));
+            return Ok(drawn != held.map(|n| n.path));
         }
         // Native preserves pseudo-classes but skips their effects, so the
         // underlying utilities are resolved with its normal style rules once.
@@ -257,12 +261,18 @@ impl Pointer {
         let Some(index) = frame.screen.find(key) else {
             return false;
         };
-        self.reveal_index(frame, scale, index, 0.0)
+        self.reveal_rect(frame, scale, index, frame.layout.nodes[index as usize].rect, 0.0)
     }
 
-    pub fn reveal_index(&mut self, frame: &Frame<'_>, scale: f32, index: u32, margin: f32) -> bool {
+    pub fn reveal_focus(&mut self, frame: &Frame<'_>, scale: f32, index: u32, path: Option<&str>) {
+        let target = frame.reading_parts(index as usize).and_then(|parts| parts.into_iter()
+            .find(|part| Some(part.path.as_str()) == path).map(|part| part.rect))
+            .unwrap_or(frame.layout.nodes[index as usize].rect);
+        self.reveal_rect(frame, scale, index, target, inuit_scene::FOCUS_WIDTH);
+    }
+
+    fn reveal_rect(&mut self, frame: &Frame<'_>, scale: f32, index: u32, target: inuit_core::math::Rect, margin: f32) -> bool {
         let Some(mut space) = inuit_scene::mapping(&frame.screen, &frame.layout, index as usize) else { return false };
-        let target = frame.layout.nodes[index as usize].rect;
         let margin = margin * scale;
         let (left, right) = (target.x - margin, target.right() + margin);
         let (top, bottom) = (target.y - margin, target.bottom() + margin);
