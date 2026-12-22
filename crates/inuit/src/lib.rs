@@ -15,7 +15,7 @@ pub use pointer::PressScript;
 
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Family, Kind, Role, Screen};
-use inuit_core::{read_view_ir, ReadError};
+use inuit_core::ReadError;
 use inuit_layout::{Layout, LayoutNode, Memo};
 use inuit_core::tree::Image as ScreenImage;
 use inuit_scene::{DrawRecord, ImageSource};
@@ -171,6 +171,7 @@ impl<'f> Font<'f> {
 
 /// One frame of a screen.
 pub struct Frame<'a> {
+    secure_fields: Vec<(&'a str, &'a str)>,
     input_stops: Vec<(u32, Vec<inuit_text::shaping::Stop>)>,
     pub screen: Screen<'a>,
     pub layout: Layout<'a>,
@@ -781,7 +782,9 @@ impl<'f> BorrowedHost<'f> {
             return Err(FrameError::Size);
         }
         let scratch = &mut Scratch::new(&mut *self.arena);
-        let screen = read_view_ir(ir, Some(context), scale, scratch)?;
+        let mut secure_fields = Vec::new();
+        let (screen, _) = inuit_core::lower::read_with_fields(ir, Some(context), scale, scratch,
+            &mut |path, text| secure_fields.push((path, text)))?;
         if self.picture_scale != scale {
             self.pictures.clear();
             self.picture_scale = scale;
@@ -858,7 +861,7 @@ impl<'f> BorrowedHost<'f> {
             .map(|page| MaskPage { width: page.width, height: page.height, pixels: page.data.as_slice() })
             .collect();
         let marks = self.atlas.pages().iter().map(|page| page.mark).collect();
-        Ok(Frame { screen, layout, records, pages, marks, images, input_stops })
+        Ok(Frame { screen, layout, records, pages, marks, images, input_stops, secure_fields })
     }
 }
 
@@ -1347,7 +1350,7 @@ mod live {
                     });
                     self.autofocus = false;
                     refocus = None;
-                    changed = self.fields.sync(field);
+                    changed = self.fields.sync(&frame, field);
                 }
                 if let Some(key) = reveal.take() {
                     if self.pointer.reveal(&frame, scale, &key) {
@@ -1365,7 +1368,7 @@ mod live {
                         (self.event)(&event_line(node).to_string());
                     }
                     self.fields.bind(&mut self.context);
-                    changed |= self.fields.tap(Some(node));
+                    changed |= self.fields.tap(&frame, Some(node));
                 }
                 while let Some((position, input)) = events.next() {
                     // Native views already consumed capture at key down. Do not
