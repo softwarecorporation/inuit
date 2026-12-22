@@ -216,7 +216,9 @@ The shim gives `main` the two embedded files and memory for this boot. It sends
 text to port `0xe9` (`-debugcon stdio`) and the result to `isa-debug-exit` at
 `0xf4`. A successful boot must both exit with status 1 and print the kind and
 nonzero count from the case file with zero differences. Status 1 alone can
-also mean that QEMU could not start. Each command has a minute to finish.
+also mean that QEMU could not start. A QEMU from Homebrew may name a folder
+of OpenSSL that is not installed; the runner then looks for its library once
+in the folders that are. Each command has a minute to finish.
 
 Only when QEMU is absent does a Mac try `/usr/bin/arch -x86_64` (Rosetta on
 Apple Silicon) with the same harness and the system library. A missing tool

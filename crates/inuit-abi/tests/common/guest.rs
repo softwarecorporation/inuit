@@ -89,6 +89,22 @@ fn clang(dir: &Path) -> Option<PathBuf> {
     status.success().then(|| PathBuf::from(path.trim()))
 }
 
+// The folder of OpenSSL that holds the library a QEMU names and cannot find:
+// Homebrew may have linked QEMU to a folder that a newer version replaced.
+fn openssl() -> Option<PathBuf> {
+    for root in ["/opt/homebrew/opt", "/usr/local/opt"] {
+        for entry in fs::read_dir(root).ok()?.filter_map(Result::ok) {
+            let lib = entry.path().join("lib");
+            if entry.file_name().to_string_lossy().starts_with("openssl")
+                && lib.join("libcrypto.3.dylib").is_file()
+            {
+                return Some(lib);
+            }
+        }
+    }
+    None
+}
+
 enum Runtime {
     Qemu { qemu: PathBuf, nasm: PathBuf },
     Arch,
@@ -251,7 +267,21 @@ pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
             cmd.args(["-x86_64", "./harness", "guest.a", "cases"]);
             (cmd, "macOS arch", 0)
         };
-        let (status, out, err) = run(dir, &mut cmd);
+        let (mut status, mut out, mut err) = run(dir, &mut cmd);
+        // A run that cannot start for a missing library is made once more with
+        // the folder of OpenSSL that is installed. The folders cargo names stay.
+        if runtime == "QEMU"
+            && status.code() != Some(success)
+            && out.trim().is_empty()
+            && err.contains("Library not loaded")
+            && let Some(lib) = openssl()
+            && let Ok(folders) = env::join_paths(
+                env::split_paths(&env::var_os("DYLD_FALLBACK_LIBRARY_PATH").unwrap_or_default()).chain([lib]),
+            )
+        {
+            cmd.env("DYLD_FALLBACK_LIBRARY_PATH", folders);
+            (status, out, err) = run(dir, &mut cmd);
+        }
         let expected =
             format!("{count} cases of kind {kind} ran in the code of the guest and 0 differed.");
         assert!(
