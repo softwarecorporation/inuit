@@ -167,6 +167,10 @@ extern "system" fn Java_software_corporation_inuit_InuitView_nativeSetFrame(unow
 extern "system" fn Java_software_corporation_inuit_InuitView_nativeSetData(unowned: EnvUnowned, _view: JObject, handle: jlong, data: JByteArray) -> jint {
     run(unowned, |env| {
         let data = env.convert_byte_array(&data)?;
+        // Before attachment Kotlin keeps the bytes. Use the same JSON reader as ScreenHandle.
+        if handle == 0 {
+            return Ok(if serde_json::from_slice::<serde_json::Value>(&data).is_ok_and(|v| v.is_object()) { DRAWN } else { BAD_DATA });
+        }
         Ok(match screen(handle, |s| s.set_data(&data)) {
             Some(Ok(false)) => UNCHANGED,
             Some(Ok(true)) => DRAWN,

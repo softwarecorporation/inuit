@@ -112,18 +112,11 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         if (screen == 0L) {
             // No screen is made yet to read the data. It is kept for the screen that is made, and only a JSON object is kept.
             if (pendingData?.contentEquals(data) == true) return 1
-            if (!isObject(data)) return -1
-            pendingData = data
+            if (nativeSetData(0L, data) != 0) return -1
+            pendingData = data.copyOf()
             return 0
         }
         return nativeSetData(screen, data).also { draw() }
-    }
-
-    private fun isObject(data: ByteArray): Boolean = try {
-        org.json.JSONObject(data.toString(Charsets.UTF_8))
-        true
-    } catch (_: org.json.JSONException) {
-        false
     }
 
     /** Ends the screen. The view shows nothing until [show] is called again. */
