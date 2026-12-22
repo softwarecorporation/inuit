@@ -4,8 +4,8 @@
 //!
 //! `inaug/edge.in` holds `distance` and `coverage` of this crate written with
 //! the type `f32`, as the Rust writes them. When the build has linked its
-//! library, each function is called through C with numbers of 32 bits in
-//! registers of floats, on the same numbers as the Rust, over the cases of
+//! library, each function is called through C with the 32 bits of the same
+//! numbers as the Rust, over the cases of
 //! `common/paint.rs`: the numbers at their edges, a grid of points with
 //! rectangles and radii on a small set, and patterns of bits from a fixed
 //! seed. Every result must be the same to the bit, with the NaNs that

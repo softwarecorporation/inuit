@@ -3,15 +3,15 @@
 //!
 //! `inaug/math.in` holds `clamp`, `floor`, `ceil`, `round`, `sqrt` and the
 //! arithmetic of a rectangle of `inuit_core::math` written in Inauguration with
-//! numbers of 32 bits. That file needs a compiler that has the type `f32` and
-//! passes a number of it to and from C in a register of floats; the release
-//! `0.9.322` of Inauguration builds nothing of `inaug/`. When such a compiler has built its library for
-//! this machine, the library is linked here and each function is called through
-//! C with the same numbers as the Rust function, over the cases of
-//! `common/rects.rs`: the numbers at their edges two and three at a time, and
-//! millions of patterns of bits, with the NaNs that operations make, since the
-//! Rust and the port run here on the same kind of machine. Every bit of every result must be the same.
-//! Without the library the test prints one line and passes.
+//! numbers of 32 bits. That file needs a compiler that has the type `f32`; the
+//! release `0.9.322` of Inauguration builds nothing of `inaug/`. When such a
+//! compiler has built its library for this machine, the library is linked here
+//! and each function is called through C with the 32 bits of the same numbers
+//! as the Rust function, over the cases of `common/rects.rs`: the numbers at
+//! their edges two and three at a time, and millions of patterns of bits, with
+//! the NaNs that operations make, since the Rust and the port run here on the
+//! same kind of machine. Every bit of every result must be the same. Without
+//! the library the test prints one line and passes.
 
 #[path = "common/rects.rs"]
 mod rects;
@@ -24,47 +24,29 @@ const UNWRITTEN: usize = 0xa5a5_a5a5;
 #[test]
 fn rectangles_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::math() else {
-        println!("inauguration: the library of inaug/math.in is not linked into this test, so nothing was compared. It needs a compiler of the generation that has the type f32 and passes a number of it through C; the release 0.9.322 builds nothing of inaug/.");
+        println!("inauguration: the library of inaug/math.in is not linked into this test, so nothing was compared. It needs a compiler of the generation that has the type f32; the release 0.9.322 builds nothing of inaug/.");
         return;
     };
-
-    // A compiler that has the type `f32` and does not pass a number of it
-    // through C, as the revision `0ed6b598`, builds this library too, and then
-    // every call below is wrong. Two calls whose answers are known say so.
-    let (between, root) = unsafe { ((inaug.clamp)(1.0, 0.0, 2.0), (inaug.sqrt)(4.0)) };
-    assert!(
-        between.to_bits() == 1.0f32.to_bits() && root.to_bits() == 2.0f32.to_bits(),
-        "the library of inaug/math.in gives clamp(1, 0, 2) = {between} and sqrt(4) = {root}. It was built by a compiler that does not pass a number of 32 bits through C. Inauguration cdfa540f is the first that does: build it again with that one."
-    );
 
     let mut out = [UNWRITTEN; 4];
     let cases = rects::for_each(1, true, |case| {
         let context = format!("{:?}", case.ask);
-        let f = f32::from_bits;
         // SAFETY: every function writes only to the four words lent to it.
         let (given, written): (Vec<u32>, [usize; 4]) = unsafe {
-            let plain = |value: f32| vec![value.to_bits()];
+            let plain = |bits: u32| vec![bits];
             match case.ask {
-                Ask::Clamp([value, low, high]) => (plain((inaug.clamp)(f(value), f(low), f(high))), out),
-                Ask::Floor(value) => (plain((inaug.floor)(f(value))), out),
-                Ask::Ceil(value) => (plain((inaug.ceil)(f(value))), out),
-                Ask::Round(value) => (plain((inaug.round)(f(value))), out),
-                Ask::Sqrt(value) => (plain((inaug.sqrt)(f(value))), out),
-                Ask::Right([x, w]) => (plain((inaug.right)(f(x), f(w))), out),
-                Ask::Bottom([y, h]) => (plain((inaug.bottom)(f(y), f(h))), out),
-                Ask::Empty([w, h]) => (vec![(inaug.is_empty)(f(w), f(h)) as u32], out),
-                Ask::Contains([x, y, w, h, px, py]) => (vec![(inaug.contains)(f(x), f(y), f(w), f(h), f(px), f(py)) as u32], out),
+                Ask::Clamp([value, low, high]) => (plain((inaug.clamp)(value, low, high)), out),
+                Ask::Floor(value) => (plain((inaug.floor)(value)), out),
+                Ask::Ceil(value) => (plain((inaug.ceil)(value)), out),
+                Ask::Round(value) => (plain((inaug.round)(value)), out),
+                Ask::Sqrt(value) => (plain((inaug.sqrt)(value)), out),
+                Ask::Right([x, w]) => (plain((inaug.right)(x, w)), out),
+                Ask::Bottom([y, h]) => (plain((inaug.bottom)(y, h)), out),
+                Ask::Empty([w, h]) => (vec![(inaug.is_empty)(w, h) as u32], out),
+                Ask::Contains([x, y, w, h, px, py]) => (vec![(inaug.contains)(x, y, w, h, px, py) as u32], out),
                 Ask::Meet(values) => {
                     out.fill(UNWRITTEN);
-                    let met = (inaug.intersect)(
-                        f(values[0]),
-                        f(values[1]),
-                        f(values[2]),
-                        f(values[3]),
-                        f(values[4]),
-                        f(values[5]),
-                        f(values[6]),
-                        f(values[7]),
+                    let met = (inaug.intersect)(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7],
                         out.as_mut_ptr(),
                     );
                     let written = out;
@@ -73,13 +55,7 @@ fn rectangles_in_inauguration_match_rust() {
                 }
                 Ask::Inflate(values) => {
                     out.fill(UNWRITTEN);
-                    let returned = (inaug.inflated)(
-                        f(values[0]),
-                        f(values[1]),
-                        f(values[2]),
-                        f(values[3]),
-                        f(values[4]),
-                        f(values[5]),
+                    let returned = (inaug.inflated)(values[0], values[1], values[2], values[3], values[4], values[5],
                         out.as_mut_ptr(),
                     );
                     let written = out;

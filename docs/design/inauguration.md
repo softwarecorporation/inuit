@@ -884,13 +884,15 @@ the type, it passes this file over with a message and compiles the others, so
 the pieces written before still build with `0.9.322`.
 
 The functions are written as the Rust writes them, with numbers of the type
-`f32` going in and coming out, and the test on this Mac calls them through C
-that way, with `extern "C"`. That needs the revision `cdfa540f` on the same
-branch, the first that passes such a number to and from C in a register of
-floats. Each function has a second one beside it, whose name ends in `-bits`:
-it takes the 32 bits of each number as an integer and gives the 32 bits of each
-result as an integer. The harness of the guest calls those, because it passes
-whole numbers alone. A rectangle comes out in four words of eight bytes.
+`f32` going in and coming out. Each function has a second one beside it, whose
+name ends in `-bits`: it takes the 32 bits of each number as an integer and
+gives the 32 bits of each result as an integer. Rust calls those, in the tests
+on this Mac and wherever Inuit draws through them, and so does the harness of
+the guest, because both pass whole numbers alone. So no binding depends on the
+way a compiler passes a number of 32 bits through C: it needs only the type
+`f32`. The revision `cdfa540f` was the first to pass such a number to and from
+C in a register of floats, and nothing calls those functions any more. A
+rectangle comes out in four words of eight bytes.
 
 | Function in `inaug/math.in` | Takes | Gives |
 | --- | --- | --- |
@@ -933,18 +935,14 @@ when an infinity meets the opposite infinity in a sum or in the steps of the
 square root, is compared only where the Rust and the port run on the same kind of
 machine. A NaN that `clamp` hands back as it is is compared everywhere.
 
-A third kind of case is left out on this Mac alone, and it is a gap in
-Inauguration `cdfa540f`. The entry of a function changes each number of 32 bits
-into one of 64 bits, and its exit changes the result back, and each change
-makes a NaN that is not quiet into one that is quiet. The Rust hands such a
-number back as it is, and makes it the result of an operation on it and another
-number that is not a number. The port has made it quiet before the operation,
-so the operation gives the other number instead. So 83,808 calls are left out:
-those where such a number comes out, and those where one goes in and a number
-that is not a number comes out. The smallest example is under [What a newer
-compiler gives](#what-a-newer-compiler-gives). The test of the guest compares
-them through the functions that take the bits as integers, which keep such a
-number as it is.
+No call is left out for a NaN that is not quiet. The entry of a function that
+takes a number of 32 bits as a number changes it into one of 64 bits, and its
+exit changes the result back, and each change makes such a NaN quiet in
+Inauguration `cdfa540f`. The Rust hands the number back as it is. So, while the
+test on this Mac called those functions, 83,808 calls were left out: those in
+which such a number goes in or comes out. The functions that take the bits as
+integers keep the number as it is, and the test calls them now. The smallest
+example is under [What a newer compiler gives](#what-a-newer-compiler-gives).
 
 The comparison found two faults in the first writing of the port. One was a
 change of sign written as a subtraction from zero, which gives a positive zero
@@ -1665,9 +1663,9 @@ calls both through C on the cases of `common/paint.rs`, with every number
 including an infinity, a NaN that is not quiet and the NaNs that operations
 make, since the Rust and the port run here on the same processor. It compares
 3,580,608 distances and 3,000,028 coverages, and every result is the same to
-the bit. No case is left out: the compiler installed on this Mac passes a
-number of 32 bits through C as it is, where `cdfa540f` made a NaN that is not
-quiet quiet on both sides of a call.
+the bit. No case is left out: Rust calls the functions whose names end in
+`-bits`, which take and give the 32 bits of each number as integers, so a NaN
+that is not quiet crosses a call as it is, whatever compiler has the type `f32`.
 
 In the code of the guest,
 [`inauguration-edge-guest.rs`](../../crates/inuit-abi/tests/inauguration-edge-guest.rs)
@@ -2414,11 +2412,14 @@ The revision `cdfa540f`, the second on that branch, was built under the same
 folder. It passes a number of 32 bits between native code and C in a register
 of floats.
 
-- **A function of `inaug/math.in` is called from Rust as the function of the
-  Rust is**, through `extern "C"`, with a number of 32 bits as each argument and
-  as the result. That holds for a function of three numbers, and for
+- **A function of `inaug/math.in` can be called from Rust as the function of
+  the Rust is**, through `extern "C"`, with a number of 32 bits as each argument
+  and as the result. That holds for a function of three numbers, and for
   `inuit-math-intersect`, which takes eight and a pointer and gives a whole
-  number. The test compares 15,635,574 calls and finds no difference.
+  number. The test then compared 15,635,574 calls and found no difference. Rust
+  calls the functions that take the bits as integers since, as [the arithmetic
+  of rectangles](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler)
+  says, so that no binding needs this.
 - **A NaN that is not quiet is made quiet on both sides of the call.** This is
   the smallest example:
 
@@ -2433,7 +2434,8 @@ of floats.
   `fcvt d0, s0` and its exit holds `fcvt s0, d0`, and each sets the bit that
   makes a NaN quiet. In a function that takes the bits as integers the compiler
   builds the number of 64 bits from them itself, and such a number stays as it
-  is. So 83,808 calls are left out on this Mac, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
+  is. So 83,808 calls were left out on this Mac while the test called the
+  functions that take numbers, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
 - **Every file builds with it and passes.** The eighteen files of `inaug/`
   build, and their comparisons pass on this Mac with the counts that their
   sections give. In the code of the guest they pass for every piece that has
@@ -2470,7 +2472,9 @@ In the order in which each blocks the work:
    Inauguration can be called from Rust, and a Rust library from Inauguration,
    with a float as an argument and as a result. The revision `cdfa540f` gives
    this on the Mac, except that a NaN that is not quiet is made quiet on both
-   sides of the call, as [above](#what-a-newer-compiler-gives).
+   sides of the call, as [above](#what-a-newer-compiler-gives). Nothing in
+   Inuit needs it now: every binding takes and gives the bits of a number as
+   integers, so a compiler that has the type `f32` is enough.
 3. **Floating point in software for a guest with no vector registers**, for
    `x86_64-unknown-none`, and code that can be loaded anywhere in memory and
    run without a table of addresses to repair. A first step is taken in
