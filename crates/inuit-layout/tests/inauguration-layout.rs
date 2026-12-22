@@ -104,3 +104,20 @@ fn main_check() {
 fn helpers_of_the_layout_in_inauguration_match_rust() {
     main_check();
 }
+
+#[test]
+fn stack_gap_wrapper_matches_rust_with_a_directional_override() {
+    let Some(style) = inuit_inaug::style() else {
+        println!("inauguration: style.in is not linked; stack gap wrapper not compared");
+        return;
+    };
+    let classes = ["gap-4", "gap-x-2"];
+    let (spacing, scale) = (3.0f32, 1.5f32);
+    let stack = layout::Stack {
+        classes: classes.map(String::from).into(),
+        spacing: spacing.to_bits(),
+        scale: scale.to_bits(),
+    };
+    let [x, y] = layout::answer_stack(&stack).map(f32::from_bits);
+    assert_eq!(style.stack_gaps_of(&classes, spacing, scale), Some((x, y)));
+}
