@@ -45,10 +45,10 @@
 // the least significant first. Nothing is allocated and nothing is written
 // outside `work`.
 
-// Reads one byte. The Mac needs the aligned word that holds it, as in edit.in.
+// Reads one byte, and nothing beside it, so that a class may end anywhere in
+// the memory its caller lends.
 fn decimal-byte(p: Int) -> Int {
-  let word = p - (p & 7);
-  return (word[0] >> ((p & 7) * 8)) & 255;
+  return load8(p);
 }
 
 // True when the byte at `p` is a digit.

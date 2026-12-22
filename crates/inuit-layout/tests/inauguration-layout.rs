@@ -7,8 +7,10 @@
 //! `inaug/style.in`, which it imports, holds `gap_points` and `stack_gaps`. When
 //! the libraries are built, they are linked here and each function is called
 //! through C on the same numbers and classes as the Rust, over the cases of
-//! `common/layout.rs`. Every word written must be the same. Without the
-//! libraries the test prints one line and passes.
+//! `common/layout.rs`. Every word written must be the same. The gaps of a
+//! stack are also read through the binding that the layout of a screen calls,
+//! `stack_gaps_of`, which lends the classes as they are. Without the libraries
+//! the test prints one line and passes.
 
 #[path = "common/layout.rs"]
 mod layout;
@@ -89,6 +91,17 @@ fn main_check() {
                     work.fill(MARK);
                     let code = (style.stack_gaps)(classes.as_ptr(), stack.classes.len(), stack.spacing as usize, stack.scale as usize, out.as_mut_ptr(), work.as_mut_ptr(), 40);
                     assert_eq!(code, 1, "{ask:?}");
+                    // The binding that the layout of a screen calls lends the
+                    // classes as they are and eight words of room. Where the
+                    // reader needs more, it gives `None` and the Rust is called.
+                    let names: Vec<&str> = stack.classes.iter().map(String::as_str).collect();
+                    let lent = style.stack_gaps_of(&names, f32::from_bits(stack.spacing), f32::from_bits(stack.scale));
+                    work.fill(MARK);
+                    let code = (style.stack_gaps)(classes.as_ptr(), stack.classes.len(), stack.spacing as usize, stack.scale as usize, out.as_mut_ptr(), work.as_mut_ptr(), 8);
+                    assert_eq!(lent.is_some(), code == 1, "{ask:?}");
+                    if let Some((across, along)) = lent {
+                        assert_eq!([across.to_bits(), along.to_bits()], [expected[0] as u32, expected[1] as u32], "{ask:?}");
+                    }
                     out[..2].iter().map(|word| *word as u64).collect()
                 }
             }

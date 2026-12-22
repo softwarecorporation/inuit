@@ -95,28 +95,6 @@ pub fn painter_through_inauguration() -> bool {
     SOFTWARE_NUMBERS || asked() == 2
 }
 
-/// Copies `text` into the first words of `room`, and gives where it lies and
-/// how long it is, or `None` when the words of `text` do not fit in `room`.
-///
-/// A function of Inauguration reads a byte through the word of eight bytes that
-/// holds it. So `text` must lie in a block that begins at a multiple of eight
-/// bytes, and it must not end within a word that is not lent. `room` is such a
-/// block: its words after `text` are 0, and nothing beyond them is read.
-pub(crate) fn lend(text: &str, room: &mut [usize]) -> Option<(*const u8, usize)> {
-    let words = text.len().div_ceil(core::mem::size_of::<usize>());
-    room.get_mut(..words)?;
-    // SAFETY: a word of `room` is plain bytes, and a byte can be written anywhere.
-    let bytes = unsafe {
-        core::slice::from_raw_parts_mut(
-            room.as_mut_ptr().cast::<u8>(),
-            words * core::mem::size_of::<usize>(),
-        )
-    };
-    bytes.fill(0);
-    bytes[..text.len()].copy_from_slice(text.as_bytes());
-    Some((bytes.as_ptr(), text.len()))
-}
-
 // The build script writes the list of the bindings: for each file of `src/`
 // besides this one, a module that names its file and a re-export of everything
 // it gives.

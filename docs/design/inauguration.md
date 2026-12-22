@@ -277,9 +277,9 @@ by [`inauguration-color.rs`](../../crates/inuit-core/tests/inauguration-color.rs
 | `inuit-color-from-hex` | `text`, `len` | The colour the text names, or `-1` when it names none. |
 
 `from_hex` reads `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` and `transparent` as
-the Rust does. It reads each byte through the word of eight bytes aligned to
-it, with a reader of its own, `color-byte-at`, because the tests link the
-libraries into one program and the editing has a `byte-at`.
+the Rust does. It reads each byte with `load8`, through a reader of its own,
+`color-byte-at`, because the tests link the libraries into one program and the
+editing has a `byte-at`.
 
 The test compares 502,621 cases and finds no difference: every value of each
 channel against the others at six settings, every text of up to four characters
@@ -1284,11 +1284,12 @@ library. `inuit-core` reads a leading, a border and a radius through
 `leading_through`, `border_through` and `rounding_through` in `lower.rs`, and
 `inuit-layout` reads the gaps of a stack through `stack_gaps_through`. The Rust
 functions stay as they are, as the measure and as the way when nothing is
-linked. A reader of `inaug/style.in` reads a byte through the word of eight
-bytes that holds it, so the binding copies a class into words of its own
-before it lends it. A class longer than 64 bytes, a node with more than 48
-classes, or a number that needs more than eight words of room is read by the
-Rust, which gives the same answer.
+linked. A reader of `inaug/style.in` reads a class one byte at a time with
+`load8`, so the binding lends the class as it is and nothing beyond its bytes
+is read. A node with more than 48 classes, or a number that needs more than
+eight words of room, is read by the Rust, which gives the same answer. The
+comparison of the layout reads every stack through that binding too, beside
+the reader that is lent the words directly.
 
 ### The arithmetic of numbers of 32 bits moved, in software
 
@@ -1605,9 +1606,9 @@ iOS, a device with iOS and Android are such targets today: for them the
 compiler answers `native-target-not-implemented`, so Inuit draws with the Rust
 there, as it does on a machine without the compiler.
 
-**How a class is lent.** A reader of `inaug/style.in` reads a byte through the
-word of eight bytes that holds it. So the binding copies a class into words of
-its own before it lends it, and nothing beyond them is read.
+**How a class is lent.** A reader of `inaug/style.in` reads a class one byte
+at a time with `load8`. So the binding lends the class as it is, and nothing
+beyond its bytes is read, wherever the class ends.
 
 **Pictures.** [`crates/inuit/tests/drawn_both_ways.rs`](../../crates/inuit/tests/drawn_both_ways.rs)
 draws every screen under `examples/` twice in one program: once through
