@@ -208,7 +208,10 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         let runs = copies(scratch, count, None).map_err(|e| no_room(e, report))?;
         let mut start = 0;
         for (i, was) in last.iter().enumerate() {
-            runs[i] = memo[i].reused().then_some(&old[start..was.end]);
+            // The same string can have different run boundaries after a rebind.
+            if memo[i].reused() && !was.inline && screen.nodes[i].inline.is_empty() {
+                runs[i] = Some(&old[start..was.end]);
+            }
             start = was.end;
         }
         runs
@@ -238,9 +241,11 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
             // Only its position in the documents and records can have moved.
             let was = unsafe { nodes[i].assume_init_mut() };
             was.binding = binding;
+            was.inline = !node.inline.is_empty();
             was.end = end;
         } else {
             nodes[i].write(Saved {
+                inline: !node.inline.is_empty(),
                 input: inputs(node), len: node.text.len(), glyphs: glyphs.len(), binding, end,
                 layout: LayoutNode { plain_cells: &[], text: layout.text.map(|t| TextLayout {
                     #[cfg(not(target_os = "none"))]
@@ -378,6 +383,7 @@ impl<'a> Snapshot<'a> {
 
 struct Saved {
     input: Node<'static>,
+    inline: bool,
     layout: LayoutNode<'static>,
     binding: Option<usize>,
     len: usize,
@@ -424,7 +430,6 @@ fn rebind<'a>(
 // No reference to either document or to scratch belongs in the snapshot.
 fn inputs(node: Node<'_>) -> Node<'static> {
     Node {
-        #[cfg(not(target_os = "none"))]
         inline: &[],
         semantics: None, classes: &[], text: "", name: "", src: "", bind: "", event: "", key: "", path: "", ..node
     }

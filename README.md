@@ -715,9 +715,11 @@ cargo run -p inuit -- render examples/inline/links.inui --width 410 --height 230
   --scale 2 --font examples/fonts/Geist-Regular.ttf --script examples/inline/tap-links.json
 ```
 
-Space builds without `atlas` or `shaping`. Its text and the `SingleFace`
-guest measurer draw the same parts as one string in the paragraph's font
-and colour. They map characters and apply pair kerning in source order. Arabic
+Space builds without `atlas` or `shaping`. Its `SingleFace` measurer keeps
+the paragraph's font and spacing across all parts. Each part can change
+[foreground colour](crates/inuit-abi/tests/cache.rs#L7), including when a
+binding moves the boundary without changing the words. Inline links still
+need the host for activation. Space maps characters and kerns in source order. Arabic
 therefore reads correctly on a host with an Arabic font, **not yet in Space**.
 HarfRust builds without `std` but needs a global allocator. The guest needs
 a shaper and bidi resolver that work entirely in memory the caller lends.

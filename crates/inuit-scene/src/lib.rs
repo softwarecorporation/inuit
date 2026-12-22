@@ -916,19 +916,23 @@ fn emit<'a, const VIEWPORT: bool>(
         if let Some(text) = laid.text {
             #[cfg(not(target_os = "none"))]
             for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
-            #[cfg(not(target_os = "none"))]
-            let mut cells = (if node.inline.is_empty() { &[] } else { text.cells }).iter().peekable();
-            for (_index, glyph) in text.glyphs.iter().enumerate() {
-                let base = (style.font_size, style.font_weight, style.family, style.axes, style.color);
-                #[cfg(not(target_os = "none"))]
-                let base = {
-                    while cells.peek().is_some_and(|c| c.glyph_end <= _index) { cells.next(); }
-                    match cells.peek().and_then(|c| node.inline.get(c.span)) {
-                        Some(s) => (s.font_size, s.font_weight, s.family, s.axes, s.color),
-                        None => base,
+            let mut cells = (if node.inline.is_empty() { &[] } else { text.cells() }).iter().peekable();
+            // SingleFace places one glyph per scalar except spaces, tabs and line breaks.
+            // Walk byte boundaries without allocating a second copy of the paragraph.
+            let mut plain = node.text.char_indices().filter(|(_, ch)| !matches!(ch, ' ' | '\t' | '\n'));
+            let mut spans = node.inline.iter().peekable();
+            for (index, glyph) in text.glyphs.iter().enumerate() {
+                while cells.peek().is_some_and(|c| c.glyph_end <= index) { cells.next(); }
+                let (size, weight, family, axes, ink) = if let Some(s) = cells.peek().and_then(|c| node.inline.get(c.span)) {
+                    (s.font_size, s.font_weight, s.family, s.axes, s.color)
+                } else {
+                    let mut ink = style.color;
+                    if !node.inline.is_empty() && text.cells().is_empty() && let Some((byte, _)) = plain.next() {
+                        while spans.peek().is_some_and(|s| s.end <= byte) { spans.next(); }
+                        if let Some(s) = spans.peek() { ink = s.color; }
                     }
+                    (style.font_size, style.font_weight, style.family, style.axes, ink)
                 };
-                let (size, weight, family, axes, ink) = base;
                 let mask = if VIEWPORT {
                     let instance = (size, weight, family, axes);
                     if font != Some(instance) {

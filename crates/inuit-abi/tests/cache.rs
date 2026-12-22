@@ -4,10 +4,15 @@ const KEY: &[u8] = include_bytes!("../../../examples/keycap/keycap.v7.json");
 const SELECTED: &[u8] = include_bytes!("../../../examples/keycap/selected.json");
 
 #[test]
-fn guest_draws_inline_parts_as_one_plain_string() {
-    let runs = br##"{"version":7,"root":[{"kind":"text","parts":[{"kind":"literal","value":"Ab"},{"kind":"expr","value":"x","style":{"fontSize":31,"fontWeight":700,"foregroundColor":"#ff0000"}}]}]}"##;
-    let plain = br#"{"version":7,"root":[{"kind":"text","content":"Abcd"}]}"#;
-    let context = br#"{"x":"cd"}"#;
+fn guest_recolors_adjacent_expr_parts_when_only_the_boundary_moves() {
+    let runs = br##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"width":80,"height":32,"backgroundColor":"#000000"},"children":[{"kind":"text","style":{"fontSize":16,"foregroundColor":"#ffffff"},"parts":[{"kind":"expr","value":"a"},{"kind":"expr","value":"b","style":{"fontSize":31,"fontWeight":700,"foregroundColor":"#ff0000"}}]}]}]}"##;
+    let plain = r##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"width":80,"height":32,"backgroundColor":"#000000"},"children":[{"kind":"text","content":"A é B","style":{"fontSize":16,"foregroundColor":"#ffffff"}}]}]}"##.as_bytes();
+    let contexts = [
+        (r#"{"a":"A ","b":"é B"}"#.as_bytes(), 1),
+        (r#"{"a":"A é ","b":"B"}"#.as_bytes(), 2),
+        (r#"{"a":"A ","b":"é B"}"#.as_bytes(), 1),
+    ];
+    let context = contexts[0].0;
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let mut scratch = vec![0; 1 << 20];
     let mut bytes = vec![0; font.len() + 64 * 1024];
@@ -22,15 +27,41 @@ fn guest_draws_inline_parts_as_one_plain_string() {
         scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
     };
     let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
-    // SAFETY: the buffers above stay live and disjoint throughout both calls.
+    // SAFETY: the buffers above stay live and disjoint throughout all calls.
     assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
     assert!(report.records >= 4 && expected.iter().any(|p| *p != 0));
+    let parent = expected.clone();
+    let columns: Vec<_> = (0..80).filter(|&x| (0..32).any(|y| parent[(y * 80 + x) * 4 + 2] > 0)).collect();
+    let mut glyphs = Vec::new();
+    for x in columns {
+        if glyphs.last().is_none_or(|&(_, end)| end != x) {
+            glyphs.push((x, x + 1));
+        } else {
+            glyphs.last_mut().unwrap().1 = x + 1;
+        }
+    }
+    assert_eq!(glyphs.len(), 3, "separate ink columns for A, é and B");
     req.view_ir = runs.as_ptr();
     req.view_ir_len = runs.len() as u32;
-    req.pixels = pixels.as_mut_ptr();
-    assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
-    assert_eq!(report.warnings, 0);
-    assert!(pixels == expected);
+    for (context, first_red) in contexts {
+        req.context = context.as_ptr();
+        req.context_len = context.len() as u32;
+        req.pixels = pixels.as_mut_ptr();
+        scratch.fill(0xa5);
+        assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+        assert_eq!(report.warnings, 0);
+        req.pixels = expected.as_mut_ptr();
+        expected.fill(0);
+        scratch.fill(0x5a);
+        assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+        assert!(pixels == expected, "cached and uncached boundary {first_red}");
+        // Only color changes: guest runs deliberately retain the parent's metrics.
+        for (i, (actual, white)) in pixels.chunks_exact(4).zip(parent.chunks_exact(4)).enumerate() {
+            let red = i % 80 >= glyphs[first_red].0;
+            let wanted = if red { [0, 0, white[2], white[3]] } else { [white[0], white[1], white[2], white[3]] };
+            assert_eq!(actual, wanted, "BGRA at ({}, {}), boundary {first_red}", i % 80, i / 80);
+        }
+    }
 }
 
 #[test]

@@ -119,7 +119,6 @@ pub struct FontAxes {
 }
 
 /// The same anchor may cover several styles or lines of a paragraph.
-#[cfg(not(target_os = "none"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Link<'a> {
     pub key: &'a str,
@@ -130,7 +129,6 @@ pub struct Link<'a> {
 }
 
 /// The resolved style of a run, starting at the previous run's end or zero.
-#[cfg(not(target_os = "none"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Inline<'a> {
     /// Exclusive UTF-8 byte offset in the node's resolved text.
@@ -446,7 +444,6 @@ pub struct Node<'a> {
     /// The text of a text node or of an input, in the order a person reads it.
     pub text: &'a str,
     /// Runs covering `text` in order. Empty for plain text.
-    #[cfg(not(target_os = "none"))]
     pub inline: &'a [Inline<'a>],
     /// True when the text is an input's placeholder, which is drawn fainter.
     pub muted: bool,

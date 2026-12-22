@@ -275,7 +275,6 @@ fn root_node(scale: f32) -> Node<'static> {
         pressed: false,
         scroll: 0.0,
         text: "",
-        #[cfg(not(target_os = "none"))]
         inline: &[],
         muted: false,
         multiline: false,
@@ -755,7 +754,6 @@ impl<'a> Lower<'a, '_> {
             pressed,
             scroll: 0.0,
             text: "",
-            #[cfg(not(target_os = "none"))]
             inline: &[],
             muted: false,
             multiline: kind == Kind::Input && node.field("multiline").and_then(Json::bool) == Some(true),
@@ -1045,7 +1043,6 @@ impl<'a> Lower<'a, '_> {
                     focus_ring: false,
                     pressed: false,
                     scroll: 0.0,
-                    #[cfg(not(target_os = "none"))]
                     inline: &[],
                     muted: false,
                     multiline: false,
@@ -1388,12 +1385,11 @@ impl<'a> Lower<'a, '_> {
         Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
     }
 
-    /// Resolve a button label or mixed text. A guest reads the same parts but
-    /// needs only the string, not the styles or byte offsets.
+    /// Resolve bindings before recording the byte ranges of inline styles.
     fn label(
         &mut self,
         node: Json<'a>,
-        _target: Option<&mut Node<'a>>,
+        target: Option<&mut Node<'a>>,
         scope: Option<&Scope<'a, '_>>,
         at: u32,
         scratch: &mut Scratch<'a>,
@@ -1404,8 +1400,7 @@ impl<'a> Lower<'a, '_> {
         }
         self.direct = false;
         let mut out = ScratchVec::<u8>::new(scratch)?;
-        #[cfg(not(target_os = "none"))]
-        let mut inline = match _target {
+        let mut inline = match target {
             Some(target) if parts.iter().any(|part| part.field("style").is_some() || part.field("link").is_some()) => {
                 Some((target, ScratchVec::<crate::tree::Inline>::with_capacity(scratch, parts.len())?))
             }
@@ -1422,7 +1417,6 @@ impl<'a> Lower<'a, '_> {
                 _ => return Err(ReadError::BadField { at, field: "labelParts" }),
             };
             push(&mut out, text, scratch)?;
-            #[cfg(not(target_os = "none"))]
             if let Some((target, runs)) = &mut inline && !text.is_empty() {
                 let source = part.field("style").unwrap_or(Json::Null);
                 let (_, named) = self.style(source, [None; 3], scope, at, Kind::Text, scratch)?;
@@ -1458,7 +1452,6 @@ impl<'a> Lower<'a, '_> {
                 }
             }
         }
-        #[cfg(not(target_os = "none"))]
         if let Some((target, runs)) = inline {
             target.inline = runs.into_slice();
         }
