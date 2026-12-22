@@ -4,6 +4,9 @@ use inuit_abi::{EditReport, EditRequest, INVALID, edit, inuit_edit};
 use std::ptr::{null, null_mut};
 
 pub const FILL: u8 = 0xa5;
+
+/// An address where nothing is mapped, which is not null.
+const NOTHING: *const u8 = 1usize as *const u8;
 pub type Outcome = (u32, [u32; 4], Vec<u8>);
 
 // Flag bits in the guest harness.
@@ -28,6 +31,10 @@ pub struct Case<'a> {
     pub extend: u32,
     pub room: usize,
     pub null: Null,
+    /// True when the request names the text and the inserted text as two spans
+    /// of 2 GiB at addresses where nothing is mapped, so that an entry must
+    /// refuse their lengths before it reads them.
+    pub two_gigabytes: bool,
 }
 
 impl Case<'_> {
@@ -36,10 +43,18 @@ impl Case<'_> {
         let [code, needed, caret, anchor] = initial;
         let mut report = EditReport { code, needed, caret, anchor };
         let request = EditRequest {
-            text: if matches!(self.null, Null::Text) { null() } else { self.text.as_ptr() },
-            text_len: self.text.len() as u32,
-            inserted: if matches!(self.null, Null::Inserted) { null() } else { self.inserted.as_ptr() },
-            inserted_len: self.inserted.len() as u32,
+            text: match (self.two_gigabytes, self.null) {
+                (true, _) => NOTHING,
+                (false, Null::Text) => null(),
+                (false, _) => self.text.as_ptr(),
+            },
+            text_len: if self.two_gigabytes { 0x8000_0000 } else { self.text.len() as u32 },
+            inserted: match (self.two_gigabytes, self.null) {
+                (true, _) => NOTHING,
+                (false, Null::Inserted) => null(),
+                (false, _) => self.inserted.as_ptr(),
+            },
+            inserted_len: if self.two_gigabytes { 0x8000_0000 } else { self.inserted.len() as u32 },
             caret: self.caret,
             anchor: self.anchor,
             op: self.op,
@@ -49,8 +64,9 @@ impl Case<'_> {
         };
         let req = if matches!(self.null, Null::Request) { null() } else { &raw const request };
         let rep = if matches!(self.null, Null::Report) { null_mut() } else { &raw mut report };
-        // SAFETY: all non-null pointers cover their declared lengths. Both
-        // entries reject null pointers before reading or writing through them.
+        // SAFETY: every pointer that is not null covers its length, except the
+        // two spans of 2 GiB, which both entries refuse before they read them.
+        // Both entries reject null pointers before reading or writing through them.
         let code = unsafe { entry(req.cast(), rep.cast()) };
         (code, [report.code, report.needed, report.caret, report.anchor], out)
     }
@@ -81,6 +97,9 @@ pub fn for_each(initial: [u32; 4], mut check: impl FnMut(Case<'_>, Outcome)) -> 
         compare(Case { text: b"", inserted: b"", null, ..base });
     }
     compare(Case { op: edit::SELECT_ALL, null: Null::Inserted, ..base });
+    // Two spans of 2 GiB together need more room than the report can name, and
+    // both entries must refuse their lengths before they read them.
+    compare(Case { text: b"a", inserted: b"b", two_gigabytes: true, ..base });
     let faults: &[&[u8]] = &[
         b"\x80", b"\xc2", b"\xe1\x80", b"\xf0\x90\x80", b"\xc2a", b"\xe1\x80a",
         b"\xc0\x80", b"\xe0\x9f\xbf", b"\xf0\x8f\xbf\xbf", b"\xed\xa0\x80",
@@ -143,6 +162,7 @@ pub fn for_each(initial: [u32; 4], mut check: impl FnMut(Case<'_>, Outcome)) -> 
             extend: next() % 4,
             room: next() as usize % (text.len() + inserted.len() + 16),
             null: Null::None,
+            two_gigabytes: false,
         });
     }
     cases

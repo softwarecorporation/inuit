@@ -275,7 +275,9 @@ static const char *fit_functions[] = {"inuit-scene-even", "inuit-scene-ring-coun
 enum { PAINT = 21 };
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
-// 4 a null report, 8 null text and 16 null text to insert.
+// 4 a null report, 8 null text and 16 null text to insert. A flag of 32 names
+// the text and the inserted text as two spans of 2 GiB at an address far above
+// the memory of the guest, where nothing is mapped.
 typedef struct {
     uint32_t op, extend, caret, anchor, len, inserted_len, room, flags;
 } Case;
@@ -301,8 +303,10 @@ static int64_t call(void *fn, uint32_t kind, Case c, Bytes text, Bytes inserted,
     case 5:
         return ((Boundary *)fn)(text, c.len, c.caret);
     case 6: {
-        Request request = {c.flags & 8 ? NULL : text, c.len, c.caret, c.anchor, c.op,
-                           c.flags & 16 ? NULL : inserted, c.inserted_len, c.extend, out, c.room};
+        int huge = c.flags & 32;
+        Bytes nothing = (Bytes)0x400000000000;
+        Request request = {c.flags & 8 ? NULL : huge ? nothing : text, huge ? 0x80000000u : c.len, c.caret, c.anchor, c.op,
+                           c.flags & 16 ? NULL : huge ? nothing : inserted, huge ? 0x80000000u : c.inserted_len, c.extend, out, c.room};
         Word report[2] = {0};
         uint32_t code = ((Entry *)fn)(c.flags & 2 ? NULL : &request, c.flags & 4 ? NULL : report);
         *first = report[0];

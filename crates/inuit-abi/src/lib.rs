@@ -226,6 +226,14 @@ pub unsafe extern "C" fn inuit_edit(request: *const EditRequest, report: *mut Ed
 
 /// The work of [`inuit_edit`], on a borrowed request.
 fn run_edit(request: &EditRequest, report: &mut EditReport) -> Result<(), u32> {
+    // The text and the inserted text together must fit in what `needed` can
+    // name. Two spans whose lengths together are above it are refused before
+    // either is read.
+    if request.op == edit::INSERT
+        && u64::from(request.text_len) + u64::from(request.inserted_len) > u64::from(u32::MAX)
+    {
+        return Err(INVALID);
+    }
     let text = core::str::from_utf8(bytes(request.text, request.text_len)?).map_err(|_| INVALID)?;
     let field = Field { text, selection: Selection { caret: request.caret as usize, anchor: request.anchor as usize } };
     // A move changes no text, and so writes the text out as it is. An edit

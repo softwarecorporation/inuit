@@ -67,6 +67,30 @@ fn typing_backspace_and_the_arrows_edit_a_field() {
 }
 
 #[test]
+fn two_spans_that_together_are_too_long_for_the_report_are_refused_before_they_are_read() {
+    // Two spans of 2 GiB together need more room than `needed` can name. Their
+    // pointers are to nothing that is mapped: a path that read the spans
+    // before it refused their lengths would die.
+    let nothing = 1usize as *const u8;
+    let mut report = EditReport { code: 0, needed: 0, caret: 0, anchor: 0 };
+    let request = EditRequest {
+        text: nothing,
+        text_len: 0x8000_0000,
+        caret: 0,
+        anchor: 0,
+        op: edit::INSERT,
+        inserted: nothing,
+        inserted_len: 0x8000_0000,
+        extend: 0,
+        out: std::ptr::null_mut(),
+        out_len: 0,
+    };
+    // SAFETY: the pointers are to nothing that is mapped, which the call must leave alone.
+    assert_eq!(unsafe { inuit_edit(&request, &mut report) }, INVALID);
+    assert_eq!((report.code, report.needed), (INVALID, 0), "no room can be named for a text that cannot fit");
+}
+
+#[test]
 fn a_buffer_too_small_is_reported_with_the_room_needed_and_nothing_is_written() {
     let mut out = vec![7u8; 3];
     let mut report = EditReport { code: 0, needed: 0, caret: 0, anchor: 0 };
