@@ -78,7 +78,10 @@ Enter inserts a newline. Up and Down follow the visible rows. A tap can place
 the caret even on a [row of spaces](crates/inuit-layout/tests/audit_space_wrap.rs)
 in the single-face guest. The field scrolls to show the selection and
 composing text, keeping the caret visible if the
-range is taller than the field. Left, Right, Backspace and Delete treat a
+range is taller than the field. A [full row](crates/inuit/tests/shaped_fields.rs)
+keeps the caret inside its edge without moving the next row. A single-line
+[password field](crates/inuit/tests/secure_edit.rs) uses the right padding for
+the caret before scrolling the text. Left, Right, Backspace and Delete treat a
 letter with its marks, a flag or a joined emoji as one character.
 In a [scrolled guest field](crates/inuit-abi/tests/scene.rs), a caret between
 a letter and its accent appears before the letter. Selecting either part
