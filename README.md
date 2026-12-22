@@ -28,6 +28,12 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   characters literally. Like Native, Inuit refuses raw HTML (`{=body}`).
   `embed` (`<island />` in markup) reports the missing host surface, even
   when Native could emit a `webView` for `adapter="webview"`.
+  For a display-only frame, call `inuit_crepus::lower_snapshot(source, &data)`
+  with a JSON object. The host evaluates [scoped declarations and branches](examples/template-expressions)
+  with Crepus before sending View IR. Call it again when the data changes.
+  This reader accepts text and containers with static classes. It refuses
+  controls, handlers, bindings and includes. The live reader keeps bindings
+  and does not evaluate `let` or `match`.
 - **A renderer of its own.** Inuit draws the screen itself on every platform:
   Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan
   do the drawing where they exist, through the lowest layer each system offers.

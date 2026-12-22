@@ -1,0 +1,11 @@
+{
+  "showAll": false,
+  "groups": [
+    {"name":" East ","rows":[
+      {"kind":"file","count":2,"ready":true},
+      {"kind":"folder","name":"Photos","count":3,"ready":true},
+      {"kind":"file","count":1,"ready":true}
+    ]},
+    {"name":"West","rows":[{"kind":"file","count":4,"ready":false}]}
+  ]
+}

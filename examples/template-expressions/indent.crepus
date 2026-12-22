@@ -1,0 +1,18 @@
+$: let title = "Outer"
+div
+  for group in {groups}
+    $: let title = group.name.trim.upper
+    for row in {group.rows}
+      if {row.count >= 2 && (row.ready || showAll)}
+        match {row.kind}
+          "file" =>
+            span
+              "{title}"
+          _ =>
+            $: let title = row.name.lower
+            span
+              "{title}"
+    span
+      "{title}"
+  span
+    "{title}"

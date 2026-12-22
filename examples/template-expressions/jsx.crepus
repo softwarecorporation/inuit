@@ -1,0 +1,16 @@
+<let name="title" value="Outer" />
+<div>
+  <for let="group" in={groups}>
+    <let name="title" value={group.name.trim.upper} />
+    <for let="row" in={group.rows}>
+      <if condition={row.count >= 2 && (row.ready || showAll)}>
+        <match on={row.kind}>
+          <case pattern="file"><span>{title}</span></case>
+          <case><let name="title" value={row.name.lower} /><span>{title}</span></case>
+        </match>
+      </if>
+    </for>
+    <span>{title}</span>
+  </for>
+  <span>{title}</span>
+</div>

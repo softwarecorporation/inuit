@@ -510,7 +510,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [F15](#F15) · Component tags with props (no child slots) | [P](../../crates/inuit-crepus/src/inuit.rs#L983) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L295) | ? | ? | ? |
+| [F15](#F15) · Component tags with props (no child slots) | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L295) | ? | ? | ? |
 
 | Capability | Inuit | wgpu | AccessKit | Taffy | Parley | Fontique | HarfBuzz | HarfRust |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -544,16 +544,16 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="F26"></a>F26 · Declared handler lookup and stale-call checks need the program bridge | [M](logic.md#a-tap-calls-a-declared-function) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L165) | ? |
 | <a id="F27"></a>F27 · `if` and `else` on a path or its negation | [S](../../crates/inuit-core/src/lower.rs#L797) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F28"></a>F28 · `for` over arrays with nested item scopes for display | [S](../../crates/inuit-core/src/lower.rs#L1964) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
-| <a id="F29"></a>F29 · `match` | [M](../../crates/inuit-crepus/src/inuit.rs#L137) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F30"></a>F30 · `let` | [M](../../crates/inuit-crepus/src/inuit.rs#L138) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F31"></a>F31 · Computed expressions (comparisons, logical operators and selected methods) | [P](../../crates/inuit-core/src/lower.rs#L1999-L2033) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F29"></a>F29 · `match` with literal and wildcard arms in display snapshots only | [P](../../crates/inuit-crepus/tests/expressions.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F30"></a>F30 · Scoped `let` and `default` in display snapshots only | [P](../../crates/inuit-crepus/tests/expressions.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F31"></a>F31 · [Crepus expressions in snapshots](../../crates/inuit-crepus/tests/expressions.rs); limited comparisons, logic and methods in live frames | [P](../../crates/inuit-core/src/lower.rs#L1999-L2033) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F46"></a>F46 · Quoted bindings such as `disabled="{busy}"` | [S](../../crates/inuit-crepus/src/inuit.rs#L903-L917) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F47"></a>F47 · Method condition `if {line.is_empty()}` inside a loop | [S](../../crates/inuit/tests/condition_methods.rs#L23-L39) | ? | ? | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [F28](#F28) · `for` over arrays with nested item scopes for display | [S](../../crates/inuit-core/src/lower.rs#L1964) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L300) | ? | ? | ? |
-| [F31](#F31) · Computed expressions (comparisons, logical operators and selected methods) | [P](../../crates/inuit-core/src/lower.rs#L1999-L2033) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L298) | ? | ? | ? |
+| [F31](#F31) · Crepus in snapshots, selected operations in live frames | [P](../../crates/inuit-crepus/tests/expressions.rs) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L298) | ? | ? | ? |
 
 | Capability | Inuit | Crepuscularity | FemtoVG | SWGL | TextKit | Android TextLayout | Fantom | DirectComposition |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|

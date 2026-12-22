@@ -14,9 +14,11 @@ use crepuscularity_core::context::{TemplateContext, TemplateValue};
 use crepuscularity_native::IR_VERSION;
 pub mod inuit;
 mod react;
+mod snapshot;
 
 pub use inuit::{lower_for_inuit, lower_for_inuit_at};
 pub use react::{ReactScreen, lower_react};
+pub use snapshot::lower_snapshot;
 use serde_json::Value;
 
 /// The one View IR version this build reads.
