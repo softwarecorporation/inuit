@@ -84,6 +84,10 @@ at 8, `records` at 12 and `warnings` at 16, each a `uint32_t`.
 8, `stride` at 12, `offset` at 16, `length` at 20, and two unused `uint32_t` at
 24 and 28. `format` is 1 for a page of glyph masks, one byte of coverage per
 pixel, and 2 for a picture, red, green, blue and alpha per pixel.
+The byte stride includes any padding after each row. Replay requires at
+least one full row per stride and `stride * height` bytes per page. Missing
+page references and formats in the wrong partition return `INVALID` before
+the first draw.
 
 `PaintRequest` is 72 bytes, aligned to 8.
 

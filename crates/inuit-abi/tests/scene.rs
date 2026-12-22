@@ -644,3 +644,36 @@ fn inherited_clips_constrain_the_blur_result_not_its_input() {
     assert_eq!(pixel(&fixture.pixels, 31, 32), [255; 4]);
     assert_eq!(pixel(&fixture.pixels, 32, 0), [255; 4]);
 }
+
+#[test]
+fn padded_pages_skip_padding_in_both_formats() {
+    let mut made = Made::new();
+    let mut pixels = vec![0; 80 * 40 * 4];
+    made.pages[0].width = 1;
+    made.pages[0].height = 2;
+    made.pages[0].stride = 2;
+    made.bytes[..4].copy_from_slice(&[0, 0, 255, 0]);
+    made.pages[1].width = 1;
+    assert_eq!(made.paint(&mut pixels), (OK, 3));
+    let at = |x: usize, y: usize| &pixels[(80 * y + x) * 4..][..3];
+    assert_eq!(at(60, 11), &[34; 3]);
+    assert_eq!(at(72, 17), &[255, 0, 0]);
+}
+
+#[test]
+fn invalid_pages_are_refused_before_even_the_first_fill() {
+    for case in 0..6 {
+        let mut made = Made::new();
+        match case {
+            0 => made.records[1].extra = 1,
+            1 => made.records[2].extra = 1,
+            2 => made.pages[0].format = PICTURE,
+            3 => made.pages[1].format = MASK,
+            4 => made.pages[0].stride = 2,
+            _ => made.pages[1].stride = 7,
+        }
+        let mut pixels = vec![71; 80 * 40 * 4];
+        assert_eq!(made.paint(&mut pixels).0, INVALID, "case {case}");
+        assert!(pixels.iter().all(|&b| b == 71));
+    }
+}
