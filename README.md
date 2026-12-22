@@ -563,6 +563,7 @@ past the end is the end of the text. Each change of the text prints the line
 that typing prints. A selection that stays inside the text an input method is
 composing keeps the composition; one outside it ends the composition.
 A tap outside the marked range confirms the text once, just as a keyboard selection does.
+In mixed writing the underline follows each visual run of the marked text.
 
 A screen applies the inputs it is given when it draws a frame, so a view that
 must answer the keyboard before then calls `screen.apply(&input)` and reads
