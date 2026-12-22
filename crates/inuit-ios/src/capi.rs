@@ -120,7 +120,8 @@ pub unsafe extern "C" fn inuit_ios_attach(
     let rect = CGRect { origin: CGPoint { x: frame.x as f64, y: frame.y as f64 }, size: CGSize { width: frame.width as f64, height: frame.height as f64 } };
     let ended = Rc::new(Cell::new(false));
     let made: Result<ScreenFrames, String> = screen.ok_or_else(|| "the screen is missing: give Inuit an .inui file".to_string()).and_then(|screen| {
-        let host = host(fonts)?;
+        let mut host = host(fonts)?;
+        crate::font::add_fallbacks(&mut host)?;
         // An `.inui` file is lowered here. Anything else is View IR as JSON.
         let screen = match std::str::from_utf8(screen) {
             Ok(template) if !template.trim_start().starts_with('{') => ScreenFrames::new(host, template, b"{}"),
