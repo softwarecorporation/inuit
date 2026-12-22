@@ -61,4 +61,6 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo build --target x86_64-unknown-none -p inuit-abi -p inuit-soft -j 2
       - if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - if: runner.os == 'Linux'
         run: sh scripts/inuit-payload.sh

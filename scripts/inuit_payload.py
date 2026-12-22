@@ -119,13 +119,6 @@ def flatten(program, data):
 
 
 def main(image, flat, manifest, compiler, out_dir):
-    test_flatten_keeps_each_part_at_its_own_address()
-    test_an_entry_of_inauguration_takes_the_name_of_the_guest()
-    test_the_inventory_is_taken_from_the_objects_the_build_wrote()
-    test_the_payload_is_refused_when_the_image_lost_a_function_of_a_library()
-    test_nothing_is_written_while_a_rule_is_broken()
-    test_the_report_is_read_from_the_folder_given()
-    test_the_folder_of_the_build_is_found_in_what_cargo_said()
     print(json.dumps(check(image, flat, manifest, compiler, out_dir), indent=2))
 
 
@@ -380,13 +373,18 @@ def members(archive, path):
     if not archive.startswith(b"!<arch>\n"):
         fail(f"{path} is not an archive")
     at = 8
-    while at + 60 <= len(archive):
+    while at < len(archive):
+        if at + 60 > len(archive):
+            fail(f"{path} ends with part of the header of a member")
         header = archive[at : at + 60]
         if header[58:60] != b"`\n" or not header[48:58].strip().isdigit():
             fail(f"{path} is not an archive")
         size = int(header[48:58])
-        body = archive[at + 60 : at + 60 + size]
-        at += 60 + size + size % 2
+        end = at + 60 + size
+        if end + size % 2 > len(archive):
+            fail(f"{path} ends before the end of a member")
+        body = archive[at + 60 : end]
+        at = end + size % 2
         if header[:16].rstrip(b" ") in (b"/", b"//", b"/SYM64/"):
             continue
         yield body
@@ -428,7 +426,9 @@ def held_by_inauguration(written, functions, defined):
     gives the names of the functions the object of one library of `inaug/`
     defines. Every one of them must be in the image, and the count in the
     manifest is of all of them. No function written in Rust has a hyphen in its
-    name.
+    name. When files are named, the objects of the libraries must define at
+    least one function between them, since they are what is checked for the
+    functions of every file a library holds.
     """
     written = {key: written.get(key) for key in ("way", "reason", "compiler", "files", "libraries")}
     hyphenated = sorted(name for name in functions if "-" in name)
@@ -441,6 +441,8 @@ def held_by_inauguration(written, functions, defined):
             if missing:
                 fail(f"the build says the library of {library}.in is linked, and the image does not hold its function {missing[0]}")
             held |= names
+        if files and not held:
+            fail(f"the build names {len(files)} files of inaug/, and no object of its libraries defines a function, so the image cannot be checked for theirs")
     elif hyphenated:
         fail(f"the build says no file of inaug/ is linked, and the image holds {len(hyphenated)} functions with a hyphen in their name, as {hyphenated[:3]}")
     return {"way": written["way"], "reason": written["reason"], "compiler": written["compiler"], "files": files, "functions": len(held)}

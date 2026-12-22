@@ -2023,7 +2023,14 @@ functions their objects define. `scripts/inuit_payload.py` reads the table of
 symbols of each archive that the build wrote, and fails when a function that
 one of these objects defines is not a function of the image, or when the
 image holds a function with a hyphen in its name and the build says it linked
-none. The bindings in Rust are not read for this, since they name only the
+none. It fails too when a member of an archive is cut short or ends before its
+bytes do, and when the build names files of `inaug/` and no object of its
+libraries defines a function: an image that held none could then pass as one
+that held them. The tests of the checker are in
+`scripts/test_audit_archive.py`, `scripts/test_audit_inventory.py` and
+`scripts/test_payload_fixtures.py`. CI runs them before it builds the payload,
+and the seven checks that `main` once made at every build are among them, so a
+build of the payload checks the image alone. The bindings in Rust are not read for this, since they name only the
 functions that Rust calls: by them an image that lost `soft-width` passed,
 although `inaug/soft.in` defines it. The checker reads what the build wrote from the one
 folder that cargo names for the build script of `inuit-inaug` in its message
