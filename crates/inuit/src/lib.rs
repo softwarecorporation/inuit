@@ -121,6 +121,157 @@ pub struct BorrowedHost<'f> {
     /// The font bytes the host owns, which its faces borrow. They come after
     /// the fields that borrow from them, so they are dropped last.
     owned: Vec<FontBytes>,
+    /// The shapings of the texts the host has measured, and the lines of each
+    /// for the rooms it was measured at, so that a text measured again is not
+    /// shaped again and, at a room it was laid out for, only copied. They are
+    /// for the fonts and the fallbacks the host has now.
+    shaped: Shapings,
+}
+
+/// How many shapings a host keeps. One is found by the hash of its key, and a
+/// text whose place another one takes is shaped again the next time.
+const SHAPINGS: usize = 1024;
+
+/// The most that the texts, the shapings and their lines take in a host. What
+/// does not fit makes the host forget every shaping it has first.
+const SHAPING_ROOM: usize = 8 * 1024 * 1024;
+
+/// For how many rooms a shaping keeps the lines of its text. The lines for the
+/// room used least recently are dropped when another one is kept.
+const KEPT_ROOMS: usize = 4;
+
+/// The shapings a host keeps, each with what it was shaped for.
+#[derive(Default)]
+struct Shapings {
+    slots: Vec<Option<Shaping>>,
+    /// The bytes the texts, the shapings and their lines take.
+    bytes: usize,
+}
+
+/// The shaping of one text, for one font size, weight and family, and the
+/// lines the text was broken into for the rooms it was measured at.
+struct Shaping {
+    text: String,
+    px: f32,
+    bucket: u16,
+    mono: bool,
+    runs: inuit_text::shaping::Runs,
+    lines: Vec<Lines>,
+}
+
+/// The lines of a text laid out for one room, line height and line clamp.
+struct Lines {
+    room: u32,
+    height: Option<f32>,
+    clamp: u32,
+    glyphs: Vec<inuit_text::Placed>,
+    /// The cells of the inline spans of the text, which is empty for a text
+    /// that has none.
+    cells: Vec<inuit_text::Cell>,
+    /// The layout without its glyphs and its cells, which are kept apart.
+    laid: TextLayout<'static>,
+}
+
+impl Lines {
+    /// The bytes these lines take.
+    fn bytes(&self) -> usize {
+        size_of::<Self>() + self.glyphs.len() * size_of::<inuit_text::Placed>() + self.cells.len() * size_of::<inuit_text::Cell>()
+    }
+}
+
+impl Shaping {
+    /// The bytes this shaping takes with its text and its lines.
+    fn bytes(&self) -> usize {
+        let (cluster, glyph) = (size_of::<inuit_text::shaping::Cluster>(), size_of::<inuit_text::shaping::Glyph>());
+        self.text.len() + self.runs.clusters.len() * cluster + self.runs.glyphs.len() * glyph + self.lines.iter().map(Lines::bytes).sum::<usize>()
+    }
+
+    /// The lines kept for one room, line height and line clamp, when there are
+    /// any.
+    fn lines(&self, room: u32, height: Option<f32>, clamp: u32) -> Option<&Lines> {
+        self.lines.iter().find(|lines| lines.room == room && lines.height == height && lines.clamp == clamp)
+    }
+
+    /// The bytes the lines of this shaping take.
+    fn lines_bytes(&self) -> usize {
+        self.lines.iter().map(Lines::bytes).sum()
+    }
+
+    /// Keeps the lines of a layout made for one room, in place of the lines
+    /// kept longest when the shaping already keeps [`KEPT_ROOMS`]. Returns how
+    /// many bytes the lines take more than before, or fewer when the lines
+    /// dropped were larger than the ones kept.
+    fn keep_lines(&mut self, room: f32, height: Option<f32>, clamp: u32, laid: &TextLayout<'_>) -> isize {
+        let before = self.lines_bytes() as isize;
+        if self.lines.len() == KEPT_ROOMS {
+            self.lines.pop();
+        }
+        let (glyphs, cells) = (laid.glyphs.to_vec(), laid.cells.to_vec());
+        self.lines.insert(0, Lines { room: room.to_bits(), height, clamp, glyphs, cells, laid: TextLayout { glyphs: &[], cells: &[], ..*laid } });
+        self.lines_bytes() as isize - before
+    }
+}
+
+impl Shapings {
+    /// The place of a text's shaping: the FNV-1a hash of the font size in
+    /// device pixels, the weight, whether the font is the monospace one, and
+    /// the text.
+    fn slot(text: &str, px: f32, bucket: u16, mono: bool) -> usize {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for byte in px.to_bits().to_le_bytes().into_iter().chain(bucket.to_le_bytes()).chain([u8::from(mono)]).chain(text.bytes()) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+        hash as usize % SHAPINGS
+    }
+
+    /// The shaping kept for a text, which `shape` makes now when the host has
+    /// none for this text at this font size, weight and family. A shaping is
+    /// right only while the fonts and the fallbacks stay what they were.
+    fn kept(&mut self, text: &str, px: f32, bucket: u16, mono: bool, shape: impl FnOnce() -> inuit_text::shaping::Runs) -> &mut Shaping {
+        let slot = Self::slot(text, px, bucket, mono);
+        if self.slots.is_empty() {
+            self.slots.resize_with(SHAPINGS, || None);
+        }
+        let same = self.slots[slot].as_ref().is_some_and(|shaping| {
+            shaping.px.to_bits() == px.to_bits() && shaping.bucket == bucket && shaping.mono == mono && shaping.text == text
+        });
+        if !same {
+            let made = Shaping { text: text.to_owned(), px, bucket, mono, runs: shape(), lines: Vec::new() };
+            if let Some(old) = self.slots[slot].take() {
+                self.bytes -= old.bytes();
+            }
+            self.keep(made.bytes());
+            self.slots[slot] = Some(made);
+        }
+        self.slots[slot].as_mut().expect("the shaping was found or kept")
+    }
+
+    /// Notes that a shaping made now takes `bytes`, and forgets every other
+    /// shaping when the shapings kept would no longer fit in the room. The
+    /// shaping made now is then the only one kept.
+    fn keep(&mut self, bytes: usize) {
+        if self.bytes + bytes > SHAPING_ROOM {
+            self.slots.iter_mut().for_each(|shaping| *shaping = None);
+            self.bytes = 0;
+        }
+        self.bytes += bytes;
+    }
+
+    /// Notes that the lines kept grew by `bytes`, or shrank when it is below
+    /// zero, and forgets every shaping when they no longer fit in the room.
+    fn grew(&mut self, bytes: isize) {
+        self.bytes = (self.bytes as isize + bytes) as usize;
+        if self.bytes > SHAPING_ROOM {
+            self.clear();
+        }
+    }
+
+    /// Forgets every shaping and its lines.
+    fn clear(&mut self) {
+        self.slots.clear();
+        self.bytes = 0;
+    }
 }
 
 /// A font of a host: its bytes, the faces of it that stand upright, and a face
@@ -686,6 +837,7 @@ impl<'f> BorrowedHost<'f> {
             folder: std::path::PathBuf::from("."),
             arena: vec![0u8; room].into_boxed_slice(),
             owned: Vec::new(),
+            shaped: Shapings::default(),
         })
     }
 
@@ -743,7 +895,10 @@ impl<'f> BorrowedHost<'f> {
             return Err("the fallback font has no readable outlines or colour tables".into());
         }
         self.atlas.add_fallback(font, index)
-            .map_err(|_| "too many fallback fonts".into())
+            .map_err(|_| "too many fallback fonts".to_string())?;
+        // A fallback can supply a glyph that a shaping made before it lacks.
+        self.shaped.clear();
+        Ok(())
     }
 
     /// Makes the atlas anew with the fonts the host has. The masks drawn so
@@ -752,6 +907,8 @@ impl<'f> BorrowedHost<'f> {
         let bold = self.bold.as_ref().map(|font| (font.data, font.index));
         let mono = self.mono.as_ref().map(|font| (font.data, font.index));
         self.atlas.set_family_fonts(bold, mono);
+        // Every shaping was made with the fonts there were before.
+        self.shaped.clear();
     }
 
     /// Reads View IR with its context, lays it out and writes its records.
@@ -801,6 +958,7 @@ impl<'f> BorrowedHost<'f> {
             scale,
             held: screen.images,
             folder: &self.folder,
+            shaped: &mut self.shaped,
         };
         // Field maps include visual insertion points at direction changes.
         // Rebuild them even on cache hits for both clicks and caret placement.
@@ -980,11 +1138,17 @@ struct Measurer<'h, 'f> {
     scale: f32,
     held: &'h [ScreenImage<'h>],
     folder: &'h std::path::Path,
+    shaped: &'h mut Shapings,
 }
 
 #[cfg(test)]
 thread_local! {
     static MEASURED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The texts a frame shaped and the texts whose lines it broke, which a
+    /// frame that measures a text again for a room it was laid out for adds
+    /// nothing to.
+    static SHAPED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static BROKEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl TextMeasurer for Measurer<'_, '_> {
@@ -998,8 +1162,7 @@ impl TextMeasurer for Measurer<'_, '_> {
     }
 
     fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        let (face, fallbacks) = self.faces(text, style.family, style.font_weight);
-        inuit_text::layout_styled(face, fallbacks, text, style, room, scratch)
+        self.laid(text, style.family, style.font_weight, style.font_size, room, style.line_height, style.line_clamp, scratch)
     }
 
     fn measure<'a>(
@@ -1013,8 +1176,7 @@ impl TextMeasurer for Measurer<'_, '_> {
     ) -> Result<TextLayout<'a>, Full> {
         #[cfg(test)]
         MEASURED.with_borrow_mut(|calls| calls.push(text.to_owned()));
-        let (face, fallbacks) = self.faces(text, family, weight);
-        inuit_text::layout_with_fallbacks(face, fallbacks, text, px, max_width, scratch)
+        self.laid(text, family, weight, px, max_width, None, 0, scratch)
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
@@ -1736,6 +1898,66 @@ mod live {
             assert!(calls.len() <= 2 * texts, "each of {texts} texts was measured {:1.1} times: {calls:?}", calls.len() as f32 / texts as f32);
         }
 
+        /// Lays the companion screen out with a host, and gives the rects of
+        /// its nodes and its records as values that outlive the frame.
+        fn laid_out(host: &mut Host, ir: &[u8], data: &[u8], width: f32) -> (Vec<[f32; 4]>, Vec<DrawRecord>) {
+            let frame = host.frame(ir, data, width, 844., 2.).unwrap();
+            let rects = frame.layout.nodes.iter().map(|node| [node.rect.x, node.rect.y, node.rect.w, node.rect.h]).collect();
+            (rects, frame.records.to_vec())
+        }
+
+        #[test]
+        fn a_text_is_shaped_once_while_the_fonts_of_its_host_stay() {
+            let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/companion/CompanionScreen.inui")).unwrap();
+            let data = include_bytes!("../../../examples/companion/context.json");
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            let mut host = Host::new(font.to_vec(), 0).unwrap();
+            let first = laid_out(&mut host, ir.as_bytes(), data, 390.);
+            SHAPED.with_borrow_mut(Vec::clear);
+            BROKEN.with_borrow_mut(Vec::clear);
+            // The same data again shapes no text and breaks no lines: every
+            // text is only copied into the frame. At another width the lines
+            // are broken again and no text is shaped.
+            assert_eq!(laid_out(&mut host, ir.as_bytes(), data, 390.), first);
+            assert_eq!(SHAPED.take(), Vec::<String>::new());
+            assert_eq!(BROKEN.take(), Vec::<String>::new());
+            laid_out(&mut host, ir.as_bytes(), data, 320.);
+            assert_eq!(SHAPED.take(), Vec::<String>::new());
+            assert!(!BROKEN.take().is_empty());
+            // Of a screen where one row changed, only the changed text is shaped,
+            // and only its lines are broken again: once for each room it is
+            // measured at.
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            context["items"][1]["label"] = "A label no other row has".into();
+            let changed = serde_json::to_vec(&context).unwrap();
+            laid_out(&mut host, ir.as_bytes(), &changed, 390.);
+            assert_eq!(SHAPED.take(), vec!["A label no other row has".to_string()]);
+            let broken = BROKEN.take();
+            assert!(!broken.is_empty() && broken.iter().all(|text| text == "A label no other row has"), "{broken:?}");
+            assert_eq!(laid_out(&mut host, ir.as_bytes(), data, 390.), first);
+            assert_eq!(SHAPED.take(), Vec::<String>::new());
+            assert_eq!(BROKEN.take(), Vec::<String>::new());
+        }
+
+        #[test]
+        fn a_new_font_makes_a_host_shape_its_texts_again() {
+            let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/companion/CompanionScreen.inui")).unwrap();
+            let data = include_bytes!("../../../examples/companion/context.json");
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            let mut host = Host::new(font.to_vec(), 0).unwrap();
+            let (_, regular) = laid_out(&mut host, ir.as_bytes(), data, 390.);
+            laid_out(&mut host, ir.as_bytes(), data, 390.);
+            // The title is semibold. Its glyphs take the room of the bold font
+            // from now on, which a shaping kept for the regular font would hide.
+            host.set_bold_font(include_bytes!("../../../examples/fonts/Geist-Bold.ttf").to_vec(), 0).unwrap();
+            let (_, bold) = laid_out(&mut host, ir.as_bytes(), data, 390.);
+            assert_ne!(bold, regular);
+            assert!(!SHAPED.take().is_empty());
+            host.add_fallback(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf").to_vec(), 0).unwrap();
+            laid_out(&mut host, ir.as_bytes(), data, 390.);
+            assert!(!SHAPED.take().is_empty());
+        }
+
         #[test]
         fn a_long_list_needs_a_host_with_more_room() {
             let template = include_str!("../../../examples/companion/CompanionScreen.inui");
@@ -1852,41 +2074,92 @@ mod live {
     }
 }
 
+impl<'f> Measurer<'_, 'f> {
+    /// Lays a text out from what the host keeps: its shaping, which is made
+    /// now when the host has none for this text at this size and weight, and
+    /// its lines for this room, which are copied when it has them and broken
+    /// now when it has none.
+    fn laid<'a>(&mut self, text: &str, family: Family, weight: u16, px: f32, room: f32, height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
+        if changed {
+            self.shaped.clear();
+        }
+        let (bucket, mono) = (weight.clamp(100, 900), family == Family::Mono);
+        let kept = self.shaped.kept(text, px, bucket, mono, || {
+            #[cfg(test)]
+            SHAPED.with_borrow_mut(|texts| texts.push(text.to_owned()));
+            inuit_text::shape(face, fallbacks, text, px)
+        });
+        if let Some(lines) = kept.lines(room.to_bits(), height, clamp) {
+            return Ok(TextLayout { glyphs: scratch.put_slice(&lines.glyphs)?, cells: scratch.put_slice(&lines.cells)?, ..lines.laid });
+        }
+        #[cfg(test)]
+        BROKEN.with_borrow_mut(|texts| texts.push(text.to_owned()));
+        let laid = inuit_text::shaping::layout_runs(face, fallbacks, text, px, room, height, clamp, &kept.runs, scratch)?;
+        // The lines dropped may be larger than the lines kept.
+        let more = kept.keep_lines(room, height, clamp, &laid);
+        self.shaped.grew(more);
+        Ok(laid)
+    }
+}
+
 impl Fonts for Measurer<'_, '_> {
-    /// The font that draws a family at a weight: the monospace font for the
-    /// monospace family, and the sans font otherwise, unless the weight is
-    /// [`inuit_text::BOLD_FROM`] or more and a bold font was given for a sans
-    /// font that is not variable. A font the host has not been given gives way
-    /// to the sans font, which draws a serif family too.
     fn faces(&mut self, text: &str, family: Family, weight: u16) -> (&Face<'_>, &[Face<'_>]) {
+        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
+        // A fallback that was just added makes every shaping kept before it wrong.
+        if changed {
+            self.shaped.clear();
+        }
+        (face, fallbacks)
+    }
+}
+
+impl<'f> Measurer<'_, 'f> {
+    /// [`Fonts::faces`] for the fields of a measurer, and true when a fallback
+    /// was just added.
+    #[allow(clippy::too_many_arguments)]
+    fn faces<'h>(
+        text: &str,
+        family: Family,
+        weight: u16,
+        sans: &'h mut Font<'f>,
+        bold: Option<&'h mut Font<'f>>,
+        mono: Option<&'h mut Font<'f>>,
+        atlas: &'h mut Atlas<'f>,
+        tried_emoji: &'h mut bool,
+        owned: &'h mut Vec<FontBytes>,
+    ) -> (&'h Face<'f>, &'h [Face<'f>], bool) {
         let bucket = weight.clamp(100, 900);
         let font = match family {
-            Family::Mono => self.mono.as_deref_mut().unwrap_or(&mut *self.sans),
-            Family::Sans | Family::Serif if bucket >= inuit_text::BOLD_FROM && !self.sans.variable => {
-                self.bold.as_deref_mut().unwrap_or(&mut *self.sans)
+            Family::Mono => mono.unwrap_or(&mut *sans),
+            Family::Sans | Family::Serif if bucket >= inuit_text::BOLD_FROM && !sans.variable => {
+                bold.unwrap_or(&mut *sans)
             }
-            Family::Sans | Family::Serif => &mut *self.sans,
+            Family::Sans | Family::Serif => &mut *sans,
         };
         let face = font.face(bucket);
         // Check before line breaking so the first emoji already has the right
         // advance. A missing letter in another script need not load a 192 MB
         // collection: only the symbol ranges of Apple's cmap can supply ink.
-        if cfg!(target_os = "macos") && !*self.tried_emoji && !text.is_ascii() {
-            let fallbacks = self.atlas.fallback_faces(weight);
+        // True when a fallback was just added, which makes every shaping made before it wrong.
+        let mut changed = false;
+        if cfg!(target_os = "macos") && !*tried_emoji && !text.is_ascii() {
+            let fallbacks = atlas.fallback_faces(weight);
             if text.chars().any(|ch| {
                 matches!(ch, '©' | '®' | '\u{203c}'..='\u{3299}' | '\u{1f000}'..='\u{1faff}')
                     && face.glyph(ch) == 0 && fallbacks.iter().all(|f| f.glyph(ch) == 0)
             }) {
-                *self.tried_emoji = true;
+                *tried_emoji = true;
                 if let Some((bytes, index)) = read_system_face(EMOJI_FONT) {
-                    let owned = FontBytes::new(bytes);
+                    let bytes = FontBytes::new(bytes);
                     // SAFETY: the host drops its atlas before its owned fonts.
-                    if self.atlas.add_fallback(unsafe { owned.lend() }, index).is_ok() {
-                        self.owned.push(owned);
+                    if atlas.add_fallback(unsafe { bytes.lend() }, index).is_ok() {
+                        owned.push(bytes);
+                        changed = true;
                     }
                 }
             }
         }
-        (face, self.atlas.fallback_faces(weight))
+        (face, atlas.fallback_faces(weight), changed)
     }
 }

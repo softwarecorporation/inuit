@@ -240,6 +240,23 @@ width and again at the room the stack has. With one entry each, the stacks
 around a row of the companion screen measured its text 24 times in a frame;
 with four, twice.
 
+A host keeps what it measured of the texts of a screen from one frame to the
+next. Shaping a text costs more than laying out everything else around it: on
+the Mac of 2026-12-22 the shortest time to shape a text of nine characters was
+4.6 µs, to break its lines from that shaping 0.33 µs, and to shape a paragraph
+of 5032 characters 708 µs. A host keeps the shaping of each text for its font
+size, weight and family, and the lines of that text for each of the last four
+rooms it was measured at. A text measured again for a room it was laid out for
+is copied into the frame, and one measured for a new room is only broken into
+lines. `inuit-text` gives the two stages apart for this: `inuit_text::shape`
+and `inuit_text::shaping::layout_runs`. A new font or fallback makes the host
+forget every shaping, because a shaping is right only for the faces it was
+made with. The texts, the shapings and their lines take at most eight megabytes
+in a host, with one entry more; when they would take more, the host forgets
+every shaping. The guest keeps no such cache, since it has no memory of its own
+to keep one in; its cache retains whole layouts, as
+[guest-cache.md](guest-cache.md) describes.
+
 The reader of View IR puts the children of every node next to each other in
 one pass over the nodes. A search for the children of each node made the time
 grow with the square of the rows of a long list.
