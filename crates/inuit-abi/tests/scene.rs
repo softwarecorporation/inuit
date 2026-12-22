@@ -677,3 +677,23 @@ fn invalid_pages_are_refused_before_even_the_first_fill() {
         assert!(pixels.iter().all(|&b| b == 71));
     }
 }
+
+#[test]
+fn reserved_parameter_words_are_checked_before_replay() {
+    use inuit_scene::DrawRecord;
+    for mut slot in [
+        DrawRecord::linear_gradient([0., 0., 1., 1.], 0, 1),
+        DrawRecord::radial_gradient([0., 0.], 1., 0, 1),
+        DrawRecord::shadow([0., 0.], 1., 1),
+    ] {
+        for word in [2, 3] {
+            slot.clip[word] = f32::from_bits(1);
+            let mut made = Made::new();
+            made.records[2] = slot;
+            let mut pixels = vec![71; 80 * 40 * 4];
+            assert_eq!(made.paint(&mut pixels).0, INVALID);
+            assert!(pixels.iter().all(|&b| b == 71));
+            slot.clip[word] = 0.;
+        }
+    }
+}
