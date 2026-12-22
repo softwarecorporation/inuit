@@ -17,6 +17,7 @@
 //   - `inuit-soft-times` gives the product of two numbers, as `*` does.
 //   - `inuit-soft-over` gives the quotient of the first number by the second,
 //     as `/` does.
+//   - `inuit-soft-root` gives the square root of a number, as `sqrt` does.
 //   - `inuit-soft-larger` and `inuit-soft-smaller` give the larger and the
 //     smaller of two numbers, as `max` and `min` do.
 //
@@ -495,4 +496,102 @@ fn inuit-soft-over(left: Int, right: Int) -> Int {
     }
   }
   return (sign << 31) | kept;
+}
+
+// The largest whole number whose square is not above `value`, for a `value`
+// above 0 and below 2^51. Newton's method starts above the root, where 2^26
+// is, and moves down; the answer is then corrected by one step either way.
+fn soft-root-digits(value: Int) -> Int {
+  let root = 1 << 26;
+  let going = 1;
+  while going == 1 {
+    let next = (root + value / root) >> 1;
+    if next >= root {
+      going = 0;
+    } else {
+      root = next;
+    }
+  }
+  while root * root > value {
+    root = root - 1;
+  }
+  while (root + 1) * (root + 1) <= value {
+    root = root + 1;
+  }
+  return root;
+}
+
+// Gives the square root of a number as `sqrt` gives it in the Rust. The digits
+// of the number are moved up to a leading one, and once more when the power of
+// its unit is odd, so that the unit has a square root among the powers of two.
+// The square root of the digits is then found to 38 digits at least, by the
+// square root of the digits multiplied by 2^26, and rounded to 24 from the
+// digits below and from what remains of the square.
+fn inuit-soft-root(bits: Int) -> Int {
+  let power = (bits >> 23) & 255;
+  let digits = bits & 8388607;
+  // A number that is not a number comes back quiet.
+  if power == 255 && digits != 0 {
+    return bits | 4194304;
+  }
+  // A zero keeps its sign, and a positive infinity stays.
+  if power == 255 && (bits & 0x80000000) == 0 {
+    return bits;
+  }
+  if power == 0 && digits == 0 {
+    return bits;
+  }
+  // The root of a number below zero is not a number.
+  if (bits & 0x80000000) != 0 {
+    return 0x7fc00000;
+  }
+  let ld = digits | 8388608;
+  let lE = power - 150;
+  if power == 0 {
+    ld = digits;
+    lE = 0 - 149;
+  }
+  while ld < 8388608 {
+    ld = ld << 1;
+    lE = lE - 1;
+  }
+  if (lE & 1) == 1 {
+    ld = ld << 1;
+    lE = lE - 1;
+  }
+  let number = ld << 26;
+  let root = soft-root-digits(number);
+  let rest = number - root * root;
+  // The root lies in 2^24.5 to 2^25.5. Above 2^25 half of it is taken as the
+  // whole part, so that the whole part is always 25 digits.
+  let halved = 0;
+  if root >= 33554432 {
+    halved = 1;
+  }
+  let whole = root;
+  if halved == 1 {
+    whole = root >> 1;
+  }
+  let kept = whole >> 1;
+  if (whole & 1) == 1 {
+    // The part below the digits kept lies at the half or above it. It is
+    // exactly the half only when nothing remains of the square and, with the
+    // root halved, when the digit that was dropped is 0.
+    let exact = 0;
+    if rest == 0 {
+      exact = 1;
+      if halved == 1 && (root & 1) == 1 {
+        exact = 0;
+      }
+    }
+    if exact == 0 || (kept & 1) == 1 {
+      kept = kept + 1;
+    }
+  }
+  let unit = (lE >> 1) - 13 + halved + 1;
+  if kept == 16777216 {
+    kept = 8388608;
+    unit = unit + 1;
+  }
+  return ((unit + 150) << 23) | (kept & 8388607);
 }

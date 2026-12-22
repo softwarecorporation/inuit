@@ -8,6 +8,13 @@
 //! a call is a branch to a fixed distance, and a function that nothing names
 //! is removed.
 
+/// An operation on one number of 32 bits, given as its bits.
+///
+/// # Safety
+///
+/// The function reads and writes nothing but its argument and its result.
+pub type Single = unsafe extern "C" fn(bits: usize) -> usize;
+
 /// An operation on two numbers of 32 bits, given as their bits.
 ///
 /// # Safety
@@ -26,20 +33,22 @@ pub struct Soft {
     pub times: Both,
     /// The first number by the second, as `/` gives it.
     pub over: Both,
+    /// The square root, as `sqrt` gives it.
+    pub root: Single,
     /// The larger of the two, as `max` gives it.
     pub larger: Both,
     /// The smaller of the two, as `min` gives it.
     pub smaller: Both,
     // Internal branches have no relocations. Keep every helper in place even
     // though Rust never calls it directly.
-    called: [unsafe extern "C" fn(); 9],
+    called: [unsafe extern "C" fn(); 10],
 }
 
 impl Soft {
     /// How many functions of `inaug/soft.in` this binding names, which keeps
     /// them all for the linker.
     pub fn kept(&self) -> usize {
-        6 + self.called.len()
+        7 + self.called.len()
     }
 }
 
@@ -59,6 +68,10 @@ pub fn soft() -> Option<&'static Soft> {
         fn larger(left: usize, right: usize) -> usize;
         #[link_name = "inuit-soft-smaller"]
         fn smaller(left: usize, right: usize) -> usize;
+        #[link_name = "inuit-soft-root"]
+        fn root(bits: usize) -> usize;
+        #[link_name = "soft-root-digits"]
+        fn with_root_digits();
         #[link_name = "soft-width"]
         fn with_width();
         #[link_name = "soft-round"]
@@ -83,9 +96,11 @@ pub fn soft() -> Option<&'static Soft> {
         take,
         times,
         over,
+        root,
         larger,
         smaller,
         called: [
+            with_root_digits,
             with_width,
             with_round,
             with_make,

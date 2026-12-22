@@ -1239,7 +1239,8 @@ cargo test -p inuit-abi --test inauguration-style-guest -j 2 -- --nocapture
 
 The layout of a screen adds, multiplies, divides and compares lengths in
 numbers of 32 bits, and a guest without vector registers has no instruction
-for them. So the sum, the difference, the product, the quotient, the larger and
+for them. So the sum, the difference, the product, the quotient, the square
+root, the larger and
 the smaller of two numbers are written again in
 [`inaug/soft.in`](../../inaug/soft.in), on the bits of the numbers and with
 whole numbers alone, bound by
@@ -1254,6 +1255,7 @@ Inuit still computes with the instructions of the machine.
 | `inuit-soft-take` | two numbers | The first less the second, as `-` gives it. |
 | `inuit-soft-times` | two numbers | Their product, as `*` gives it. |
 | `inuit-soft-over` | two numbers | The first by the second, as `/` gives it. |
+| `inuit-soft-root` | one number | Its square root, as `sqrt` gives it. |
 | `inuit-soft-larger` | two numbers | The larger, as `max` gives it: the other one when one is not a number. |
 | `inuit-soft-smaller` | two numbers | The smaller, as `min` gives it. |
 
@@ -1265,7 +1267,12 @@ holds, so it is rounded once from all its digits. For a quotient the digits of
 both numbers are moved up to a leading one, the first is multiplied by 2^24,
 and by two when it is the smaller, and divided by the second: the quotient has
 25 digits, the last is exactly the half of what is kept, and what remains says
-whether the value lies above the half. A number that is not a number
+whether the value lies above the half. For a square root the digits of the
+number are moved up to a leading one, and once more when the power of their unit
+is odd, so that the unit has a root among the powers of two. The root of the
+digits is found to 38 digits at least, by the root of the digits multiplied by
+2^26, and rounded to 24 from the digits below and from what remains of the
+square. A number that is not a number
 comes back with its bit that marks it quiet set, and the one that is not quiet
 wins when both operands are such numbers. Nothing is allocated and nothing is
 written.
@@ -1279,7 +1286,7 @@ five million pairs from a fixed seed: patterns of bits, a number with one a few
 steps away of either sign, and numbers whose powers of two lie within thirty of
 each other, where a difference leaves little, a product lands on the
 smallest numbers and a quotient falls below the smallest number with a leading
-one. The test compares 5,015,184 pairs and 30,091,104 calls, and finds no
+one. The test compares 5,015,184 pairs and 40,121,472 calls, and finds no
 difference in any bit of any result, with the NaNs that operations
 make, since the Rust and the port run here on the same kind of machine. The
 comparison passes with the installed compiler and with the newer one. Without
@@ -1718,8 +1725,7 @@ In the order in which each blocks the work:
    to the last bit. That is what the reader of JSON needs for a number. The
    sum, the difference, the product, the quotient, the larger and the smaller
    of two numbers of 32 bits are written the same way in
-   [`inaug/soft.in`](../../inaug/soft.in). The arithmetic of layout and of the
-   painter needs more than these.
+   [`inaug/soft.in`](../../inaug/soft.in), and so is the square root of one.
 4. **Memory the caller lends**: a way to work in a block of memory that the
    caller gives, with no allocator of the language's own, and to say how much
    was needed when it runs out. The editing of a field and the working memory
