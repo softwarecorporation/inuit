@@ -54,6 +54,43 @@ outside the original viewport can turn into view. Isolate in screen pixels,
 then apply any blur and opacity once as below. Repaint the full viewport
 when a transformed scene changes until damage accounts for both mappings.
 
+### A stretched edge still fades over one device pixel
+
+Let J be the linear part `[[a,b],[c,d]]` of the absolute inverse. At the
+local sample take the signed distance D and outward unit normal `(nx,ny)`
+of the rounded box. Use the same `across` and `down` as `inuit_soft::distance`.
+Normalize their positive parts and restore the signs of the offsets from
+the box centre. If both parts are zero, use the axis with the larger signed
+distance, choosing x on a tie. Use positive signs at the centre. The length
+of the screen gradient of D is `g = hypot(a*nx + c*ny, b*nx + d*ny)`.
+Pass `D/g` to `coverage`, or `(D + inset)/g` for the inset edge of a ring.
+This is exact on a straight edge and a local tangent approximation on an
+arc. A pure turn gives g = 1. Leave binary ancestor clips binary. Include
+the half-device-pixel fringe when bounding fragments and software spans.
+
+Test a square-cornered rectangle starting at (10.25, 8.25) with width 20
+and height 16. Double x only about its top left. Compare against a direct
+40 × 16 draw at the same origin and against the original 20 × 16 draw at
+their shared edges, away from the corners. At (10.5, 16.5) the stretched
+local distance is −0.125 and g is 0.5. The corrected coverage is 191, as
+on the unscaled left edge; omitting the correction gives 159. At (18.5,
+8.5) the top edge must still give 191. A single scale for both axes fails.
+
+### Measure the turned edge separately
+
+For the 12° card, identify the one-pixel edge band independently from the
+projected outline. Compare software with each GPU and guest replay. Record
+the worst absolute RGB channel difference, its pixel and the number of
+differing pixels in the band and outside it. Compare the upright control
+with the same colours and background. Check the worst sample's mapped
+point, coverage byte and final blend to distinguish distance rounding from
+byte conversion or blending. A pure turn needs no wider transition. Keep
+the existing four-level ceiling for the frame and set a separate edge
+bound from the measured error and its cause. A missing fringe or a shifted
+sample is a defect, not a reason to relax the ceiling.
+
+### Input and cost
+
 Use the same mapping for a pointer, checking each ancestor clip in its own
 space before accepting a hit in reverse paint order. Map the pointer into
 the field before choosing a text position. The caret is ordinary group ink.
