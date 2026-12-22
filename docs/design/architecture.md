@@ -537,6 +537,8 @@ uses the scroll axis, independent of cell placement order. It subtracts
 padding from the constrained viewport before computing the scroll limit.
 With `overflowHidden`, ordinary and wrapping stacks clip their children to the
 final box after minimum and maximum sizes apply, on first placement and replay.
+Stacks apply those limits to fixed sizes before distributing space, so alignment,
+line breaks and the next sibling use the same dimensions as painting and hits.
 `scroll_into_view` looks up the row by key and
 moves its scroll ancestors just enough to show it.
 

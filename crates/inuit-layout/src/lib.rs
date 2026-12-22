@@ -1483,16 +1483,16 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     /// text still wraps at the limit. A child that fits its content is never
     /// stretched to the stack.
     fn cross(&self, child: &Node<'p>, stack: &Node<'p>, fixed: Option<f32>, limit: Option<f32>) -> Constraint {
-        let own = match stack.axis {
-            Axis::Row => child.style.height,
-            Axis::Column => child.style.width,
+        let style = &child.style;
+        let (own, margins, min, max) = match stack.axis {
+            Axis::Row => (style.height, style.margin.vertical(), style.min_height, style.max_height),
+            Axis::Column => (style.width, style.margin.horizontal(), style.min_width, style.max_width),
         };
-        let margins = match stack.axis {
-            Axis::Row => child.style.margin.vertical(),
-            Axis::Column => child.style.margin.horizontal(),
-        };
-        let align = child.style.align_self.unwrap_or(stack.align);
-        Self::offer(own, align == Align::Stretch, fixed, limit, margins)
+        let align = style.align_self.unwrap_or(stack.align);
+        match Self::offer(own, align == Align::Stretch, fixed, limit, margins) {
+            Constraint::Fixed(value) => Constraint::Fixed(clamp(value, min, max)),
+            other => other,
+        }
     }
 
     fn offer(own: Size, stretch: bool, fixed: Option<f32>, limit: Option<f32>, margins: f32) -> Constraint {
@@ -1534,6 +1534,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let spacing = stack_gaps_through(&node, self.screen.scale);
         let main_gap = along_through(spacing, axis);
         let scrollable = matches!(node.kind, Kind::Scroll | Kind::List);
+        let width = width.map(|w| clamp(w, style.min_width, style.max_width));
+        let height = height.map(|h| clamp(h, style.min_height, style.max_height));
+        let limit_width = width.or(limit_width.map(|w| w.min(style.max_width)));
+        let limit_height = height.or(limit_height.map(|h| h.min(style.max_height)));
         let inner_w = limit_width.map(|value| (value - padding.horizontal()).max(0.0));
         let inner_h = limit_height.map(|value| (value - padding.vertical()).max(0.0));
         // The size the caller fixed for the stack along each axis, inside its
@@ -1604,10 +1608,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let cross = self.cross(child, node, child_cross, inner_cross);
             let margins = child.style.margin;
             let around = if row { margins.horizontal() } else { margins.vertical() };
-            let fixed_main = match axis {
-                Axis::Row => fixed_through(child.style.width),
-                Axis::Column => fixed_through(child.style.height),
-            };
+            let fixed_main = fixed_main_of(child, axis).map(|size| match axis {
+                Axis::Row => clamp(size, child.style.min_width, child.style.max_width),
+                Axis::Column => clamp(size, child.style.min_height, child.style.max_height),
+            });
             let main = match fixed_main {
                 Some(size) => size,
                 None => {

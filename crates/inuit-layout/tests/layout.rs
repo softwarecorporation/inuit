@@ -58,6 +58,23 @@ fn grid_stretches_auto_but_only_limits_fit_to_the_cell() {
 }
 
 #[test]
+fn constrained_stacks_use_their_visible_size_for_placement() {
+    for (axis, wrap, x, y) in [("row", false, 11., 11.), ("column", false, 11., 11.), ("row", true, 11., 0.)] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"{axis}",
+            "alignItems":"center","justifyContent":"center",
+            "style":{{"width":100,"height":80,"maxWidth":42,"maxHeight":32,
+                "overflowHidden":true,"flexWrap":{wrap}}},
+            "children":[{{"kind":"spacer","style":{{"width":12,"minWidth":20,"height":18,"maxHeight":10}}}}]}},
+            {{"kind":"spacer","style":{{"height":8}}}}]}}"#);
+        let (_, layout) = laid(&ir, "{}", 100., 100.);
+        let child = layout.nodes[3].rect;
+        assert_eq!((child.x, child.y), (x, y), "{axis}, wrap={wrap}");
+        assert_eq!(layout.hit(x + 1., y + 1.), Some(3));
+        assert_eq!(layout.nodes[2].rect.y, 32.);
+    }
+}
+
+#[test]
 fn clipped_stacks_confine_children_to_the_final_box() {
     for wrap in [false, true] {
         let row = format!(r#"{{"kind":"stack","axis":"row",
