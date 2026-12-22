@@ -151,6 +151,7 @@ typedef int64_t Style(const uint8_t *text, size_t len, Word *out, Word *work, si
 typedef Word Soft(Word left, Word right);
 typedef Word Sized(Word kind, Word bits, Word fixed, Word fixed_bits, Word limit, Word limit_bits, Word content);
 typedef Word Count(Word count);
+typedef Word Sides(Word top, Word right, Word bottom, Word left);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
@@ -158,7 +159,7 @@ static const char *functions[] = {
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
-    "inuit-layout-fixed"
+    "inuit-layout-fixed", "inuit-scene-even"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -258,6 +259,13 @@ static const char *soft_functions[] = {
 // too, and `functions` holds only the first of its names, so that the kind
 // passes the check.
 enum { LAYOUT = 19 };
+
+// Kind 20 reads the widths of a border or places a picture in a box, with one
+// of three functions, which the case names. Its case has a loop of its own too,
+// and `functions` holds only the first of its names, so that the kind passes the
+// check.
+enum { FIT = 20 };
+static const char *fit_functions[] = {"inuit-scene-even", "inuit-scene-ring-count", "inuit-scene-place"};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -1126,6 +1134,44 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Runs the cases of kind 20 and returns 1 when any of them differs. A case
+// gives the function asked, thirteen numbers as words and what the Rust gives:
+// one word for the widths of a border, and the sixteen words of a record for a
+// picture. For a picture the words are the way of placing, the four words of
+// the box, the four words of the clip, the width and the height of the
+// picture, the page and the radius.
+static int fit_cases(Span object, Span cases, uint32_t count) {
+    Sides *asked[2];
+    Word (*place)(Word, const Word *, Word, Word, const Word *, Word, Word, Word *) = load(object, fit_functions[2]);
+    for (int ask = 0; ask < 2; ++ask) asked[ask] = load(object, fit_functions[ask]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word function, in[13], results;
+        memcpy(&function, take(&cases, sizeof function), sizeof function);
+        memcpy(in, take(&cases, sizeof in), sizeof in);
+        memcpy(&results, take(&cases, sizeof results), sizeof results);
+        if (function > 2 || (function == 2) != (results == 16)) fail("a case of kind 20 is not well formed");
+        Word expected[16], got[16] = {0};
+        memcpy(expected, take(&cases, results * sizeof(Word)), results * sizeof(Word));
+        if (function == 2) {
+            // The box is at the second word, the clip at the sixth, and the
+            // width, the height, the page and the radius follow them.
+            place(in[0], in + 1, in[9], in[10], in + 5, in[11], in[12], got);
+        } else {
+            got[0] = asked[function](in[0], in[1], in[2], in[3]);
+        }
+        int same = 1;
+        for (Word w = 0; same && w < results; ++w) same = got[w] == expected[w];
+        if (!same && ++differed == 1) {
+            fprintf(stderr, "%s case %u: got %" PRIx64 ", expected %" PRIx64 "\n", fit_functions[function], i + 1, got[0],
+                    expected[0]);
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, FIT, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1147,6 +1193,7 @@ int main(int argc, char **argv) {
     if (kind == STYLE) return style_cases(read_file(argv[1]), cases, count);
     if (kind == SOFT) return soft_cases(read_file(argv[1]), cases, count);
     if (kind == LAYOUT) return layout_cases(read_file(argv[1]), cases, count);
+    if (kind == FIT) return fit_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

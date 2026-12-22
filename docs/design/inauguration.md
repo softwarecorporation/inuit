@@ -1367,12 +1367,8 @@ and one with the reader of a gap in its kind 17. The gaps of a stack are not
 read there. One case in fifty of those drawn from the seed is read: 506,799
 cases of the helpers and 281,840 of the class names.
 
-**This comparison has not run in the code of the guest**, for the reason given
-under the class names of a style: Rosetta on this Mac hangs on every freshly
-built program for x86_64. The object builds for the guest with the installed
-compiler and with the newer one. The two loops of the harness were run on this
-Mac with the library it builds for this machine and the same files of cases,
-and find no difference.
+All 506,799 cases of the helpers and 281,840 of the class names run in the code
+of the guest with no difference, under QEMU.
 
 ```sh
 cargo test -p inuit-layout --test inauguration-layout -j 2 -- --nocapture
@@ -1412,8 +1408,17 @@ Without the library the test prints one line and passes. The port had no fault;
 a port that counts the rings of every border as one fails on its first list of
 widths.
 
+**In the code of the guest.**
+[`inauguration-fit-guest.rs`](../../crates/inuit-abi/tests/inauguration-fit-guest.rs)
+in `inuit-abi` compares the same cases as the compiler writes them for
+`x86_64-unknown-none`. The harness reads a case of this piece in its kind 20.
+One case in ten of those drawn from the seed is read: 176,644 cases.
+
+All 176,644 cases run in the code of the guest with no difference, under QEMU.
+
 ```sh
 cargo test -p inuit-scene --test inauguration-fit -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-fit-guest -j 2 -- --nocapture
 ```
 
 ### What Inauguration could not do
