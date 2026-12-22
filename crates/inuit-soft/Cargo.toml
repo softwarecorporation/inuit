@@ -9,8 +9,10 @@ license.workspace = true
 inuit-core = { path = "../inuit-core" }
 inuit-scene = { path = "../inuit-scene" }
 inuit-text = { path = "../inuit-text" }
+# The painter draws through the distance and the coverage written in
+# Inauguration when the build has linked them.
+inuit-inaug = { path = "../inuit-inaug" }
 
 [dev-dependencies]
-inuit-inaug = { path = "../inuit-inaug" }
 inuit-layout = { path = "../inuit-layout" }
 inuit-text = { path = "../inuit-text", features = ["atlas"] }

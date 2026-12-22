@@ -1475,8 +1475,11 @@ by
 They add, take, multiply, divide and compare numbers of 32 bits, and take a
 square root, all with [`inaug/soft.in`](../../inaug/soft.in). So everything is
 a whole number: the file builds with the compiler installed on this Mac, and a
-guest without a graphics processor can run it. Inuit still draws with the
-Rust.
+guest without a graphics processor can run it. When the build has linked their
+library, the painter draws the edge of every rounded rectangle through them,
+by the functions `distance_through` and `coverage_through` of
+`inuit-soft/src/lib.rs`. The Rust functions stay as they are, as the measure
+of the part and as the way when nothing is linked.
 
 | Function in `inaug/paint.in` | Takes | Gives |
 | --- | --- | --- |
@@ -1512,9 +1515,20 @@ drawn from the seed is read. All 621,391 cases run in the code of the guest
 under QEMU with no difference. So the two functions of the painter run in a
 guest without a graphics processor, as whole numbers.
 
+**What it costs.** A frame of the companion screen of Rover, 780 by 1688
+pixels with 253 records, calls `distance` 11,894 times and `coverage` as many
+times. In a release build on this Mac the Rust takes 1.3 ns and 0.7 ns for one
+call, and Inauguration 1,200 ns and 226 ns. The cause is that Inauguration has
+no number of 32 bits: every sum, product and comparison is a call in software,
+and one addition takes 50.7 ns where the processor takes 1.09 ns. So the
+`paint` stage of the bench example takes 0.5 ms through the Rust and from 18
+to 22 ms through Inauguration for that screen, with `cargo run --release -p
+inuit --example bench`. The other stages of the bench do not change.
+
 ```sh
 cargo test -p inuit-soft --test inauguration-paint -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-paint-guest -j 2 -- --nocapture
+cargo run --release -p inuit --example bench
 ```
 
 ### What Inauguration could not do
