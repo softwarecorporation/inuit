@@ -304,6 +304,12 @@ Apple Silicon) with the same harness and the system library. A missing tool
 or runtime prints a reason and skips the comparison. The image and tools are
 for these tests alone. Neither a program nor the payload links the shim.
 
+The [scroll comparison](../../crates/inuit-abi/tests/inauguration-scroll-guest.rs)
+checks the host and guest against the same independent results: 144 translations,
+672 rectangle and mask placements, and 271,440 boundaries in both directions.
+It computes the nearest 128-row seam by Euclidean division so negative offsets
+also check the painter's bit mask.
+
 ### The colours moved the same way
 
 The colours of [`color.rs`](../../crates/inuit-core/src/color.rs) are written

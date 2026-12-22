@@ -164,7 +164,8 @@ static const char *functions[] = {
     "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance",
     "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink", "inuit-spring-sqrt",
     "inuit-scene-offscreen", "inuit-path-mask", "inuit-path-read", "inuit-path-scale",
-    "inuit-scene-rounded", "inuit-scene-clip-row"
+    "inuit-scene-rounded", "inuit-scene-clip-row",
+    "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -1641,6 +1642,32 @@ static int path_scale_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+enum { SCROLL_DELTA = 32, SCROLL_AXIS, SCROLL_BAND };
+static int scroll_cases(Span object, Span cases, uint32_t count, uint32_t kind) {
+    void *fn = load(object, functions[kind]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word args[5], expected, actual;
+        memcpy(args, take(&cases, sizeof args), sizeof args);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        if (kind == SCROLL_DELTA) {
+            Word (*delta)(Word, Word, Word) = fn;
+            actual = delta(args[0], args[1], args[2]);
+        } else if (kind == SCROLL_AXIS) {
+            Word (*axis)(Word, Word, Word, Word, Word) = fn;
+            actual = axis(args[0], args[1], args[2], args[3], args[4]);
+        } else {
+            Word (*band)(Word, Word, Word, Word) = fn;
+            actual = band(args[0], args[1], args[2], args[3]);
+        }
+        if (actual != expected && ++differed <= 4)
+            fprintf(stderr, "scroll case %u: got %" PRId64 ", expected %" PRId64 "\n", i + 1, (int64_t)actual, (int64_t)expected);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, kind, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1649,6 +1676,7 @@ int main(int argc, char **argv) {
     memcpy(&kind, take(&cases, 4), 4);
     memcpy(&count, take(&cases, 4), 4);
     if (kind >= sizeof functions / sizeof *functions) fail("unknown kind");
+    if (kind >= SCROLL_DELTA && kind <= SCROLL_BAND) return scroll_cases(read_file(argv[1]), cases, count, kind);
     if (kind == JSON) return json_cases(read_file(argv[1]), cases, count);
     if (kind == KEYS) return key_cases(read_file(argv[1]), cases, count);
     if (kind == BINDING) return binding_cases(read_file(argv[1]), cases, count);
