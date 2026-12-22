@@ -48,6 +48,7 @@ import os
 import struct
 import sys
 import tempfile
+from pathlib import Path
 
 SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_DYNSYM = 2, 4, 8, 11
 
@@ -127,7 +128,7 @@ def check(image, flat, manifest, compiler, out_dir):
 
     `out_dir` is the folder of the build of inuit-inaug, which holds what the build wrote: its report and the libraries.
     """
-    data = open(image, "rb").read()
+    data = Path(image).read_bytes()
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         fail("the image is not a little-endian 64-bit ELF file")
     if u16(data, 16) != ET_DYN:
@@ -611,7 +612,7 @@ def test_the_payload_is_refused_when_the_image_lost_a_function_of_a_library():
         # An image that holds both functions is accepted, and the manifest counts two.
         write(image, image_holding(SOFT))
         check(image, flat, manifest, "rustc 1.98.1", out_dir)
-        assert json.load(open(manifest))["inauguration"] == {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "files": ["soft"], "functions": 2}
+        assert json.loads(Path(manifest).read_bytes())["inauguration"] == {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "files": ["soft"], "functions": 2}
         # One that lost soft-width is refused.
         write(image, image_holding(["inuit-soft-add"]))
         refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "does not hold its function soft-width")
@@ -629,10 +630,10 @@ def test_nothing_is_written_while_a_rule_is_broken():
         # A good image is published, and an image refused after it leaves what was published as it was.
         write(image, image_holding(SOFT))
         check(image, flat, manifest, "rustc 1.98.1", out_dir)
-        published = [open(path, "rb").read() for path in (flat, fixups, manifest)]
+        published = [Path(path).read_bytes() for path in (flat, fixups, manifest)]
         write(image, image_holding(["inuit-soft-add"]))
         refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "soft-width")
-        assert [open(path, "rb").read() for path in (flat, fixups, manifest)] == published, "a refused image replaced the payload accepted before it"
+        assert [Path(path).read_bytes() for path in (flat, fixups, manifest)] == published, "a refused image replaced the payload accepted before it"
 
 
 def test_the_report_is_read_from_the_folder_given():
