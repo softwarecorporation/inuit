@@ -1623,6 +1623,21 @@ the library is absent or `Way::Rust` is selected. The linked test and guest
 kind 26 share [the same cases](../../crates/inuit-scene/tests/common/viewport.rs),
 including the bits of both intersections. A miss leaves the output untouched.
 
+### Rounded clips use points for hits and spans for paint
+
+`inuit-scene-rounded` tests a pointer against the selected corner. The box
+excludes its right and bottom edges, but a point on the circular arc counts.
+For untransformed translucent rectangles at least 32 device columns wide,
+the [software painter](../../crates/inuit-soft/src/lib.rs) calls
+`inuit-scene-clip-row` once per rounded parent per row. Each call narrows
+the same pair of column bounds, with the right bound excluded. An empty
+span skips the row. If rounding makes an edge ambiguous, the painter keeps
+the span so far and tests the remaining parents per pixel.
+
+Guest cases 30 and 31 compare points and spans with Rust. The
+[paint test](../../crates/inuit-soft/tests/paint.rs) compares the resulting
+pixels with point sampling through nested clips without extra paint storage.
+
 ### A picture in its box and the rings of a border moved
 
 Three functions of [`inuit-scene`](../../crates/inuit-scene/src/lib.rs) work on

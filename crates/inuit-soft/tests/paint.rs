@@ -106,6 +106,31 @@ fn overlapping_translucent_children_share_a_binary_rounded_clip() {
 }
 
 #[test]
+fn rounded_rows_match_each_pixel_of_the_parent_chain() {
+    let screen = [0., 0., 128., 64.];
+    let clip = [0.5, 1.75, 126., 61.75];
+    let child = DrawRecord { op: op::RECT | (2 << 8), ..DrawRecord::fill(screen, clip, 0xff00_0080) };
+    for (outer, inner) in [
+        (screen, [1.25, -2.5, 117.5, 64.25]),
+        ([0., 0., 64., 64.], [64., 0., 64., 64.]),
+        ([0.5, 0.5, 100., 60.], [4.5, 3.5, 80., 50.]),
+        (screen, [80.5, 12.5, 1., 1.]),
+        (screen, [23., 5., 0., 15.]),
+    ] {
+        let records = [child, DrawRecord::rounded_clip(outer, [32., 0., 5., 91.], 0),
+            DrawRecord::rounded_clip(inner, [5., 20.25, 0., 2.], 1)];
+        let mut pixels = vec![0; 128 * 64 * 4];
+        assert_eq!(inuit_soft::scratch_bytes(&records), 0);
+        paint(&records, &[], &[], &mut Target { pixels: &mut pixels, stride: 512, width: 128, height: 64 });
+        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+            let (x, y) = ((i % 128) as f32 + 0.5, (i / 128) as f32 + 0.5);
+            let hit = x < 126.5 && y >= 1.75 && y < 63.5 && inuit_scene::inside_clips(&records[1..], 2, x, y);
+            assert_eq!(pixel, if hit { [0, 0, 128, 255] } else { [0; 4] }, "{outer:?} {inner:?} ({x}, {y})");
+        }
+    }
+}
+
+#[test]
 fn disjoint_parent_and_child_clips_leave_no_opaque_span() {
     let screen = [0., 0., 16., 8.];
     let background = DrawRecord::fill(screen, screen, 0x0000_00ff);

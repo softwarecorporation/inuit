@@ -496,6 +496,34 @@ fn mapped_samples(record: &DrawRecord, table: &[DrawRecord], region: Region, map
     }
 }
 
+// Intersect the rounded parents once per row. A precision fallback still
+// needs to test only the parents not yet included in the span.
+fn clipped_rows(record: &DrawRecord, table: &[DrawRecord], (x0, y0, x1, y1): Region,
+                native: &inuit_inaug::Viewport, mut draw: impl FnMut(i32, i32, f32, f32)) {
+    let [l, t, w, h] = record.clip;
+    let clip = Rect::new(l, t, w, h);
+    'row: for py in y0..y1 {
+        let cy = py as f32 + 0.5;
+        let mut span = [x0 as usize, x1 as usize];
+        let mut index = record.clip_index();
+        while index != 0 {
+            let Some(slot) = table.get(index as usize - 1) else { return };
+            if slot.extra >= index { return; }
+            match native.clip_row(slot.rect, slot.clip, cy, &mut span) {
+                Some(true) => index = slot.extra,
+                Some(false) => continue 'row,
+                None => break,
+            }
+        }
+        for px in span[0] as i32..span[1] as i32 {
+            let cx = px as f32 + 0.5;
+            if clip.contains(cx, cy) && (index == 0 || inuit_scene::inside_clips(table, index, cx, cy)) {
+                draw(px, py, cx, cy);
+            }
+        }
+    }
+}
+
 fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target: &mut Surface<'_>, opaque: bool, color: impl Fn(f32, f32) -> u32) {
     let border = record.border;
     let [x, y, width, _] = record.rect;
@@ -508,6 +536,15 @@ fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target:
         });
     }
     let (x0, y0, x1, y1) = bounds(record, region);
+    // Opaque fills already skip their solid interior. Short rows do not
+    // amortize the native call and the searches at the two edges.
+    if !opaque && record.clip_index() != 0 && x1.saturating_sub(x0) >= 32
+        && let Some(native) = inuit_inaug::viewport()
+    {
+        return clipped_rows(record, table, (x0, y0, x1, y1), native, |px, py, cx, cy| {
+            rect_pixel(record, target, px, py, cx, cy, &color);
+        });
+    }
     // The widest corner. On a row between the corners the edges of the
     // rectangle are straight, so the row is solid from one edge to the other
     // and only a border is drawn pixel by pixel. On a row that meets a corner
@@ -574,23 +611,24 @@ fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target:
         }
         for px in (x0..middle.start).chain(middle.end..x1) {
             let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
-            if !inside(record, table, cx, cy) {
-                continue;
-            }
-            let fill = edge(cx, cy, record.rect, record.detail, 0.0);
-            if fill == 0 {
-                continue;
-            }
-            // The ring is the part that the border covers: the fill shows inside it.
-            let ring = if border > 0.0 { fill - edge(cx, cy, record.rect, record.detail, border) } else { 0 };
-            if ring < fill {
-                blend(target, px, py, color(cx - x, cy - y), fill - ring);
-            }
-            if ring > 0 {
-                blend(target, px, py, record.extra, ring);
+            if inside(record, table, cx, cy) {
+                rect_pixel(record, target, px, py, cx, cy, &color);
             }
         }
     }
+}
+
+#[inline]
+fn rect_pixel(record: &DrawRecord, target: &mut Surface<'_>, px: i32, py: i32, cx: f32, cy: f32, color: &impl Fn(f32, f32) -> u32) {
+    let fill = edge(cx, cy, record.rect, record.detail, 0.0);
+    if fill == 0 { return; }
+    // The ring is the part that the border covers: the fill shows inside it.
+    let border = record.border;
+    let ring = if border > 0.0 { fill - edge(cx, cy, record.rect, record.detail, border) } else { 0 };
+    if ring < fill {
+        blend(target, px, py, color(cx - record.rect[0], cy - record.rect[1]), fill - ring);
+    }
+    if ring > 0 { blend(target, px, py, record.extra, ring); }
 }
 
 /// How much of a pixel a surface covers, from 0 to 255, at the point `px` and

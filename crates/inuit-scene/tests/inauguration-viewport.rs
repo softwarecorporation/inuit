@@ -40,3 +40,30 @@ fn viewport_matches_rust() {
     }
     println!("{count} viewport cases matched Rust");
 }
+
+#[test]
+fn rounded_clips_match_rust() {
+    use inuit_scene::{DrawRecord, inside_clips, inside_rounded};
+    let mut count = 0;
+    for sample in viewport::samples() {
+        let [x, y] = sample.point;
+        assert_eq!(
+            inside_rounded(sample.rect, sample.radii, x, y),
+            sample.expected(),
+            "case {count}: {:?} {:?} at ({x}, {y})",
+            sample.rect,
+            sample.radii
+        );
+        count += 1;
+    }
+    println!("{count} rounded samples matched Rust");
+    let parent = DrawRecord::rounded_clip([0., 0., 10., 10.], [5.; 4], 0);
+    let child = DrawRecord::rounded_clip([0., 0., 6., 6.], [0.; 4], 1);
+    let clips = [parent, child];
+    assert!(inside_clips(&clips, 2, 2., 1.));
+    assert!(!inside_clips(&clips, 2, 1.5, 1.));
+    assert!(!inside_clips(&clips, 2, 6., 5.));
+    assert!(!inside_clips(&clips, 2, 5., 6.));
+    assert!(!inside_clips(&clips, 3, 5., 5.));
+    assert!(!inside_clips(&[child], 1, 5., 5.));
+}

@@ -1,5 +1,106 @@
 import "./edge.in";
 
+struct ClipPoint { f32 x; f32 y }
+struct ClipBox { f32 x; f32 y; f32 width; f32 height }
+
+// Radii run clockwise from the top left. A midpoint belongs to the right
+// or bottom half. Select before limiting so only the sampled corner matters.
+fn clip-radius(box: ClipBox, point: ClipPoint, radii: Int) -> f32 {
+  let corner = 2;
+  if point.x < box.x + box.width * 0.5 {
+    corner = 3;
+    if point.y < box.y + box.height * 0.5 { corner = 0; }
+  } else if point.y < box.y + box.height * 0.5 { corner = 1; }
+  return edge-smaller(edge-number(radii[corner]), edge-smaller(box.width, box.height) * 0.5);
+}
+
+// The nearest point on the inset box is the centre of the corner arc when
+// the sample falls in a corner. Unlike the outer bounds, the arc is inclusive.
+fn clip-offset(sample: f32, origin: f32, length: f32, radius: f32) -> f32 {
+  return sample - edge-smaller(edge-larger(sample, origin + radius), origin + length - radius);
+}
+
+fn inuit-scene-rounded(rect: Int, radii: Int, px: Int, py: Int) -> Int {
+  let box = ClipBox { x: edge-number(rect[0]), y: edge-number(rect[1]), width: edge-number(rect[2]), height: edge-number(rect[3]) };
+  let point = ClipPoint { x: edge-number(px), y: edge-number(py) };
+  if inuit-math-contains(box.x, box.y, box.width, box.height, point.x, point.y) == 0 { return 0; }
+  let radius = clip-radius(box, point, radii);
+  let dx = clip-offset(point.x, box.x, box.width, radius);
+  let dy = clip-offset(point.y, box.y, box.height, radius);
+  if dx * dx + dy * dy <= radius * radius { return 1; }
+  return 0;
+}
+
+// At 2^23 adjacent f32 values are one unit apart. The caller only lends
+// columns below 2^23, where every half-pixel centre is representable.
+fn column-centre(column: Int) -> f32 {
+  return (f32_from_bits(0x4b000000 + column) - 8388608.0) + 0.5;
+}
+
+// Search each half towards the centre. Keep the sum of squares in the same
+// order as the point sample, including at tangencies. A negative result
+// requests point sampling if rounding moved the arc across the midpoint.
+fn inuit-scene-clip-row(rect: Int, radii: Int, py: Int, span: Int) -> Int {
+  let y = edge-number(py);
+  let top = edge-number(rect[1]);
+  let height = edge-number(rect[3]);
+  if y < top || y >= top + height { return 0; }
+  let x = edge-number(rect[0]);
+  let width = edge-number(rect[2]);
+  let far = x + width;
+  let middle = x + width * 0.5;
+  let limit = width.min(height) * 0.5;
+  let corner = 0;
+  if y >= top + height * 0.5 { corner = 3; }
+  let a = edge-number(radii[corner]).min(limit);
+  let b = edge-number(radii[corner ^ 1]).min(limit);
+  let low = x + a;
+  let high = far - b;
+  if low > middle || high < middle || far - a < middle || x + b > middle { return -1; }
+  let left = span[0];
+  let right = span[1];
+  let first = column-centre(left);
+  let last = column-centre(right - 1);
+  if first >= far || last < x { return 0; }
+  let dy = y - y.max(top + a).min(top + height - a);
+  let dy2 = dy * dy;
+  let r2 = a * a;
+  if dy2 > r2 { return -1; }
+  let dx = low - first;
+  if first < x || (first < low && dx * dx + dy2 > r2) {
+    let end = right;
+    left = left + 1;
+    while left < end {
+      let at = (left + end) >> 1;
+      let sample = column-centre(at);
+      dx = low - sample;
+      if sample < x || (sample < low && dx * dx + dy2 > r2) { left = at + 1; }
+      else { end = at; }
+    }
+    if left >= right { return 0; }
+  }
+  dy = y - y.max(top + b).min(top + height - b);
+  dy2 = dy * dy;
+  r2 = b * b;
+  if dy2 > r2 { return -1; }
+  dx = last - high;
+  if last >= far || (last > high && dx * dx + dy2 > r2) {
+    let start = left;
+    right = right - 1;
+    while start < right {
+      let at = (start + right) >> 1;
+      let sample = column-centre(at);
+      dx = sample - high;
+      if sample >= far || (sample > high && dx * dx + dy2 > r2) { right = at; }
+      else { start = at + 1; }
+    }
+    if left >= right { return 0; }
+  }
+  span[0] = left;
+  span[1] = right;
+  return 1;
+}
+
 // Rectangles and effects each occupy four caller-owned words of f32 bits.
 // Effects give the focus allowance, blur and signed shadow offsets.
 fn viewport-pad(effects: Int) -> f32 {

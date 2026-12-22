@@ -3,6 +3,46 @@
 mod rust;
 use inuit_core::math::Rect;
 
+pub struct Sample {
+    pub rect: [f32; 4],
+    pub radii: [f32; 4],
+    pub point: [f32; 2],
+}
+
+impl Sample {
+    pub fn expected(&self) -> bool {
+        rust::rounded(self.rect, self.radii, self.point[0], self.point[1])
+    }
+}
+
+pub fn samples() -> impl Iterator<Item = Sample> {
+    // Half-pixel grid across all four corners, the midlines and outer edges.
+    let grid = [
+        ([0., 0., 12., 10.], [5., 0., 2., 1.]),
+        ([-3.25, 2.5, 10., 12.], [0.25, 20., 4.5, 0.]),
+        ([0., 0., 8., 4.], [f32::NAN, -1., f32::INFINITY, 0.]),
+        ([0., 0., 0., 4.], [2.; 4]),
+    ]
+    .into_iter()
+    .flat_map(|(rect, radii)| {
+        (-1..=25).flat_map(move |y| {
+            (-1..=25).map(move |x| Sample {
+                rect,
+                radii,
+                point: [rect[0] + x as f32 * 0.5, rect[1] + y as f32 * 0.5],
+            })
+        })
+    });
+    // (2, 1) lies on the 3-4-5 arc. Probe adjacent floats on either side.
+    grid.chain(
+        [2.0f32.next_down(), 2., 2.0f32.next_up(), f32::NAN].map(|x| Sample {
+            rect: [0., 0., 10., 10.],
+            radii: [5.; 4],
+            point: [x, 1.],
+        }),
+    )
+}
+
 #[derive(Debug)]
 pub struct Case {
     pub rect: [f32; 4],

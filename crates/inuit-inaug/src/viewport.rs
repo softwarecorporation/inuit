@@ -2,6 +2,8 @@
 //! an exact intersection instead of expanding the box for focus and shadow.
 
 pub struct Viewport {
+    clip_row: unsafe extern "C" fn(*const usize, *const usize, usize, *mut usize) -> usize,
+    rounded: unsafe extern "C" fn(*const usize, *const usize, usize, usize) -> usize,
     offscreen: unsafe extern "C" fn(*const usize, *const usize, *const usize) -> usize,
     visible: unsafe extern "C" fn(*const usize, *const usize, *const usize, *mut usize) -> usize,
     outside: extern "C" fn(usize, usize, usize, usize, usize) -> usize,
@@ -10,6 +12,10 @@ pub struct Viewport {
 #[cfg(inauguration_viewport)]
 pub fn viewport() -> Option<&'static Viewport> {
     unsafe extern "C" {
+        #[link_name = "inuit-scene-clip-row"]
+        fn clip_row(rect: *const usize, radii: *const usize, py: usize, span: *mut usize) -> usize;
+        #[link_name = "inuit-scene-rounded"]
+        fn rounded(rect: *const usize, radii: *const usize, px: usize, py: usize) -> usize;
         #[link_name = "inuit-scene-offscreen"]
         fn offscreen(rect: *const usize, view: *const usize, effects: *const usize) -> usize;
         #[link_name = "inuit-scene-visible"]
@@ -29,6 +35,8 @@ pub fn viewport() -> Option<&'static Viewport> {
         ) -> usize;
     }
     static VIEWPORT: Viewport = Viewport {
+        clip_row,
+        rounded,
         offscreen,
         visible,
         outside,
@@ -46,6 +54,48 @@ fn bits(value: f32) -> usize {
 }
 
 impl Viewport {
+    /// Narrow a half-open range of device columns. None requests point sampling.
+    pub fn clip_row(
+        &self,
+        rect: [f32; 4],
+        radii: [f32; 4],
+        y: f32,
+        span: &mut [usize; 2],
+    ) -> Option<bool> {
+        if span[0] >= span[1] {
+            return Some(false);
+        }
+        if span[1] > 1 << 23 {
+            return None;
+        }
+        // SAFETY: the inputs lend four words each and span lends two writable words.
+        let status = unsafe {
+            (self.clip_row)(
+                rect.map(bits).as_ptr(),
+                radii.map(bits).as_ptr(),
+                bits(y),
+                span.as_mut_ptr(),
+            )
+        };
+        match status {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    pub fn rounded(&self, rect: [f32; 4], radii: [f32; 4], px: f32, py: f32) -> bool {
+        // SAFETY: both arrays lend four readable words until the call returns.
+        unsafe {
+            (self.rounded)(
+                rect.map(bits).as_ptr(),
+                radii.map(bits).as_ptr(),
+                bits(px),
+                bits(py),
+            ) == 1
+        }
+    }
+
     pub fn offscreen(&self, rect: [f32; 4], view: [f32; 4], effects: [f32; 4]) -> bool {
         // SAFETY: each argument lends four readable words for this call.
         unsafe {

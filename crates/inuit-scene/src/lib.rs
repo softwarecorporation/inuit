@@ -275,22 +275,20 @@ impl DrawRecord {
     }
 }
 
-/// A point sample, shared by pointer targeting and the software painter.
-pub fn inside_rounded([x, y, w, h]: [f32; 4], radii: [f32; 4], px: f32, py: f32) -> bool {
-    if !Rect::new(x, y, w, h).contains(px, py) { return false; }
-    let r = match (px < x + w * 0.5, py < y + h * 0.5) {
-        (true, true) => radii[0], (false, true) => radii[1],
-        (false, false) => radii[2], (true, false) => radii[3],
-    }.min(w.min(h) * 0.5);
-    let u = px - px.max(x + r).min(x + w - r);
-    let v = py - py.max(y + r).min(y + h - r);
-    u * u + v * v <= r * r
+/// A rounded clip sample for pointer targeting and transformed hit tests.
+pub fn inside_rounded(rect: [f32; 4], radii: [f32; 4], px: f32, py: f32) -> bool {
+    match inuit_inaug::viewport() {
+        Some(inaug) => inaug.rounded(rect, radii, px, py),
+        None => viewport::rounded(rect, radii, px, py),
+    }
 }
 
+/// The software painter walks this chain at every pixel. Keep the matching
+/// Rust arithmetic inline rather than crossing the native ABI for each parent.
 pub fn inside_clips(table: &[DrawRecord], mut index: u32, x: f32, y: f32) -> bool {
     while index != 0 {
         let Some(slot) = table.get(index as usize - 1) else { return false };
-        if slot.extra >= index || !inside_rounded(slot.rect, slot.clip, x, y) { return false; }
+        if slot.extra >= index || !viewport::rounded(slot.rect, slot.clip, x, y) { return false; }
         index = slot.extra;
     }
     true
