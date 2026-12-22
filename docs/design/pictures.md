@@ -12,7 +12,7 @@ resize. The caller owns both the target and the previous draw records.
 the overlap into bands aligned to 128 content pixels. The painter compares
 draws and clips in order, then copies matching bands without overwriting
 unread rows. It repaints changed bands and exposed strips. Fractional motion,
-effects and short history fall back to ordinary painting. A stationary edit
+unsupported effects and short history fall back to ordinary painting. A stationary edit
 still uses the original damage rectangle. No offscreen pixels survive.
 
 The cache compares clips only inside each draw's bounds in the band. A fixed
@@ -21,6 +21,21 @@ viewport edge in the gap between rows does not change the ink. In the
 scroll now repaints 97 pixels instead of 24,832. Cutting the clip through
 a button and its mask repaints the affected band too. A changed mask revision
 still repaints the entire target.
+
+For vertical motion under fixed rounded clips, the cache intersects the
+straight rows of every clip, including parents. It copies a row only if both
+source and destination fit there. It repaints the curved ends and skips
+copying if the top and bottom radii differ on either side. Changing the clip
+table repaints the whole target. The caller includes the table in history.
+
+The [nested viewport test](../../crates/inuit-soft/tests/scroll.rs) uses
+two rounded clips on the 97 × 521 list. Alternating 0 and 4 points at 1.25×
+cut painted pixels from 50,537 to 8,924 and median repaint time from 967 to
+127 µs. At 1.5× it painted 10,185 pixels in 137 µs instead of 921 µs.
+These are medians of six interleaved Linux release runs per build, each
+timing 60 calls to `ScrollCache::repaint` after 11 warmups. Every frame
+matched a fresh render outside the timer. The unclipped control stayed at
+26 µs and 28 µs respectively. This measures software painting, not display.
 
 The [release probe](../../crates/inuit/tests/scroll_pixels.rs) alternated 400
 and 412 points on a previous 320-row companion fixture with Geist at 780 × 1688 pixels. It

@@ -526,7 +526,8 @@ Four ideas from the studies guide the next changes:
    Groups still force a full redraw. The scene can [skip fully covered draws](crates/inuit-scene/tests/hidden.rs).
 2. **Reuse pixels while scrolling.** An opt-in [software cache](docs/design/pictures.md#software-can-reuse-visible-bands)
    cut paint time from 3.315 to 0.918 ms on the 320-row companion. It moves
-   visible bands in place. GPU windows and offscreen tiles remain open.
+   visible bands in place, including the straight rows of fixed rounded
+   viewports during vertical scroll. GPU windows and offscreen tiles remain open.
 3. **Schedule motion in the window loop.** On macOS 14 and later, a view's
    display link supplies [predicted times for keyed motion](docs/design/animation.md#the-macos-window-clock).
    Metal reports display separately. Other window backends still need a clock.

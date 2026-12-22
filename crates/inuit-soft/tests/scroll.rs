@@ -100,10 +100,20 @@ fn nested_rounded_viewports_do_not_leave_stale_scroll_bands() {
         };
         step(0., None);
         assert!(step(4., None).copied > 0);
-        step(8., Some(6.));
-        step(8., Some(24.));
-        step(7., Some(24.));
-        step(4., Some(6.));
+        assert_eq!(step(8., Some(6.)).repainted, AREA);
+        assert_eq!(step(8., Some(24.)).repainted, AREA);
+        // Straight rows are [47, 481) or [53, 475), minus the shift.
+        let rows = if scale == 1.25 { 429 } else { 416 };
+        for scroll in [4., 8.] {
+            let work = step(scroll, Some(24.));
+            assert_eq!(work.copied, rows * W as u64);
+            assert_eq!(work.repainted, AREA - work.copied);
+        }
+        assert_eq!(step(7., Some(24.)).copied, 0);
+        assert_eq!(step(4., Some(6.)).repainted, AREA);
+        // With smaller inner corners the parent now limits both ends.
+        let rows = if scale == 1.25 { 447 } else { 440 };
+        assert_eq!(step(8., Some(6.)).copied, rows * W as u64);
         step(0., None);
         assert!(step(4., None).copied > 0);
     }
