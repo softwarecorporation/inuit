@@ -122,11 +122,6 @@ fn style-times-power(bits: Int, up: Int) -> Int {
   return sign | ((power + up) << 23) | digits;
 }
 
-// Four times the number, as `* 4.0` does in the Rust.
-fn style-four-times(bits: Int) -> Int {
-  return style-times-power(bits, 2);
-}
-
 // Reads the token of a class that names a gap, as `4`, `px`, `[1.5rem]` or
 // `[2px]`: the `len` bytes at `text`. Writes the 32 bits of the gap in points
 // to `out[0]`. A number in `rem` is sixteen times a number of points and one
@@ -272,8 +267,9 @@ fn inuit-style-leading(text: Int, len: Int, out: Int, work: Int, room: Int) -> I
       return 0;
     }
     bits = read;
+    // A number without a unit is four times a number of points.
     if plain == 1 {
-      bits = style-four-times(bits);
+      bits = style-times-power(bits, 2);
     } else if points == 0 && style-above-two(bits) == 1 {
       points = 1;
     }
@@ -495,11 +491,7 @@ fn inuit-style-stack-gaps(classes: Int, count: Int, spacing: Int, scale: Int, ou
         let pixels = inuit-soft-times(out[2], scale);
         // A number that is not finite or that is below zero is passed over. A
         // zero with a minus is not below zero.
-        let below = 0;
-        if (pixels & 0x80000000) != 0 && (pixels & 0x7fffffff) != 0 {
-          below = 1;
-        }
-        if style-lives(pixels) == 1 && below == 0 {
+        if style-lives(pixels) == 1 && style-not-negative(pixels) == 1 {
           if side == 120 {
             across = pixels;
           } else if side == 121 {
