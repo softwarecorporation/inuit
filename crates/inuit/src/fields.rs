@@ -59,6 +59,7 @@ struct Paragraph {
     cells: Vec<inuit_text::Cell>,
     line: f32,
     column: Option<f32>,
+    dirty: bool,
 }
 
 /// The fields of a screen: which input has the focus, and its state.
@@ -239,12 +240,17 @@ impl Fields {
         self.focused.as_ref().is_some_and(|f| f.paragraph.is_some())
     }
 
+    pub(crate) fn needs_reflow(&self) -> bool {
+        self.focused.as_ref().and_then(|f| f.paragraph.as_ref()).is_some_and(|p| p.dirty)
+    }
+
     pub(crate) fn reflow(&mut self, frame: &Frame<'_>) {
         let Some(field) = &mut self.focused else { return };
         let Some(p) = &mut field.paragraph else { return };
         let Some(i) = frame.screen.nodes.iter().position(|n| n.path == field.path) else { return };
         let laid = &frame.layout.nodes[i];
         if let Some(text) = laid.text {
+            p.dirty = false;
             p.line = text.height / text.lines.max(1) as f32;
             p.cells.clear();
             if !field.text.is_empty() && field.text == frame.screen.nodes[i].text {
@@ -405,6 +411,9 @@ impl Fields {
             }
         };
         let focused = self.focused.as_mut().expect("a field is focused");
+        if let Some(p) = &mut focused.paragraph {
+            p.dirty |= focused.text != after.0;
+        }
         (focused.text, focused.selection) = after;
         if edit::grapheme_boundary(&focused.text, focused.selection.caret) != focused.selection.caret {
             let field = Field { text: &focused.text, selection: focused.selection };

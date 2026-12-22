@@ -1539,6 +1539,14 @@ mod live {
                 capture.set(false);
                 (self.event)(&line.to_string());
             } else {
+                // Use the last viewport without consuming messages queued for show().
+                if matches!(input, Input::Key(Key::Up | Key::Down)) && self.fields.needs_reflow()
+                    && let Some(retained) = &self.retained {
+                    let (width, height, scale) = retained.viewport;
+                    let data = self.frame_context(true)?;
+                    let frame = self.host.frame(&self.ir, &data, width, height, scale).map_err(|e| e.to_string())?;
+                    self.fields.reflow(&frame);
+                }
                 edited = Self::edit(&mut self.fields, &mut self.event, input)?;
             }
             self.handle.0.borrow_mut().edited |= edited;
@@ -1586,6 +1594,16 @@ mod live {
             Ok(true)
         }
 
+        fn frame_context(&self, bind_field: bool) -> Result<Vec<u8>, String> {
+            let mut context = self.context.clone();
+            if bind_field {
+                self.fields.bind(&mut context);
+            }
+            self.pointer.bind(&mut context);
+            self.fields.bind_focus(&mut context);
+            serde_json::to_vec(&context).map_err(|e| e.to_string())
+        }
+
         /// Draws the screen with what came in taken, and draws it again when a
         /// field changed.
         pub fn show(
@@ -1611,13 +1629,7 @@ mod live {
             let mut events = focus.iter().chain(input).enumerate().peekable();
             let mut hovered = false;
             loop {
-                let mut context = self.context.clone();
-                if refocus.is_none() {
-                    self.fields.bind(&mut context);
-                }
-                self.pointer.bind(&mut context);
-                self.fields.bind_focus(&mut context);
-                let context = serde_json::to_vec(&context).map_err(|e| e.to_string())?;
+                let context = self.frame_context(refocus.is_none())?;
                 let frame = self
                     .host
                     .make_frame(&self.ir, &context, width, height, scale, self.retained.as_mut())
