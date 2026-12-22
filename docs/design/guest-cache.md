@@ -36,6 +36,9 @@ and stride leaves the frame in place without using scratch. For a change to
 one nonempty, unescaped string bound directly to text, Inuit checks every
 byte outside that string and validates its replacement. It can then rebind
 all uses of that string by byte offset, including when its length changes.
+The host and guest share [Inauguration's byte comparisons](../../inaug/data/binding.in).
+The guest looks up the changed range directly in its saved nodes and checks
+the new text with Rust core's UTF-8 reader. It needs no host offset table.
 Inputs, pictures, composite labels, `inuit` state and reader warnings rule
 out this shortcut. So do grid tracks, grid placement and gaps that differ
 from the stack's stored spacing. Layout reads those values from classes,

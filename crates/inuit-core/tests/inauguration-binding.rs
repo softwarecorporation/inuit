@@ -24,14 +24,27 @@ fn word_comparisons_check_every_prefix_and_suffix_byte() {
     for padding in 0..16 {
         let old = format!("[\"{}\",\"cat\",\"abcdefghijklmnop\"]", "x".repeat(padding));
         let start = old.find("cat").unwrap();
+        let suffix = &old.as_bytes()[start + 3..];
+        for end in 0..=old.len() {
+            let short = &old.as_bytes()[..end];
+            assert_eq!(binding.prefix(short, old.as_bytes()), end);
+            assert_eq!(binding.prefix(old.as_bytes(), short), end);
+        }
+        for invalid in ["", "a\nb", "a\\b", "a\"b", "\0"] {
+            let data = old.replace("cat", invalid);
+            assert_eq!(binding.replacement(suffix, &data.as_bytes()[start..]), None);
+        }
         for replacement in ["car", "c", "catapult", "猫"] {
             let data = old.replace("cat", replacement);
+            assert_eq!(binding.replacement(suffix, &data.as_bytes()[start..]), Some(replacement.as_bytes()));
             let mut pair = [[start, 3]];
             assert!(binding.rebind(old.as_bytes(), data.as_bytes(), &mut pair));
             assert_eq!(pair, [[start, replacement.len()]]);
             for i in (0..start).chain(start + replacement.len()..data.len()) {
                 let mut changed = data.as_bytes().to_vec();
                 changed[i] ^= 1;
+                assert_eq!(binding.prefix(data.as_bytes(), &changed), i);
+                if i >= start { assert_eq!(binding.replacement(suffix, &changed[start..]), None); }
                 let mut pair = [[start, 3]];
                 assert!(!binding.rebind(old.as_bytes(), &changed, &mut pair));
                 assert_eq!(pair, [[start, 3]]);

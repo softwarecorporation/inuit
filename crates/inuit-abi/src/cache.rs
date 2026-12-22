@@ -404,16 +404,24 @@ struct Saved {
 fn rebind<'a>(
     saved: &[Saved], payload: &mut [u8], old: &[u8], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>,
 ) -> Result<Option<Screen<'a>>, Full> {
-    let Some(diff) = old.iter().zip(context).position(|(a, b)| a != b) else { return Ok(None) };
+    let native = inuit_inaug::binding();
+    let diff = if let Some(binding) = native {
+        binding.prefix(old, context)
+    } else {
+        old.iter().zip(context).take_while(|(a, b)| a == b).count()
+    };
+    if diff == old.len().min(context.len()) { return Ok(None); }
     let Some((start, len)) = saved.iter().find_map(|s| {
         let at = s.binding? as usize;
         (at <= diff && diff <= at + s.len as usize).then_some((at, s.len as usize))
     }) else { return Ok(None) };
     let suffix = &old[start + len..];
-    let Some(body) = context[start..].strip_suffix(suffix) else { return Ok(None) };
-    if body.is_empty() || body.iter().any(|&b| b < 32 || b == b'"' || b == b'\\') || core::str::from_utf8(body).is_err() {
-        return Ok(None);
-    }
+    let body = if let Some(binding) = native {
+        binding.replacement(suffix, &context[start..])
+    } else {
+        context[start..].strip_suffix(suffix).filter(|s| !s.is_empty() && !s.iter().any(|&b| b < 32 || b == b'"' || b == b'\\'))
+    };
+    let Some(body) = body.filter(|s| core::str::from_utf8(s).is_ok()) else { return Ok(None) };
     let mut bytes = Scratch::new(payload);
     let nodes = scratch.reserve::<Node>(saved.len())?;
     for (node, was) in nodes.iter_mut().zip(saved) {

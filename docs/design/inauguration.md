@@ -525,9 +525,13 @@ The rest of the lowering waits for 32-bit floats.
 | --- | --- | --- |
 | `inuit-binding-parse-step` | `text`, `len`, `name-len`, `position` | 0 when the step is not an address, 1 for a name, 2 for a name with a position in brackets, 3 for a position on its own. |
 | `inuit-binding-is-path` | `text`, `len` | 1 when the text is a plain path, and 0 otherwise. |
+| `inuit-binding-prefix` | Two byte spans | Number of equal leading bytes, up to the shorter length. |
+| `inuit-binding-replacement` | Old suffix starting at the closing quote, new bytes starting at the string body | Length of the unescaped body if the suffix matches, or 0 for a full read. |
+| `inuit-binding-rebind` | Old and new documents, host offset pairs and count | 1 after updating all uses of a changed string, or 0 without writes. |
 
-Each function takes the text as a pointer and a length in bytes, and the text
-must be UTF-8. For the three kinds of address, `inuit-binding-parse-step` writes
+Each span is a pointer and a length in bytes. The two byte comparisons work
+before the guest checks UTF-8. Host documents and paths must already be UTF-8.
+For the three kinds of address, `inuit-binding-parse-step` writes
 the length of the name through `name-len`: the name starts at the first byte of
 the step and is empty for a position on its own. For a name with a position, and
 for a position on its own, it writes the position through `position`. When the

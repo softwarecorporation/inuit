@@ -142,6 +142,13 @@ fn changed_context_reuses_text_without_retaining_scratch() {
         assert!(pixels == expected, "{title}");
     }
     req.pixels = pixels.as_mut_ptr();
+    // The suffix matches and the replacement needs no JSON escapes, but it
+    // splits a UTF-8 sequence. A miss must not replace the last good pixels.
+    let invalid = b"{\"selected\":false,\"title\":\"C\xc3\"}";
+    req.context = invalid.as_ptr();
+    req.context_len = invalid.len() as u32;
+    assert_eq!(draw(&req, &mut report, &mut cache), BAD_DOCUMENT);
+    assert_eq!(pixels, expected);
     req.context = SELECTED.as_ptr();
     req.context_len = SELECTED.len() as u32;
     req.width = 32.;

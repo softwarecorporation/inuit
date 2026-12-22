@@ -21,6 +21,8 @@ pub type Parsing = unsafe extern "C" fn(
 
 /// The functions of `inaug/data/binding.in`, each with the C calling convention.
 pub struct Binding {
+    prefix: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
+    replacement: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
     rebind: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut [usize; 2], usize) -> usize,
     /// Reads one step of a binding, as `parse_step` does in the Rust.
     pub parse_step: Parsing,
@@ -30,6 +32,19 @@ pub struct Binding {
 }
 
 impl Binding {
+    /// Count matching bytes up to the shorter document's end.
+    pub fn prefix(&self, old: &[u8], data: &[u8]) -> usize {
+        // SAFETY: the function only reads the two borrowed spans.
+        unsafe { (self.prefix)(old.as_ptr(), old.len(), data.as_ptr(), data.len()) }
+    }
+
+    /// Find the nonempty unescaped bytes preceding the unchanged JSON suffix.
+    pub fn replacement<'a>(&self, suffix: &[u8], data: &'a [u8]) -> Option<&'a [u8]> {
+        // SAFETY: the function only reads the two borrowed spans.
+        let len = unsafe { (self.replacement)(suffix.as_ptr(), suffix.len(), data.as_ptr(), data.len()) };
+        data.get(..len).filter(|s| !s.is_empty())
+    }
+
     /// Move borrowed text ranges across a single plain string replacement.
     pub fn rebind(&self, old: &[u8], data: &[u8], pairs: &mut [[usize; 2]]) -> bool {
         // SAFETY: both slices and all pairs are lent for the duration of the call.
@@ -64,6 +79,10 @@ impl Binding {
 #[cfg(inauguration_binding)]
 pub fn binding() -> Option<&'static Binding> {
     unsafe extern "C" {
+        #[link_name = "inuit-binding-prefix"]
+        fn prefix(old: *const u8, before: usize, data: *const u8, after: usize) -> usize;
+        #[link_name = "inuit-binding-replacement"]
+        fn replacement(suffix: *const u8, tail: usize, data: *const u8, remaining: usize) -> usize;
         #[link_name = "inuit-binding-rebind"]
         fn rebind(old: *const u8, before: usize, data: *const u8, after: usize, pairs: *mut [usize; 2], count: usize) -> usize;
         #[link_name = "inuit-binding-parse-step"]
@@ -77,6 +96,8 @@ pub fn binding() -> Option<&'static Binding> {
         fn is_path(text: *const u8, len: usize) -> usize;
     }
     static BINDING: Binding = Binding {
+        prefix,
+        replacement,
         rebind,
         parse_step,
         is_path,

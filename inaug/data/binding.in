@@ -8,9 +8,9 @@
 // dots. A step is a name, a name with a position in brackets, or a position on
 // its own after a dot, as in `items.0`.
 //
-// Each function takes the text as a pointer and a length in bytes, and the text
-// must be UTF-8. Every argument and every result is a 64-bit integer. Nothing
-// is allocated.
+// Each span is a pointer and a byte count. Path readers require UTF-8. The
+// guest compares document bytes before checking the replacement's encoding.
+// Every argument and result is a 64-bit integer. Nothing is allocated.
 //
 // `inuit-binding-parse-step` writes through the two words the caller lends and
 // nothing when the step is not an address.
@@ -282,10 +282,8 @@ fn inuit-binding-parse-step(text: Int, len: Int, name-len: Int, position: Int) -
   return binding-step(text, len, name-len, position);
 }
 
-// Each pair is the offset and length of one unescaped string in the old
-// document, or two zeros for literal text. Both documents are valid UTF-8.
-// Change all uses of one nonempty string together. A miss writes nothing.
-fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int, count: Int) -> Int {
+// The host and guest keep different node tables but compare the same bytes.
+fn inuit-binding-prefix(old: Int, before: Int, data: Int, after: Int) -> Int {
   let diff = 0;
   // Skip matching words, then find the exact byte in the first mismatch.
   while before - diff >= 8 && after - diff >= 8 {
@@ -298,6 +296,29 @@ fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int
     }
     diff = diff + 1;
   }
+  return diff;
+}
+
+// The suffix starts at the closing quote. Return the byte count before it,
+// or zero when the change needs a full JSON read.
+fn inuit-binding-replacement(suffix: Int, tail: Int, data: Int, remaining: Int) -> Int {
+  if tail <= 0 || remaining <= tail { return 0; }
+  let length = remaining - tail;
+  if inuit-binding-prefix(suffix, tail, data + length, tail) != tail { return 0; }
+  let at = 0;
+  while at < length {
+    let byte = load8(data + at);
+    if byte < 32 || byte == 34 || byte == 92 { return 0; }
+    at = at + 1;
+  }
+  return length;
+}
+
+// Each pair is the offset and length of one unescaped string in the old
+// document, or two zeros for literal text. Both documents are valid UTF-8.
+// Change all uses of one nonempty string together. A miss writes nothing.
+fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int, count: Int) -> Int {
+  let diff = inuit-binding-prefix(old, before, data, after);
   let i = 0;
   while i < count {
     let start = pairs[2 * i];
@@ -306,34 +327,15 @@ fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int
       return 0;
     }
     if len > 0 && start <= diff && diff <= start + len {
-      let end = start + len + after - before;
-      if end <= start || end >= after {
-        return 0;
-      }
-      let at = start;
-      while at < end {
-        let byte = load8(data + at);
-        if byte < 32 || byte == 34 || byte == 92 {
-          return 0;
-        }
-        at = at + 1;
-      }
-      while after - at >= 8 {
-        if load64(data + at) != load64(old + at + before - after) { return 0; }
-        at = at + 8;
-      }
-      while at < after {
-        if load8(data + at) != load8(old + at + before - after) {
-          return 0;
-        }
-        at = at + 1;
-      }
+      let stop = start + len;
+      let length = inuit-binding-replacement(old + stop, before - stop, data + start, after - start);
+      if length == 0 { return 0; }
       if before == after { return 1; }
       let j = 0;
       while j < count {
         let offset = pairs[2 * j];
         if offset == start {
-          pairs[2 * j + 1] = end - start;
+          pairs[2 * j + 1] = length;
         } else if offset > start {
           pairs[2 * j] = offset + after - before;
         }
