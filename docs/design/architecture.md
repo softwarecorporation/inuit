@@ -423,7 +423,10 @@ lines. `inuit-text` gives the two stages apart for this: `inuit_text::shape`
 and `inuit_text::shaping::layout_runs`. A new font or fallback makes the host
 forget every shaping, because a shaping is right only for the faces it was
 made with. Plain single-line ASCII fields use the same runs for insertion
-points and layout. Each frame still builds its own map for clicks and caret
+points and layout. Every ASCII byte boundary is a visual stop unless a
+carriage return and newline form one grapheme. Fields with carriage returns
+or non-ASCII text use the Unicode boundary and direction tables.
+Each frame still builds its own map for clicks and caret
 placement. When a label or field changes text or style, or disappears, the
 host drops its old shaping even when the whole screen was rebound.
 Unchanged rows still own their laid-out glyphs. An identical redraw reuses

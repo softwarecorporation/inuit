@@ -7,6 +7,14 @@ fn font() -> Face<'static> {
     Face::new(FONT, 0, 400).unwrap()
 }
 
+#[cfg(feature = "shaping")]
+#[test]
+fn ascii_insertion_points_include_the_end_and_skip_inside_crlf() {
+    assert_eq!(shaping::visual_bytes(""), [0]);
+    assert_eq!(shaping::visual_bytes("fi\t12"), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(shaping::visual_bytes("a\r\nb"), [0, 1, 3, 4]);
+}
+
 #[test]
 fn paragraph_start_ignores_isolates_and_stops_at_the_first_break() {
     for text in ["123 أب", "\u{2066}a\u{2069}ש", "\u{2067}\u{2068}a\u{2069}b\u{2069}א", "\u{2069}א"] {

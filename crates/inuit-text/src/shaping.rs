@@ -318,6 +318,10 @@ pub fn stops_spaced(text: &str, runs: &Runs, spacing: f32) -> Vec<Stop> {
 /// Grapheme boundaries in visual order. This also works between an edit and
 /// the next frame, when the old glyphs no longer describe the field.
 pub fn visual_bytes(text: &str) -> Vec<usize> {
+    // CRLF is the only multi-byte grapheme in ASCII. No ASCII run reverses.
+    if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
+        return (0..=text.len()).collect();
+    }
     let bidi = BidiInfo::new(text, None);
     let mut bytes = Vec::new();
     let mut levels = Vec::new();
