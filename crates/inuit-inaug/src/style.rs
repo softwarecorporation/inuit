@@ -224,7 +224,9 @@ impl Style {
             *place = (text as usize, len);
             next += words(class);
         }
-        let (mut out, mut work) = ([0usize; 2], [0usize; WORK]);
+        // The reader writes the gap of one class to a third word before it
+        // keeps it, so three words are lent, and not two.
+        let (mut out, mut work) = ([0usize; 3], [0usize; WORK]);
         // SAFETY: the function is lent as many pairs of words as there are classes, each naming a class lent in `room`, two words and the words of `work`.
         let code = unsafe {
             (self.stack_gaps)(

@@ -93,7 +93,11 @@ fn clang(dir: &Path) -> Option<PathBuf> {
 // Homebrew may have linked QEMU to a folder that a newer version replaced.
 fn openssl() -> Option<PathBuf> {
     for root in ["/opt/homebrew/opt", "/usr/local/opt"] {
-        for entry in fs::read_dir(root).ok()?.filter_map(Result::ok) {
+        // A root that is not there is passed over: the other may hold OpenSSL.
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
             let lib = entry.path().join("lib");
             if entry.file_name().to_string_lossy().starts_with("openssl")
                 && lib.join("libcrypto.3.dylib").is_file()
