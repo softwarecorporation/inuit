@@ -403,10 +403,15 @@ of the keys, the draws that a later rectangle hides, the reader of a decimal,
 the class names that name a leading, a border, a radius and a gap, the
 arithmetic of numbers of 32 bits in software, the small helpers of the layout,
 the placing of a picture in its box, and the distance and the coverage of the
-painter in software, in `inaug/`. **Inuit draws through five of them** when
-their library is linked: the class names of a style, the small helpers of the
-layout, the placing of a picture and the rings of a border, and, where numbers
-are computed in software, the distance and the coverage of the painter. The
+painter in software, in `inaug/`. The distance and the coverage are written a
+second time with numbers of 32 bits, in `inaug/edge.in`, and give the bit the
+Rust gives on a desktop and in a guest. **Inuit draws through five of them**
+when their library is linked: the class names of a style, the small helpers of
+the layout, the placing of a picture and the rings of a border, and, where
+numbers are computed in software, the distance and the coverage of the painter.
+On a desktop the painter draws through the Rust: the compiler computes a number
+of 32 bits in a score of instructions, and a frame would take five to seven
+times longer through `inaug/edge.in`. The
 Rust of each part stays as the measure of its comparison, and it is called
 when nothing is linked.
 

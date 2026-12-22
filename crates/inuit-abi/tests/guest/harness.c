@@ -160,7 +160,8 @@ static const char *functions[] = {
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
-    "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance"
+    "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance",
+    "inuit-edge-distance-bits"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -273,6 +274,10 @@ static const char *fit_functions[] = {"inuit-scene-even", "inuit-scene-ring-coun
 // the case names. Its case has a loop of its own too, and `functions` holds only
 // the first of its names, so that the kind passes the check.
 enum { PAINT = 21 };
+
+// Kind 22 reads the same cases as kind 21 from the functions written with
+// numbers of 32 bits, which the harness calls with the bits of each number.
+enum { EDGE = 22 };
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert. A flag of 32 names
@@ -1235,6 +1240,47 @@ static int paint_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Runs the cases of kind 22 as `paint_cases` runs those of kind 21, with the
+// two functions of `inaug/edge.in` that take the bits of the numbers.
+//
+// The Rust does not say which NaN an operation makes: it depends on the
+// processor. The Rust that is the measure runs on this Mac, and the code of
+// the guest computes its numbers in software for another kind. So a case
+// passes when the code of the guest gives a NaN where the Rust gives one, and
+// every other case must give the same bits.
+static int edge_cases(Span object, Span cases, uint32_t count) {
+    Word (*distance)(Word, Word, const Word *, const Word *) = load(object, "inuit-edge-distance-bits");
+    Word (*coverage)(Word) = load(object, "inuit-edge-coverage-bits");
+    uint32_t differed = 0, not_numbers = 0, other_nan = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word function, in[10], expected, got;
+        memcpy(&function, take(&cases, sizeof function), sizeof function);
+        memcpy(in, take(&cases, sizeof in), sizeof in);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        if (function > 1) fail("a case of kind 22 names a function that is above 1");
+        if (function == 0) {
+            got = distance(in[0], in[1], in + 2, in + 6);
+        } else {
+            got = coverage(in[0]);
+        }
+        int same = got == expected;
+        if (is_nan(expected)) {
+            ++not_numbers;
+            same = is_nan(got);
+            other_nan += got != expected;
+        }
+        if (!same && ++differed == 1) {
+            fprintf(stderr, "edge case %u (function %" PRIu64 "): got %" PRIx64 ", expected %" PRIx64 "\n", i + 1, function,
+                    got, expected);
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, EDGE, differed);
+    printf("%u of them give a NaN in the Rust and a NaN in the guest, and in %u of those the two are not the same bits.\n",
+           not_numbers, other_nan);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1258,6 +1304,7 @@ int main(int argc, char **argv) {
     if (kind == LAYOUT) return layout_cases(read_file(argv[1]), cases, count);
     if (kind == FIT) return fit_cases(read_file(argv[1]), cases, count);
     if (kind == PAINT) return paint_cases(read_file(argv[1]), cases, count);
+    if (kind == EDGE) return edge_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

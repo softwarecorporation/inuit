@@ -1,15 +1,18 @@
 //! A screen drawn through the code of Inauguration and through the Rust gives
 //! the same records and the same pixels.
 //!
-//! When the build links the files of `inaug/`, Inuit draws through them: the
-//! painter, the helpers of the layout, the class names and the placing of a
-//! picture call them. The feature `rust-way` of `inuit-inaug` lets this test
-//! ask that the Rust be called although the libraries are linked. Every screen
-//! under `examples/` is drawn both ways with the software path, and on a Mac
-//! with a graphics device that has Metal both ways through Metal too. The
-//! records and every pixel must be the same, and the wave must be the picture
-//! that is committed beside it. Without the libraries the test prints one line
-//! and passes.
+//! When the build links the files of `inaug/`, Inuit draws through them: on a
+//! processor with numbers of 32 bits the helpers of the layout, the class names
+//! and the placing of a picture call them, and in a guest the painter does too.
+//! The feature `rust-way` of `inuit-inaug` lets this test ask for another way
+//! although the libraries are linked. Every screen under `examples/` is drawn
+//! through the Rust and twice through Inauguration with the software path: once
+//! as a guest draws it, with the edge of a rounded rectangle in whole numbers,
+//! and once with that edge in numbers of 32 bits where `inaug/edge.in` is
+//! linked. On a Mac with a graphics device that has Metal the first two ways
+//! are drawn through Metal too. The records and every pixel must be the same,
+//! and the wave must be the picture that is committed beside it. Without the
+//! libraries the test prints one line and passes.
 
 use std::path::{Path, PathBuf};
 
@@ -81,21 +84,18 @@ fn words(record: &inuit_scene::DrawRecord) -> [u32; 16] {
     ]
 }
 
-/// Draws a screen at the size of a phone, with one pixel for a point, through
-/// Inauguration or through the Rust as `rust` says.
+/// Draws a screen at the size of a phone, with one pixel for a point, in the
+/// `way` that is asked for. Where `metal` is `None` the screen is not drawn
+/// through Metal.
 fn draw(
     host: &mut inuit::Host,
     metal: Option<&Metal>,
     screen: &Path,
     context: &[u8],
     size: (u32, u32),
-    rust: bool,
+    way: inuit_inaug::Way,
 ) -> Result<Drawing, String> {
-    inuit_inaug::choose(if rust {
-        inuit_inaug::Way::Rust
-    } else {
-        inuit_inaug::Way::Inauguration
-    });
+    inuit_inaug::choose(way);
     host.set_folder(screen.parent().unwrap());
     let text = std::fs::read_to_string(screen).map_err(|error| error.to_string())?;
     let ir = inuit_crepus::lower_for_inuit(&text).map_err(|error| format!("{error:?}"))?;
@@ -165,70 +165,91 @@ fn screens_drawn_through_inauguration_and_through_rust_are_the_same() {
         found.len()
     );
 
-    let (mut drawn, mut refused, mut records, mut through_metal) = (0, 0, 0, 0);
+    // The ways through Inauguration: as a guest draws, and with the edge of a
+    // rounded rectangle in numbers of 32 bits where that library is linked.
+    let numbers = inuit_inaug::edge().is_some();
+    let ways = [
+        (inuit_inaug::Way::Inauguration, true),
+        (inuit_inaug::Way::Numbers, numbers),
+    ];
+    let (mut drawn, mut refused, mut records, mut through_metal, mut in_numbers) = (0, 0, 0, 0, 0);
     for (screen, context) in &found {
         let size = if screen.ends_with("emoji/Wave.inui") {
             (120, 68)
         } else {
             (390, 844)
         };
-        let through = draw(&mut host, metal, screen, context, size, false);
-        let rust = draw(&mut host, metal, screen, context, size, true);
-        let (through, rust) = match (through, rust) {
-            (Ok(through), Ok(rust)) => (through, rust),
-            (Err(through), Err(rust)) => {
+        let rust = draw(&mut host, metal, screen, context, size, inuit_inaug::Way::Rust);
+        for (way, linked) in ways {
+            if !linked {
+                continue;
+            }
+            // The pixels of Metal do not depend on the way the painter takes.
+            let metal = if way == inuit_inaug::Way::Numbers { None } else { metal };
+            let through = draw(&mut host, metal, screen, context, size, way);
+            let (through, rust) = match (through, &rust) {
+                (Ok(through), Ok(rust)) => (through, rust),
+                (Err(through), Err(reason)) => {
+                    assert_eq!(
+                        through,
+                        reason.as_str(),
+                        "{}: the two ways refuse the screen for different reasons",
+                        screen.display()
+                    );
+                    eprintln!("{}: refused by both ways: {through}", screen.display());
+                    refused += 1;
+                    continue;
+                }
+                (through, rust) => panic!(
+                    "{}: drawn through Inauguration: {:?}, drawn through the Rust: {:?}",
+                    screen.display(),
+                    through.err(),
+                    rust.as_ref().err()
+                ),
+            };
+            assert_eq!(
+                through.records,
+                rust.records,
+                "{}: the records differ between the two ways",
+                screen.display()
+            );
+            assert_eq!(
+                through.pixels,
+                rust.pixels,
+                "{}: the pixels of the software path differ between the two ways",
+                screen.display()
+            );
+            if screen.ends_with("emoji/Wave.inui") {
+                let expected = include_bytes!("../../../examples/emoji/Wave.png");
+                assert!(
+                    inuit::png_bytes(120, 68, &through.pixels) == expected,
+                    "the wave drawn through Inauguration is not the picture beside it"
+                );
+            }
+            if way == inuit_inaug::Way::Numbers {
+                in_numbers += 1;
+                continue;
+            }
+            assert_eq!(through.metal.is_some(), rust.metal.is_some());
+            if let (Some(through), Some(rust)) = (&through.metal, &rust.metal) {
                 assert_eq!(
                     through,
                     rust,
-                    "{}: the two ways refuse the screen for different reasons",
+                    "{}: the pixels of Metal differ between the two ways",
                     screen.display()
                 );
-                eprintln!("{}: refused by both ways: {through}", screen.display());
-                refused += 1;
-                continue;
+                through_metal += 1;
             }
-            (through, rust) => panic!(
-                "{}: drawn through Inauguration: {:?}, drawn through the Rust: {:?}",
-                screen.display(),
-                through.map(|_| ()),
-                rust.map(|_| ())
-            ),
-        };
-        assert_eq!(
-            through.records,
-            rust.records,
-            "{}: the records differ between the two ways",
-            screen.display()
-        );
-        assert_eq!(
-            through.pixels,
-            rust.pixels,
-            "{}: the pixels of the software path differ between the two ways",
-            screen.display()
-        );
-        assert_eq!(through.metal.is_some(), rust.metal.is_some());
-        if let (Some(through), Some(rust)) = (&through.metal, &rust.metal) {
-            assert_eq!(
-                through,
-                rust,
-                "{}: the pixels of Metal differ between the two ways",
-                screen.display()
-            );
-            through_metal += 1;
+            if screen.ends_with("emoji/Wave.inui") {
+                let expected = include_bytes!("../../../examples/emoji/Wave.png");
+                assert!(
+                    inuit::png_bytes(120, 68, &rust.pixels) == expected,
+                    "the wave drawn through the Rust is not the picture beside it"
+                );
+            }
+            drawn += 1;
+            records += through.records.len();
         }
-        if screen.ends_with("emoji/Wave.inui") {
-            let expected = include_bytes!("../../../examples/emoji/Wave.png");
-            assert!(
-                inuit::png_bytes(120, 68, &through.pixels) == expected,
-                "the wave drawn through Inauguration is not the picture beside it"
-            );
-            assert!(
-                inuit::png_bytes(120, 68, &rust.pixels) == expected,
-                "the wave drawn through the Rust is not the picture beside it"
-            );
-        }
-        drawn += 1;
-        records += through.records.len();
     }
     inuit_inaug::choose(inuit_inaug::Way::Built);
     let with_metal = if through_metal > 0 {
@@ -236,8 +257,13 @@ fn screens_drawn_through_inauguration_and_through_rust_are_the_same() {
     } else {
         String::new()
     };
+    let in_numbers = if in_numbers > 0 {
+        format!(" The {in_numbers} screens were also drawn with the edge of a rounded rectangle in numbers of 32 bits, and gave the same records and pixels.")
+    } else {
+        String::new()
+    };
     println!(
-        "{drawn} screens drawn both ways: {records} records are the same, and so is every pixel of the software path{with_metal}; {refused} screens are refused the same way by both."
+        "{drawn} screens drawn through Inauguration and through the Rust: {records} records are the same, and so is every pixel of the software path{with_metal}; {refused} screens are refused the same way by both ways.{in_numbers}"
     );
     assert!(drawn > 0, "no screen was drawn");
 }

@@ -1,0 +1,141 @@
+import "./math.in";
+
+// The edge of a rounded rectangle and the coverage of a pixel beside it,
+// written in Inauguration with numbers of 32 bits.
+//
+// These are `distance` and `coverage` of crates/inuit-soft/src/lib.rs, written
+// again in Inauguration so that Rust can call them through C and compare every
+// result. A number of 32 bits comes and goes as the type `f32`, as in the
+// Rust. The compiler keeps it as the 64 bits of a larger number in a register
+// of whole numbers, computes each sum, difference and product in that larger
+// number and rounds it to 32 bits again. So every result is the bit the Rust
+// gives, and each operation costs a score of instructions instead of one. The
+// square root is Inuit's own estimate of it, `inuit-math-sqrt` of
+// `inaug/math.in`, which this file imports: three steps of Newton's method
+// after a first estimate taken from the bits, as the Rust uses. The same
+// functions written with whole numbers alone are in `inaug/paint.in`.
+//
+// Every function that takes numbers has a second one beside it, whose name
+// ends in `-bits`: it takes the 32 bits of each number as an integer and
+// gives the 32 bits of the result as an integer, since the harness of the
+// guest passes whole numbers alone. A rectangle and the radii of its four
+// corners are four words each at a pointer the caller lends, with the 32 bits
+// of a number in the low half of each word: the corner and the size of the
+// rectangle, and the radius of the top left, the top right, the bottom right
+// and the bottom left corner. Nothing is allocated and nothing is written.
+
+// True when the number is not a number.
+fn edge-is-nan(value: f32) -> Int {
+  if (value.to_bits() & 2147483647) > 2139095040 {
+    return 1;
+  }
+  return 0;
+}
+
+// The larger of two numbers, as `max` gives it in the Rust: the other one
+// when the first is not a number. For two equal numbers the Rust does not say
+// which of the two it gives.
+fn edge-larger(first: f32, second: f32) -> f32 {
+  if edge-is-nan(first) == 1 {
+    return second;
+  }
+  if edge-is-nan(second) == 1 {
+    return first;
+  }
+  if first > second {
+    return first;
+  }
+  return second;
+}
+
+// The smaller of two numbers, as `min` gives it in the Rust.
+fn edge-smaller(first: f32, second: f32) -> f32 {
+  if edge-is-nan(first) == 1 {
+    return second;
+  }
+  if edge-is-nan(second) == 1 {
+    return first;
+  }
+  if first > second {
+    return second;
+  }
+  return first;
+}
+
+// The number whose 32 bits are the low half of a word of 64 bits, as a
+// rectangle and the radii of its corners come: one number in each word.
+fn edge-number(word: Int) -> f32 {
+  return f32_from_bits(word & 4294967295);
+}
+
+// The number without its sign, as `abs` does in the Rust.
+fn edge-absolute(value: f32) -> f32 {
+  return f32_from_bits(value.to_bits() & 2147483647);
+}
+
+// How far the point at `px` and `py` is from the edge of a rounded rectangle,
+// as `distance` does in the Rust. The rectangle is four numbers of 32 bits at
+// `rect` and the radii of its corners are four at `radii`. The distance is
+// negative inside the rectangle and positive outside it.
+fn inuit-edge-distance(px: f32, py: f32, rect: Int, radii: Int) -> f32 {
+  let x = edge-number(rect[0]);
+  let y = edge-number(rect[1]);
+  let w = edge-number(rect[2]);
+  let h = edge-number(rect[3]);
+  let half-width = w * 0.5;
+  let half-height = h * 0.5;
+  let middle-x = x + half-width;
+  let middle-y = y + half-height;
+  // The radius of the corner the point is nearest to.
+  let radius = edge-number(radii[2]);
+  if px < middle-x {
+    if py < middle-y {
+      radius = edge-number(radii[0]);
+    } else {
+      radius = edge-number(radii[3]);
+    }
+  } else if py < middle-y {
+    radius = edge-number(radii[1]);
+  }
+  // A corner is rounded no more than half the rectangle allows, and not below
+  // zero.
+  let limited = edge-smaller(radius, half-width);
+  let limited = edge-smaller(limited, half-height);
+  let radius = edge-larger(limited, 0.0);
+  // How far the point lies outside the rectangle shrunk by that radius, along
+  // each axis.
+  let from-middle-x = px - middle-x;
+  let from-middle-y = py - middle-y;
+  let across = edge-absolute(from-middle-x) - (half-width - radius);
+  let down = edge-absolute(from-middle-y) - (half-height - radius);
+  let across-out = edge-larger(across, 0.0);
+  let down-out = edge-larger(down, 0.0);
+  let outside = inuit-math-sqrt(across-out * across-out + down-out * down-out);
+  // Inside the shrunk rectangle the distance is the smaller of the two, and
+  // never above zero.
+  let inside = edge-smaller(edge-larger(across, down), 0.0);
+  return outside + inside - radius;
+}
+
+fn inuit-edge-distance-bits(px: Int, py: Int, rect: Int, radii: Int) -> Int {
+  return inuit-edge-distance(f32_from_bits(px), f32_from_bits(py), rect, radii).to_bits();
+}
+
+// How much of a pixel a surface covers, from 0 to 255, at the distance `d`
+// from its edge, as `coverage` does in the Rust. A pixel whose centre is on
+// the edge is half covered.
+fn inuit-edge-coverage(d: f32) -> Int {
+  let value = (0.5 - d) * 255.0 + 0.5;
+  if value <= 0.0 {
+    return 0;
+  }
+  if value >= 255.0 {
+    return 255;
+  }
+  // What is below the unit is dropped, as `as u32` does in the Rust.
+  return value.to_i32();
+}
+
+fn inuit-edge-coverage-bits(d: Int) -> Int {
+  return inuit-edge-coverage(f32_from_bits(d));
+}

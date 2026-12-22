@@ -1500,31 +1500,12 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 `x86_64-unknown-none`. The harness reads a case of this piece in its kind 20.
 One case in ten of those drawn from the seed is read: 176,644 cases.
 
-In a build with no optimization all 176,644 cases run in the code of the guest
-under QEMU with no difference, so the code of Inauguration agrees with the Rust
-of that build to the last bit.
-
-**A NaN in a build with optimization.** In a release build of the test the
-Rust gives other bits in 119 of the 176,644 records. Never is the number
-another one: only the sign or the payload of a NaN changes. The first is case
-61,697, a picture shrunk to fit inside a box whose corner is the NaN
-`0xffc00000` and whose sides are the two infinities. The corner of the record
-is `rect.x + (box_width - width * by) / 2.0`, and its second operand is a NaN
-that the subtraction of two infinities makes. In a build with no optimization
-the NaN of `rect.x` comes out, `0xffc00000`, since the processor keeps the NaN
-of the first operand. The optimizer of a release build changes the order of the
-operands of a sum, and then the NaN made by the subtraction comes out,
-`0x7fc00000`. In case 67,722 the release build gives the NaN of a side of the
-box, `0xfffb2237`, and the build with no optimization gives `0x7fc00000`. So
-the Rust does not say which NaN a sum of two NaNs gives, and the answer changes
-with the build. The two builds were compared with one file of cases and one
-object of the guest; only the Rust moved.
-
-A comparison treats a word that holds a number as the same when the Rust gives
-a NaN and the port gives a NaN, and demands that every other word be the same.
-The harness does so for the thirteen words of a record of kind 20 that hold a
-number, and for the distances of kind 22. CI runs in a build with no
-optimization, where the order of the operands is as it is written.
+**This comparison has not run in the code of the guest**, for the reason given
+under the class names of a style: Rosetta on this Mac hangs on every freshly
+built program for x86_64. The object builds for the guest with the installed
+compiler and with the newer one. The loop of the harness was run on this Mac
+with the library it builds for this machine and the same file of 176,644 cases,
+and finds no difference.
 
 ```sh
 cargo test -p inuit-scene --test inauguration-fit -j 2 -- --nocapture
@@ -1612,6 +1593,73 @@ cargo test -p inuit-abi --test inauguration-paint-guest -j 2 -- --nocapture
 cargo run --release -p inuit --example bench
 ```
 
+### The edge of a rounded rectangle in numbers of 32 bits
+
+The same two functions are written again in
+[`inaug/edge.in`](../../inaug/edge.in), with the type `f32` as the Rust has
+it: `inuit-edge-distance` and `inuit-edge-coverage`, bound by
+[`edge.rs`](../../crates/inuit-inaug/src/edge.rs). They take and give numbers
+of 32 bits through C. The square root is `inuit-math-sqrt` of `inaug/math.in`,
+which the file imports: the estimate of Inuit and not the exact root, as the
+Rust uses.
+
+**How it is checked.** [`inauguration-edge.rs`](../../crates/inuit-soft/tests/inauguration-edge.rs)
+calls both through C on the cases of `common/paint.rs`, with every number
+including an infinity, a NaN that is not quiet and the NaNs that operations
+make, since the Rust and the port run here on the same processor. It compares
+3,580,608 distances and 3,000,028 coverages, and every result is the same to
+the bit. No case is left out: the compiler installed on this Mac passes a
+number of 32 bits through C as it is, where `cdfa540f` made a NaN that is not
+quiet quiet on both sides of a call.
+
+In the code of the guest,
+[`inauguration-edge-guest.rs`](../../crates/inuit-abi/tests/inauguration-edge-guest.rs)
+runs kind 22 of the harness on the same cases: 621,391, and none differs. Of
+them 198,603 give a NaN in the Rust and a NaN in the code of the guest, and in
+192,748 of those the two NaNs have other bits. The Rust does not say which NaN
+an operation makes. On this Mac, whose processor is of Arm, `distance` gives
+`0x7fc00000` for an infinity less an infinity in the square root; the same
+Rust, built for x86_64 and run under Rosetta, gives `0xffc00000`, which is
+also what the code of the guest gives. So the harness accepts a NaN where the
+Rust gives one, and every other word must be the same.
+
+**What the compiler does with a number of 32 bits.** The results are right,
+and each costs much more than it should. In the library for this Mac,
+`inuit-edge-distance` is 1,819 instructions, and 18 of them compute with
+numbers: 7 differences, 4 products, 4 sums and 3 comparisons. Every number is
+kept as the 64 bits of a larger number in a register of whole numbers. Each
+sum, difference and product is made in that larger number and rounded to 32
+bits again, with two conversions. Every value is written to the stack and read
+back between two lines of the file, and a constant such as 0.5 is rebuilt with
+four instructions each time it is used.
+
+**What it costs.** In a release build on this Mac, while it was shared with
+other work, the software path of the previous companion fixture, 780 by 1688
+pixels with 253 records, took 769 µs at its shortest and 1,441 µs at its median
+through the Rust over 40 frames. Through Inauguration in whole numbers it took
+18,594 µs at its shortest and 21,184 µs at its median, and through Inauguration
+in numbers of 32 bits 5,514 µs and 7,019 µs. The three ways gave the same
+pixels. One distance costs about 350 ns and one coverage about 9 ns through
+`inaug/edge.in`, where the Rust takes 1.3 ns and 0.7 ns. In the code of the
+guest, which computes every number in software, one distance costs about
+5,800 ns in numbers of 32 bits and about 4,000 ns in whole numbers under
+Rosetta, and one coverage about 390 ns and about 550 ns.
+
+So the painter draws through the Rust on a processor with numbers of 32 bits,
+as it did: through Inauguration in numbers of 32 bits the painting of a frame
+would take from five to seven times longer. In a guest it draws through `inaug/paint.in` in
+whole numbers, where the distance costs less. A test can ask for the painter
+in numbers of 32 bits with [`inuit_inaug::choose`](../../crates/inuit-inaug/src/lib.rs)
+and `Way::Numbers`, and
+[`crates/inuit/tests/drawn_both_ways.rs`](../../crates/inuit/tests/drawn_both_ways.rs)
+draws every screen under `examples/` that way beside the other two ways: the
+sixteen screens gave the same records and the same pixels in the three ways.
+
+```sh
+cargo test -p inuit-soft --test inauguration-edge -j 2 -- --nocapture
+cargo test -p inuit-abi --test inauguration-edge-guest -j 2 -- --nocapture
+```
+
 ### Inuit draws through the parts that pass in both places
 
 Five parts are written with whole numbers alone and pass in the code of the
@@ -1644,16 +1692,18 @@ at a time with `load8`. So the binding lends the class as it is, and nothing
 beyond its bytes is read, wherever the class ends.
 
 **Pictures.** [`crates/inuit/tests/drawn_both_ways.rs`](../../crates/inuit/tests/drawn_both_ways.rs)
-draws every screen under `examples/` twice in one program: once through
-Inauguration everywhere, which a test can ask for although this processor
-computes with numbers of 32 bits, and once through the Rust. The records, as
-sixteen words each, and every pixel of the software path are the same. On a
-Mac with a graphics device that has Metal, every pixel of Metal is the same
-too. The wave of `examples/emoji` is the picture committed beside it, both
-ways. Without the libraries the test prints one line and passes. On this Mac,
-with the compiler `f771dbe2`, the fifteen screens under `examples/` gave
-1,153 records that are the same, and every pixel was the same with the software
-path and with Metal; none was refused.
+draws every screen under `examples/` three times in one program: through the
+Rust; through Inauguration everywhere, as a guest draws, with the edge of a
+rounded rectangle in whole numbers; and, where `inaug/edge.in` is linked,
+through Inauguration with that edge in numbers of 32 bits. The records, as
+sixteen words each, and every pixel of the software path are the same in the
+three ways. On a Mac with a graphics device that has Metal, every pixel of
+Metal is the same in the first two. The wave of `examples/emoji` is the
+picture committed beside it, in every way. Without the libraries the test
+prints one line and passes. On this Mac, with the compiler at `60f62d6d`, the
+sixteen screens under `examples/` gave 1,241 records that are the same, and
+every pixel was the same with the software path in the three ways and with
+Metal in the first two; none was refused.
 
 The screens were also drawn by two builds of macOS from a clean checkout of
 `6dbadfe` with the switch, one without the compiler and one with it, with
@@ -2073,6 +2123,17 @@ In the order in which each blocks the work:
    same compiler exports every function. The build reads the table of symbols
    of each object it is given, so a compiler that regresses is refused in the
    same way.
+9. **A number of 32 bits computed as one.** The type `f32` gives the bit the
+   Rust gives, but the compiler at `60f62d6d` keeps every number as 64 bits in
+   a register of whole numbers, computes each operation in a larger number and
+   rounds it back, and passes every value through the stack between two lines.
+   So `inuit-edge-distance` is 1,819 instructions for 18 operations on
+   numbers, one distance costs about 350 ns where the Rust takes 1.3 ns, and a
+   frame painted through it takes seven times longer than through the Rust.
+   Until a number of 32 bits stays in a register of floats between two
+   operations, the painter of a desktop draws through the Rust, as [The edge of
+   a rounded rectangle in numbers of 32 bits](#the-edge-of-a-rounded-rectangle-in-numbers-of-32-bits)
+   says.
 
 ## The order in which the parts move
 

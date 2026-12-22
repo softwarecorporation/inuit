@@ -12,9 +12,9 @@
 //! it is not, so a test can say so and pass on every machine.
 //!
 //! Every argument and every result of these functions is an integer of 64
-//! bits, except in the binding of `inaug/math.in`, where they are numbers of
-//! 32 bits. Each function writes only into memory the caller lends, as its
-//! file of Inauguration says.
+//! bits, except in the bindings of `inaug/math.in` and `inaug/edge.in`, where
+//! they are numbers of 32 bits. Each function writes only into memory the
+//! caller lends, as its file of Inauguration says.
 //!
 //! A call from one function of a library to another carries a relocation, which
 //! the compiler of the generation that has the type `f32` writes, so the
@@ -34,8 +34,13 @@ pub enum Way {
     /// Through the Rust, although the libraries are linked.
     Rust,
     /// Through Inauguration everywhere its library is linked, even where the
-    /// processor computes with numbers of 32 bits.
+    /// processor computes with numbers of 32 bits. The painter takes the edge
+    /// of a rounded rectangle from `inaug/paint.in`, as it does in a guest.
     Inauguration,
+    /// As `Inauguration`, with the edge of a rounded rectangle and the coverage
+    /// of a pixel from `inaug/edge.in`, in numbers of 32 bits, where its
+    /// library is linked.
+    Numbers,
 }
 
 #[cfg(feature = "rust-way")]
@@ -45,6 +50,7 @@ impl Way {
             Self::Built => 0,
             Self::Rust => 1,
             Self::Inauguration => 2,
+            Self::Numbers => 3,
         }
     }
 }
@@ -62,8 +68,9 @@ pub fn choose(way: Way) {
 #[cfg(feature = "rust-way")]
 static WAY: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
-/// The way that was asked for: 0 as the program was built, 1 through the Rust
-/// and 2 through Inauguration everywhere.
+/// The way that was asked for: 0 as the program was built, 1 through the Rust,
+/// 2 through Inauguration everywhere and 3 the same with the edge of a rounded
+/// rectangle in numbers of 32 bits.
 fn asked() -> u8 {
     #[cfg(feature = "rust-way")]
     return WAY.load(core::sync::atomic::Ordering::Relaxed);
@@ -86,13 +93,54 @@ const SOFTWARE_NUMBERS: bool = true;
 #[cfg(not(all(target_arch = "x86_64", not(target_feature = "sse2"))))]
 const SOFTWARE_NUMBERS: bool = false;
 
-/// Whether the painter draws through `inaug/paint.in` where the build has
-/// linked it. It does where numbers are computed in software, as in the guest,
-/// where Inauguration costs no more than the Rust. Where the processor computes
-/// with numbers of 32 bits the Rust is many times faster, and there the painter
-/// draws through the Rust, until Inauguration computes with such numbers.
-pub fn painter_through_inauguration() -> bool {
-    SOFTWARE_NUMBERS || asked() == 2
+/// The distance of a point from the edge of a rounded rectangle and the
+/// coverage of a pixel, from one of two libraries of Inauguration.
+#[derive(Clone, Copy)]
+pub enum Edges {
+    /// `inaug/edge.in`, written with numbers of 32 bits as the Rust is.
+    Numbers(&'static crate::edge::Edge),
+    /// `inaug/paint.in`, written with whole numbers alone.
+    Whole(&'static crate::paint::Paint),
+}
+
+impl Edges {
+    /// How far a point is from the edge of a rounded rectangle: negative
+    /// inside it and positive outside it.
+    pub fn distance_of(&self, px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> f32 {
+        match self {
+            Self::Numbers(edge) => edge.distance_of(px, py, rect, radii),
+            Self::Whole(paint) => paint.distance_of(px, py, rect, radii),
+        }
+    }
+
+    /// How much of a pixel a surface covers at a distance from the edge, from
+    /// 0 to 255.
+    pub fn coverage_of(&self, d: f32) -> u32 {
+        match self {
+            Self::Numbers(edge) => edge.coverage_of(d),
+            Self::Whole(paint) => paint.coverage_of(d),
+        }
+    }
+}
+
+/// The library through which the painter draws the edge of a rounded rectangle
+/// and covers a pixel on this target, or `None` when the Rust does both.
+///
+/// Where numbers are computed in software, as in the guest, the painter draws
+/// through `inaug/paint.in` when the build has linked its library. Where the
+/// processor computes with numbers of 32 bits the painter draws through the
+/// Rust: `inaug/edge.in` gives the same bits there, but each of its calls
+/// costs many times more than the Rust. A test can ask for either library with
+/// [`choose`].
+pub fn edges() -> Option<Edges> {
+    let numbers = edge().map(Edges::Numbers);
+    let whole = paint().map(Edges::Whole);
+    match asked() {
+        2 => whole,
+        3 => numbers.or(whole),
+        _ if SOFTWARE_NUMBERS => whole,
+        _ => None,
+    }
 }
 
 // The build script writes the list of the bindings: for each file of `src/`

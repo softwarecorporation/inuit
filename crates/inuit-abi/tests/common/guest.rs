@@ -236,7 +236,7 @@ pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
             .arg(dir.join(output));
         cmd
     };
-    if matches!(port, "math" | "hidden") {
+    if matches!(port, "math" | "hidden" | "edge") {
         fs::write(
             dir.join("probe.in"),
             "fn probe(value: f32) -> f32 {\n  return value;\n}\n",
@@ -309,8 +309,10 @@ pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
         }
         let expected =
             format!("{count} cases of kind {kind} ran in the code of the guest and 0 differed.");
+        // The first line gives the count. A kind may say more below it.
+        let first = out.trim().lines().next().unwrap_or("");
         assert!(
-            status.code() == Some(success) && out.trim() == expected,
+            status.code() == Some(success) && first == expected,
             "{runtime} kind {kind}: {status}\n{out}{err}"
         );
         print!("{runtime}: {out}");
