@@ -8,6 +8,23 @@ fn font() -> Face<'static> {
 }
 
 #[test]
+fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
+    let mono = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let face = Face::new(mono, 0, 400).unwrap();
+    let mut bytes = [0; 8192];
+    let mut scratch = Scratch::new(&mut bytes);
+    // Geist Mono's 1000-unit em: acute (258,530) meets e (303,528);
+    // dieresis (300,530) meets A (300,710). Font y increases upwards.
+    for (text, dx, dy) in [("abce\u{301}z", 0.9, 0.04), ("abcA\u{308}z", 0., -3.6)] {
+        let laid = SingleFace(&face).measure_styled(text, &Style { font_size: 20., ..Style::plain_text(1.) }, 36., &mut scratch).unwrap();
+        let [_, _, _, base, mark, next] = laid.glyphs else { panic!("{:?}", laid.glyphs) };
+        assert_eq!((laid.lines, base.x, next.x), (2, 0., 12.));
+        assert!((mark.x - base.x - dx).abs() < 0.001, "{mark:?}");
+        assert!((mark.baseline - base.baseline - dy).abs() < 0.001, "{mark:?}");
+    }
+}
+
+#[test]
 fn plain_cells_fit_a_compact_replay_and_clamping_keeps_only_visible_cells() {
     let face = font();
     let text = "Café\tword/word e\u{301}\n".repeat(128);

@@ -744,8 +744,9 @@ binding moves the boundary without changing the words. When the caller sets
 in the link's colour. Activation still needs the host. Fields and focused
 links [reuse cell storage for shaping](docs/design/guest-cache.md) when
 the paragraph has no line limit.
-Space maps characters and kerns in source order. Arabic
-therefore reads correctly on a host with an Arabic font, **not yet in Space**.
+Space maps characters and kerns in source order. It places zero-advance
+marks using the font's mark-to-base anchors, without stacking marks on one
+another. Arabic reads correctly on a host with an Arabic font, **not yet in Space**.
 HarfRust builds without `std` but needs a global allocator. The guest needs
 a shaper and bidi resolver that work entirely in memory the caller lends.
 

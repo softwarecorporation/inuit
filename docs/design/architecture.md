@@ -961,6 +961,10 @@ it needs.
    it and the glyph before it, read from `GPOS` or from the `kern` table. Line
    breaking decides where each line ends. In each lookup of `GPOS`, only the
    first pair subtable that holds a pair counts, so a pair is kerned once.
+   After wrapping, the plain guest uses the font's `mark` feature to attach
+   zero-advance marks to a base on the same line and in the same face.
+   Only the ink moves. Without matching mark-to-base anchors the glyph stays
+   at the pen. This path does not stack marks with `mkmk`.
    `leading-4` sets a 16-point line,
    `leading-[19px]` sets 19 points and `leading-tight` uses 1.25 times the
    inherited or explicit font size. Without units or a class, `lineHeight`

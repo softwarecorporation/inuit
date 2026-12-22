@@ -1,7 +1,7 @@
 //! Text for Inuit, without a standard library.
 //!
 //! With `shaping`, HarfRust shapes runs of one script, direction and face.
-//! Without an allocator the guest maps characters and applies pair kerning.
+//! Without an allocator the guest maps characters, kerns pairs and anchors marks to bases.
 //! Both paths break lines in logical order. Line breaking
 //! decides where each line ends: at a space when the next word does not fit,
 //! and inside a word that is longer than a line.
@@ -36,7 +36,7 @@ use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
 use inuit_core::tree::{Family, FontAxes, Style};
 use ttf_parser::gpos::{PairAdjustment, PositioningSubtable, ValueRecord};
-use ttf_parser::opentype_layout::LayoutTable;
+use ttf_parser::opentype_layout::{LanguageSystem, LayoutTable};
 use ttf_parser::GlyphId;
 
 /// The font could not be read.
@@ -52,7 +52,7 @@ const WEIGHT: ttf_parser::Tag = ttf_parser::Tag(u32::from_be_bytes(*b"wght"));
 /// The feature of `GPOS` that holds pair kerning.
 const KERN: ttf_parser::Tag = ttf_parser::Tag(u32::from_be_bytes(*b"kern"));
 
-/// The scripts whose kerning is read, in order of preference.
+/// The scripts whose positioning is read, in order of preference.
 const SCRIPTS: [ttf_parser::Tag; 2] = [
     ttf_parser::Tag(u32::from_be_bytes(*b"DFLT")),
     ttf_parser::Tag(u32::from_be_bytes(*b"latn")),
@@ -168,12 +168,16 @@ impl<'a> Kerning<'a> {
     }
 }
 
+fn positioning_language<'a>(gpos: &LayoutTable<'a>) -> Option<LanguageSystem<'a>> {
+    let script = SCRIPTS.iter().find_map(|tag| gpos.scripts.find(*tag)).or_else(|| gpos.scripts.get(0))?;
+    script.default_language.or_else(|| script.languages.get(0))
+}
+
 /// The pair adjustments that the `kern` feature of `GPOS` holds for a pair,
 /// added together over its lookups. The result is None when the feature
 /// names no pair subtable, so that the `kern` table is read instead.
 fn gpos_adjustment(gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Option<i32> {
-    let script = SCRIPTS.iter().find_map(|tag| gpos.scripts.find(*tag)).or_else(|| gpos.scripts.get(0))?;
-    let langsys = script.default_language.or_else(|| script.languages.get(0))?;
+    let langsys = positioning_language(gpos)?;
     let mut total = 0i32;
     let mut found = false;
     for feature_index in langsys.feature_indices {
@@ -317,6 +321,29 @@ impl<'a> Face<'a> {
             }
         };
         adjustment as f32 * self.per_unit
+    }
+
+    fn mark_offset(&self, base: u16, mark: u16, px: f32) -> Option<(f32, f32)> {
+        let gpos = self.kerning.gpos.as_ref()?;
+        for index in positioning_language(gpos)?.feature_indices {
+            let Some(feature) = gpos.features.get(index) else { continue };
+            if feature.tag != ttf_parser::Tag::from_bytes(b"mark") { continue; }
+            for index in feature.lookup_indices {
+                let Some(lookup) = gpos.lookups.get(index) else { continue };
+                for table in lookup.subtables.into_iter::<PositioningSubtable>() {
+                    let PositioningSubtable::MarkToBase(pair) = table else { continue };
+                    let Some(m) = pair.mark_coverage.get(GlyphId(mark)) else { continue };
+                    let Some(b) = pair.base_coverage.get(GlyphId(base)) else { continue };
+                    let Some((class, from)) = pair.marks.get(m) else { continue };
+                    let Some(to) = pair.anchors.get(b, class) else { continue };
+                    // Font y points up; screen y points down.
+                    let scale = self.per_unit * px;
+                    return Some(((f32::from(to.x) - f32::from(from.x)) * scale,
+                                 (f32::from(from.y) - f32::from(to.y)) * scale));
+                }
+            }
+        }
+        None
     }
 
     /// How far a glyph's ink starts from the pen, in ems.
@@ -680,9 +707,22 @@ fn plain_lines<'a>(
     let line_height = height.unwrap_or(natural);
     let ascent = face.ascent() * px + (line_height - natural) * 0.5;
     let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.1))?;
+    let mut base: Option<&Shaped> = None;
     for item in shaped.as_slice().iter().take(visible) {
-        if item.space || item.newline { continue; }
-        glyphs.push(scratch, Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline: item.line as f32 * line_height + ascent })?;
+        if item.space || item.newline { base = None; continue; }
+        let mut placed = Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline: item.line as f32 * line_height + ascent };
+        // Move only the ink after wrapping. Cells keep their insertion points.
+        if item.advance == 0. && item.glyph != 0 && let Some(previous) = base
+            && previous.line == item.line && previous.fallback == item.fallback
+            && let Some(source) = core::iter::once(face).chain(fallbacks).nth(usize::from(item.fallback))
+            && let Some((dx, dy)) = source.mark_offset(previous.glyph, item.glyph, px)
+        {
+            placed.x = previous.x + dx;
+            placed.baseline += dy;
+        } else {
+            base = (item.glyph != 0).then_some(item);
+        }
+        glyphs.push(scratch, placed)?;
     }
     if let Some((glyph, count, end, step)) = suffix {
         let baseline = line as f32 * line_height + ascent;
