@@ -10,6 +10,59 @@ fn host() -> Host {
 }
 
 #[test]
+fn rounded_scroll_reports_only_the_visible_part_of_each_button() {
+    use inuit_window::{Frames, Input};
+    use std::{cell::RefCell, rc::Rc};
+
+    let ir = include_bytes!("../../../examples/effects/rounded.v7.json");
+    let data = include_bytes!("../../../examples/effects/scrolled.json");
+    let mut renderer = host();
+    let frame = renderer.frame(ir, data, 160., 140., 1.25).unwrap();
+    let pixels = inuit::software(&frame);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), b"{}").unwrap()
+        .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    let scroll = Input::Scroll { x: 50., y: 50., dx: 0., dy: 24. };
+    app.frame(160., 140., 1.25, &[scroll], &mut |_| {}).unwrap();
+    // The card cuts the left corner, the narrower scroll cuts the right.
+    for (x, y, event, bgr) in [
+        (6, 6, "behind", [64, 48, 32]),
+        (124, 1, "behind", [64, 48, 32]),
+        (50, 50, "second", [255, 153, 0]),
+        (50, 137, "", [255, 255, 255]),
+    ] {
+        let offset = (200 * y + x) * 4;
+        assert_eq!(pixels[offset..offset + 3], bgr);
+        let tap = Input::Tap(x as f32 + 0.5, y as f32 + 0.5);
+        app.frame(160., 140., 1.25, &[tap], &mut |_| {}).unwrap();
+        assert_eq!(events.take()[0]["event"].as_str().unwrap_or_default(), event);
+    }
+    let tree = tree_json(&frame);
+    let controls = tree["accessibility"].as_array().unwrap();
+    for (row, rect) in [("#0", [0., 0., 100., 40.]), ("#1", [0., 40., 100., 56.]), ("#2/#0", [0.; 4])] {
+        let path = format!("screen/base/card/rows/{row}");
+        assert_eq!(app.accessibility().iter().find(|c| c.path == path).unwrap().rect, rect);
+        assert_eq!(controls.iter().find(|c| c["path"] == path).unwrap()["rect"], json!(rect));
+    }
+
+    // At 63 points only one pixel row survives. Its two ends come from different arcs.
+    let scroll = Input::Scroll { x: 50., y: 50., dx: 0., dy: 39. };
+    app.frame(160., 140., 1.25, &[scroll], &mut |_| {}).unwrap();
+    let first = app.accessibility().iter().find(|c| c.path == "screen/base/card/rows/#0").unwrap();
+    assert_eq!(first.rect, [29. / 1.25, 0., 80. / 1.25, 1. / 1.25]);
+    let data = br#"{"inuit":{"scroll":{"screen/base/card/rows":63}}}"#;
+    let frame = renderer.frame(ir, data, 160., 140., 1.25).unwrap();
+    let pixels = inuit::software(&frame);
+    for x in 0..125 {
+        let visible = (29..109).contains(&x);
+        assert_eq!(pixels[x * 4..x * 4 + 3] != [64, 48, 32], visible, "pixel {x}");
+        let tap = inuit::tap_line(&frame, x as f32 + 0.5, 0.5, Value::Null);
+        assert_eq!(tap["event"], if visible { "first" } else { "behind" }, "tap {x}");
+    }
+}
+
+#[test]
 fn readers_get_named_pictures_and_linked_fields_as_the_value_changes() {
     use inuit_window::{Frames, Input};
     let ir = br#"{"version":7,"root":[

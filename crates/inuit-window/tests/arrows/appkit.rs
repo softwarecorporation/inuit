@@ -71,6 +71,7 @@ fn flags_changed(window: &NSWindow, code: u16, flags: NSEventModifierFlags) -> R
 fn controls(
     parent: &NSView,
     expected: &[(&str, &str, bool)],
+    visible: usize,
     focused: Option<usize>,
 ) -> Vec<Retained<NSAccessibilityElement>> {
     let view = parent.subviews().lastObject().expect("attached view");
@@ -99,10 +100,15 @@ fn controls(
         assert_eq!(child.isAccessibilityEnabled(), enabled, "{name}");
         assert_eq!(child.isAccessibilityFocused(), focused == Some(i), "{name}");
 
-        // AppKit measures from the bottom of the screen. The last bar rows
-        // extend below the viewport and the three position choices share a row.
+        // The last bar rows stay in reading order below the scroll box.
         let frame = child.accessibilityFrame();
+        if i >= visible {
+            assert_eq!(frame.size, NSSize::new(0., 0.), "{name}: {frame:?}");
+            controls.push(child.clone());
+            continue;
+        }
         assert!(frame.size.width > 0.0 && frame.size.height > 0.0, "{name}: {frame:?}");
+        assert!(frame.origin.y >= bounds.origin.y, "{name}: {frame:?} outside {bounds:?}");
         assert!(frame.origin.x >= bounds.origin.x && frame.origin.x + frame.size.width <= bounds.origin.x + bounds.size.width,
             "{name}: {frame:?} outside {bounds:?}");
         assert!(frame.origin.y + frame.size.height <= bounds.origin.y + bounds.size.height, "{name}: {frame:?}");
@@ -393,11 +399,11 @@ pub(super) fn run() {
         ("AXButton", "Bottom", true),
         ("AXButton", "Small icons", false),
     ];
-    controls(&parent, &settings, None);
+    controls(&parent, &settings, settings.len(), None);
     attached.handle(&key(&window, 48, "\t", plain));
     assert!(attached.draw());
     assert_eq!(lines.take(), [r##"{"focus":"#launch-at-login","type":"focus"}"##]);
-    let switches = controls(&parent, &settings, Some(0));
+    let switches = controls(&parent, &settings, settings.len(), Some(0));
     assert!(!switches[5].accessibilityPerformPress(), "disabled switch");
     assert!(switches[0].accessibilityPerformPress());
     assert!(lines.borrow().is_empty(), "press waits for draw");
@@ -425,13 +431,13 @@ pub(super) fn run() {
         ("AXButton", "North Ridge", true),
         ("AXButton", "Granite Steps", true),
     ];
-    let initial = controls(&parent, &results, Some(0));
+    let initial = controls(&parent, &results, 8, Some(0));
     let value = initial[0].accessibilityValue().unwrap().downcast::<NSString>().unwrap();
     assert_eq!(value.to_string(), "");
     attached.handle(&key(&window, 48, "\t", plain));
     assert!(attached.draw());
     assert_eq!(lines.take(), [r#"{"focus":"screen/#0/body/rows[1]/#0","type":"focus"}"#]);
-    let rows = controls(&parent, &results, Some(1));
+    let rows = controls(&parent, &results, 8, Some(1));
     assert!(handle.set_data(include_bytes!("../../../../examples/bar/empty.json")).unwrap());
     assert!(attached.draw());
     assert!(!rows[1].accessibilityPerformPress(), "removed result");

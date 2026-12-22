@@ -8,6 +8,44 @@ const INDENT: &str = include_str!("../../../examples/inline/links.inui");
 const MARKUP: &str = include_str!("../../../examples/inline/links-html.inui");
 
 #[test]
+fn only_visible_link_cells_contribute_to_reader_bounds() {
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    // Show only the narrow line, either by clipping the label or by scrolling past the wide line.
+    for scroll in [false, true] {
+        let label = serde_json::json!({"kind":"text","style":{"id":"route","width":100,
+            "height":if scroll {42} else {20},"overflowHidden":!scroll,"fontSize":16},
+            "parts":[{"kind":"expr","value":"a","link":"one","onClick":"/one"}]});
+        let root = if scroll {
+            serde_json::json!({"kind":"scroll","axis":"column","style":{"id":"rows","width":100,"height":20},"children":[label]})
+        } else { label };
+        let ir = serde_json::json!({"version":7,"root":[root]}).to_string();
+        let data = if scroll { r#"{"a":"WWWW\nW","inuit":{"scroll":{"screen/rows":20.8}}}"# } else { r#"{"a":"W\nWWWW"}"# };
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 120., 60., 1.25).unwrap();
+        let tree = tree_json(&frame);
+        let pixels = inuit::software(&frame);
+        let ink = |x: usize, y: usize| pixels[(y * 150 + x) * 4..][..3] != [255, 255, 255];
+        assert!((0..25).any(|y| (0..20).any(|x| ink(x, y))));
+        assert!((0..75).all(|y| (0..150).all(|x| (x < 21 && y < 25) || !ink(x, y))));
+        let link = tree["accessibility"].as_array().unwrap().iter().find(|c| c["role"] == "link").unwrap();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let mut app = ScreenFrames::from_ir(Host::new(FONT.to_vec(), 0).unwrap(), ir.into_bytes(), data.as_bytes()).unwrap()
+            .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+        let taps = [Input::Tap(18.5, 12.5), Input::Tap(19.5, 12.5), Input::Tap(6.5, 37.5)];
+        app.frame(120., 60., 1.25, &taps, &mut |_| {}).unwrap();
+        let events = events.take();
+        assert_eq!(events[0]["event"], "/one");
+        assert_eq!(events[1]["hit"], false);
+        assert_eq!(events[2]["hit"], false);
+        let live = app.accessibility().iter().find(|c| c.semantics.role == "link").unwrap();
+        assert_eq!(link["rect"], serde_json::json!(live.rect));
+        let [x, y, w, h] = live.rect;
+        assert_eq!([x, y, h], [0., 0., 20.]);
+        assert!((18.5..19.5).contains(&(w * 1.25)), "{:?}", live.rect);
+    }
+}
+
+#[test]
 fn a_clamp_marker_has_no_link_or_reader_bounds() {
     let face = inuit_text::Face::new(FONT, 0, 400).unwrap();
     let width = face.advance(face.glyph('…')) * 16.;

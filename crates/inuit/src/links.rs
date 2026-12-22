@@ -42,9 +42,22 @@ impl<'a> Frame<'a> {
         None
     }
 
-    /// Split the spoken sentence once, in logical order. Use the union for a
-    /// reader's bounding box only, never to decide which action a tap selects.
+    /// Keep local cells for focus reveal, including those outside the scroll view.
     pub(super) fn reading_parts(&self, index: usize) -> Option<Vec<Part<'a>>> {
+        self.parts(index, Some)
+    }
+
+    /// Clip before taking the union: a hidden line can be wider than the visible one.
+    pub(super) fn visible_parts(&self, index: usize) -> Option<Vec<Part<'a>>> {
+        self.parts(index, |cell| {
+            let local = if self.screen.nodes[index].style.clip {
+                cell.intersect(self.layout.nodes[index].rect)?
+            } else { cell };
+            Some(crate::reader_rect(self, index, local))
+        })
+    }
+
+    fn parts(&self, index: usize, project: impl Fn(Rect) -> Option<Rect>) -> Option<Vec<Part<'a>>> {
         let node = &self.screen.nodes[index];
         if !node.inline.iter().any(|r| r.link.is_some()) { return None; }
         let mut parts = Vec::new();
@@ -68,6 +81,7 @@ impl<'a> Frame<'a> {
             let Some(&part) = spans.get(c.span) else { continue };
             let rect = &mut parts[part].rect;
             let cell = Rect::new(x + c.left, y + c.top, c.right - c.left, c.bottom - c.top);
+            let Some(cell) = project(cell) else { continue };
             if cell.is_empty() { continue; }
             if rect.is_empty() { *rect = cell; continue; }
             let left = rect.x.min(cell.x);

@@ -615,7 +615,9 @@ fn control_rect(frame: &Frame<'_>, index: usize) -> Rect {
 }
 
 fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect) -> Rect {
-    if !inuit_scene::transformed(&frame.screen, index) {
+    // A control's own clip constrains its contents, not its layout box.
+    let parent = frame.screen.nodes[index].parent as usize;
+    if frame.layout.nodes[parent].clip.is_none() && !inuit_scene::transformed(&frame.screen, index) {
         return rect;
     }
     // Retain offscreen controls in reading order without a visible area.
@@ -696,12 +698,12 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         .collect();
     let mut accessibility = Vec::new();
     visit(&frame.screen, 0, &mut |index, node| {
-        if let Some(parts) = frame.reading_parts(index) {
+        if let Some(parts) = frame.visible_parts(index) {
             for part in parts {
                 accessibility.push(json!({
                     "path": part.path, "key": part.link.map_or(node.key, |l| l.key),
                     "role": if part.link.is_some() { "link" } else { "text" },
-                    "name": part.text, "label": part.text, "rect": points(reader_rect(frame, index, part.rect)),
+                    "name": part.text, "label": part.text, "rect": points(part.rect),
                     "focused": part.focused, "disabled": node.disabled || boxed(&frame.screen, node.parent), "pressed": false,
                 }));
             }
@@ -2076,9 +2078,9 @@ mod live {
                 self.keyboard_pressable = false;
                 let mut next_control = 0;
                 visit(&frame.screen, 0, &mut |index, node| {
-                    if let Some(parts) = frame.reading_parts(index) {
+                    if let Some(parts) = frame.visible_parts(index) {
                         for (i, part) in parts.into_iter().enumerate() {
-                            let rect = reader_rect(&frame, index, part.rect);
+                            let rect = part.rect;
                             let mut semantics = inuit_window::Semantics::default();
                             let row_id = ids.id(index, i);
                             self.row_ids.push(row_id);
