@@ -15,7 +15,8 @@
 // the layout of a C structure gives them. In order, they are:
 //
 //   0   what the record draws: 1 for a rectangle, 2 for a glyph, 3 for a
-//       picture and 4 for the rectangle of an effect
+//       picture and 4 for the rectangle of an effect. Above the low eight
+//       bits a record may carry an index into a table of clips
 //   1   the fill of a rectangle, the colour of a glyph or the entry of an
 //       effect in the table of effects
 //   2   to 5    where the record draws: `x`, `y`, `width` and `height`
@@ -120,6 +121,16 @@ fn hidden-copy(to: Int, from: Int) -> Int {
 // hides, and rewrites the `runs` words at `starts` to the records that are
 // left. Returns how many are left.
 fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
+  // A group that is drawn apart begins with operation 7. What it covers can
+  // show through it, so in a list with such a group nothing is hidden, and the
+  // records and the words of `starts` are not written.
+  let i = 0;
+  while i < count {
+    if (load32(records + 64 * i) & 255) == 7 {
+      return count;
+    }
+    i = i + 1;
+  }
   // The bit that marks a record as hidden, and a glyph that carries it.
   let mark = 2147483648;
   let lost-glyph = 2147483650;
