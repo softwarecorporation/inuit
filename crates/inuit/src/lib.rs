@@ -631,6 +631,34 @@ fn projected_caret(frame: &Frame<'_>, index: usize) -> Option<Rect> {
     inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect)
 }
 
+fn selection_bounds(frame: &Frame<'_>, index: usize) -> Option<Rect> {
+    let node = &frame.screen.nodes[index];
+    let laid = &frame.layout.nodes[index];
+    let project = |rect: Rect| {
+        let local = if node.style.clip { rect.intersect(laid.rect)? } else { rect };
+        inuit_scene::projected_rect(&frame.screen, &frame.layout, index, local)
+    };
+    if laid.cells().is_empty() {
+        let caret = laid.caret?;
+        let left = caret.anchor_x.min(caret.x).round();
+        let right = caret.anchor_x.max(caret.x).round();
+        let top = caret.top.round();
+        return project(Rect::new(left, top, right - left, caret.bottom.round() - top));
+    }
+    let range = node.caret?.selection.range();
+    if range.is_empty() { return None; }
+    let (x, y) = laid.text_origin;
+    // The endpoints can share a column even when whole rows are selected.
+    laid.cells().iter().filter(|c| c.start < range.end && c.end > range.start).filter_map(|c| {
+        let left = (x + c.left).round();
+        let top = (y + c.top).round();
+        project(Rect::new(left, top, (x + c.right).round() - left, (y + c.bottom).round() - top))
+    }).reduce(|a, b| {
+        let (left, top) = (a.x.min(b.x), a.y.min(b.y));
+        Rect::new(left, top, a.right().max(b.right()) - left, a.bottom().max(b.bottom()) - top)
+    })
+}
+
 /// The element tree of a frame as JSON. Every rectangle is in points.
 /// Elements give layout boxes; accessibility and caret bounds are on screen.
 pub fn tree_json(frame: &Frame<'_>) -> Value {
@@ -654,16 +682,10 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
                 "text": node.text,
                 "event": if node.event.is_empty() { Value::Null } else { json!(node.event) },
             });
-            if let Some(caret) = laid.caret {
-                // An input that has the focus says where its caret and its
-                // selection are, in points, so a test can find them.
-                let (from, to) = (caret.anchor_x.min(caret.x).round(), caret.anchor_x.max(caret.x).round());
-                let top = caret.top.round();
-                let selection = Rect::new(from, top, to - from, caret.bottom.round() - top);
-                let selection = inuit_scene::projected_rect(&frame.screen, &frame.layout, index, selection);
+            if laid.caret.is_some() {
                 element["caret"] = json!({
                     "rect": projected_caret(frame, index).map(points),
-                    "selection": points(selection.unwrap_or(Rect::ZERO)),
+                    "selection": points(selection_bounds(frame, index).unwrap_or(Rect::ZERO)),
                 });
             }
             Some(element)

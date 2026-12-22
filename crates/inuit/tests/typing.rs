@@ -23,6 +23,28 @@ fn input_of(tree: &Value) -> &Value {
 }
 
 #[test]
+fn tree_bounds_cover_the_selected_rows_in_either_direction() {
+    let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,"style":{"fontSize":20,"width":36,"height":104,"paddingHorizontal":0}}]}"#;
+    for (a, b, bounds) in [
+        (2, 4, [0., 0., 36., 52.]),
+        (1, 7, [0., 0., 36., 78.]),
+        (3, 6, [0., 26., 36., 26.]),
+        (4, 4, [0.; 4]),
+    ] {
+        for (caret, anchor) in [(a, b), (b, a)] {
+            let data = bytes(&json!({"s":"abcdefghi","inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}));
+            for scale in [1., 2.] {
+                let frame = host.frame(ir, &data, 36., 104., scale).unwrap();
+                let tree = inuit::tree_json(&frame);
+                assert_eq!(input_of(&tree)["caret"]["selection"], json!(bounds), "{anchor} → {caret} at {scale}×");
+            }
+        }
+    }
+}
+
+#[test]
 fn option_arrows_move_and_select_words() {
     use inuit_window::{Chord, Input, Key};
 

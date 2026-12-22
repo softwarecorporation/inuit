@@ -851,7 +851,9 @@ Give a button or input a spoken name with `label="Search files"`. Without a
 label, Inuit joins the text inside a button in reading order or uses an
 input's placeholder. The key is the last fallback. The `accessibility` list
 in `--tree` and `--after-tree` reports names, paths, rectangles in points,
-focus, disabled and pressed states, and each input's value. On macOS the
+focus, disabled and pressed states, and each input's value. The focused
+element's `caret.selection` is one bounding rectangle in points around all
+visible highlights. It can include gaps between selected runs. On macOS the
 view exposes the controls to AppKit, and on iOS and Android the views expose
 them to VoiceOver and to TalkBack. `handle.activate("launch-at-login")`
 queues a tap for the next frame. Pass the full path when keys repeat.
