@@ -1,6 +1,8 @@
 //! Crepus JSX rejects spreads and has no module grammar. Keep source offsets
 //! through expansion, including expressions in a branch with no current rows.
 use super::*;
+mod markup;
+pub use markup::{lower_html, lower_svelte};
 
 struct Reader<'a> {
     source: &'a str,
@@ -19,6 +21,11 @@ impl<'a> Reader<'a> {
     fn eat(&mut self, token: &str) -> bool {
         self.space();
         if let Some(rest) = self.rest.strip_prefix(token) {
+            if token.ends_with(|c: char| c.is_ascii_alphanumeric())
+                && rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return false;
+            }
             self.rest = rest;
             true
         } else {
@@ -74,6 +81,31 @@ impl<'a> Reader<'a> {
         Ok(&start[..start.len() - self.rest.len()])
     }
 
+    // Consume only a type grammar, never arbitrary tokens up to the next `)`.
+    fn annotation(&mut self, depth: usize) -> Result<()> {
+        if depth > LIMIT {
+            return Err(self.unexpected("shallower type"));
+        }
+        if self.eat("{") {
+            while !self.eat("}") {
+                self.name()?;
+                self.eat("?");
+                self.need(":")?;
+                self.annotation(depth + 1)?;
+                if !self.eat(";") && !self.eat(",") {
+                    self.need("}")?;
+                    break;
+                }
+            }
+        } else {
+            self.path()?;
+        }
+        while self.eat("[") {
+            self.need("]")?;
+        }
+        Ok(())
+    }
+
     fn quoted(&mut self) -> Result<Value> {
         self.space();
         let Some(q @ ('\'' | '"')) = self.rest.chars().next() else {
@@ -117,11 +149,12 @@ impl<'a> Reader<'a> {
         if self.rest.starts_with(['\'', '"']) {
             return Ok(Expr::Literal(self.quoted()?));
         }
-        if self.rest.starts_with(|c: char| c.is_ascii_digit()) {
-            let end = self
-                .rest
-                .find(|c: char| !c.is_ascii_digit() && c != '.')
-                .unwrap_or(self.rest.len());
+        let digits = self.rest.strip_prefix('-').unwrap_or(self.rest);
+        if digits.starts_with(|c: char| c.is_ascii_digit()) {
+            let end = self.rest.len() - digits.len()
+                + digits
+                    .find(|c: char| !c.is_ascii_digit() && c != '.')
+                    .unwrap_or(digits.len());
             let n =
                 serde_json::from_str(&self.rest[..end]).map_err(|_| self.unexpected("number"))?;
             self.rest = &self.rest[end..];
@@ -266,6 +299,15 @@ impl<'a> Reader<'a> {
 impl<'a> ReactScreen<'a> {
     /// Read one module. No code from the module is executed.
     pub fn parse(source: &'a str) -> Result<Self> {
+        Self::module(source, false)
+    }
+
+    /// Parse and erase TSX annotations without evaluating or type checking them.
+    pub fn parse_tsx(source: &'a str) -> Result<Self> {
+        Self::module(source, true)
+    }
+
+    fn module(source: &'a str, typed: bool) -> Result<Self> {
         let mut r = Reader {
             source,
             rest: source,
@@ -276,6 +318,19 @@ impl<'a> ReactScreen<'a> {
         while !r.rest.is_empty() {
             let at = r.pos();
             let default = r.eat("export");
+            let alias = typed && r.eat("type");
+            if alias || (typed && r.eat("interface")) {
+                r.name()?;
+                if alias {
+                    r.need("=")?;
+                } else if !r.rest.trim_start().starts_with('{') {
+                    return Err(r.unexpected("interface fields"));
+                }
+                r.annotation(0)?;
+                r.eat(";");
+                r.space();
+                continue;
+            }
             if default {
                 r.need("default")?;
             }
@@ -308,7 +363,13 @@ impl<'a> ReactScreen<'a> {
             } else {
                 Params::All(r.name()?)
             };
+            if typed && r.eat(":") {
+                r.annotation(0)?;
+            }
             r.need(")")?;
+            if typed && r.eat(":") {
+                r.annotation(0)?;
+            }
             r.need("{")?;
             r.need("return")?;
             if r.rest

@@ -81,7 +81,7 @@ fn context(args: &[String]) -> Result<(Context, Vec<String>), String> {
     }
 }
 
-/// Prints View IR. JSX always uses the React reader.
+/// Prints View IR. Non-Crepus frontends always produce Inuit IR.
 ///
 /// For templates with `--for-inuit`, it is the View IR that Inuit's own lowering writes and
 /// its reader reads, which keeps parts of a screen that Crepuscularity's View IR
@@ -98,10 +98,22 @@ fn ir(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+type Frontend = fn(&str, &serde_json::Value) -> Result<String, inuit_crepus::LowerError>;
+
+fn frontend(file: &str) -> Option<Frontend> {
+    match std::path::Path::new(file).extension()?.to_str()? {
+        "jsx" => Some(inuit_crepus::lower_react),
+        "tsx" => Some(inuit_crepus::lower_tsx),
+        "html" => Some(|source, _| inuit_crepus::lower_html(source)),
+        "svelte" => Some(|source, _| inuit_crepus::lower_svelte(source)),
+        _ => None,
+    }
+}
+
 fn lower_file(file: &str, context: &serde_json::Value, for_inuit: bool) -> Result<String, String> {
-    if file.ends_with(".jsx") {
+    if let Some(lower) = frontend(file) {
         let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
-        inuit_crepus::lower_react(&source, context)
+        lower(&source, context)
     } else if for_inuit {
         inuit_crepus::lower_for_inuit_at(file.as_ref())
     } else {
@@ -113,7 +125,7 @@ fn lower_file(file: &str, context: &serde_json::Value, for_inuit: bool) -> Resul
 
 /// Lower screen sources and read other files as View IR.
 fn read_ir(file: &str, context: &serde_json::Value) -> Result<Vec<u8>, String> {
-    if file.ends_with(".inui") || file.ends_with(".crepus") || file.ends_with(".jsx") {
+    if file.ends_with(".inui") || file.ends_with(".crepus") || frontend(file).is_some() {
         lower_file(file, context, true).map(String::into_bytes)
     } else {
         std::fs::read(file).map_err(|error| format!("{file}: {error}"))

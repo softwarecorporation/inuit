@@ -1,4 +1,4 @@
-//! Lowers an `.inui` file to View IR.
+//! Lowers Crepus, JSX, TSX, HTML and Svelte screens to View IR.
 //!
 //! An `.inui` file has the Crepus format. This crate hands it to
 //! Crepuscularity's parser and lowering, which resolve a template and its
@@ -17,7 +17,7 @@ mod react;
 mod snapshot;
 
 pub use inuit::{lower_for_inuit, lower_for_inuit_at};
-pub use react::{ReactScreen, lower_react};
+pub use react::{ReactScreen, lower_html, lower_react, lower_svelte, lower_tsx};
 pub use snapshot::lower_snapshot;
 use serde_json::Value;
 

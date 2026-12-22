@@ -1,6 +1,7 @@
 //! A host-side reader for pure function components. A render produces a
 //! complete snapshot, never an instruction to evaluate JavaScript later.
 mod parser;
+pub use parser::{lower_html, lower_svelte};
 
 use crate::{LowerError, inuit};
 use crepuscularity_core::ast::{Element, EventHandler, Node, TextPart};
@@ -12,7 +13,7 @@ type Result<T> = std::result::Result<T, LowerError>;
 type Props = Map<String, Value>;
 type Fields<'a> = Vec<(Option<&'a str>, Expr<'a>)>;
 
-/// A parsed `.jsx` module, reusable across program state changes.
+/// A parsed JSX or TSX module, reusable across program state changes.
 pub struct ReactScreen<'a> {
     source: &'a str,
     components: HashMap<&'a str, (Params<'a>, Jsx<'a>)>,
@@ -52,12 +53,17 @@ fn error(source: &str, at: usize, what: impl std::fmt::Display) -> LowerError {
         .chars()
         .count()
         + 1;
-    LowerError::Template(format!("{line}:{column}: unsupported React {what}"))
+    LowerError::Template(format!("{line}:{column}: unsupported {what}"))
 }
 
 /// Lower the default component with the fields of `context` as props.
 pub fn lower_react(source: &str, context: &Value) -> Result<String> {
     ReactScreen::parse(source)?.render(context)
+}
+
+/// Lower a React component with declarative TypeScript annotations.
+pub fn lower_tsx(source: &str, context: &Value) -> Result<String> {
+    ReactScreen::parse_tsx(source)?.render(context)
 }
 
 struct Scope<'a> {
@@ -262,9 +268,14 @@ fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result
                 | "vstack"
                 | "zstack"
                 | "button"
+                | "input"
+                | "textarea"
         )
     {
         return Err(format!("tag or component {tag}"));
+    }
+    if matches!(tag, "input" | "textarea") && !children.is_empty() {
+        return Err(format!("children of {tag}"));
     }
     if is_text
         && children
@@ -311,6 +322,15 @@ fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result
         };
         for (name, value) in fields {
             let class = match name.as_str() {
+                "fontWeight" if value.as_u64().is_some_and(|w| (1..=1000).contains(&w)) => {
+                    format!("font-[{value}]")
+                }
+                "fontWidth" if value.is_number() => format!("wdth-[{value}]"),
+                "fontSlant" if value.is_number() => format!("slnt-[{value}]"),
+                "fontOpticalSizing" if value.is_number() => format!("opsz-[{value}]"),
+                "letterSpacing" if value.is_number() => format!("tracking-[{value}px]"),
+                "fontStyle" if value == "italic" => "italic".into(),
+                "fontStyle" if value == "normal" => "not-italic".into(),
                 "width" | "height" | "padding" | "borderRadius" | "fontSize" if value.is_u64() => {
                     let prefix = match name.as_str() {
                         "width" => "w",

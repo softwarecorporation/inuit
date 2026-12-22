@@ -168,6 +168,15 @@ pixel plus another four per active opacity layer, XML and geometry storage,
 and scanline scratch. The noon icon fits at 721 × 721 on this Mac. These
 figures exclude the input file, stack and allocator overhead.
 
+## HTML, JSX, TSX and Svelte
+
+`inuit ir`, `render` and `window` also accept `.html`, `.jsx`, `.tsx` and
+`.svelte` files. The [same card](examples/frontends) renders to identical
+pixels and element trees in all four formats. The [Svelte search field](examples/frontends/search.svelte)
+uses `bind:value`, `{#if}` and a named action. These are declarative subsets:
+Inuit does not run JavaScript or a browser, apply stylesheets, or type-check
+TSX. See [supported syntax and tests](docs/design/frontends.md).
+
 ## React input
 
 Give `inuit ir`, `render` or `window` a `.jsx` file and the default component's
