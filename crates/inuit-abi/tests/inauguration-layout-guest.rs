@@ -82,6 +82,10 @@ fn cases() -> Vec<u8> {
             layout::Ask::Justify(room, used, gap, count, mode) => (14, vec![
                 room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64, (*mode).into(),
             ], expected),
+            layout::Ask::Align((w, h), row, room, near, far, mode) => (16, vec![
+                w.to_bits().into(), h.to_bits().into(), (*row).into(), room.to_bits().into(),
+                near.to_bits().into(), far.to_bits().into(), (*mode).into(),
+            ], expected),
             layout::Ask::Cross(kind, number, stretch, fixed, limit, margins) => (
                 15,
                 vec![

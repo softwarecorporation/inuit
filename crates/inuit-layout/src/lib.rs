@@ -1582,12 +1582,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let (above, below) = if row { (margins.top, margins.bottom) } else { (margins.left, margins.right) };
             let align = child_node.style.align_self.unwrap_or(node.align);
             let offered = child.cross;
-            let across_size = across_through(size, axis);
-            let cross_offset = match align {
+            let mode = match align { Align::Stretch | Align::Start => 0, Align::Center => 1, Align::End => 2 };
+            let cross_offset = inuit_inaug::align_of(size, row, cross, above, below, mode).unwrap_or_else(|| match align {
                 Align::Stretch | Align::Start => above,
-                Align::Center => (cross - across_size - above - below) / 2.0 + above,
-                Align::End => cross - across_size - below,
-            };
+                Align::Center => (cross - across(size, axis) - above - below) / 2.0 + above,
+                Align::End => cross - across(size, axis) - below,
+            });
             let main_offset = cursor + before;
             let (dx, dy) = if row { (main_offset, cross_offset) } else { (cross_offset, main_offset) };
             if let Some(entry) = self.memo.get_mut(child.index as usize) {

@@ -61,6 +61,7 @@ pub enum Ask {
     Justify(f32, f32, f32, usize, u8),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
     Cross(u8, u32, bool, Option<f32>, Option<f32>, f32),
+    Align((f32, f32), bool, f32, f32, f32, u8),
 }
 
 /// The classes of a node, its spacing and the scale of the screen, as the bits
@@ -167,6 +168,14 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
                 _ => 0.0,
             };
             vec![bits(cursor), bits(gap)]
+        }
+        Ask::Align((width, height), row, room, near, far, mode) => {
+            let child = if *row { height } else { width };
+            vec![bits(match mode {
+                0 => *near,
+                1 => (room - child - near - far) / 2. + near,
+                _ => room - child - far,
+            })]
         }
         Ask::Cross(kind, number, stretch, fixed, limit, margins) => {
             // Placer::cross before the binding: only fill can turn a limit into fixed room.
@@ -380,6 +389,18 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
                 for limit in [None, Some(0.), Some(7.5), Some(64.75)] {
                     for margins in [-f32::MAX, -1.25, 0., 0.1, 7.5, 83.5] {
                         visit(&Ask::Cross(kind, points.to_bits(), stretch, fixed, limit, margins));
+                        given += 1;
+                    }
+                }
+            }
+        }
+    }
+    for size in [(0., 17.), (19.25, 0.), (35.75, 7.125), (0.1, 1024.)] {
+        for row in [false, true] {
+            for room in [0., 3.25, 19.25, 65.5, 2048.] {
+                for (near, far) in [(-0., 0.), (1., 7.5), (4.25, -2.), (-1.5, 3.25)] {
+                    for mode in 0..=2 {
+                        visit(&Ask::Align(size, row, room, near, far, mode));
                         given += 1;
                     }
                 }

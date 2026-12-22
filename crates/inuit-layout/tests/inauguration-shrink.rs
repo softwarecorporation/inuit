@@ -5,8 +5,8 @@
 //! numbers of 64 bits for the division and numbers of 32 bits for the sizes.
 //! When its library is built, it is linked here and called through C on the
 //! same children and the same shortage as the Rust, over the cases of
-//! `common/shrink.rs`: every list of at most three children from a small set
-//! of sizes, minima and factors, and lists of up to twelve children drawn from
+//! `common/shrink.rs`: children with different limits that freeze in turn,
+//! lists of up to three identical children, and up to twelve children drawn from
 //! a fixed seed, with the numbers at their edges. Every size and factor
 //! afterwards and the shortage that is left must be the same to the bit, a NaN
 //! being the same as any NaN since the Rust does not say which one an operation

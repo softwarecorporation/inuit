@@ -95,6 +95,18 @@ fn inuit-layout-across(first: Int, second: Int, axis: Int) -> Int {
   return first;
 }
 
+// Stretch has already set the size. Like start, it keeps the near margin.
+// When the child overflows, centre and end may place it before the stack.
+fn inuit-layout-align(width: Int, height: Int, axis: Int, room: Int, near: Int, far: Int, mode: Int) -> Int {
+  if mode == 0 { return near; }
+  let child = f32_from_bits(inuit-layout-across(width, height, axis));
+  let spare = f32_from_bits(room) - child;
+  if mode == 2 { return (spare - f32_from_bits(far)).to_bits(); }
+  let start = f32_from_bits(near);
+  let free = spare - start - f32_from_bits(far);
+  return (free / 2.0 + start).to_bits();
+}
+
 // Gives the constraint on the width from those on the main axis and on the
 // axis across it, as `width_of` does in the Rust: the main one in a row and the
 // other in a column. Writes the kind to `out[0]` and the bits to `out[1]`.

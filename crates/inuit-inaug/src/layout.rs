@@ -133,6 +133,8 @@ unsafe extern "C" {
     pub(crate) fn gaps(count: usize) -> usize;
     #[link_name = "inuit-layout-justify"]
     fn justify(room: usize, used: usize, gap: usize, count: usize, mode: usize, out: *mut usize) -> usize;
+    #[link_name = "inuit-layout-align"]
+    safe fn align_child(width: usize, height: usize, axis: usize, room: usize, near: usize, far: usize, mode: usize) -> usize;
     #[link_name = "inuit-layout-text-origin"]
     fn text_origin(horizontal: usize, vertical: usize, align: usize, rtl: usize, multiline: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-caret-shift"]
@@ -207,6 +209,20 @@ pub fn cross_of(kind: usize, bits: usize, stretch: bool, fixed: Option<f32>, lim
 
 #[cfg(not(inauguration_layout))]
 pub fn cross_of(_: usize, _: usize, _: bool, _: Option<f32>, _: Option<f32>, _: f32) -> Option<(usize, usize)> {
+    None
+}
+
+/// Stack cross-axis offset for start/stretch (0), centre (1) or end (2).
+#[cfg(inauguration_layout)]
+pub fn align_of(size: (f32, f32), row: bool, room: f32, near: f32, far: f32, mode: u8) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let offset = align_child(bits(size.0), bits(size.1), row.into(), bits(room), bits(near), bits(far), mode.into());
+    Some(f32::from_bits(offset as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn align_of(_: (f32, f32), _: bool, _: f32, _: f32, _: f32, _: u8) -> Option<f32> {
     None
 }
 

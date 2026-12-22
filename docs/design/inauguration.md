@@ -1500,6 +1500,7 @@ both sides of the two output words.
 | `inuit-layout-fixed` | a size as a kind and the bits of a number | 1 with the bits of the number for a number of points, and 0 for any other size. |
 | `inuit-layout-sized` | the size a node names, a size the caller fixed, a limit and the size of the content | The size of the node along one axis. |
 | `inuit-layout-cross` | child size, stretch alignment, fixed room, limit and margins | The height constraint in a row or width constraint in a column. Fill takes fixed room or the limit. Stretch only fixes an automatic size when the stack has a fixed size. Explicit points ignore margins. |
+| `inuit-layout-align` | measured width and height, axis, available space, both margins and alignment | Cross-axis offset in a single-line stack. Start and stretch keep the near margin. Centre and end can give a negative offset on overflow. |
 | `inuit-layout-along`, `inuit-layout-across` | two sizes and an axis | The first in a row and the second in a column, and the other way about. |
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
@@ -1540,9 +1541,10 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 617,148 cases include 84,144 stack gaps, 525 single-line caret positions,
-1,152 multiline shifts, 240 text origins, 4,320 justification cases and
-1,152 cross-axis constraints with independent fixed sizes and limits.
+The 617,628 cases include 84,144 stack gaps, 525 single-line caret positions,
+1,152 multiline shifts, 240 text origins, 4,320 justification cases,
+1,152 cross-axis constraints with independent fixed sizes and limits and
+480 offsets for rows and columns with unequal margins and overflowing children.
 The harness guards both ends of the offset and gap pair. The origin reference mirrors
 the column index for right-to-left text and checks both offsets as `f32`
 bits, including fractional and negative spare room. The row reference computes the overflow of each
@@ -2059,16 +2061,17 @@ the nearest and, halfway between two, to the one whose last bit is 0, as
 [`crates/inuit-layout/tests/inauguration-shrink.rs`](../../crates/inuit-layout/tests/inauguration-shrink.rs)
 calls it through C on the same children and the same shortage as the Rust,
 over the cases of
-[`common/shrink.rs`](../../crates/inuit-layout/tests/common/shrink.rs): every
-list of at most three children from four sizes, three minima and three
-factors, with four shortages, and 240,000 patterns of bits from a fixed seed.
+[`common/shrink.rs`](../../crates/inuit-layout/tests/common/shrink.rs): lists
+of up to three identical children, three asymmetric cases and 240,000 patterns
+of bits from a fixed seed. The asymmetric cases force successive children to
+reach their minima, exhaust the available space or leave five points unfilled.
 Every size, every factor and the shortage that is left are the same as the
-Rust gives, a NaN being the same as any NaN: 240,576 cases.
+Rust gives, a NaN being the same as any NaN: 240,579 cases.
 
 In the code of the guest, where the compiler computes a number of 64 bits in
 software,
 [`inauguration-shrink-guest.rs`](../../crates/inuit-abi/tests/inauguration-shrink-guest.rs)
-compares 6,576 cases the same way and finds none that differs.
+compares 6,579 cases the same way and finds none that differs.
 
 When the build has linked the library, `inuit-layout` writes the three words of
 every child into its arena and calls the function. When the arena has no room

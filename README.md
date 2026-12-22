@@ -557,7 +557,7 @@ Screens use `.inui`. The renderer uses `.in`, grouped by responsibility:
 | --- | --- |
 | [Data](inaug/data/) | Bindings, list addresses, JSON, numbers and caller-owned memory |
 | [Input](inaug/input/) | Text editing, password masks, keys and the test-only handler bridge |
-| [Layout](inaug/layout/) | Style values, sizing, directional text alignment, caret scrolling, picture fit and software distance calculations |
+| [Layout](inaug/layout/) | Style values, sizing, stack and text alignment, caret scrolling, picture fit and software distance calculations |
 | [Scene](inaug/scene/) | Geometry, visibility, paths, scrolling and colour |
 | [Animation](inaug/animation/) | Springs, motion and display timing |
 | [Image](inaug/image/) | PNG row operations |

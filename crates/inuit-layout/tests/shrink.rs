@@ -41,6 +41,20 @@ fn a_minimum_passes_the_remaining_shortage_to_the_other_child() {
 }
 
 #[test]
+fn a_nested_row_shrinks_again_after_two_siblings_freeze() {
+    let r = sizes("row", r#"{"kind":"stack","axis":"column","style":{"width":100,"minWidth":95,"flexShrink":1}},
+        {"kind":"stack","axis":"column","style":{"width":12,"flexShrink":0}},
+        {"kind":"stack","axis":"column","style":{"width":60,"minWidth":40,"flexShrink":2}},
+        {"kind":"stack","axis":"row","spacing":5,"style":{"width":80,"flexShrink":0.5},"children":[
+            {"kind":"stack","axis":"column","style":{"width":50,"minWidth":45,"flexShrink":1}},
+            {"kind":"stack","axis":"column","style":{"width":40,"flexShrink":1}}]}"#, 236.0);
+    // Of the 40 missing points, the first child gives 5, then the third gives 20.
+    // The last row gives 15 and must fit its own children into 65 including its gap.
+    assert_eq!((r[0].w, r[1].w, r[2].w, r[3].w), (95.0, 12.0, 40.0, 65.0));
+    assert_eq!((r[4].x, r[4].w, r[5].x, r[5].w), (171.0, 45.0, 221.0, 15.0));
+}
+
+#[test]
 fn a_word_keeps_its_width_unless_the_text_allows_truncation() {
     let row = |clamp| sizes("row", &format!(r#"{{"kind":"text","content":"Approval","style":{{"flexShrink":1,"lineClamp":{clamp}}}}},
         {{"kind":"stack","axis":"column","style":{{"width":100,"flexShrink":1}}}}"#), 108.0);

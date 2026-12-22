@@ -29,7 +29,7 @@ pub struct Child {
 #[derive(Clone, Debug)]
 pub struct Case {
     pub children: Vec<Child>,
-    /// The shortage, which is negative when there is one.
+    /// The shortage, positive when the stack has too little room.
     pub deficit: f32,
 }
 
@@ -133,7 +133,21 @@ impl Gen {
 pub fn for_each(every: usize, mut visit: impl FnMut(Case)) -> usize {
     assert!(every > 0, "a test reads at least one case in one");
     let mut given = 0;
-    // Every list of at most three children from four sizes, three minima and three factors, with four shortages.
+    // With 40 missing, the first child freezes before the third. At 105 all
+    // the room is gone; at 110 the fixed child still cannot give up the last 5.
+    for deficit in [40.0, 105.0, 110.0] {
+        visit(Case {
+            children: vec![
+                Child { main: 100.0, least: 95.0, factor: 1.0 },
+                Child { main: 12.0, least: 0.0, factor: 0.0 },
+                Child { main: 60.0, least: 40.0, factor: 2.0 },
+                Child { main: 80.0, least: 0.0, factor: 0.5 },
+            ],
+            deficit,
+        });
+        given += 1;
+    }
+    // Lists of up to three identical children, with four shortages.
     let sizes = [0.0f32, 10.0, 100.0, 0.5];
     let minima = [0.0f32, 5.0, 200.0];
     let factors = [0.0f32, 1.0, 0.5];
