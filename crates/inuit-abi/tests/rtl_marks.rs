@@ -47,3 +47,23 @@ fn hebrew_marks_follow_host_ink() {
     let label = layout(&screen, 256., 40., &mut SingleFace(&face), scratch).unwrap().nodes[1];
     assert!(label.text.unwrap().glyphs.iter().map(|g| g.glyph).eq("שָׁ".chars().map(|c| face.glyph(c))));
 }
+
+#[test]
+#[ignore = "requires DejaVu Sans with Hebrew positioning tables"]
+fn marked_field_fits_one_cell_per_grapheme() {
+    let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
+    let data = std::fs::read(path).expect("read DejaVu Sans");
+    let face = Face::new(&data, 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s"}]}"#;
+    let values = format!(r#"{{"s":"{}"}}"#, "שָׁ".repeat(1024));
+    let mut bytes = vec![0; 512 * 1024];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, Some(values.as_bytes()), 1., scratch).unwrap();
+    let start = scratch.used();
+    let field = layout(&screen, 256., 40., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    assert_eq!(field.cells().len(), 1024);
+    assert_eq!(field.text.unwrap().glyphs.len(), 3072);
+    let used = scratch.used() - start;
+    eprintln!("marked field layout: {used} bytes");
+    assert!(used <= 224 * 1024);
+}

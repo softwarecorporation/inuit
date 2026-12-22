@@ -105,6 +105,13 @@ letter or join it to a point can still differ from the host. Run
 `cargo test -p inuit-abi --test rtl_marks -- --ignored` with `INUIT_RTL_FONT`
 set to the path of DejaVu Sans to compare glyph IDs, positions and widths.
 
+The same test measures cold layout for 1,024 copies of `שָׁ`. Counting
+caret cells while checking the script avoids 2,048 unused cells for the
+marks. On arm64 macOS, layout used 205,568 bytes instead of 320,256 after
+parsing. Both runs placed 3,072 glyphs and exposed 1,024 cells. The Linux-built
+flat guest rendered the same pixels in 415,616 bytes instead of 530,304,
+bringing the complete frame under 512 KiB.
+
 Multiline fields keep those cells. Layout rounds the caret down to a
 grapheme boundary before scrolling. For a nonempty selection or marked range,
 the scene rounds the start down and the end up. This covers the same letters

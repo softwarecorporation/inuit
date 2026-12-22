@@ -6,32 +6,35 @@ use inuit_text::{Cell, Face, Placed, TextLayout};
 
 // Hebrew needs no joining. Also allow an isolated RTL letter, but leave
 // mixed scripts and explicit embeddings to the ordinary plain path.
-pub(super) fn simple(text: &str, glyphs: usize) -> bool {
+pub(super) fn simple_cells(text: &str, glyphs: usize) -> Option<usize> {
     if let Some(latin) = text.strip_prefix(['\u{200f}', '\u{61c}']) {
-        return !latin.is_empty() && latin.bytes().all(|b| b.is_ascii_alphanumeric()) && latin.len() == glyphs;
+        return (!latin.is_empty() && latin.bytes().all(|b| b.is_ascii_alphanumeric()) && latin.len() == glyphs)
+            .then_some(latin.len() + 1);
     }
     let mut hebrew = false;
     let mut isolated = false;
     let mut attached = false;
     let mut ink = 0;
+    let mut cells = 0;
     for ch in text.chars() {
         if ch != ' ' { ink += 1; }
         match ch {
             ' ' | '0'..='9' => attached = false,
             'א'..='ת' if !isolated => { hebrew = true; attached = true; }
             '\u{300}'..='\u{36f}' | '\u{591}'..='\u{5bd}' | '\u{5bf}' | '\u{5c1}' | '\u{5c2}'
-                | '\u{5c4}' | '\u{5c5}' | '\u{5c7}' if attached => (),
+                | '\u{5c4}' | '\u{5c5}' | '\u{5c7}' if attached => continue,
             _ if !hebrew && !isolated && ch.is_alphabetic() => isolated = true,
-            _ => return false,
+            _ => return None,
         }
+        cells += 1;
     }
-    (hebrew || isolated) && ink == glyphs
+    ((hebrew || isolated) && ink == glyphs).then_some(cells)
 }
 
-pub(super) fn place<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+pub(super) fn place<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, cell_count: usize, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let text = node.text;
     let style = &node.style;
-    let mut cells = ScratchVec::with_capacity(scratch, text.chars().count())?;
+    let mut cells = ScratchVec::with_capacity(scratch, cell_count)?;
     // A leading right-to-left mark moves after the Latin run. The ink and
     // kerning stay in place; only the run's outer insertion points change.
     if let Some(latin) = text.strip_prefix(['\u{200f}', '\u{61c}']) {

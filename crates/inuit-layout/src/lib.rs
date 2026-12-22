@@ -988,7 +988,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             cells
         } else if plain_rtl
             && laid.lines == 1 && laid.cells().is_empty() && let Some(face) = self.text.plain_face()
-            && rtl::simple(node.text, laid.glyphs.len()) {
+            && let Some(cell_count) = rtl::simple_cells(node.text, laid.glyphs.len()) {
             // Previous frames already have visual glyphs. Measurements from
             // the guest's font cache are still in logical order.
             if old.is_some() {
@@ -997,7 +997,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
                 }
             } else {
-                rtl::place(face, node, &mut laid, scratch)?
+                rtl::place(face, node, &mut laid, cell_count, scratch)?
             }
         } else { &[] };
         // The longest word is independent of the width used to break lines.
