@@ -308,6 +308,8 @@ either end to `auto` to let placement choose it. Cells without a position
 fill the next free space in row order, skipping occupied spans.
 Inauguration resolves the two lines before placement. Reversed lines
 cover the same tracks in either order. Equal lines occupy one track.
+In a scrolling grid, `row` scrolls horizontally and `column` vertically.
+The clip stays at the viewport even when a maximum width or height limits it.
 
 ## Design
 

@@ -507,7 +507,10 @@ pixels and wheel motion in points. `ScreenFrames` owns offsets and hover state.
 It writes offsets in points under `inuit.scroll` and style overrides under
 `inuit.hover`, both by full path because sibling groups reuse local keys.
 Layout clamps each offset to the excess content size, translates children
-and keeps the clip fixed. `scroll_into_view` looks up the row by key and
+and keeps the clip fixed. A [grid](../../crates/inuit-layout/src/grid.rs)
+uses the scroll axis, independent of cell placement order. It subtracts
+padding from the constrained viewport before computing the scroll limit.
+`scroll_into_view` looks up the row by key and
 moves its scroll ancestors just enough to show it.
 
 Crepuscularity Native 0.7 preserves `hover:` utilities in `style.classes`

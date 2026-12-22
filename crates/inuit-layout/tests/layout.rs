@@ -42,6 +42,25 @@ fn grid_reserves_later_cells_before_placing_rows_and_auto_spans() {
 }
 
 #[test]
+fn grid_scroll_uses_its_axis_and_clamped_viewport() {
+    for (axis, max, origin) in [("row", 52., (-50., 2.)), ("column", 22., (2., -20.))] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"scroll","axis":"{axis}",
+            "style":{{"id":"tiles","width":100,"height":80,"maxWidth":42,"maxHeight":32,"padding":2,
+                "classes":["grid","grid-cols-[60px_30px]","grid-rows-[50px]"]}},
+            "children":[{{"kind":"spacer"}},{{"kind":"spacer"}}]}}]}}"#);
+        let (_, layout) = laid(&ir, r#"{"inuit":{"scroll":{"screen/tiles":200}}}"#, 100., 80.);
+        let viewport = layout.nodes[1];
+        let cell = layout.nodes[2];
+        assert_eq!((viewport.rect.w, viewport.rect.h), (42., 32.));
+        assert_eq!((viewport.scroll, viewport.scroll_max), (max, max), "{axis}");
+        assert_eq!((cell.rect.x, cell.rect.y), origin);
+        assert_eq!(cell.clip, Some(viewport.rect));
+        assert_eq!(layout.hit(20., 10.), Some(if axis == "row" { 3 } else { 2 }));
+        assert_eq!(layout.hit(44., 10.), Some(0));
+    }
+}
+
+#[test]
 fn grid_normalizes_reversed_equal_and_end_anchored_lines() {
     let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
         "style":{"classes":["grid","grid-cols-4","grid-rows-3"]},"children":[

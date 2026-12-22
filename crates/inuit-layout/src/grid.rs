@@ -418,8 +418,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let h = rows.resolve(fixed.1, limit.1, false);
         let pad = inset(&node.style);
         let size = (
-            sized(node.style.width, fixed.0, limit.0, w) + pad.horizontal(),
-            sized(node.style.height, fixed.1, limit.1, h) + pad.vertical(),
+            clamp(sized(node.style.width, fixed.0, limit.0, w) + pad.horizontal(), node.style.min_width, node.style.max_width),
+            clamp(sized(node.style.height, fixed.1, limit.1, h) + pad.vertical(), node.style.min_height, node.style.max_height),
         );
         if self.measuring {
             return Ok(size);
@@ -432,16 +432,17 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         } else {
             clip
         };
-        let scroll = if matches!(node.kind, Kind::Scroll | Kind::List) {
-            let max = (h - size.1 + pad.vertical()).max(0.);
+        let (scroll_x, scroll_y) = if matches!(node.kind, Kind::Scroll | Kind::List) {
+            let room = (size.0 - pad.horizontal(), size.1 - pad.vertical());
+            let max = (along_through((w, h), node.axis) - along_through(room, node.axis).max(0.)).max(0.);
             let scroll = clamp(node.scroll, 0., max);
             if let Some(entry) = self.nodes.get_mut(index as usize) {
                 entry.scroll = scroll;
                 entry.scroll_max = max;
             }
-            scroll
+            if node.axis == Axis::Row { (scroll, 0.) } else { (0., scroll) }
         } else {
-            0.
+            (0., 0.)
         };
         for (i, a) in cells {
             let Some(child) = self.node(i) else { continue };
@@ -452,8 +453,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 i,
                 width(child, a),
                 height,
-                x + pad.left + cols.area(a.col).0 + margin.left,
-                y + pad.top + dy + margin.top - scroll,
+                x + pad.left + cols.area(a.col).0 + margin.left - scroll_x,
+                y + pad.top + dy + margin.top - scroll_y,
                 clip,
                 scratch,
             )?;
