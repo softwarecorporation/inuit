@@ -61,15 +61,15 @@ fn a_pressed_input_records_corner_radii_clockwise_from_top_left() {
 fn a_caret_and_a_selection_are_drawn_as_records_over_the_field() {
     let (_, layout, records) = draw(r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2,"anchor":0,"marked":[0,2]}}}}"##);
     let caret = layout.nodes[1].caret.unwrap();
-    // The screen and the field, the highlight of the selection, five glyphs,
+    // The screen and the field, the highlight, four glyphs (fi, l, e, s),
     // the underline of the text being composed and the caret.
-    assert_eq!(records.len(), 2 + 1 + 5 + 2, "{:?}", records.iter().map(|record| record.rect).collect::<Vec<_>>());
+    assert_eq!(records.len(), 2 + 1 + 4 + 2, "{:?}", records.iter().map(|record| record.rect).collect::<Vec<_>>());
     assert_eq!(records[2].op, op::RECT);
     assert_eq!(records[2].color, 0x0000003f, "the selection is a quarter of the text's colour");
     assert_eq!(records[2].rect, [4.0, 4.0, caret.x.round() - 4.0, caret.bottom.round() - 4.0], "the highlight runs from the anchor to the caret, rounded to pixels");
-    assert_eq!(records[7].op, op::BLIT, "the glyphs come after the highlight");
+    assert!(records[3..7].iter().all(|r| r.op == op::BLIT), "the glyphs come after the highlight");
     let underline = &records[records.len() - 2];
-    assert_eq!(underline.rect, [4.0, caret.bottom.round() - 1.0, caret.x - 4.0, 1.0], "the composed text is underlined at the foot of the line, from the padding to the caret");
+    assert_eq!(underline.rect, [4.0, caret.bottom.round() - 1.0, caret.x.round() - 4.0, 1.0], "the underline spans the same pixels as the selection");
     assert_eq!(underline.color, 0x000000ff, "the underline has the colour of the text");
     let bar = records.last().unwrap();
     assert_eq!(bar.op, op::RECT);
@@ -80,11 +80,11 @@ fn a_caret_and_a_selection_are_drawn_as_records_over_the_field() {
     // Without a selection only the caret is drawn, and without composed text no underline.
     let (_, layout, records) = draw(r##"{"query":"files","inuit":{"fields":{"#0":{"caret":2}}}}"##);
     let caret = layout.nodes[1].caret.unwrap();
-    assert_eq!(records.len(), 2 + 5 + 1, "{:?}", records.iter().map(|record| record.rect).collect::<Vec<_>>());
+    assert_eq!(records.len(), 2 + 4 + 1, "{:?}", records.iter().map(|record| record.rect).collect::<Vec<_>>());
     assert_eq!(records.last().unwrap().rect, [caret.x.round(), caret.top.round(), 1.0, caret.bottom.round() - caret.top.round()]);
     let (_, layout, records) = draw(r#"{"query":"files"}"#);
     assert_eq!(layout.nodes[1].caret, None);
-    assert_eq!(records.len(), 2 + 5, "no caret is drawn for an input that has not the focus");
+    assert_eq!(records.len(), 2 + 4, "no caret is drawn for an input that has not the focus");
 }
 
 /// The caret after a character stands where the glyph of the character after
@@ -96,12 +96,11 @@ fn a_caret_stands_where_the_next_glyph_starts() {
     let (_, layout, _) = draw(r##"{"query":"AV", "inuit":{"fields":{"#0":{"caret":1,"anchor":0}}}}"##);
     let node = &layout.nodes[1];
     let text = node.text.as_ref().unwrap();
-    assert_eq!(node.caret.unwrap().x, node.text_origin.0 + text.glyphs[1].x, "the caret after f stands where i starts");
+    assert_eq!(node.caret.unwrap().x, node.text_origin.0 + text.glyphs[1].x, "the caret after A stands where V starts");
     // At the end of the text the caret stands after the last glyph.
     let (_, layout, _) = draw(r##"{"query":"fi","inuit":{"fields":{"#0":{"caret":2,"anchor":0}}}}"##);
     let node = &layout.nodes[1];
     let text = node.text.as_ref().unwrap();
-    let last = text.glyphs[1];
-    let after = node.caret.unwrap().x - node.text_origin.0;
-    assert!(after > last.x, "the caret stands past the last glyph: {after}");
+    assert_eq!(text.glyphs.len(), 1);
+    assert_eq!(node.caret.unwrap().x, node.text_origin.0 + text.width);
 }

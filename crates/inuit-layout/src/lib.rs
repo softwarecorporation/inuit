@@ -148,6 +148,44 @@ fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>
     Some(x.max(0.))
 }
 
+// Colours and link underlines need one interval per visible span per line.
+// Follow the placed glyphs so a split pair stays split and a clamp stops
+// before the hidden text. The ellipsis belongs to the parent style.
+fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let mut cells = ScratchVec::<Cell>::with_capacity(scratch, node.inline.len().min(laid.glyphs.len()))?;
+    let height = laid.height / laid.lines.max(1) as f32;
+    let px = node.style.font_size;
+    let ascent = face.ascent() * px + (height - face.line_height() * px) * 0.5;
+    let mut chars = node.text.char_indices().filter(|&(_, ch)| inuit_text::plain_ink(ch)).peekable();
+    let mut span = 0;
+    for (index, glyph) in laid.glyphs.iter().enumerate() {
+        let Some((mut start, ch)) = chars.next() else { break };
+        let mut end = start + ch.len_utf8();
+        if node.style.line_clamp > 0 && index + 1 == laid.glyphs.len() && glyph.glyph == face.glyph('…') && ch != '…' {
+            start = node.text.len();
+            end = start;
+        } else if let Some(&(at, next)) = chars.peek() && at == end
+            && ((ch == 'f' && matches!(next, 'i' | 'l')) || (ch.is_ascii_alphabetic() && matches!(next, '\u{300}'..='\u{36f}')))
+            && glyph.glyph != face.glyph(ch) {
+            chars.next();
+            end += next.len_utf8();
+        }
+        let top = glyph.baseline - ascent;
+        while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
+        let right = laid.glyphs.get(index + 1).filter(|g| g.baseline == glyph.baseline && chars.peek().is_some_and(|&(at, _)| at == end))
+            .map_or_else(|| glyph.x + face.advance(glyph.glyph) * px, |g| g.x);
+        if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.top == top {
+            last.end = end;
+            last.right = right;
+            last.glyph_end = index + 1;
+        } else {
+            cells.push(scratch, Cell { start, end, top, bottom: top + height, left: glyph.x, right,
+                level: 0, span, glyph_end: index + 1 })?;
+        }
+    }
+    Ok(cells.into_slice())
+}
+
 /// Recover the plain measurer's line positions from its placed glyphs. It
 /// omits spaces and breaks; probe the advance only where no next pen exists.
 fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
@@ -965,7 +1003,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     #[cfg(not(target_os = "none"))]
                     let inline = !node.inline.is_empty() || node.multiline || (node.kind == Kind::Input && !node.text.is_ascii());
                     #[cfg(target_os = "none")]
-                    let inline = false;
+                    let inline = !node.inline.is_empty() && (node.text.contains("fi") || node.text.contains("fl"));
                     let laid = if inline {
                         self.text.measure_inline(&node, room, scratch)?
                     } else if style.line_height.is_some() || style.line_clamp != 0
@@ -1030,10 +1068,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // field is shifted left so that the caret is at the right edge of the
         // field.
         let (mut caret, mut shift) = (None, 0.0f32);
+        let pairs = !self.measuring && (node.kind == Kind::Input || !node.inline.is_empty()) && visual.is_empty()
+            && self.text.plain_face().is_some() && (node.text.contains("fi") || node.text.contains("fl"));
         let plain_cells = if !self.measuring && laid.cells().is_empty() && !node.text.is_empty()
-            && (node.multiline || node.inline.iter().any(|run| run.focused)
+            && (pairs || node.multiline || node.inline.iter().any(|run| run.focused)
                 || (!node.inline.is_empty() && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}')))) {
             match self.text.plain_face() {
+                Some(face) if pairs && !node.inline.is_empty() => inline_ink(face, node, &laid, scratch)?,
                 Some(face) => inuit_text::plain_cells(face, node.text, &style, room, scratch)?,
                 None => plain_field(self.text, &node, &laid, scratch)?,
             }
@@ -1068,6 +1109,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             if let Some(held) = node.caret {
                 let mut position = |at| if !visual.is_empty() {
                     Ok(rtl::pen(visual, boundary(node.text, at)))
+                } else if pairs && !plain_cells.is_empty() {
+                    Ok(field_position(node.text, plain_cells, laid.height, at).0)
                 } else {
                     self.pen_after(index, &node, &laid, at, scratch)
                 };

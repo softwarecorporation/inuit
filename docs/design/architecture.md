@@ -1168,7 +1168,12 @@ with sorted keys and a new `id` for each change.
 - **A window without menus reads Command-A and Command-V itself.** AppKit finds
   those two in the Edit menu, which a window of Inuit has not, so the view takes
   them as select-all and paste after reporting their shortcut lines.
-- **Simple text layout** does not apply ligatures or marks. For a missing
+- **Simple text layout** joins `fi` and `fl` when the font's default Latin
+  or fallback script enables the pair through its `liga` substitution table.
+  A span boundary or non-joiner keeps the letters separate. The caret can
+  still stop halfway through the pair. Right-to-left inline paragraphs keep
+  separate letters. This path handles selected Latin accents and Hebrew marks,
+  not general script shaping. For a missing
   printable character, including a space, the first fallback that maps it
   supplies the glyph and advance before line breaking. Otherwise the main font
   supplies them, including glyph zero when no face has the character. The

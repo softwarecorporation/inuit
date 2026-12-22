@@ -313,7 +313,9 @@ fn restore<'a, 'b: 'a>(
         // wrote for this node.
         let glyphs = unsafe { bytes.retain::<Placed>(was.glyphs as usize)? };
         prior[i].write(LayoutNode { text: was.layout.text.map(|t| TextLayout { glyphs, ..t }), ..was.layout });
-        if node.kind != Kind::Image && node.text.as_bytes() == text
+        // Moving a span boundary through a ligature changes the glyphs themselves.
+        let reshape = (was.inline || !node.inline.is_empty()) && (node.text.contains("fi") || node.text.contains("fl"));
+        if !reshape && node.kind != Kind::Image && node.text.as_bytes() == text
             && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
                 && inputs(node) == (Node { caret: node.caret, ..was.input })))
         {
@@ -557,6 +559,11 @@ struct Text<'a, 'b, 'frame> {
 // Match the uncached guest even when a host enables inuit-text's shaping feature.
 impl TextMeasurer for Text<'_, '_, '_> {
     fn plain_face(&self) -> Option<&Face<'_>> { Some(self.face) }
+
+    fn measure_inline<'a>(&mut self, node: &Node<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        self.store.stats.measured += 1;
+        SingleFace(self.face).measure_inline(node, room, scratch)
+    }
 
     fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         // The guest's persistent measurement key has no line height or clamp.

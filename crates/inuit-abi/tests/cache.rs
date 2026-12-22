@@ -4,6 +4,83 @@ const KEY: &[u8] = include_bytes!("../../../examples/keycap/keycap.v7.json");
 const SELECTED: &[u8] = include_bytes!("../../../examples/keycap/selected.json");
 
 #[test]
+fn guest_ligatures_match_shaped_ink_across_edits() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    check_ligatures(font, true);
+    // Leave the presentation forms in cmap, but hide the substitution table.
+    let mut control = font.to_vec();
+    let gsub = control[12..].chunks_exact_mut(16).find(|entry| &entry[..4] == b"GSUB").unwrap();
+    gsub[..4].copy_from_slice(b"NONE");
+    check_ligatures(&control, false);
+}
+
+fn check_ligatures(font: &[u8], enabled: bool) {
+    let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 1 << 20];
+    let mut bytes = vec![0; font.len() + 256 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+    let mut retained = vec![0; 300 * 100 * 4];
+    let mut direct = vec![0; retained.len()];
+    let mut compare = |ir: &str, data: &str| {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 300., 100., 1.).unwrap();
+        let expected = inuit::software(&frame);
+        let mut req = RenderRequest {
+            view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
+            context: data.as_ptr(), context_len: data.len() as u32,
+            font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+            width: 300., height: 100., scale: 1., pixels: direct.as_mut_ptr(), stride: 1200,
+            scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+        };
+        let mut report = RenderReport::default();
+        // SAFETY: the buffers are disjoint and the cache and pixels survive every edit.
+        assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+        req.pixels = retained.as_mut_ptr();
+        scratch.fill(0xa5);
+        assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+        for (mode, pixels) in [("fresh", &direct), ("cached", &retained)] {
+            let diff = pixels.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(diff, 0, "{mode} GSUB={enabled} {ir} {data}");
+        }
+    };
+    for (left, right) in [(3.5, 11.), (11., 3.5)] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"stretch",
+            "style":{"height":100,"width":300},"children":[
+                {"kind":"text","content":"One two three four five six seven eight nine",
+                 "style":{"backgroundColor":"#1188cc","flexShrink":1,"height":90,"marginLeft":left,"marginRight":right}},
+                {"kind":"stack","axis":"row","style":{"backgroundColor":"#eebb99","flexShrink":1,"height":60}}]}]});
+        compare(&ir.to_string(), "{}");
+    }
+    let inline = r##"{"version":7,"root":[{"kind":"text","parts":[{"kind":"expr","value":"a"},
+        {"kind":"expr","value":"b","style":{"foregroundColor":"#ff0000"}}]}]}"##;
+    for data in [r#"{"a":"fi","b":"ve"}"#, r#"{"a":"f","b":"ive"}"#, r#"{"a":"fi","b":"ve"}"#,
+        r#"{"a":"fi\u200cf","b":"ive"}"#, r#"{"a":"fi\u200cfi","b":"ve"}"#,
+        r#"{"a":"f","b":"i\u200cfi"}"#, r#"{"a":"f\u200cif","b":"ive"}"#] {
+        compare(inline, data);
+    }
+    let clamped = inline.replace(r#""parts":"#, r#""style":{"width":50,"lineClamp":1},"parts":"#);
+    for data in [r#"{"a":"f","b":"ive five five"}"#, r#"{"a":"fi","b":"ve five five"}"#] {
+        compare(&clamped, data);
+    }
+    let field = r#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"width":200,"height":36,"fontSize":24,"letterSpacing":2}}]}"#;
+    for (s, caret, anchor) in [("five", 0, 1), ("five", 1, 2), ("five", 2, 0), ("fve", 1, 1), ("five", 1, 1), ("fly", 2, 1)] {
+        compare(field, &serde_json::json!({"s":s,"inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string());
+    }
+    let face = inuit_text::Face::new(font, 0, 400).unwrap();
+    let mem = &mut inuit_core::scratch::Scratch::new(&mut scratch);
+    let screen = inuit_core::read_view_ir(field.as_bytes(), Some(br#"{"s":"five"}"#), 1., mem).unwrap();
+    let laid = inuit_layout::layout(&screen, 300., 100., &mut inuit_text::SingleFace(&face), mem).unwrap();
+    let text = laid.nodes[1].text.unwrap();
+    assert_eq!(text.glyphs.len(), if enabled { 3 } else { 4 });
+    let runs = inuit_text::shape(&face, &[], "five", 24.);
+    let stops = inuit_text::shaping::stops_spaced("five", &runs, 2.);
+    let cells = laid.nodes[1].cells();
+    for stop in stops {
+        assert_eq!(inuit_layout::field_hit("five", cells, text.height, stop.x, 0.), stop.byte);
+        assert!((inuit_layout::field_position("five", cells, text.height, stop.byte).0 - stop.x).abs() < 0.001);
+    }
+}
+
+#[test]
 fn guest_recolors_adjacent_expr_parts_when_only_the_boundary_moves() {
     let original = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let face = inuit_text::Face::new(original, 0, 400).unwrap();
@@ -378,6 +455,11 @@ fn changing_a_binding_moves_later_offsets_without_damaging_later_rows() {
 
 #[test]
 fn wrapped_mixed_direction_text_keeps_guest_metrics_across_edits() {
+    let inline = br##"{"version":7,"root":[{"kind":"text","style":{"fontSize":10},"parts":[
+        {"kind":"expr","value":"a"},{"kind":"expr","value":"b","style":{"foregroundColor":"#ff0000"}}]}]}"##;
+    let joined = r#"{"a":"אב fi","b":"ve"}"#.as_bytes();
+    let split = r#"{"a":"אב f","b":"ive"}"#.as_bytes();
+    check_rows(inline, &[joined, split, joined, r#"{"a":"fi א f","b":"ive"}"#.as_bytes()], false);
     let first = r#"{"a":"אב 12 CD 34"}"#.as_bytes();
     let second = r#"{"a":"AB 12 אב 34"}"#.as_bytes();
     for ir in [
