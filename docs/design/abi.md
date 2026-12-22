@@ -146,6 +146,15 @@ is `length(max(q, 0)) + min(max(q.x, q.y), 0) - r`. For positive blur use
 At zero blur use ordinary `clamp(0.5 - d, 0, 1)` coverage. Round coverage
 times 255 to the nearest byte and blend the shadow colour once.
 
+`inuit_paint` blends every record in whole bytes, and a guest that must match
+it byte for byte follows the same rule. The effective alpha is
+`coverage * alpha / 255`, rounded down, where `coverage` is the byte of
+coverage of the pixel and `alpha` the byte of alpha of the colour. Each
+channel of the pixel becomes `(colour * effective + under * (255 - effective)
++ 127) / 255`, rounded to the nearest byte. A coverage of 7 with an alpha of
+204 gives an effective alpha of 5, not 6. Metal and Vulkan blend in floating
+point and stay within the tolerance of the parity tests.
+
 Effect 3 uses floats `cx, cy, radius` in words 2–4, relative to the box
 origin in device pixels. Word 5 and words 8–15 are zero. Use the two colours
 in words 6–7 and the interpolation, coverage and border of effect 1. The
