@@ -42,6 +42,21 @@ fn grid_reserves_later_cells_before_placing_rows_and_auto_spans() {
 }
 
 #[test]
+fn grid_normalizes_reversed_equal_and_end_anchored_lines() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-4","grid-rows-3"]},"children":[
+          {"kind":"spacer","style":{"classes":["col-start-4","col-end-2","row-start-1"]}},
+          {"kind":"spacer","style":{"classes":["col-start-3","col-end-3","row-start-2"]}},
+          {"kind":"spacer","style":{"classes":["col-span-3","col-end--1","row-start-3"]}}
+        ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 160., 90.);
+    for (i, x, width) in [(2, 40., 80.), (3, 80., 40.), (4, 40., 120.)] {
+        let rect = layout.nodes[i].rect;
+        assert_eq!((rect.x, rect.w), (x, width));
+    }
+}
+
+#[test]
 fn grid_measures_content_rows_at_the_final_column_width() {
     let text = r#"{"kind":"text","content":"The long journey home across the frozen sea","style":{"fontSize":16}}"#;
     let grid = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column",

@@ -103,6 +103,11 @@ impl Lines {
                 _ => {}
             }
         }
+        if let Some((start, span)) = inuit_inaug::grid_lines_of(
+            start.unwrap_or(AUTO), end.unwrap_or(AUTO), start_span, end_span,
+        ) {
+            return Self { start, span };
+        }
         match (start, end) {
             (Some(a), Some(b)) => Self {
                 start: a.min(b),

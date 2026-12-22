@@ -306,6 +306,8 @@ Use `col-span-2 col-start-3` for two columns starting at line 3, or
 explicit line. Rows use `row-` instead of `col-`. Lines start at 1. Set
 either end to `auto` to let placement choose it. Cells without a position
 fill the next free space in row order, skipping occupied spans.
+Inauguration resolves the two lines before placement. Reversed lines
+cover the same tracks in either order. Equal lines occupy one track.
 
 ## Design
 

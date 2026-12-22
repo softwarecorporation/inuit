@@ -1452,6 +1452,14 @@ origin. With no parent clip it copies the child rectangle unchanged.
 `sized` keeps the signed-zero rule in [`soft.in`](../../inaug/layout/soft.in).
 `gaps` rounds the child count to `f32` before subtracting one, as Rust does.
 
+The grid also calls `inuit-layout-grid-lines` for each axis. Rust reads the
+classes and translates relative line numbers. Inauguration resolves the first
+line and span before Rust searches for unoccupied cells. With no fixed line,
+the larger span wins and the start stays automatic. The [host test](../../crates/inuit-layout/tests/layout.rs)
+checks the resulting rectangles. The [guest harness](../../crates/inuit-abi/tests/guest/harness.c)
+checks seven intervals, including reversed and negative lines, and guards
+both sides of the two output words.
+
 | Function in `inaug/layout/layout.in` | Takes | Gives |
 | --- | --- | --- |
 | `inuit-layout-fixed` | a size as a kind and the bits of a number | 1 with the bits of the number for a number of points, and 0 for any other size. |
@@ -1460,6 +1468,7 @@ origin. With no parent clip it copies the child rectangle unchanged.
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
 | `inuit-layout-gaps` | how many children | How many gaps lie between them. |
+| `inuit-layout-grid-lines` | two signed lines (`i32::MIN` for automatic) and their spans | First line and number of tracks. |
 | `inuit-layout-clipped` | a clip, which may be absent, and the rectangle of a node | The part of the clip inside the rectangle, or an empty one at the corner of the clip. |
 
 A size comes as 0 for one the content decides, 1 for a number of points, 2 for
@@ -2095,7 +2104,7 @@ library, Inuit calls it where it called the Rust:
   steps of a binding, the addresses, the hidden text and the editing.
 - `inuit-core` reads a leading, a border and a radius through
   `inaug/layout/style.in`, and `inuit-layout` reads the gaps of a stack through it.
-- `inuit-layout` uses the nine small helpers of `inaug/layout/layout.in` and shrinks
+- `inuit-layout` uses the ten helpers of `inaug/layout/layout.in` and shrinks
   the children of a stack through `inaug/layout/shrink.in`.
 - `inuit-anim` samples its springs through `inaug/animation/spring.in`.
 - `inuit-scene` places a picture and counts the rings of a border through

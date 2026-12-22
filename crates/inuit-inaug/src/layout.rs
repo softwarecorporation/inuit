@@ -128,6 +128,8 @@ unsafe extern "C" {
     pub(crate) fn limit_of(kind: usize, bits: usize, out: *mut usize) -> isize;
     #[link_name = "inuit-layout-gaps"]
     pub(crate) fn gaps(count: usize) -> usize;
+    #[link_name = "inuit-layout-grid-lines"]
+    fn grid_lines(start: isize, end: isize, start_span: isize, end_span: isize, out: *mut isize) -> isize;
     #[link_name = "inuit-layout-clipped"]
     pub(crate) fn clipped(
         has_clip: usize,
@@ -160,6 +162,21 @@ pub fn layout() -> Option<&'static Layout> {
 
 #[cfg(not(inauguration_layout))]
 pub fn layout() -> Option<&'static Layout> {
+    None
+}
+
+/// Resolve a grid interval before auto-placement. Missing lines use i32::MIN.
+#[cfg(inauguration_layout)]
+pub fn grid_lines_of(start: i32, end: i32, start_span: i32, end_span: i32) -> Option<(i32, i32)> {
+    layout()?;
+    let mut out = [0isize; 2];
+    // SAFETY: the function writes the first line and span into two words.
+    unsafe { grid_lines(start as isize, end as isize, start_span as isize, end_span as isize, out.as_mut_ptr()) };
+    Some((out[0] as i32, out[1] as i32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn grid_lines_of(_: i32, _: i32, _: i32, _: i32) -> Option<(i32, i32)> {
     None
 }
 

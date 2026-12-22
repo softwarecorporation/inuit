@@ -126,6 +126,34 @@ fn inuit-layout-gaps(count: Int) -> Int {
   return (f32_from_bits(soft-make(0, count, 0)) - 1.0).to_bits();
 }
 
+// Grid lines are zero based. Negative lines precede the explicit grid.
+// An automatic start stays unresolved until the occupancy pass.
+fn inuit-layout-grid-lines(start: Int, end: Int, start-span: Int, end-span: Int, out: Int) -> Int {
+  let auto = 0 - 2147483648;
+  let first = start;
+  let span = end-span;
+  if start == auto {
+    if end != auto {
+      first = end - start-span;
+      span = start-span;
+    } else if start-span > end-span {
+      span = start-span;
+    }
+  } else if end != auto {
+    if end < start {
+      first = end;
+      span = start - end;
+    } else if end == start {
+      span = 1;
+    } else {
+      span = end - start;
+    }
+  }
+  out[0] = first;
+  out[1] = span;
+  return 1;
+}
+
 // Gives the clip of a node that cuts off its content, as `clipped` does in the
 // Rust: the part of the clip around it that lies inside the node's rectangle.
 // The clip is at `clip` when `has-clip` is 1 and absent otherwise, and the

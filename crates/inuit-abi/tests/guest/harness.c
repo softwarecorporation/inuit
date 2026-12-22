@@ -1110,6 +1110,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*limit_of)(Word, Word, Word *) = load(object, "inuit-layout-limit-of");
     Count *gaps = load(object, "inuit-layout-gaps");
     Word (*clipped)(Word, const Word *, const Word *, Word *) = load(object, "inuit-layout-clipped");
+    Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
     Style *gap_points = load(object, "inuit-style-gap-points");
     Word (*stack_gaps)(const Word *, Word, Word, Word, Word *, Word *, Word) = load(object, "inuit-style-stack-gaps");
     const Word MARK = UINT64_C(0xa5a5a5a5a5a5a5a5);
@@ -1193,9 +1194,35 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     }
     if (cases.size) fail("trailing case data");
     if (!stacks) fail("no stack gaps compared");
+    const int64_t AUTO = INT32_MIN;
+    const struct {
+        int64_t start, end, start_span, end_span, expected_start, expected_span;
+    } lines[] = {
+        {-4, 2, 1, 1, -4, 6},
+        {5, -2, 1, 1, -2, 7},
+        {-3, -3, 1, 1, -3, 1},
+        {-2, AUTO, 1, 4, -2, 4},
+        {AUTO, 2, 5, 1, -3, 5},
+        {AUTO, AUTO, 4, 2, AUTO, 4},
+        {AUTO, AUTO, 2, 4, AUTO, 4},
+    };
+    const size_t grid_count = sizeof lines / sizeof lines[0];
+    uint32_t grid_differed = 0;
+    for (size_t i = 0; i < grid_count; ++i) {
+        Word out[4] = {MARK, MARK, MARK, MARK};
+        Word status = grid_lines(lines[i].start, lines[i].end, lines[i].start_span, lines[i].end_span, out + 1);
+        if (out[0] != MARK || out[3] != MARK) fail("grid lines wrote outside the two lent words");
+        if (status != 1 || out[1] != (Word)lines[i].expected_start || out[2] != (Word)lines[i].expected_span) {
+            fprintf(stderr, "grid lines case %zu: status %" PRIu64 ", got (%" PRId64 ", %" PRId64
+                    "), expected (%" PRId64 ", %" PRId64 ")\n", i + 1, status, (int64_t)out[1], (int64_t)out[2],
+                    lines[i].expected_start, lines[i].expected_span);
+            ++grid_differed;
+        }
+    }
     printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, LAYOUT, differed);
     printf("%u stack gap cases.\n", stacks);
-    return differed ? 1 : 0;
+    printf("%zu additional grid line cases and %u differed.\n", grid_count, grid_differed);
+    return differed || grid_differed;
 }
 
 // Runs the cases of kind 20 and returns 1 when any of them differs. A case
