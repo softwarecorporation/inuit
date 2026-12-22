@@ -424,3 +424,33 @@ peak footprint was 102.59 versus 102.01 MiB. All 5,620 frame sizes and draw
 counts matched. These samples cover frames 161–280 with PNG capture disabled,
 before the additional negative-index guard. The large slowdown disappeared;
 the spread does not establish equal tail latency.
+
+## Reusing shaping for single-line fields
+
+On Linux, editing one of 16 ASCII fields took 141 µs per frame instead of
+420 µs when the insertion map reused the layout's shaped runs. Each frame
+still built the insertion map. Shaping a single `office AV sample` and
+building its stops took 8.52 µs in isolation, versus 1.21 µs for stops alone.
+These are release Rust fallback measurements of `ScreenFrames::show`, not
+GPU submission, display time or a comparison with another renderer.
+
+| Fields and input | Before, µs | After, µs |
+| --- | ---: | ---: |
+| 1 unchanged | 16.47 [16.22–16.72] | 7.82 [7.71–9.23] |
+| 1 edited | 39.44 [37.49–40.09] | 20.89 [20.79–23.49] |
+| 16 unchanged | 194.06 [154.56–205.00] | 66.50 [66.19–70.90] |
+| 1 edited, 15 unchanged | 420.18 [395.51–458.14] | 141.00 [135.58–151.85] |
+
+Each cell gives the median and range of seven alternating run averages on
+one pinned CPU. Start from `c2a184d` and change only `crates/inuit/src/lib.rs`
+to its version at `6943a8f`. Stack `input #q0 bind=q0 w-96 h-10 text-[16px]`
+with consecutive indices, using Geist Regular and `office AV sample` followed
+by the index. Show at 480 × 800, scale 1. Alternate typing `x` and Backspace
+in the first field, or pass no input. After 64 warmups, time 4,000 frames
+for one field or 600 for 16, checking the field text and counting draws.
+
+Separate software renders matched all pixels and 1,127,424 insertion stops
+over 1,024 alternating edits and 1,024 consecutive appends. In five fresh
+processes per build, peak requested heap stayed at 7,265,831 bytes for
+alternating edits and went from 15,538,819 to 15,503,073 bytes for appends.
+Peak resident memory ranges overlapped in both workloads.
