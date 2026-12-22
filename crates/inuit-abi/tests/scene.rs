@@ -8,6 +8,40 @@ const SCREEN: &str = include_str!("../../../examples/scene/scene.v7.json");
 const CONTEXT: &str = include_str!("../../../examples/scene/context.json");
 const FONT: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 
+#[test]
+fn scrolled_multiline_selection_matches_a_fresh_host() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":160,"height":56,"fontSize":16,"lineHeight":20}}]}"#;
+    // Byte 7 falls between the e and its accent. Only two rows fit at once.
+    let text = "é\n\na\ne\u{301}b\n";
+    let mut fixture = Fixture::new(512 * 1024);
+    for (caret, anchor) in [(0, 0), (6, 4), (7, 4), (7, 7), (10, 7), (7, 10), (11, 11)] {
+        let data = serde_json::json!({"s":text,"inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string();
+        let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+        let frame = host.frame(ir, data.as_bytes(), 160., 140., 1.).unwrap();
+        let request = RenderRequest {
+            view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
+            context: data.as_ptr(), context_len: data.len() as u32,
+            ..fixture.request()
+        };
+        let mut export = empty();
+        // SAFETY: the fixture owns the buffers and the context lives through the call.
+        assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, OK);
+        let color = frame.screen.nodes[1].style.color;
+        let bars = |records: &[inuit_scene::DrawRecord]| records.iter().filter(|r| {
+            r.operation() == inuit_scene::op::RECT && (r.color == color || r.color == (color & !255) | 63)
+        }).map(|r| r.rect).collect::<Vec<_>>();
+        // SAFETY: a successful export places aligned scene records in scratch.
+        let records = unsafe { std::slice::from_raw_parts(fixture.scratch.as_ptr().add(export.record_offset as usize).cast(), export.records as usize) };
+        let expected = bars(frame.records);
+        assert!(!expected.is_empty());
+        if caret == anchor { assert_eq!(expected.len(), 1); }
+        if caret == 7 { assert_eq!(expected.last().unwrap()[0], 12.); }
+        if matches!((caret, anchor), (10, 7) | (7, 10)) { assert_eq!(expected[0][2], 18.); }
+        assert_eq!(bars(records), expected, "caret {caret}, anchor {anchor}");
+    }
+}
+
 /// Everything a call needs for the fixture screen, at 160 by 140 pixels.
 struct Fixture {
     scratch: Vec<u8>,

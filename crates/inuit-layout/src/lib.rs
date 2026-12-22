@@ -950,7 +950,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         if node.multiline && let Some(held) = node.caret {
             let cells = if plain_cells.is_empty() { laid.cells() } else { plain_cells };
             let line = laid.height / laid.lines.max(1) as f32;
-            let position = |byte| field_position(node.text, cells, line, byte);
+            let position = |byte| {
+                let at = if plain_cells.is_empty() { byte } else { inuit_core::edit::grapheme_boundary(node.text, byte) };
+                field_position(node.text, cells, line, at)
+            };
             let (cx, row) = position(held.selection.caret);
             let (anchor_x, anchor_row) = position(held.selection.anchor);
             // Show the entire selection and preedit if they fit. Otherwise keep

@@ -80,6 +80,9 @@ in the single-face guest. The field scrolls to show the selection and
 composing text, keeping the caret visible if the
 range is taller than the field. Left, Right, Backspace and Delete treat a
 letter with its marks, a flag or a joined emoji as one character.
+In a [scrolled guest field](crates/inuit-abi/tests/scene.rs), a caret between
+a letter and its accent appears before the letter. Selecting either part
+highlights both.
 
 A field written `type=password` or `secure` draws a bullet for
 each UTF-16 unit in place of its text, with the focus and without it; the text

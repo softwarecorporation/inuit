@@ -392,7 +392,17 @@ fn place_through(
 }
 
 fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool) -> impl Iterator<Item = [f32; 4]> {
-    let range = node.caret.map_or(0..0, |c| if marked { c.marked.map_or(0..0, |(a,b)| a..b) } else { c.selection.range() });
+    let mut range = node.caret.map_or(0..0, |c| if marked { c.marked.map_or(0..0, |(a,b)| a..b) } else { c.selection.range() });
+    if node.multiline && !laid.plain_cells.is_empty() && !range.is_empty() {
+        // Plain cells split graphemes. Highlight every grapheme touched by
+        // the range, as shaped cells do, without copying the paragraph.
+        use inuit_core::edit::{Field, Move, grapheme_boundary, move_grapheme};
+        range.start = grapheme_boundary(node.text, range.start);
+        if grapheme_boundary(node.text, range.end) != range.end {
+            let field = Field { text: node.text, selection: inuit_core::Selection::at(range.end) };
+            range.end = move_grapheme(&field, Move::Forward, false).selection.caret;
+        }
+    }
     let (x, y) = laid.text_origin;
     let selected = move |c: &inuit_text::Cell| !range.is_empty() && c.start < range.end && c.end > range.start;
     let covered = selected.clone();

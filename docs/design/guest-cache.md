@@ -76,6 +76,12 @@ the cells over the temporary shapes. With a line limit it allocates cells
 only for visible text. The [scratch test](../../crates/inuit-text/src/tests.rs)
 compares both paths when the limit hides nothing and checks a one-line budget.
 
+Multiline fields keep those scalar cells. Layout rounds the caret down to a
+grapheme boundary before scrolling. For a nonempty selection or marked range,
+the scene rounds the start down and the end up. This covers the same letters
+as the [host scene](../../crates/inuit-abi/tests/scene.rs) without allocating
+a second cell buffer.
+
 If distinct font sizes share a sixteenth-pixel mask
 bucket in either frame, the scene visits the glyphs in order again so the
 first size wins as it does in `inuit_render`.
