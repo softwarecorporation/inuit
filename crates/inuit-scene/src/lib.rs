@@ -453,10 +453,20 @@ fn outside(start: f32, size: f32, pad: f32, origin: f32, extent: f32) -> bool {
     }
 }
 
-fn visible(view: [f32; 4], clip: Option<Rect>) -> Option<Rect> {
-    let [x, y, w, h] = view;
-    let viewport = Rect::new(x, y, w, h);
-    visible_through(viewport, clip.unwrap_or(viewport), None)
+// Siblings usually inherit the same clip. Cache hits and misses for one pass,
+// including the local viewport in the key across transforms and filters.
+fn clip_intersections() -> impl FnMut([f32; 4], Option<Rect>) -> Option<Rect> {
+    let mut last = None;
+    move |view, clip| {
+        let [x, y, w, h] = view;
+        let viewport = Rect::new(x, y, w, h);
+        let clip = clip.unwrap_or(viewport);
+        let key = (view.map(f32::to_bits), bounds(clip).map(f32::to_bits));
+        if let Some((previous, result)) = last && previous == key { return result; }
+        let result = visible_through(viewport, clip, None);
+        last = Some((key, result));
+        result
+    }
 }
 
 // A box does not bound its text or its children. Only the inherited clip
@@ -503,11 +513,21 @@ pub fn viewport_record_buffer<'a>(
     layout: &Layout<'_>,
     scratch: &mut Scratch<'a>,
 ) -> Result<&'a mut [DrawRecord], Full> {
+    viewport_record_buffer_cached(screen, layout, scratch, &[])
+}
+
+/// Pass the same pre-occlusion runs to reservation and `build_viewport_cached`.
+/// An unchanged empty run still needs its entry in the rounded clip table.
+pub fn viewport_record_buffer_cached<'a>(
+    screen: &Screen<'_>, layout: &Layout<'_>, scratch: &mut Scratch<'a>,
+    previous: &[Option<&[DrawRecord]>],
+) -> Result<&'a mut [DrawRecord], Full> {
     let whole = [0., 0., layout.width, layout.height];
     // Outside a filter or transform the layout's cumulative clip is exact.
     // Keep a conservative reservation inside one, not for all its siblings.
     let mut layer = None;
     let mut collapsed = None;
+    let mut visible = clip_intersections();
     let mut visits = inuit_layout::paint_order(screen.nodes, !layout.paint_indices.is_empty());
     let count = visits.try_fold(0usize, |total, (index, leaving)| {
         if leaving {
@@ -518,6 +538,7 @@ pub fn viewport_record_buffer<'a>(
         let node = screen.nodes.get(index)?;
         let laid = layout.nodes.get(index)?;
         let total = total.checked_add(usize::from(clips_children(node)))?;
+        if layout.paint_indices.is_empty() && matches!(previous.get(index), Some(Some([]))) { return Some(total); }
         if collapsed.is_some() { return Some(total); }
         let outer = visible(whole, layout.nodes.get(node.parent as usize).and_then(|p| p.clip));
         if node.style.opacity == 0. || (layer.is_none() && outer.is_none()) {
@@ -616,7 +637,8 @@ pub fn build_viewport<'a>(
 /// Like `build_viewport`, reusing unchanged runs from the same viewport and atlas.
 /// `save` sees the runs before occlusion removes glyphs. Only pass runs from
 /// that callback, and only for nodes with identical placement, content and clip.
-/// Grouped paint has no per-node runs and supplies an empty record slice.
+/// `Some(&[])` means no ink, not a cache miss. Grouped paint has no per-node
+/// runs: pass `None` for nodes saved while grouping was active.
 #[allow(clippy::too_many_arguments)]
 pub fn build_viewport_cached<'a>(
     screen: &Screen<'_>, layout: &Layout<'_>, masks: &mut impl MaskSource<'a>,
@@ -659,6 +681,7 @@ fn emit<'a, const VIEWPORT: bool>(
     let mut written = 0usize;
     let mut root = None;
     let mut local_view = whole;
+    let mut visible = clip_intersections();
     let mut saved = [(None, whole); 8];
     let mut depth = 0usize;
     let mut collapsed = None;
@@ -689,6 +712,7 @@ fn emit<'a, const VIEWPORT: bool>(
             }
         }
         if !grouped && let Some(start) = starts.get_mut(index) { *start = written; }
+        if VIEWPORT && !grouped && matches!(previous.get(index), Some(Some([]))) { continue; }
         // This clip applies to the composited result, before entering any
         // new coordinate system. An unclipped parent may overflow freely.
         if VIEWPORT && !leaving && (node.style.opacity == 0. || visible(local_view, outer).is_none()) {

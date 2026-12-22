@@ -753,9 +753,11 @@ later opaque rectangle and its clip both contain the whole draw. Only square,
 borderless fills on whole pixels qualify: a rounded or fractional edge can
 let the earlier colour through. A fill starting below all earlier top edges
 cannot hide a draw, so successive rows skip the search. The pass compacts
-the caller's buffer in place. A cached frame can omit a whole node or individual
-glyph masks. It rebuilds empty runs and runs with fewer masks than laid-out
-glyphs next time, so moving a cover reveals the text again.
+the caller's buffer in place. The guest rebuilds empty or partial runs after
+compaction so moving a cover reveals the text again. Live frames save runs
+before compaction. On a direct text edit, an unchanged placement and clip
+let both reservation and drawing skip viewport calls for an empty run.
+Grouped paint has no per-node runs, so its empty output never proves this.
 
 On the shared Mac at `e68b429`, the pass paid for itself only where a sheet
 hid rows. The times below are microseconds, the median of five release runs

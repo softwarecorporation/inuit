@@ -358,7 +358,7 @@ The direct binding change
 skips lowering the entire tree when one nonempty, unescaped text value changes.
 It updates the offsets of later strings and keeps unaffected controls. A change
 that could affect structure, an action or an explicit label takes the full path.
-The host still submits a frame. Rune remains faster at this particular edit.
+The host still submits a frame. At this step Rune still handled the edit faster.
 
 | Median per run, then median [range] of five runs | Inuit `ff52d50` | Inuit `aa36e41` | GPUI 0.2.2 | Rune |
 |---|---:|---:|---:|---:|
@@ -385,3 +385,28 @@ In five additional rounds on `ff52d50`, one host without screenshots used
 PNG captures raised it to 185.20 MiB [185.11–185.55]. Keeping a second host
 instead raised it to 109.72 MiB [109.55–110.44]. The table uses one host
 without captures. Separate checks compared the original and edited PNGs.
+
+### Reuse empty rows and repeated clips
+
+On the same M5 Pro, sharing the last clip intersection within each scene pass
+and checking vertical bounds first cut median edit submission from 742 µs
+[730–832] to 330 µs [320–337]. Reusing unchanged empty draw runs and comparing
+binding bytes a word at a time brought it to **240 µs**. The cache keeps runs
+before occlusion so removing a cover still reveals the content underneath.
+
+| Median [range] across five runs | Inuit after both changes | GPUI 0.2.2 | Rune |
+|---|---:|---:|---:|
+| Unchanged submission, µs | 47 [46–55] | 2,545 [2,461–4,703] | 248 [233–265] |
+| Edited submission, µs | 240 [236–241] | 2,618 [2,575–3,011] | 315 [312–330] |
+| Edited submission p95, µs | 293 [278–333] | 5,466 [5,401–5,848] | 395 [370–431] |
+| Edited process CPU, µs | 240 [237–241] | 2,577 [2,541–2,985] | 315 [312–330] |
+| Edited GPU, µs | 51 [51–52] | 318 [318–318] | 92 [90–92] |
+| Peak resident memory, MiB | 31.3 [31.3–31.7] | 62.9 [62.9–63.0] | 44.9 [44.8–45.0] |
+| Peak footprint, MiB | 102.0 [102.0–102.4] | 123.6 [123.6–123.7] | 104.3 [104.3–104.9] |
+
+Five rounds rotated all five programs, including the two intermediate Inuit
+builds. Load averages ranged from 5.9 to 8.2. All 7,025 frames had the expected
+dimensions and draw counts, including one extra draw on each longer label.
+The Inuit builds produced identical PNGs at frames 140 and 279. The other
+renderers use different text and draw primitives. These results cover one
+label edit, not scrolling, cold launch or time to display.

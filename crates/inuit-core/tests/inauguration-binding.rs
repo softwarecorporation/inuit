@@ -19,6 +19,28 @@ mod binding_steps;
 use binding_steps::UNWRITTEN;
 
 #[test]
+fn word_comparisons_check_every_prefix_and_suffix_byte() {
+    let Some(binding) = inuit_inaug::binding() else { return };
+    for padding in 0..16 {
+        let old = format!("[\"{}\",\"cat\",\"abcdefghijklmnop\"]", "x".repeat(padding));
+        let start = old.find("cat").unwrap();
+        for replacement in ["car", "c", "catapult", "猫"] {
+            let data = old.replace("cat", replacement);
+            let mut pair = [[start, 3]];
+            assert!(binding.rebind(old.as_bytes(), data.as_bytes(), &mut pair));
+            assert_eq!(pair, [[start, replacement.len()]]);
+            for i in (0..start).chain(start + replacement.len()..data.len()) {
+                let mut changed = data.as_bytes().to_vec();
+                changed[i] ^= 1;
+                let mut pair = [[start, 3]];
+                assert!(!binding.rebind(old.as_bytes(), &changed, &mut pair));
+                assert_eq!(pair, [[start, 3]]);
+            }
+        }
+    }
+}
+
+#[test]
 fn steps_of_a_binding_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::binding() else {
         println!("inauguration: the library of inaug/binding.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");

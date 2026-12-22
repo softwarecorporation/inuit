@@ -850,7 +850,7 @@ struct Saved {
     text: String,
     layout: LayoutNode<'static>,
     glyphs: Vec<inuit_text::Placed>,
-    records: Vec<DrawRecord>,
+    records: Option<Vec<DrawRecord>>,
 }
 
 // Keep every value used by layout and paint. The text lives in an owned
@@ -924,7 +924,7 @@ impl Retained {
                 plain_cells: laid.plain_cells.to_vec(),
                 layout: LayoutNode { plain_cells: &[], text: laid.text.map(|t| TextLayout { glyphs: &[], cells: &[], ..t }), ..laid },
                 glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
-                records: records[starts[i]..end].to_vec(),
+                records: layout.paint_indices.is_empty().then(|| records[starts[i]..end].to_vec()),
             };
             pending.push((i, saved));
         }
@@ -1194,13 +1194,18 @@ impl<'f> BorrowedHost<'f> {
             inuit_layout::layout(&screen, width * scale, height * scale, &mut measurer, scratch)?
         };
         let input_stops = measurer.input_stops;
-        let records = inuit_scene::viewport_record_buffer(&screen, &layout, scratch)?;
+        let runs: Vec<_> = update.as_ref().map_or_else(Vec::new, |(nodes, memo, _, _)| {
+            nodes.iter().zip(memo.iter()).map(|(old, memo)| {
+                // Only direct edits prove that an empty run still has the
+                // same ancestors, event state and viewport as the last draw.
+                old.records.as_deref().filter(|run| memo.reused() && (reused || !run.is_empty()))
+            }).collect()
+        });
+        let records = inuit_scene::viewport_record_buffer_cached(&screen, &layout, scratch, &runs)?;
         let mut images = pages(screen.images, &self.pictures);
         let mut pictures = Pictures { held: screen.images, read: &self.pictures };
         let mut masks = masks::prepare(&mut self.atlas, &screen, &layout);
-        let count = if let Some((nodes, memo, starts, pending)) = update {
-            let runs: Vec<_> = nodes.iter().zip(memo)
-                .map(|(old, memo)| memo.reused().then_some(old.records.as_slice())).collect();
+        let count = if let Some((_, memo, starts, pending)) = update {
             inuit_scene::build_viewport_cached(&screen, &layout, &mut masks, &mut pictures, scratch, records, &runs, starts,
                 |starts, draws| Retained::save(pending, memo, starts, &screen, &layout, draws))?
         } else {
@@ -2293,6 +2298,8 @@ mod live {
             compare(&mut live, &mut full, &[], (390., 844., 2.));
             for (row, key, value, width, direct) in [
                 (1, "label", "Ridge map!", 390., true), (319, "tag", "later", 390., true),
+                (0, "label", "A long row that wraps over several lines and pushes later rows out of view", 390., true),
+                (0, "label", "Lake trail", 390., true),
                 (1, "label", "Short", 360., false), (1, "id", "new", 360., false),
                 (1, "label", "Next", 360., false),
             ] {

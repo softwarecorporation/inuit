@@ -97,6 +97,34 @@ fn overflowing_ink_must_cross_the_clip_not_just_touch_it() {
 }
 
 #[test]
+fn a_saved_empty_run_skips_masks_until_the_ink_moves_into_view() {
+    let glyphs = [placed(1, 90., 8.)];
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut starts = [0; 2];
+    let mut masks = Masks::default();
+    let out = record_buffer(&screen, &laid, &mut scratch).unwrap();
+    let n = build_cached(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out, &[], &mut starts,
+        |starts, draws| assert!(draws[starts[1]..].is_empty())).unwrap();
+    assert_eq!((n, masks.0), (1, 1));
+    let runs: [Option<&[DrawRecord]>; 2] = [None, Some(&[])];
+    let cached = inuit_scene::viewport_record_buffer_cached(&screen, &laid, &mut scratch, &runs).unwrap();
+    let count = build_cached(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, cached, &runs,
+        &mut starts, |_, _| {}).unwrap();
+    assert_eq!((cached.len(), count, starts, masks.0), (1, 1, [0, 1], 1));
+    assert_eq!(cached, &out[..n]);
+
+    let mut nodes = laid.nodes.to_vec();
+    nodes[1].text_origin.0 = -80.;
+    let moved = Layout { nodes: &nodes, ..laid };
+    let out = inuit_scene::viewport_record_buffer_cached(&screen, &moved, &mut scratch, &[None, None]).unwrap();
+    let n = build_cached(&screen, &moved, &mut masks, &mut NoPictures, &mut scratch, out, &[None, None],
+        &mut starts, |_, _| {}).unwrap();
+    assert_eq!((n, masks.0, out[1].rect[0]), (2, 2, 10.));
+}
+
+#[test]
 fn only_visible_ink_needs_output_slots_and_scrolling_rebuilds_a_partial_run() {
     let glyphs: Vec<_> = (0..6000).map(|i| placed(1, 8., 4. + i as f32 * 8.)).collect();
     let mut bytes = vec![0; 256 * 1024];

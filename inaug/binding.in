@@ -287,6 +287,11 @@ fn inuit-binding-parse-step(text: Int, len: Int, name-len: Int, position: Int) -
 // Change all uses of one nonempty string together. A miss writes nothing.
 fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int, count: Int) -> Int {
   let diff = 0;
+  // Skip matching words, then find the exact byte in the first mismatch.
+  while before - diff >= 8 && after - diff >= 8 {
+    if load64(old + diff) != load64(data + diff) { break; }
+    diff = diff + 8;
+  }
   while diff < before && diff < after {
     if load8(old + diff) != load8(data + diff) {
       break;
@@ -313,12 +318,17 @@ fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int
         }
         at = at + 1;
       }
+      while after - at >= 8 {
+        if load64(data + at) != load64(old + at + before - after) { return 0; }
+        at = at + 8;
+      }
       while at < after {
         if load8(data + at) != load8(old + at + before - after) {
           return 0;
         }
         at = at + 1;
       }
+      if before == after { return 1; }
       let j = 0;
       while j < count {
         let offset = pairs[2 * j];
