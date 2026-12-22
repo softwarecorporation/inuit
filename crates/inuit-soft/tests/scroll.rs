@@ -69,6 +69,47 @@ fn diagonal_scroll_reversal_and_fractional_motion() {
 }
 
 #[test]
+fn nested_rounded_viewports_do_not_leave_stale_scroll_bands() {
+    let mask = std::array::from_fn::<_, 64, _>(|i| i as u8 * 4);
+    for scale in [1.25, 1.5] {
+        let mut pixels = vec![0x55; STRIDE * H];
+        let rows = list([0., 0.]);
+        let mut history = vec![rows[0]; rows.len() + 2];
+        let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+        let mut step = |scroll: f32, radius: Option<f32>| {
+            let offset = [0., -scroll * scale];
+            let mut records = rows.clone();
+            for draw in &mut records[1..] {
+                draw.rect[0] *= scale;
+                draw.rect[1] = draw.rect[1] * scale + offset[1];
+                if draw.op == op::RECT {
+                    draw.rect[2] *= scale;
+                    draw.rect[3] *= scale;
+                    draw.border *= scale;
+                    draw.detail = draw.detail.map(|r| r * scale);
+                }
+                if radius.is_some() {
+                    draw.op |= 2 << 8;
+                }
+            }
+            if let Some(r) = radius {
+                records.push(DrawRecord::rounded_clip([6.25, 9.5, 83., 491.], [15. * scale; 4], 0));
+                records.push(DrawRecord::rounded_clip([3.5, 16.25, 80., 495.], [r * scale; 4], 1));
+            }
+            check(&mut cache, &records, offset, &mask, 1)
+        };
+        step(0., None);
+        assert!(step(4., None).copied > 0);
+        step(8., Some(6.));
+        step(8., Some(24.));
+        step(7., Some(24.));
+        step(4., Some(6.));
+        step(0., None);
+        assert!(step(4., None).copied > 0);
+    }
+}
+
+#[test]
 fn fixed_viewport_edges_in_row_gaps_allow_reuse() {
     let mut pixels = vec![0x55; STRIDE * H];
     let mut history = list([0., 0.]);
