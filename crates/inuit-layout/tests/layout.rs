@@ -42,6 +42,22 @@ fn grid_reserves_later_cells_before_placing_rows_and_auto_spans() {
 }
 
 #[test]
+fn grid_stretches_auto_but_only_limits_fit_to_the_cell() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-3","grid-rows-1"]},"children":[
+          {"kind":"stack","axis":"row","style":{"marginLeft":2,"marginRight":5,"marginTop":3,"marginBottom":9}},
+          {"kind":"stack","axis":"row","style":{"width":-2,"height":-2},"children":[
+            {"kind":"spacer","style":{"width":11,"height":6}}]},
+          {"kind":"spacer","style":{"width":55,"height":-1,"marginTop":40}}
+        ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 120., 30.);
+    for (i, expected) in [(2, (2., 3., 33., 18.)), (3, (40., 0., 11., 6.)), (4, (80., 40., 55., 0.))] {
+        let r = layout.nodes[i].rect;
+        assert_eq!((r.x, r.y, r.w, r.h), expected);
+    }
+}
+
+#[test]
 fn grid_scroll_uses_its_axis_and_clamped_viewport() {
     for (axis, max, origin) in [("row", 52., (-50., 2.)), ("column", 22., (2., -20.))] {
         let ir = format!(r#"{{"version":7,"root":[{{"kind":"scroll","axis":"{axis}",

@@ -351,14 +351,6 @@ impl<'a> Tracks<'a> {
     }
 }
 
-fn offered(size: Size, room: f32) -> Constraint {
-    match size {
-        Size::Points(n) => Constraint::Fixed(n),
-        Size::Fit => Constraint::AtMost(room.max(0.)),
-        _ => Constraint::Fixed(room.max(0.)),
-    }
-}
-
 impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     pub(super) fn grid(
         &mut self,
@@ -399,7 +391,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         let w = cols.resolve(fixed.0, limit.0, true);
         let width = |child: &Node<'_>, a: &Area| {
-            offered(child.style.width, cols.area(a.col).1 - child.style.margin.horizontal())
+            let room = Some(cols.area(a.col).1);
+            Self::offer(child.style.width, true, room, room, child.style.margin.horizontal())
         };
         if fixed.1.is_none() || rows.items.iter().any(|t| t.weight < 0.) {
             for (i, a) in cells
@@ -448,7 +441,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let Some(child) = self.node(i) else { continue };
             let margin = child.style.margin;
             let (dy, room) = rows.area(a.row);
-            let height = offered(child.style.height, room - margin.vertical());
+            let height = Self::offer(child.style.height, true, Some(room), Some(room), margin.vertical());
             self.place(
                 i,
                 width(child, a),

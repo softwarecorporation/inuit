@@ -1300,7 +1300,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             Axis::Column => child.style.margin.horizontal(),
         };
         let align = child.style.align_self.unwrap_or(stack.align);
-        if let Some((kind, bits)) = inuit_inaug::cross_of(size_kind(own), size_bits(own), align == Align::Stretch, fixed, limit, margins) {
+        Self::offer(own, align == Align::Stretch, fixed, limit, margins)
+    }
+
+    fn offer(own: Size, stretch: bool, fixed: Option<f32>, limit: Option<f32>, margins: f32) -> Constraint {
+        if let Some((kind, bits)) = inuit_inaug::cross_of(size_kind(own), size_bits(own), stretch, fixed, limit, margins) {
             return constraint_from_words(kind, bits);
         }
         let room = |value: f32| Constraint::Fixed((value - margins).max(0.0));
@@ -1309,7 +1313,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             Size::Points(size) => Constraint::Fixed(size),
             Size::Fill => fixed.or(limit).map_or(Constraint::Content, room),
             Size::Fit => limit.map_or(Constraint::Content, most),
-            Size::Auto if align != Align::Stretch => limit.map_or(Constraint::Content, most),
+            Size::Auto if !stretch => limit.map_or(Constraint::Content, most),
             Size::Auto => match fixed {
                 Some(size) => room(size),
                 None => limit.map_or(Constraint::Content, most),
@@ -1350,17 +1354,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let h = clamp(height.or(fixed_through(style.height)).unwrap_or(0.), style.min_height, style.max_height);
             if self.measuring { return Ok((w, h)); }
             let clip = if style.clip { clipped_through(clip, Rect::new(x, y, w, h)) } else { clip };
-            let offer = |size, room: f32| match size {
-                Size::Points(n) => Constraint::Fixed(n),
-                Size::Fill => Constraint::Fixed(room.max(0.)),
-                Size::Auto | Size::Fit => Constraint::AtMost(room.max(0.)),
-            };
+            let room_w = Some(w - padding.horizontal());
+            let room_h = Some(h - padding.vertical());
             for i in node.children() {
                 let Some(child) = self.node(i) else { continue };
                 let margin = child.style.margin;
                 self.place(i,
-                    offer(child.style.width, w - padding.horizontal() - margin.horizontal()),
-                    offer(child.style.height, h - padding.vertical() - margin.vertical()),
+                    Self::offer(child.style.width, false, None, room_w, margin.horizontal()),
+                    Self::offer(child.style.height, false, None, room_h, margin.vertical()),
                     x + padding.left + margin.left, y + padding.top + margin.top, clip, scratch)?;
             }
             return Ok((w, h));

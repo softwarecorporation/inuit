@@ -1487,6 +1487,14 @@ then with growth removes the separate order array. The plan still costs
 24 bytes per child including the measured size. A single child stays on
 the stack.
 
+An overlay uses `inuit-layout-cross` on both axes. Its inner dimensions are
+limits without stretch. Fill consumes the room left after margins, automatic
+and fit children can take less, and explicit sizes can overflow the clip.
+
+Grid cells use the same constraint with stretch enabled. The resolved track
+size is both the fixed room for automatic children and the limit for fit
+children. Row measurement uses the same width as placement.
+
 The grid also calls `inuit-layout-grid-lines` for each axis. Rust reads the
 classes and translates relative line numbers. Inauguration resolves the first
 line and span before Rust searches for unoccupied cells. With no fixed line,

@@ -69,6 +69,26 @@ fn overlay_requires_fixed_dimensions_and_nonnegative_offsets() {
 }
 
 #[test]
+fn overlay_limits_each_axis_after_padding_and_margins() {
+    let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"overlay",
+        "style":{"width":100,"height":60,"paddingLeft":3,"paddingRight":7,"paddingTop":5,"paddingBottom":9},
+        "children":[
+            {"kind":"stack","axis":"row","style":{"id":"fill","width":-1,"height":-1,"marginLeft":4,"marginRight":11,"marginTop":2,"marginBottom":6}},
+            {"kind":"stack","axis":"column","style":{"id":"small","width":-2},"children":[{"kind":"stack","axis":"row","style":{"width":13,"height":17}}]},
+            {"kind":"stack","axis":"row","style":{"id":"empty","width":-1,"height":-1,"marginLeft":95,"marginTop":55}}
+        ]}]}"##;
+    let mut host = host();
+    for scale in [1., 1.25, 2.] {
+        let frame = host.frame(ir, b"{}", 100., 60., scale).unwrap();
+        let rect = |key| frame.layout.nodes[frame.screen.find(key).unwrap() as usize].rect;
+        let fill = rect("fill");
+        assert_eq!((fill.x, fill.y, fill.w, fill.h), (7. * scale, 7. * scale, 75. * scale, 38. * scale));
+        assert_eq!((rect("small").w, rect("small").h), (13. * scale, 17. * scale));
+        assert_eq!((rect("empty").w, rect("empty").h), (0., 0.));
+    }
+}
+
+#[test]
 fn label_paints_over_the_picture_and_the_stack_crops_its_right_edge() {
     let ir = inuit_crepus::lower_for_inuit(SOURCE).unwrap();
     let mut host = host();
