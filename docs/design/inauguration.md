@@ -1225,13 +1225,10 @@ reads a case of this piece in its kind 17: it lends a reader the class, two
 words and 40 words of work, and compares whether the class is read and every
 word written. One case in ten is read: 281,840 cases.
 
-**This comparison has not run in the code of the guest.** Rosetta on this Mac
-has hung on every freshly built program for x86_64 since the morning of 22
-December, so the harness could not be started. What was checked instead: the
-same loop of the harness, run on this Mac with the library it builds for this
-machine and the same file of 281,840 cases, finds no difference. The object for
-the guest was built and not run. Without the compiler `in`, without `clang` or
-without an x86_64 runtime the test prints one line and passes.
+All 281,840 cases run in the code of the guest with no difference, under QEMU
+as [The entry of the guest moved too](#the-entry-of-the-guest-moved-too) says.
+Without the compiler `in`, without `clang` or without a way to run code of
+x86_64 the test prints one line and passes.
 
 ```sh
 cargo test -p inuit-core --test inauguration-style -j 2 -- --nocapture
@@ -1306,14 +1303,9 @@ in `inuit-abi`, which compares them as the compiler writes them for
 an operation, two numbers and the bits the Rust gives. A result that is a NaN
 is left out there, because the two kinds of machine give it different bits, and
 so is the larger or the smaller of two zeros of different signs. One pair in
-fifty of those drawn from the seed is read: 517,467 cases.
+fifty of those drawn from the seed is read: 613,332 cases.
 
-**This comparison has not run in the code of the guest**, for the reason given
-under the class names of a style: Rosetta on this Mac hangs on every freshly
-built program for x86_64. The object builds for the guest with the installed
-compiler and with the newer one. The loop of the harness was run on this Mac
-with the library it builds for this machine and the same file of 517,467 cases,
-and finds no difference.
+All 613,332 cases run in the code of the guest with no difference, under QEMU.
 
 ```sh
 cargo test -p inuit-core --test inauguration-soft -j 2 -- --nocapture
