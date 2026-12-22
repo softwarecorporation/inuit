@@ -7,22 +7,17 @@ use serde::Serialize;
 use std::ffi::c_void;
 
 const GENERAL: &str = include_str!("../../../examples/settings/general.inui");
-type Ticket = [usize; 2];
+type Ticket = [usize; 3];
 type State = [usize; 4];
 type Table = [usize; 4];
 
 unsafe extern "C" {
     #[link_name = "inuit-handler-begin"]
     fn begin(state: &mut State) -> isize;
+    #[link_name = "inuit-handler-bind"]
+    fn bind(state: &mut State, table: &Table, events: *mut [usize; 2], count: usize) -> isize;
     #[link_name = "inuit-handler-resolve"]
-    fn resolve(
-        state: &mut State,
-        table: &Table,
-        events: *const [usize; 2],
-        count: usize,
-        hit: isize,
-        ticket: &mut Ticket,
-    ) -> isize;
+    fn resolve(state: &mut State, rows: *const [usize; 2], hit: isize, ticket: &mut Ticket) -> isize;
     #[link_name = "inuit-handler-dispatch"]
     fn dispatch(state: &mut State, table: &Table, ticket: &Ticket, model: *mut c_void) -> isize;
 }
@@ -139,21 +134,19 @@ impl Program {
         let input = point.map(|[x, y]| Input::Tap(x, y));
         self.screen
             .show(input.as_slice(), 460., 420., 1., &mut |frame| {
-                // General's buttons use the same native hit and ancestor walk as tap_line.
-                let hit = point.and_then(|[x, y]| frame.hit(x, y)).and_then(|i| frame.screen.pressable(i));
-                let events: Vec<_> =
+                let mut rows: Vec<_> =
                     frame.screen.nodes.iter().map(|n| [n.event.as_ptr() as usize, n.event.len()]).collect();
-                let mut ticket = [0; 2];
-                // SAFETY: frame and declarations outlive the call. Only state and ticket are written.
+                // SAFETY: the frame owns the event text; bind replaces only the lent pairs.
+                let status = unsafe { bind(&mut self.state, &table, rows.as_mut_ptr(), rows.len()) };
+                if status != 0 {
+                    result = Err(status);
+                    return;
+                }
+                let hit = point.and_then(|[x, y]| frame.hit(x, y)).and_then(|i| frame.screen.pressable(i));
+                let mut ticket = [0; 3];
+                // SAFETY: these are the unchanged bound rows of this frame.
                 let code = unsafe {
-                    resolve(
-                        &mut self.state,
-                        &table,
-                        events.as_ptr(),
-                        events.len(),
-                        hit.map_or(-1, |i| i as isize),
-                        &mut ticket,
-                    )
+                    resolve(&mut self.state, rows.as_ptr(), hit.map_or(-1, |i| i as isize), &mut ticket)
                 };
                 result = match code {
                     0 => Ok(None),
@@ -230,7 +223,7 @@ fn rejected_declarations_never_reach_the_painter_or_publish_a_ticket() {
         let mut app = Program::new(2, GENERAL);
         app.bindings[2] = bad;
         assert_eq!(app.show(Some([48., 88.]), |_| panic!("unvalidated frame")), Err(error));
-        assert_eq!(app.call(&[2, 1]), -4);
+        assert_eq!(app.call(&[2, 1, 1]), -4);
         assert!(app.model.calls.is_empty());
     }
 }
@@ -259,6 +252,56 @@ fn newer_frames_retire_old_calls_and_foreign_tickets_do_not_consume_local_ones()
     let last = tap(&mut a);
     assert_eq!(a.show(None, |_| panic!("generation wrapped")), Err(-4));
     assert_eq!(a.call(&last), -4);
+}
+
+#[test]
+fn native_click_rejects_a_different_live_binding_and_cannot_be_replayed() {
+    extern "C" fn left(counts: &mut [usize; 2]) -> isize {
+        counts[0] += 1;
+        0
+    }
+    extern "C" fn right(counts: &mut [usize; 2]) -> isize {
+        counts[1] += 1;
+        0
+    }
+    let bindings = [binding("a", "left", None), binding("b", "right", None)];
+    let exports = [
+        [b"right".as_ptr() as usize, 5, 0, right as *const () as usize],
+        [b"left".as_ptr() as usize, 4, 0, left as *const () as usize],
+    ];
+    let table = [bindings.as_ptr() as usize, bindings.len(), exports.as_ptr() as usize, exports.len()];
+    let mut state = [8, 0, 0, 0];
+    let mut counts = [0usize; 2];
+    let model = (&raw mut counts).cast();
+    // SAFETY: the tables and counts outlive dispatch. Only bind borrows event text.
+    unsafe {
+        assert_eq!(begin(&mut state), 0);
+        let mut rows = [[0; 2]; 2];
+        {
+            let events = String::from("ba");
+            rows[0] = [events.as_ptr() as usize, 1];
+            rows[1] = [events.as_ptr().add(1) as usize, 1];
+            assert_eq!(bind(&mut state, &table, rows.as_mut_ptr(), rows.len()), 0);
+        }
+        let mut ticket = [0; 3];
+        assert_eq!(resolve(&mut state, rows.as_ptr(), 0, &mut ticket), 1);
+        let wrong = [ticket[0], ticket[1], rows[1][0]];
+        assert_eq!(dispatch(&mut state, &table, &wrong, model), -4);
+        assert_eq!(counts, [0, 0]);
+        assert_eq!(dispatch(&mut state, &table, &ticket, model), 0);
+        assert_eq!(dispatch(&mut state, &table, &ticket, model), -4);
+        assert_eq!(resolve(&mut state, rows.as_ptr(), 0, &mut ticket), -4);
+        assert_eq!(counts, [0, 1]);
+
+        for hit in [-2, 1, isize::MAX] {
+            assert_eq!(begin(&mut state), 0);
+            let mut single = [[b"a".as_ptr() as usize, 1]];
+            assert_eq!(bind(&mut state, &table, single.as_mut_ptr(), single.len()), 0);
+            assert_eq!(resolve(&mut state, single.as_ptr(), hit, &mut ticket), -1);
+            assert_eq!(dispatch(&mut state, &table, &ticket, model), -4);
+        }
+        assert_eq!(counts, [0, 1]);
+    }
 }
 
 #[test]

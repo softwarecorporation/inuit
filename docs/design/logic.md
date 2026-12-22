@@ -62,9 +62,13 @@ to `toggle` with a declared string `launch_at_login`. It never splits IDs or
 executes data. Only trusted exports supply native addresses. Each callback
 must match its declared signature and return an integer without unwinding.
 
-The caller supplies a unique positive program number and four private words.
-Inauguration advances the frame generation, invalidates the previous ticket
-and consumes the matching ticket before `invoke-native1` or `invoke-native2`.
+Before hit testing, `inuit-handler-bind` replaces each borrowed event span
+with a numeric binding and export offset. The caller can release the event
+text at that point. It keeps the rows and declaration table unchanged until
+dispatch. A ticket must match the program, frame generation and binding ID.
+A wrong ID leaves the correct ticket usable. Dispatch consumes that ticket
+before `invoke-native1` or `invoke-native2`, even if the callback fails.
+
 Only the `rust-way` test feature includes the handler library. Workspace
 tests enable it through their dev-dependencies. To run just this experiment:
 `INUIT_INAUGURATION=required cargo test -p inuit-inaug --features rust-way --test handler`.
