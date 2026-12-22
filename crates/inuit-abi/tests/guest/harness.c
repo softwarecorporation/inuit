@@ -1104,6 +1104,7 @@ static int soft_cases(Span object, Span cases, uint32_t count) {
 //  15 cross      size kind and bits, stretch, presence and bits for each of
 //                fixed and limit, margins. Returns status, constraint kind and bits.
 //  16 align      width, height, axis, room, near and far margins, alignment.
+//  17 grid space five totals, fixed, limit and wrap. Returns spare, ratio and extra.
 static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*fixed)(Word, Word, Word *) = load(object, "inuit-layout-fixed");
     Sized *sized = load(object, "inuit-layout-sized");
@@ -1121,6 +1122,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*align_child)(Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-align");
     Word (*clipped)(Word, const Word *, const Word *, Word *) = load(object, "inuit-layout-clipped");
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
+    Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
     Style *gap_points = load(object, "inuit-style-gap-points");
     Word (*stack_gaps)(const Word *, Word, Word, Word, Word *, Word *, Word) = load(object, "inuit-style-stack-gaps");
     const Word MARK = UINT64_C(0xa5a5a5a5a5a5a5a5);
@@ -1130,7 +1132,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 16 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 17 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 17 && words != 8) fail("expected eight grid space arguments");
         if (helper == 16 && words != 7) fail("expected seven alignment arguments");
         if (helper == 14 && words != 5) fail("expected five justify arguments");
         if (helper == 15 && words != 8) fail("expected eight cross arguments");
@@ -1214,6 +1217,12 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             break;
         case 16:
             got[0] = align_child(in[0], in[1], in[2], in[3], in[4], in[5], in[6]);
+            break;
+        case 17:
+            if (results != 3) fail("expected three grid space results");
+            got[0] = grid_space(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], out + 1);
+            if (out[0] != MARK || out[3] != MARK) fail("grid space wrote outside the two lent words");
+            memcpy(got + 1, out + 1, 2 * sizeof(Word));
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

@@ -216,6 +216,38 @@ fn inuit-layout-row-shift(caret: Int, anchor: Int, start: Int, end: Int, line: I
   return overflow.max(0.0).min(active).to_bits();
 }
 
+// Divide one axis after measuring its tracks. The caller keeps the two
+// scans; no track crosses the binding. Missing lengths use a word outside
+// the range of f32 bits, including the ratio when no shrinking is needed.
+fn inuit-layout-grid-space(rigid-bits: Int, auto-bits: Int, weight-bits: Int, unit-bits: Int, count-bits: Int, fixed: Int, limit: Int, wrap: Int, out: Int) -> Int {
+  let absent = 0x100000000;
+  let rigid = f32_from_bits(rigid-bits);
+  let auto = f32_from_bits(auto-bits);
+  let extent = f32_from_bits(fixed);
+  if fixed == absent {
+    extent = rigid + auto + f32_from_bits(unit-bits) * f32_from_bits(weight-bits);
+    if limit != absent {
+      extent = extent.min(f32_from_bits(limit));
+    }
+  }
+  let room: f32 = 0.0;
+  if extent > rigid { room = extent - rigid; }
+  out[0] = absent;
+  out[1] = 0;
+  // Only columns shrink to wrap. Rows keep overflowing content.
+  if room < auto {
+    if wrap == 1 { out[0] = (room / auto).to_bits(); }
+    return 0;
+  }
+  if room == auto { return 0; }
+  let spare = room - auto;
+  // Autos share any surplus when no fractional tracks claim it.
+  if weight-bits == 0 && count-bits != 0 {
+    out[1] = (spare / f32_from_bits(count-bits)).to_bits();
+  }
+  return spare.to_bits();
+}
+
 // Grid lines are zero based. Negative lines precede the explicit grid.
 // An automatic start stays unresolved until the occupancy pass.
 fn inuit-layout-grid-lines(start: Int, end: Int, start-span: Int, end-span: Int, out: Int) -> Int {

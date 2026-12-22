@@ -315,7 +315,10 @@ impl<'a> Tracks<'a> {
         for t in self.items.iter() {
             if t.weight > 0. {
                 weight += t.weight;
-                unit = unit.max(t.size / t.weight);
+                // Only a content-sized axis needs a natural fraction size.
+                if fixed.is_none() {
+                    unit = unit.max(t.size / t.weight);
+                }
             } else if t.weight < 0. {
                 auto += t.size;
                 count += 1;
@@ -323,17 +326,18 @@ impl<'a> Tracks<'a> {
                 rigid += t.size;
             }
         }
-        let natural = rigid + auto + unit * weight;
-        let room = (fixed.unwrap_or_else(|| natural.min(limit.unwrap_or(natural))) - rigid).max(0.);
+        let totals = [rigid, auto, weight, unit, count as f32];
+        let (spare, shrink, extra) = inuit_inaug::grid_space_of(totals, fixed, limit, wrap)
+            .unwrap_or_else(|| grid_space(totals, fixed, limit, wrap));
         let mut offset = 0.;
         for t in self.items.iter_mut() {
             if t.weight > 0. {
-                t.size = (room - auto).max(0.) * t.weight / weight;
+                t.size = spare * t.weight / weight;
             } else if t.weight < 0. {
-                if auto > room && wrap {
-                    t.size *= room / auto;
+                if let Some(ratio) = shrink {
+                    t.size *= ratio;
                 } else if weight == 0. {
-                    t.size += (room - auto).max(0.) / count as f32;
+                    t.size += extra;
                 }
             }
             t.weight = offset;
@@ -349,6 +353,20 @@ impl<'a> Tracks<'a> {
             _ => (0., 0.),
         }
     }
+}
+
+fn grid_space(
+    [rigid, auto, weight, unit, count]: [f32; 5],
+    fixed: Option<f32>,
+    limit: Option<f32>,
+    wrap: bool,
+) -> (f32, Option<f32>, f32) {
+    let natural = rigid + auto + unit * weight;
+    let room = (fixed.unwrap_or_else(|| natural.min(limit.unwrap_or(natural))) - rigid).max(0.);
+    let spare = (room - auto).max(0.);
+    let shrink = (wrap && auto > room).then(|| room / auto);
+    let extra = if shrink.is_none() && weight == 0. && count > 0. { spare / count } else { 0. };
+    (spare, shrink, extra)
 }
 
 impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
@@ -454,4 +472,23 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         Ok(size)
     }
+}
+
+#[cfg(test)]
+#[path = "../tests/common/grid_space.rs"]
+mod space_cases;
+
+#[test]
+fn grid_space_matches_rust() {
+    if inuit_inaug::layout().is_none() {
+        return;
+    }
+    space_cases::cases(|totals, fixed, limit, wrap| {
+        let bits = |(spare, shrink, extra): (f32, Option<f32>, f32)| {
+            (spare.to_bits(), shrink.map(f32::to_bits), extra.to_bits())
+        };
+        let actual = inuit_inaug::grid_space_of(totals, fixed, limit, wrap).unwrap();
+        assert_eq!(bits(actual), bits(grid_space(totals, fixed, limit, wrap)),
+            "{totals:?}, fixed {fixed:?}, limit {limit:?}, wrap {wrap}");
+    });
 }

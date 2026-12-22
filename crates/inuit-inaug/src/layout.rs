@@ -143,6 +143,9 @@ unsafe extern "C" {
     safe fn row_shift(caret: usize, anchor: usize, start: usize, end: usize, line: usize, height: usize) -> usize;
     #[link_name = "inuit-layout-grid-lines"]
     fn grid_lines(start: isize, end: isize, start_span: isize, end_span: isize, out: *mut isize) -> isize;
+    #[link_name = "inuit-layout-grid-space"]
+    fn grid_space(rigid: usize, auto: usize, weight: usize, unit: usize, count: usize,
+        fixed: usize, limit: usize, wrap: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-clipped"]
     pub(crate) fn clipped(
         has_clip: usize,
@@ -175,6 +178,34 @@ pub fn layout() -> Option<&'static Layout> {
 
 #[cfg(not(inauguration_layout))]
 pub fn layout() -> Option<&'static Layout> {
+    None
+}
+
+// Private protocol between the two layout crates: spare room for fractions,
+// optional shrink ratio and extra space per automatic track.
+#[doc(hidden)]
+#[cfg(inauguration_layout)]
+#[inline]
+pub fn grid_space_of(
+    totals: [f32; 5], fixed: Option<f32>, limit: Option<f32>, wrap: bool,
+) -> Option<(f32, Option<f32>, f32)> {
+    layout()?;
+    const ABSENT: usize = 1 << 32;
+    let bits = |n: f32| n.to_bits() as usize;
+    let [rigid, auto, weight, unit, count] = totals.map(bits);
+    let mut out = [0usize; 2];
+    // SAFETY: grid-space writes exactly two words and retains no pointer.
+    let spare = unsafe {
+        grid_space(rigid, auto, weight, unit, count, fixed.map_or(ABSENT, bits),
+            limit.map_or(ABSENT, bits), wrap.into(), out.as_mut_ptr())
+    };
+    let number = |word: usize| f32::from_bits(word as u32);
+    Some((number(spare), (out[0] != ABSENT).then(|| number(out[0])), number(out[1])))
+}
+
+#[doc(hidden)]
+#[cfg(not(inauguration_layout))]
+pub fn grid_space_of(_: [f32; 5], _: Option<f32>, _: Option<f32>, _: bool) -> Option<(f32, Option<f32>, f32)> {
     None
 }
 

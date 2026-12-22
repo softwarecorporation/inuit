@@ -1503,6 +1503,13 @@ checks the resulting rectangles. The [guest harness](../../crates/inuit-abi/test
 checks seven intervals, including reversed and negative lines, and guards
 both sides of the two output words.
 
+Rust measures the tracks and writes their sizes and offsets in two scans.
+Between them `inuit-layout-grid-space` uses the totals to choose a fixed,
+limited or natural extent, reserve pixels and gaps, and divide the rest
+between automatic and fractional tracks. Only the totals and constraints
+cross the binding, once per axis. The host checks the three results against
+Rust and the guest repeats the [same cases](../../crates/inuit-layout/tests/common/grid_space.rs).
+
 | Function in `inaug/layout/layout.in` | Takes | Gives |
 | --- | --- | --- |
 | `inuit-layout-fixed` | a size as a kind and the bits of a number | 1 with the bits of the number for a number of points, and 0 for any other size. |
@@ -1518,6 +1525,7 @@ both sides of the two output words.
 | `inuit-layout-caret-shift` | aligned pen position, inner width, right padding and bar width in device pixels | How far to scroll a single-line input to keep the bar visible. |
 | `inuit-layout-row-shift` | caret, anchor and both marked row tops, line height and inner height | Scroll to show the lowest row without hiding the active end of a backward selection. |
 | `inuit-layout-grid-lines` | two signed lines (`i32::MIN` for automatic) and their spans | First line and number of tracks. |
+| `inuit-layout-grid-space` | rigid and automatic lengths, fraction weight and unit, auto count, fixed size, limit and wrap | Spare length, optional shrink ratio and extra per auto track. Absent lengths use `2^32`. |
 | `inuit-layout-clipped` | a clip, which may be absent, and the rectangle of a node | The part of the clip inside the rectangle, or an empty one at the corner of the clip. |
 
 A size comes as 0 for one the content decides, 1 for a number of points, 2 for
