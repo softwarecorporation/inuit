@@ -321,6 +321,68 @@ pub fn even(sides: [f32; 4]) -> bool {
     sides == [sides[0]; 4]
 }
 
+/// True when the four sides of a border are as wide, through Inauguration when
+/// the build has linked `inaug/fit.in` and through the Rust otherwise. The
+/// functions above stay as they are, as the measure of the part written in
+/// Inauguration.
+fn even_through(sides: [f32; 4]) -> bool {
+    match inuit_inaug::fit() {
+        Some(inaug) => inaug.even_of(sides),
+        None => even(sides),
+    }
+}
+
+/// How many rings a box draws for its border of four widths, through
+/// Inauguration when the build has linked `inaug/fit.in` and through the Rust
+/// otherwise.
+fn ring_count_through(sides: [f32; 4]) -> usize {
+    match inuit_inaug::fit() {
+        Some(inaug) => inaug.ring_count_of(sides),
+        None => ring_count(sides),
+    }
+}
+
+/// Puts a picture of `width` by `height` pixels into a box, the way `fit`
+/// says, through Inauguration when the build has linked `inaug/fit.in` and
+/// through the Rust otherwise.
+fn place_through(
+    fit: Fit,
+    rect: inuit_core::math::Rect,
+    width: f32,
+    height: f32,
+    clip: [f32; 4],
+    page: u32,
+    radius: f32,
+) -> DrawRecord {
+    let Some(inaug) = inuit_inaug::fit() else {
+        return place(fit, rect, width, height, clip, page, radius);
+    };
+    let way = match fit {
+        Fit::Fill => 0,
+        Fit::Cover => 1,
+        Fit::Contain => 2,
+    };
+    let words = inaug.place_of(
+        way,
+        [rect.x, rect.y, rect.w, rect.h],
+        width,
+        height,
+        clip,
+        page,
+        radius,
+    );
+    let lengths = |from: usize| [0, 1, 2, 3].map(|at| f32::from_bits(words[from + at] as u32));
+    DrawRecord {
+        op: words[0] as u32,
+        color: words[1] as u32,
+        rect: lengths(2),
+        clip: lengths(6),
+        detail: lengths(10),
+        extra: words[14] as u32,
+        border: f32::from_bits(words[15] as u32),
+    }
+}
+
 /// Reserves room for every placed glyph, even those whose mask turns out empty.
 /// A node can also draw one box, a focus ring, a picture and, for a field,
 /// the selection, composition underline and caret.
@@ -331,18 +393,18 @@ pub fn record_buffer<'a>(
 ) -> Result<&'a mut [DrawRecord], Full> {
     let count = screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
         let sides = node.style.borders();
-        let border = ring_count(sides) > 0 && node.style.border_color & 0xff != 0;
+        let border = ring_count_through(sides) > 0 && node.style.border_color & 0xff != 0;
         // A box draws its fill and, over it, a ring for a border that is
         // translucent or that has a width of its own on a side. A border that
         // is as wide and opaque on every side is drawn with the fill, as one.
         let filled = node.style.background.is_some() || node.style.gradient.is_some();
-        let merged = filled && border && even(sides) && node.style.border_color & 0xff == 255;
+        let merged = filled && border && even_through(sides) && node.style.border_color & 0xff == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
             + 2 * usize::from(node.style.isolated())
             + usize::from(clips_children(node))
             + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
-            + usize::from(border) * ring_count(sides);
+            + usize::from(border) * ring_count_through(sides);
         let extras = box_records + usize::from(node.focus_ring)
             + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
         total.checked_add(extras)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
@@ -492,7 +554,7 @@ pub fn build_cached<'a>(
         let radii = style.corners.unwrap_or([style.corner_radius; 4])
             .map(|radius| radius.min(short).max(0.0));
         let sides = style.borders().map(|width| width.min(short));
-        let visible_border = ring_count(sides) > 0 && style.border_color & 0xff != 0;
+        let visible_border = ring_count_through(sides) > 0 && style.border_color & 0xff != 0;
         if let Some(shadow) = style.shadow {
             let [dx, dy] = shadow.offset;
             let b = shadow.blur;
@@ -532,7 +594,7 @@ pub fn build_cached<'a>(
                 over.intersect(Rect::new(clip[0], clip[1], clip[2], clip[3])).filter(|part| !part.is_empty()).map(|part| [part.x, part.y, part.w, part.h])
             };
             // A border as wide and opaque on every side is drawn with the fill, as one.
-            let merged = visible_border && even(sides) && style.border_color & 0xff == 255
+            let merged = visible_border && even_through(sides) && style.border_color & 0xff == 255
                 && (style.background.is_some() || style.gradient.is_some());
             if let Some(background) = style.gradient.map(|_| index as u32).or(style.background) {
                 if node.focus_ring {
@@ -565,7 +627,7 @@ pub fn build_cached<'a>(
             }
             if visible_border && !merged {
                 // A box without a fill still draws its border, over a fill that shows nothing.
-                if even(sides) {
+                if even_through(sides) {
                     push(ring(sides[0], clip))?;
                 } else {
                     for (side, width) in sides.iter().enumerate().filter(|(_, width)| **width > 0.0) {
@@ -578,7 +640,7 @@ pub fn build_cached<'a>(
         }
         if node.kind == Kind::Image && !node.src.is_empty() {
             if let Some((page, width, height)) = images.image(node.src) {
-                push(place(node.style.fit, rect, width.max(1) as f32, height.max(1) as f32, clip, page, node.style.corner_radius))?;
+                push(place_through(node.style.fit, rect, width.max(1) as f32, height.max(1) as f32, clip, page, node.style.corner_radius))?;
             }
         }
         // The highlight of a selection goes under the glyphs, the caret and
