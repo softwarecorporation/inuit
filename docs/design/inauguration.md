@@ -157,9 +157,9 @@ With the compiler installed on this Mac a call is a branch to a fixed distance.
 So when the functions of a file call those of the file it imports, every
 function of the library must be named, and not only those of the file a test
 reads: when the linker removes one function, every call that lies after it ends
-in other code. A test that links the library of `inaug/fit.in`, which holds the
-five files written with whole numbers alone, calls
-`inuit_inaug::keep_whole_numbers` first. It names all 57 functions and says
+in other code. A test that links the library of `inaug/paint.in`, which holds
+the six files written with whole numbers alone, calls
+`inuit_inaug::keep_whole_numbers` first. It names all 65 functions and says
 how many it named.
 
 A file can import a file that imports another, and two files at once. Both
@@ -1433,6 +1433,51 @@ cargo test -p inuit-scene --test inauguration-fit -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-fit-guest -j 2 -- --nocapture
 ```
 
+### The distance and the coverage of the painter moved, in software
+
+Two functions of [`inuit-soft`](../../crates/inuit-soft/src/lib.rs) give what
+the software path of a screen needs to draw a rounded edge. `distance` says how
+far a point lies from the edge of a rounded rectangle, negative inside it and
+positive outside it. `coverage` says how much of a pixel a surface covers at
+that distance, from 0 to 255. They are written again in
+[`inaug/paint.in`](../../inaug/paint.in), bound by
+[`paint.rs`](../../crates/inuit-inaug/src/paint.rs) and compared with the Rust
+by
+[`inauguration-paint.rs`](../../crates/inuit-soft/tests/inauguration-paint.rs).
+They add, take, multiply, divide and compare numbers of 32 bits, and take a
+square root, all with [`inaug/soft.in`](../../inaug/soft.in). So everything is
+a whole number: the file builds with the compiler installed on this Mac, and a
+guest without a graphics processor can run it. Inuit still draws with the
+Rust.
+
+| Function in `inaug/paint.in` | Takes | Gives |
+| --- | --- | --- |
+| `inuit-paint-distance` | a point, a rectangle and the radius of each corner, as bits of numbers | The bits of the distance of the point from the edge, in `out[0]`. |
+| `inuit-paint-coverage` | a distance from an edge, as bits | How much of a pixel is covered, from 0 to 255, in `out[0]`. |
+
+In Rust, `inuit-paint-distance` is `unsafe extern "C" fn(px: usize, py: usize, rect: *const usize, radii: *const usize, out: *mut usize) -> usize`.
+
+**The root is Inuit's own.** The Rust does not take the exact square root here.
+It uses the `sqrt` of `inuit_core::math`: three steps of Newton's method after
+a first estimate taken from the bits of the number. The port uses the same
+estimate, written with the arithmetic in software. With the exact root instead
+the port differed from the Rust by one step on its first rectangle. The exact
+root is `inuit-soft-root` in `inaug/soft.in`.
+
+**How it is checked.** The Rust's own functions are the measure. The cases are
+in [`paint.rs`](../../crates/inuit-soft/tests/common/paint.rs): the numbers at
+their edges; a grid of points with rectangles and radii on a small set; and
+three million patterns of bits from a fixed seed. The test compares 3,580,608
+distances and 3,000,028 coverages, and finds no difference in any result. It
+passes with the installed compiler and with the newer one. Without the library
+the test prints one line and passes. The port had one fault: a NaN was taken
+for a coverage of 255, where the Rust gives 0. A port that takes two steps of
+Newton's method instead of three fails on its first distance.
+
+```sh
+cargo test -p inuit-soft --test inauguration-paint -j 2 -- --nocapture
+```
+
 ### What Inauguration could not do
 
 **For the Mac it cannot load or store one byte.** These two functions are the
@@ -1684,7 +1729,7 @@ of floats.
   makes a NaN quiet. In a function that takes the bits as integers the compiler
   builds the number of 64 bits from them itself, and such a number stays as it
   is. So 83,808 calls are left out on this Mac, as [above](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler).
-- **Every file builds with it and passes.** The seventeen files of `inaug/`
+- **Every file builds with it and passes.** The eighteen files of `inaug/`
   build, and their comparisons pass on this Mac with the counts that their
   sections give. In the code of the guest they pass for every piece that has
   run there.
@@ -1726,6 +1771,8 @@ In the order in which each blocks the work:
    sum, the difference, the product, the quotient, the larger and the smaller
    of two numbers of 32 bits are written the same way in
    [`inaug/soft.in`](../../inaug/soft.in), and so is the square root of one.
+   On them stand the distance and the coverage of the painter in
+   [`inaug/paint.in`](../../inaug/paint.in), which run in the code of the guest.
 4. **Memory the caller lends**: a way to work in a block of memory that the
    caller gives, with no allocator of the language's own, and to say how much
    was needed when it runs out. The editing of a field and the working memory
@@ -1787,8 +1834,9 @@ numbers and passes in both. So are the class names that name a leading, a
 border and a radius, which stand on that reader and pass on this Mac. So is
 the arithmetic of numbers of 32 bits in software, which the layout needs for a
 guest. So are the small helpers of the layout that work on numbers alone, with
-the reader of a gap and the gaps of a stack, and the placing of a picture in
-its box, which divides. With the newer compiler all of them pass in both, as
+the reader of a gap and the gaps of a stack, the placing of a picture in its
+box, which divides, and the distance and the coverage of the painter in
+software. With the newer compiler all of them pass in both, as
 [above](#what-a-newer-compiler-gives). Their Rust stays until the check
 has passed in the guest itself.
 

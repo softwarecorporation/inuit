@@ -11,5 +11,6 @@ inuit-scene = { path = "../inuit-scene" }
 inuit-text = { path = "../inuit-text" }
 
 [dev-dependencies]
+inuit-inaug = { path = "../inuit-inaug" }
 inuit-layout = { path = "../inuit-layout" }
 inuit-text = { path = "../inuit-text", features = ["atlas"] }

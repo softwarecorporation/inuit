@@ -23,7 +23,7 @@ fn pictures_and_rings_in_inauguration_match_rust() {
         return;
     };
     // Every function of the library is named, as `keep_whole_numbers` says.
-    assert_eq!(inuit_inaug::keep_whole_numbers(), 59, "the bindings must name every function the library holds");
+    assert_eq!(inuit_inaug::keep_whole_numbers(), 65, "the bindings must name every function the library holds");
 
     let mut out = [MARK; 16];
     let mut cases = 0;
