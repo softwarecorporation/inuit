@@ -57,9 +57,16 @@ pub fn keys() -> Option<&'static Keys> {
     static KEYS: Keys = Keys {
         place,
         modifier,
-        called: [bytes, write, place_head, place_tail, modifier_head, modifier_tail],
+        called: [
+            bytes,
+            write,
+            place_head,
+            place_tail,
+            modifier_head,
+            modifier_tail,
+        ],
     };
-    Some(&KEYS)
+    crate::given(&KEYS)
 }
 
 #[cfg(not(inauguration_keys))]

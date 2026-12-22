@@ -33,7 +33,12 @@ pub type Opening = unsafe extern "C" fn(
 /// Lend an open list, an arena, `size` readable bytes at `value` and one
 /// writable word at `needed`, where `size` is the size the list was opened
 /// with.
-pub type Pushing = unsafe extern "C" fn(arena: *mut usize, list: *mut usize, value: *const u8, needed: *mut usize) -> usize;
+pub type Pushing = unsafe extern "C" fn(
+    arena: *mut usize,
+    list: *mut usize,
+    value: *const u8,
+    needed: *mut usize,
+) -> usize;
 
 /// The functions of `inaug/list.in`, each with the C calling convention.
 pub struct List {
@@ -57,9 +62,17 @@ impl List {
 pub fn list() -> Option<&'static List> {
     unsafe extern "C" {
         #[link_name = "inuit-list-open"]
-        fn open(arena: *mut usize, list: *mut usize, count: usize, size: usize, align: usize, needed: *mut usize) -> usize;
+        fn open(
+            arena: *mut usize,
+            list: *mut usize,
+            count: usize,
+            size: usize,
+            align: usize,
+            needed: *mut usize,
+        ) -> usize;
         #[link_name = "inuit-list-push"]
-        fn push(arena: *mut usize, list: *mut usize, value: *const u8, needed: *mut usize) -> usize;
+        fn push(arena: *mut usize, list: *mut usize, value: *const u8, needed: *mut usize)
+        -> usize;
         #[link_name = "list-copy"]
         fn copy();
         #[link_name = "list-room"]
@@ -67,8 +80,12 @@ pub fn list() -> Option<&'static List> {
         #[link_name = "list-too-large"]
         fn too_large();
     }
-    static LIST: List = List { open, push, called: [copy, room, too_large] };
-    Some(&LIST)
+    static LIST: List = List {
+        open,
+        push,
+        called: [copy, room, too_large],
+    };
+    crate::given(&LIST)
 }
 
 #[cfg(not(inauguration_list))]

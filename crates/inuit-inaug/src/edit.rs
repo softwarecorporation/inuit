@@ -200,9 +200,16 @@ pub fn edit() -> Option<&'static Edit> {
         delete_forward,
         move_caret,
         select_all,
-        called: [byte_at, replace, start_after, start_before, edit_utf8, edit_copy],
+        called: [
+            byte_at,
+            replace,
+            start_after,
+            start_before,
+            edit_utf8,
+            edit_copy,
+        ],
     };
-    Some(&EDIT)
+    crate::given(&EDIT)
 }
 
 #[cfg(not(inauguration_edit))]

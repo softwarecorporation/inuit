@@ -12,7 +12,8 @@
 ///
 /// Lend `len` readable bytes at `text`, an arena set up by [`crate::Arena::start`]
 /// and two writable words at `out`.
-pub type Text = unsafe extern "C" fn(arena: *mut usize, text: *const u8, len: usize, out: *mut usize) -> usize;
+pub type Text =
+    unsafe extern "C" fn(arena: *mut usize, text: *const u8, len: usize, out: *mut usize) -> usize;
 
 /// Places a caret among the bullets of `text`, as `caret_in_hidden` does in the
 /// Rust.
@@ -79,8 +80,12 @@ pub fn mask() -> Option<&'static Mask> {
         #[link_name = "mask-units"]
         fn units();
     }
-    static MASK: Mask = Mask { text, caret, called: [grow, place, room, units] };
-    Some(&MASK)
+    static MASK: Mask = Mask {
+        text,
+        caret,
+        called: [grow, place, room, units],
+    };
+    crate::given(&MASK)
 }
 
 #[cfg(not(inauguration_mask))]

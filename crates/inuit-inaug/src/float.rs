@@ -47,8 +47,14 @@ pub fn float() -> Option<&'static Float> {
         #[link_name = "float-top"]
         fn top();
     }
-    static FLOAT: Float = Float { from_word, times_ten, over_ten, lives, called: [keep, top] };
-    Some(&FLOAT)
+    static FLOAT: Float = Float {
+        from_word,
+        times_ten,
+        over_ten,
+        lives,
+        called: [keep, top],
+    };
+    crate::given(&FLOAT)
 }
 
 #[cfg(not(inauguration_float))]

@@ -53,7 +53,15 @@ pub struct Math {
         out: *mut usize,
     ) -> usize,
     /// A rectangle grown on every side, in four words. Returns 0.
-    pub inflated: unsafe extern "C" fn(x: f32, y: f32, w: f32, h: f32, dx: f32, dy: f32, out: *mut usize) -> usize,
+    pub inflated: unsafe extern "C" fn(
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        dx: f32,
+        dy: f32,
+        out: *mut usize,
+    ) -> usize,
     // The same functions with the 32 bits of each number as an integer, which
     // the harness of the guest calls, and `math-negate`, which only the library
     // itself calls.
@@ -90,7 +98,17 @@ pub fn math() -> Option<&'static Math> {
         #[link_name = "inuit-math-contains"]
         fn contains(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> usize;
         #[link_name = "inuit-math-intersect"]
-        fn intersect(x: f32, y: f32, w: f32, h: f32, other_x: f32, other_y: f32, other_w: f32, other_h: f32, out: *mut usize) -> usize;
+        fn intersect(
+            x: f32,
+            y: f32,
+            w: f32,
+            h: f32,
+            other_x: f32,
+            other_y: f32,
+            other_w: f32,
+            other_h: f32,
+            out: *mut usize,
+        ) -> usize;
         #[link_name = "inuit-math-inflated"]
         fn inflated(x: f32, y: f32, w: f32, h: f32, dx: f32, dy: f32, out: *mut usize) -> usize;
         #[link_name = "inuit-math-clamp-bits"]
@@ -145,7 +163,7 @@ pub fn math() -> Option<&'static Math> {
             with_negate,
         ],
     };
-    Some(&MATH)
+    crate::given(&MATH)
 }
 
 #[cfg(not(inauguration_math))]

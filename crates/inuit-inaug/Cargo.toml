@@ -6,3 +6,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+
+[features]
+# Lets a test ask that the Rust of every part be called although the libraries
+# are linked, so that a screen can be drawn both ways in one program and the
+# two compared. A guest has no state to keep the answer in, and builds without.
+rust-way = []

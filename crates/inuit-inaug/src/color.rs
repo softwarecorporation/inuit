@@ -38,8 +38,13 @@ pub fn color() -> Option<&'static Color> {
         #[link_name = "color-byte-at"]
         fn color_byte_at(p: *const u8) -> i64;
     }
-    static COLOR: Color = Color { rgba, alpha, from_hex, called: [color_byte_at] };
-    Some(&COLOR)
+    static COLOR: Color = Color {
+        rgba,
+        alpha,
+        from_hex,
+        called: [color_byte_at],
+    };
+    crate::given(&COLOR)
 }
 
 #[cfg(not(inauguration_color))]

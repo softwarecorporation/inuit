@@ -1,12 +1,10 @@
 //! The binding of `inaug/soft.in`, the arithmetic of numbers of 32 bits in
 //! software.
 //!
-//! That file is imported by `inaug/style.in`, so the library of the class names
-//! holds its functions too. A program that calls only [`soft`] links that
-//! library, and must call [`crate::style`] and [`crate::decimal`] as well, so
-//! that every function of it is named: with the compiler installed on this Mac
-//! a call is a branch to a fixed distance, and a function that nothing names
-//! is removed.
+//! That file is imported by `inaug/style.in`, so the library of `inaug/paint.in`
+//! holds its functions too. The binding of `inaug/paint.in` names every
+//! function of the library, and this binding keeps it through that one, so a
+//! program that uses only this binding links the whole library.
 
 /// An operation on one number of 32 bits, given as its bits.
 ///
@@ -39,83 +37,80 @@ pub struct Soft {
     pub larger: Both,
     /// The smaller of the two, as `min` gives it.
     pub smaller: Both,
-    // Internal branches have no relocations. Keep every helper in place even
-    // though Rust never calls it directly.
-    called: [unsafe extern "C" fn(); 10],
+    // A call from one function of the library to another is a branch to a fixed
+    // distance, and the linker removes a function that nothing names. The
+    // binding of `inaug/paint.in` names every function of the library, and
+    // this keeps it through that binding.
+    keeps: &'static crate::paint::Paint,
 }
 
-impl Soft {
-    /// How many functions of `inaug/soft.in` this binding names, which keeps
-    /// them all for the linker.
-    pub fn kept(&self) -> usize {
-        7 + self.called.len()
-    }
+// The functions of `inaug/soft.in`, which only a build that has linked their library declares.
+#[cfg(inauguration_soft)]
+unsafe extern "C" {
+    #[link_name = "inuit-soft-add"]
+    pub(crate) fn add(left: usize, right: usize) -> usize;
+    #[link_name = "inuit-soft-take"]
+    pub(crate) fn take(left: usize, right: usize) -> usize;
+    #[link_name = "inuit-soft-times"]
+    pub(crate) fn times(left: usize, right: usize) -> usize;
+    #[link_name = "inuit-soft-over"]
+    pub(crate) fn over(left: usize, right: usize) -> usize;
+    #[link_name = "inuit-soft-larger"]
+    pub(crate) fn larger(left: usize, right: usize) -> usize;
+    #[link_name = "inuit-soft-smaller"]
+    pub(crate) fn smaller(left: usize, right: usize) -> usize;
+    #[link_name = "inuit-soft-root"]
+    pub(crate) fn root(bits: usize) -> usize;
+    #[link_name = "soft-root-digits"]
+    pub(crate) fn root_digits();
+    #[link_name = "soft-width"]
+    pub(crate) fn width();
+    #[link_name = "soft-round"]
+    pub(crate) fn round();
+    #[link_name = "soft-make"]
+    pub(crate) fn make();
+    #[link_name = "soft-is-nan"]
+    pub(crate) fn is_nan();
+    #[link_name = "soft-is-zero"]
+    pub(crate) fn is_zero();
+    #[link_name = "soft-above"]
+    pub(crate) fn above();
+    #[link_name = "soft-below-magnitudes"]
+    pub(crate) fn below_magnitudes();
+    #[link_name = "soft-finish"]
+    pub(crate) fn finish();
+    #[link_name = "soft-nan"]
+    pub(crate) fn nan();
+
 }
+
+/// The functions of `inaug/soft.in`.
+#[cfg(inauguration_soft)]
+pub(crate) static SOFT: Soft = Soft {
+    add,
+    take,
+    times,
+    over,
+    root,
+    larger,
+    smaller,
+    keeps: &crate::paint::PAINT,
+};
 
 /// The functions of `inaug/soft.in`, or `None` without the library.
 #[cfg(inauguration_soft)]
 pub fn soft() -> Option<&'static Soft> {
-    unsafe extern "C" {
-        #[link_name = "inuit-soft-add"]
-        fn add(left: usize, right: usize) -> usize;
-        #[link_name = "inuit-soft-take"]
-        fn take(left: usize, right: usize) -> usize;
-        #[link_name = "inuit-soft-times"]
-        fn times(left: usize, right: usize) -> usize;
-        #[link_name = "inuit-soft-over"]
-        fn over(left: usize, right: usize) -> usize;
-        #[link_name = "inuit-soft-larger"]
-        fn larger(left: usize, right: usize) -> usize;
-        #[link_name = "inuit-soft-smaller"]
-        fn smaller(left: usize, right: usize) -> usize;
-        #[link_name = "inuit-soft-root"]
-        fn root(bits: usize) -> usize;
-        #[link_name = "soft-root-digits"]
-        fn with_root_digits();
-        #[link_name = "soft-width"]
-        fn with_width();
-        #[link_name = "soft-round"]
-        fn with_round();
-        #[link_name = "soft-make"]
-        fn with_make();
-        #[link_name = "soft-is-nan"]
-        fn with_is_nan();
-        #[link_name = "soft-is-zero"]
-        fn with_is_zero();
-        #[link_name = "soft-above"]
-        fn with_above();
-        #[link_name = "soft-below-magnitudes"]
-        fn with_below_magnitudes();
-        #[link_name = "soft-finish"]
-        fn with_finish();
-        #[link_name = "soft-nan"]
-        fn with_nan();
-    }
-    static SOFT: Soft = Soft {
-        add,
-        take,
-        times,
-        over,
-        root,
-        larger,
-        smaller,
-        called: [
-            with_root_digits,
-            with_width,
-            with_round,
-            with_make,
-            with_is_nan,
-            with_is_zero,
-            with_above,
-            with_below_magnitudes,
-            with_finish,
-            with_nan,
-        ],
-    };
-    Some(&SOFT)
+    crate::given(&SOFT)
 }
 
 #[cfg(not(inauguration_soft))]
 pub fn soft() -> Option<&'static Soft> {
     None
+}
+
+impl Soft {
+    /// The binding that names every function of the library this one belongs to.
+    pub fn library(&self) -> &'static crate::paint::Paint {
+        self.keeps
+    }
 }
