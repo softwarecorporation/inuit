@@ -206,7 +206,7 @@ fn the_export_names_the_room_it_needed_when_the_export_itself_runs_out() {
 }
 
 #[test]
-fn gradient_table_replays_and_is_checked_before_painting() {
+fn gradients_and_shadow_replay_and_are_checked_before_painting() {
     let ir = include_bytes!("../../../examples/effects/clipped.v7.json");
     let mut fixture = Fixture::new(512 * 1024);
     let mut request = fixture.request();
@@ -230,9 +230,12 @@ fn gradient_table_replays_and_is_checked_before_painting() {
     let len = export.records as usize * 64;
     let mut words: Vec<u32> = fixture.scratch[start..start + len].chunks_exact(4)
         .map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
-    let table = words.len() - 32;
+    let table = words.len() - 48;
     assert_eq!(&words[table..table + 8], &[5, 1, 0, 0, 128f32.to_bits(), 60f32.to_bits(), 0xf0445580, 0x4080ffff]);
-    assert_eq!(&words[table + 16..table + 18], &[5, 1]);
+    assert_eq!(&words[table + 16..table + 24], &[5, 2, (-3.5f32).to_bits(), 5f32.to_bits(), 9f32.to_bits(), 0, 0x100522cc, 0]);
+    assert_eq!(&words[table + 32..table + 40], &[5, 3, 48f32.to_bits(), 20f32.to_bits(), 20f32.to_bits(), 0, 0x20ddb0ff, 0x302080ff]);
+    assert_ne!(pixel(&fixture.pixels, 56, 88), pixel(&fixture.pixels, 24, 88));
+    assert_ne!(pixel(&fixture.pixels, 56, 110), pixel(&fixture.pixels, 8, 8));
     let mut pixels = vec![0; fixture.pixels.len()];
     let mut paint = PaintRequest {
         records: words.as_ptr().cast(), records_len: len as u32,

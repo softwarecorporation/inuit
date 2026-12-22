@@ -371,11 +371,18 @@ Metal can replay just the damaged rectangles against the original table.
 
 Each number selects code built into every painter. A screen can supply eight
 parameter words and name two pictures, never supply executable code, sample
-the framebuffer or paint beyond the box. The first effect, a two-stop linear
-gradient, needs six words and no picture. Crepuscularity Native 0.7 supplies
+the framebuffer or paint beyond the draw rectangle. Crepuscularity Native 0.7 supplies
 `backgroundGradientDirection`, `backgroundGradientFrom` and `backgroundGradientTo`.
 Layout fixes the box size before the scene turns the direction into a segment
-in device pixels. Incomplete triples leave the ordinary background in place.
+in device pixels. For `radial`, the scene uses the centre and half the shorter
+side. Native 0.7 preserves `bg-gradient-radial` in the class list. Incomplete
+triples leave the ordinary background in place.
+
+`shadowRadius`, signed `shadowOffsetX` and `shadowOffsetY`, and `shadowColor`
+produce a separate draw before the fill. The scene translates and expands its
+bounds so damage tracking includes the penumbra. Only ancestors clip it.
+The [falloff](abi.md#effect-table) uses the signed distance to the rounded box,
+so a guest needs neither an intermediate texture nor a blur pass.
 
 Native 0.7 supplies one `cornerRadius` and keeps `rounded-t-lg` and other
 directional utilities in `style.classes`. The reader applies each style's
@@ -704,8 +711,8 @@ Rover sends: one object, keys sorted, and a new `id` for each.
    same inside Space's own compositor, and a device there that reads a scene.
 6. **Draw everything a template can describe.** A list scrolls with the wheel
    and a row is brought into view by its key, pictures are drawn, and a field
-   takes typing on macOS and headlessly. Still to draw: shadows, radial gradients and
-   the full shaping of text with OpenType, of which pair kerning is applied. A
+   takes typing on macOS and headlessly. Full OpenType shaping remains to be
+   drawn. The painter applies pair kerning. A
    PNG that is interlaced or has 16-bit samples is refused by name.
 7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.
    The guest reuses an unchanged frame, keeps the layout and the records of

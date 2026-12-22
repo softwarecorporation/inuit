@@ -208,12 +208,25 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
         // A retained frame first changes only the table, then only geometry.
         (clipped.replace("#302080", "#fff080"), 160, 140),
         (clipped.replace("#302080", "#fff080").replace("\"cornerRadius\":20", "\"cornerRadius\":4"), 160, 140),
-        (inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/Gradient.inui")).unwrap(), 320, 240),
+        (inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/Gradient.inui")).unwrap(), 320, 392),
     ] {
         let frame = host.frame(ir.as_bytes(), b"{}", w as f32, h as f32, 1.).unwrap();
-        assert_eq!(inuit_scene::split_effects(frame.records).1.len(), 2);
+        let effects = inuit_scene::split_effects(frame.records).1;
+        if w == 320 {
+            assert_eq!(effects.len(), 4);
+            let shadow = inuit_scene::DrawRecord::shadow([0., 6.], 15., 0x16244299);
+            assert!(effects.iter().any(|r| r.effect() == shadow.effect()));
+            assert!(effects.iter().any(|r| r.color == inuit_scene::RADIAL_GRADIENT));
+        } else {
+            assert_eq!(effects.iter().map(|r| r.color).collect::<Vec<_>>(), [1, 2, 3]);
+        }
         check(&frame, w, h);
     }
+    let frame = host.frame(clipped.as_bytes(), b"{}", 160., 140., 2.).unwrap();
+    let effects = inuit_scene::split_effects(frame.records).1;
+    assert_eq!(effects[1].rect, [-7., 10., 18., 0.]);
+    assert_eq!(effects[2].rect, [96., 40., 40., 0.]);
+    check(&frame, 320, 280);
     let ir = std::fs::read_to_string(example("examples/keycap/keycap.v7.json")).unwrap();
     for context in [
         example("examples/keycap/selected.json"),

@@ -211,7 +211,8 @@ def main(image, flat, manifest, compiler):
     description = {
         "format": "inuit payload 1",
         "scene": {"plain": 1, "with_effects": 2, "record_bytes": 64,
-                  "effect_draw": 4, "effect_table_suffix": 5, "linear_gradient": 1},
+                  "effect_draw": 4, "effect_table_suffix": 5, "linear_gradient": 1,
+                  "shadow": 2, "radial_gradient": 3},
         "target": "x86_64-unknown-none",
         "compiler": compiler,
         "file": flat.rsplit("/", 1)[-1],

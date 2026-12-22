@@ -93,8 +93,11 @@ impl PageSource for (&[MaskPage<'_>], &[RgbaPage<'_>]) {
 
 /// Draws every record in order into the target, taking each page from `pages`.
 ///
-/// A record of a kind the painter does not know is skipped.
+/// Unknown draw operations are skipped. An invalid effect table leaves the target untouched.
 pub fn paint_from(records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>) {
+    if records.last().is_some_and(|r| r.op == op::EFFECT_DATA) && inuit_scene::validate_effects(records).is_err() {
+        return;
+    }
     paint_region(split_effects(records), pages, target, (0, 0, i32::MAX, i32::MAX));
 }
 
@@ -106,6 +109,9 @@ type Region = (i32, i32, i32, i32);
 /// A change to the shared effect table invalidates the whole frame.
 /// Returns the number of pixels in the region replayed.
 pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>) -> u64 {
+    if records.last().is_some_and(|r| r.op == op::EFFECT_DATA) && inuit_scene::validate_effects(records).is_err() {
+        return 0;
+    }
     let screen = (0, 0, target.width as i32, target.height as i32);
     let (records, effects) = split_effects(records);
     let mut region = screen;
@@ -140,9 +146,13 @@ fn paint_region((records, effects): (&[DrawRecord], &[DrawRecord]), pages: &impl
             op::RECT => paint_rect(record, clip, target, alpha(record.color) == 255, |_, _| record.color),
             op::EFFECT => {
                 let Some(slot) = effects.get(record.color as usize) else { continue };
-                if slot.color == inuit_scene::LINEAR_GRADIENT {
-                    let opaque = alpha(slot.clip[0].to_bits() & slot.clip[1].to_bits()) == 255;
-                    paint_rect(record, clip, target, opaque, linear_gradient(slot));
+                match slot.color {
+                    inuit_scene::LINEAR_GRADIENT | inuit_scene::RADIAL_GRADIENT => {
+                        let opaque = alpha(slot.clip[0].to_bits() & slot.clip[1].to_bits()) == 255;
+                        paint_rect(record, clip, target, opaque, gradient(slot));
+                    }
+                    inuit_scene::SHADOW => paint_shadow(record, slot, clip, target),
+                    _ => {}
                 }
             }
             op::BLIT => paint_blit(record, pages, clip, target),
@@ -177,20 +187,48 @@ fn inside(clip: [f32; 4], cx: f32, cy: f32) -> bool {
 }
 
 /// Sample in box-local pixels. Mix straight colour channels before `blend` applies alpha.
-fn linear_gradient(slot: &DrawRecord) -> impl Fn(f32, f32) -> u32 {
+fn gradient(slot: &DrawRecord) -> impl Fn(f32, f32) -> u32 {
     let [x0, y0, x1, y1] = slot.rect;
     let (dx, dy) = (x1 - x0, y1 - y0);
     let squared = dx * dx + dy * dy;
+    let radial = slot.color == inuit_scene::RADIAL_GRADIENT;
+    let divisor = if radial { slot.rect[2] } else { squared };
     let from = slot.clip[0].to_bits();
     let to = slot.clip[1].to_bits();
     move |x, y| {
-        if squared == 0.0 { return from; }
-        let t = (((x - x0) * dx + (y - y0) * dy) / squared).clamp(0.0, 1.0);
+        if divisor == 0.0 { return from; }
+        let (x, y) = (x - x0, y - y0);
+        let along = if radial { sqrt(x * x + y * y) } else { x * dx + y * dy };
+        let t = (along / divisor).clamp(0.0, 1.0);
         u32::from_be_bytes([24u32, 16, 8, 0].map(|shift| {
             let a = ((from >> shift) & 255) as f32;
             let b = ((to >> shift) & 255) as f32;
             (a + (b - a) * t + 0.5) as u8
         }))
+    }
+}
+
+fn paint_shadow(record: &DrawRecord, slot: &DrawRecord, region: Region, target: &mut Target<'_>) {
+    let (x0, y0, x1, y1) = bounds(record, target, region);
+    let blur = slot.rect[2];
+    let color = slot.clip[0].to_bits();
+    // The scene already applied the offset and expanded the bounds by the blur.
+    let [x, y, w, h] = record.rect;
+    let rect = [x + blur, y + blur, w - 2.0 * blur, h - 2.0 * blur];
+    for py in y0..y1 {
+        let cy = py as f32 + 0.5;
+        for px in x0..x1 {
+            let cx = px as f32 + 0.5;
+            if !inside(record.clip, cx, cy) { continue; }
+            let d = distance(cx, cy, rect, record.detail);
+            let strength = if blur == 0.0 {
+                coverage(d)
+            } else {
+                let t = (0.5 - d / (2.0 * blur)).clamp(0.0, 1.0);
+                (t * t * (3.0 - 2.0 * t) * 255.0 + 0.5) as u32
+            };
+            blend(target, px, py, color, strength);
+        }
     }
 }
 

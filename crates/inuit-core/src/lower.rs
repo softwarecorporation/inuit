@@ -1343,6 +1343,8 @@ impl<'a> Lower<'a> {
             style.line_clamp = 1;
         }
         let (mut direction, mut from, mut to) = (None, None, None);
+        let (mut blur, mut offset, mut shadow_color) = (None, [0.; 2], None);
+        let mut shadow_none = false;
         for (source, field) in sources.flat_map(|source| {
             source.fields().iter().map(move |field| (source, field))
         }) {
@@ -1449,6 +1451,25 @@ impl<'a> Lower<'a> {
                     named.color = Some(style.color);
                 }
                 b"backgroundColor" => style.background = Some(color(value)?),
+                b"shadowColor" => shadow_color = Some(color(value)?),
+                b"shadowRadius" => blur = Some(length(self, value)?),
+                b"shadowOffsetX" | b"shadowOffsetY" => {
+                    offset[usize::from(name == "shadowOffsetY")] = value.num()
+                        .map(|n| n as f32 * self.scale).filter(|n| n.is_finite())
+                        .ok_or(ReadError::BadField { at, field: "shadow offset" })?;
+                }
+                b"classes" => {
+                    for class in value.arr().iter().filter_map(|c| c.str()) {
+                        if class == "bg-gradient-radial" {
+                            direction = Some([0, 0]);
+                        } else if class == "shadow-none" {
+                            shadow_none = true;
+                        } else if let Some(hex) = class.strip_prefix("shadow-[").and_then(|s| s.strip_suffix(']')) {
+                            // Native 0.7 keeps literal hex shadows only in the class list.
+                            shadow_color = color::from_hex(hex).or(shadow_color);
+                        }
+                    }
+                }
                 b"backgroundGradientFrom" => from = Some(color(value)?),
                 b"backgroundGradientTo" => to = Some(color(value)?),
                 b"backgroundGradientDirection" => direction = Some(match value.str() {
@@ -1460,6 +1481,7 @@ impl<'a> Lower<'a> {
                     Some("to-tl") => [-1, -1],
                     Some("to-br") => [1, 1],
                     Some("to-bl") => [-1, 1],
+                    Some("radial") => [0, 0],
                     _ => return Err(ReadError::BadField { at, field: "backgroundGradientDirection" }),
                 }),
                 b"cornerRadius" => {}
@@ -1477,7 +1499,7 @@ impl<'a> Lower<'a> {
                     }
                 }
 
-                b"classes" | b"id" | b"flexDirection" | b"htmlTag" | b"htmlDisplayContents" | b"htmlFor" | b"formName"
+                b"id" | b"flexDirection" | b"htmlTag" | b"htmlDisplayContents" | b"htmlFor" | b"formName"
                 | b"formValue" | b"inputType" | b"formMin" | b"formMax" | b"formStep" | b"required"
                 | b"ariaLabel" | b"cursor" | b"userSelect" => {}
                 _ => self.undrawn(at, name, scratch)?,
@@ -1485,6 +1507,14 @@ impl<'a> Lower<'a> {
         }
         if let (Some(direction), Some(from), Some(to)) = (direction, from, to) {
             style.gradient = Some(crate::tree::Gradient { direction, from, to });
+        }
+        if let Some(blur) = blur {
+            let color = shadow_color.unwrap_or(0x00000040);
+            if (blur > 0. || (!shadow_none && offset != [0.; 2])) && color & 255 != 0 {
+                style.shadow = Some(crate::tree::Shadow { blur, offset, color });
+            }
+        } else if shadow_color.is_some() {
+            self.undrawn(at, "shadowColor", scratch)?;
         }
         Ok((self.finish_style(style, kind, padded, rounded), named))
     }

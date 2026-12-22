@@ -542,11 +542,20 @@ Give a box or button `bg-gradient-to-r from-blue-500 to-red-500` for a
 two-colour linear gradient. Replace `r` with `l`, `t`, `b`, `tr`, `tl`, `br`
 or `bl` to run towards another edge or corner. Crepus also accepts literal
 colours such as `from-[#ec565c] to-[#ffc65e]`. All three classes are needed.
-Clipping, rounded corners and borders work as they do on solid fills.
+Use `bg-gradient-radial` with the same stops for a circular gradient. It
+starts at the centre and reaches the second colour halfway across the shorter
+side. Clipping, rounded corners and borders work as they do on solid fills.
+
+Give the box `shadow-xl shadow-[#16244299]` to cast a coloured shadow.
+Crepus sizes are `shadow-sm`, `shadow`, `shadow-md`, `shadow-lg`, `shadow-xl`
+and `shadow-2xl`. They set blur and downward offset in points to 2/1, 4/2,
+6/3, 10/4, 15/6 and 25/8 respectively. The default colour is `#00000040`.
+`shadow-none` disables the shadow.
+
 Draw the [example](examples/effects/Gradient.inui) with:
 
 ```sh
-cargo run -p inuit -- render examples/effects/Gradient.inui --width 320 --height 240 --scale 2 --font examples/fonts/Geist-Regular.ttf --snap sunset.png
+cargo run -p inuit -- render examples/effects/Gradient.inui --width 320 --height 392 --scale 2 --font examples/fonts/Geist-Regular.ttf --snap sunset.png
 ```
 
 ## Consumers

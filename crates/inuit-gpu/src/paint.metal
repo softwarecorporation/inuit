@@ -34,6 +34,7 @@ struct VertexOut {
     float border [[user(locn6)]];
     float4 segment [[user(locn7), flat]];
     uint2 colours [[user(locn8), flat]];
+    uint kind [[user(locn9), flat]];
 };
 
 vertex VertexOut inuit_vertex(
@@ -62,8 +63,10 @@ vertex VertexOut inuit_vertex(
     out.border = record.border;
     out.segment = float4(0.0);
     out.colours = uint2(0u);
+    out.kind = 0u;
     if (record.op == 4u) {
         const device Effect& effect = effects[record.color];
+        out.kind = effect.kind;
         out.segment = float4(effect.start, effect.end);
         out.colours = effect.colours;
     }
@@ -92,10 +95,15 @@ float4 rgba(uint color) {
     return channels(color) / 255.0;
 }
 
-float4 gradient(float2 point, float4 segment, uint2 colours) {
-    float2 axis = segment.zw - segment.xy;
-    float squared = dot(axis, axis);
-    float t = squared > 0.0 ? clamp(dot(point - segment.xy, axis) / squared, 0.0, 1.0) : 0.0;
+float4 gradient(float2 point, float4 segment, uint2 colours, uint kind) {
+    float t;
+    if (kind == 3u) {
+        t = segment.z > 0.0 ? clamp(length(point - segment.xy) / segment.z, 0.0, 1.0) : 0.0;
+    } else {
+        float2 axis = segment.zw - segment.xy;
+        float squared = dot(axis, axis);
+        t = squared > 0.0 ? clamp(dot(point - segment.xy, axis) / squared, 0.0, 1.0) : 0.0;
+    }
     return round(mix(channels(colours.x), channels(colours.y), t)) / 255.0;
 }
 
@@ -110,8 +118,20 @@ fragment float4 inuit_fragment(
         pixel.x >= in.clip.x + in.clip.z || pixel.y >= in.clip.y + in.clip.w) {
         discard_fragment();
     }
+    if (in.kind == 2u) {
+        float blur = in.segment.z;
+        float4 rect = float4(in.rect.xy + blur, in.rect.zw - 2.0 * blur);
+        float d = rounded(pixel, rect, in.detail);
+        float strength = coverage_of(d);
+        if (blur > 0.0) {
+            float t = clamp(0.5 - d / (2.0 * blur), 0.0, 1.0);
+            strength = t * t * (3.0 - 2.0 * t);
+        }
+        float4 colour = rgba(in.colours.x);
+        return float4(colour.rgb, colour.a * strength);
+    }
     if (in.op == 1u || in.op == 4u) {
-        float4 fill_colour = in.op == 4u ? gradient(pixel - in.rect.xy, in.segment, in.colours) : rgba(in.color);
+        float4 fill_colour = in.op == 4u ? gradient(pixel - in.rect.xy, in.segment, in.colours, in.kind) : rgba(in.color);
         float distance = rounded(pixel, in.rect, in.detail);
         float fill = coverage_of(distance);
         if (in.border <= 0.0) {
