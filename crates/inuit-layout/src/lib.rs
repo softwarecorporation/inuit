@@ -947,12 +947,16 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 None => plain_field(self.text, &node, &laid, scratch)?,
             }
         } else { &[] };
+        let bar_width = || inuit_core::math::round(self.screen.scale.max(1.0));
         if node.multiline && let Some(held) = node.caret {
             let cells = if plain_cells.is_empty() { laid.cells() } else { plain_cells };
             let line = laid.height / laid.lines.max(1) as f32;
+            // Inset the bar without moving or rewrapping the other rows.
+            let right = (w - padding.left - bar_width()).max(0.) - offset_x;
             let position = |byte| {
                 let at = if plain_cells.is_empty() { byte } else { inuit_core::edit::grapheme_boundary(node.text, byte) };
-                field_position(node.text, cells, line, at)
+                let (x, row) = field_position(node.text, cells, line, at);
+                (x.min(right), row)
             };
             let (cx, row) = position(held.selection.caret);
             let (anchor_x, anchor_row) = position(held.selection.anchor);
@@ -976,7 +980,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 let caret_x = self.pen_after(index, &node, &laid, held.selection.caret, scratch)?;
                 // The scene draws the bar to the right of the pen. Let it use
                 // the right padding first, then scroll the remaining width.
-                let bar = inuit_core::math::round(self.screen.scale.max(1.0));
+                let bar = bar_width();
                 let pen = offset_x + caret_x;
                 shift = inuit_inaug::caret_shift_of(pen, inner_w, padding.right, bar).unwrap_or_else(|| {
                     let room = inner_w - (bar - padding.right).max(0.0);

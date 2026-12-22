@@ -6,6 +6,29 @@ use serde_json::json;
 const IR: &[u8] =
     br#"{"version":7,"root":[{"kind":"input","bind":"query","style":{"fontSize":32,"width":240,"height":60}}]}"#;
 
+#[test]
+fn a_full_row_keeps_its_caret_without_rewrapping_the_text() {
+    let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    // Three 12-point advances fit exactly. Two 26-point rows scroll up by 2.
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,"style":{"fontSize":20,"width":36,"paddingHorizontal":0}}]}"#;
+    for (text, byte, x, y) in [
+        ("abc", 3, 35., 0.),
+        ("abc\n", 3, 35., 0.),
+        ("abc\n", 4, 0., 24.),
+        ("abce\u{301}", 3, 0., 24.),
+        ("abce\u{301}", 6, 12., 24.),
+    ] {
+        let data = json!({"s":text,"inuit":{"fields":{"#0":{"caret":byte}}}}).to_string();
+        for scale in [1., 2.] {
+            let frame = host.frame(ir, data.as_bytes(), 36., 50., scale).unwrap();
+            let caret = frame.layout.nodes[1].caret.unwrap();
+            assert_eq!(caret.x, caret.anchor_x);
+            assert_eq!(inuit::caret_rect(&frame), Some((x * scale, y * scale, scale, 26. * scale)), "{text:?} at {byte}");
+        }
+    }
+}
+
 fn tap_and_step(font: &[u8], text: &str, from_right: bool, byte: usize, next: usize) {
     let mut host = Host::new(font.to_vec(), 0).unwrap();
     let mut fields = Fields::new();
