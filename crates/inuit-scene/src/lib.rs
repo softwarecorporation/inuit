@@ -929,18 +929,18 @@ fn emit<'a, const VIEWPORT: bool>(
         }
         if let Some(text) = laid.text {
             for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
-            let mut cells = (if node.inline.is_empty() { &[] } else { text.cells() }).iter().peekable();
-            // SingleFace places one glyph per scalar except spaces, tabs and line breaks.
-            // Walk byte boundaries without allocating a second copy of the paragraph.
+            let mut cells = (if node.inline.is_empty() { &[] } else { laid.cells() }).iter().peekable();
+            // Without composition, plain text has one glyph per nonblank scalar.
             let mut plain = node.text.char_indices().filter(|(_, ch)| !matches!(ch, ' ' | '\t' | '\n'));
             let mut spans = node.inline.iter().peekable();
             for (index, glyph) in text.glyphs.iter().enumerate() {
                 while cells.peek().is_some_and(|c| c.glyph_end <= index) { cells.next(); }
-                let (size, weight, family, axes, ink) = if let Some(s) = cells.peek().and_then(|c| node.inline.get(c.span)) {
+                let (size, weight, family, axes, ink) = if laid.plain_cells.is_empty() && let Some(s) = cells.peek().and_then(|c| node.inline.get(c.span)) {
                     (s.font_size, s.font_weight, s.family, s.axes, s.color)
                 } else {
                     let mut ink = style.color;
-                    if !node.inline.is_empty() && text.cells().is_empty() && let Some((byte, _)) = plain.next() {
+                    if !node.inline.is_empty() && text.cells().is_empty()
+                        && let Some(byte) = cells.peek().map(|c| c.start).or_else(|| plain.next().map(|(byte, _)| byte)) {
                         while spans.peek().is_some_and(|s| s.end <= byte) { spans.next(); }
                         if let Some(s) = spans.peek() { ink = s.color; }
                     }

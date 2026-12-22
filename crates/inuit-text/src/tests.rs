@@ -25,6 +25,38 @@ fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
 }
 
 #[test]
+fn plain_subset_composes_missing_accents_at_original_byte_offsets() {
+    // Limit the font's format 6 cmap to Latin-1, like a guest font subset.
+    let original = font();
+    let mut bytes = FONT.to_vec();
+    let cmap = original.face.raw_face().table_records.into_iter()
+        .find(|r| r.tag == ttf_parser::Tag::from_bytes(b"cmap")).unwrap();
+    let table = &mut bytes[cmap.offset as usize..];
+    let header = [0, 1, 3, 1, 0, 12, 6, 522, 0, 0, 256];
+    for (out, value) in table.chunks_exact_mut(2).zip(header.into_iter().chain((0..=255u8).map(|c| original.glyph(c.into())))) {
+        out.copy_from_slice(&value.to_be_bytes());
+    }
+    let face = Face::new(&bytes, 0, 400).unwrap();
+    assert_eq!(face.glyph('\u{301}'), 0);
+    assert_ne!(face.glyph('é'), 0);
+    let text = "aae\u{301}b";
+    let style = Style { font_size: 16., letter_spacing: 1., ..Style::plain_text(1.) };
+    let mut bytes = [0; 4096];
+    let mut scratch = Scratch::new(&mut bytes);
+    let expected = SingleFace(&face).measure_styled("aaéb", &style, 23., &mut scratch).unwrap();
+    let laid = SingleFace(&face).measure_styled(text, &style, 23., &mut scratch).unwrap();
+    assert_eq!(laid.lines, 2);
+    assert_eq!(laid, expected);
+    assert_eq!(laid.pen_before(text, 5), None);
+    for line_clamp in [0, 2] {
+        let cells = plain_cells(&face, text, &Style { line_clamp, ..style }, 23., &mut scratch).unwrap();
+        assert_eq!(cells.len(), 4);
+        assert_eq!((cells[2].start, cells[2].end, cells[2].glyph_end), (2, 5, 3));
+        assert_eq!((cells[3].start, cells[3].end, cells[3].left), (5, 6, laid.glyphs[3].x));
+    }
+}
+
+#[test]
 fn missing_nonspacing_marks_do_not_advance_field_cells() {
     let face = font();
     let style = Style { font_size: 16., ..Style::plain_text(1.) };

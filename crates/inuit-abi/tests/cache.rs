@@ -11,9 +11,21 @@ fn guest_recolors_adjacent_expr_parts_when_only_the_boundary_moves() {
         (r#"{"a":"A ","b":"é B"}"#.as_bytes(), 1),
         (r#"{"a":"A é ","b":"B"}"#.as_bytes(), 2),
         (r#"{"a":"A ","b":"é B"}"#.as_bytes(), 1),
+        (br#"{"a":"A e\u0301 ","b":"B"}"#.as_slice(), 2),
+        (br#"{"a":"A ","b":"e\u0301 B"}"#.as_slice(), 1),
+        (br#"{"a":"A e\u0301 ","b":"B"}"#.as_slice(), 2),
     ];
     let context = contexts[0].0;
-    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    // Keep Latin-1 glyphs but omit combining marks, as in Space's subset.
+    let original = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = inuit_text::Face::new(original, 0, 400).unwrap();
+    let mut font = original.to_vec();
+    let cmap = original[12..].chunks_exact(16).find(|entry| &entry[..4] == b"cmap").unwrap();
+    let offset = u32::from_be_bytes(cmap[8..12].try_into().unwrap()) as usize;
+    let header = [0, 1, 3, 1, 0, 12, 6, 522, 0, 0, 256];
+    for (out, value) in font[offset..].chunks_exact_mut(2).zip(header.into_iter().chain((0..=255u8).map(|c| face.glyph(c.into())))) {
+        out.copy_from_slice(&value.to_be_bytes());
+    }
     let mut scratch = vec![0; 1 << 20];
     let mut bytes = vec![0; font.len() + 64 * 1024];
     let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };

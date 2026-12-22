@@ -507,6 +507,11 @@ impl<'a> TextLayout<'a> {
         if !text.is_ascii() || self.glyphs.len() != text.bytes().filter(|c| !matches!(c, b' ' | b'\t' | b'\n')).count() {
             return None;
         }
+        // A plain face can also turn a base and a missing accent into one glyph.
+        #[cfg(not(feature = "shaping"))]
+        if !text.is_ascii() && self.glyphs.len() != text.chars().filter(|c| !matches!(c, ' ' | '\t' | '\n')).count() {
+            return None;
+        }
         let mut glyphs = self.glyphs.iter();
         let mut rest = at;
         for ch in text.chars() {
@@ -604,6 +609,46 @@ use shaping::layout_lines;
 #[cfg(not(feature = "shaping"))]
 use plain_lines as layout_lines;
 
+// Canonical Latin-1 and Latin Extended-A pairs, grouped by mark. Generated
+// offline with Python's unicodedata: for each c in U+00C0..U+017F with
+// NFD(c) = ASCII base + mark and NFC(NFD(c)) = c, append base then c.
+fn latin_pair(base: char, mark: char) -> Option<char> {
+    let pairs = match mark {
+        '\u{300}' => "AÀEÈIÌOÒUÙaàeèiìoòuù",
+        '\u{301}' => "AÁEÉIÍOÓUÚYÝaáeéiíoóuúyýCĆcćLĹlĺNŃnńRŔrŕSŚsśZŹzź",
+        '\u{302}' => "AÂEÊIÎOÔUÛaâeêiîoôuûCĈcĉGĜgĝHĤhĥJĴjĵSŜsŝWŴwŵYŶyŷ",
+        '\u{303}' => "AÃNÑOÕaãnñoõIĨiĩUŨuũ",
+        '\u{304}' => "AĀaāEĒeēIĪiīOŌoōUŪuū",
+        '\u{306}' => "AĂaăEĔeĕGĞgğIĬiĭOŎoŏUŬuŭ",
+        '\u{307}' => "CĊcċEĖeėGĠgġIİZŻzż",
+        '\u{308}' => "AÄEËIÏOÖUÜaäeëiïoöuüyÿYŸ",
+        '\u{30a}' => "AÅaåUŮuů",
+        '\u{30b}' => "OŐoőUŰuű",
+        '\u{30c}' => "CČcčDĎdďEĚeěLĽlľNŇnňRŘrřSŠsšTŤtťZŽzž",
+        '\u{327}' => "CÇcçGĢgģKĶkķLĻlļNŅnņRŖrŗSŞsşTŢtţ",
+        '\u{328}' => "AĄaąEĘeęIĮiįUŲuų",
+        _ => return None,
+    };
+    pairs.split_once(base)?.1.chars().next()
+}
+
+// Layout and field replay must consume the same original byte ranges. Leave
+// available marks separate for GPOS, including mark-to-mark attachment.
+fn plain_chars(face: &Face<'_>, text: &str) -> impl Iterator<Item = (usize, usize, char)> {
+    let mut chars = text.char_indices();
+    core::iter::from_fn(move || {
+        let (start, mut ch) = chars.next()?;
+        if ch.is_ascii_alphabetic() && let Some(mark) = chars.as_str().chars().next()
+            && let Some(pair) = latin_pair(ch, mark)
+            && face.glyph(mark) == 0 && face.glyph(pair) != 0
+        {
+            chars.next();
+            ch = pair;
+        }
+        Some((start, chars.offset(), ch))
+    })
+}
+
 fn plain_run<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, scratch: &mut Scratch<'a>,
 ) -> Result<ScratchVec<'a, Shaped>, Full> {
@@ -612,7 +657,7 @@ fn plain_run<'a>(
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
     let check_boundaries = spacing != 0. && !text.is_ascii();
-    for (start, ch) in text.char_indices() {
+    for (_, end, ch) in plain_chars(face, text) {
         let newline = ch == '\n';
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
@@ -651,7 +696,6 @@ fn plain_run<'a>(
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
-        let end = start + ch.len_utf8();
         let spacing = if check_boundaries && inuit_core::edit::grapheme_boundary(text, end) != end { 0. } else { spacing };
         shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, soft, newline, ..Shaped::default() })?;
     }
@@ -666,17 +710,17 @@ pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, sc
     let face = styled.as_ref().unwrap_or(face);
     let height = style.line_height.unwrap_or(face.line_height() * px);
     let mut glyph_end = 0;
-    let mut cell = |(start, ch): (usize, char), (left, right, line): (f32, f32, u32)| {
+    let mut cell = |(start, end, ch): (usize, usize, char), (left, right, line): (f32, f32, u32)| {
         if !matches!(ch, ' ' | '\t' | '\n') { glyph_end += 1; }
         let top = line as f32 * height;
-        Cell { start, end: start + ch.len_utf8(), top, bottom: top + height,
+        Cell { start, end, top, bottom: top + height,
             left, right, level: 0, span: 0, glyph_end }
     };
     // Clamping can hide nearly the entire paragraph. Reserve only visible cells.
     if style.line_clamp != 0 {
         let pens = plain_pens(face, text, style, room, scratch)?;
         let mut cells = ScratchVec::with_capacity(scratch, pens.len())?;
-        for (ch, pen) in text.char_indices().zip(pens) { cells.push(scratch, cell(ch, pen))?; }
+        for (ch, pen) in plain_chars(face, text).zip(pens) { cells.push(scratch, cell(ch, pen))?; }
         return Ok(cells.into_slice());
     }
 
@@ -691,7 +735,7 @@ pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, sc
     }
     let out = &mut Scratch::new(storage);
     let mut cells = ScratchVec::with_capacity(out, count)?;
-    for (ch, &pen) in text.char_indices().zip(pens.as_slice()) { cells.push(out, cell(ch, pen))?; }
+    for (ch, &pen) in plain_chars(face, text).zip(pens.as_slice()) { cells.push(out, cell(ch, pen))?; }
     Ok(cells.into_slice())
 }
 

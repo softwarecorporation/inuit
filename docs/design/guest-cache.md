@@ -67,7 +67,8 @@ reference to a run in scratch. See the [boundary test](../../crates/inuit-abi/te
 When an inline link has focus, placement rebuilds its paragraph's cells in
 scratch using the original wrapping width. The scene underlines each line
 of the focused run. [Moving or clearing focus](../../crates/inuit-abi/tests/cache.rs#L68)
-keeps the cached glyphs and masks. Unfocused links need no extra cells.
+keeps the cached glyphs and masks. Inline runs with combining diacritics
+also rebuild cells: one glyph can cover both a letter and its accent.
 
 For fields and focused links, `plain_cells` counts Unicode scalars rather
 than UTF-8 bytes. Without a line limit it borrows the output buffer for
@@ -76,7 +77,7 @@ the cells over the temporary shapes. With a line limit it allocates cells
 only for visible text. The [scratch test](../../crates/inuit-text/src/tests.rs)
 compares both paths when the limit hides nothing and checks a one-line budget.
 
-Multiline fields keep those scalar cells. Layout rounds the caret down to a
+Multiline fields keep those cells. Layout rounds the caret down to a
 grapheme boundary before scrolling. For a nonempty selection or marked range,
 the scene rounds the start down and the end up. This covers the same letters
 as the [host scene](../../crates/inuit-abi/tests/scene.rs) without allocating

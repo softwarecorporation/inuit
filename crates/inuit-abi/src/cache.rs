@@ -317,8 +317,9 @@ fn restore<'a, 'b: 'a>(
             && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
                 && inputs(node) == (Node { caret: node.caret, ..was.input })))
         {
-            // Field and focused link cells borrow this frame's arena, not the snapshot.
-            if !node.multiline && node.caret == was.input.caret && !node.inline.iter().any(|run| run.focused) { continue; }
+            // Cells for fields, focused links and composed spans borrow this frame's arena.
+            if !node.multiline && node.caret == was.input.caret && !node.inline.iter().any(|run| run.focused)
+                && (node.inline.is_empty() || !node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) { continue; }
             memo[i].invalidate_caret();
         } else {
             memo[i] = Memo::default();

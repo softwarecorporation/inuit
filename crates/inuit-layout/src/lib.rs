@@ -96,7 +96,7 @@ pub struct LayoutNode<'a> {
     pub scroll_max: f32,
     /// The text of a text node and where each of its glyphs goes.
     pub text: Option<TextLayout<'a>>,
-    /// SingleFace has no shaped cells. Keep field and focused link positions in caller memory.
+    /// SingleFace needs source positions for fields, focused links and composed spans.
     pub plain_cells: &'a [Cell],
     /// The top left of the text's own box, in device pixels from the top left
     /// of the screen.
@@ -941,7 +941,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // field.
         let (mut caret, mut shift) = (None, 0.0f32);
         let plain_cells = if !self.measuring && laid.cells().is_empty() && !node.text.is_empty()
-            && (node.multiline || node.inline.iter().any(|run| run.focused)) {
+            && (node.multiline || node.inline.iter().any(|run| run.focused)
+                || (!node.inline.is_empty() && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}')))) {
             match self.text.plain_face() {
                 Some(face) => inuit_text::plain_cells(face, node.text, &style, room, scratch)?,
                 None => plain_field(self.text, &node, &laid, scratch)?,

@@ -971,7 +971,13 @@ it needs.
    preceding zero-advance mark's placed origin, then `mark` anchors from the
    original base. Without either pair the mark stays at the pen. Only the ink
    moves. A space, a missing glyph or a change of line or face ends the stack.
-   Missing nonspacing marks take no advance in layout or field replay.
+   When a font lacks a combining mark, the plain shaper tries the precomposed
+   glyph for 161 canonical pairs of an ASCII letter and a mark in Latin-1
+   and Latin Extended-A. It leaves the source untouched. Both the line and
+   [its cells](../../crates/inuit-text/src/tests.rs) consume the same bytes.
+   Inline paint uses those positions so the next glyph keeps its own colour
+   even if the boundary between two bindings moves on a cached frame.
+   Other missing nonspacing marks take no advance in layout or field replay.
    `inuit-text/build.rs` extracts those ranges from `unicode-bidi` at build
    time so the guest needs neither the allocator nor a second Unicode library.
    `leading-4` sets a 16-point line,

@@ -747,8 +747,10 @@ links [reuse cell storage for shaping](docs/design/guest-cache.md) when
 the paragraph has no line limit.
 Space maps characters and kerns in source order. It places zero-advance
 marks using the font's mark-to-base and adjacent mark-to-mark anchors.
-Missing nonspacing marks add no width to a selection. A mark stays with
-its base even when the base alone is wider than the row.
+If a subset lacks the accent but has `é`, Space draws `e` plus a combining
+acute as `é`. [Selection and inline colours](crates/inuit-abi/tests/cache.rs)
+still use the original byte offsets. Other missing nonspacing marks add no
+width. A mark stays with its base even when the base alone exceeds the row.
 Arabic reads correctly on a host with an Arabic font, **not yet in Space**.
 HarfRust builds without `std` but needs a global allocator. The guest needs
 a shaper and bidi resolver that work entirely in memory the caller lends.
