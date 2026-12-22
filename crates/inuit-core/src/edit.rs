@@ -45,6 +45,16 @@ impl<'a> Field<'a> {
     }
 }
 
+/// Convert UTF-16 units to a source byte, rounding a split surrogate down.
+pub fn scalar_offset(text: &str, units: usize) -> usize {
+    let mut seen = 0;
+    for (at, ch) in text.char_indices() {
+        seen += ch.len_utf16();
+        if seen > units { return at; }
+    }
+    text.len()
+}
+
 /// The last extended grapheme boundary at or before the byte offset `at`.
 pub fn grapheme_boundary(text: &str, at: usize) -> usize {
     let at = boundary(text, at);

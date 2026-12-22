@@ -299,17 +299,20 @@ fn vertical(e: &KeyRequest, screen: &super::RenderRequest, out: &mut KeyReport) 
         return Err(NO_ROOM);
     }
     let mut report = super::RenderReport::default();
-    let caret = super::with_layout(screen, &mut report, |_, tree, layout, _, _| {
+    let caret = super::with_field_layout(screen, &mut report, Some(e.focused), |_, tree, layout, _, _, secure| {
         let node = tree.node(e.focused).ok_or(INVALID)?;
-        if !node.multiline || node.disabled || field != if node.muted { "" } else { node.text } { return Err(INVALID); }
+        let shown = if node.muted { "" } else { node.text };
+        if !node.multiline || node.disabled || field != secure.unwrap_or(shown) { return Err(INVALID); }
         let laid = layout.nodes.get(e.focused as usize).ok_or(INVALID)?;
         let text = laid.text.ok_or(INVALID)?;
         let line = text.height / text.lines.max(1) as f32;
         let cells = if field.is_empty() { &[] } else { laid.cells() };
         let at = super::grapheme_boundary(field, e.caret as usize);
-        let (x, top) = inuit_layout::field_position(field, cells, line, at);
+        let byte = secure.map_or(at, |source| inuit_core::lower::hidden_byte(source, at));
+        let (x, top) = inuit_layout::field_position(shown, cells, line, byte);
         let row = if e.logical == 82 { top - line } else { top + line };
-        Ok(inuit_layout::field_hit(field, cells, line, x, row))
+        let hit = inuit_layout::field_hit(shown, cells, line, x, row);
+        Ok(secure.map_or(hit, |source| inuit_core::lower::source_byte(source, hit)))
     });
     out.needed = report.needed;
     out.caret = caret? as u32;

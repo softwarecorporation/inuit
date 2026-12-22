@@ -11,7 +11,8 @@
 //! A guest with no allocator keeps its own state and edits through
 //! `inuit_edit`, the C function over the same functions.
 
-use inuit_core::edit::{self, Field, Move};
+use inuit_core::edit::{self, Field, Move, scalar_offset};
+use inuit_core::lower::{hidden_byte, source_byte};
 use inuit_core::scratch::Scratch;
 use inuit_core::tree::{Kind, Selection};
 use inuit_window::{Chord, Input, Key};
@@ -57,9 +58,17 @@ struct Focused {
 #[derive(Debug, Default)]
 struct Paragraph {
     cells: Vec<inuit_text::Cell>,
+    mask: Option<String>,
     line: f32,
     column: Option<f32>,
     dirty: bool,
+}
+
+impl Paragraph {
+    fn hit(&self, text: &str, x: f32, top: f32) -> usize {
+        let byte = inuit_layout::field_hit(self.mask.as_deref().unwrap_or(text), &self.cells, self.line, x, top);
+        if self.mask.is_some() { source_byte(text, byte) } else { byte }
+    }
 }
 
 /// The fields of a screen: which input has the focus, and its state.
@@ -192,7 +201,7 @@ impl Fields {
             let laid = &frame.layout.nodes[index as usize];
             if let Some(field) = &mut self.focused && let Some(p) = &mut field.paragraph {
                 p.column = None;
-                let byte = inuit_layout::field_hit(&field.text, &p.cells, p.line, x - laid.text_origin.0, y - laid.text_origin.1 - p.line / 2.);
+                let byte = p.hit(&field.text, x - laid.text_origin.0, y - laid.text_origin.1 - p.line / 2.);
                 let selection = Selection::at(byte);
                 let moved = selection != field.selection;
                 *change = field.select(selection);
@@ -208,7 +217,7 @@ impl Fields {
             && let Some(stop) = stops.iter().min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
         {
             let at = if frame.secure_fields.iter().any(|(path, _)| *path == field.path) {
-                utf8_offset(&field.text, stop.byte / "•".len())
+                source_byte(&field.text, stop.byte)
             } else { stop.byte };
             if field.selection == Selection::at(at) { return changed; }
             *change = field.select(Selection::at(at));
@@ -253,7 +262,10 @@ impl Fields {
             p.dirty = false;
             p.line = text.height / text.lines.max(1) as f32;
             p.cells.clear();
-            if !field.text.is_empty() && field.text == frame.screen.nodes[i].text {
+            let node = &frame.screen.nodes[i];
+            p.mask = None;
+            if !field.text.is_empty() && field.text == value(frame, node) {
+                if field.text != node.text { p.mask = Some(node.text.to_owned()); }
                 p.cells.extend_from_slice(laid.cells());
             }
         }
@@ -314,10 +326,15 @@ impl Fields {
         let marked = focused.marked;
         if let Some(p) = &mut focused.paragraph {
             if let Input::Key(key @ (Key::Up | Key::Down)) = input {
-                let (x, top) = inuit_layout::field_position(&focused.text, &p.cells, p.line, focused.selection.caret);
+                let at = focused.selection.caret;
+                let (shown, byte) = match &p.mask {
+                    Some(mask) => (mask, hidden_byte(&focused.text, at)),
+                    None => (&focused.text, at),
+                };
+                let (x, top) = inuit_layout::field_position(shown, &p.cells, p.line, byte);
                 let column = *p.column.get_or_insert(x);
                 let row = if *key == Key::Up { top - p.line } else { top + p.line };
-                let caret = inuit_layout::field_hit(&focused.text, &p.cells, p.line, column, row);
+                let caret = p.hit(&focused.text, column, row);
                 let anchor = if extend_row { focused.selection.anchor } else { caret };
                 return Ok(focused.select(Selection { caret, anchor }));
             }
@@ -501,17 +518,6 @@ fn fields_of(context: &mut Value) -> Option<&mut serde_json::Map<String, Value>>
 /// of that character.
 fn utf8_offset(text: &str, units: usize) -> usize {
     edit::grapheme_boundary(text, scalar_offset(text, units))
-}
-
-fn scalar_offset(text: &str, units: usize) -> usize {
-    let mut seen = 0;
-    for (at, ch) in text.char_indices() {
-        if seen >= units || seen + ch.len_utf16() > units {
-            return at;
-        }
-        seen += ch.len_utf16();
-    }
-    text.len()
 }
 
 /// Writes `value` into the context at a binding such as `items[1].label`.

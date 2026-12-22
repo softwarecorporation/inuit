@@ -590,6 +590,12 @@ struct Scene<'a> {
 fn with_layout<T>(request: &RenderRequest, report: &mut RenderReport,
     with: impl for<'a> FnOnce(&mut Scratch<'a>, &inuit_core::Screen<'a>, &inuit_layout::Layout<'a>, &Face<'_>, &mut RenderReport) -> Result<T, u32>,
 ) -> Result<T, u32> {
+    with_field_layout(request, report, None, |scratch, tree, layout, face, report, _| with(scratch, tree, layout, face, report))
+}
+
+fn with_field_layout<T>(request: &RenderRequest, report: &mut RenderReport, focused: Option<u32>,
+    with: impl for<'a> FnOnce(&mut Scratch<'a>, &inuit_core::Screen<'a>, &inuit_layout::Layout<'a>, &Face<'_>, &mut RenderReport, Option<&'a str>) -> Result<T, u32>,
+) -> Result<T, u32> {
     let view_ir = bytes(request.view_ir, request.view_ir_len)?;
     let context = if request.context.is_null() {
         None
@@ -598,11 +604,11 @@ fn with_layout<T>(request: &RenderRequest, report: &mut RenderReport,
     };
     let font = bytes(request.font, request.font_len)?;
     let scratch = &mut working_memory(request)?;
-    let screen = match read_view_ir(view_ir, context, request.scale, scratch) {
-        Ok(screen) => screen,
-        Err(error) => return Err(refused(error, report)),
-    };
-    place(request, report, scratch, &screen, font, with)
+    let (screen, source) = match focused {
+        Some(index) => inuit_core::lower::read_for_edit(view_ir, context, request.scale, scratch, index),
+        None => read_view_ir(view_ir, context, request.scale, scratch).map(|tree| (tree, None)),
+    }.map_err(|error| refused(error, report))?;
+    place(request, report, scratch, &screen, font, |arena, tree, layout, face, report| with(arena, tree, layout, face, report, source))
 }
 
 // Keep the font face off the stack while the reader descends the document.

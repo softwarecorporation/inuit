@@ -62,6 +62,30 @@ pub fn read_with_fields<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
     secure_field: &mut dyn FnMut(&'a str, &'a str),
 ) -> Result<(Screen<'a>, bool), ReadError> {
+    read(ir, context, scale, scratch, &mut |path, text, _| {
+        secure_field(path, text);
+        Ok(())
+    })
+}
+
+/// Resolve a secure editor by its final node index. Grouping siblings changes
+/// those indices, so keep the bindings by path until grouping has finished.
+pub fn read_for_edit<'a>(
+    ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>, focused: u32,
+) -> Result<(Screen<'a>, Option<&'a str>), ReadError> {
+    let mut fields = ScratchVec::with_capacity(scratch, 0)?;
+    let (screen, _) = read(ir, context, scale, scratch, &mut |path, text, arena| fields.push(arena, (path, text)))?;
+    let source = screen.node(focused).and_then(|node| fields.into_slice().iter()
+        .find(|(path, _)| *path == node.path).map(|(_, text)| *text));
+    Ok((screen, source))
+}
+
+type SecureField<'a, 'f> = dyn FnMut(&'a str, &'a str, &mut Scratch<'a>) -> Result<(), Full> + 'f;
+
+fn read<'a>(
+    ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
+    secure_field: &mut SecureField<'a, '_>,
+) -> Result<(Screen<'a>, bool), ReadError> {
     if !(scale > 0.0 && scale <= MAX_SCALE) {
         return Err(ReadError::BadScale(scale));
     }
@@ -238,7 +262,7 @@ fn root_node(scale: f32) -> Node<'static> {
 }
 
 struct Lower<'a, 'f> {
-    secure_field: &'f mut dyn FnMut(&'a str, &'a str),
+    secure_field: &'f mut SecureField<'a, 'f>,
     nodes: ScratchVec<'a, Node<'a>>,
     warnings: ScratchVec<'a, Warning<'a>>,
     pictures: ScratchVec<'a, crate::tree::Image<'a>>,
@@ -744,7 +768,7 @@ impl<'a> Lower<'a, '_> {
                     // through the binding, so an input inside a loop keeps the
                     // path of its value, as `rows[1].label`, and not `item.label`.
                     out.bind = self.address(bind, scope, scratch)?;
-                    if secure { (self.secure_field)(out.path, text); }
+                    if secure { (self.secure_field)(out.path, text, scratch)?; }
                     // The caret stands in the text itself, and is placed among
                     // the marks that a field which hides it draws for it. The
                     // caret kept by key is taken only by the input that has the
@@ -1886,11 +1910,21 @@ pub fn hidden_text<'a>(text: &str, scratch: &mut Scratch<'a>) -> Result<&'a str,
     Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
 }
 
+/// Byte of the bullet that represents this source position.
+pub fn hidden_byte(text: &str, end: usize) -> usize {
+    text.get(..end).unwrap_or(text).encode_utf16().count() * "•".len()
+}
+
+/// Source grapheme at a byte in the displayed bullets.
+pub fn source_byte(text: &str, byte: usize) -> usize {
+    edit::grapheme_boundary(text, edit::scalar_offset(text, byte / "•".len()))
+}
+
 /// A caret of the text of a field, placed among the marks that stand for its
 /// characters when the field hides it: each unit of the text is one mark of
 /// three bytes. It is used for a field that hides its text alone.
 pub fn caret_in_hidden(caret: Caret, text: &str) -> Caret {
-    let units = |end: usize| text.get(..end).map_or(text, |before| before).encode_utf16().count() * 3;
+    let units = |end| hidden_byte(text, end);
     Caret {
         selection: Selection { caret: units(caret.selection.caret), anchor: units(caret.selection.anchor) },
         marked: caret.marked.map(|(start, end)| (units(start), units(end))),
@@ -2359,7 +2393,7 @@ mod tests {
     fn a_number_that_does_not_fit_reports_the_room_it_needed() {
         let mut storage = Scratch::new(arena(4096));
         let mut lower = Lower {
-            secure_field: &mut |_, _| {},
+            secure_field: &mut |_, _, _| Ok(()),
             nodes: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             warnings: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             pictures: ScratchVec::with_capacity(&mut storage, 0).unwrap(),

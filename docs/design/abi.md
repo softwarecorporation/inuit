@@ -438,7 +438,10 @@ For a multiline field pass `&request.key` from a `MultilineKeyRequest`.
 Supply the same screen, font, dimensions, context and exclusive scratch as
 for rendering. `focused` is the input's node index. Enter inserts LF. Up and
 Down lay out the bound text (which must match `text`) and choose the nearest
-column on the adjacent row. Shift keeps the anchor. The unchanged v1 report
+column on the adjacent row. For a secure field, pass the original UTF-8 text,
+not the bullets. The guest checks it against the binding, moves among the
+displayed bullets (one per UTF-16 unit) and returns byte offsets in the
+original text at whole graphemes. Shift keeps the anchor. The unchanged v1 report
 returns effect `EDIT`, operation 9 (Up) or 10 (Down), and no key line.
 These two operations are reports only, not inputs to `inuit_edit`.
 

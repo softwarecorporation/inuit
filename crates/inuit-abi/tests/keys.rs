@@ -219,6 +219,37 @@ fn multiline_keys_use_rows_from_the_guest_screen() {
 }
 
 #[test]
+fn secure_rows_move_by_bullets_but_report_source_bytes() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"notes","multiline":true,"secure":true,"style":{"width":2,"height":100}}]}"#;
+    let data = r#"{"notes":"😀ab"}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut scratch = vec![0; 256 * 1024];
+    let screen = RenderRequest {
+        view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: data.as_ptr(), context_len: data.len() as u32,
+        width: 240., height: 100., scale: 1., font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+        scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32, pixels: std::ptr::null_mut(), stride: 0,
+    };
+    // One bullet per row. The first two rows both represent the smiley.
+    for (source, usage, at, target) in [("😀ab", 82, 5, Some(4)), ("😀ab", 82, 4, Some(0)),
+        ("😀ab", 81, 4, Some(5)), ("😀ac", 82, 5, None), ("••••", 82, 3, None)] {
+        let mut output = [0; 16];
+        let e = MultilineKeyRequest { screen: &screen, key: KeyRequest {
+            version: 2, size: size_of::<MultilineKeyRequest>() as u32, focused: 1,
+            text: source.as_ptr(), text_len: source.len() as u32, caret: at, anchor: at,
+            out: output.as_mut_ptr(), out_len: 16, ..event(usage, None, 2)
+        }};
+        let mut report = MaybeUninit::uninit();
+        // SAFETY: the request has the entire v2 tail and disjoint buffers.
+        let result = unsafe { inuit_key((&raw const e).cast(), report.as_mut_ptr()) };
+        let Some(caret) = target else { assert_eq!(result, INVALID); continue };
+        assert_eq!(result, OK);
+        let r = unsafe { report.assume_init() };
+        assert_eq!((r.caret, r.anchor), (caret, at));
+        assert_eq!(&output[..r.needed as usize], source.as_bytes());
+    }
+}
+
+#[test]
 fn shift_left_and_altgr_replace_a_scalar() {
     let mut out = [0; 12];
     let mut e = event(80, None, 2);
