@@ -1,0 +1,1 @@
+<SwitchRow role="switch" aria-label="Network" title="Wi-Fi" setting={wifi} locked={busy} target={wifi.key} />

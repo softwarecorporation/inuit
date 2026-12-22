@@ -19,7 +19,9 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   check declared signatures or stale calls.
   View IR keeps an image's `alt`, a node's `role` and `invalid`, and the
   style fields `ariaLabel`, `htmlFor`, `required`, `formMin`, `formMax`,
-  `formStep` and `formValue`. Write `aria-label`, `for`, `min`, `max`,
+  `formStep`, `formValue`, `formName` and `inputType`. Every element can
+  carry `role` and `aria-label`, including each root of a component tag.
+  Write field `name` and `type`, label `for`, `min`, `max`,
   `step` and `value` as in HTML. A binding such as `alt="{title}"` stays
   in the tree for the reader to resolve in its row.
   [Raw text](examples/template-content) such as `{"plain <b>"}` draws the

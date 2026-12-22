@@ -15,8 +15,10 @@ fn attributes_keep_native_names_and_locations() {
             &["/style/htmlFor", "/style/ariaLabel"],
         ),
         (
-            r#"<input type="number" required min="0" max="42" step="2" value="12"/>"#,
+            r#"<input name="age" type="number" required min="0" max="42" step="2" value="12"/>"#,
             &[
+                "/style/formName",
+                "/style/inputType",
                 "/style/required",
                 "/style/formMin",
                 "/style/formMax",
@@ -42,6 +44,8 @@ fn every_binding_survives_and_absence_adds_nothing() {
         ("button", "role", "/role"),
         ("input", "required", "/style/required"),
         ("input", "invalid", "/invalid"),
+        ("input", "name", "/style/formName"),
+        ("input", "type", "/style/inputType"),
         ("input", "formMin", "/style/formMin"),
         ("input", "formMax", "/style/formMax"),
         ("input", "formStep", "/style/formStep"),
@@ -66,4 +70,23 @@ fn every_binding_survives_and_absence_adds_nothing() {
     assert_eq!(field["style"]["required"], true);
     assert_eq!(field["invalid"], false);
     assert_eq!(field["role"], "spinbutton");
+}
+
+#[test]
+fn every_control_and_component_keeps_its_role_and_label() {
+    for tag in ["checkbox", "switch", "slider", "select", "divider"] {
+        let node = root(&format!(
+            r#"<{tag} role="group" aria-label={{row.title}} name="x" type="text"/>"#
+        ));
+        assert_eq!(node["role"], "group", "{node}");
+        assert_eq!(node["style"]["ariaLabel"], "{row.title}");
+        assert!(node.pointer("/style/formName").is_none());
+        assert!(node.pointer("/style/inputType").is_none());
+    }
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/template-components/jsx/accessible.inui");
+    let ir: Value =
+        serde_json::from_str(&inuit_crepus::lower_for_inuit_at(&file).unwrap()).unwrap();
+    assert_eq!(ir["root"][0]["role"], "switch");
+    assert_eq!(ir["root"][0]["style"]["ariaLabel"], "Network");
 }

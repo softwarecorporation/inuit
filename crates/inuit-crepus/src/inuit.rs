@@ -122,7 +122,7 @@ impl Lower {
             Node::Text(parts) => Ok(vec![text_node(parts, &self.ask("span", ""))]),
             Node::Element(element) => {
                 let mut nodes = self.element(element)?;
-                if let [node] = nodes.as_mut_slice() {
+                for node in &mut nodes {
                     accessibility(element, node);
                 }
                 Ok(nodes)
@@ -332,6 +332,7 @@ impl Lower {
         let props = element
             .bindings
             .iter()
+            .filter(|binding| !matches!(binding.prop.trim_start_matches(':'), "role" | "aria-label" | "ariaLabel"))
             .map(|binding| (binding.prop.clone(), binding.value.clone()))
             .collect::<Vec<_>>();
         self.component(&format!("{tag}.crepus"), &props)
@@ -554,18 +555,17 @@ impl Lower {
 // a bound value keeps its braces until the reader knows the current row.
 fn accessibility(element: &Element, node: &mut Value) {
     let tag = element.tag.as_str();
-    if !TEXT_TAGS.contains(&tag) && !matches!(tag, "div" | "view" | "group" | "hstack" | "vstack" | "section" | "list" | "scroll" | "button" | "img" | "image" | "input" | "textfield" | "textinput" | "textarea") {
-        return;
-    }
     let field = matches!(tag, "input" | "textfield" | "textinput" | "textarea");
     for (name, key) in [("aria-label", "ariaLabel"), ("role", "role"), ("alt", "alt"),
+        ("name", "formName"), ("type", "inputType"),
         ("for", "htmlFor"), ("required", "required"), ("aria-invalid", "invalid"),
         ("min", "formMin"), ("max", "formMax"), ("step", "formStep"), ("value", "formValue")]
     {
         match key {
             "alt" if !matches!(tag, "img" | "image") => continue,
             "htmlFor" if tag != "label" => continue,
-            "formMin" | "formMax" | "formStep" | "formValue" if !field => continue,
+            "formName" | "inputType" | "formMin" | "formMax" | "formStep" | "formValue" if !field => continue,
+            "required" | "invalid" if !field && !TEXT_TAGS.contains(&tag) && !matches!(tag, "div" | "view" | "group" | "hstack" | "vstack" | "section" | "list" | "scroll" | "button" | "img" | "image") => continue,
             _ => {}
         }
         let Some(raw) = raw_attribute(element, name).or_else(|| raw_attribute(element, key)) else { continue };
