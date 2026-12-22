@@ -34,6 +34,13 @@ pub use vulkan::Renderer;
 /// Maximum per-channel difference from the processor in parity tests.
 pub const TOLERANCE: u8 = 4;
 
+// Like inuit-soft, round the group's viewport out to whole pixels. Its clip
+// applies only when compositing, not when sampling the blur.
+#[cfg(any(target_os = "macos", target_os = "ios", feature = "vulkan"))]
+fn blur_bounds([x, y, w, h]: [f32; 4], width: u32, height: u32) -> [u32; 4] {
+    [x.floor() as u32, y.floor() as u32, ((x + w).ceil() as u32).min(width), ((y + h).ceil() as u32).min(height)]
+}
+
 #[cfg(any(target_os = "macos", target_os = "ios", feature = "vulkan"))]
 fn validate_effects(records: &[inuit_scene::DrawRecord]) -> Result<(), String> {
     inuit_scene::validate_effects(records).map_err(|error| match error {

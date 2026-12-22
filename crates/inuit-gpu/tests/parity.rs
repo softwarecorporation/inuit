@@ -188,6 +188,7 @@ fn vulkan_blends_clipped_pages_over_a_border() {
 }
 
 fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+    narrow_blur(&mut render);
     let mut check = |frame: &inuit::Frame<'_>, w, h| {
         assert!(!frame.records.is_empty());
         let source = Source {
@@ -290,4 +291,26 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
     let placeholder = br#"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search"}]}"#;
     let frame = host.frame(placeholder, br#"{"query":""}"#, 200.0, 40.0, 2.0).unwrap();
     check(&frame, 400, 80);
+}
+
+fn narrow_blur(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+    use inuit_scene::{DrawRecord, op};
+    let viewport = [0., 0., 4., 9.];
+    let screen = [0., 0., 9., 9.];
+    let records = [
+        DrawRecord { op: op::BEGIN, extra: 1, border: 1., ..DrawRecord::fill(viewport, screen, 1) },
+        DrawRecord::fill([3., 0., 1., 9.], screen, 0xff00_00ff),
+        DrawRecord::end(),
+    ];
+    let source = Source { records: &records, masks: &[], pictures: &[], marks: &[] };
+    let gpu = render(&source, 9, 9);
+    let mut expected = [0; 9 * 9 * 4];
+    let mut scratch = vec![0; inuit_soft::scratch_bytes(&records)];
+    inuit_soft::paint_with_scratch(&records, &(source.masks, source.pictures),
+        &mut inuit_soft::Target { pixels: &mut expected, stride: 36, width: 9, height: 9 }, &mut scratch).unwrap();
+    // The last column gets 85, then 57, then 38 when every pass stops at x=4.
+    let red = (4 * 9 + 3) * 4 + 2;
+    assert_eq!(expected[red], 38);
+    assert_eq!(gpu.pixels[red], 38);
+    assert_eq!(compare(&gpu.pixels, &expected, TOLERANCE).1, 0);
 }

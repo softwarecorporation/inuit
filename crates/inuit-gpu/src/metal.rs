@@ -357,18 +357,19 @@ impl Renderer {
         }
     }
 
-    fn blur_layer(&self, commands: &ProtocolObject<dyn MTLCommandBuffer>, layer: &Texture, scratch: &Texture, radius: u32) -> Result<(), String> {
+    fn blur_layer(&self, commands: &ProtocolObject<dyn MTLCommandBuffer>, layer: &Texture, scratch: &Texture, begin: &DrawRecord) -> Result<(), String> {
+        let [left, top, right, bottom] = crate::blur_bounds(begin.rect, layer.width() as u32, layer.height() as u32);
         // Each horizontal pass writes scratch; each vertical pass restores
         // the layer. Only the final composite applies the group's clips.
         for _ in 0..3 {
             for (source, target, axis) in [(layer, scratch, 0), (scratch, layer, 1)] {
                 let encoder = Self::pass(commands, target, MTLLoadAction::DontCare, None)?;
                 encoder.setRenderPipelineState(&self.blur);
-                let params = [radius, axis];
-                // SAFETY: Metal copies the two uints. The fullscreen quad uses
+                let params = [begin.extra, axis, left, top, right, bottom];
+                // SAFETY: Metal copies the six uints. The fullscreen quad uses
                 // no vertex buffer and reads only the previous pass's texture.
                 unsafe {
-                    encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), 8, 0);
+                    encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), core::mem::size_of_val(&params), 0);
                     encoder.setFragmentTexture_atIndex(Some(source), 0);
                     encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
                 }
@@ -440,13 +441,12 @@ impl Renderer {
                 } else {
                     let begin = begins.pop().ok_or("unmatched group end")?;
                     let (parents, children) = layers.split_at(begins.len());
-                    let radius = records[begin].extra;
-                    if radius != 0 {
+                    if records[begin].extra != 0 {
                         let temp = match &scratch {
                             Some(texture) => texture,
                             None => scratch.insert(self.texture(viewport[0] as u32, viewport[1] as u32)?),
                         };
-                        self.blur_layer(commands, &children[0], temp, radius)?;
+                        self.blur_layer(commands, &children[0], temp, &records[begin])?;
                     }
                     let parent = parents.last().map_or(target, |layer| &**layer);
                     encoder = Self::pass(commands, parent, MTLLoadAction::Load, None)?;

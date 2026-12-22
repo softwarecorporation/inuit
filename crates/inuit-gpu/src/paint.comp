@@ -71,6 +71,8 @@ uint blend(uint under, uint color, uint strength) {
 }
 
 uint composite(uint under, uint layer, uint begin, vec2 p) {
+    vec4 rect = floats(begin + 2u);
+    if (any(lessThan(p, floor(rect.xy))) || any(greaterThanEqual(p, ceil(rect.xy + rect.zw)))) return under;
     vec4 clip = floats(begin + 6u);
     if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.xy + clip.zw))) return under;
     if (!insideClips(p, frame[begin] >> 8u)) return under;
@@ -82,12 +84,15 @@ uint composite(uint under, uint layer, uint begin, vec2 p) {
 
 // Read only in-bounds samples but divide by the entire window: each pass
 // sees transparent black beyond the viewport, not a replicated edge.
-uint boxStep(uint source, uint pos, uvec2 id, bool horizontal, uint radius) {
+uint boxStep(uint source, uint pos, uvec2 id, bool horizontal, uint params) {
+    uint radius = frame[params + 1u];
+    uvec2 lo = uvec2(frame[params + 2u], frame[params + 3u]);
+    uvec2 hi = uvec2(frame[params + 4u], frame[params + 5u]);
+    if (any(lessThan(id, lo)) || any(greaterThanEqual(id, hi))) return 0u;
     uint stride = horizontal ? 1u : frame[0];
-    uint coordinate = horizontal ? id.x : id.y;
-    uint extent = horizontal ? frame[0] : frame[1];
-    uint first = pos - min(coordinate, radius) * stride;
-    uint last = pos + min(extent - coordinate - 1u, radius) * stride;
+    uint axis = horizontal ? 0u : 1u;
+    uint first = pos - min(id[axis] - lo[axis], radius) * stride;
+    uint last = pos + min(hi[axis] - id[axis] - 1u, radius) * stride;
     uvec4 sum = uvec4(0);
     for (uint j = first; j <= last; j += stride) {
         sum += channels(frame[source + j]);
@@ -118,7 +123,7 @@ void main() {
             bool horizontal = axis == 1u;
             uint source = horizontal ? layerBase : imageBase;
             uint target = horizontal ? imageBase : layerBase;
-            frame[target + pos] = boxStep(source, pos, id, horizontal, frame[params + 1u]);
+            frame[target + pos] = boxStep(source, pos, id, horizontal, params);
             return;
         }
         first = frame[params + 1u];
