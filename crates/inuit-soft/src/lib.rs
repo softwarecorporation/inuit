@@ -76,6 +76,26 @@ pub fn coverage(d: f32) -> u32 {
     }
 }
 
+/// The distance of a point from the edge of a rounded rectangle, through
+/// Inauguration when the build has linked `inaug/paint.in` and through the
+/// Rust otherwise. The Rust functions above stay as they are, as the measure
+/// of the part written in Inauguration, so the painter calls these.
+fn distance_through(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> f32 {
+    match inuit_inaug::paint() {
+        Some(inaug) => inaug.distance_of(px, py, rect, radii),
+        None => distance(px, py, rect, radii),
+    }
+}
+
+/// The coverage of a pixel at a distance from an edge, through Inauguration
+/// when the build has linked `inaug/paint.in` and through the Rust otherwise.
+fn coverage_through(d: f32) -> u32 {
+    match inuit_inaug::paint() {
+        Some(inaug) => inaug.coverage_of(d),
+        None => coverage(d),
+    }
+}
+
 /// Where a record finds the page it copies.
 pub trait PageSource {
     /// The page of glyph masks number `page`, when there is one.
@@ -382,9 +402,9 @@ fn paint_shadow(record: &DrawRecord, table: &[DrawRecord], slot: &DrawRecord, re
         for px in x0..x1 {
             let cx = px as f32 + 0.5;
             if !inside(record, table, cx, cy) { continue; }
-            let d = distance(cx, cy, rect, record.detail);
+            let d = distance_through(cx, cy, rect, record.detail);
             let strength = if blur == 0.0 {
-                coverage(d)
+                coverage_through(d)
             } else {
                 let t = (0.5 - d / (2.0 * blur)).clamp(0.0, 1.0);
                 (t * t * (3.0 - 2.0 * t) * 255.0 + 0.5) as u32
@@ -519,7 +539,7 @@ fn edge(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4], inset: f32) -> u32 {
     if squared >= empty * empty {
         return 0;
     }
-    coverage(distance(px, py, rect, radii) + inset)
+    coverage_through(distance_through(px, py, rect, radii) + inset)
 }
 
 fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Surface<'_>) {
