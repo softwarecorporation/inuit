@@ -151,7 +151,9 @@ fn plain_pens_match_prefix_widths_across_utf8_and_blanks() {
     let before = placed.nodes[1].text.unwrap().pen_before(screen.nodes[1].text, 2);
     assert_eq!(caret.anchor_x, before.unwrap_or_else(|| pen("AV")), "byte 3 is inside é");
     assert_eq!(caret.marked, Some((pen("AVé"), pen("AVé \t"))));
-    assert_eq!(caret.x, pen("AVé \t  "));
+    let style = screen.nodes[1].style;
+    let end = pen("AVé \t  ") - style.letter_spacing;
+    assert!((caret.x - end).abs() < 0.001);
 }
 
 #[test]

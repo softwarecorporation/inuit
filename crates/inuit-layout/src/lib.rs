@@ -120,8 +120,8 @@ impl LayoutNode<'_> {
 }
 
 /// A plain field omits spaces from its glyphs. Resume at the last ink and
-/// replay only its advance and the trailing blanks. The prefix probe ends
-/// with a control, so the last advance has spacing but no outgoing kern.
+/// replay only its advance and the trailing blanks. Tracking separates
+/// characters, so the final caret has no gap after the last advance.
 fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>, at: usize) -> Option<f32> {
     if laid.lines != 1 || node.style.line_clamp != 0 { return None; }
     let prefix = node.text.get(..at)?;
@@ -143,7 +143,7 @@ fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>
         if glyph == 0 || advance + kern == 0. || (ch.is_control() && ch != '\t') { return None; }
         if style.letter_spacing != 0. && end < at && inuit_core::edit::grapheme_boundary(prefix, end) != end { return None; }
         x += if end < at { advance + kern } else { advance };
-        x += style.letter_spacing;
+        if end < node.text.len() { x += style.letter_spacing; }
     }
     Some(x.max(0.))
 }
@@ -1047,7 +1047,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     #[cfg(not(target_os = "none"))]
                     let inline = !node.inline.is_empty() || node.multiline || (node.kind == Kind::Input && !node.text.is_ascii());
                     #[cfg(target_os = "none")]
-                    let inline = !node.inline.is_empty() && (node.text.contains("fi") || node.text.contains("fl"));
+                    let inline = !node.inline.is_empty();
                     let laid = if inline {
                         self.text.measure_inline(&node, room, scratch)?
                     } else if style.line_height.is_some() || style.line_clamp != 0
@@ -1225,7 +1225,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             probed[..at].copy_from_slice(text[..at].as_bytes());
             probed[at] = 1;
             let probed = core::str::from_utf8(probed).map_err(|_| Full { needed: at + 1 })?;
-            self.text.measure_styled(probed, &node.style, f32::INFINITY, scratch)?.width
+            let width = self.text.measure_styled(probed, &node.style, f32::INFINITY, scratch)?.width;
+            if at == text.len() && at != 0 && self.text.plain_face().is_some() {
+                (width - node.style.letter_spacing).max(0.)
+            } else { width }
         };
         if let Some(entry) = memo {
             entry.pens.rotate_right(1);

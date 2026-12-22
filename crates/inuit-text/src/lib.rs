@@ -76,8 +76,8 @@ const KERN: ttf_parser::Tag = ttf_parser::Tag(u32::from_be_bytes(*b"kern"));
 
 /// The scripts whose positioning is read, in order of preference.
 const SCRIPTS: [ttf_parser::Tag; 2] = [
-    ttf_parser::Tag(u32::from_be_bytes(*b"DFLT")),
     ttf_parser::Tag(u32::from_be_bytes(*b"latn")),
+    ttf_parser::Tag(u32::from_be_bytes(*b"DFLT")),
 ];
 
 /// The least weight drawn with the bold font of a family, when the regular
@@ -1196,7 +1196,7 @@ impl TextMeasurer for SingleFace<'_, '_> {
 
     fn measure_inline<'a>(&mut self, node: &inuit_core::Node<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         let style = &node.style;
-        if node.inline.is_empty() || !(node.text.contains("fi") || node.text.contains("fl")) {
+        if node.inline.is_empty() {
             return self.measure_styled(node.text, style, room, scratch);
         }
         let styled = self.0.varied(style.font_weight, style.axes);

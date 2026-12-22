@@ -53,6 +53,7 @@ fn check_ligatures(font: &[u8], enabled: bool) {
     let inline = r##"{"version":7,"root":[{"kind":"text","parts":[{"kind":"expr","value":"a"},
         {"kind":"expr","value":"b","style":{"foregroundColor":"#ff0000"}}]}]}"##;
     for data in [r#"{"a":"fi","b":"ve"}"#, r#"{"a":"f","b":"ive"}"#, r#"{"a":"fi","b":"ve"}"#,
+        r#"{"a":"A","b":"VA"}"#, r#"{"a":"AV","b":"A"}"#, r#"{"a":"A","b":"VA"}"#,
         r#"{"a":"fi\u200cf","b":"ive"}"#, r#"{"a":"fi\u200cfi","b":"ve"}"#,
         r#"{"a":"f","b":"i\u200cfi"}"#, r#"{"a":"f\u200cif","b":"ive"}"#] {
         compare(inline, data);
@@ -62,7 +63,8 @@ fn check_ligatures(font: &[u8], enabled: bool) {
         compare(&clamped, data);
     }
     let field = r#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"width":200,"height":36,"fontSize":24,"letterSpacing":2}}]}"#;
-    for (s, caret, anchor) in [("five", 0, 1), ("five", 1, 2), ("five", 2, 0), ("fve", 1, 1), ("five", 1, 1), ("fly", 2, 1)] {
+    for (s, caret, anchor) in [("five", 0, 1), ("five", 1, 2), ("five", 2, 0), ("fve", 1, 1), ("five", 1, 1), ("fly", 2, 1),
+        ("AV", 2, 2), ("AV ", 3, 1), ("AV  ", 3, 4)] {
         compare(field, &serde_json::json!({"s":s,"inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string());
     }
     let face = inuit_text::Face::new(font, 0, 400).unwrap();

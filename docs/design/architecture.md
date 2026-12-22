@@ -1172,7 +1172,11 @@ with sorted keys and a new `id` for each change.
   or fallback script enables the pair through its `liga` substitution table.
   A span boundary or non-joiner keeps the letters separate. The caret can
   still stop halfway through the pair. Right-to-left inline paragraphs keep
-  separate letters. This path handles selected Latin accents and Hebrew marks,
+  separate letters. Pair kerning prefers the Latin script before the default
+  script and stops at span boundaries. Guest snapshots keep each span end
+  in four bytes so moving a boundary through `AV` reshapes the pair while
+  changing focus alone reuses its positions. Letter spacing ends before the
+  final caret. This path handles selected Latin accents and Hebrew marks,
   not general script shaping. For a missing
   printable character, including a space, the first fallback that maps it
   supplies the glyph and advance before line breaking. Otherwise the main font

@@ -209,7 +209,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         let mut start = 0;
         for (i, was) in last.iter().enumerate() {
             // The same string can have different run boundaries after a rebind.
-            if memo[i].reused() && !was.inline && screen.nodes[i].inline.is_empty() {
+            if memo[i].reused() && was.spans == 0 && screen.nodes[i].inline.is_empty() {
                 runs[i] = Some(&old[start..was.end as usize]);
             }
             start = was.end as usize;
@@ -234,21 +234,24 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         let glyphs = layout.text.map_or(&[][..], |t| t.glyphs);
         bytes.put_str(node.text).map_err(&mut overflow)?;
         bytes.put_slice(glyphs).map_err(&mut overflow)?;
+        if !node.inline.is_empty() {
+            let ends = bytes.filled(node.inline.len(), 0u32).map_err(&mut overflow)?;
+            for (end, span) in ends.iter_mut().zip(node.inline) { *end = span.end as u32; }
+        }
         let binding = (!node.text.is_empty() && context.as_ptr_range().contains(&node.text.as_ptr()))
             .then(|| (node.text.as_ptr() as usize - context.as_ptr() as usize) as u32);
         let end = starts.get(i + 1).copied().unwrap_or(n) as u32;
         let layout_classes = inuit_layout::uses_layout_classes(&node, screen.scale);
-        direct &= !layout_classes;
+        direct &= !layout_classes && node.inline.is_empty();
         if reuse && memo[i].reused() {
             // SAFETY: layout restored this node from the committed snapshot.
             // The positions and the inline paint may have changed.
             let was = unsafe { nodes[i].assume_init_mut() };
             was.binding = binding;
-            was.inline = !node.inline.is_empty();
             was.end = end;
         } else {
             nodes[i].write(Saved {
-                inline: !node.inline.is_empty(),
+                spans: node.inline.len() as u32,
                 layout_classes,
                 input: inputs(node), len: node.text.len() as u32, glyphs: glyphs.len() as u32, binding, end,
                 layout: LayoutNode { plain_cells: &[], text: layout.text.map(|t| TextLayout {
@@ -313,15 +316,21 @@ fn restore<'a, 'b: 'a>(
         // wrote for this node.
         let glyphs = unsafe { bytes.retain::<Placed>(was.glyphs as usize)? };
         prior[i].write(LayoutNode { text: was.layout.text.map(|t| TextLayout { glyphs, ..t }), ..was.layout });
-        // Moving a span boundary through a ligature changes the glyphs themselves.
-        let reshape = (was.inline || !node.inline.is_empty()) && (node.text.contains("fi") || node.text.contains("fl"));
+        // Moving a boundary can split a kerned pair or a ligature, even
+        // when the concatenated text is identical. Focus alone cannot.
+        let ends = if was.spans == 0 { &[][..] } else {
+            // SAFETY: each committed glyph slice is followed by its span ends.
+            unsafe { bytes.retain::<u32>(was.spans as usize)? }
+        };
+        let reshape = ends.iter().copied().ne(node.inline.iter().map(|s| s.end as u32));
         if !reshape && node.kind != Kind::Image && node.text.as_bytes() == text
             && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
                 && inputs(node) == (Node { caret: node.caret, ..was.input })))
         {
             // Cells for fields, focused links and composed spans borrow this frame's arena.
             if !node.multiline && node.caret == was.input.caret && !node.inline.iter().any(|run| run.focused)
-                && (node.inline.is_empty() || !node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) { continue; }
+                && (node.inline.is_empty() || !(node.text.contains("fi") || node.text.contains("fl")
+                    || node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}')))) { continue; }
             memo[i].invalidate_caret();
         } else {
             memo[i] = Memo::default();
@@ -391,7 +400,7 @@ impl<'a> Snapshot<'a> {
 
 struct Saved {
     input: Node<'static>,
-    inline: bool,
+    spans: u32,
     layout_classes: bool,
     layout: LayoutNode<'static>,
     // These offsets and counts are bounded by the u32-sized ABI buffers.
