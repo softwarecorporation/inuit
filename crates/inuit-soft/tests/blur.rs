@@ -82,6 +82,10 @@ fn opacity_on_both_sides_of_blur_preserves_spill_and_clips_only_the_result() {
     // Three radius-one horizontal averages of a 128-to-zero step give 47.
     assert_eq!(at(32), &[0, 0, 24, 255]);
     assert_eq!(at(35), &[0; 4]);
+    scratch.resize(scratch.len() + 4096, 99);
+    let mut wide = vec![0; W * H * 4];
+    paint_with_scratch(&records, &PAGES, &mut target(&mut wide), &mut scratch).unwrap();
+    assert!(wide == pixels);
 }
 
 #[test]

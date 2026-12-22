@@ -418,7 +418,7 @@ pub unsafe extern "C" fn inuit_render(request: *const RenderRequest, report: *mu
         return INVALID;
     }
     let code = match prepare(request, report, |scratch, scene, report| {
-        let work = scratch.filled(scratch_bytes(scene.records), 0u8).map_err(|e| no_room(e, report))?;
+        let work = paint_storage(scratch, scene.records).map_err(|e| no_room(e, report))?;
         paint_scene(request, scene, stride, work).map_err(|e| no_room(e, report))?;
         Ok(scene.records.len())
     }) {
@@ -528,7 +528,7 @@ pub unsafe extern "C" fn inuit_paint_with_scratch(request: *const PaintRequest, 
                 NO_ROOM
             } else {
                 // SAFETY: the length was checked before borrowing either buffer.
-                let work = if needed == 0 { &mut [] } else { unsafe { core::slice::from_raw_parts_mut(scratch, needed) } };
+                let work = if scratch_len == 0 { &mut [] } else { unsafe { core::slice::from_raw_parts_mut(scratch, scratch_len as usize) } };
                 // SAFETY: the caller promises that the pixel buffer holds
                 // `stride` bytes for every row of the picture.
                 let pixels = unsafe { core::slice::from_raw_parts_mut(request.pixels, stride * request.height as usize) };
@@ -629,6 +629,15 @@ fn working_memory(request: &RenderRequest) -> Result<Scratch<'_>, u32> {
     }
     // SAFETY: the caller lends the working memory exclusively for this call.
     Ok(Scratch::new(unsafe { core::slice::from_raw_parts_mut(request.scratch, request.scratch_len as usize) }))
+}
+
+// Painting is the last user of the arena. Spare bytes can widen opacity tiles.
+fn paint_storage<'a>(scratch: &mut Scratch<'a>, records: &[DrawRecord]) -> Result<&'a mut [u8], Full> {
+    let mut bytes = scratch_bytes(records);
+    if records.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.extra == 0) {
+        bytes = bytes.max(scratch.remaining());
+    }
+    scratch.alloc(bytes, 1)
 }
 
 /// Draws a scene into the pixels of a request, whose stride is `stride`.
