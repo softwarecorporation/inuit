@@ -974,7 +974,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         } else if node.kind == Kind::Input {
             if let Some(held) = node.caret {
                 let caret_x = self.pen_after(index, &node, &laid, held.selection.caret, scratch)?;
-                shift = (caret_x - inner_w).max(0.0);
+                // The scene draws the bar to the right of the pen. Let it use
+                // the right padding first, then scroll the remaining width.
+                let bar = inuit_core::math::round(self.screen.scale.max(1.0));
+                let room = inner_w - (bar - padding.right).max(0.0);
+                shift = (offset_x + caret_x - room.max(0.0)).max(0.0);
                 let anchor_x = self.pen_after(index, &node, &laid, held.selection.anchor, scratch)? - shift;
                 let marked = match held.marked {
                     Some((start, end)) => {

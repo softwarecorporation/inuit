@@ -340,6 +340,8 @@ the pure functions of `inuit_core::edit` run, as it does the other way round
 for `Frames::field`. A position inside a character is the start of that
 character. A selection that stays inside the text an input method is composing
 keeps the composition, and one outside it ends the composition.
+Single-line inputs scroll far enough to show the full caret. The bar can use
+the right padding, so a padded field keeps its text in place when it fits.
 
 A frame applies its inputs when it is drawn. The keyboard of a phone asks for
 the text of a field as soon as it has given new text, so a view that cannot
