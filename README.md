@@ -568,6 +568,9 @@ each line, leaving unselected letters between the runs untouched.
 On hosts, [nested spans](examples/inline/paragraph.inui) can change weight,
 family, size and colour within one paragraph. The parts of a `text` node
 inherit the enclosing style. Bindings resolve before Inuit counts UTF-8 bytes.
+An inline `a` keeps its text in the paragraph. Each of its parts, including
+nested spans and bindings, carries the same paragraph-local `link` number
+as a string and an `onClick` action (`@click` takes precedence over `href`).
 The paragraph wraps as a whole. Each line shares a baseline and leaves room
 above and below it for the largest ascent and descent on that line. A host
 can supply the paragraph's `caret` and `anchor` in [the field state](examples/inline/context.json).

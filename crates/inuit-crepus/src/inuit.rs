@@ -188,7 +188,7 @@ impl Lower {
             let mut node = if element.children.iter().any(|child| matches!(child, Node::Element(_))) {
                 let mut node = text_node(&[], &known);
                 let mut parts = Vec::new();
-                self.inline_parts(element, &json!({}), &mut parts)?;
+                self.inline_parts(element, &json!({}), &mut parts, &mut 0)?;
                 node["parts"] = Value::Array(parts);
                 node
             } else {
@@ -518,7 +518,7 @@ impl Lower {
 
     // Keep the outer style on the node: it may still inherit from a box or
     // change on hover. Each part carries only the overrides inside that node.
-    fn inline_parts(&mut self, element: &Element, style: &Value, parts: &mut Vec<Value>) -> Result<(), LowerError> {
+    fn inline_parts(&mut self, element: &Element, style: &Value, parts: &mut Vec<Value>, next_link: &mut usize) -> Result<(), LowerError> {
         for child in &element.children {
             match child {
                 Node::Text(text) => {
@@ -535,14 +535,31 @@ impl Lower {
                 }
                 Node::RawHtml(_) => return Err(LowerError::Unsupported("raw HTML".into())),
                 Node::Element(inner) if TEXT_TAGS.contains(&inner.tag.as_str()) => {
-                    let known = self.ask(&inner.tag, &inner.classes.join(" "));
+                    let tag = if inner.tag == "a" { "span" } else { &inner.tag };
+                    let known = self.ask(tag, &inner.classes.join(" "));
                     let mut nested = style.clone();
                     for field in ["fontWeight", "fontFamily", "fontSize", "foregroundColor"] {
                         if let Some(value) = known["style"].get(field) {
                             nested[field] = value.clone();
                         }
                     }
-                    self.inline_parts(inner, &nested, parts)?;
+                    let start = parts.len();
+                    self.inline_parts(inner, &nested, parts, next_link)?;
+                    if inner.tag == "a" {
+                        let action = inner.event_handlers.iter().find(|h| h.event == "click")
+                            .map(|h| h.handler.clone()).or_else(|| attribute(inner, "href"));
+                        if let Some(action) = action {
+                            let link = next_link.to_string();
+                            *next_link += 1;
+                            for part in &mut parts[start..] {
+                                if part.get("link").is_some() {
+                                    return Err(LowerError::Unsupported("an anchor inside an anchor".into()));
+                                }
+                                part["link"] = json!(link);
+                                part["onClick"] = json!(action);
+                            }
+                        }
+                    }
                 }
                 _ => return Err(LowerError::Unsupported(format!("an element inside a {}", element.tag))),
             }
