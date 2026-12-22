@@ -1602,7 +1602,15 @@ computes with numbers of 32 bits, and once through the Rust. The records, as
 sixteen words each, and every pixel of the software path are the same. On a
 Mac with a graphics device that has Metal, every pixel of Metal is the same
 too. The wave of `examples/emoji` is the picture committed beside it, both
-ways. Without the libraries the test prints one line and passes.
+ways. Without the libraries the test prints one line and passes. On this Mac,
+with the compiler `f771dbe2`, the fifteen screens under `examples/` gave
+1,153 records that are the same, and every pixel was the same with the software
+path and with Metal; none was refused.
+
+The screens were also drawn by two builds of macOS from a clean checkout of
+`6dbadfe` with the switch, one without the compiler and one with it, with
+`inuit render`. The fourteen screens of that revision have the same bytes in
+the two builds.
 
 **The payload.** `scripts/inuit-payload.sh` builds the payload for the guest
 from the same code. The build of `inuit-inaug` compiles the files of `inaug/`
@@ -1614,12 +1622,25 @@ manifest of the payload says which files of `inaug/` it holds, and
 image, or when the image holds a function with a hyphen in its name and the
 build says it linked none. The rules of the payload hold with that code: no
 symbol from outside, no byte written at run, and no relocation that names a
-symbol, because the compiler writes none in these objects. Built with the
-compiler `f771dbe2` and rustc 1.98.1, the payload with the code of all eighteen
-files is 1,271,720 bytes and holds 164 functions of them; built from the Rust
-alone with `INUIT_INAUGURATION=off` it is 1,123,520 bytes. Both have no symbol
-from outside and no byte written at run. The payload has not been run in a
-guest.
+symbol, because the compiler writes none in these objects. Built on `6dbadfe`
+with the switch, the compiler `f771dbe2` and rustc 1.98.1, the payload with the
+code of all eighteen files is 1,311,080 bytes and holds 164 functions of them; built from
+the Rust alone with `INUIT_INAUGURATION=off` it is 1,161,744 bytes. Both have
+no symbol from outside and no byte written at run, and both export the nine
+entries. The payload has not been run in a guest.
+
+**What it costs.** The painter draws through the Rust on a processor with
+numbers of 32 bits, so its time does not change: the `paint` stage of the
+companion screen took from 0.43 to 0.50 ms through the Rust on `6dbadfe`, and
+from 0.47 to 0.49 ms on `6dbadfe` with the switch. The other parts are called through C for
+every class and every node. In the same runs the `layout` stage took from 33 to
+40 µs through the Rust and from 84 to 91 µs through Inauguration, and the
+`lower`, `read` and `records` stages showed no difference that the load of
+this Mac did not explain.
+
+**The stack.** A screen nested deeply needs more stack through Inauguration,
+because the function of the layout that places a node calls other code where it
+computed before. [The stack](abi.md#stack) has the measures.
 
 **Continuous integration.** The workflow in `.github/workflows/ci.yml` installs
 the compiler before it builds, so that CI tests the path through Inauguration.
@@ -1635,6 +1656,22 @@ where the target has a static library. `INUIT_INAUGURATION=off` makes such a
 machine build with the Rust. Nothing in the result depends on the way: the
 comparisons above find every number, every record and every pixel the same,
 and a screen that the two ways refuse is refused for the same reason.
+
+**Four targets** were built from a clean checkout of `6dbadfe` with the
+switch and with rustc 1.98.1, each once without `in` on the PATH and once with the compiler
+`f771dbe2` in `~/.cargo/bin`:
+
+| Target | What was built | Without the compiler | With the compiler |
+| --- | --- | --- | --- |
+| `aarch64-apple-darwin` | `inuit`, the library and the commands | Built with the Rust | Built, with the 18 files of `inaug/` linked |
+| `aarch64-apple-ios-sim` | `inuit-ios` | Built with the Rust | Built with the Rust: the compiler has no static library for the target |
+| `aarch64-apple-ios` | `inuit-ios` | Built with the Rust | Built with the Rust: the compiler has no static library for the target |
+| `aarch64-linux-android` | `inuit-android`, checked with the compiler of the NDK | Built with the Rust | Built with the Rust: the compiler has no static library for the target |
+
+In every build the warning of `inuit-inaug` says which way it built. The Rust
+of a switched part has not been removed, and no part that needs a compiler with
+numbers of 32 bits has been switched, so a program may pin any commit of `main`
+and need the compiler for nothing.
 
 ### What Inauguration could not do
 
