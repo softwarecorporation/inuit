@@ -1819,9 +1819,10 @@ Newton step to 32 bits moved one byte of coverage between fill and border.
 
 **How it is checked.** The Rust's own functions are the measure. The cases are
 in [`paint.rs`](../../crates/inuit-soft/tests/common/paint.rs): the numbers at
-their edges; a grid of points with rectangles and radii on a small set; and
-three million patterns of bits from a fixed seed. The test compares 3,580,608
-distances and 3,000,028 coverages, and finds no difference in any result. It
+their edges; both sides of every coverage transition, including points near
+a rounded corner; a grid of points with rectangles and radii on a small set;
+and three million patterns of bits from a fixed seed. The test compares 3,581,373
+distances and 3,002,068 coverages, and finds no difference in any result. It
 passes with the installed compiler and with the newer one. Without the library
 the test prints one line and passes. The port had one fault: a NaN was taken
 for a coverage of 255, where the Rust gives 0.
@@ -1832,7 +1833,7 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 `x86_64-unknown-none`. The harness reads a case of this piece in its kind 21. A
 case with zeros of different signs among its numbers is left out, since the
 Rust does not say which of them `max` and `min` give. One case in ten of those
-drawn from the seed is read. All 621,391 cases run in the code of the guest
+drawn from the seed is read. All 624,196 cases run in the code of the guest
 under QEMU with no difference. So the two functions of the painter run in a
 guest without a graphics processor, as whole numbers.
 
@@ -1867,7 +1868,7 @@ input to `Float`, takes five Newton steps and rounds once to `f32`.
 calls both through C on the cases of `common/paint.rs`, with every number
 including an infinity, a NaN that is not quiet and the NaNs that operations
 make, since the Rust and the port run here on the same processor. It compares
-3,580,608 distances and 3,000,028 coverages, and every result is the same to
+3,581,373 distances and 3,002,068 coverages, and every result is the same to
 the bit. No case is left out: Rust calls the functions whose names end in
 `-bits`, which take and give the 32 bits of each number as integers, so a NaN
 that is not quiet crosses a call as it is, whatever compiler has the type `f32`.

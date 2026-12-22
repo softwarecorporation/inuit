@@ -87,6 +87,31 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         visit(&Ask::Coverage(d));
         given += 1;
     }
+    // The exact f32 transition can lie several ulps away from the real-number
+    // half step. Check both adjacent inputs and the ideal step's neighbours.
+    for level in 1..=255 {
+        let (mut lo, mut hi) = (-0.5f32, 0.5f32);
+        while lo.next_up() < hi {
+            let mid = (lo + hi) * 0.5;
+            if coverage(mid) >= level { lo = mid; } else { hi = mid; }
+        }
+        assert_eq!((coverage(lo), coverage(hi)), (level, level - 1));
+        let tie = ((128.0 - f64::from(level)) / 255.0) as f32;
+        for d in [lo, hi, tie.next_down(), tie, tie.next_up()] {
+            visit(&Ask::Coverage(d.to_bits()));
+            given += 1;
+        }
+        // A point on a 3:4:5 ray from the top-left corner's centre.
+        let x = 8.0 - (8.0 + tie) * 0.6;
+        let y = 8.0 - (8.0 + tie) * 0.8;
+        let rect = [0., 0., 32., 24.];
+        let radii = [8., 3., 7., 2.];
+        for px in [x.next_down(), x, x.next_up()] {
+            visit(&Ask::Distance(px.to_bits(), y.to_bits(), rect.map(f32::to_bits), radii.map(f32::to_bits)));
+            visit(&Ask::Coverage(distance(px, y, rect, radii).to_bits()));
+            given += 2;
+        }
+    }
     // A grid of points with rectangles and radii on a small set.
     let places = [0x0000_0000, 0x8000_0000, 0x3f80_0000, 0xc0a0_0000, 0x4120_0000, 0xbf00_0000];
     let sizes = [0x0000_0000, 0x8000_0000, 0x3f80_0000, 0x4100_0000, 0x41a0_0000, 0xc0a0_0000];
