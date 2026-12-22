@@ -1,0 +1,4 @@
+<for let="row" in={rows}>
+  <include src="ByInclude.crepus" caption="Choose" entry={row}><span>{row.name}</span></include>
+  <ByTag caption="Choose" entry={row}><span>{row.name}</span></ByTag>
+</for>

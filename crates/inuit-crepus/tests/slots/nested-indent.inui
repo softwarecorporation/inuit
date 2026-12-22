@@ -1,0 +1,7 @@
+for row in {rows}
+  include ByInclude.crepus caption="Choose" entry={row}
+    span
+      "{row.name}"
+  ByTag caption="Choose" entry={row}
+    span
+      "{row.name}"

@@ -1,0 +1,1 @@
+<Choice title={caption} item={entry}><slot /></Choice>

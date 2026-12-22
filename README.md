@@ -12,8 +12,9 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   `tray-label key="⌘K"` includes `tray-label.crepus`. The attributes of the
   include or of the tag are the props of the component. Both spellings of
   [SwitchRow](examples/template-components) pass text, paths and event
-  arguments to the same button. A default `slot` places children from the
-  caller in the component. Inuit refuses cycles, children without a slot and
+  arguments to the same button. Nested tags and includes can forward both
+  literals and paths. A default `slot` keeps the caller's bindings inside
+  the component. Inuit refuses cycles, children without a slot and
   props the component never reads. A loop variable shadows a prop of the
   same name. [Field handlers](examples/template-handlers) keep their names
   and arguments in IR; the host still reports generic edits and does not

@@ -1,0 +1,5 @@
+for row in {options}
+  button @click="pick:{item.id}:{row.id}"
+    span
+      "{title}"
+    slot

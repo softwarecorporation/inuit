@@ -134,6 +134,32 @@ fn forwarded_slots_keep_the_callers_loop_and_props() {
 }
 
 #[test]
+fn nested_tags_and_includes_forward_literal_and_path_props_with_the_slot() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slots");
+    let inline = r#"for row in {rows}
+  for INNER in {options}
+    button @click="pick:{row.id}:{INNER.id}"
+      span
+        "Choose"
+      span
+        "{row.name}"
+"#;
+    for syntax in ["jsx", "indent"] {
+        let path = dir.join(format!("nested-{syntax}.inui"));
+        let nested: Value = serde_json::from_str(&lower_for_inuit_at(&path).unwrap()).unwrap();
+        let body = nested["root"][0]["itemBody"].as_array().unwrap();
+        assert_eq!(body.len(), 2);
+        for choice in body {
+            let inner = choice["itemName"].as_str().unwrap();
+            assert_ne!(inner, "row");
+            let control = lower_for_inuit(&inline.replace("INNER", inner)).unwrap();
+            let expected: Value = serde_json::from_str(&control).unwrap();
+            assert_eq!(choice, &expected["root"][0]["itemBody"][0], "{syntax}");
+        }
+    }
+}
+
+#[test]
 fn slot_children_resolve_beside_the_caller_and_fallback_uses_the_callee() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slots");
     let inline = r#"div

@@ -414,14 +414,13 @@ impl Lower {
         let children = self.nodes(children)?;
         let slot = (!children.is_empty()).then_some(Slot { children, used: false });
         let props = read_props(props);
-        let scope = Scope { source: &source, slot: slot.as_ref() };
+        let component_dir = file.parent().unwrap_or(Path::new("."));
+        let scope = Scope { source: &source, dir: component_dir, slot: slot.as_ref() };
         let nodes = bind_props(&props.iter().collect::<Vec<_>>(), nodes, &scope)?;
         if let Some(prop) = props.iter().find(|prop| !prop.used.get()) {
             return Err(LowerError::Template(format!("{path}: unknown prop `{}`", prop.name)));
         }
-        let saved = self
-            .dir
-            .replace(file.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")));
+        let saved = self.dir.replace(component_dir.to_path_buf());
         self.open.push(file);
         let outer = std::mem::replace(&mut self.slot, slot);
         let lowered = self.nodes(&nodes);
@@ -639,6 +638,13 @@ impl Lower {
     }
 }
 
+fn native_element(tag: &str) -> bool {
+    TEXT_TAGS.contains(&tag) || web::container(tag) || matches!(tag,
+        "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" |
+        "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" | "button" |
+        "img" | "image" | "hr" | "br" | "spacer" | "divider")
+}
+
 // Native puts form metadata on the style and alt on the image. Like label,
 // a bound value keeps its braces until the reader knows the current row.
 fn accessibility(element: &Element, node: &mut Value) {
@@ -653,7 +659,7 @@ fn accessibility(element: &Element, node: &mut Value) {
             "alt" if !matches!(tag, "img" | "image") => continue,
             "htmlFor" if tag != "label" => continue,
             "formName" | "inputType" | "formMin" | "formMax" | "formStep" | "formValue" if !field => continue,
-            "required" | "invalid" if !field && !TEXT_TAGS.contains(&tag) && !web::container(tag) && !matches!(tag, "div" | "view" | "group" | "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" | "button" | "img" | "image" | "hr" | "br") => continue,
+            "required" | "invalid" if !native_element(tag) || matches!(tag, "spacer" | "divider") => continue,
             _ => {}
         }
         let Some(raw) = raw_attribute(element, name).or_else(|| raw_attribute(element, key))
@@ -855,10 +861,28 @@ fn over<'a>(props: &[&'a Prop], expression: &str) -> Result<Option<(&'a str, Ove
 
 struct Scope<'a> {
     source: &'a str,
+    dir: &'a Path,
     slot: Option<&'a Slot>,
 }
 
 impl Scope<'_> {
+    // An include always forwards props. A tag can do so only when it names
+    // a component beside this file; native attributes still require paths.
+    fn forward(&self, props: &[&Prop], path: &str, tag: Option<&str>) -> Result<String, LowerError> {
+        match over(props, path)? {
+            None => Ok(path.to_string()),
+            Some((_, Over::Path(path))) => Ok(path),
+            Some((name, Over::Literal(text))) => {
+                if let Some(tag) = tag
+                    && (native_element(tag) || !self.dir.join(format!("{tag}.crepus")).is_file())
+                {
+                    return Err(LowerError::Template(format!("include gives the attribute a literal: `{name}`")));
+                }
+                Ok(quote(&text))
+            }
+        }
+    }
+
     // Caller paths can occur inside handler strings as well as ordinary bindings.
     fn slot_mentions(&self, name: &str) -> bool {
         fn mentions(value: &Value, name: &str) -> bool {
@@ -898,8 +922,7 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
         Node::Element(mut element) => {
             for binding in &mut element.bindings {
                 if let Some(path) = expression(&binding.value) {
-                    binding.value = path.to_string();
-                    rewrite(props, &mut binding.value, "attribute")?;
+                    binding.value = scope.forward(props, path, Some(&element.tag))?;
                 } else if element.tag == "a" && binding.prop.trim_start_matches(':') == "href" {
                     rewrite_action(props, &mut binding.value)?;
                 }
@@ -961,11 +984,7 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
         Node::Include(mut include) => {
             for (_, value) in &mut include.props {
                 let Some(path) = expression(value) else { continue };
-                let Some((_, over)) = over(props, path)? else { continue };
-                match over {
-                    Over::Path(path) => *value = path,
-                    Over::Literal(text) => *value = quote(&text),
-                }
+                *value = scope.forward(props, path, None)?;
             }
             include.slot = bind_props(props, include.slot, scope)?;
             Ok(Node::Include(include))

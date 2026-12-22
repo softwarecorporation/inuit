@@ -1,0 +1,2 @@
+include Choice.crepus title={caption} item={entry}
+  slot

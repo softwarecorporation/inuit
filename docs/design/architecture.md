@@ -890,10 +890,11 @@ it needs.
    `@click="retry:{item.id}"` read the current row, including inside an `if`.
    An expression of the component that names none of its props keeps reading
    the context of the screen, as it does without the component. A component
-   passes its own prop on to the component it includes. A file that includes
-   itself in a circle is refused by name, with the path of the circle; so is
-   a literal where the component needs a path, and content inside an include,
-   which is a slot Inuit does not lower yet. Lowering one file is
+   can forward literals and paths through either an include or a component
+   tag. A default `slot` keeps the caller's bindings even when the component
+   declares a loop with the same name. Inuit rejects children without a slot,
+   literals where a native attribute needs a path, and include cycles.
+   Lowering one file is
    `lower_for_inuit_at`; `lower_for_inuit` lowers a bare source and refuses an
    include, because there is no file to look beside.
 2. **View IR.** The result has the shape of View IR version 7, the JSON that
