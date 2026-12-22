@@ -153,7 +153,11 @@ fn landscape_layout_and_taps_use_the_view_size_until_parked() {
     assert!(screen.frame());
     assert_eq!(taps.get(), 1);
 
-    let mut screen = screen.park().attach(surface).unwrap();
+    let kept = screen.park();
+    // The worker has not run yet. Destroying the surface must not wait for it.
+    assert!(window.claimed.get());
+    let mut window = ANativeWindow::default();
+    let mut screen = kept.attach(&raw mut window).unwrap();
     assert!(screen.frame());
     assert_eq!(window.presented_size.get(), (100, 300));
     screen.tap(120.0, 16.0);

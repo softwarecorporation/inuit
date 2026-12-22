@@ -95,8 +95,11 @@ calls the function on each frame of the display while the screen is shown. The
 call does nothing when nothing is to be done. `InuitView` asks through its own
 layer and calls only while a picture is on its way or the screen has changed.
 
-The surface of a view goes away when its window is hidden and is made anew when
-the window returns. `InuitView` then gives the same screen to the new surface,
+The surface of a view goes away when its window is hidden. A worker started at
+attachment waits for Vulkan and releases that surface. Replacing a screen on
+the same live window instead releases the presenter before its successor
+claims the window. Each swapchain image has its own presentation semaphore.
+When the window returns, `InuitView` gives the same screen to the new surface,
 so the screen keeps its data, the text of its fields and their focus. When the
 view leaves its window for good, as when its activity is made again as the
 phone turns, the screen ends with it: the program shows the screen again and

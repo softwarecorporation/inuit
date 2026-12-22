@@ -401,9 +401,9 @@ impl Screen {
     /// Takes the surface away and keeps the screen, with its data, the text of
     /// its fields and their focus, for another surface of the same view.
     pub fn park(self) -> Kept {
-        // VK_KHR_android_surface allows only one surface per window. As on
-        // detach, drop the presenter here: its destructor waits for the device
-        // and destroys the swapchain and surface before the view can reuse it.
+        // surfaceDestroyed retires this window. Replacing a screen on a live
+        // window still drops it synchronously so two presenters cannot claim it.
+        self.presenter.retire();
         self.kept
     }
 

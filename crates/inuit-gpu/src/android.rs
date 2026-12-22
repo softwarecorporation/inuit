@@ -66,21 +66,43 @@ impl Drop for Window {
     }
 }
 
+struct Image {
+    handle: vk::Image,
+    /// Waiting for this image on its next acquisition ensures that the
+    /// previous presentation consumed this signal. The copy fence alone
+    /// says nothing about that wait, even on the same queue.
+    copied: vk::Semaphore,
+    presented: bool,
+}
+
 /// A swapchain with its images, made for one size of the surface.
 struct Chain {
+    device: ash::Device,
+    swapchain: ash::khr::swapchain::Device,
     handle: vk::SwapchainKHR,
-    images: Vec<vk::Image>,
+    images: Vec<Image>,
     /// View dimensions and the pre-transform of the swapchain images.
     output: Output,
     /// Signalled when an image the surface gave can be written, and waited for
     /// by the copy into that image.
     available: vk::Semaphore,
-    /// Signalled when the commands of a frame have copied the picture into an
-    /// image, and waited for by the presentation of that image.
-    copied: vk::Semaphore,
     /// True when the images take red, green, blue and alpha in that order, and
     /// the two bytes of a pixel are exchanged on the processor before the copy.
     swap: bool,
+}
+
+impl Drop for Chain {
+    fn drop(&mut self) {
+        // SAFETY: the presenter releases chains before the device, after
+        // presentation has finished or before any use if construction failed.
+        unsafe {
+            for image in &self.images {
+                self.device.destroy_semaphore(image.copied, None);
+            }
+            self.device.destroy_semaphore(self.available, None);
+            self.swapchain.destroy_swapchain(self.handle, None);
+        }
+    }
 }
 
 /// What the queue still does with the picture of a frame.
@@ -91,7 +113,7 @@ enum Waiting {
     Exchanging { words: usize },
     /// The queue copies the picture, or has copied it, into an image that is
     /// shown, or waits to be shown.
-    Copied,
+    Copied { reacquired: bool },
 }
 
 /// The storage of a frame, kept while the queue may still use it.
@@ -147,7 +169,10 @@ pub struct Presenter {
     swapchain: ash::khr::swapchain::Device,
     handle: vk::SurfaceKHR,
     window: Window,
+    retirement: std::sync::mpsc::Sender<Retired>,
     chain: Option<Chain>,
+    /// Previous chains whose presentation waits may still be pending.
+    retired: Vec<Chain>,
     /// The last frame, kept while the queue may still use its storage.
     held: Option<Held>,
     /// Set when the surface said that the swapchain no longer matches it.
@@ -172,10 +197,9 @@ impl Presenter {
     /// program does not wait for the queue. The queue is made idle there before
     /// anything is released, so nothing is destroyed while the queue uses it.
     pub fn retire(self) {
-        // When no thread can be made, the closure is dropped here and the
-        // presenter with it, on the thread of the program.
-        let retired = Retired(self);
-        let _ = std::thread::Builder::new().name("inuit-surface".into()).spawn(move || retired.finish());
+        // The worker waits for this single message until the sender is dropped.
+        let worker = self.retirement.clone();
+        let _ = worker.send(Retired(self));
     }
 }
 
@@ -187,12 +211,8 @@ impl Drop for Presenter {
         unsafe {
             let _ = self.renderer.device().device_wait_idle();
             self.held = None;
-            if let Some(chain) = self.chain.take() {
-                self.swapchain.destroy_swapchain(chain.handle, None);
-                let device = self.renderer.device();
-                device.destroy_semaphore(chain.available, None);
-                device.destroy_semaphore(chain.copied, None);
-            }
+            self.chain = None;
+            self.retired.clear();
             self.surface.destroy_surface(self.handle, None);
         }
     }
@@ -206,6 +226,13 @@ impl Presenter {
         if window.is_null() {
             return Err("no window was given to present to".into());
         }
+        // Fail attachment before taking the surface if no worker can be made.
+        // Starting it at surfaceDestroyed would leave the UI thread to wait
+        // for the device if spawning failed.
+        let (retirement, receiver) = std::sync::mpsc::channel::<Retired>();
+        std::thread::Builder::new().name("inuit-surface".into()).spawn(move || {
+            if let Ok(presenter) = receiver.recv() { presenter.finish(); }
+        }).map_err(|e| format!("could not start the surface worker: {e}"))?;
         // SAFETY: the reference is released by `Window` when the presenter is not made.
         let held = unsafe {
             ANativeWindow_acquire(window);
@@ -234,7 +261,7 @@ impl Presenter {
                 }
             };
             let swapchain = ash::khr::swapchain::Device::new(renderer.instance(), renderer.device());
-            Ok(Self { renderer, swapchain, _instance: instance, surface, handle, window: held, chain: None, held: None, stale: false })
+            Ok(Self { renderer, swapchain, _instance: instance, surface, handle, window: held, retirement, chain: None, retired: Vec::new(), held: None, stale: false })
         }
     }
 
@@ -278,7 +305,16 @@ impl Presenter {
         }
         match held.waiting {
             // The picture is with the surface, or on its way: the storage is released.
-            Some(Waiting::Copied) | None => Ok(true),
+            Some(Waiting::Copied { reacquired }) => {
+                // The copy waited for an image previously presented on the
+                // new FIFO swapchain. Earlier presentations on this surface,
+                // including those on the retired chains, have finished too.
+                if reacquired {
+                    self.retired.clear();
+                }
+                Ok(true)
+            }
+            None => Ok(true),
             Some(Waiting::Exchanging { words }) => {
                 let transform = self.capabilities()?.current_transform;
                 if self.stale || self.chain.as_ref().is_none_or(|chain| chain.output.transform != transform) {
@@ -376,11 +412,6 @@ impl Presenter {
         // finished before the swapchain they used is destroyed.
         unsafe {
             let device = self.renderer.device();
-            if let Some(chain) = self.chain.take() {
-                self.swapchain.destroy_swapchain(chain.handle, None);
-                device.destroy_semaphore(chain.available, None);
-                device.destroy_semaphore(chain.copied, None);
-            }
             let formats = self
                 .surface
                 .get_physical_device_surface_formats(self.renderer.physical(), self.handle)
@@ -417,7 +448,8 @@ impl Presenter {
             .into_iter()
             .find(|mode| capabilities.supported_composite_alpha.contains(*mode))
             .ok_or("the surface of this window takes no way of composing a picture with the window")?;
-            let info = vk::SwapchainCreateInfoKHR::default()
+            // Creation retires the old swapchain even when it fails.
+            let mut info = vk::SwapchainCreateInfoKHR::default()
                 .surface(self.handle)
                 .min_image_count(count)
                 .image_format(format.format)
@@ -429,46 +461,44 @@ impl Presenter {
                 .composite_alpha(alpha)
                 .present_mode(vk::PresentModeKHR::FIFO)
                 .clipped(true);
+            if let Some(chain) = self.chain.take() {
+                info = info.old_swapchain(chain.handle);
+                self.retired.push(chain);
+            }
             let handle = self.swapchain.create_swapchain(&info, None).map_err(|e| format!("Vulkan could not make a swapchain for the surface: {e:?}"))?;
-            let images = self.swapchain.get_swapchain_images(handle).map_err(|e| format!("Vulkan could not read the images of the swapchain: {e:?}"))?;
-            let semaphore = || device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None);
-            let (available, copied) = match (semaphore(), semaphore()) {
-                (Ok(available), Ok(copied)) => (available, copied),
-                (available, copied) => {
-                    if let Ok(available) = available {
-                        device.destroy_semaphore(available, None);
-                    }
-                    if let Ok(copied) = copied {
-                        device.destroy_semaphore(copied, None);
-                    }
-                    self.swapchain.destroy_swapchain(handle, None);
-                    return Err("Vulkan could not make the semaphores of the swapchain".into());
-                }
+            let mut chain = Chain {
+                device: device.clone(),
+                swapchain: self.swapchain.clone(),
+                handle,
+                images: Vec::new(),
+                output,
+                available: vk::Semaphore::null(),
+                swap,
             };
-            self.chain = Some(Chain { handle, images, output, available, copied, swap });
+            let images = self.swapchain.get_swapchain_images(handle).map_err(|e| format!("Vulkan could not read the images of the swapchain: {e:?}"))?;
+            let semaphore = || device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).map_err(|e| format!("Vulkan could not make a swapchain semaphore: {e:?}"));
+            chain.available = semaphore()?;
+            for handle in images {
+                chain.images.push(Image { handle, copied: semaphore()?, presented: false });
+            }
+            self.chain = Some(chain);
         }
         Ok(())
     }
 
     /// Asks the surface for an image of the swapchain to copy a picture to, and
-    /// gives its index in the swapchain with it. It is ready to be written when
+    /// returns its index in the swapchain. It is ready to be written when
     /// `chain.available` is signalled, which the copy waits for. `None` when the
     /// surface gives no image without waiting: the picture is asked for again
     /// on the next call.
-    fn acquire(&mut self) -> Result<Option<(u32, vk::Image)>, String> {
+    fn acquire(&mut self) -> Result<Option<(u32, bool)>, String> {
         let chain = self.chain.as_ref().expect("the swapchain was made for the size of the picture");
         // SAFETY: the swapchain is one of this presenter and of the device, no
         // other call holds an image of it, and the semaphore is unsignalled:
         // the last copy that waited for it has finished.
         unsafe {
             match self.swapchain.acquire_next_image(chain.handle, 0, chain.available, vk::Fence::null()) {
-                Ok((index, false)) => Ok(chain.images.get(index as usize).map(|image| (index, *image))),
-                // The picture is still copied to the image the surface gave. The
-                // swapchain is made again for the size the surface has now.
-                Ok((index, true)) => {
-                    self.stale = true;
-                    Ok(chain.images.get(index as usize).map(|image| (index, *image)))
-                }
+                Ok(acquired) => Ok(Some(acquired)),
                 Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => Ok(None),
                 Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                     self.stale = true;
@@ -489,8 +519,12 @@ impl Presenter {
     /// submission of the drawing alone, the copy is recorded in the second
     /// command buffer of the storage.
     fn copy(&mut self, mut held: Held, words: usize) -> Result<(Held, bool), String> {
-        let Some((index, image)) = self.acquire()? else { return Ok((held, false)) };
-        let chain = self.chain.as_ref().expect("the swapchain of the image");
+        let Some((index, suboptimal)) = self.acquire()? else { return Ok((held, false)) };
+        // If recording or submitting fails, the acquisition semaphore has
+        // no wait. Do not acquire from this chain again in that case.
+        self.stale = true;
+        let chain = self.chain.as_mut().expect("the swapchain of the image");
+        let image = &mut chain.images[index as usize];
         let vk::Extent2D { width, height } = chain.output.extent();
         let device = self.renderer.device().clone();
         if chain.swap {
@@ -498,7 +532,7 @@ impl Presenter {
             // The processor puts them in the order the surface takes.
             held.storage.swap_red_and_blue(words * 4, width as usize * height as usize)?;
         }
-        let command = if held.waiting.is_some() {
+        let command = if held.waiting.take().is_some() {
             // The fence was signalled by the drawing, and is used again for the copy.
             // SAFETY: the fence belongs to the device and nothing waits for it.
             unsafe { device.reset_fences(&[held.fence]) }.map_err(|e| format!("Vulkan: {e:?}"))?;
@@ -508,7 +542,7 @@ impl Presenter {
         };
         let color = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
         let to_copy = vk::ImageMemoryBarrier::default()
-            .image(image)
+            .image(image.handle)
             .old_layout(vk::ImageLayout::UNDEFINED)
             .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
             .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
@@ -521,7 +555,7 @@ impl Presenter {
             .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
             .image_extent(vk::Extent3D { width, height, depth: 1 });
         let to_present = vk::ImageMemoryBarrier::default()
-            .image(image)
+            .image(image.handle)
             .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
             .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
             .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
@@ -532,32 +566,32 @@ impl Presenter {
         // just gave and nothing else uses it, and the storage holds the picture.
         unsafe {
             device.cmd_pipeline_barrier(command, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER, vk::DependencyFlags::empty(), &[], &[], &[to_copy]);
-            device.cmd_copy_buffer_to_image(command, held.storage.buffer, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[copy]);
+            device.cmd_copy_buffer_to_image(command, held.storage.buffer, image.handle, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[copy]);
             device.cmd_pipeline_barrier(command, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::BOTTOM_OF_PIPE, vk::DependencyFlags::empty(), &[], &[], &[to_present]);
         }
         // The queue waits for the image to be ready before the copy, and
         // signals the semaphore the presentation waits for.
-        held.storage.submit(command, self.renderer.queue(), chain.available, chain.copied, held.fence)?;
-        let waits = [chain.copied];
+        held.storage.submit(command, self.renderer.queue(), chain.available, image.copied, held.fence)?;
+        held.waiting = Some(Waiting::Copied { reacquired: image.presented });
+        let waits = [image.copied];
         let swapchains = [chain.handle];
         let indices = [index];
         let presented = vk::PresentInfoKHR::default().wait_semaphores(&waits).swapchains(&swapchains).image_indices(&indices);
         // SAFETY: the submission just made signals the semaphore, and the image is the one the surface gave.
         let shown = unsafe { self.swapchain.queue_present(self.renderer.queue(), &presented) };
         match shown {
-            Ok(false) => {}
+            Ok(false) => self.stale = suboptimal,
             // The surface has another size now. The swapchain is made again for
             // it, and the screen is drawn again there.
             Ok(true) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::SUBOPTIMAL_KHR) => self.stale = true,
             Err(error) => {
-                // The copy may still be running, so the storage is kept until it is finished. The presentation did not wait for the semaphore, which stays signalled: the swapchain is made again with new semaphores before another picture is shown.
-                held.waiting = Some(Waiting::Copied);
+                // The copy may still be running and presentation may not
+                // have consumed the signal. Keep the storage and replace the chain.
                 self.held = Some(held);
-                self.stale = true;
                 return Err(format!("Vulkan could not show the picture: {error:?}"));
             }
         }
-        held.waiting = Some(Waiting::Copied);
+        image.presented = true;
         Ok((held, true))
     }
 }
