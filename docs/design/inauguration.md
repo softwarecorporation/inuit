@@ -1558,6 +1558,12 @@ device limit still applies. The reader accepts at most 131072 bytes after the
 prefix and 4096 commands. The image uses the foreground colour and nonzero
 fill. Stroke and even-odd options remain scene-only.
 
+[`inuit-path-scale`](../../inaug/path.in) scales all six coordinates in one
+call per command. The [guest comparison](../../crates/inuit-abi/tests/inauguration-path-reader-guest.rs)
+checks the command words against the Rust fallback at signed half ties,
+adjacent fractional scales and the device limit. Invalid scales fail even
+for a close command, which has no coordinates to draw.
+
 Hosts reuse dedicated atlas slots and change the upload mark when coverage
 changes. The guest keeps coverage in frame scratch and invalidates old path
 draws on a rebuild. The [image tests](../../crates/inuit/tests/image_href.rs)

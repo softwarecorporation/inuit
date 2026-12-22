@@ -116,7 +116,7 @@ fn command_words_limits_and_device_scale() {
     }
     file[12..16].copy_from_slice(&cases.to_le_bytes());
     println!("{cases} reader cases; native path linked: {linked}");
-    guest::compare("path", std::iter::once(file));
+    guest::compare("path", [file, scale_cases()].into_iter());
 
     for way in [Way::Rust, Way::Built] {
         choose(way);
@@ -150,28 +150,71 @@ fn command_words_limits_and_device_scale() {
     choose(Way::Built);
 }
 
-#[test]
-fn fractional_scales_round_before_checking_the_device_limit() {
+fn scale_cases() -> Vec<u8> {
+    let mut file = b"INUITCG1".to_vec();
+    file.extend(29u32.to_le_bytes());
+    file.extend(0u32.to_le_bytes());
+    let mut cases = 0u32;
+    let mut check = |cmd: C, scale: f32| {
+        choose(Way::Rust);
+        let expected = cmd.scaled(scale);
+        choose(Way::Built);
+        assert_eq!(
+            cmd.scaled(scale),
+            expected,
+            "case {cases}: {cmd:?} × {scale}"
+        );
+        file.extend(f64::from(scale).to_bits().to_le_bytes());
+        for word in cmd
+            .words()
+            .into_iter()
+            .chain([i64::from(expected.is_ok())])
+            .chain(expected.unwrap_or(C::close()).words())
+        {
+            file.extend(word.to_le_bytes());
+        }
+        cases += 1;
+        expected
+    };
     assert_eq!(
-        C::move_to(-8192, 8192).scaled(2.0),
+        check(C::move_to(-8192, 8192), 2.0),
         Ok(C::move_to(-16384, 16384))
     );
     let curve = C::cubic_to([-1, 1], [-2, 2], [-3, 3]);
     assert_eq!(
-        curve.scaled(1.25),
+        check(curve, 1.25),
         Ok(C::cubic_to([-1, 1], [-3, 3], [-4, 4]))
     );
-    assert_eq!(C::line_to(-4, 4).scaled(1.125), Ok(C::line_to(-5, 5)));
+    assert_eq!(check(C::line_to(-4, 4), 1.125), Ok(C::line_to(-5, 5)));
     assert_eq!(
-        C::move_to(-1, 1).scaled(0.5f32.next_down()),
+        check(C::move_to(-1, 1), 0.5f32.next_down()),
         Ok(C::move_to(0, 0))
     );
     let edge = C::move_to(-16384, 16384);
-    assert_eq!(edge.scaled(1.0 + 0.25 / 16384.0), Ok(edge));
-    assert_eq!(edge.scaled(1.0 + 0.5 / 16384.0), Err(Invalid));
-    assert_eq!(C::line_to(8193, 0).scaled(2.0), Err(Invalid));
-    assert_eq!(C::move_to(i64::MIN, 0).scaled(f32::MAX), Err(Invalid));
+    assert_eq!(check(edge, 1.0 + 0.25 / 16384.0), Ok(edge));
+    assert_eq!(check(edge, 1.0 + 0.5 / 16384.0), Err(Invalid));
+    assert_eq!(check(C::line_to(8193, 0), 2.0), Err(Invalid));
+    assert_eq!(
+        check(C::cubic_to([1, 2], [3, 4], [5, -16385]), 1.0),
+        Err(Invalid)
+    );
+    let wide = C::move_to(i64::MIN, i64::MAX);
+    assert_eq!(check(wide, f32::MAX), Err(Invalid));
+    assert_eq!(check(wide, f32::from_bits(1)), Ok(C::move_to(0, 0)));
+    assert_eq!(check(wide, 2.0f32.powi(-64)), Ok(C::move_to(-1, 1)));
+    assert_eq!(check(C::close(), f32::MAX), Ok(C::close()));
     for scale in [0.0, -0.0, -0.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-        assert_eq!(C::close().scaled(scale), Err(Invalid));
+        assert_eq!(check(C::close(), scale), Err(Invalid));
     }
+    for x in (1..=16384).step_by(31) {
+        let cmd = C::quadratic_to([-x, x], [x - 1, 1 - x]);
+        let tie = (x / 2) as f32 + 0.5;
+        let scale = tie / x as f32;
+        for s in [scale.next_down(), scale, scale.next_up(), 1.3] {
+            let _ = check(cmd, s);
+        }
+    }
+    file[12..16].copy_from_slice(&cases.to_le_bytes());
+    println!("{cases} scale cases");
+    file
 }

@@ -62,6 +62,43 @@ fn inuit-path-read(text: Int, len: Int, out: Int, room: Int) -> Int {
   return n;
 }
 
+// At 2^52 the spacing of adjacent doubles is one. Reader coordinates fit
+// directly; for wider public inputs add two exact halves as in number.in.
+fn path-magnitude(word: Int) -> Float {
+  let base = 0x4330000000000000;
+  if word >= 0 && word < 4503599627370496 {
+    return f64_from_bits(base + word) - f64_from_bits(base);
+  }
+  let high = f64_from_bits(base + ((word >> 32) & 0xffffffff)) - f64_from_bits(base);
+  let low = f64_from_bits(base + (word & 0xffffffff)) - f64_from_bits(base);
+  return high * f64_from_bits(0x41f0000000000000) + low;
+}
+
+// The caller widens the scale exactly. Round the magnitude, then restore
+// the sign so both half ties round away from zero. Failure discards cmd.
+fn inuit-path-scale(cmd: Int, bits: Int) -> Int {
+  if bits <= 0 || bits >= 0x7ff0000000000000 { return 0; }
+  let scale = f64_from_bits(bits);
+  let i = 1;
+  while i <= 6 {
+    let word = cmd[i];
+    if word != 0 {
+      let magnitude = word;
+      if word < 0 { magnitude = 0 - word; }
+      let biased = (path-magnitude(magnitude) * scale + f64_from_bits(0x3fe0000000000000)).to_bits();
+      // The biased value is at least 0.5, so the shift is at most 53.
+      let power = biased >> 52;
+      if power > 1037 { return 0; }
+      let rounded = ((biased & 0xfffffffffffff) | (1 << 52)) >> (1075 - power);
+      if rounded > 16384 { return 0; }
+      if word < 0 { rounded = 0 - rounded; }
+      cmd[i] = rounded;
+    }
+    i = i + 1;
+  }
+  return 1;
+}
+
 // Commands have a verb and three pairs of quarter-pixel coordinates. A line
 // takes one pair, a quadratic two, a cubic three. The caller lends four words
 // per flattened edge. No pointer is kept once the call returns.

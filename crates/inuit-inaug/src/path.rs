@@ -29,6 +29,16 @@ impl PathCommand {
     /// ties away from zero. The scale must be positive and finite, and each
     /// rounded coordinate must fit the rasterizer's ±4096 pixel range.
     pub fn scaled(mut self, scale: f32) -> Result<Self, PathReadError> {
+        #[cfg(all(inauguration_path, target_pointer_width = "64"))]
+        if crate::asked() != 1 {
+            unsafe extern "C" {
+                #[link_name = "inuit-path-scale"]
+                fn scale_command(cmd: *mut PathCommand, bits: u64) -> i64;
+            }
+            // SAFETY: the call borrows only the six coordinates of this local copy.
+            let ok = unsafe { scale_command(&mut self, f64::from(scale).to_bits()) };
+            return (ok == 1).then_some(self).ok_or(PathReadError::Invalid);
+        }
         if !scale.is_finite() || scale <= 0.0 {
             return Err(PathReadError::Invalid);
         }

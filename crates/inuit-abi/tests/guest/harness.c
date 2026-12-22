@@ -162,7 +162,7 @@ static const char *functions[] = {
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
     "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance",
     "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink", "inuit-spring-sqrt",
-    "inuit-scene-offscreen", "inuit-path-mask", "inuit-path-read"
+    "inuit-scene-offscreen", "inuit-path-mask", "inuit-path-read", "inuit-path-scale"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -1531,6 +1531,26 @@ static int path_read_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+enum { PATH_SCALE = 29 };
+static int path_scale_cases(Span object, Span cases, uint32_t count) {
+    Word (*scale)(Word *, Word) = load(object, functions[PATH_SCALE]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word bits, expected, cmd[9] = {UINT64_MAX};
+        cmd[8] = UINT64_MAX;
+        memcpy(&bits, take(&cases, sizeof bits), sizeof bits);
+        memcpy(cmd + 1, take(&cases, 7 * sizeof(Word)), 7 * sizeof(Word));
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        Bytes words = take(&cases, 7 * sizeof(Word));
+        Word result = scale(cmd + 1, bits);
+        if (cmd[0] != UINT64_MAX || cmd[8] != UINT64_MAX) fail("path scale overrun");
+        if (result != expected || (expected && memcmp(cmd + 1, words, 7 * sizeof(Word)))) ++differed;
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, PATH_SCALE, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1561,6 +1581,7 @@ int main(int argc, char **argv) {
     if (kind == VIEWPORT) return viewport_cases(read_file(argv[1]), cases, count);
     if (kind == PATH_MASK) return path_cases(read_file(argv[1]), cases, count);
     if (kind == PATH_READ) return path_read_cases(read_file(argv[1]), cases, count);
+    if (kind == PATH_SCALE) return path_scale_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
