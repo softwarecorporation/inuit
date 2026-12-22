@@ -596,7 +596,10 @@ The guest and desktop read those same ordered classes. As in the Crepus
 runtime's `styler.rs`, `grid-cols-N` and `grid-rows-N` name equal flexible
 tracks. `col-` and `row-` take `span-N`, `span-full`, `start` and `end`
 with signed line numbers or `auto`. Negative lines count from the explicit
-grid's end. A span includes the gaps inside it.
+grid's end. A span includes the gaps inside it. In a bracketed list like
+`grid-cols-[80px_auto_2fr_1fr]`, fixed tracks scale once, auto tracks take
+content and the fractions share the remainder. Lists use underscores for
+spaces. Named lines, `repeat()` and `minmax()` are outside this subset.
 
 For each grid probe or placement, layout borrows 16 bytes per child for two
 half-open line ranges and 8 bytes per column and row for position and size,
@@ -606,6 +609,8 @@ first, then cells tied to rows, then a forward cursor fills holes ahead of
 it in row order. Extra tracks size to content. Layout resolves columns before
 measuring wrapped text for row heights. All tables live in the caller's
 `Scratch` until reset. A short buffer returns `Full { needed }`.
+
+For [200 cells in 12 columns](../../crates/inuit/tests/grid.rs) at 600 × 400, the tables cost 3,432 bytes per pass. The freestanding x86_64 release payload under Rosetta used 479,528 scratch bytes for the whole uncached `inuit_export_scene` call and took 527 µs (median of five 301-call medians, range 501–557 µs, all 200 rectangles checked each time).
 
 ## One interface over Metal, Vulkan and the processor
 

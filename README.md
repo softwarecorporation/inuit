@@ -219,6 +219,29 @@ inline event functions, arithmetic, string escapes, entities and general CSS.
 The reader reports a line and column. Run `sh crates/inuit-crepus/tests/cli-react.sh target/debug/inuit`
 to compare both trees and PNGs with the paired Crepus templates.
 
+## Grid
+
+[Grid.inui](examples/grid/Grid.inui) lays seven tiles in four columns and
+three rows. Render it with `inuit render examples/grid/Grid.inui --width 376 --height 296 --snap grid.png`.
+
+```text
+div grid grid-cols-3 grid-rows-2 gap-x-2 gap-y-3
+  div col-span-2 bg-[#ff795e]
+  div row-span-2 bg-[#61c6ae]
+  div col-span-2 bg-[#759dfa]
+```
+
+`grid-cols-3` divides the width left after gaps into three equal tracks.
+`grid-cols-[80px_auto_2fr_1fr]` gives the first track 80 points, sizes the
+second to content and divides the rest two to one. `grid-rows-` takes the
+same forms. Without a row count, content sets the row heights.
+
+Use `col-span-2 col-start-3` for two columns starting at line 3, or
+`col-span-full` for all explicit columns. `col-end--1` ends at the last
+explicit line. Rows use `row-` instead of `col-`. Lines start at 1. Set
+either end to `auto` to let placement choose it. Cells without a position
+fill the next free space in row order, skipping occupied spans.
+
 ## Design
 
 Inuit is a line of small crates, and one shape passes through all of them.

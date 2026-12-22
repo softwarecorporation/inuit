@@ -1,0 +1,8 @@
+div grid grid-cols-4 grid-rows-3 gap-x-2 gap-y-3 w-[376px] h-[296px] p-4 bg-[#182437]
+  div col-span-2 row-span-2 rounded-[28px] bg-[#ff795e]
+  div rounded-full bg-[#ffce55]
+  div row-span-2 rounded-full bg-[#61c6ae]
+  div rounded-[16px] bg-[#fff1d6]
+  div rounded-full bg-[#61c6ae]
+  div col-span-2 rounded-[16px] bg-[#759dfa]
+  div rounded-[16px] bg-[#ffce55]

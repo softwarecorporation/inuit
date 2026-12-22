@@ -1,0 +1,458 @@
+//! Grid lines are zero based here. Line zero is the explicit grid's start,
+//! even when a negative placement creates implicit tracks before it.
+use super::*;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Template<'a> {
+    count: i32,
+    list: Option<&'a str>,
+}
+
+fn positive(s: &str) -> Option<i32> {
+    s.parse::<u16>().ok().filter(|&n| n != 0).map(i32::from)
+}
+
+impl<'a> Template<'a> {
+    fn parse(value: &'a str) -> Option<Self> {
+        if let Some(count) = positive(value) {
+            return Some(Self { count, list: None });
+        }
+        let list = value.strip_prefix('[')?.strip_suffix(']')?;
+        let mut count = 0u16;
+        for token in list.split('_') {
+            Track::parse(token, 1.0)?;
+            count = count.checked_add(1)?;
+        }
+        Some(Self {
+            count: count.into(),
+            list: Some(list),
+        })
+    }
+}
+
+pub(super) fn template<'a>(node: &Node<'a>) -> Option<(Template<'a>, Template<'a>)> {
+    let mut grid = false;
+    let mut cols = Template::default();
+    let mut rows = Template::default();
+    for class in node.classes.iter().filter_map(|c| c.str()) {
+        match class {
+            "grid" => grid = true,
+            "flex" | "block" => grid = false,
+            _ => {
+                if let Some(t) = class.strip_prefix("grid-cols-").and_then(Template::parse) {
+                    cols = t;
+                } else if let Some(t) = class.strip_prefix("grid-rows-").and_then(Template::parse) {
+                    rows = t;
+                }
+            }
+        }
+    }
+    grid.then_some((cols, rows))
+}
+
+const AUTO: i32 = i32::MIN;
+
+#[derive(Clone, Copy, Default)]
+struct Lines {
+    start: i32,
+    span: i32,
+}
+
+impl Lines {
+    fn read(node: &Node<'_>, prefix: &str, count: i32) -> Self {
+        let (mut start, mut end) = (None, None);
+        let (mut start_span, mut end_span) = (1, 1);
+        for class in node.classes.iter().filter_map(|c| c.str()?.strip_prefix(prefix)) {
+            let Some((key, value)) = class.split_once('-') else {
+                continue;
+            };
+            match key {
+                "span" if value == "full" => {
+                    start = Some(0);
+                    end = Some(count);
+                    (start_span, end_span) = (1, 1);
+                }
+                "span" => {
+                    if let Some(n) = positive(value) {
+                        (start_span, end_span) = (n, n);
+                        start = None;
+                        end = None;
+                    }
+                }
+                "start" | "end" => {
+                    let line = match value {
+                        "auto" => None,
+                        _ => {
+                            let Ok(n) = value.parse::<i16>() else { continue };
+                            if n == 0 {
+                                continue;
+                            }
+                            Some(if n > 0 {
+                                i32::from(n) - 1
+                            } else {
+                                count + 1 + i32::from(n)
+                            })
+                        }
+                    };
+                    if key == "start" {
+                        (start, start_span) = (line, 1);
+                    } else {
+                        (end, end_span) = (line, 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        match (start, end) {
+            (Some(a), Some(b)) => Self {
+                start: a.min(b),
+                span: (a - b).abs().max(1),
+            },
+            (Some(a), _) => Self {
+                start: a,
+                span: end_span,
+            },
+            (_, Some(b)) => Self {
+                start: b - start_span,
+                span: start_span,
+            },
+            _ => Self {
+                start: AUTO,
+                span: start_span.max(end_span),
+            },
+        }
+    }
+
+    fn end(self) -> i32 {
+        self.start.saturating_add(self.span)
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        self.start < other.end() && other.start < self.end()
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Area {
+    col: Lines,
+    row: Lines,
+}
+
+fn collision(areas: &[Area], candidate: Area) -> Option<Area> {
+    areas
+        .iter()
+        .copied()
+        .find(|a| a.col.overlaps(candidate.col) && a.row.overlaps(candidate.row))
+}
+
+// Unplaced ranges start at AUTO, outside every possible signed Crepus line.
+// A collision skips directly to the far edge of the occupying range.
+fn place(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
+    let first = |s: Lines| if s.start == AUTO { 0 } else { s.start };
+    let left = areas.iter().map(|a| first(a.col)).min().unwrap_or(0).min(0);
+    let top = areas.iter().map(|a| first(a.row)).min().unwrap_or(0).min(0);
+    let too_many = Full { needed: usize::MAX };
+    for i in 0..areas.len() {
+        let Some(mut a) = areas.get(i).copied() else { continue };
+        if a.row.start == AUTO || a.col.start != AUTO {
+            continue;
+        }
+        a.col.start = left;
+        while let Some(other) = collision(areas, a) {
+            a.col.start = other.col.end();
+            a.col.start.checked_add(a.col.span).ok_or(too_many)?;
+        }
+        if let Some(slot) = areas.get_mut(i) {
+            *slot = a;
+        }
+    }
+    let mut right = cols;
+    let mut occupied_ahead = false;
+    for a in areas.iter() {
+        right = right.max(if a.col.start == AUTO {
+            left + a.col.span
+        } else {
+            a.col.end()
+        });
+        occupied_ahead |= a.row.start != AUTO || a.row.span > 1 || a.col.start != AUTO;
+    }
+    let (mut x, mut y) = (left, top);
+    let mut bottom = rows;
+    for i in 0..areas.len() {
+        let Some(mut a) = areas.get(i).copied() else { continue };
+        if a.row.start == AUTO {
+            if a.col.start != AUTO {
+                if a.col.start < x {
+                    y = y.checked_add(1).ok_or(too_many)?;
+                }
+                x = a.col.start;
+                a.row.start = y;
+                while let Some(other) = collision(areas, a) {
+                    a.row.start = other.row.end();
+                    a.row.start.checked_add(a.row.span).ok_or(too_many)?;
+                }
+                y = a.row.start;
+            } else {
+                loop {
+                    if x > right - a.col.span {
+                        x = left;
+                        y = y.checked_add(1).ok_or(too_many)?;
+                    }
+                    a.col.start = x;
+                    a.row.start = y;
+                    // With only auto cells one row tall, the cursor has left
+                    // every occupied range behind. A long list stays linear.
+                    if !occupied_ahead {
+                        break;
+                    }
+                    let Some(other) = collision(areas, a) else { break };
+                    if other.col.start == left && other.col.end() == right {
+                        x = left;
+                        y = other.row.end();
+                    } else {
+                        x = other.col.end();
+                    }
+                }
+                x = a.col.end();
+            }
+            if let Some(slot) = areas.get_mut(i) {
+                *slot = a;
+            }
+        }
+        bottom = bottom.max(a.row.start.checked_add(a.row.span).ok_or(too_many)?);
+    }
+    Ok(Area {
+        col: Lines {
+            start: left,
+            span: right.checked_sub(left).ok_or(too_many)?,
+        },
+        row: Lines {
+            start: top,
+            span: bottom.checked_sub(top).ok_or(too_many)?,
+        },
+    })
+}
+
+// During sizing the second word is a fraction weight, zero for pixels and
+// negative for auto. Once sizes are settled it holds the track's offset.
+#[derive(Clone, Copy)]
+struct Track {
+    size: f32,
+    weight: f32,
+}
+
+impl Track {
+    const AUTO: Self = Self { size: 0., weight: -1. };
+
+    fn parse(token: &str, scale: f32) -> Option<Self> {
+        if token == "auto" {
+            return Some(Self::AUTO);
+        }
+        if let Some(fr) = token.strip_suffix("fr") {
+            let weight = fr.parse::<f32>().ok()?;
+            return (weight.is_finite() && weight > 0.).then_some(Self { size: 0., weight });
+        }
+        let size = token.strip_suffix("px")?.parse::<f32>().ok()? * scale;
+        (size.is_finite() && size >= 0.).then_some(Self { size, weight: 0. })
+    }
+}
+
+struct Tracks<'a> {
+    items: &'a mut [Track],
+    start: i32,
+    gap: f32,
+}
+
+impl<'a> Tracks<'a> {
+    fn new(t: Template<'_>, bounds: Lines, gap: f32, scale: f32, scratch: &mut Scratch<'a>) -> Result<Self, Full> {
+        let items = scratch.filled(bounds.span as usize, Track::AUTO)?;
+        let explicit = items.iter_mut().skip((-bounds.start) as usize).take(t.count as usize);
+        if let Some(list) = t.list {
+            for (item, token) in explicit.zip(list.split('_')) {
+                *item = Track::parse(token, scale).unwrap_or(Track::AUTO);
+            }
+        } else {
+            for item in explicit {
+                item.weight = 1.;
+            }
+        }
+        Ok(Self {
+            items,
+            start: bounds.start,
+            gap,
+        })
+    }
+
+    fn range(&self, lines: Lines) -> core::ops::Range<usize> {
+        (lines.start - self.start) as usize..(lines.end() - self.start) as usize
+    }
+
+    fn contribute(&mut self, lines: Lines, size: f32) {
+        let range = self.range(lines);
+        let Some(items) = self.items.get_mut(range) else { return };
+        let room = (size - gaps(items.len()) * self.gap).max(0.);
+        let weight: f32 = items.iter().map(|t| t.weight.max(0.)).sum();
+        let autos = items.iter().filter(|t| t.weight < 0.).count();
+        let used: f32 = items.iter().filter(|t| t.weight <= 0.).map(|t| t.size).sum();
+        let extra = (room - used).max(0.);
+        for t in items {
+            if t.weight > 0. {
+                t.size = t.size.max(extra * t.weight / weight);
+            } else if weight == 0. && t.weight < 0. {
+                t.size += extra / autos as f32;
+            }
+        }
+    }
+
+    fn resolve(&mut self, fixed: Option<f32>, limit: Option<f32>, wrap: bool) -> f32 {
+        let mut rigid = gaps(self.items.len()) * self.gap;
+        let (mut auto, mut count, mut weight, mut unit) = (0., 0usize, 0., 0f32);
+        for t in self.items.iter() {
+            if t.weight > 0. {
+                weight += t.weight;
+                unit = unit.max(t.size / t.weight);
+            } else if t.weight < 0. {
+                auto += t.size;
+                count += 1;
+            } else {
+                rigid += t.size;
+            }
+        }
+        let natural = rigid + auto + unit * weight;
+        let room = (fixed.unwrap_or_else(|| natural.min(limit.unwrap_or(natural))) - rigid).max(0.);
+        let mut offset = 0.;
+        for t in self.items.iter_mut() {
+            if t.weight > 0. {
+                t.size = (room - auto).max(0.) * t.weight / weight;
+            } else if t.weight < 0. {
+                if auto > room && wrap {
+                    t.size *= room / auto;
+                } else if weight == 0. {
+                    t.size += (room - auto).max(0.) / count as f32;
+                }
+            }
+            t.weight = offset;
+            offset += t.size + self.gap;
+        }
+        (offset - self.gap).max(0.)
+    }
+
+    fn area(&self, lines: Lines) -> (f32, f32) {
+        let items = self.items.get(self.range(lines)).unwrap_or_default();
+        match (items.first(), items.last()) {
+            (Some(a), Some(b)) => (a.weight, b.weight - a.weight + b.size),
+            _ => (0., 0.),
+        }
+    }
+}
+
+fn offered(size: Size, room: f32) -> Constraint {
+    match size {
+        Size::Points(n) => Constraint::Fixed(n),
+        Size::Fit => Constraint::AtMost(room.max(0.)),
+        _ => Constraint::Fixed(room.max(0.)),
+    }
+}
+
+impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
+    pub(super) fn grid(
+        &mut self,
+        node: &Node<'p>,
+        index: u32,
+        template: (Template<'_>, Template<'_>),
+        fixed: (Option<f32>, Option<f32>),
+        limit: (Option<f32>, Option<f32>),
+        gap: (f32, f32),
+        x: f32,
+        y: f32,
+        clip: Option<Rect>,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<(f32, f32), Full> {
+        let areas = scratch.filled(node.children().len(), Area::default())?;
+        for (i, a) in node.children().zip(areas.iter_mut()) {
+            let Some(child) = self.node(i) else { continue };
+            a.col = Lines::read(child, "col-", template.0.count);
+            a.row = Lines::read(child, "row-", template.1.count);
+        }
+        let bounds = place(areas, template.0.count, template.1.count)?;
+        let mut cols = Tracks::new(template.0, bounds.col, gap.0, self.screen.scale, scratch)?;
+        let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, scratch)?;
+        let cells = node.children().zip(areas.iter());
+        if fixed.0.is_none() || cols.items.iter().any(|t| t.weight < 0.) {
+            for (i, a) in cells
+                .clone()
+                .filter(|(_, a)| a.col.span == 1)
+                .chain(cells.clone().filter(|(_, a)| a.col.span > 1))
+            {
+                let Some(child) = self.node(i) else { continue };
+                let width = match child.style.width {
+                    Size::Points(n) => n,
+                    _ => self.measure(i, Constraint::Content, Constraint::Content, scratch)?.0,
+                };
+                cols.contribute(a.col, width + child.style.margin.horizontal());
+            }
+        }
+        let w = cols.resolve(fixed.0, limit.0, true);
+        let width = |child: &Node<'_>, a: &Area| {
+            offered(child.style.width, cols.area(a.col).1 - child.style.margin.horizontal())
+        };
+        if fixed.1.is_none() || rows.items.iter().any(|t| t.weight < 0.) {
+            for (i, a) in cells
+                .clone()
+                .filter(|(_, a)| a.row.span == 1)
+                .chain(cells.clone().filter(|(_, a)| a.row.span > 1))
+            {
+                let Some(child) = self.node(i) else { continue };
+                let height = match child.style.height {
+                    Size::Points(n) => n,
+                    _ => self.measure(i, width(child, a), Constraint::Content, scratch)?.1,
+                };
+                rows.contribute(a.row, height + child.style.margin.vertical());
+            }
+        }
+        let h = rows.resolve(fixed.1, limit.1, false);
+        let pad = inset(&node.style);
+        let size = (
+            sized(node.style.width, fixed.0, limit.0, w) + pad.horizontal(),
+            sized(node.style.height, fixed.1, limit.1, h) + pad.vertical(),
+        );
+        if self.measuring {
+            return Ok(size);
+        }
+        if !node.style.clip && (w + pad.horizontal() > size.0 + 0.5 || h + pad.vertical() > size.1 + 0.5) {
+            self.warn(index, WarningKind::Overflows, scratch)?;
+        }
+        let clip = if node.style.clip {
+            clipped_through(clip, Rect::new(x, y, size.0, size.1))
+        } else {
+            clip
+        };
+        let scroll = if matches!(node.kind, Kind::Scroll | Kind::List) {
+            let max = (h - size.1 + pad.vertical()).max(0.);
+            let scroll = clamp(node.scroll, 0., max);
+            if let Some(entry) = self.nodes.get_mut(index as usize) {
+                entry.scroll = scroll;
+                entry.scroll_max = max;
+            }
+            scroll
+        } else {
+            0.
+        };
+        for (i, a) in cells {
+            let Some(child) = self.node(i) else { continue };
+            let margin = child.style.margin;
+            let (dy, room) = rows.area(a.row);
+            let height = offered(child.style.height, room - margin.vertical());
+            self.place(
+                i,
+                width(child, a),
+                height,
+                x + pad.left + cols.area(a.col).0 + margin.left,
+                y + pad.top + dy + margin.top - scroll,
+                clip,
+                scratch,
+            )?;
+        }
+        Ok(size)
+    }
+}

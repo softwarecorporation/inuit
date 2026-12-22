@@ -2,7 +2,7 @@
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 79 | 24 | 39 | 0 |
+| Inuit | 80 | 24 | 38 | 0 |
 | [Rune](../research/rune.md?plain=1#L1) | 19 | 4 | 4 | 115 |
 | [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 115 |
 | [GPUI](../research/gpui.md?plain=1#L3) | 18 | 11 | 3 | 110 |
@@ -199,7 +199,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="L1"></a>L1 · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | [S](../research/rune.md?plain=1#L118) | [P](../research/masonry.md?plain=1#L143) | [S](../research/gpui.md?plain=1#L132) | ? | [P](../research/fabric.md?plain=1#L48) | [S](../research/halcyon.md?plain=1#L230) | [P](../research/vercel-native.md?plain=1#L115) | ? |
-| <a id="L2"></a>L2 · Grid tracks and spanning cells | [M](../../crates/inuit-layout/src/lib.rs#L758) | [S](../research/rune.md?plain=1#L118) | ? | [S](../research/gpui.md?plain=1#L132) | ? | ? | [M](../research/halcyon.md?plain=1#L239) | [P](../research/vercel-native.md?plain=1#L115) | ? |
+| <a id="L2"></a>L2 · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [S](../research/rune.md?plain=1#L118) | ? | [S](../research/gpui.md?plain=1#L132) | ? | ? | [M](../research/halcyon.md?plain=1#L239) | [P](../research/vercel-native.md?plain=1#L115) | ? |
 | <a id="L3"></a>L3 · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [S](../research/rune.md?plain=1#L112) | [S](../research/masonry.md?plain=1#L103) | [S](../research/gpui.md?plain=1#L112) | [S](../research/gpui.md?plain=1#L208) | [S](../research/fabric.md?plain=1#L68) | [S](../research/halcyon.md?plain=1#L201) | [S](../research/vercel-native.md?plain=1#L107) | [M](../research/vercel-ui.md?plain=1#L54) |
 | <a id="L4"></a>L4 · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | ? | ? | ? | [S](../research/gpui.md?plain=1#L210) | ? | ? | ? | ? |
 | <a id="L5"></a>L5 · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L130) | [P](../research/halcyon.md?plain=1#L126) | [P](../research/vercel-native.md?plain=1#L115) | ? |
@@ -217,7 +217,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [L1](#L1) · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | [P](../research/clay.md?plain=1#L73) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L305) | [S](../research/supporting-crates-toolkits.md?plain=1#L385) | ? | ? |
-| [L2](#L2) · Grid tracks and spanning cells | [M](../../crates/inuit-layout/src/lib.rs#L758) | [M](../research/clay.md?plain=1#L80) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L305) | ? | ? | ? |
+| [L2](#L2) · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [M](../research/clay.md?plain=1#L80) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L305) | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [P](../research/clay.md?plain=1#L111) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | [S](../research/supporting-crates-toolkits.md?plain=1#L467) | ? |
 | [L5](#L5) · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | [S](../research/clay.md?plain=1#L121) | ? | ? | ? | ? | ? |
 | [L7](#L7) · Intersect nested rectangular clips | [S](../../crates/inuit-layout/src/lib.rs#L989) | [P](../research/clay.md?plain=1#L40) | ? | ? | ? | ? | ? |
@@ -233,7 +233,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | Capability | Inuit | wgpu | AccessKit | Taffy | Parley | Fontique | HarfBuzz | HarfRust |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [L1](#L1) · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
-| [L2](#L2) · Grid tracks and spanning cells | [M](../../crates/inuit-layout/src/lib.rs#L758) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
+| [L2](#L2) · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | ? | ? | [M](../research/supporting-crates-toolkits.md?plain=1#L107) | [S](../research/supporting-crates-toolkits.md?plain=1#L161) | [M](../research/supporting-crates-toolkits.md?plain=1#L253) | ? | ? |
 | [L4](#L4) · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L161) | ? | ? | ? |
 | [L9](#L9) · Retain subtree measurements | [S](../../crates/inuit-layout/src/lib.rs#L202) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L90) | ? | ? | ? | ? |
@@ -247,7 +247,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | Capability | Inuit | Core Animation | Scenic / Flatland | Chromium cc / Viz | Smithay | wlroots | DRM / KMS | Wayland |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [L1](#L1) · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | [M](../research/core-animation.md?plain=1#L129) | ? | ? | ? | ? | ? | ? |
-| [L2](#L2) · Grid tracks and spanning cells | [M](../../crates/inuit-layout/src/lib.rs#L758) | [M](../research/core-animation.md?plain=1#L129) | ? | ? | ? | ? | ? | ? |
+| [L2](#L2) · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [M](../research/core-animation.md?plain=1#L129) | ? | ? | ? | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | ? | [M](../research/fuchsia-flatland.md?plain=1#L100) | [M](../research/chromium-viz.md?plain=1#L113) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | ? |
 | [L5](#L5) · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | [S](../research/chromium-viz.md?plain=1#L134) | ? | ? | ? | ? |
 | [L7](#L7) · Intersect nested rectangular clips | [S](../../crates/inuit-layout/src/lib.rs#L989) | ? | [S](../research/fuchsia-flatland.md?plain=1#L37) | ? | ? | ? | ? | ? |
@@ -665,7 +665,7 @@ Items 1–6 address the [desktop, phone and guest milestones](architecture.md#th
 | 30. Inline runs [F14](#F14) | [Nested weight, family and color](../../examples/inline/paragraph.inui) share a baseline per line. [Tests](../../crates/inuit/tests/inline.rs) check wrapped bounds and disjoint selections. [Space draws the parts in source order](../../crates/inuit-abi/tests/cache.rs#L7). | [Parley](../research/supporting-crates-toolkits.md?plain=1#L161) |
 | 31. Adaptive classes [F43](#F43) | Pin the supported variant vocabulary first. Change width and theme independently, then verify precedence with hover and disabled states. | [Native themes](../research/vercel-native.md?plain=1#L123), [class resolution](../../crates/inuit-crepus/src/inuit.rs#L303) |
 | 32. Vector paths [D3](#D3) | Fill holes under both winding rules and stroke curves with joins and caps at multiple scales. | [Impeller](../research/impeller.md?plain=1#L94), [Vello](../research/vello-sparse-strips.md?plain=1#L83) |
-| 33. Grid [L2](#L2) | Resolve fixed and flexible tracks, spanning cells and intrinsic text widths at narrow and wide sizes. | [Taffy](../research/supporting-crates-toolkits.md?plain=1#L79) |
+| 33. Grid [L2](#L2) | [Fixed and flexible tracks and spans](../../crates/inuit/tests/grid.rs) draw with directional gaps. [Content tracks](../../crates/inuit-layout/tests/layout.rs) wrap like standalone text at the resolved width. | [Grid subset](architecture.md#grid-tracks-and-placement) |
 | 34. Node motion [N2](#N2) [N3](#N3) | Retarget by identity at predicted display time, preserve velocity through missed frames and hit the sampled position. | [Rune and Core Animation](../research/animation.md?plain=1#L21) |
 | 35. Display feedback [W12](#W12) | Track submit, release and display separately. Record dropped frames and unknown timing without inventing a timestamp. | [Presentation](../research/presentation.md?plain=1#L49) |
 | 36. Window damage [D17](#D17) | Extend retained damage to the other presenters. Repair every change missed by a returned buffer. Match a full redraw after resize and a moved translucent label. | [WebRender](../research/webrender.md?plain=1#L134) |

@@ -20,6 +20,60 @@ fn laid(ir: &str, context: &str, width: f32, height: f32) -> Laid {
     (screen, layout)
 }
 
+#[test]
+fn grid_reserves_later_cells_before_placing_rows_and_auto_spans() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-4","grid-cols-0","grid-rows-3","gap-x-1","gap-y-2"]},
+        "children":[
+          {"kind":"spacer","style":{"classes":["col-span-2","col-span-0"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1","row-start-0"]}},
+          {"kind":"spacer","style":{"classes":["col-start--3","col-end--1","row-span-2","row-start-1"]}},
+          {"kind":"spacer","style":{"classes":["col-span-full","row-start-2","row-start-auto"]}}
+        ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 172., 106.);
+    let rect = |i: usize| {
+        let r = layout.nodes[i].rect;
+        (r.x, r.y, r.w, r.h)
+    };
+    assert_eq!(rect(2), (0., 38., 84., 30.));
+    assert_eq!(rect(3), (0., 0., 40., 30.));
+    assert_eq!(rect(4), (88., 0., 84., 68.));
+    assert_eq!(rect(5), (0., 76., 172., 30.));
+}
+
+#[test]
+fn grid_measures_content_rows_at_the_final_column_width() {
+    let text = r#"{"kind":"text","content":"The long journey home across the frozen sea","style":{"fontSize":16}}"#;
+    let grid = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column",
+        "style":{{"classes":["grid","grid-cols-[32px_auto]","gap-x-2","gap-y-1"]}},
+        "children":[{{"kind":"spacer"}},{text},{{"kind":"spacer","style":{{"height":14}}}}]}}]}}"#);
+    let plain = format!(r#"{{"version":7,"root":[{text}]}}"#);
+    for width in [89., 151.] {
+        let (_, reference) = laid(&plain, "{}", width, 300.);
+        let expected = reference.nodes[1].text.unwrap();
+        assert!(expected.lines > 1);
+        let (_, layout) = laid(&grid, "{}", width + 40., expected.height + 18.);
+        let cell = layout.nodes[3];
+        let actual = cell.text.unwrap();
+        assert_eq!((cell.rect.x, cell.rect.w), (40., width));
+        assert_eq!(actual.lines, expected.lines);
+        assert_eq!(actual.glyphs, expected.glyphs);
+        assert!((layout.nodes[4].rect.y - expected.height - 4.).abs() < 0.01);
+    }
+}
+
+#[test]
+fn grid_reports_the_track_loan_instead_of_truncating_the_template() {
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-65535"]},"children":[{"kind":"spacer"}]}]}"#;
+    let face = Face::new(include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf"), 0, 400).unwrap();
+    let mut memory = vec![0; 64 * 1024];
+    let mut scratch = Scratch::new(&mut memory);
+    let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
+    let full = layout(&screen, 100., 50., &mut SingleFace(&face), &mut scratch).err().unwrap();
+    assert!(full.needed >= 65535 * 8);
+}
+
 const KEYCAP: &str = r##"{"version":7,"root":[{"kind":"if","condition":"selected","thenChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#e4e4e7","cornerRadius":4.0},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#18181b"}}]}],"elseChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#414147","cornerRadius":4.0},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#ededf0"}}]}]}]}"##;
 
 #[test]

@@ -49,6 +49,8 @@ use inuit_core::edit::boundary;
 use inuit_core::math::Rect;
 use inuit_text::{Cell, TextLayout, TextMeasurer};
 
+mod grid;
+
 /// A size the caller has fixed, or one the content decides.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Constraint {
@@ -1011,6 +1013,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // left it to its content.
         let stack_w = width.map(|value| (value - padding.horizontal()).max(0.0));
         let stack_h = height.map(|value| (value - padding.vertical()).max(0.0));
+        if let Some(template) = grid::template(node) {
+            return self.grid(node, index, template, (stack_w, stack_h), (inner_w, inner_h),
+                spacing, x, y, clip, scratch);
+        }
         let (inner_main, inner_cross) = if row { (inner_w, inner_h) } else { (inner_h, inner_w) };
         let (stack_main, stack_cross) = if row { (stack_w, stack_h) } else { (stack_h, stack_w) };
         let children = node.children();

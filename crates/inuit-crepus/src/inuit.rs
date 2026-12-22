@@ -228,8 +228,8 @@ impl Lower {
                 Ok(vec![value])
             }
             "input" | "textfield" | "textinput" | "textarea" => Ok(vec![self.field(tag, element, &classes, &known)?]),
-            "spacer" => Ok(vec![json!({ "kind": "spacer" })]),
-            "divider" => Ok(vec![json!({ "kind": "divider", "axis": "column" })]),
+            "spacer" => Ok(vec![grid_item(json!({ "kind": "spacer" }), element)]),
+            "divider" => Ok(vec![grid_item(json!({ "kind": "divider", "axis": "column" }), element)]),
             "div" | "view" | "group" | "hstack" | "vstack" | "section" | "list" | "scroll" => {
                 let mut children = self.nodes(&element.children)?;
                 // A plain container takes the direction and the alignment its
@@ -586,6 +586,18 @@ fn accessibility(element: &Element, node: &mut Value) {
             node["style"][key] = value;
         }
     }
+}
+
+// Native retains style.classes for boxes and text. These two leaf kinds
+// otherwise have no style, but can still reserve a range of grid cells.
+fn grid_item(mut node: Value, element: &Element) -> Value {
+    let placement: Vec<_> = element.classes.iter()
+        .filter(|c| c.starts_with("col-") || c.starts_with("row-"))
+        .collect();
+    if !placement.is_empty() {
+        node["style"] = json!({ "classes": placement });
+    }
+    node
 }
 
 fn bound_size(class: &str) -> Option<(&str, &str)> {
