@@ -13,6 +13,13 @@
 
 use std::path::{Path, PathBuf};
 
+/// A renderer of Metal, where the target has Metal.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+type Metal = inuit_gpu::metal::Renderer;
+/// Nothing to draw with on a target that has no Metal.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+type Metal = ();
+
 /// Every `.inui` file under `folder`, in order, each with the first file of
 /// context that lies beside it, or with an empty context.
 fn screens(folder: &Path, found: &mut Vec<(PathBuf, Vec<u8>)>) {
@@ -78,7 +85,7 @@ fn words(record: &inuit_scene::DrawRecord) -> [u32; 16] {
 /// Inauguration or through the Rust as `rust` says.
 fn draw(
     host: &mut inuit::Host,
-    metal: Option<&inuit_gpu::metal::Renderer>,
+    metal: Option<&Metal>,
     screen: &Path,
     context: &[u8],
     size: (u32, u32),
@@ -105,10 +112,18 @@ fn draw(
         records: frame.records.iter().map(words).collect(),
         pixels: inuit::software(&frame),
         metal: metal.map(|renderer| {
-            renderer
-                .render(&source, size.0, size.1)
-                .expect("Metal draws the frame")
-                .pixels
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            {
+                renderer
+                    .render(&source, size.0, size.1)
+                    .expect("Metal draws the frame")
+                    .pixels
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            {
+                let _ = (renderer, &source, size);
+                Vec::new()
+            }
         }),
     })
 }
@@ -129,7 +144,9 @@ fn screens_drawn_through_inauguration_and_through_rust_are_the_same() {
         host.add_fallback(data, index)
             .expect("a fallback font is read");
     }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     let metal = inuit_gpu::metal::Renderer::new();
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     let metal = match &metal {
         Ok(renderer) => Some(renderer),
         Err(error) => {
@@ -137,6 +154,9 @@ fn screens_drawn_through_inauguration_and_through_rust_are_the_same() {
             None
         }
     };
+    // A target without Metal compares the software path alone.
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    let metal: Option<&Metal> = None;
     let mut found = Vec::new();
     screens(&root.join("examples"), &mut found);
     assert!(
