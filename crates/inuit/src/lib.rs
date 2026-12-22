@@ -190,6 +190,11 @@ fn retained_bytes<T>(items: &Vec<T>) -> usize {
 }
 
 impl Shaping {
+    fn matches(&self, text: &str, style: &Style) -> bool {
+        self.px.to_bits() == style.font_size.to_bits() && self.bucket == style.font_weight && self.family == style.family
+            && self.axes == style.axes && self.spacing == style.letter_spacing && self.text == text
+    }
+
     /// The bytes this shaping takes with its text and its lines.
     fn bytes(&self) -> usize {
         self.text.capacity() + retained_bytes(&self.runs.clusters) + retained_bytes(&self.runs.glyphs) + self.lines_bytes()
@@ -245,10 +250,7 @@ impl Shapings {
             self.slots.resize_with(SHAPINGS, || None);
             self.bytes = retained_bytes(&self.slots);
         }
-        let same = self.slots[slot].as_ref().is_some_and(|shaping| {
-            shaping.px.to_bits() == px.to_bits() && shaping.bucket == bucket && shaping.family == family
-                && shaping.axes == axes && shaping.spacing == spacing && shaping.text == text
-        });
+        let same = self.slots[slot].as_ref().is_some_and(|shaping| shaping.matches(text, style));
         if !same {
             let made = Shaping { text: text.to_owned(), px, bucket, family, axes, spacing, runs: shape(), lines: Vec::new() };
             let bytes = made.bytes();
@@ -265,6 +267,14 @@ impl Shapings {
             self.slots[slot] = Some(made);
         }
         Ok(self.slots[slot].as_mut().expect("the shaping was found or kept"))
+    }
+
+    fn forget(&mut self, text: &str, style: &Style) {
+        let slot = Self::slot(text, style.font_size, style.font_weight, style.family);
+        if let Some(entry) = self.slots.get_mut(slot)
+            && let Some(old) = entry.take_if(|s| s.matches(text, style)) {
+            self.bytes -= old.bytes();
+        }
     }
 
     /// Notes that the lines kept grew by `bytes`, or shrank when it is below
@@ -883,7 +893,7 @@ impl Retained {
         }
     }
 
-    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32, rebound: bool) {
+    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32, rebound: bool, shaped: &mut Shapings) {
         let viewport = (width, height, screen.scale);
         let count = screen.nodes.len();
         if self.viewport != viewport || self.nodes.len() != count {
@@ -897,7 +907,12 @@ impl Retained {
         }
         // Parents precede children. Invalidate the path, not sibling rows.
         for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate() {
-            if rebound && node.text == old.text { continue; }
+            if rebound {
+                if node.text == old.text { continue; }
+                // Sibling rows own their laid glyphs. Do not keep a history
+                // of the replaced label in the host's shaping table.
+                shaped.forget(&old.text, &old.input.style);
+            }
             // Only a direct edit proves the omitted classes stayed the same.
             // A branch switch can remove a grid or placement as well as add one.
             let classes_match = rebound || (!old.uses_layout_classes && !inuit_layout::uses_layout_classes(node, screen.scale));
@@ -1193,7 +1208,7 @@ impl<'f> BorrowedHost<'f> {
         let mut update = None;
         let mut rebound: &[Memo] = &[];
         let layout = if let Some(cache) = cache {
-            cache.prepare(&screen, width, height, reused);
+            cache.prepare(&screen, width, height, reused, measurer.shaped);
             let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
                 text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, cells: &old.cells, ..t }),
                 plain_cells: &old.plain_cells,
@@ -2343,6 +2358,29 @@ mod live {
                 let (_, hit) = compare_edit(&mut live, &mut full, &[], size);
                 assert_eq!(hit, direct && inuit_inaug::binding().is_some(), "{a:?} {b:?}");
             }
+        }
+
+        #[test]
+        fn direct_label_changes_release_old_shapings_and_reuse_the_last_binding() {
+            if inuit_inaug::binding().is_none() { return; }
+            let template = "span\n  \"{label}\"\n";
+            let data = br#"{"label":"first"}"#;
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (180., 120., 1.);
+            compare(&mut live, &mut full, &[], size);
+            for i in 0..16 {
+                let label = format!("Update {i:06}");
+                let bytes = serde_json::to_vec(&json!({"label":label})).unwrap();
+                for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
+                assert!(compare_edit(&mut live, &mut full, &[], size).1);
+                let cache = &live.host.shaped;
+                let mut entries = cache.slots.iter().flatten();
+                let current = entries.next().unwrap();
+                assert_eq!(current.text, label);
+                assert!(entries.next().is_none());
+                assert_eq!(cache.bytes, retained_bytes(&cache.slots) + current.bytes());
+            }
+            assert!(compare_edit(&mut live, &mut full, &[], size).1);
         }
 
         #[test]

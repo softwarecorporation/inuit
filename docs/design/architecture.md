@@ -408,7 +408,10 @@ is copied into the frame, and one measured for a new room is only broken into
 lines. `inuit-text` gives the two stages apart for this: `inuit_text::shape`
 and `inuit_text::shaping::layout_runs`. A new font or fallback makes the host
 forget every shaping, because a shaping is right only for the faces it was
-made with. The texts, the shapings and their lines take at most eight megabytes
+made with. A direct label edit drops the replaced text's matching shaping.
+Unchanged rows still own their laid-out glyphs. An identical redraw reuses
+the last binding offsets without looking for an edit.
+The texts, the shapings and their lines take at most eight megabytes
 in a host, with one entry more; when they would take more, the host forgets
 every shaping. The guest keeps no such cache, since it has no memory of its own
 to keep one in; its cache retains whole layouts, as

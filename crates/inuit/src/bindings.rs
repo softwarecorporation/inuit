@@ -70,11 +70,15 @@ impl Bindings {
     pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>)
         -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>)>, Full>
     {
-        if context.len() > 256 * 1024 || !inuit_inaug::binding().is_some_and(|b| b.rebind(&self.context, context, &mut self.text)) {
-            return Ok(None);
+        // The native matcher looks for one changed string. An identical
+        // redraw already has the right offsets, including after an edit.
+        if self.context != context {
+            if context.len() > 256 * 1024 || !inuit_inaug::binding().is_some_and(|b| b.rebind(&self.context, context, &mut self.text)) {
+                return Ok(None);
+            }
+            self.context.clear();
+            self.context.extend_from_slice(context);
         }
-        self.context.clear();
-        self.context.extend_from_slice(context);
         let strings = scratch.put_str(&self.strings)?;
         let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&strings[self.classes[i].clone()]))?;
         let nodes = scratch.init_with(saved.len(), |i| {
