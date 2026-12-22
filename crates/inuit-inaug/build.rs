@@ -332,13 +332,11 @@ fn build(
         let fresh = room.join(format!("libinuit-{source}.a"));
         let built_ok = compile(compiler, &room.join(format!("{source}.in")), target, &fresh)
             .and_then(|()| exports(&fresh, &declared(root, source)))
-            .and_then(|()| archive(&fresh));
-        match built_ok {
-            Ok(()) => keep(&fresh, &out.join(format!("libinuit-{source}.a"))),
-            Err(reason) => {
-                built.passed.push((source.clone(), reason));
-                continue;
-            }
+            .and_then(|()| archive(&fresh))
+            .and_then(|()| keep(&fresh, &out.join(format!("libinuit-{source}.a"))));
+        if let Err(reason) = built_ok {
+            built.passed.push((source.clone(), reason));
+            continue;
         }
         built.libraries.push(source.clone());
         for file in held_by(root, source) {
@@ -481,15 +479,17 @@ fn probe(compiler: &Path, target: &str, room: &Path, text: &str) -> Result<(), S
 }
 
 /// Replaces `library` by `fresh` when they differ. A library that is the same
-/// keeps its date, so that nothing that uses it is built again.
-fn keep(fresh: &Path, library: &Path) {
+/// keeps its date, so that nothing that uses it is built again. Gives why the
+/// new library could not be put in place: an older one must not be linked in
+/// its stead.
+fn keep(fresh: &Path, library: &Path) -> Result<(), String> {
     match (fs::read(fresh), fs::read(library)) {
         (Ok(new), Ok(old)) if new == old => {
             let _ = fs::remove_file(fresh);
+            Ok(())
         }
-        _ => {
-            let _ = fs::rename(fresh, library);
-        }
+        _ => fs::rename(fresh, library)
+            .map_err(|error| format!("its new library could not be put in place: {error}")),
     }
 }
 
@@ -610,6 +610,36 @@ mod tests {
         assert_eq!(why_not(&four), ": a.in: x; b.in: x; c.in: x; and 1 more");
         assert_eq!(why_not(&[]), "");
     }
+
+    fn scratch(name: &str) -> PathBuf {
+        let folder = env::temp_dir().join(format!("inuit-inaug-build-{name}"));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// A library that cannot be put in place is reported, so that an older one is not linked.
+    #[test]
+    fn a_library_that_cannot_be_put_in_place_is_reported() {
+        let folder = scratch("keep");
+        let (fresh, library) = (folder.join("fresh.a"), folder.join("library.a"));
+        fs::write(&fresh, b"new").unwrap();
+        // A folder with a file in it stands where the library must go.
+        fs::create_dir(&library).unwrap();
+        fs::write(library.join("old.a"), b"old").unwrap();
+        assert!(keep(&fresh, &library).is_err(), "nothing may say that the new library is in place");
+        assert!(fresh.is_file());
+        fs::remove_dir_all(&library).unwrap();
+        fs::write(&library, b"old").unwrap();
+        keep(&fresh, &library).unwrap();
+        assert_eq!(fs::read(&library).unwrap(), b"new", "the new library is put in place");
+        assert!(!fresh.exists());
+        let again = folder.join("again.a");
+        fs::write(&again, b"new").unwrap();
+        keep(&again, &library).unwrap();
+        assert!(!again.exists() && fs::read(&library).unwrap() == b"new", "a library that is the same keeps its date");
+    }
+
 }
 
 /// An ELF object that is little-endian and of 32 or 64 bits.
