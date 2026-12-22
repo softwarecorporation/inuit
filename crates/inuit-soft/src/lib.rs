@@ -111,6 +111,10 @@ pub trait PageSource {
     fn mask(&self, page: u32) -> Option<MaskPage<'_>>;
     /// The page of a picture number `page`, when there is one.
     fn picture(&self, page: u32) -> Option<RgbaPage<'_>>;
+    /// Bytes between mask rows, or `None` for packed rows.
+    fn mask_stride(&self, _page: u32) -> Option<usize> { None }
+    /// Bytes between picture rows, or `None` for packed rows.
+    fn picture_stride(&self, _page: u32) -> Option<usize> { None }
 }
 
 /// The pages of one frame: its masks and its pictures.
@@ -551,8 +555,18 @@ fn edge(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4], inset: f32) -> u32 {
     coverage_through(distance_through(px, py, rect, radii) + inset)
 }
 
+fn pixel<const N: usize>(pixels: &[u8], width: u32, height: u32, stride: usize, x: i32, y: i32) -> Option<[u8; N]> {
+    if x < 0 || y < 0 || x as u32 >= width || y as u32 >= height {
+        return None;
+    }
+    let row = (y as usize).checked_mul(stride)?;
+    let at = row.checked_add((x as usize).checked_mul(N)?)?;
+    pixels.get(at..)?.first_chunk().copied()
+}
+
 fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Surface<'_>) {
     let Some(page) = pages.mask(record.extra) else { return };
+    let stride = pages.mask_stride(record.extra).unwrap_or(page.width as usize);
     let (x0, y0, x1, y1) = bounds(record, region);
     let [left, top] = [record.rect[0] as i32, record.rect[1] as i32];
     for py in y0..y1 {
@@ -561,7 +575,9 @@ fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource
             if !inside(record, table, cx, cy) {
                 continue;
             }
-            let mask = inuit_text::sample(&page, record.detail[0] as i32 + px - left, record.detail[1] as i32 + py - top);
+            let x = record.detail[0] as i32 + px - left;
+            let y = record.detail[1] as i32 + py - top;
+            let [mask] = pixel(page.pixels, page.width, page.height, stride, x, y).unwrap_or([0]);
             if mask == 0 {
                 continue;
             }
@@ -576,6 +592,7 @@ fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource
 /// taken for each pixel of the screen.
 fn paint_image(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Surface<'_>) {
     let Some(image) = pages.picture(record.extra) else { return };
+    let stride = pages.picture_stride(record.extra).unwrap_or((image.width as usize).saturating_mul(4));
     let [left, top, width, height] = record.rect;
     let [from_x, from_y, source_width, source_height] = record.detail;
     if width <= 0.0 || height <= 0.0 || source_width <= 0.0 || source_height <= 0.0 {
@@ -590,7 +607,7 @@ fn paint_image(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSourc
             }
             let x = from_x + (cx - left) / width * source_width;
             let y = from_y + (cy - top) / height * source_height;
-            let [red, green, blue, alpha] = inuit_text::rgba(&image, x as i32, y as i32);
+            let [red, green, blue, alpha] = pixel(image.pixels, image.width, image.height, stride, x as i32, y as i32).unwrap_or([0; 4]);
             if alpha == 0 {
                 continue;
             }

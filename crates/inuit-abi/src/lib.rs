@@ -483,7 +483,8 @@ pub unsafe extern "C" fn inuit_export_scene(request: *const RenderRequest, expor
 
 /// Draws a list of records with the processor, without reading a screen.
 ///
-/// Missing pages are skipped. Unknown operations, effects, clip shapes and
+/// Missing or malformed pages return `INVALID` before drawing.
+/// Unknown operations, effects, clip shapes and
 /// group kinds return `UNSUPPORTED` before drawing. `painted` receives the
 /// record count on success, the unsupported number or the bytes needed on
 /// `NO_ROOM`. For a blur use [`inuit_paint_with_scratch`].
@@ -749,7 +750,14 @@ fn described<'a>(request: &'a PaintRequest) -> Result<(&'a [DrawRecord], Describ
         // can be read, and they hold whole records.
         unsafe { core::slice::from_raw_parts(request.records as *const DrawRecord, records_len / core::mem::size_of::<DrawRecord>()) }
     };
-    let count = request.masks as usize + request.pictures as usize;
+    for record in records {
+        match record.operation() {
+            inuit_scene::op::BLIT if record.extra >= request.masks => return Err(INVALID),
+            inuit_scene::op::IMAGE if record.extra >= request.pictures => return Err(INVALID),
+            _ => {}
+        }
+    }
+    let count = (request.masks as usize).checked_add(request.pictures as usize).ok_or(INVALID)?;
     let pages = if count == 0 {
         &[]
     } else if request.pages.is_null() || request.base.is_null() {
@@ -759,10 +767,14 @@ fn described<'a>(request: &'a PaintRequest) -> Result<(&'a [DrawRecord], Describ
         // pointer, and `base_len` bytes at the base.
         let pages = unsafe { core::slice::from_raw_parts(request.pages, count) };
         let base = unsafe { core::slice::from_raw_parts(request.base, request.base_len as usize) };
-        for page in pages {
+        for (index, page) in pages.iter().enumerate() {
+            let (format, bytes) = if index < request.masks as usize { (MASK, 1) } else { (PICTURE, 4) };
+            if page.format != format || page.stride < page.width.checked_mul(bytes).ok_or(INVALID)? {
+                return Err(INVALID);
+            }
             let end = (page.offset as usize).checked_add(page.length as usize).ok_or(INVALID)?;
             let rows = page.stride as u64 * page.height as u64;
-            if end > base.len() || rows > page.length as u64 || !matches!(page.format, MASK | PICTURE) {
+            if end > base.len() || rows > page.length as u64 {
                 return Err(INVALID);
             }
         }
@@ -770,13 +782,14 @@ fn described<'a>(request: &'a PaintRequest) -> Result<(&'a [DrawRecord], Describ
     };
     // SAFETY: the base was checked above to hold `base_len` bytes whenever a page can name it.
     let base = if request.base.is_null() { &[] } else { unsafe { core::slice::from_raw_parts(request.base, request.base_len as usize) } };
-    Ok((records, Described { pages, masks: request.masks, base }))
+    let (masks, pictures) = pages.split_at(request.masks as usize);
+    Ok((records, Described { masks, pictures, base }))
 }
 
 /// The pages a paint request names.
 struct Described<'a> {
-    pages: &'a [PageExport],
-    masks: u32,
+    masks: &'a [PageExport],
+    pictures: &'a [PageExport],
     base: &'a [u8],
 }
 
@@ -790,23 +803,21 @@ impl Described<'_> {
 
 impl PageSource for Described<'_> {
     fn mask(&self, page: u32) -> Option<MaskPage<'_>> {
-        if page >= self.masks {
-            return None;
-        }
-        let described = self.pages.get(page as usize)?;
-        if described.format != MASK {
-            return None;
-        }
+        let described = self.masks.get(page as usize)?;
         Some(MaskPage { width: described.width, height: described.height, pixels: self.bytes(described)? })
     }
 
     fn picture(&self, page: u32) -> Option<RgbaPage<'_>> {
-        let at = self.masks.checked_add(page)?;
-        let described = self.pages.get(at as usize)?;
-        if described.format != PICTURE {
-            return None;
-        }
+        let described = self.pictures.get(page as usize)?;
         Some(RgbaPage { width: described.width, height: described.height, pixels: self.bytes(described)? })
+    }
+
+    fn mask_stride(&self, page: u32) -> Option<usize> {
+        Some(self.masks.get(page as usize)?.stride as usize)
+    }
+
+    fn picture_stride(&self, page: u32) -> Option<usize> {
+        Some(self.pictures.get(page as usize)?.stride as usize)
     }
 }
 
