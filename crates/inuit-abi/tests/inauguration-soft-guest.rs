@@ -2,8 +2,8 @@
 //! arithmetic of numbers of 32 bits in the Rust.
 //!
 //! `inaug/soft.in` gives the sum, the difference, the product, the quotient,
-//! the larger and the smaller of two numbers from their bits, with whole
-//! numbers alone. The
+//! the larger and the smaller of two numbers, and the square root of one, from
+//! their bits with whole numbers alone. The
 //! harness calls each function on the same pairs as the Rust operators, over the
 //! cases of `inauguration-soft.rs` in `inuit-core`, which calls the library on
 //! this Mac. Every bit of every result must be the same. The Rust and the code

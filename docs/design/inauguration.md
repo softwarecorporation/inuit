@@ -1310,9 +1310,9 @@ in `inuit-abi`, which compares them as the compiler writes them for
 an operation, two numbers and the bits the Rust gives. A result that is a NaN
 is left out there, because the two kinds of machine give it different bits, and
 so is the larger or the smaller of two zeros of different signs. One pair in
-fifty of those drawn from the seed is read: 613,332 cases.
+fifty of those drawn from the seed is read: 727,307 cases.
 
-All 613,332 cases run in the code of the guest with no difference, under QEMU.
+All 727,307 cases run in the code of the guest with no difference, under QEMU.
 
 ```sh
 cargo test -p inuit-core --test inauguration-soft -j 2 -- --nocapture
