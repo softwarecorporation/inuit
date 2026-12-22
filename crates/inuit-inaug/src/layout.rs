@@ -128,6 +128,8 @@ unsafe extern "C" {
     pub(crate) fn limit_of(kind: usize, bits: usize, out: *mut usize) -> isize;
     #[link_name = "inuit-layout-gaps"]
     pub(crate) fn gaps(count: usize) -> usize;
+    #[link_name = "inuit-layout-justify"]
+    fn justify(room: usize, used: usize, gap: usize, count: usize, mode: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-text-origin"]
     fn text_origin(horizontal: usize, vertical: usize, align: usize, rtl: usize, multiline: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-caret-shift"]
@@ -183,6 +185,22 @@ pub fn grid_lines_of(start: i32, end: i32, start_span: i32, end_span: i32) -> Op
 
 #[cfg(not(inauguration_layout))]
 pub fn grid_lines_of(_: i32, _: i32, _: i32, _: i32) -> Option<(i32, i32)> {
+    None
+}
+
+/// First child offset and gap for start, centre, end or space-between.
+#[cfg(inauguration_layout)]
+pub fn justify_of(room: f32, used: f32, gap: f32, count: usize, mode: u8) -> Option<(f32, f32)> {
+    layout()?;
+    let mut out = [0; 2];
+    let bits = |v: f32| v.to_bits() as usize;
+    // SAFETY: the native function writes the offset and gap into two words.
+    unsafe { justify(bits(room), bits(used), bits(gap), count, mode.into(), out.as_mut_ptr()) };
+    Some((f32::from_bits(out[0] as u32), f32::from_bits(out[1] as u32)))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)> {
     None
 }
 

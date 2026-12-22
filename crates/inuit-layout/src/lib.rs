@@ -1206,16 +1206,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // children is empty, so no child is placed.
         for (first, count, tallest) in lines.as_slice().iter().copied() {
             let used = (first..first + count).map(main_of).sum::<f32>();
-            let leftover = (room - used - gap_x * gaps_through(count)).max(0.0);
-            let mut cursor = match node.justify {
-                Justify::Start | Justify::Between => 0.0,
-                Justify::Center => leftover / 2.0,
-                Justify::End => leftover,
-            };
-            let gap = match node.justify {
-                Justify::Between if count > 1 => ((room - used) / gaps_through(count)).max(gap_x),
-                _ => gap_x,
-            };
+            let (mut cursor, gap) = justify_line(node.justify, room, used, gap_x, count);
             for position in first..first + count {
                 let child_node = self.node(plan[position].index).ok_or(Full { needed: 0 })?;
                 let margins = child_node.style.margin;
@@ -1570,16 +1561,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 entry.replay = Replay::Stack;
             }
         }
-        let gap = match node.justify {
-            Justify::Between if count > 1 => ((main - used) / gaps_through(count)).max(main_gap),
-            _ => main_gap,
-        };
-        let leftover = (main - used - gap * gaps_through(count)).max(0.0);
-        let mut cursor = match node.justify {
-            Justify::Start | Justify::Between => 0.0,
-            Justify::Center => leftover / 2.0,
-            Justify::End => leftover,
-        };
+        let (mut cursor, gap) = justify_line(node.justify, main, used, main_gap, count);
         if scrollable && !self.measuring {
             let scroll_max = (content_main - main).max(0.0);
             let scroll = clamp(node.scroll, 0.0, scroll_max);
@@ -1799,6 +1781,21 @@ fn limit_through(value: Constraint) -> Option<f32> {
         .limit_of_bits(kind, bits)
         .map(length)
         .or_else(|| limit_of(value))
+}
+
+fn justify_line(justify: Justify, room: f32, used: f32, gap: f32, count: usize) -> (f32, f32) {
+    let mode = match justify {
+        Justify::Start => 0, Justify::Center => 1, Justify::End => 2, Justify::Between => 3,
+    };
+    inuit_inaug::justify_of(room, used, gap, count, mode).unwrap_or_else(|| {
+        let spare = (room - used - gap * gaps(count)).max(0.);
+        match justify {
+            Justify::Center => (spare / 2., gap),
+            Justify::End => (spare, gap),
+            Justify::Between if count > 1 => (0., ((room - used) / gaps(count)).max(gap)),
+            _ => (0., gap),
+        }
+    })
 }
 
 /// How many gaps lie between `count` children, through Inauguration when the

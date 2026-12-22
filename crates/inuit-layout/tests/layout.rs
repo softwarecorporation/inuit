@@ -358,6 +358,12 @@ fn a_row_that_wraps_continues_on_a_second_line() {
     assert_eq!((layout.nodes[3].rect.x, layout.nodes[3].rect.y), (124.0, 0.0));
     assert_eq!((layout.nodes[4].rect.x, layout.nodes[4].rect.y), (0.0, 34.0), "the third child starts the second line");
     assert!(layout.warnings.iter().all(|w| w.kind != WarningKind::Overflows), "{:?}", layout.warnings);
+
+    for (mode, expected) in [("between", [0., 140., 0.]), ("center", [8., 132., 80.]), ("end", [16., 140., 160.])] {
+        let justified = ir.replace("\"spacing\":4.0", &format!(r#""spacing":4.0,"justifyContent":"{mode}""#));
+        let (_, wrapped) = laid(&justified, "{}", 260., 200.);
+        assert_eq!([2, 3, 4].map(|i| wrapped.nodes[i].rect.x), expected, "{mode}");
+    }
 }
 
 #[test]

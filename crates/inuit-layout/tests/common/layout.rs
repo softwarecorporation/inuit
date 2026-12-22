@@ -1,7 +1,7 @@
 //! The cases on which the small helpers of the layout in Inauguration are
 //! compared with the Rust: `fixed`, `sized`, `along`, `across`, `width_of`,
 //! `height_of`, `limit_of`, `gaps` and `clipped`, and the reader of a gap and
-//! the gaps of a stack.
+//! the gaps and justification of a stack.
 //!
 //! Two tests draw their cases from here, so they cannot drift apart:
 //! `inauguration-layout.rs` in this crate, which calls the library on this Mac,
@@ -57,6 +57,8 @@ pub enum Ask {
     /// Active row, anchor, preedit endpoints, line height and visible height.
     Rows([f32; 6]),
     Origin(f32, f32, u8, bool, bool),
+    /// Main-axis room, used length, minimum gap, child count and justify mode.
+    Justify(f32, f32, f32, usize, u8),
 }
 
 /// The classes of a node, its spacing and the scale of the screen, as the bits
@@ -151,6 +153,18 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             let x = [0., w.max(0.) / 2., w.max(0.)][column as usize];
             let y = if *multiline || column != 1 { 0. } else { h.max(0.) / 2. };
             vec![bits(x), bits(y)]
+        }
+        Ask::Justify(room, used, gap, count, mode) => {
+            // Keep the stack's Rust arithmetic independent of the native helper.
+            let spaces = if *count > 1 { *count as f32 - 1.0 } else { 0.0 };
+            let gap = if *mode == 3 && *count > 1 { ((room - used) / spaces).max(*gap) } else { *gap };
+            let leftover = (room - used - gap * spaces).max(0.0);
+            let cursor = match mode {
+                1 => leftover / 2.0,
+                2 => leftover,
+                _ => 0.0,
+            };
+            vec![bits(cursor), bits(gap)]
         }
     }
 }
@@ -333,6 +347,20 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         }
     }
     given += for_each_stack(every, |stack| visit(&Ask::Stack(stack.clone())));
+    // Every combination reaches both host and guest, including overflowing
+    // content, overflowing gap products, fractional lengths and rounded counts.
+    for room in [-12., 0., 0.25, 33., 1023.5, f32::MAX] {
+        for used in [0., 0.125, 12.75, 33., 1100., f32::MAX] {
+            for gap in [0., 0.1, 2.5, 40., f32::MAX] {
+                for count in [0, 1, 2, 3, 7, 16_777_217] {
+                    for mode in 0..=3 {
+                        visit(&Ask::Justify(room, used, gap, count, mode));
+                        given += 1;
+                    }
+                }
+            }
+        }
+    }
     for width in [-12., 0., 0.25, 33., 1023.5] {
         for height in [-4., 0., 1., 17.75] {
             for align in 0..=2 {

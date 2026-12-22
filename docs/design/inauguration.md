@@ -1496,6 +1496,7 @@ both sides of the two output words.
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
 | `inuit-layout-gaps` | how many children | How many gaps lie between them. |
+| `inuit-layout-justify` | room, occupied length before gaps, minimum gap, child count and justification | First child offset and gap for a stack or one wrapped line. Space-between keeps the minimum gap on overflow and leaves a lone child at the start. |
 | `inuit-layout-text-origin` | spare width and height, alignment, paragraph direction and multiline flag | Horizontal and vertical offsets before scrolling. Logical start and end reverse for right-to-left paragraphs. Centred multiline fields still start on the first row. |
 | `inuit-layout-caret-shift` | aligned pen position, inner width, right padding and bar width in device pixels | How far to scroll a single-line input to keep the bar visible. |
 | `inuit-layout-row-shift` | caret, anchor and both marked row tops, line height and inner height | Scroll to show the lowest row without hiding the active end of a backward selection. |
@@ -1531,8 +1532,9 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 611,676 cases include 84,144 stack gaps, 525 single-line caret positions,
-1,152 multiline shifts and 240 text origins. The origin reference mirrors
+The 615,996 cases include 84,144 stack gaps, 525 single-line caret positions,
+1,152 multiline shifts, 240 text origins and 4,320 justification cases.
+The harness guards both ends of the offset and gap pair. The origin reference mirrors
 the column index for right-to-left text and checks both offsets as `f32`
 bits, including fractional and negative spare room. The row reference computes the overflow of each
 endpoint separately, including fractional lines and zero-height fields. The
@@ -2148,7 +2150,7 @@ library, Inuit calls it where it called the Rust:
   steps of a binding, the addresses, the hidden text and the editing.
 - `inuit-core` reads a leading, a border and a radius through
   `inaug/layout/style.in`, and `inuit-layout` reads the gaps of a stack through it.
-- `inuit-layout` uses the ten helpers of `inaug/layout/layout.in` and shrinks
+- `inuit-layout` justifies stacks and wrapped lines through `inaug/layout/layout.in` and shrinks
   the children of a stack through `inaug/layout/shrink.in`.
 - `inuit-anim` samples its springs through `inaug/animation/spring.in`.
 - `inuit-scene` places a picture and counts the rings of a border through

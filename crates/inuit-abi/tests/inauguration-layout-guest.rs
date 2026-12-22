@@ -79,6 +79,9 @@ fn cases() -> Vec<u8> {
             layout::Ask::Origin(w, h, align, rtl, multiline) => (13, vec![
                 w.to_bits().into(), h.to_bits().into(), (*align).into(), (*rtl).into(), (*multiline).into(),
             ], expected),
+            layout::Ask::Justify(room, used, gap, count, mode) => (14, vec![
+                room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64, (*mode).into(),
+            ], expected),
             layout::Ask::Clipped(clip, rect) => {
                 let mut words = vec![u64::from(clip.is_some())];
                 words.extend(clip.unwrap_or([0; 4]).iter().map(|bits| u64::from(*bits)));
