@@ -11,11 +11,12 @@
 //! each entry names its file, so a new binding needs no change to any other
 //! file.
 //!
-//! Nothing is built and the Rust of every part is called in three cases: when
-//! `INUIT_INAUGURATION` is `off`, when the compiler is not found, and when it
-//! has no static library for the target. A file is left out on its own when the
-//! compiler cannot build it. The build says which way it built, and writes the
-//! same to `inauguration.json` in the folder of the build.
+//! Nothing is built and the Rust of every part is called in four cases: when
+//! `INUIT_INAUGURATION` is `off`, when the compiler is not found, when it has
+//! no static library for the target, and when it is not of the generation the
+//! files need. A file is left out on its own when the compiler cannot build it.
+//! The build says which way it built, and writes the same to
+//! `inauguration.json` in the folder of the build.
 //!
 //! A file may import another with `import "./name.in";`. The compiler then
 //! puts the functions of both into the library of the first, and the
@@ -24,19 +25,19 @@
 //! because the programs link the libraries together and the functions of all of
 //! them need different names.
 //!
-//! A file that uses the type `f32` needs a compiler that has it. Whether a
-//! file uses it is read from its code and not from its comments. Inauguration
-//! `0.9.322` has it not: the first that has it is on the branch
-//! `inuit-compiler-f32-c-abi` of Inauguration. A compiler that cannot read the
-//! type passes such a file over, with a message, and compiles the others.
+//! The files need a compiler of the generation that has the type `f32`; the
+//! first of it is the revision `0ed6b598` of Inauguration. Such a compiler also
+//! loads and stores one byte on the Mac, writes a relocation for each call
+//! from one function to another, and keeps the first argument of a call whose
+//! second argument is a call. A small file that uses the type says whether the
+//! compiler is of that generation. The release `0.9.322` is not, and builds
+//! nothing. A compiler is told apart by its revision and not by the number it
+//! gives of itself.
 //!
 //! For a target of Apple the compiler writes an archive. For an ELF target,
 //! such as Linux and the guest, it writes one relocatable object under the
 //! name of the library. That object is put into an archive with a table of its
 //! symbols here, which is what a linker reads as a library.
-//!
-//! The configuration `inauguration_bytes` is set when a linked library calls
-//! `load8` or `store8`, which the binding then lends it.
 
 use std::{
     env,
@@ -67,7 +68,6 @@ fn main() {
         .iter()
         .flat_map(|source| imports(&text_of(&root, source)))
         .collect();
-    println!("cargo::rustc-check-cfg=cfg(inauguration_bytes)");
     for source in &sources {
         println!(
             "cargo::rustc-check-cfg=cfg(inauguration_{})",
@@ -303,24 +303,27 @@ fn build(
             return;
         }
     }
-    // A file that uses the type `f32` says whether the compiler has it.
-    let has = probe(
+    // A file that uses the type `f32` says whether the compiler is of the
+    // generation the files need.
+    if let Err(reason) = probe(
         compiler,
         target,
         &room,
         "fn probe(value: f32) -> f32 {\n  return value;\n}\n",
-    )
-    .is_ok();
+    ) {
+        let _ = fs::remove_dir_all(&room);
+        let why = if reason.is_empty() {
+            String::new()
+        } else {
+            format!(": {reason}")
+        };
+        built.rust = Some(format!(
+            "Inauguration's compiler has not the type f32, which the files of inaug/ need. The first with it is the revision 0ed6b598 of Inauguration{why}"
+        ));
+        return;
+    }
     for source in sources {
         if imported.contains(source) {
-            continue;
-        }
-        let text = text_of(root, source);
-        if !has && uses_f32(&text) {
-            built.passed.push((
-                source.clone(),
-                "it needs a compiler that has the type f32, and this one has it not".to_owned(),
-            ));
             continue;
         }
         // A library that is not built leaves nothing behind for a program to link.
@@ -352,13 +355,6 @@ fn build(
     }
     for library in &built.libraries {
         println!("cargo::rustc-link-lib=static=inuit-{library}");
-    }
-    if built
-        .files
-        .iter()
-        .any(|file| calls_bytes(&text_of(root, file)))
-    {
-        println!("cargo::rustc-cfg=inauguration_bytes");
     }
 }
 
@@ -650,26 +646,6 @@ fn held_by(root: &Path, source: &str) -> Vec<String> {
         at += 1;
     }
     files
-}
-
-/// True when the code of a file of Inauguration names the type `f32`. What
-/// follows `//` on a line is a comment and is not code.
-fn uses_f32(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.split("//")
-            .next()
-            .unwrap_or_default()
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .any(|word| word == "f32")
-    })
-}
-
-/// True when the code of a file of Inauguration calls `load8` or `store8`.
-fn calls_bytes(text: &str) -> bool {
-    text.lines().any(|line| {
-        let code = line.split("//").next().unwrap_or_default();
-        code.contains("load8(") || code.contains("store8(")
-    })
 }
 
 /// The names of the files of a folder that end in `extension`, without it, in

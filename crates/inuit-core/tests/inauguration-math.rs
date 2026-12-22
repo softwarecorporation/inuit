@@ -4,8 +4,8 @@
 //! `inaug/math.in` holds `clamp`, `floor`, `ceil`, `round`, `sqrt` and the
 //! arithmetic of a rectangle of `inuit_core::math` written in Inauguration with
 //! numbers of 32 bits. That file needs a compiler that has the type `f32` and
-//! passes a number of it to and from C in a register of floats, and the build
-//! passes it over without one. When such a compiler has built its library for
+//! passes a number of it to and from C in a register of floats; the release
+//! `0.9.322` of Inauguration builds nothing of `inaug/`. When such a compiler has built its library for
 //! this machine, the library is linked here and each function is called through
 //! C with the same numbers as the Rust function, over the cases of
 //! `common/rects.rs`: the numbers at their edges two and three at a time, and
@@ -35,7 +35,7 @@ fn not_a_number(bits: u32) -> bool {
 #[test]
 fn rectangles_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::math() else {
-        println!("inauguration: the library of inaug/math.in is not linked into this test, so nothing was compared. It needs a compiler that has the type f32 and passes a number of it through C, and the build passes it over without one.");
+        println!("inauguration: the library of inaug/math.in is not linked into this test, so nothing was compared. It needs a compiler of the generation that has the type f32 and passes a number of it through C; the release 0.9.322 builds nothing of inaug/.");
         return;
     };
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/math.in");

@@ -16,8 +16,8 @@
 //! `in`, without `clang` or without an x86_64 runtime the test prints one line
 //! and passes.
 //!
-//! The file needs a compiler that has the type `f32`, which the one installed on
-//! most machines has not. When the compiler the test finds cannot read a number
+//! The file needs a compiler that has the type `f32`, which the release
+//! `0.9.322` of Inauguration has not. When the compiler the test finds cannot read a number
 //! of that type, the test prints one line and passes. Any other failure of the
 //! compile fails the test.
 //!
