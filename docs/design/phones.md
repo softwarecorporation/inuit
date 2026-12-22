@@ -244,9 +244,13 @@ for the screen reader too: they are read but cannot be activated.
 - **On iOS** a plain view around the view that draws is an accessibility
   container of UIKit with one element for each control. UIKit takes the view
   that draws, which is a text input, for an element of its own, and an element
-  holds no elements. Buttons, images and static text carry their UIKit traits.
-  An input carries its value, because UIKit has no trait for a text
-  field that an element of this kind can carry. A disabled control is not
+  holds no elements. Buttons, images, links, headings, search fields and static
+  text carry their UIKit traits. VoiceOver reads a switch as on or off and a
+  checkbox as checked or unchecked. The form name is a fallback for a missing
+  name. The label includes the field type, whether it is required and whether
+  its value is invalid, even when hints are off. The hint gives the minimum,
+  maximum and step when supplied. A field reports its live value, never a
+  template default or a password. A disabled control is not
   enabled, which VoiceOver reads as dimmed. The field that has the keyboard is
   read through the view that draws, which is the first responder: a test of
   the interface of the system finds the keyboard only in an element that is in

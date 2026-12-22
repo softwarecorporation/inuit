@@ -2,6 +2,49 @@ use inuit::ScreenFrames;
 use inuit_core::tree::Role;
 use inuit_window::{Control, Field, Frames, Input, Key};
 
+/// Keep status in the spoken label: a listener can turn off hints. The range
+/// belongs in the hint, leaving the field's live value available for editing.
+pub(crate) fn speech(control: &Control) -> (String, Option<&str>, Option<String>) {
+    let info = &control.semantics;
+    let mut label = if control.name.is_empty() { info.form_name.clone() } else { control.name.clone() };
+    let role = match info.role.as_str() {
+        "spinbutton" => "Number field",
+        "checkbox" => "Checkbox",
+        "radio" => "Radio button",
+        "switch" => "Switch",
+        "progressbar" => "Progress",
+        "" | "textbox" => match info.input_type.as_str() {
+            "number" => "Number field",
+            "range" => "Slider",
+            "password" => "Secure text field",
+            "email" => "Email field",
+            "tel" => "Phone number field",
+            "url" => "URL field",
+            _ => "",
+        },
+        "button" | "heading" | "link" | "img" | "image" | "searchbox" => "",
+        other => other,
+    };
+    for part in [role, if info.required { "Required" } else { "" }, if info.invalid { "Invalid value" } else { "" }] {
+        if !part.is_empty() {
+            if !label.is_empty() { label.push_str(", "); }
+            label.push_str(part);
+        }
+    }
+    let value = match info.role.as_str() {
+        "switch" => Some(if control.pressed { "On" } else { "Off" }),
+        "checkbox" | "radio" => Some(if control.pressed { "Checked" } else { "Unchecked" }),
+        _ if info.input_type == "password" => None,
+        _ if control.role == Role::Input => control.value.as_deref(),
+        _ => control.value.as_deref().or_else(|| (!info.value.is_empty()).then_some(info.value.as_str())),
+    };
+    let mut hint = Vec::new();
+    for (name, bound) in [("Minimum", &info.min), ("Maximum", &info.max), ("Step", &info.step)] {
+        if !bound.is_empty() { hint.push(format!("{name} {bound}")); }
+    }
+    (label, value, (!hint.is_empty()).then(|| hint.join(". ")))
+}
+
 pub(crate) fn voice_over(controls: &[Control]) -> impl Iterator<Item = (&Control, bool)> {
     controls.iter().enumerate().filter_map(|(at, control)| {
         if !control.semantics.label_for.is_empty() {
@@ -100,12 +143,45 @@ mod tests {
         let ir = br#"{"version":7,"root":[
             {"kind":"text","content":"Count","style":{"id":"title","htmlFor":"qty"}},
             {"kind":"image","alt":"Fox","style":{"width":20,"height":20}},
-            {"kind":"input","bind":"q","style":{"id":"qty"}}
+            {"kind":"input","bind":"q","role":"spinbutton","invalid":true,"style":{"id":"qty","required":true,
+             "formName":"quantity","formMin":"1","formMax":"99","formStep":"2","inputType":"number"}}
         ]}"#;
         let mut screen = ScreenFrames::from_ir(inuit::Host::new(font.to_vec(), 0).unwrap(), ir.to_vec(), br#"{"q":"1"}"#).unwrap();
         screen.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
         let elements = voice_over(screen.accessibility()).map(|(c, press)| (c.role, c.name.as_str(), press)).collect::<Vec<_>>();
         assert_eq!(elements, [(Role::Image, "Fox", false), (Role::Input, "Count", true)]);
+        let controls = screen.accessibility();
+        assert_eq!(speech(&controls[1]), ("Fox".into(), None, None));
+        assert_eq!(speech(&controls[2]), ("Count, Number field, Required, Invalid value".into(), Some("1"), Some("Minimum 1. Maximum 99. Step 2".into())));
+    }
+
+    #[test]
+    fn voice_over_never_substitutes_a_template_value_for_a_field() {
+        let mut field = Control {
+            name: "Count".into(), role: Role::Input, path: String::new(), rect: [0.; 4], semantics: Default::default(),
+            value: None, pressed: false, focused: false, disabled: false, activate: Rc::new(|| {}),
+        };
+        field.semantics.value = "private default".into();
+        assert_eq!(speech(&field), ("Count".into(), None, None));
+        field.value = Some("private edit".into());
+        field.semantics.input_type = "password".into();
+        assert_eq!(speech(&field).1, None);
+    }
+
+    #[test]
+    fn voice_over_reads_the_state_of_a_toggle_instead_of_its_form_value() {
+        let mut toggle = Control {
+            name: String::new(), role: Role::Button, path: String::new(), rect: [0.; 4], semantics: Default::default(),
+            value: None, pressed: false, focused: false, disabled: false, activate: Rc::new(|| {}),
+        };
+        toggle.semantics.form_name = "Notifications".into();
+        toggle.semantics.role = "switch".into();
+        toggle.semantics.value = "yes".into();
+        assert_eq!(speech(&toggle), ("Notifications, Switch".into(), Some("Off"), None));
+        toggle.pressed = true;
+        assert_eq!(speech(&toggle).1, Some("On"));
+        toggle.semantics.role = "checkbox".into();
+        assert_eq!(speech(&toggle), ("Notifications, Checkbox".into(), Some("Checked"), None));
     }
 
     #[test]

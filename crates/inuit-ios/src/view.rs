@@ -28,7 +28,7 @@
 //! says about the controls, and VoiceOver presses a control through the action
 //! of the last frame.
 
-use crate::screen::{Pending, Screen, Update, voice_over};
+use crate::screen::{Pending, Screen, Update, speech, voice_over};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -46,7 +46,8 @@ use objc2_ui_kit::{UIGestureRecognizerState, UIPanGestureRecognizer, UIScrollTyp
 use objc2_ui_kit::{
     NSObjectUIAccessibility, NSObjectUIAccessibilityContainer, UIAccessibilityConvertFrameToScreenCoordinates, UIAccessibilityElement, UIAccessibilityIdentification, UIAccessibilityLayoutChangedNotification,
     UIAccessibilityPostNotification, UIAccessibilityScreenChangedNotification, UIAccessibilityTraitButton, UIAccessibilityTraitNone,
-    UIAccessibilityTraitImage, UIAccessibilityTraitNotEnabled, UIAccessibilityTraitStaticText,
+    UIAccessibilityTraitHeader, UIAccessibilityTraitImage, UIAccessibilityTraitLink, UIAccessibilityTraitNotEnabled,
+    UIAccessibilityTraitSearchField, UIAccessibilityTraitStaticText,
 };
 use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
 use objc2_quartz_core::{CADisplayLink, CAMetalDrawable, CAMetalLayer};
@@ -789,23 +790,28 @@ impl InuitView {
                 disabled.set(control.disabled);
             }
             element.setAccessibilityIdentifier(Some(&NSString::from_str(&control.path)));
-            element.setAccessibilityLabel(Some(&NSString::from_str(&control.name)));
-            let value = control.value.as_deref().map(NSString::from_str);
+            let (label, value, hint) = speech(control);
+            let label = NSString::from_str(&label);
+            let value = value.map(NSString::from_str);
+            let hint = hint.as_deref().map(NSString::from_str);
+            element.setAccessibilityLabel(Some(&label));
             element.setAccessibilityValue(value.as_deref());
+            element.setAccessibilityHint(hint.as_deref());
             // The rectangle of a control is in points from the top left of the
             // view, as a frame in the space of the container is.
             let [x, y, w, h] = control.rect.map(f64::from);
             element.setAccessibilityFrameInContainerSpace(CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } });
-            // A button says that it is one, and a text that it is one. UIKit has
-            // no trait for a text field that an element can carry, so an input
-            // carries none and VoiceOver reads its value instead. A disabled
-            // control is not enabled.
+            // Do not advertise adjustable actions on a field that only accepts typing.
             // SAFETY: the traits of UIKit are constants that nothing changes.
             let traits = unsafe {
-                let mut traits = match control.role {
-                    Role::Button => UIAccessibilityTraitButton,
-                    Role::Image => UIAccessibilityTraitImage,
-                    Role::Text => UIAccessibilityTraitStaticText,
+                let mut traits = match (control.semantics.role.as_str(), control.role) {
+                    ("link", _) => UIAccessibilityTraitLink,
+                    ("heading", _) => UIAccessibilityTraitHeader,
+                    ("searchbox", _) => UIAccessibilityTraitSearchField,
+                    ("img" | "image", _) | (_, Role::Image) => UIAccessibilityTraitImage,
+                    ("button", _) | (_, Role::Button) => UIAccessibilityTraitButton,
+                    (_, Role::Text) => UIAccessibilityTraitStaticText,
+                    (_, Role::Input) if control.semantics.input_type == "search" => UIAccessibilityTraitSearchField,
                     _ => UIAccessibilityTraitNone,
                 };
                 if control.disabled {
@@ -818,8 +824,10 @@ impl InuitView {
                 keyboard = Some(children.len());
                 let [x, y, w, h] = control.rect.map(f64::from);
                 let rect = CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } };
-                self.setAccessibilityLabel(Some(&NSString::from_str(&control.name)), self.mtm());
+                self.setAccessibilityLabel(Some(&label), self.mtm());
                 self.setAccessibilityValue(value.as_deref(), self.mtm());
+                self.setAccessibilityHint(hint.as_deref(), self.mtm());
+                self.setAccessibilityTraits(traits, self.mtm());
                 self.setAccessibilityIdentifier(Some(&NSString::from_str(&control.path)));
                 // The rectangle of the control is in the view. A view is placed on the screen.
                 self.setAccessibilityFrame(UIAccessibilityConvertFrameToScreenCoordinates(rect, self), self.mtm());
