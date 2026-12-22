@@ -1,58 +1,132 @@
 # Benchmarks of Inuit against GPUI and Rune
 
-**One screen, three renderers, one Mac under load.** Machine load: load average between 80 and 98 on 15 processors while the runs of the first table were made, and between 34 and 49 while the runs of the second were made. The screen is Atlas's companion screen, `examples/companion/CompanionScreen.inui` with its context, in Geist, on a white page of 390 by 844 points at the scale 2, which is 780 by 1688 pixels. Each cell gives the shortest time and the median, in microseconds unless it says milliseconds, over 120 frames in each of five runs, or over the one first frame of each run. Every run was made with a release build by Rust 1.99.1 on an Apple M5 Pro.
+**One screen, three renderers, one Mac under load.** Machine load: load average
+between 47 and 51 on 15 processors while the runs of the first table were made,
+and between 65 and 174 while the runs of the second were made. The screen is
+Atlas's companion screen, `examples/companion/CompanionScreen.inui` with its
+context, in Geist, on a white page of 390 by 844 points at the scale 2, which is
+780 by 1688 pixels. Each cell gives the shortest time and the median, in
+microseconds unless it says milliseconds, over 120 frames in each of five runs,
+or over the one first frame of each run. Every run was made with a release build
+by Rust 1.99.1 on an Apple M5 Pro.
 
 ![Time of a frame of the companion screen in Inuit, GPUI and Rune](renderers.svg)
 
-The chart shows Inuit after the changes of 2026-12-22, and GPUI and Rune as
+The chart shows Inuit at `070a27a` on 2026-12-22, and GPUI and Rune as
 measured.
 
 | Measure | Inuit | GPUI 0.2.2 | Rune |
 | --- | ---: | ---: | ---: |
-| A steady frame: the processor's time | 420 / 582 µs | 267 / 314 µs | 81 / 255 µs |
-| A steady frame: the graphics processor's time | 307 / 310 µs | 242 / 290 µs | 332 / 334 µs |
-| A frame after one row changed: the processor's time | 81 / 148 µs | 364 / 426 µs | 230 / 492 µs |
-| A frame after one row changed: the graphics processor's time | 307 / 309 µs | 241 / 244 µs | 331 / 335 µs |
-| The first frame: the processor's time | 44.5 / 56.0 ms | 132.5 / 134.0 ms | 29.8 / 36.5 ms |
-| The first frame: the graphics processor's time | 651 / 954 µs | 581 / 583 µs | 1073 / 1080 µs |
+| A steady frame: the processor's time | 126 / 205 µs | 263 / 316 µs | 100 / 262 µs |
+| A steady frame: the graphics processor's time | 166 / 167 µs | 244 / 244 µs | 331 / 334 µs |
+| A frame after one row changed: the processor's time | 88 / 170 µs | 360 / 425 µs | 235 / 429 µs |
+| A frame after one row changed: the graphics processor's time | 165 / 167 µs | 242 / 244 µs | 331 / 333 µs |
+| The first frame: the processor's time | 29.3 / 36.8 ms | 96.7 / 99.8 ms | 38.9 / 41.5 ms |
+| The first frame: the graphics processor's time | 477 / 478 µs | 583 / 585 µs | 1075 / 1082 µs |
 
 Three things to read the table by:
 
 - **GPUI's processor's time leaves out a wait.** Its renderer waits for a
   drawable of its window, which is waiting for the screen and not work. With
-  that wait a steady frame of GPUI takes 292 / 357 µs.
+  that wait a steady frame of GPUI takes 294 / 354 µs.
 - **Inuit's steady frame is made anew.** It is made with `Host::frame`, which
   reads the screen, lays it out and writes its records again. A screen that
   keeps its rows, `ScreenFrames`, is asked for a frame after it is given the
-  same data again: that costs 61 / 122 µs. Only Inuit's program makes such a
+  same data again: that costs 65 / 131 µs. Only Inuit's program makes such a
   frame; Rune is asked for a steady frame the way a program asks Rune for one.
-- **Some frames read a shorter time of the graphics processor.** 23 of Inuit's
-  600 steady frames read between 132 and 200 µs. The other 577 read about
-  307 µs.
+- **Some frames read a shorter time of the graphics processor.** Of GPUI's
+  600 steady frames 16 read under 120 µs, and the shortest of them 53 µs, which
+  is not the time of a frame: its median of 244 µs is. Every steady frame of
+  Inuit read about 166 µs and every steady frame of Rune about 331 µs.
 
-Under a lighter load the shortest times were close to these and the medians were
-shorter. With the load average between 34 and 49, five runs of each gave:
+Under a heavier load the shortest times were within a few percent of these and
+the medians were shorter or longer by turns. With the load average between 164
+and 174 for Inuit, between 65 and 79 for GPUI and between 65 and 89 for Rune,
+five runs of each gave:
 
 | Measure | Inuit | GPUI 0.2.2 | Rune |
 | --- | ---: | ---: | ---: |
-| A steady frame: the processor's time | 438 / 731 µs | 243 / 289 µs | 116 / 238 µs |
-| A steady frame: the graphics processor's time | 307 / 311 µs | 240 / 244 µs | 331 / 333 µs |
-| A frame after one row changed: the processor's time | 62 / 174 µs | 322 / 391 µs | 207 / 417 µs |
-| A frame after one row changed: the graphics processor's time | 307 / 309 µs | 238 / 244 µs | 331 / 333 µs |
-| The first frame: the processor's time | 37.8 / 49.4 ms | 81.6 / 97.1 ms | 30.9 / 38.3 ms |
-| The first frame: the graphics processor's time | 652 / 653 µs | 582 / 585 µs | 798 / 1084 µs |
+| A steady frame: the processor's time | 121 µs | 259 µs | 94 µs |
+| A steady frame: the graphics processor's time | 166 µs | 240 µs | 331 µs |
+| A frame after one row changed: the processor's time | 92 µs | 347 µs | 199 µs |
+| A frame after one row changed: the graphics processor's time | 167 µs | 242 µs | 331 µs |
+| The first frame: the processor's time | 38.2 ms | 82.8 ms | 34.0 ms |
+| The first frame: the graphics processor's time | 478 µs | 583 µs | 1079 µs |
 
-The other measures of Inuit are in the [Benchmarks](../README.md#benchmarks)
-section of the README. Inuit's own `bench.rs` times each stage of the screen in
-a loop of its own: on the same Mac `frame` took 240.4 / 371.0 µs and `metal`
-20.1 / 59.3 µs. Timed one after the other they add up to less than a frame
-measured whole, which is the first row of the tables.
+## What moved since the last measurement, and why
+
+The last measurement was made after three changes to Inuit, on a revision that
+had none of the work of 2026-12-22 after it. The same programs of GPUI and
+Rune were run again, so their smallest numbers moved only as the Mac did.
+
+| Measure, at the shortest | Inuit then | Inuit now | GPUI then | GPUI now | Rune then | Rune now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A steady frame: the processor's time | 96 µs | 126 µs | 244 µs | 263 µs | 96 µs | 100 µs |
+| A frame after one row changed: the processor's time | 66 µs | 88 µs | 347 µs | 360 µs | 158 µs | 235 µs |
+| The first frame: the processor's time | 38.9 ms | 29.3 ms | 81.6 ms | 96.7 ms | 30.9 ms | 38.9 ms |
+| A steady frame: the graphics processor's time | 139 µs | 166 µs | 244 µs | 244 µs | 333 µs | 331 µs |
+
+- **A steady frame of Inuit costs 30 µs more.** Four changes are in it. The
+  layout now shapes the scripts of the world, which made a steady frame of the
+  companion screen cost 322 µs on `b974f3e`, before the second wave below.
+  The helpers of the layout run through the arithmetic that Inauguration wrote,
+  since `4467461`: in Inuit's own benchmark the stage `layout` of the companion
+  screen rose from 38 to 78 µs. The painters were rewritten in the same days to
+  draw gradients, shadows, rounded clips and groups, and in the same benchmark
+  `records` rose from 827 µs to 1.04 ms and `paint` from 451 to 614 µs. I have
+  not divided that rise between the new parts and the arithmetic that runs
+  through Inauguration. The second wave below brought the steady frame from
+  322 µs to 126 µs.
+- **The time of the graphics processor rose from 139 to 166 µs for Inuit.**
+  The screen and the records are the same as before, so the change is in the
+  backend of Metal or in the shaders it draws with; I have not found which.
+- **A frame after one row changed costs 22 µs more in Inuit.** That frame
+  measures only the row that changed, so the second wave does not shorten it.
+  The helpers of the layout and the painters are in it, as in a steady frame.
+- **The first frame is 9.6 ms faster in Inuit.** The second wave is one of the
+  changes of the day in it, and I have not separated it from the others.
+- **Rune's frame after one row changed reads 77 µs more than before, and
+  GPUI's 13 µs more.** Their programs did not change. Rune's shortest was 199 µs
+  under the heavier load and 235 µs under the lighter one, where it was 158 µs
+  a day before: the state of the Mac moves a shortest time by up to half.
+
+## The second wave, in its own lines
+
+The second wave keeps the shaping and the lines of each text in a host, lends
+a node to the layout instead of copying it, and no longer places the children
+of a stack while it only measures it. It is on `main` as `6867bfc` and
+`070a27a`. Inuit alone was measured by its own harness with Metal, at the
+shortest of 120 frames in each of three runs, or of five for the companion
+screen: before the wave on `b974f3e`, with a load average of 16 to 18, and after
+it on `070a27a`, with a load average of 47 for the companion screen and of 176
+to 204 for the others.
+
+| Screen | Before the wave | After the wave | What a frame lost |
+| --- | ---: | ---: | ---: |
+| The companion screen, a steady frame | 322 µs | 126 µs | 61 % |
+| 20 rows | 985 µs | 319 µs | 68 % |
+| 80 rows | 3.56 ms | 1.02 ms | 71 % |
+| 320 rows | 15.6 ms | 3.63 ms | 77 % |
+| A paragraph of 600 characters | 467 µs | 136 µs | 71 % |
+| A paragraph of 6000 characters | 1.54 ms | 319 µs | 79 % |
+| The first frame | 35.3 ms | 29.3 ms | 17 % |
+
+The frames after the wave were taken under a heavier load than the frames
+before it, so each gain is at least the one in the table. Measured twice on the
+companion screen, at a load average of 50 and of 170, the shortest after the
+wave was 126 and 121 µs: the shortest does not move with the load as the median
+does.
+
+Without the cache of texts, and on one revision so that nothing else differs,
+the profiler of the comparison gives the same proportion: on `be2a34a` a whole
+frame without Metal took 262 µs for the companion screen and 11.0 ms for 320
+rows, and with the wave 70 µs and 3.2 ms, both at a load average of 21.
 
 ## What was measured and how
 
-The revisions are Inuit `86663806c5304d9d30fe7a178dd06f7c23a2f5e0`, GPUI 0.2.2
-from crates.io, which is the version Atlas's `gpui = "0.2"` resolves to, and
-Rune `2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac` of
+The revisions are Inuit `070a27a`, GPUI 0.2.2 from crates.io, which is the
+version Atlas's `gpui = "0.2"` resolves to, and Rune
+`2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac` of
 `https://github.com/anomalyco/rune`.
 
 **The measures.** A steady frame is the processor's time from the data of the
@@ -65,9 +139,9 @@ buffer of the frame, as Metal reports them.
 
 **Inuit.** A program draws the screen with Inuit into a texture. A steady frame
 is `Host::frame`, which reads the View IR with its context, lays the screen out
-and writes the drawing records (`crates/inuit/src/lib.rs:563`), followed by
+and writes the drawing records (`crates/inuit/src/lib.rs:951`), followed by
 `Renderer::commit`, which gives the records to Metal
-(`crates/inuit-gpu/src/metal.rs:200`). A frame after one row changed starts at
+(`crates/inuit-gpu/src/metal.rs:269`). A frame after one row changed starts at
 `ScreenHandle::set_data`, which is how a program hands Inuit new data, and goes
 on with `ScreenFrames::frame` and the commit. The first frame starts before the
 host and the renderer are made, so it includes reading the font, making the
@@ -90,8 +164,8 @@ the frame has been committed. Rune commits one command buffer for a frame.
 clock of the process: the time of the user and of the kernel, for every thread,
 read at the same two moments with `CLOCK_PROCESS_CPUTIME_ID`. Waiting for a
 drawable, for the graphics processor or for another program of the Mac does not
-lengthen it. By that clock a steady frame is 421 / 560 µs for Inuit,
-318 / 380 µs for GPUI and 83 / 255 µs for Rune.
+lengthen it. By that clock a steady frame is 127 / 200 µs for Inuit,
+311 / 375 µs for GPUI and 102 / 258 µs for Rune.
 
 **What was added to reach the command buffers.** GPUI 0.2.2 and Rune give a
 program no way to reach the command buffer of a frame: Rune keeps its queue
@@ -106,37 +180,21 @@ pixels where Inuit draws 780 by 1688.
 
 - **Inuit makes a steady frame anew.** It reads the View IR and the context
   again, lays the screen out again and writes the records again. A host keeps
-  the glyph masks it has made.
+  the glyph masks it has made, and since the second wave the shaping and the
+  lines of each text.
 - **A screen of Inuit that keeps its rows costs less.** Asked for a frame after
-  nothing changed it takes 61 µs, and after one row changed 81 µs, against
-  420 µs for a frame made anew.
-- **Rune's steady frame costs a third of its changed frame: 81 µs against
-  230 µs.** The default features of Rune include `retained-paint`, which reuses
+  nothing changed it takes 65 µs, and after one row changed 88 µs, against
+  126 µs for a frame made anew.
+- **Rune's steady frame costs less than half its changed frame: 100 µs against
+  235 µs.** The default features of Rune include `retained-paint`, which reuses
   the paint of a frame whose elements did not change.
 - **GPUI draws the whole screen again after a change.** In this measurement a
   change in one row made it build, lay out and draw the whole screen, so a
   frame after one row changed costs it more than a steady frame. It keeps the
-  shaped lines of text from one frame to the next, which Inuit does not.
+  shaped lines of text from one frame to the next.
 - **The time of the graphics processor does not fall after a change for any of
-  the three.** It is 307 µs for a changed frame of Inuit as for a steady one,
-  about 240 µs for GPUI and about 331 µs for Rune.
-
-## Inuit after the changes of 2026-12-22
-
-The first tables were measured before three changes to Inuit, each described in
-the [Benchmarks](../README.md#benchmarks) section of the README: a layout keeps
-what it measured, Metal clears to the colour of a record that covers the whole
-target, and a node outside the screen writes no record. The shortest times
-after them, with the load average between 34 and 92:
-
-| Measure | Inuit after the changes | GPUI 0.2.2 | Rune |
-| --- | ---: | ---: | ---: |
-| A steady frame: the processor's time | 96 µs | 244 µs | 96 µs |
-| A steady frame: the graphics processor's time | 139 µs | 244 µs | 333 µs |
-| A frame after one row changed: the processor's time | 66 µs | 347 µs | 158 µs |
-| A frame after one row changed: the graphics processor's time | 138 µs | 243 µs | 331 µs |
-| The first frame: the processor's time | 38.9 ms | 81.6 ms | 30.9 ms |
-| The first frame: the graphics processor's time | 449 µs | 582 µs | 798 µs |
+  the three.** It is 165 µs for a changed frame of Inuit as for a steady one,
+  about 242 µs for GPUI and about 331 µs for Rune.
 
 ## The same screen made heavier
 
@@ -146,50 +204,92 @@ line. The rows run past the bottom of the page. Each number is the shortest
 processor's time of a steady frame in microseconds, then the shortest time of
 the graphics processor.
 
-| Workload | Inuit after the changes | GPUI 0.2.2 | Rune |
+| Workload | Inuit | GPUI 0.2.2 | Rune |
 | --- | ---: | ---: | ---: |
-| 5 rows | 96, 139 | 244, 244 | 96, 331 |
-| 20 rows | 239, 204 | 457, 314 | 148, 429 |
-| 80 rows | 712, 205 | 1109, 315 | 245, 423 |
-| 320 rows | 2787, 208 | 3801, 314 | 530, 429 |
-| A paragraph of 600 characters | 124, 152 | 332, 243 | 126, 329 |
-| A paragraph of 6000 characters | 498, 170 | 411, 278 | 223, 333 |
+| 5 rows | 126, 166 | 263, 244 | 100, 331 |
+| 20 rows | 319, 271 | 495, 314 | 160, 429 |
+| 80 rows | 1024, 271 | 1198, 314 | 280, 428 |
+| 320 rows | 3632, 274 | 4306, 314 | 617, 429 |
+| A paragraph of 600 characters | 136, 191 | 353, 278 | 177, 330 |
+| A paragraph of 6000 characters | 319, 218 | 438, 278 | 285, 333 |
 
-The load average was between 34 and 44 for Inuit, between 75 and 140 for GPUI
-and between 34 and 37 for Rune.
+The load average was between 176 and 204 for Inuit, between 202 and 230 for
+GPUI and between 208 and 224 for Rune. The graphics processor's time of GPUI on
+the two paragraphs is its median: its shortest readings, 58 and 88 µs, are not
+the time of a frame.
 
 - **All three leave out what lies beyond the screen.** Their time on the
-  graphics processor barely moves from 20 rows to 320. Inuit writes the same
-  378 records for 20, 80 and 320 rows, GPUI the same 363 glyphs and Rune the
-  same 377 records.
-- **The processor's time grows with the rows.** From 20 to 320 rows a frame
-  costs 8.5 µs more per row in Inuit, 11.1 in GPUI and 1.3 in Rune. Rune asks
-  for far less per row; Inuit reads, lays out and builds every row again, even
-  one that writes no record.
-- **A long paragraph costs Inuit more than Rune.** A paragraph of 6000
-  characters takes 498 µs in Inuit and 223 in Rune. Inuit measures every text
-  of a frame twice, once at the width of its column and once at its own width,
-  and a long paragraph makes that visible.
+  graphics processor barely moves from 20 rows to 320. Inuit writes the same 377
+  records for 20, 80 and 320 rows, GPUI the same 363 glyphs and Rune the same
+  377 records.
+- **A row still costs Inuit far more than it costs Rune.** From 20 to 320 rows a
+  frame costs 11.0 µs more per row in Inuit, 12.7 in GPUI and 1.5 in Rune. Before
+  the second wave a row cost Inuit 49 µs. What is left is the switch: the
+  helpers of the layout run through Inauguration, and a row costs about 4 µs
+  more than on the revision before it. Timed one by one through Inauguration and
+  through the Rust, counting the gaps between children costs 96 ns against 0.3,
+  reading the classes of a stack for its gaps 513 ns against 4 with two classes,
+  and finding the limit of a constraint 17 ns against 0.4. The first and the
+  second turn a number from one form to another in the code of Inauguration.
+  Reading every row again is the other part.
+- **A long paragraph no longer costs Inuit more than Rune.** A paragraph of
+  6000 characters takes 319 µs in Inuit and 285 in Rune, where it took 498 µs
+  in Inuit and 223 in Rune before the second wave. Inuit measures every text of
+  a frame twice, once at the width of its column and once at its own width, and
+  since the second wave the second measurement copies the lines of the first.
 - **A list of 320 rows needs more than four megabytes of working memory.** A
   host has four megabytes, and its frames then fail with an error that says how
-  many bytes were needed. `Host::with_room` makes one with more, and these
+  many bytes it needed. `Host::with_room` makes one with more, and these
   numbers were taken with one of sixteen.
+
+## A gradient, a shadow and a rounded clip
+
+The new parts of Inuit were measured beside a plain record, and the shadow and
+the rounded clip beside Rune, which draws both. Four screens of Inuit hold
+small boxes with rounded corners on a white page of 220 by 220 points, plain,
+with a gradient from one corner to the other, with a shadow of 6 points down
+and a blur of 15, and with a child cut off at their rounded corners. Three
+screens of Rune hold the same boxes, the same shadow and the same cut. Each was
+drawn with 5 boxes and with 20, and the time of one record is the slope between
+the two, at the shortest of 300 frames for Inuit and of 100 for Rune. The load
+average was between 171 and 195.
+
+| Per record | Inuit: making the records | Inuit: software | Inuit: graphics processor | Rune: the processor | Rune: graphics processor |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A plain box | 1.84 µs | 9.47 µs | 1.03 µs | 0.73 µs | 0.93 µs |
+| A gradient | 2.48 µs | 19.1 µs | 1.27 µs | | |
+| A shadow | 2.41 µs | 185 µs | 4.05 µs | 5.2 µs | 16.4 µs |
+| A rounded clip | 3.32 µs | 13.5 µs | 1.19 µs | 3.1 µs | 2.5 µs |
+
+- **The graphics processor pays less for a shadow in Inuit than in Rune: 4.1 µs
+  against 16.4 for each record.** For a rounded clip it pays 1.2 µs against 2.5.
+- **A shadow costs the software path of Inuit 175 µs for each record.** The
+  blur of a shadow is the most expensive thing the painter of the processor
+  draws. A gradient costs it 9.6 µs more than a plain box and a rounded clip 4.0.
+- **Making the records is not compared.** Inuit's column is the time of
+  `Host::frame`, which reads, lays out and writes the records of a screen; Rune
+  has no such stage apart from the rest of its frame, so its column is the
+  whole of a frame: building, laying out, painting and encoding.
+- **Rune draws no gradient in this measurement, and GPUI is not in it.** The
+  program of GPUI draws in a window, and no screen of it with these parts was
+  written.
 
 ## How the pictures differ
 
 The three pictures of the screen have the same geometry to within one point.
 Inuit's five rows start at 131.5, 193.5, 255.5, 318 and 380 points from the top,
-and GPUI's and Rune's at 131.5, 193.5, 255.5, 317.5 and 379.5. The white of the
-page and the grey of the rows are the same.
+and GPUI's and Rune's at 131.5, 193.5, 255.5, 317.5 and 379.5. The white of
+the page and the grey of the rows are the same.
 
 - **GPUI draws every line at the regular weight of Geist.** Inuit and Rune draw
   the title and two headings at the weight 600 and the labels of the rows at
   500. GPUI 0.2.2 chooses one face for a family by weight
   (`src/platform/mac/text_system.rs:140`), and `Geist[wght].ttf` is one face, so
   the weight axis of the font is never set.
-- **Inuit's text is lighter.** For the subtitle, which all three draw at the
-  regular weight, the ink summed over the line is 15 % less in Inuit's picture
-  than in GPUI's or Rune's. For the title Rune has 12 % more ink than Inuit.
+- **Inuit's running text is lighter.** For the subtitle, which all three draw at
+  the regular weight, the ink summed over the line is 14 % less in Inuit's
+  picture than in GPUI's or Rune's. For the title Rune has 12 % more ink than
+  Inuit, and GPUI, at the regular weight, 16 % less.
 - Between 1.3 % and 2.3 % of the pixels differ by more than 32 in one channel
   between any two of the pictures.
 
@@ -204,8 +304,9 @@ page and the grey of the rows are the same.
   first command buffer of its first frame.
 - A frame asked for after nothing changed, through a screen that keeps its
   rows, for GPUI and Rune.
-- On the lighter load, the lines of Inuit's five runs: a later run overwrote
-  them, and only their shortest times and medians remain.
+- A gradient in Rune, and any of the three parts in GPUI.
+- Why the time of the graphics processor rose from 139 to 166 µs for Inuit
+  since the last measurement.
 
 ## How to repeat it
 
@@ -214,18 +315,11 @@ as the [Benchmarks](../README.md#benchmarks) section of the README describes.
 
 The programs that measured Inuit, GPUI and Rune against each other are not in
 the repository. Each prints one line for a frame: the time by the clock of the
-wall from the data being ready to the command buffer being committed, the time
-by the clock of the process, the graphics processor's time read from that
-buffer, and the number of drawing records. Inuit's program uses the crates of
+wall from the data being ready to the command buffer being committed; the time
+by the clock of the process; the graphics processor's time read from that
+buffer; and the number of drawing records. Inuit's program uses the crates of
 Inuit as they are. GPUI's program uses the elements of GPUI in a window whose
-layer is told the scale 2. Rune's program calls `rune::render::{Gpu, Offscreen,
-Renderer}` and `Runtime::frame` and gives the drawing records to Rune's
-renderer. A run measures one program at a time: the first frame, then 140
-frames of the same data, then 140 frames that alternate one changed row.
-
-These are frames on a shared Mac. The shortest times are the steadiest figures,
-and the medians rise with the load: between the two tables the load average
-fell from about 90 to about 40, and the median of a steady frame of GPUI fell
-from 314 to 289 µs. The results do not rank the renderers on other screens,
-with other fonts or on another machine, and the three pictures are not the same
-pixels.
+time is read through the copy described above. Rune's program uses the builders
+of Rune and the copy that reads its command buffers. A fourth and a fifth
+program draw the boxes of the gradient, the shadow and the rounded clip, one
+with Inuit and one with Rune.
