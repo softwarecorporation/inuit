@@ -30,31 +30,35 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
     }
     let (depth, colour) = (header[8], header[9]);
     let channels = match (colour, depth) {
-        (0 | 3, 1 | 2 | 4) => return Err(NotSupported("a PNG with packed samples")),
-        (0, 8 | 16) | (3, 8) => 1,
+        (0 | 3, 1 | 2 | 4 | 8) | (0, 16) => 1,
         (2, 8 | 16) => 3,
         (4, 8 | 16) => 2,
         (6, 8 | 16) => 4,
         _ => return Err(Damaged("an invalid PNG colour type or depth")),
     };
     let sample = usize::from(depth / 8);
-    let bpp = channels * sample;
+    let bits = channels * usize::from(depth);
+    let bpp = bits.div_ceil(8);
+    let stride = |x: usize, dx| ((width - x).div_ceil(dx) * bits).div_ceil(8);
     let passes = if header[12] == 1 {
         ADAM7
     } else {
         &[(0, 0, 1, 1)]
     };
-    // Empty passes have no filter bytes. Every pixel occurs in exactly one pass.
-    let rows: usize = passes
-        .iter()
-        .filter(|&&(x, _, _, _)| x < width)
-        .map(|&(_, y, _, dy)| height.saturating_sub(y).div_ceil(dy))
-        .sum();
+    const LIMIT: usize = 128 * 1024 * 1024;
     let count = width * height;
-    if count > (128 * 1024 * 1024 - rows - 1) / (bpp + 4) {
+    if count >= LIMIT / 4 {
         return Err(TOO_LARGE);
     }
-    let expected = count * bpp + rows;
+    // Every pass row has its own padding and filter byte. Empty passes have neither.
+    let expected: usize = passes
+        .iter()
+        .filter(|&&(x, _, _, _)| x < width)
+        .map(|&(x, y, dx, dy)| (1 + stride(x, dx)) * height.saturating_sub(y).div_ceil(dy))
+        .sum();
+    if count * 4 + expected + 1 > LIMIT {
+        return Err(TOO_LARGE);
+    }
     let mut raw = Vec::new();
     let mut palette: &[u8] = &[];
     let mut transparency: &[u8] = &[];
@@ -72,6 +76,7 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
                     || matches!(colour, 0 | 4)
                     || !(3..=768).contains(&data.len())
                     || data.len() % 3 != 0
+                    || (colour == 3 && data.len() / 3 > 1 << depth)
                 {
                     return Err(Damaged("an invalid PNG palette"));
                 }
@@ -81,7 +86,11 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
                 let valid = match colour {
                     0 | 2 => {
                         data.len() == channels * 2
-                            && (sample == 2 || data.as_chunks::<2>().0.iter().all(|v| v[0] == 0))
+                            && data
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .all(|&v| usize::from(u16::from_be_bytes(v)) < 1 << depth)
                     }
                     3 => !data.is_empty() && data.len() <= palette.len() / 3,
                     _ => false,
@@ -129,13 +138,29 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
         }
     }
 
+    // Packed greys form a small palette too. Match tRNS before scaling.
+    let mut colors = [[0; 4]; 16];
+    let entries = if depth >= 8 {
+        0
+    } else if colour == 3 {
+        palette.len() / 3
+    } else {
+        1 << depth
+    };
+    let colors = &mut colors[..entries];
+    for (i, color) in colors.iter_mut().enumerate() {
+        *color = rgba(&[i as u8], colour, 1, palette, transparency)?;
+        if colour == 0 {
+            color[..3].fill((i * 255 / (entries - 1)) as u8);
+        }
+    }
     let mut pixels = buffer(count * 4)?;
     let mut rest = raw.as_mut_slice();
     for &(x, y, dx, dy) in passes {
         if x >= width {
             continue;
         }
-        let stride = (width - x).div_ceil(dx) * bpp;
+        let stride = stride(x, dx);
         let mut above: &[u8] = &[];
         for row in (y..height).step_by(dy) {
             let (line, tail) = rest.split_at_mut(stride + 1);
@@ -143,10 +168,13 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
             let filter = line[0];
             let line = &mut line[1..];
             unfilter(filter, line, above, bpp)?;
-            for (col, pixel) in (x..width).step_by(dx).zip(line.chunks_exact(bpp)) {
-                let at = (row * width + col) * 4;
-                let rgba = rgba(pixel, colour, sample, palette, transparency)?;
-                pixels[at..at + 4].copy_from_slice(&rgba);
+            let out = &mut pixels.as_chunks_mut::<4>().0[row * width + x..(row + 1) * width];
+            if depth < 8 {
+                packed_row(line, depth, colors, out, dx)?;
+            } else {
+                for (dst, pixel) in out.iter_mut().step_by(dx).zip(line.chunks_exact(bpp)) {
+                    *dst = rgba(pixel, colour, sample, palette, transparency)?;
+                }
             }
             above = line;
         }
@@ -156,6 +184,26 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
         height: height as u32,
         pixels,
     })
+}
+
+fn packed_row(
+    line: &[u8],
+    depth: u8,
+    colors: &[[u8; 4]],
+    out: &mut [[u8; 4]],
+    step: usize,
+) -> Result<(), ImageError> {
+    let invalid = Damaged("a PNG pixel outside its palette");
+    if let Some(valid) = inuit_inaug::png_row(line, depth, colors, out, step) {
+        return valid.then_some(()).ok_or(invalid);
+    }
+    let depth = usize::from(depth);
+    for (i, dst) in out.iter_mut().step_by(step).enumerate() {
+        let bit = i * depth;
+        let index = (line[bit / 8] >> (8 - depth - bit % 8)) & ((1 << depth) - 1);
+        *dst = *colors.get(usize::from(index)).ok_or(invalid)?;
+    }
+    Ok(())
 }
 
 fn buffer(len: usize) -> Result<Vec<u8>, ImageError> {
@@ -303,10 +351,14 @@ mod tests {
     }
 
     fn picture(header: [u8; 13], transparency: &[u8], rows: &[u8]) -> Vec<u8> {
+        with_palette(header, &[9, 8, 7, 6, 5, 4], transparency, rows)
+    }
+
+    fn with_palette(header: [u8; 13], palette: &[u8], transparency: &[u8], rows: &[u8]) -> Vec<u8> {
         let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
         append(&mut out, b"IHDR", &header);
-        if header[9] == 3 {
-            append(&mut out, b"PLTE", &[9, 8, 7, 6, 5, 4]);
+        if header[9] == 3 && !palette.is_empty() {
+            append(&mut out, b"PLTE", palette);
         }
         if !transparency.is_empty() {
             append(&mut out, b"tRNS", transparency);
@@ -374,7 +426,121 @@ mod tests {
     }
 
     #[test]
-    fn rejects_huge_or_invalid_headers_and_names_packed_samples() {
+    fn packed_samples_match_the_original_pixels() {
+        // Inflated IDAT rows from libpng 1.6.48 (png_set_packing), for the
+        // 5x5 source pattern below. The second order visits all seven passes.
+        let cases: &[(u8, u8, &[u8])] = &[
+            (1, 0, &[0, 80, 0, 248, 0, 80, 0, 248, 0, 80]),
+            (
+                1,
+                1,
+                &[
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 192, 0, 192, 0, 192, 0, 248, 0, 248,
+                ],
+            ),
+            (
+                2,
+                0,
+                &[0, 27, 0, 0, 221, 192, 0, 147, 128, 0, 85, 64, 0, 27, 0],
+            ),
+            (
+                2,
+                1,
+                &[
+                    0, 0, 0, 0, 0, 0, 0, 128, 0, 128, 0, 136, 0, 112, 0, 112, 0, 112, 0, 221, 192,
+                    0, 85, 64,
+                ],
+            ),
+            (
+                4,
+                0,
+                &[
+                    0, 1, 35, 64, 0, 53, 121, 176, 0, 105, 207, 32, 0, 157, 21, 144, 0, 193, 107, 0,
+                ],
+            ),
+            (
+                4,
+                1,
+                &[
+                    0, 0, 0, 64, 0, 192, 0, 32, 0, 96, 0, 108, 32, 0, 19, 0, 159, 0, 27, 0, 53,
+                    121, 176, 0, 157, 21, 144,
+                ],
+            ),
+        ];
+        for &(depth, order, rows) in cases {
+            let n = 1u8 << depth;
+            let palette: Vec<_> = (0..n).flat_map(|i| [9 + i, 88 - i, 7 * i]).collect();
+            for colour in [0, 3] {
+                let header = [0, 0, 0, 5, 0, 0, 0, 5, depth, colour, 0, 0, order];
+                let key: &[u8] = if colour == 0 { &[0, 1] } else { &[37] };
+                let image = decode(&with_palette(header, &palette, key, rows)).unwrap();
+                assert_eq!((image.width, image.height), (5, 5));
+                for at in 0..25u8 {
+                    let (x, y) = (at % 5, at / 5);
+                    let i = (x + 3 * y + x * y) % n;
+                    let expected = if colour == 0 {
+                        let g = i * (255 / (n - 1));
+                        [g, g, g, if i == 1 { 0 } else { 255 }]
+                    } else {
+                        [9 + i, 88 - i, 7 * i, if i == 0 { 37 } else { 255 }]
+                    };
+                    assert_eq!(
+                        image.pixels.as_chunks::<4>().0[at as usize],
+                        expected,
+                        "{header:?} at ({x},{y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn filters_packed_bytes_and_ignores_padding() {
+        let header = [0, 0, 0, 3, 0, 0, 0, 2, 4, 3, 0, 0, 0];
+        // Sub then Up reconstruct 01 1f and 10 0e. Neither pad nibble is an index.
+        let image = decode(&picture(header, &[], &[1, 1, 30, 2, 15, 239])).unwrap();
+        let (a, b) = ([9, 8, 7, 255], [6, 5, 4, 255]);
+        assert_eq!(image.pixels.as_chunks::<4>().0, [a, b, b, b, a, a]);
+    }
+
+    #[test]
+    fn rejects_invalid_packed_rows_palettes_and_keys() {
+        let mut header = [0, 0, 0, 3, 0, 0, 0, 1, 1, 3, 0, 0, 0];
+        for palette in [&[][..], &[0; 9]] {
+            assert!(matches!(
+                decode(&with_palette(header, palette, &[], &[0, 0])),
+                Err(ImageError::Damaged(_))
+            ));
+        }
+        for depth in [1, 2, 4] {
+            header[8] = depth;
+            let len = 1 + (3 * depth as usize).div_ceil(8);
+            for size in [len - 1, len + 1] {
+                assert!(matches!(
+                    decode(&picture(header, &[], &vec![0; size])),
+                    Err(ImageError::Damaged(_))
+                ));
+            }
+            let rows = &[0, 255, 255][..len];
+            assert!(matches!(
+                decode(&with_palette(header, &[1, 2, 3], &[], rows)),
+                Err(ImageError::Damaged(_))
+            ));
+            assert!(matches!(
+                decode(&picture(header, &[1, 2, 3], &[0; 3][..len])),
+                Err(ImageError::Damaged(_))
+            ));
+            let mut grey = header;
+            grey[9] = 0;
+            assert!(matches!(
+                decode(&picture(grey, &[0, 1 << depth], rows)),
+                Err(ImageError::Damaged(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn rejects_huge_or_invalid_headers() {
         let mut header = RGB;
         header[..8].copy_from_slice(&[0, 0, 255, 255, 0, 0, 255, 255]);
         assert_eq!(decode(&picture(header, &[], &[])), Err(TOO_LARGE));
@@ -387,11 +553,6 @@ mod tests {
         header[9] = 3;
         header[8] = 16;
         assert!(decode(&picture(header, &[], &[0; 5])).is_err());
-        header[8] = 4;
-        assert_eq!(
-            decode(&picture(header, &[], &[0; 2])),
-            Err(ImageError::NotSupported("a PNG with packed samples"))
-        );
         assert_eq!(decode(b"not a picture"), Err(ImageError::UnknownFormat));
     }
 }

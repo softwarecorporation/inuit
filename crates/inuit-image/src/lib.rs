@@ -5,7 +5,7 @@
 //! compressed data. JPEG is read with `zune-jpeg`. SVG is rasterized here
 //! using `libm` for portable geometry. All three use `alloc`.
 //!
-//! PNG accepts 8- and 16-bit samples in ordinary or Adam7 order. It keeps
+//! PNG accepts all standard sample depths in ordinary or Adam7 order. It keeps
 //! the high byte of each 16-bit sample after matching transparency.
 
 #![cfg_attr(not(test), no_std)]

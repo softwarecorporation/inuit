@@ -125,11 +125,12 @@ and says what is built.
 `img src="…"` reads a file beside the screen or a base64 data address.
 `inuit-image` returns straight RGBA bytes. PNG accepts ordinary and Adam7
 order for grayscale and RGB, with or without alpha, at 8 or 16 bits per
-sample, and indexed colour at 8 bits. Packed 1-, 2- and 4-bit samples are
-refused by name. Transparency keys match at the original depth. Like libpng
-with `PNG_TRANSFORM_STRIP_16`, Inuit keeps the high byte of each 16-bit
-sample, including alpha, without rounding. The [PNG tests](crates/inuit-image/tests/png.rs)
-compare both landscapes with libpng pixel by pixel.
+sample, and indexed colour at 8 bits. Grayscale and indexed colour also
+accept packed 1-, 2- and 4-bit samples. Transparency keys match at the
+original depth. Like libpng with `PNG_TRANSFORM_STRIP_16`, Inuit keeps the
+high byte of each 16-bit sample, including alpha, without rounding. The
+[PNG tests](crates/inuit-image/tests/png.rs) compare both landscapes with
+libpng pixel by pixel.
 
 The [example screen](examples/pictures/Pictures.inui) puts an SVG beside
 both PNGs. The host rasterizes SVG at the screen scale and reuses the picture

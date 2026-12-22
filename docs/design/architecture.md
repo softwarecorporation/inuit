@@ -1054,8 +1054,9 @@ with sorted keys and a new `id` for each change.
 6. **Draw everything a template can describe.** A list scrolls with the wheel
    and a row is brought into view by its key, pictures are drawn, and a field
    takes typing on macOS and headlessly. Full OpenType shaping remains to be
-   drawn. The painter applies pair kerning. PNG accepts Adam7 and 16-bit
-   samples together or separately. Packed samples are refused by name.
+   drawn. The painter applies pair kerning. PNG accepts ordinary and Adam7
+   rows at all standard depths. `inaug/png.in` expands packed grayscale and
+   indexed samples directly into the output after bytewise unfiltering.
 7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.
    With `inaug/binding.in` linked, a live screen can replace one nonempty,
    unescaped JSON string at a time. It checks every byte outside the binding,

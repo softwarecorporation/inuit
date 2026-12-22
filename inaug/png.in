@@ -1,0 +1,22 @@
+// Unpack one unfiltered pass row. Samples start at the high bit of each
+// byte; count excludes padding. Step is the Adam7 spacing in output bytes.
+fn inuit-png-row(line: Int, depth: Int, count: Int, colors: Int, entries: Int, out: Int, step: Int) -> Int {
+  let mask = (1 << depth) - 1;
+  let i = 0;
+  while i < count {
+    let bit = i * depth;
+    let shift = 8 - depth - (bit & 7);
+    let index = (load8(line + (bit >> 3)) >> shift) & mask;
+    if index >= entries {
+      return 0;
+    }
+    let src = colors + index * 4;
+    let dst = out + i * step;
+    store8(dst, load8(src));
+    store8(dst + 1, load8(src + 1));
+    store8(dst + 2, load8(src + 2));
+    store8(dst + 3, load8(src + 3));
+    i = i + 1;
+  }
+  return 1;
+}
