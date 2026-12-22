@@ -1187,7 +1187,6 @@ impl<'f> BorrowedHost<'f> {
             owned: &mut self.owned,
             pictures: &mut self.pictures,
             scale,
-            held: screen.images,
             folder: &self.folder,
             shaped: &mut self.shaped,
         };
@@ -1295,18 +1294,13 @@ fn pages<'a>(held: &'a [ScreenImage<'a>], read: &'a [(String, inuit_image::Image
         .collect()
 }
 
-/// A picture the measurer can size: one the context holds, or one read from a
-/// file. A file is read once and kept for the next frame.
-fn picture<'p>(
-    read: &'p mut Vec<(String, inuit_image::Image)>,
-    held: &'p [ScreenImage<'p>],
+/// Layout resolves context pictures first. Cache decoded files and data addresses.
+fn picture(
+    read: &mut Vec<(String, inuit_image::Image)>,
     folder: &std::path::Path,
     name: &str,
     scale: f32,
 ) -> Option<(u32, u32)> {
-    if let Some(held) = held.iter().find(|held| held.name == name) {
-        return Some((held.width, held.height));
-    }
     if read.iter().all(|(held, _)| held != name) {
         let bytes = read_picture(name, folder)?;
         let source = if name.starts_with("data:") { "embedded picture" } else { name };
@@ -1385,7 +1379,6 @@ struct Measurer<'h, 'f> {
     owned: &'h mut Vec<FontBytes>,
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
     scale: f32,
-    held: &'h [ScreenImage<'h>],
     folder: &'h std::path::Path,
     shaped: &'h mut Shapings,
 }
@@ -1430,7 +1423,7 @@ impl TextMeasurer for Measurer<'_, '_> {
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
-        let (width, height) = picture(self.pictures, self.held, self.folder, name, self.scale)?;
+        let (width, height) = picture(self.pictures, self.folder, name, self.scale)?;
         Some((width as f32, height as f32))
     }
 }

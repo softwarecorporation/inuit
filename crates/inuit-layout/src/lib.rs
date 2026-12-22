@@ -809,9 +809,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 fixed_height.or(fixed_through(style.height)).unwrap_or(0.0),
             ),
             Kind::Image => {
-                let (width, height) = if !node.src.starts_with("path:") {
+                let (width, height) = if node.src.starts_with("path:") {
+                    (0.0, 0.0)
+                } else if let Some(image) = self.screen.images.iter().find(|image| image.name == node.src) {
+                    (image.width as f32, image.height as f32)
+                } else {
                     self.text.image_size(node.src).unwrap_or((0.0, 0.0))
-                } else { (0.0, 0.0) };
+                };
                 (fixed_width.unwrap_or(width), fixed_height.unwrap_or(height))
             }
             Kind::Divider => {

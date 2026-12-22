@@ -56,8 +56,11 @@ records. The cache copies text and glyphs, never pointers into scratch.
 Changing a node invalidates its measurements and its ancestors'. A caret
 move can keep the field's measurements. The layout engine checks the room,
 position and clip before restoring a subtree, so a taller row moves the
-rows below it. Only restored placements can reuse records. Pictures and
-inline text rebuild their records. Moving the boundary between two bindings
+rows below it. Only restored placements can reuse records. Both render paths
+use the current bound picture's pixel dimensions for any unspecified width
+or height. The cache remeasures pictures and their ancestors even when the
+binding name stays the same. Pictures and inline text rebuild their records.
+Moving the boundary between two bindings
 can change a glyph's colour without changing the paragraph or its layout.
 The cache keeps the positioned glyphs and a flag for inline text, never a
 reference to a run in scratch. See the [boundary test](../../crates/inuit-abi/tests/cache.rs#L7).

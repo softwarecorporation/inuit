@@ -394,6 +394,20 @@ fn switching_only_gap_classes_moves_the_second_box() {
 }
 
 #[test]
+fn bound_picture_dimensions_move_the_next_row_and_clear_old_pixels() {
+    let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start","children":[
+        {"kind":"image","srcBind":"dot"},
+        {"kind":"stack","axis":"row","style":{"width":1,"height":1,"backgroundColor":"#00ff00"}}
+    ]}]}"##;
+    let wide = br#"{"dot":{"width":3,"height":1,"rgba":[255,0,0,255,255,0,0,255,255,0,0,255]}}"#;
+    let tall = br#"{"dot":{"width":1,"height":3,"rgba":[255,0,0,255,255,0,0,255,255,0,0,255]}}"#;
+    let areas = check_rows(ir, &[wide, tall, tall, wide], false);
+    // The wide picture reaches x=3. The marker below the tall picture ends
+    // at y=4, and its half-pixel rectangle margin rounds out to y=5.
+    assert_eq!(&areas[1..], &[3 * 5, 0, 3 * 5]);
+}
+
+#[test]
 fn changed_picture_pixels_repaint_even_when_the_record_is_identical() {
     let ir = br#"{"version":7,"root":[{"kind":"image","srcBind":"dot","style":{"width":8,"height":8}}]}"#;
     let areas = check_rows(ir, &[

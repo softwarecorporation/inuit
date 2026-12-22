@@ -131,6 +131,9 @@ reads its source from the current data. [Indentation](examples/pictures/Href.inu
 and [markup](examples/pictures/HrefMarkup.inui) use the same attributes.
 `img` and `src` still work. Give an image just one source. Links keep their
 own `href` action. Inuit never fetches a picture from the network.
+On hosts and in Space, a [bound RGBA picture](crates/inuit-abi/tests/cache.rs)
+supplies its own width and height unless the layout sets them. Swapping a
+wide picture for a taller one moves the rows below it.
 
 Use `image href="path:v1:M 0 0 L 12 0 L 0 12 Z" w-3 h-3 text-[#143f5a]`
 for a [filled mask](docs/design/inauguration.md#path-masks). Add
