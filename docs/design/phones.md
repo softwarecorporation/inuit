@@ -214,7 +214,7 @@ the last frame.
 
 VoiceOver and TalkBack read the controls of a screen through its view. After
 each frame the screen gives its controls through `Frames::accessibility()` of
-`inuit-window`: one for every button, every input and every text of the last
+`inuit-window`: one for every button, input, named image and text of the last
 drawing, with its path, its role, its name, its rectangle in points, whether it
 has the focus, whether it is disabled or pressed, and the text of an input. A
 new frame replaces them and their actions. The view on macOS answers the
@@ -230,10 +230,11 @@ screen reader still holds presses nothing. A path is all a control is known by:
 one with another name at the same path is taken for a replacement, and one with
 the same name is not.
 
-A field is named by `label="..."` in its template, as a button is, and without
-one by its placeholder. A text that says the same as the input that follows it
-is not listed: it is the label of that field, which is read once, with the
-field.
+Both views use the names the screen supplies, including the alternative text
+of an image and the label linked to a field. A linked label is read with the
+field even when another control stands between them. A field without a label
+can take its name from its placeholder. A disabled box disables its controls
+for the screen reader too: they are read but cannot be activated.
 
 - **On iOS** a plain view around the view that draws is an accessibility
   container of UIKit with one element for each control. UIKit takes the view
@@ -254,8 +255,10 @@ field.
   the focus comes to. It is told nothing after a frame that changed neither.
 - **On Android** the view has one virtual child for each control, which keeps
   its number while the screen draws a control with the same path and the same
-  name. A button is a button of
-  Android, an input is an edit box with its value, and a text is a text view.
+  name. Android reads a named image as an image, a button as a button and an
+  input as an edit box with its value. A more specific role can identify a
+  switch, a checkbox or a number picker. The view reports invalid fields and,
+  from Android 11, marks required fields in their state description.
   In touch exploration the finger hovers over a child to hear it, and a double
   tap presses the child that has the accessibility focus. Pressing activates
   the control of the last drawing at the path of the child; a control that is

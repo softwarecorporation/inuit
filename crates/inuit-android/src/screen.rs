@@ -24,6 +24,7 @@ use inuit_gpu::{ANativeWindow, Outcome, Presenter};
 use crate::tests::{ANativeWindow, Outcome, Presenter};
 use inuit::ScreenHandle;
 use inuit_core::edit::Move;
+use inuit_core::tree::Role;
 use inuit_window::{Frames, Input, Key};
 
 /// The caret and the start of the selection of a field, in UTF-16 units from
@@ -31,13 +32,12 @@ use inuit_window::{Frames, Input, Key};
 /// starts and ends.
 pub type Selection = ([i32; 2], Option<(usize, usize)>);
 
-/// The start of a range a keyboard named, in UTF-16 units, kept inside the text of the field.
-/// Whether the text at `at` belongs to a control: it lies inside one, or it
-/// says the same as the input that follows it and names it.
+/// Omit content already spoken as the name of a control.
 fn belongs(all: &[inuit_window::Control], at: usize) -> bool {
     let text = &all[at];
-    all.iter().any(|other| other.path != text.path && holds(other.rect, text.rect))
-        || all.get(at + 1).is_some_and(|next| next.role == inuit_core::tree::Role::Input && next.name == text.name)
+    !text.semantics.label_for.is_empty()
+        || all.iter().any(|other| matches!(other.role, Role::Button | Role::Input) && holds(other.rect, text.rect))
+        || text.role == Role::Text && all.get(at + 1).is_some_and(|next| next.role == Role::Input && next.name == text.name)
 }
 
 /// Whether the rectangle `outer` holds the rectangle `inner`, with a point to
@@ -226,11 +226,14 @@ impl Kept {
         let controls: Vec<serde_json::Value> = all
             .iter()
             .enumerate()
-            .filter(|(at, control)| control.role != inuit_core::tree::Role::Text || !belongs(all, *at))
+            .filter(|(at, control)| !matches!(control.role, Role::Text | Role::Image) || !belongs(all, *at))
             .map(|(_, control)| {
                 serde_json::json!({
                     "path": control.path,
                     "role": inuit::role_name(control.role),
+                    "semanticRole": control.semantics.role,
+                    "required": control.semantics.required,
+                    "invalid": control.semantics.invalid,
                     "name": control.name,
                     "rect": control.rect,
                     "focused": control.focused,
@@ -579,6 +582,29 @@ mod tests {
         screen.kept.push(Input::PressUp(32., 32.));
         assert!(screen.frame());
         assert_eq!(taps.get(), 1);
+    }
+
+    #[test]
+    fn talkback_reads_one_linked_name_and_refuses_disabled_descendants() {
+        let mut window = ANativeWindow::default();
+        let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column","disabled":true,"children":[
+            {"kind":"text","content":"Count","style":{"id":"title","htmlFor":"qty"}},
+            {"kind":"image","alt":"Fox","style":{"id":"fox","width":20,"height":20}},
+            {"kind":"input","bind":"q","role":"spinbutton","invalid":true,"style":{"id":"qty","required":true}},
+            {"kind":"button","onClick":"inner","label":"Submit","style":{"id":"go"}}
+        ]}]}"#;
+        let mut screen = crate::capi::attach(&raw mut window, 1., ir, Some(&crate::tests::fonts()), |event| panic!("{event}")).unwrap();
+        assert!(screen.frame());
+        let list: Vec<serde_json::Value> = serde_json::from_str(&screen.controls()).unwrap();
+        for control in &list {
+            assert_eq!(control["disabled"], true);
+            assert!(!screen.activate(control["path"].as_str().unwrap()));
+        }
+        assert_eq!(list.iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Fox", "Count", "Submit"]);
+        assert_eq!(list[0]["role"], "image");
+        assert_eq!(list[1]["semanticRole"], "spinbutton");
+        assert_eq!(list[1]["invalid"], true);
+        assert_eq!(list[1]["required"], true);
     }
 
     /// A screen reader reads the controls of the last drawing, and presses a

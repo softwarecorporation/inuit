@@ -37,7 +37,7 @@ import org.json.JSONArray
  * begins. A touch that moved is no tap.
  *
  * The screen reader of Android reads the screen through this view: each button,
- * input and text of the last frame that drew, outside any other control, is one
+ * input, named image and text outside another control in the last frame is one
  * virtual child of the view,
  * with its name and its state, and the screen reader can activate a button or
  * an input. In touch exploration the finger hovers over a child to hear it, and
@@ -260,6 +260,9 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     private data class Control(
         val path: String,
         val role: String,
+        val semanticRole: String,
+        val required: Boolean,
+        val invalid: Boolean,
         val name: String,
         val value: String?,
         val focused: Boolean,
@@ -352,6 +355,9 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             Control(
                 path = entry.getString("path"),
                 role = entry.getString("role"),
+                semanticRole = entry.getString("semanticRole"),
+                required = entry.getBoolean("required"),
+                invalid = entry.getBoolean("invalid"),
                 name = entry.getString("name"),
                 value = if (entry.isNull("value")) null else entry.getString("value"),
                 focused = entry.getBoolean("focused"),
@@ -365,10 +371,16 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
     }
 
     /** The class the screen reader names a control by, which gives it its role. */
-    private fun className(role: String): String = when (role) {
-        "button" -> "android.widget.Button"
-        "input" -> "android.widget.EditText"
-        else -> "android.widget.TextView"
+    private fun className(control: Control): String = when (control.semanticRole) {
+        "switch" -> "android.widget.Switch"
+        "checkbox" -> "android.widget.CheckBox"
+        "spinbutton" -> "android.widget.NumberPicker"
+        else -> when (control.role) {
+            "button" -> "android.widget.Button"
+            "input" -> "android.widget.EditText"
+            "image" -> "android.widget.ImageView"
+            else -> "android.widget.TextView"
+        }
     }
 
     /** The node of the view itself, with one virtual child for each control.
@@ -398,25 +410,27 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         val number = child.number
         val node = AccessibilityNodeInfo.obtain()
         val pressable = control.role == "button" || control.role == "input"
-        node.className = className(control.role)
+        node.className = className(control)
         node.setPackageName(context.packageName)
         node.setViewIdResourceName(control.path)
         node.setSource(this, number)
         node.setParent(this)
         node.isVisibleToUser = true
         node.isEnabled = !control.disabled
-        node.isFocusable = pressable
+        node.isFocusable = pressable && !control.disabled
         node.isFocused = control.focused
-        node.isClickable = pressable
-        if (pressable) {
+        node.isClickable = pressable && !control.disabled
+        if (node.isClickable) node.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (pressable || control.role == "image") {
             node.contentDescription = control.name
-            node.addAction(AccessibilityNodeInfo.ACTION_CLICK)
         } else {
             node.text = control.name
         }
         if (control.role == "input") {
             node.text = control.value
-            node.isEditable = true
+            node.isEditable = !control.disabled
+            node.isContentInvalid = control.invalid
+            if (android.os.Build.VERSION.SDK_INT >= 30 && control.required) node.stateDescription = "Required"
         }
         node.isAccessibilityFocused = number == focusedChild
         node.addAction(if (number == focusedChild) AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS else AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
@@ -490,7 +504,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             val control = child(number)?.control ?: return false
             event.setSource(this, number)
             event.setPackageName(context.packageName)
-            event.className = className(control.role)
+            event.className = className(control)
             event.setContentDescription(control.name)
             event.setEnabled(!control.disabled)
         }
