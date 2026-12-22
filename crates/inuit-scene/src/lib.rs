@@ -884,7 +884,8 @@ fn emit<'a, const VIEWPORT: bool>(
             if node.src.starts_with("path:") {
                 let commands = screen.paths.binary_search_by_key(&(index as u32), |p| p.0)
                     .ok().and_then(|i| screen.paths.get(i)).ok_or(Full { needed: usize::MAX })?.1;
-                let draw = path::image(commands, rect, style.color, masks, scratch)?;
+                let paint = path::image_paint(node, screen.scale);
+                let draw = path::image(commands, paint, rect, style.color, masks, scratch)?;
                 push(DrawRecord { clip, ..draw })?;
             } else if let Some((page, width, height)) = images.image(node.src) {
                 push(place_through(node.style.fit, rect, width.max(1) as f32, height.max(1) as f32, clip, page, node.style.corner_radius))?;

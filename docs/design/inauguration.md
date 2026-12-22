@@ -1583,7 +1583,13 @@ with whitespace. Coordinates are whole points within ±4096, rounded after
 scaling to the nearest quarter device pixel, with ties away from zero. The
 device limit still applies. The reader accepts at most 131072 bytes after the
 prefix and 4096 commands. The image uses the foreground colour and nonzero
-fill. Stroke and even-odd options remain scene-only.
+fill by default. In `style.classes`, `[fill-rule:evenodd]` cuts holes even when
+both contours wind the same way. `[fill-rule:nonzero]` restores the default.
+`[stroke-width:2px]` draws only the outline, centered on the path. The last
+valid stroke width overrides the fill. Inuit rounds half the scaled width to
+the nearest quarter device pixel and ignores radii outside 1–16384 quarter
+pixels. The image bounds clip the outline. These classes leave ordinary
+picture sources alone and require no change to View IR or the mask page.
 
 [`inuit-path-scale`](../../inaug/scene/path.in) scales all six coordinates in one
 call per command. The [guest comparison](../../crates/inuit-abi/tests/inauguration-path-reader-guest.rs)

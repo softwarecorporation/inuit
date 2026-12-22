@@ -6,7 +6,7 @@
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 97 | 38 | 7 | 0 |
+| Inuit | 98 | 37 | 7 | 0 |
 | [Rune](../research/rune.md?plain=1#L1) | 42 | 61 | 5 | 34 |
 | [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 115 |
 | [GPUI](../research/gpui.md?plain=1#L3) | 33 | 55 | 9 | 45 |
@@ -135,7 +135,7 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 
 ## Drawing
 
-**Paths and strokes ([D3](#D3)) are partial.** An [image](../../examples/pictures/Href.inui) can bind a nonzero fill. The [scene rasterizer](inauguration.md#path-masks) also supports even-odd fills and round strokes, which templates cannot yet select. The [differential test](../../crates/inuit-abi/tests/inauguration-path-guest.rs) compares mask bytes, limits and rendered output with the Rust reference.
+**Paths and strokes ([D3](#D3)).** [Templates](../../crates/inuit/tests/image_href.rs) select nonzero or even-odd fills and centered strokes with round caps and joins at 1×, 1.5× and 2×. [Scene export and replay](../../crates/inuit-abi/tests/scene.rs) preserve the mask. The [guest test](../../crates/inuit-abi/tests/inauguration-path-guest.rs) compares mask bytes, limits and rendered output with the Rust reference.
 
 **Colour glyphs ([D21](#D21)).** The [host atlas](../../crates/inuit-text/src/atlas.rs#L230-L240) caches COLR layers, CBDT PNG or BGRA, plain or gzip SVG and `sbix` PNG or JPEG on first use. [Four test fonts](../../crates/inuit/tests/colour.rs) compare the colours, baseline and advance on software and Metal. [Android's Noto Color Emoji](../../crates/inuit/tests/android_emoji.rs) uses COLR v1 with transformed outlines and radial gradients. The atlas also reads linear gradients. Nested glyph clips, sweep gradients, composite nodes, palettes beyond zero, SVG outside [Inuit's subset](../../README.md#L110-L125), TIFF and PDF strikes are not supported.
 
@@ -145,7 +145,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="D1"></a>D1 · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L170) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L41) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D2"></a>D2 · Border on a filled box | [S](../../crates/inuit-scene/src/lib.rs#L202) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L41) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="D3"></a>D3 · Author-defined vector paths and strokes | [P](inauguration.md#path-masks) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-vector/src/item.rs#L123-L213) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/path.rs#L127-L146) | ? | ? | [P](../research/halcyon.md?plain=1#L162) | [S](../research/vercel-native.md?plain=1#L47) | ? |
+| <a id="D3"></a>D3 · Author-defined vector paths and strokes | [S](inauguration.md#path-masks) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-vector/src/item.rs#L123-L213) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/path.rs#L127-L146) | ? | ? | [P](../research/halcyon.md?plain=1#L162) | [S](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D4"></a>D4 · Gradient paint | [S](../../crates/inuit-gpu/tests/parity.rs#L204) | [S](../research/rune.md?plain=1#L58) | ? | [S](../research/gpui.md?plain=1#L72) | ? | ? | [S](../research/halcyon.md?plain=1#L139) | ? | ? |
 | <a id="D5"></a>D5 · Shadows | [S](../../crates/inuit-abi/tests/scene.rs#L478) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L74) | ? | ? | [S](../research/halcyon.md?plain=1#L139) | [S](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D6"></a>D6 · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | [S](../research/rune.md?plain=1#L58) | ? | [S](../research/gpui.md?plain=1#L77) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
@@ -169,7 +169,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [D1](#D1) · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L170) | [P](../research/clay.md?plain=1#L40) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | [P](../research/supporting-crates-toolkits.md?plain=1#L389) | ? | ? |
 | [D2](#D2) · Border on a filled box | [S](../../crates/inuit-scene/src/lib.rs#L202) | [P](../research/clay.md?plain=1#L40) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
-| [D3](#D3) · Author-defined vector paths and strokes | [P](inauguration.md#path-masks) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
+| [D3](#D3) · Author-defined vector paths and strokes | [S](inauguration.md#path-masks) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
 | [D5](#D5) · Shadows | [S](../../crates/inuit-abi/tests/scene.rs#L478) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
 | [D6](#D6) · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | [P](../research/clay.md?plain=1#L40) | [S](../research/ghostty.md?plain=1#L56) | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | [S](../research/supporting-crates-toolkits.md?plain=1#L389) | ? | ? |
 | [D8](#D8) · Glyph rasterization | [S](../../crates/inuit-text/src/lib.rs#L806) | ? | [S](../research/ghostty.md?plain=1#L105) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | [S](../research/supporting-crates-toolkits.md?plain=1#L467) | ? |
@@ -182,7 +182,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [D2](#D2) · Border on a filled box | [S](../../crates/inuit-scene/src/lib.rs#L202) | ? | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | ? | ? | ? |
-| [D3](#D3) · Author-defined vector paths and strokes | [P](inauguration.md#path-masks) | [S](../research/skia.md?plain=1#L113) | [S](../research/impeller.md?plain=1#L94) | [S](../research/rive-renderer.md?plain=1#L45) | ? | [S](../research/vello-sparse-strips.md?plain=1#L83) | [S](../research/vello-sparse-strips.md?plain=1#L83) | [S](../research/supporting-crates-drawing.md?plain=1#L317) | ? |
+| [D3](#D3) · Author-defined vector paths and strokes | [S](inauguration.md#path-masks) | [S](../research/skia.md?plain=1#L113) | [S](../research/impeller.md?plain=1#L94) | [S](../research/rive-renderer.md?plain=1#L45) | ? | [S](../research/vello-sparse-strips.md?plain=1#L83) | [S](../research/vello-sparse-strips.md?plain=1#L83) | [S](../research/supporting-crates-drawing.md?plain=1#L317) | ? |
 | [D4](#D4) · Gradient paint | [S](../../crates/inuit-gpu/tests/parity.rs#L204) | ? | [S](../research/impeller.md?plain=1#L49) | [S](../research/rive-renderer.md?plain=1#L132) | [S](../research/supporting-crates-drawing.md?plain=1#L209) | [S](../research/supporting-crates-drawing.md?plain=1#L114) | [S](../research/vello-sparse-strips.md?plain=1#L77) | [S](../research/supporting-crates-drawing.md?plain=1#L338) | ? |
 | [D5](#D5) · Shadows | [S](../../crates/inuit-abi/tests/scene.rs#L478) | ? | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | ? | ? | [P](../research/slug.md?plain=1#L115) |
 | [D6](#D6) · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | [S](../research/skia.md?plain=1#L3) | ? | [S](../research/rive-renderer.md?plain=1#L129) | [S](../research/supporting-crates-drawing.md?plain=1#L209) | [S](../research/supporting-crates-drawing.md?plain=1#L114) | [S](../research/vello-sparse-strips.md?plain=1#L77) | [S](../research/supporting-crates-drawing.md?plain=1#L317) | ? |
@@ -655,7 +655,7 @@ This list orders open rows by consumer impact. The numbered cases below are acce
 | P0 Space | `W10` `D9` `L4` `F14` | Boot and replay a mixed-direction paragraph through the compositor with caller-owned storage and an undersized buffer. |
 | P0 Desktop | `W5` `W6` | Replay a composed edit and a scale change on native Wayland, X11 and Win32 with physical GPUs. |
 | P0 Evidence | `T1` `T2` `T3` | Identify linked Inauguration stages and compare both consumers with Rust before timing matching scenes. |
-| P1 Drawing and motion | `D3` `D14` `D15` `N3` `W12` | Replay a custom stroked control, retarget it during movement and tie hit testing to confirmed presentation. |
+| P1 Drawing and motion | `D14` `D15` `N3` `W12` | Replay a custom stroked control, retarget it during movement and tie hit testing to confirmed presentation. |
 | P1 Images and repaint | `D11` `D17` `D18` `D19` `D20` `D21` | Compare clipped, filtered and scrolled output with a full repaint, including translucent edges. |
 | P1 Screen input | `F3` `F15` `F16` `F17` `F18` `F25` `F26` `F29` `F30` `F31` `F43` `R1` `R2` `R3` `R4` `R5` | Replay the same keyed state change through each grammar. Compare diagnostics as well as pixels and actions. |
 | P2 Additional targets | `W7` `W8` `B3` `B4` `D16` | Check scanout and board limits on hardware. Separate backend parity from the Windows window milestone. |

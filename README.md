@@ -133,7 +133,10 @@ and [markup](examples/pictures/HrefMarkup.inui) use the same attributes.
 own `href` action. Inuit never fetches a picture from the network.
 
 Use `image href="path:v1:M 0 0 L 12 0 L 0 12 Z" w-3 h-3 text-[#143f5a]`
-for a [filled mask](docs/design/inauguration.md#path-masks). To draw the same
+for a [filled mask](docs/design/inauguration.md#path-masks). Add
+`[fill-rule:evenodd]` to cut holes between nested contours or
+`[stroke-width:2px]` to draw just the outline with round joins and caps.
+To draw the same
 screen with a bound mask between two local pictures, run:
 
 ```sh

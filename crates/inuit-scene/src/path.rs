@@ -23,8 +23,30 @@ pub enum Error {
     WorkLimit = 4,
 }
 
+pub(super) fn image_paint(node: &super::Node<'_>, scale: f32) -> Paint {
+    let mut fill = Paint::NonZero;
+    let mut stroke = None;
+    for class in node.classes.iter().filter_map(|c| c.str()) {
+        if let Some(width) = class.strip_prefix("[stroke-width:").and_then(|s| s.strip_suffix("px]"))
+            .and_then(|s| s.parse::<f32>().ok())
+        {
+            // Half the logical width, expressed in quarter device pixels.
+            let radius = round(width * scale * 2.);
+            if (1.0..=16384.0).contains(&radius) {
+                stroke = Some(Paint::Stroke { radius: radius as u16 });
+            }
+        } else if class == "[fill-rule:evenodd]" {
+            fill = Paint::EvenOdd;
+        } else if class == "[fill-rule:nonzero]" {
+            fill = Paint::NonZero;
+        }
+    }
+    stroke.unwrap_or(fill)
+}
+
 pub(super) fn image<'a>(
     commands: &[Command],
+    paint: Paint,
     rect: Rect,
     color: u32,
     masks: &mut impl MaskSource<'a>,
@@ -39,7 +61,7 @@ pub(super) fn image<'a>(
     }).sum();
     let edges = scratch.filled(capacity, [0i64; 4])?;
     let pixels = scratch.alloc((w * h) as usize, 1)?;
-    let (mut draw, page) = rasterize(commands, Paint::NonZero, [0, 0, w, h], 0, color, edges, pixels)
+    let (mut draw, page) = rasterize(commands, paint, [0, 0, w, h], 0, color, edges, pixels)
         .map_err(|_| Full { needed: usize::MAX })?;
     draw.extra = masks.install_path(page, scratch)?;
     draw.rect = [round(rect.x), round(rect.y), w as f32, h as f32];

@@ -216,6 +216,42 @@ fn a_bound_path_exports_a_mask_and_replays_with_its_parent_clip() {
 }
 
 #[test]
+fn path_image_classes_export_and_replay_evenodd_and_centered_round_strokes() {
+    let red = [0, 0, 255, 255];
+    let white = [255; 4];
+    // Both squares wind the same way. Samples name the center, filled ring,
+    // outside/inside halves of the outer stroke, and its round outer corner.
+    let places = [(8, 8), (4, 4), (1, 4), (2, 4), (1, 1)];
+    for (classes, expected) in [
+        ("[]", [red, red, white, red, white]),
+        (r#"["[fill-rule:evenodd]"]"#, [white, red, white, red, white]),
+        (r#"["[stroke-width:2px]"]"#, [white, white, red, red, [64, 64, 255, 255]]),
+    ] {
+        let ir = format!(r##"{{"version":7,"root":[{{"kind":"image",
+            "src":"path:v1:M 2 2 L 14 2 L 14 14 L 2 14 Z M 6 6 L 10 6 L 10 10 L 6 10 Z",
+            "style":{{"width":16,"height":16,"foregroundColor":"#ff0000","classes":{classes}}}}}]}}"##);
+        let mut f = Fixture::new(128 * 1024);
+        let req = RenderRequest { view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, ..f.request() };
+        let mut scene = empty();
+        // SAFETY: the document and the fixture's buffers live through both calls.
+        assert_eq!(unsafe { inuit_export_scene(&req, &mut scene) }, OK, "{classes}");
+        assert_eq!((scene.records, scene.masks, scene.pictures, scene.warnings), (2, 1, 0, 0), "{classes}");
+        let page = read_page(&f.scratch[scene.page_offset as usize..]);
+        assert_eq!((page.format, page.width, page.height), (MASK, 16, 16));
+        let paint = PaintRequest {
+            records: f.scratch[scene.record_offset as usize..].as_ptr(), records_len: scene.records * scene.record_size,
+            pages: &page, masks: 1, pictures: 0, base: f.scratch.as_ptr(), base_len: scene.used,
+            pixels: req.pixels, stride: req.stride, width: scene.width, height: scene.height,
+        };
+        // SAFETY: the exported ranges lie in scratch, separate from the output.
+        assert_eq!(unsafe { inuit_paint(&paint, &mut 0) }, OK, "{classes}");
+        for ((x, y), expected) in places.into_iter().zip(expected) {
+            assert_eq!(pixel(&f.pixels, x, y), expected, "{classes} at ({x}, {y})");
+        }
+    }
+}
+
+#[test]
 fn the_export_names_the_room_it_needed_when_the_export_itself_runs_out() {
     let mut fixture = Fixture::new(512 * 1024);
     let request = fixture.request();

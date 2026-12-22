@@ -96,6 +96,48 @@ fn equal_bounds_do_not_hide_changed_coverage() {
 }
 
 #[test]
+fn path_classes_select_fill_or_scaled_round_stroke() {
+    let mut host = host();
+    let data = br#"{"icon":"path:v1:M 2 2 L 18 2 L 18 18 L 2 18 Z M 7 7 L 13 7 L 13 13 L 7 13 Z"}"#;
+    for scale in [1., 1.5, 2.] {
+        for (class, expected) in [
+            ("", [true, true, true]),
+            ("[fill-rule:evenodd]", [true, true, false]),
+            ("[stroke-width:4px]", [true, false, false]),
+            ("[fill-rule:evenodd] [fill-rule:nonzero]", [true, true, true]),
+        ] {
+            let source = format!("image href={{icon}} w-5 h-5 text-[#ff0000] {class}");
+            let ir = lower_for_inuit(&source).unwrap();
+            let frame = host.frame(ir.as_bytes(), data, 20., 20., scale).unwrap();
+            let pixels = software(&frame);
+            let side = (20. * scale) as usize;
+            let row = (10. * scale) as usize * side;
+            let ink = |x: usize| pixels[(row + x) * 4] == 0;
+            assert_eq!([2., 4., 10.].map(|x| ink((x * scale) as usize)), expected, "{class} at {scale}");
+            if class.starts_with("[stroke-width:") {
+                assert_eq!((0..side / 4).filter(|&x| ink(x)).count(), (4. * scale) as usize);
+            }
+        }
+    }
+}
+
+#[test]
+fn open_curve_has_round_caps_and_no_closing_edge() {
+    let mut host = host();
+    let ir = lower_for_inuit(r##"<image href="path:v1:M 4 14 Q 10 2 16 14" class="w-5 h-5 text-[#ff0000] [stroke-width:4px]" />"##).unwrap();
+    for scale in [1., 1.5, 2.] {
+        let frame = host.frame(ir.as_bytes(), b"{}", 20., 20., scale).unwrap();
+        let pixels = software(&frame);
+        let side = (20. * scale) as usize;
+        let at = |x: f32, y: f32| pixels[((y * scale) as usize * side + (x * scale) as usize) * 4];
+        assert_eq!(at(10., 8.), 0); // Quadratic midpoint.
+        assert_eq!(at(10., 14.), 255);
+        assert_eq!(at(3., 14.), 0);
+        assert_eq!(at(1., 14.), 255);
+    }
+}
+
+#[test]
 fn invalid_sources_fail_before_visibility_or_asset_lookup() {
     let mut host = host();
     let ir = lower_for_inuit("image href={icon}").unwrap();
