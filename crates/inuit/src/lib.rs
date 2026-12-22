@@ -1466,6 +1466,7 @@ mod live {
 
     enum Activation {
         Key(String),
+        Keyboard,
         Row(u64),
         Link { path: String, name: String, event: String },
         Reader { path: String, name: String, event: String, role: Role },
@@ -1475,7 +1476,7 @@ mod live {
         fn target<'s, 'a>(&self, screen: &'s Screen<'a>, ids: &reader::Readers) -> Option<&'s inuit_core::Node<'a>> {
             let controls = screen.nodes.iter().enumerate().filter(|(_, n)| matches!(n.role, Role::Button | Role::Input));
             match self {
-                Self::Link { .. } | Self::Row(_) => None,
+                Self::Keyboard | Self::Link { .. } | Self::Row(_) => None,
                 Self::Key(key) => controls.map(|(_, n)| n).find(|n| n.path == key || n.key == key),
                 Self::Reader { path, name, event, role } => controls.filter(|(i, _)| ids.id(*i, 0).is_none())
                     .find(|(i, n)| n.path == path && n.role == *role && n.event == event && label_of(screen, *i) == *name)
@@ -1565,6 +1566,8 @@ mod live {
         fields: Fields,
         controls: Vec<inuit_window::Control>,
         row_ids: Vec<Option<u64>>,
+        // The paint cache keeps neither paths nor events.
+        keyboard_pressable: bool,
         readers: reader::Readers,
         caret: Option<(f32, f32, f32, f32)>,
         layout: Option<Box<dyn FnMut(&[Placed])>>,
@@ -1625,6 +1628,7 @@ mod live {
                 fields: Fields::new(),
                 controls: Vec::new(),
                 row_ids: Vec::new(),
+                keyboard_pressable: false,
                 readers: reader::Readers::default(),
                 caret: None,
                 layout: None,
@@ -1688,8 +1692,8 @@ mod live {
             // when the next frame is drawn, as they do in a frame, and reach no
             // field.
             let press = matches!(input, Input::Key(Key::Enter)) || matches!(input, Input::Text(text) if text == " ");
-            if press && let Some(path) = self.focused_button() {
-                self.handle.0.borrow_mut().activations.push(Activation::Key(path));
+            if press && self.keyboard_pressable {
+                self.handle.0.borrow_mut().activations.push(Activation::Keyboard);
                 return Ok(());
             }
             let capture = self.handle.0.borrow().capture.clone();
@@ -1712,19 +1716,6 @@ mod live {
             }
             self.handle.0.borrow_mut().edited |= edited;
             Ok(())
-        }
-
-        /// The path of the button that has the focus of the keyboard, when the
-        /// screen drawn last has one there that can be pressed.
-        fn focused_button(&self) -> Option<String> {
-            let path = self.fields.keyboard_focus()?;
-            if self.controls.iter().any(|c| c.path == path && c.semantics.role == "link" && !c.disabled) {
-                return Some(path.to_owned());
-            }
-            self.retained.as_ref()?.nodes.iter().find(|saved| saved.input.path == path).filter(|saved| {
-                saved.input.role == Role::Button && !saved.input.disabled && saved.input.is_pressable()
-            })?;
-            Some(path.to_owned())
         }
 
         /// Applies an input to the field that has the focus and reports its
@@ -1792,8 +1783,17 @@ mod live {
         ) -> Result<(), String> {
             self.redraw.clear();
             let mut refocus = None;
+            let mut focused_row = None;
             if let Some(data) = self.handle.0.borrow_mut().data.take() {
-                if self.context != data { self.readers.changed(); }
+                if self.context != data {
+                    // Loop paths name positions, so follow the published action instead.
+                    if let Some(path) = self.fields.keyboard_focus() {
+                        focused_row = self.controls.iter().zip(&self.row_ids)
+                            .find(|(c, _)| c.role == Role::Button && c.path == path)
+                            .and_then(|(_, id)| *id);
+                    }
+                    self.readers.changed();
+                }
                 self.context = data;
                 // The field that had the focus is found again by its path,
                 // because two inputs can share a key.
@@ -1836,7 +1836,24 @@ mod live {
                     }
                 }
                 let ids = self.readers.frame(&self.context, &frame);
+                if let Some(id) = focused_row.take() {
+                    let path = ids.target(id).and_then(|(index, part)| {
+                        let node = &frame.screen.nodes[index];
+                        if node.disabled || boxed(&frame.screen, node.parent) { return None; }
+                        if let Some(parts) = frame.reading_parts(index) {
+                            return Some(parts[part].link?.path);
+                        }
+                        Some(node.path)
+                    });
+                    changed |= self.fields.move_ring(path);
+                }
                 for activation in activations.by_ref() {
+                    if let Activation::Keyboard = activation {
+                        if let Some(line) = focused_press(&frame, &self.fields) {
+                            (self.event)(&line.to_string());
+                        }
+                        continue;
+                    }
                     if let Activation::Link { path, name, event } = activation {
                         if let Some(link) = frame.link_by_path(path, Some(name)) && link.event == event {
                             (self.event)(&links::event(link).to_string());
@@ -1970,6 +1987,7 @@ mod live {
                     self.controls.clear();
                     self.row_ids.clear();
                 }
+                self.keyboard_pressable = false;
                 let mut next_control = 0;
                 visit(&frame.screen, 0, &mut |index, node| {
                     if let Some(parts) = frame.reading_parts(index) {
@@ -1979,6 +1997,8 @@ mod live {
                             let row_id = ids.id(index, i);
                             self.row_ids.push(row_id);
                             let activate: Rc<dyn Fn()> = if let Some(link) = part.link {
+                                self.keyboard_pressable |= part.focused && self.fields.keyboard_focus() == Some(link.path)
+                                    && !node.disabled && !boxed(&frame.screen, node.parent);
                                 semantics.role = "link".into();
                                 let handle = self.handle.clone();
                                 let (path, name, event) = (part.path.clone(), part.text.to_owned(), link.event.to_owned());
@@ -2006,6 +2026,8 @@ mod live {
                     let slot = next_control;
                     next_control += 1;
                     let row_id = ids.id(index, 0);
+                    self.keyboard_pressable |= node.focused && node.role == Role::Button && node.is_pressable()
+                        && self.fields.keyboard_focus() == Some(node.path) && !boxed(&frame.screen, node.parent);
                     if frame.rebound.get(index).is_some_and(Memo::reused)
                         && self.row_ids[slot] == row_id {
                         self.controls[slot].rect = rect;

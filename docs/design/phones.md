@@ -241,6 +241,10 @@ When the data changes, those elements retire. An action queued before the
 update checks its reader key against the new frame, so a moved row reports
 its current path and a retired action does nothing.
 
+Keyboard focus on a loop button or inline link follows the same identity.
+Enter and Space use the new path even if the press was queued before the
+update. Removing the item clears the ring instead of pressing its replacement.
+
 `ScreenFrames` keeps the numbers privately. Wrappers that forward
 `Frames::accessibility` should also forward `Frames::reader_key` with the same
 slice index. Its default uses the path. A direct text edit preserves list order

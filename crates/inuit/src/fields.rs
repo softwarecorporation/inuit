@@ -152,6 +152,12 @@ impl Fields {
         self.keyboard.as_ref().map(|(path, _)| path.as_str())
     }
 
+    pub(crate) fn move_ring(&mut self, target: Option<&str>) -> bool {
+        if self.keyboard_focus() == target { return false; }
+        self.keyboard = self.keyboard.take().and_then(|(_, style)| target.map(|path| (path.to_owned(), style)));
+        true
+    }
+
     pub(crate) fn bind_focus(&self, context: &mut Value) {
         if let Some(path) = self.keyboard.as_ref().map(|(path, _)| path)
             .or_else(|| self.focused.as_ref().map(|field| &field.path))

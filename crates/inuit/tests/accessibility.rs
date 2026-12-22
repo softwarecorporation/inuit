@@ -65,6 +65,40 @@ fn a_reader_action_follows_the_row_instead_of_its_old_index() {
 }
 
 #[test]
+fn keyboard_focus_and_enter_follow_the_same_keyed_button() {
+    use inuit_window::{Frames, Input, Key};
+    use std::{cell::RefCell, rc::Rc};
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"row","itemBody":[
+        {"kind":"button","onClick":"open:{row.id}","label":"Open"}]}]}"#;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), br#"{"rows":[{"id":7},{"id":9}]}"#)
+        .unwrap().on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    app.frame(300., 180., 1., &[Input::Key(Key::Tab)], &mut |_| {}).unwrap();
+    assert!(app.accessibility()[0].focused);
+    events.take();
+    app.handle().set_data(br#"{"rows":[{"id":9},{"id":7}]}"#).unwrap();
+    app.frame(300., 180., 1., &[Input::Key(Key::Enter)], &mut |_| {}).unwrap();
+    assert_eq!(events.take(), [json!({"type":"event","event":"open:7","key":"rows[1]","path":"screen/rows[1]"})]);
+    let focused = app.accessibility().iter().filter(|c| c.focused).map(|c| c.path.as_str()).collect::<Vec<_>>();
+    assert_eq!(focused, ["screen/rows[1]"]);
+
+    app.apply(&Input::Text(" ".into())).unwrap();
+    app.handle().set_data(br#"{"rows":[{"id":7}]}"#).unwrap();
+    let mut draws = 0;
+    app.frame(300., 180., 1., &[], &mut |_| draws += 1).unwrap();
+    assert_eq!(draws, 1);
+    assert_eq!(events.take(), [json!({"type":"event","event":"open:7","key":"rows[0]","path":"screen/rows[0]"})]);
+    assert!(app.accessibility()[0].focused);
+
+    app.apply(&Input::Key(Key::Enter)).unwrap();
+    app.handle().set_data(br#"{"rows":[{"id":11}]}"#).unwrap();
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    assert!(events.take().is_empty());
+    assert!(app.accessibility().iter().all(|control| !control.focused));
+}
+
+#[test]
 fn a_retained_action_never_follows_a_same_name_replacement() {
     use inuit_window::Frames;
     use std::{cell::RefCell, rc::Rc};
@@ -116,6 +150,16 @@ fn a_nested_link_needs_the_right_group_even_when_the_inner_id_is_unique() {
     }
     assert_eq!(events.borrow().len(), 1);
     assert_eq!(events.borrow()[0]["path"], "screen/groups[1].rows[0]/open");
+
+    use inuit_window::{Input, Key};
+    app.frame(300., 180., 1., &[Input::Key(Key::Tab)], &mut |_| {}).unwrap();
+    events.take();
+    app.apply(&Input::Key(Key::Enter)).unwrap();
+    app.handle().set_data(data(3, 2).as_bytes()).unwrap();
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(events.borrow()[0]["path"], "screen/groups[1].rows[0]/open");
+    assert!(app.accessibility()[1].focused);
 }
 
 fn entry<'a>(tree: &'a Value, key: &str) -> &'a Value {
