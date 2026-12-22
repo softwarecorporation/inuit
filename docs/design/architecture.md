@@ -717,8 +717,8 @@ with sorted keys and a new `id` for each change.
 6. **Draw everything a template can describe.** A list scrolls with the wheel
    and a row is brought into view by its key, pictures are drawn, and a field
    takes typing on macOS and headlessly. Full OpenType shaping remains to be
-   drawn. The painter applies pair kerning. A
-   PNG that is interlaced or has 16-bit samples is refused by name.
+   drawn. The painter applies pair kerning. PNG accepts Adam7 and 16-bit
+   samples together or separately. Packed samples are refused by name.
 7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.
    The guest reuses an unchanged frame, keeps the layout and the records of
    unchanged subtrees when its data changes, and repaints only the damaged
