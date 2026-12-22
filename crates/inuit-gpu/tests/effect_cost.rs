@@ -13,10 +13,12 @@ fn one_rounded_box() {
     let texture = renderer.texture(256, 128).unwrap();
     let rect = [0., 0., 256., 128.];
     let solid = DrawRecord { detail: [16.; 4], ..DrawRecord::fill(rect, rect, 0xec565cff) };
-    let gradient = [DrawRecord { op: op::EFFECT, color: 0, ..solid },
-        DrawRecord::linear_gradient(rect, solid.color, 0xffc65eff)];
+    let draw = DrawRecord { op: op::EFFECT, color: 0, ..solid };
+    let gradient = [draw, DrawRecord::linear_gradient(rect, solid.color, 0xffc65eff)];
+    let shadow = [draw, DrawRecord::shadow([0., 4.], 10., 0x16244299)];
+    let radial = [draw, DrawRecord::radial_gradient([128., 64.], 64., solid.color, 0xffc65eff)];
     for _ in 0..5 {
-        for records in [&[solid][..], &gradient] {
+        for records in [&[solid][..], &gradient, &shadow, &radial] {
             let source = Source { records, masks: &[], pictures: &[], marks: &[] };
             let mut pixels = vec![0; 256 * 128 * 4];
             let mut cpu = Vec::new();
@@ -43,9 +45,9 @@ fn one_rounded_box() {
             }
             let picture = renderer.render(&source, 256, 128).unwrap();
             let sample = |x: usize| &picture.pixels[(64 * 256 + x) * 4..][..3];
-            assert_eq!(sample(32) == sample(224), records.len() == 1);
+            assert_eq!(sample(1) == sample(128), records.len() == 1);
             for times in [&mut cpu, &mut gpu, &mut wall] { times.sort_unstable_by(f64::total_cmp); }
-            eprintln!("op {}: CPU {:.2}, GPU {:.2}, submit through completion {:.2} µs", records[0].op, cpu[50], gpu[50], wall[50]);
+            eprintln!("effect {}: CPU {:.2}, GPU {:.2}, submit through completion {:.2} µs", records.get(1).map_or(0, |r| r.color), cpu[50], gpu[50], wall[50]);
         }
     }
 }
