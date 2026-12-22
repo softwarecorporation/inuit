@@ -342,9 +342,7 @@ fn names_input(frame: &inuit::Frame<'_>, step: &serde_json::Value) -> bool {
 /// A tap names a node by its key, or gives a point in points.
 fn tap(frame: &inuit::Frame<'_>, step: &serde_json::Value, scale: f32) -> Result<(), String> {
     let (x, y) = if let Some(key) = step.get("key").and_then(serde_json::Value::as_str) {
-        let index = frame.screen.find(key).ok_or_else(|| format!("no node has the key `{key}`"))?;
-        let rect = frame.layout.nodes[index as usize].rect;
-        (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+        frame.key_center(key)?.into()
     } else {
         let point = |name: &str| step.get(name).and_then(serde_json::Value::as_f64).ok_or_else(|| format!("a tap needs a key or x and y: {step}"));
         (point("x")? as f32 * scale, point("y")? as f32 * scale)

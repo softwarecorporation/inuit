@@ -189,6 +189,8 @@ fn vulkan_blends_clipped_pages_over_a_border() {
 
 fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
     narrow_blur(&mut render);
+    turned_edges(&mut render);
+    turned_picture(&mut render);
     let mut check = |frame: &inuit::Frame<'_>, w, h| {
         assert!(!frame.records.is_empty());
         let source = Source {
@@ -204,6 +206,13 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
     };
     let mut host = host();
     host.set_folder(example("examples/effects"));
+    let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/turned.inui")).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 320., 1.).unwrap();
+    assert_eq!(frame.records.iter().filter(|r| r.operation() == inuit_scene::op::BEGIN && r.color == 2).count(), 2);
+    check(&frame, 320, 320);
+    let blur = include_str!("../../../examples/effects/turned.v7.json").replace("\"rotate\":12", "\"rotate\":12,\"classes\":[\"blur-[2px]\"]");
+    let frame = host.frame(blur.as_bytes(), b"{}", 160., 140., 1.).unwrap();
+    check(&frame, 160, 140);
     let group = include_bytes!("../../../examples/effects/group.v7.json");
     let frame = host.frame(group, b"{}", 160., 140., 1.).unwrap();
     assert_eq!(frame.records.iter().filter(|r| r.operation() == inuit_scene::op::BEGIN).count(), 2);
@@ -291,6 +300,59 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
     let placeholder = br#"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search"}]}"#;
     let frame = host.frame(placeholder, br#"{"query":""}"#, 200.0, 40.0, 2.0).unwrap();
     check(&frame, 400, 80);
+}
+
+fn turned_picture(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+    use inuit_scene::{DrawRecord, op};
+    let view = [0., 0., 8., 8.];
+    let records = [
+        DrawRecord { op: op::BEGIN, detail: [0., 8., 0., 0.], border: 1.,
+            ..DrawRecord::fill([0., 1., -1., 0.], view, 2) },
+        DrawRecord { op: op::BEGIN, border: 0.5, ..DrawRecord::fill(view, view, 1) },
+        DrawRecord { op: op::IMAGE, detail: [0.5, 0., 1., 1.], ..DrawRecord::fill([0., 0., 8., 4.], view, 0) },
+        DrawRecord::end(), DrawRecord::end(),
+    ];
+    let pictures = [inuit_text::RgbaPage { width: 2, height: 1, pixels: &[255,0,0,255, 0,0,255,255] }];
+    let source = Source { records: &records, masks: &[], marks: &[], pictures: &pictures };
+    let mut cpu = [0; 8 * 8 * 4];
+    inuit_soft::paint(&records, &[], &pictures, &mut inuit_soft::Target { width: 8, height: 8, stride: 32, pixels: &mut cpu });
+    assert_eq!(cpu[6*4+2], 128);
+    assert_eq!(cpu[7*32+6*4], 128);
+    assert_eq!(compare(&render(&source, 8, 8).pixels, &cpu, TOLERANCE).1, 0);
+}
+
+fn turned_edges(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+    let mut host = host();
+    for degrees in [0, 12] {
+        let ir = include_str!("../../../examples/effects/turned.v7.json").replace("\"rotate\":12", &format!("\"rotate\":{degrees}"));
+        let frame = host.frame(ir.as_bytes(), b"{}", 160., 140., 1.).unwrap();
+        let source = Source { records: frame.records, masks: &[], pictures: &[], marks: &[] };
+        let gpu = render(&source, 160, 140);
+        let cpu = inuit::software(&frame);
+        let (s, c) = f64::from(degrees).to_radians().sin_cos();
+        let mut counts = [0; 2];
+        let mut worst = [(0, 0, 0); 2];
+        for (i, (a, b)) in gpu.pixels.chunks_exact(4).zip(cpu.chunks_exact(4)).enumerate() {
+            let error = (0..3).map(|ch| a[ch].abs_diff(b[ch])).max().unwrap();
+            if error == 0 { continue; }
+            // Independently classify the 112 × 76 outer outline, radius 10.
+            let x = (i % 160) as f64 + 0.5 - 80.;
+            let y = (i / 160) as f64 + 0.5 - 70.;
+            let u = (c*x + s*y).abs() - 46.;
+            let v = (c*y - s*x).abs() - 28.;
+            let distance = u.max(0.).hypot(v.max(0.)) + u.max(v).min(0.) - 10.;
+            let band = usize::from(distance.abs() > 0.5);
+            counts[band] += 1;
+            if error > worst[band].0 { worst[band] = (error, i % 160, i / 160); }
+        }
+        eprintln!("{degrees}° edge/other: {counts:?} differences, worst (delta,x,y) {worst:?}");
+        if worst[0].0 != 0 {
+            let (_, x, y) = worst[0];
+            let at = (y * 160 + x) * 4;
+            eprintln!("edge BGR: CPU {:?}, GPU {:?}", &cpu[at..at+3], &gpu.pixels[at..at+3]);
+        }
+        assert!(worst[0].0 <= 1 && worst[1].0 <= TOLERANCE);
+    }
 }
 
 fn narrow_blur(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {

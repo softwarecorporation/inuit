@@ -1,0 +1,7 @@
+{"version":7,"root":[
+  {"kind":"stack","axis":"column","style":{"width":160,"height":140,"backgroundColor":"#162c38"},"children":[
+    {"kind":"stack","axis":"column","style":{"marginLeft":24,"marginTop":32,"width":112,"height":76,"rotate":12,"backgroundColor":"#ffe8b0","cornerRadius":10,"overflowHidden":true},"children":[
+      {"kind":"stack","axis":"row","style":{"width":72,"height":28,"scaleX":1.5,"scaleY":0.75,"classes":["origin-top-left"],"backgroundColor":"#ec5247"}}
+    ]}
+  ]}
+]}

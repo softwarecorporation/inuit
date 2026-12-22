@@ -64,7 +64,7 @@ at 8, `records` at 12 and `warnings` at 16, each a `uint32_t`.
 | Offset | Field | Type |
 | --- | --- | --- |
 | 0 | `size` | `uint32_t`, 68 |
-| 4 | `version` | `uint32_t`, 1 for draws alone, 2 with effects only, 3 with rounded clips, 4 with isolated groups |
+| 4 | `version` | `uint32_t`, 1 for draws alone, 2 with effects only, 3 with rounded clips, 4 with isolated groups, 5 with transforms |
 | 8 | `code` | `uint32_t` |
 | 12 | `node` | `uint32_t`, the position of the node that was refused |
 | 16 | `needed` | `uint32_t`, the working memory needed when the code is `NO_ROOM` |
@@ -120,9 +120,36 @@ are equal, one adjacent grapheme. If an edit joins clusters across the edit
 point, deletion leaves the caret before the joined cluster and insertion
 leaves it after. Neither operation normalizes the UTF-8 bytes.
 
+## Transformed groups
+
+Version 5 adds BEGIN kind 2. The descriptor and record sizes do not change.
+Save the parent's mapping at every BEGIN. Kind 1 inherits it. Kind 2 replaces
+it with an absolute inverse, including all enclosing turns and scales. Start
+with identity and restore the saved mapping at END, before testing the
+BEGIN's rectangular and rounded clips. Filter in device pixels, over the
+full target for transformed layers. The version 4 opacity and depth rules apply.
+
+| BEGIN words | Kind 2 |
+| --- | --- |
+| 0, 1 | Operation 7 plus the parent clip index shifted left 8, then 2 |
+| 2–5 | `a, b, c, d` as binary32 |
+| 6–9 | Rectangular clip in the parent's space |
+| 10–13 | `tx, ty` as binary32, then two zero words |
+| 14, 15 | Unsigned blur radius and binary32 opacity |
+
+At device pixel centre `(x,y)`, use `((a*x + b*y) + tx, (c*x + d*y) + ty)`
+for every child draw and local clip. Round each operation to binary32 without
+contraction. Sample the containing texel with half-open bounds. Evaluate the
+signed box distance and its outward normal `(nx,ny)` locally. Divide distance
+(including any border inset) by `hypot(a*nx + c*ny, b*nx + d*ny)` before
+computing coverage. See [the normal at corners](architecture.md#a-stretched-edge-still-fades-over-one-device-pixel).
+Reject nonfinite coefficients, offsets or inverses, zero determinant and
+nonzero reserved words as `INVALID`. Refuse unknown kinds as `UNSUPPORTED`
+with their number before publishing offsets or writing pixels.
+
 ## Isolated groups
 
-Only scenes with groups use version 4. Keep the 68-byte descriptor, 64-byte
+Scenes with groups but no transforms use version 4. Keep the 68-byte descriptor, 64-byte
 records and optional version 3 table suffix. Read the low byte of word 0
 before culling a draw. Operation 7 pushes a transparent premultiplied BGRA8
 layer. Operation 8 pops it; its other words and high bits are zero.

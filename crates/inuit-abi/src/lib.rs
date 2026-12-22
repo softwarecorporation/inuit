@@ -79,6 +79,8 @@ pub const EFFECT_SCENE_VERSION: u32 = 2;
 pub const CLIP_SCENE_VERSION: u32 = 3;
 /// Isolated groups in the draw stream.
 pub const GROUP_SCENE_VERSION: u32 = 4;
+/// Groups carrying an absolute inverse map.
+pub const TRANSFORM_SCENE_VERSION: u32 = 5;
 /// The format of a page of glyph masks: one byte of coverage for each pixel.
 pub const MASK: u32 = 1;
 /// The format of a page of a picture: red, green, blue and alpha for each pixel.
@@ -334,7 +336,8 @@ fn run_edit(request: &EditRequest, report: &mut EditReport) -> Result<(), u32> {
 pub struct SceneExport {
     /// The size of this structure in bytes.
     pub size: u32,
-    /// [`SCENE_VERSION`], [`EFFECT_SCENE_VERSION`], [`CLIP_SCENE_VERSION`] or [`GROUP_SCENE_VERSION`].
+    /// [`SCENE_VERSION`], [`EFFECT_SCENE_VERSION`], [`CLIP_SCENE_VERSION`],
+    /// [`GROUP_SCENE_VERSION`] or [`TRANSFORM_SCENE_VERSION`].
     pub version: u32,
     /// The code of the result, as [`OK`] or one of the errors.
     pub code: u32,
@@ -681,7 +684,9 @@ fn export_scene(request: &RenderRequest, scene: Scene<'_>, scratch: &mut Scratch
         Ok(()) => {}
     }
     let (draws, table) = inuit_scene::split_effects(scene.records);
-    if draws.iter().any(|r| r.operation() == inuit_scene::op::BEGIN) {
+    if draws.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.color == 2) {
+        export.version = TRANSFORM_SCENE_VERSION;
+    } else if draws.iter().any(|r| r.operation() == inuit_scene::op::BEGIN) {
         export.version = GROUP_SCENE_VERSION;
     } else if table.iter().any(|r| r.op == inuit_scene::op::CLIP_DATA) {
         export.version = CLIP_SCENE_VERSION;

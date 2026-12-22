@@ -230,6 +230,12 @@ pub struct Style {
     pub opacity: f32,
     /// Radius of each of the three group filters, in device pixels.
     pub blur: u8,
+    /// Clockwise degrees, applied after scaling.
+    pub rotate: f32,
+    /// Horizontal and vertical factors in the box's own axes.
+    pub scale: [f32; 2],
+    /// Pivot as fractions of the border box from its top left.
+    pub origin: [f32; 2],
     /// Uniform View IR radius, also used by the single-radius image record.
     pub corner_radius: f32,
     /// Rectangle overrides in clockwise order from the top left.
@@ -250,8 +256,12 @@ pub struct Style {
 }
 
 impl Style {
+    pub fn transformed(&self) -> bool {
+        self.scale != [1.; 2] || (self.rotate != 0. && self.rotate % 360. != 0.)
+    }
+
     pub fn isolated(&self) -> bool {
-        self.opacity < 1. || self.blur != 0
+        self.opacity < 1. || self.blur != 0 || self.transformed()
     }
 
     /// The style of a text that names no style, at a scale.
@@ -279,6 +289,9 @@ impl Style {
             shadow: None,
             opacity: 1.,
             blur: 0,
+            rotate: 0.,
+            scale: [1.; 2],
+            origin: [0.5; 2],
             corner_radius: 0.0,
             corners: None,
             border_width: 0.0,

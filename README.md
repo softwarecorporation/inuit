@@ -730,7 +730,16 @@ and `shadow-2xl`. They set blur and downward offset in points to 2/1, 4/2,
 `opacity-50` blends a box and all its children once at half strength.
 Crepus takes percentages, including `opacity-12.5`, clamped to 0–100.
 `invisible` sets opacity to zero. See [Groups.inui](examples/effects/Groups.inui).
-At a ninth nested group Inuit warns and draws the content without that opacity.
+Opacity, blur and transforms share a limit of eight nested groups. Inuit warns
+and draws the ninth group's content without its group effects.
+
+`rotate-12` turns the whole box clockwise by 12 degrees. `scale-150` enlarges
+both axes by half; `scale-x-75` changes just the width. Crepus treats numbers
+above 10 as percentages and smaller factors such as `scale-2` as multipliers.
+Inuit scales before turning around `origin-center`, an edge (`origin-left`)
+or a corner (`origin-top-left`). Siblings keep their layout positions. A
+zero scale hides the subtree and removes its hit area. See the turned ticket
+and scaled button in [turned.inui](examples/effects/turned.inui).
 
 `blur-sm`, `blur`, `blur-md`, `blur-lg`, `blur-xl`, `blur-2xl` and `blur-3xl`
 soften a box and its children together, with radii of 4, 8, 12, 16, 24, 40

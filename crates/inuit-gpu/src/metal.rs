@@ -14,7 +14,7 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use inuit_scene::{op, DrawRecord};
+use inuit_scene::{op, DrawRecord, Map};
 use inuit_text::{MaskPage, RgbaPage};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -29,6 +29,16 @@ use damage::Region;
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 type Commands = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
+
+// Matches Mapping in paint.metal. Only the vertex stage needs the forward map.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Mapping {
+    local: Map,
+    screen: Map,
+    transformed: u32,
+    padding: u32,
+}
 
 struct Screen {
     texture: Texture,
@@ -301,7 +311,7 @@ impl Renderer {
             // CAMetalLayer drawables are framebuffer-only. A blit to one is
             // illegal; one unblended image quad copies all four channels.
             let encoder = Self::pass(&commands, target, MTLLoadAction::DontCare, None)?;
-            self.bind(&encoder, &viewport);
+            self.bind(&encoder, &viewport, &Mapping::default());
             self.replace_screen(&encoder, viewport, Some(&texture));
             encoder.endEncoding();
             let mut records = previous.take().map(|s| s.records).unwrap_or_default();
@@ -328,10 +338,12 @@ impl Renderer {
         commands.renderCommandEncoderWithDescriptor(&pass).ok_or_else(|| "Metal made no render encoder".into())
     }
 
-    fn bind(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, viewport: &[f32; 2]) {
-        // SAFETY: Metal copies both floats before returning.
+    fn bind(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, viewport: &[f32; 2], mapping: &Mapping) {
+        // SAFETY: Metal copies the viewport and both maps before returning.
         unsafe {
             encoder.setVertexBytes_length_atIndex(NonNull::from(viewport).cast(), 8, 1);
+            encoder.setVertexBytes_length_atIndex(NonNull::from(mapping).cast(), size_of::<Mapping>(), 3);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(mapping).cast(), size_of::<Mapping>(), 3);
             encoder.setFragmentSamplerState_atIndex(Some(&self.sampler), 0);
         }
         encoder.setCullMode(MTLCullMode::None);
@@ -357,8 +369,9 @@ impl Renderer {
         }
     }
 
-    fn blur_layer(&self, commands: &ProtocolObject<dyn MTLCommandBuffer>, layer: &Texture, scratch: &Texture, begin: &DrawRecord) -> Result<(), String> {
-        let [left, top, right, bottom] = crate::blur_bounds(begin.rect, layer.width() as u32, layer.height() as u32);
+    fn blur_layer(&self, commands: &ProtocolObject<dyn MTLCommandBuffer>, layer: &Texture, scratch: &Texture, begin: &DrawRecord, transformed: bool) -> Result<(), String> {
+        let (w, h) = (layer.width() as u32, layer.height() as u32);
+        let [left, top, right, bottom] = if transformed { [0, 0, w, h] } else { crate::blur_bounds(begin.rect, w, h) };
         // Each horizontal pass writes scratch; each vertical pass restores
         // the layer. Only the final composite applies the group's clips.
         for _ in 0..3 {
@@ -411,7 +424,8 @@ impl Renderer {
         };
         let load = if damage.is_some() { MTLLoadAction::Load } else { MTLLoadAction::Clear };
         let mut encoder = Self::pass(commands, target, load, cover)?;
-        self.bind(&encoder, &viewport);
+        let mut mapping = Mapping::default();
+        self.bind(&encoder, &viewport, &mapping);
         // Siblings reuse the same texture after the parent has sampled it.
         let mut layers = Vec::new();
         let mut begins = Vec::new();
@@ -435,22 +449,30 @@ impl Renderer {
                         layers.push(self.texture(viewport[0] as u32, viewport[1] as u32)?);
                     }
                     encoder = Self::pass(commands, &layers[begins.len()], MTLLoadAction::Clear, None)?;
-                    begins.push(first);
-                    self.bind(&encoder, &viewport);
+                    begins.push((first, mapping));
+                    if records[first].color == 2 {
+                        // Kind 2 is absolute, even inside another transform.
+                        let local = Map::from_begin(&records[first]);
+                        let screen = local.inverse().ok_or("invalid group mapping")?;
+                        mapping = Mapping { local, screen, transformed: 1, padding: 0 };
+                    }
+                    self.bind(&encoder, &viewport, &mapping);
                     bind_records(&encoder);
                 } else {
-                    let begin = begins.pop().ok_or("unmatched group end")?;
+                    let (begin, saved) = begins.pop().ok_or("unmatched group end")?;
                     let (parents, children) = layers.split_at(begins.len());
                     if records[begin].extra != 0 {
                         let temp = match &scratch {
                             Some(texture) => texture,
                             None => scratch.insert(self.texture(viewport[0] as u32, viewport[1] as u32)?),
                         };
-                        self.blur_layer(commands, &children[0], temp, &records[begin])?;
+                        self.blur_layer(commands, &children[0], temp, &records[begin], mapping.transformed != 0)?;
                     }
+                    // The begin's clips belong to the parent, not the finished layer.
+                    mapping = saved;
                     let parent = parents.last().map_or(target, |layer| &**layer);
                     encoder = Self::pass(commands, parent, MTLLoadAction::Load, None)?;
-                    self.bind(&encoder, &viewport);
+                    self.bind(&encoder, &viewport, &mapping);
                     bind_records(&encoder);
                     encoder.setRenderPipelineState(&self.composite);
                     // SAFETY: the matching begin supplies the quad and its clips.

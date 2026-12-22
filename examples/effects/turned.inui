@@ -1,0 +1,11 @@
+vstack w-[320px] h-[320px] items-center justify-center gap-12 bg-[#132d36]
+  vstack w-[232px] h-[144px] p-4 gap-3 rotate-12 rounded-[16px] bg-[#fff2d9]
+    hstack w-[200px] h-[72px] p-3 items-center rounded-[8px] bg-gradient-to-r from-[#ed6250] to-[#ffb751]
+      div w-12 h-12 rounded-full bg-[#fff2b1]
+    hstack w-[200px] items-center justify-between
+      span text-[20px] font-semibold text-[#132d36]
+        "Sunset ferry"
+      span text-sm text-[#834633]
+        "19:45"
+  button w-[128px] h-10 p-0 items-center justify-center scale-125 rounded-full bg-[#92e4cc] text-[#132d36] @click="board"
+    "Board ferry"

@@ -531,6 +531,8 @@ impl<'a> Lower<'a, '_> {
                 self.warn_around(at, "more than eight nested groups: ", "group effects", " ignored", scratch)?;
                 style.opacity = 1.;
                 style.blur = 0;
+                style.rotate = 0.;
+                style.scale = [1.; 2];
             } else if style.blur > 64 || (filtered && style.blur != 0) {
                 let reason = if filtered { "nested blur" } else { "blur above 64 device pixels" };
                 self.warn_around(at, "", reason, " ignored", scratch)?;
@@ -1303,10 +1305,13 @@ impl<'a> Lower<'a, '_> {
         Ok(length)
     }
 
+    fn signed_factor(&self, value: Json<'a>, field: &'static str, at: u32) -> Result<f32, ReadError> {
+        value.num().map(|n| n as f32).filter(|n| n.is_finite()).ok_or(ReadError::BadField { at, field })
+    }
+
     fn factor(&self, value: Json<'a>, field: &'static str, at: u32) -> Result<f32, ReadError> {
-        let number = value.num().ok_or(ReadError::BadField { at, field })?;
-        let factor = number as f32;
-        if !factor.is_finite() || factor < 0.0 {
+        let factor = self.signed_factor(value, field, at)?;
+        if factor < 0.0 {
             return Err(ReadError::BadField { at, field });
         }
         Ok(factor)
@@ -1537,6 +1542,8 @@ impl<'a> Lower<'a, '_> {
                     for class in value.arr().iter().filter_map(|c| c.str()) {
                         if let Some(radius) = group_blur(class) {
                             style.blur = (radius * self.scale + 0.5) as u8;
+                        } else if let Some(origin) = group_origin(class) {
+                            style.origin = origin;
                         } else if class == "bg-gradient-radial" {
                             direction = Some([0, 0]);
                         } else if class == "shadow-none" {
@@ -1571,6 +1578,9 @@ impl<'a> Lower<'a, '_> {
                 b"hidden" => style.hidden = truth(value),
                 b"flexWrap" => style.wrap = truth(value),
                 b"opacity" => style.opacity = factor(self, value)?.min(1.),
+                b"rotate" => style.rotate = self.signed_factor(value, "rotate", at)?,
+                b"scaleX" => style.scale[0] = self.signed_factor(value, "scaleX", at)?,
+                b"scaleY" => style.scale[1] = self.signed_factor(value, "scaleY", at)?,
 
                 b"id" | b"flexDirection" | b"htmlTag" | b"htmlDisplayContents" | b"htmlFor" | b"formName"
                 | b"formValue" | b"inputType" | b"formMin" | b"formMax" | b"formStep" | b"required"
@@ -1693,6 +1703,22 @@ pub fn border_width(size: &str) -> Option<f32> {
         }
     };
     Some(points)
+}
+
+// Native resolves rotation and scale but leaves the pivot in the class list.
+fn group_origin(class: &str) -> Option<[f32; 2]> {
+    Some(match class.strip_prefix("origin-")? {
+        "top-left" => [0., 0.],
+        "top" => [0.5, 0.],
+        "top-right" => [1., 0.],
+        "left" => [0., 0.5],
+        "center" => [0.5, 0.5],
+        "right" => [1., 0.5],
+        "bottom-left" => [0., 1.],
+        "bottom" => [0.5, 1.],
+        "bottom-right" => [1., 1.],
+        _ => return None,
+    })
 }
 
 // Native 0.7 preserves blur utilities in classes without a resolved field.
@@ -2084,6 +2110,41 @@ mod tests {
         assert_eq!(screen.pressable(1), None);
         assert_eq!(screen.nodes[2].style.background, Some(0x333333ff));
         assert_eq!(screen.pressable(2), Some(2));
+    }
+
+    #[test]
+    fn native_transforms_use_resolved_factors_and_the_last_origin() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"button","style":{"classes":["rotate-12","scale-x-75","scale-y-2","origin-left","origin-top-right"],"rotate":12,"scaleX":0.75,"scaleY":2}},
+            {"kind":"button","style":{"rotate":-12,"scaleX":-1,"scaleY":0}},
+            {"kind":"button","style":{"rotate":360,"classes":["origin-bottom"]}}
+        ]}"#;
+        let screen = read(ir, "{}", 2.0);
+        assert!(screen.warnings.is_empty());
+        let first = screen.nodes[1].style;
+        assert_eq!(first.rotate, 12.);
+        assert_eq!(first.scale, [0.75, 2.]);
+        assert_eq!(first.origin, [1., 0.]);
+        let second = screen.nodes[2].style;
+        assert_eq!(second.rotate, -12.);
+        assert_eq!(second.scale, [-1., 0.]);
+        assert_eq!(second.origin, [0.5; 2]);
+        let third = screen.nodes[3].style;
+        assert_eq!(third.origin, [0.5, 1.]);
+        assert!(!third.isolated());
+    }
+
+    #[test]
+    fn transforms_share_the_eight_group_limit_with_opacity() {
+        let mut node = r#"{"kind":"button","style":{"scaleX":2,"rotate":12,"opacity":0.5}}"#.to_string();
+        for _ in 0..8 {
+            node = format!(r#"{{"kind":"stack","axis":"row","style":{{"rotate":12}},"children":[{node}]}}"#);
+        }
+        let screen = read(&format!(r#"{{"version":7,"root":[{node}]}}"#), "{}", 1.);
+        assert!(screen.nodes[1..=8].iter().all(|node| node.style.transformed()));
+        assert!(!screen.nodes[9].style.isolated());
+        assert_eq!(screen.warnings.len(), 1);
+        assert!(screen.warnings[0].text.contains("eight nested groups"));
     }
 
     #[test]
