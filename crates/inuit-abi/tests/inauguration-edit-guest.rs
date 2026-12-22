@@ -85,14 +85,13 @@ fn cases(kind: u32) -> Vec<u8> {
                             }
                             .unwrap();
 
-                            // The guest needs whole words even when Rust's text fits.
-                            let needed = result.text.len().next_multiple_of(8);
+                            // The code of the guest writes the new text alone, as the Rust does.
+                            let needed = result.text.len();
                             let mut out = [UNWRITTEN; 264];
                             if needed > 0 {
                                 record(0, false, inserted, needed as i64, None, &out[..needed - 1]);
                             }
-                            out[..result.text.len()].copy_from_slice(result.text.as_bytes());
-                            out[result.text.len()..needed].fill(0);
+                            out[..needed].copy_from_slice(result.text.as_bytes());
                             for room in [needed, needed + 8] {
                                 record(0, false, inserted, 0, Some(result.selection), &out[..room]);
                             }

@@ -94,14 +94,15 @@ The three functions that write a new text return 0 once it is written. When
 the room lent is too small, they write nothing and return the room they needed,
 as [`Scratch`](../../crates/inuit-core/src/scratch.rs) gives `Full` in Rust.
 
-The room is counted in words of eight bytes: a new text needs its length
-rounded up to eight bytes, and the rest of its last word is filled with zero.
-This is a limit of the compiler and not a choice about the editing. Inauguration
-`0.9.322` cannot store one byte for the Mac, the first reason under [What
-Inauguration could not do](#what-inauguration-could-not-do). It stays the
-contract until a compiler that can is installed here. The entry of the guest
-does not share it: it writes byte for byte, because on the Mac the binding lends
-it a store of one byte.
+The room is the length of the new text, and nothing after it is written. Each
+function writes one byte at a time with `store8`, which the compiler installed
+on this Mac has as an instruction. Inauguration `0.9.322` had no store of one
+byte for the Mac, the first reason under [What Inauguration could not
+do](#what-inauguration-could-not-do), so the functions wrote words of eight
+bytes and asked for the length rounded up to eight. That ended when `insert`
+was first called by Inuit: the Rust lends exactly the length of the new text,
+and the bytes after it, which belong to whatever comes next in the arena, must
+not be written.
 
 ### How it is built and checked
 

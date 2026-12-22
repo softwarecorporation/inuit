@@ -138,8 +138,8 @@ fn compare_writing(
         .unwrap_or_else(|needed| panic!("{name} needed {needed} bytes for {MOST}"));
     let case = format!("{name} of {text:?} with the caret at {caret}, the anchor at {anchor} and {inserted:?} inserted");
     let length = expected.len();
-    // Inauguration writes whole words of eight bytes.
-    let needed = length.div_ceil(8) * 8;
+    // Inauguration writes the new text alone, as the Rust does.
+    let needed = length;
     let mut cases = 1;
 
     if length > 0 {
@@ -178,11 +178,8 @@ fn compare_writing(
         selection.caret,
         selection.anchor
     );
-    // The rest of the last word of eight bytes is filled with zero, and
-    // nothing beyond it is written.
-    let (padding, rest) = tail.split_at(needed - length);
-    assert!(padding.iter().all(|&byte| byte == 0), "{case} left the rest of its last word unwritten");
-    assert!(rest.iter().all(|&byte| byte == UNWRITTEN), "{case} wrote beyond the room it needed");
+    // Nothing is written beyond the new text.
+    assert!(tail.iter().all(|&byte| byte == UNWRITTEN), "{case} wrote beyond the new text");
     cases
 }
 

@@ -18,10 +18,9 @@
 // out of both while it is written.
 //
 // A function returns 0 when it has written its result. When the room is too
-// small it writes nothing and returns the room it needed.
-//
-// The original editing functions round the length up to eight bytes and fill
-// the last word with zero. The C entry below writes only the new text.
+// small it writes nothing and returns the room it needed, which is the length
+// of the new text. Every function writes the new text one byte at a time and
+// nothing after it, as the Rust does.
 
 // The byte at `p`, which must lie inside memory the caller lent.
 fn byte-at(p: Int) -> Int {
@@ -91,17 +90,14 @@ fn replace(text: Int, len: Int, from: Int, to: Int, inserted: Int, inserted-len:
   let start = inuit-edit-boundary(text, len, from);
   let stop = inuit-edit-boundary(text, len, to);
   let length = len - stop + start + inserted-len;
-  let needed = ((length + 7) / 8) * 8;
-  if room < needed {
-    return needed;
+  if room < length {
+    return length;
   }
 
   // The new text is the text up to `start`, then what is inserted, then the
-  // text from `stop`. It is written one word at a time.
+  // text from `stop`. It is written one byte at a time, and nothing after it.
   let split = start + inserted-len;
   let at = 0;
-  let word = 0;
-  let count = 0;
   while at < length {
     let byte = 0;
     if at < start {
@@ -111,20 +107,8 @@ fn replace(text: Int, len: Int, from: Int, to: Int, inserted: Int, inserted-len:
     } else {
       byte = byte-at(text + at + stop - split);
     }
-    word = word | (byte << (count * 8));
-    count = count + 1;
-    if count == 8 {
-      let dst = out + at - 7;
-      dst[0] = word;
-      word = 0;
-      count = 0;
-    }
+    store8(out + at, byte);
     at = at + 1;
-  }
-  if count > 0 {
-    // The last word is short. The bytes after the new text are still zero.
-    let dst = out + at - count;
-    dst[0] = word;
   }
 
   let caret = start + inserted-len;

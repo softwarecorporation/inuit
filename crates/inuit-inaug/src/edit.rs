@@ -5,8 +5,9 @@
 //!
 //! The C entry takes a request and writes a report. The other functions
 //! take the text as a pointer and a length, and positions as byte offsets.
-//! Their edits need the new length rounded up to eight bytes. They return
-//! zero on success or the room needed when nothing fits.
+//! Their edits write the new text one byte at a time and need exactly as many
+//! bytes of room as the new text is long. They return zero on success or the
+//! room needed when nothing fits.
 
 /// Writes `inserted` in place of the selection, or at the caret when nothing
 /// is selected, into `out`, and the new caret and anchor. Both are the caret

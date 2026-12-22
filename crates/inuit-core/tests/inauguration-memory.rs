@@ -71,7 +71,7 @@ impl Drop for Page {
 
 fn check_write(page: &mut [u8], expected: Field<'_>, call: impl Fn(*mut u8, usize, &mut usize, &mut usize) -> usize) {
     const UNWRITTEN: u8 = 0xa5;
-    let needed = expected.text.len().next_multiple_of(8);
+    let needed = expected.text.len();
     for room in [Some(needed), needed.checked_sub(1)].into_iter().flatten() {
         page.fill(UNWRITTEN);
         let start = page.len() - room;
@@ -85,9 +85,9 @@ fn check_write(page: &mut [u8], expected: Field<'_>, call: impl Fn(*mut u8, usiz
             assert_eq!(returned, 0);
             assert_eq!(result, expected.selection);
             assert!(page[..start].iter().all(|&b| b == UNWRITTEN));
-            let (text, padding) = page[start..].split_at(expected.text.len());
+            let (text, after) = page[start..].split_at(expected.text.len());
             assert_eq!(text, expected.text.as_bytes());
-            assert!(padding.iter().all(|&b| b == 0));
+            assert!(after.iter().all(|&b| b == UNWRITTEN), "something was written after the new text");
         }
     }
 }
