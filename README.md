@@ -207,7 +207,8 @@ shows `children`, `className` with Crepus utilities and `style`. Styles accept
 for `width`, `height`, `padding`, `borderRadius` and `fontSize`.
 Use Crepus text tags, `div`, `view`, `group`, `section`, `list`, `scroll`,
 `hstack`, `vstack` and `button`. A boolean path can guard JSX with `&&`.
-`rows.map(row => <Row key={row.id} … />)` follows array order. Each key names
+`rows.map(row => <Row key={row.id} … />)` follows array order. The row
+parameter hides a same-named component parameter only inside the map. Each key names
 one host root and must be unique among siblings. Use letters, digits, `_` or
 `-` for IDs, keys and actions.
 

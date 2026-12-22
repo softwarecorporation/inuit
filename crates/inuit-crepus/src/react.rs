@@ -185,6 +185,9 @@ impl ReactScreen<'_> {
                         .ok_or_else(|| error(self.source, *at, format!("non-array {path}.map")))?;
                     let mut row = Scope {
                         vars: scope.vars.clone(),
+                        slot: scope
+                            .slot
+                            .filter(|path| path.split('.').next() != Some(*item)),
                         ..*scope
                     };
                     for value in rows {
