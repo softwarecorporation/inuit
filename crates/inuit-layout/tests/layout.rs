@@ -140,6 +140,22 @@ fn empty_wrapping_row(children: &str) {
 }
 
 #[test]
+fn wrapped_rows_keep_asymmetric_margins_when_aligning_each_line() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"center",
+        "style":{"flexWrap":true},"children":[
+          {"kind":"button","style":{"width":40,"height":40}},
+          {"kind":"button","style":{"width":20,"height":10,"marginTop":3,"marginBottom":7,"marginLeft":2,"marginRight":8}},
+          {"kind":"button","style":{"width":40,"height":30}},
+          {"kind":"button","style":{"width":30,"height":10,"alignSelf":"end","marginBottom":4}}
+        ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 70., 100.);
+    let rect = |i: usize| layout.nodes[i].rect;
+    assert_eq!((rect(3).x, rect(3).y), (42., 13.));
+    assert_eq!((rect(4).x, rect(4).y), (0., 40.));
+    assert_eq!((rect(5).x, rect(5).y), (40., 56.));
+}
+
+#[test]
 fn a_wrapping_row_with_no_children_draws_nothing() {
     empty_wrapping_row("");
 }

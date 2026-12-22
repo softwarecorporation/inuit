@@ -1500,7 +1500,7 @@ both sides of the two output words.
 | `inuit-layout-fixed` | a size as a kind and the bits of a number | 1 with the bits of the number for a number of points, and 0 for any other size. |
 | `inuit-layout-sized` | the size a node names, a size the caller fixed, a limit and the size of the content | The size of the node along one axis. |
 | `inuit-layout-cross` | child size, stretch alignment, fixed room, limit and margins | The height constraint in a row or width constraint in a column. Fill takes fixed room or the limit. Stretch only fixes an automatic size when the stack has a fixed size. Explicit points ignore margins. |
-| `inuit-layout-align` | measured width and height, axis, available space, both margins and alignment | Cross-axis offset in a single-line stack. Start and stretch keep the near margin. Centre and end can give a negative offset on overflow. |
+| `inuit-layout-align` | measured width and height, axis, available space, both margins and alignment | Cross-axis offset in a stack. A wrapped row centres or end-aligns the entire margin box within its own line, then adds the top margin. Start and stretch keep the near margin. |
 | `inuit-layout-along`, `inuit-layout-across` | two sizes and an axis | The first in a row and the second in a column, and the other way about. |
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
@@ -2162,7 +2162,7 @@ library, Inuit calls it where it called the Rust:
   steps of a binding, the addresses, the hidden text and the editing.
 - `inuit-core` reads a leading, a border and a radius through
   `inaug/layout/style.in`, and `inuit-layout` reads the gaps of a stack through it.
-- `inuit-layout` justifies stacks and wrapped lines through `inaug/layout/layout.in` and shrinks
+- `inuit-layout` aligns and justifies stacks and wrapped lines through `inaug/layout/layout.in`. Each wrapped line keeps its total child width before gaps in the line record instead of borrowing two margin arrays from scratch. It shrinks
   the children of a stack through `inaug/layout/shrink.in`.
 - `inuit-anim` samples its springs through `inaug/animation/spring.in`.
 - `inuit-scene` places a picture and counts the rings of a border through

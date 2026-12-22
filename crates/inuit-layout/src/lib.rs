@@ -1165,35 +1165,28 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     ) -> Result<(f32, f32), Full> {
         let style = node.style;
         let padding = inset(&style);
-        let count = plan.len();
-        let horizontal = scratch.filled(count, 0.0f32)?;
-        let vertical = scratch.filled(count, 0.0f32)?;
+        // Keep the width without gaps for justification. The running width
+        // includes gaps so fractional line breaks retain their rounding order.
+        let mut lines = ScratchVec::<(usize, usize, f32, f32)>::new(scratch)?;
+        let (mut first, mut used, mut tallest, mut widths) = (0usize, 0.0f32, 0.0f32, 0.0f32);
         for (position, child) in plan.iter().enumerate() {
-            let margins = self.node(child.index).map_or(Edges::ZERO, |node| node.style.margin);
-            horizontal[position] = margins.horizontal();
-            vertical[position] = margins.vertical();
-        }
-        let main_of = |position: usize| sizes[position].0 + horizontal[position];
-        let across_of = |position: usize| sizes[position].1 + vertical[position];
-        // Each line is the position of its first child, how many children it has,
-        // and its height.
-        let mut lines = ScratchVec::<(usize, usize, f32)>::new(scratch)?;
-        let (mut first, mut used, mut tallest) = (0usize, 0.0f32, 0.0f32);
-        for position in 0..plan.len() {
+            let margins = self.node(child.index).ok_or(Full { needed: 0 })?.style.margin;
+            let width = sizes[position].0 + margins.horizontal();
             // A child starts a new line when the room that is left on the line
             // does not hold it and the gap before it.
             let before = if position > first { gap_x } else { 0.0 };
-            if position > first && used + before + main_of(position) > room + 0.01 {
-                lines.push(scratch, (first, position - first, tallest))?;
-                (first, used, tallest) = (position, 0.0, 0.0);
+            if position > first && used + before + width > room + 0.01 {
+                lines.push(scratch, (first, position - first, tallest, widths))?;
+                (first, used, tallest, widths) = (position, 0.0, 0.0, 0.0);
             }
             if position > first {
                 used += gap_x;
             }
-            used += main_of(position);
-            tallest = tallest.max(across_of(position));
+            used += width;
+            widths += width;
+            tallest = tallest.max(sizes[position].1 + margins.vertical());
         }
-        lines.push(scratch, (first, plan.len() - first, tallest))?;
+        lines.push(scratch, (first, plan.len() - first, tallest, widths))?;
         let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + gap_y * gaps_through(lines.len());
         let cross = inner_cross.unwrap_or(content);
         let rect = Rect::new(x, y, fixed.0.max(0.0), fixed.1.unwrap_or(cross + padding.vertical()).max(0.0));
@@ -1210,19 +1203,19 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut top = 0.0f32;
         // A row with no children has one line that holds nothing: its range of
         // children is empty, so no child is placed.
-        for (first, count, tallest) in lines.as_slice().iter().copied() {
-            let used = (first..first + count).map(main_of).sum::<f32>();
+        for (first, count, tallest, used) in lines.as_slice().iter().copied() {
             let (mut cursor, gap) = justify_line(node.justify, room, used, gap_x, count);
             for position in first..first + count {
                 let child_node = self.node(plan[position].index).ok_or(Full { needed: 0 })?;
                 let margins = child_node.style.margin;
-                let across = across_of(position);
+                let across = sizes[position].1 + margins.vertical();
                 let align = child_node.style.align_self.unwrap_or(node.align);
-                let (across_constraint, offset) = match align {
-                    Align::Stretch => (Constraint::Fixed((tallest - margins.vertical()).max(0.0)), margins.top),
-                    Align::Start => (Constraint::AtMost((tallest - margins.vertical()).max(0.0)), margins.top),
-                    Align::Center => (Constraint::AtMost((tallest - margins.vertical()).max(0.0)), (tallest - across) / 2.0 + margins.top),
-                    Align::End => (Constraint::AtMost((tallest - margins.vertical()).max(0.0)), tallest - across + margins.top),
+                let height = (tallest - margins.vertical()).max(0.0);
+                let across_constraint = if align == Align::Stretch { Constraint::Fixed(height) } else { Constraint::AtMost(height) };
+                let offset = if across == tallest || matches!(align, Align::Start | Align::Stretch) {
+                    margins.top
+                } else {
+                    align_offset(align, (sizes[position].0, across), Axis::Row, tallest, 0., 0.) + margins.top
                 };
                 self.place(
                     plan[position].index,
@@ -1233,7 +1226,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     children_clip,
                     scratch,
                 )?;
-                cursor += main_of(position) + gap;
+                cursor += sizes[position].0 + margins.horizontal() + gap;
             }
             top += tallest + gap_y;
         }
@@ -1582,12 +1575,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let (above, below) = if row { (margins.top, margins.bottom) } else { (margins.left, margins.right) };
             let align = child_node.style.align_self.unwrap_or(node.align);
             let offered = child.cross;
-            let mode = match align { Align::Stretch | Align::Start => 0, Align::Center => 1, Align::End => 2 };
-            let cross_offset = inuit_inaug::align_of(size, row, cross, above, below, mode).unwrap_or_else(|| match align {
-                Align::Stretch | Align::Start => above,
-                Align::Center => (cross - across(size, axis) - above - below) / 2.0 + above,
-                Align::End => cross - across(size, axis) - below,
-            });
+            let cross_offset = align_offset(align, size, axis, cross, above, below);
             let main_offset = cursor + before;
             let (dx, dy) = if row { (main_offset, cross_offset) } else { (cross_offset, main_offset) };
             if let Some(entry) = self.memo.get_mut(child.index as usize) {
@@ -1784,6 +1772,15 @@ fn limit_through(value: Constraint) -> Option<f32> {
         .limit_of_bits(kind, bits)
         .map(length)
         .or_else(|| limit_of(value))
+}
+
+fn align_offset(align: Align, size: (f32, f32), axis: Axis, room: f32, near: f32, far: f32) -> f32 {
+    let mode = match align { Align::Stretch | Align::Start => 0, Align::Center => 1, Align::End => 2 };
+    inuit_inaug::align_of(size, axis == Axis::Row, room, near, far, mode).unwrap_or_else(|| match align {
+        Align::Stretch | Align::Start => near,
+        Align::Center => (room - across(size, axis) - near - far) / 2.0 + near,
+        Align::End => room - across(size, axis) - far,
+    })
 }
 
 fn justify_line(justify: Justify, room: f32, used: f32, gap: f32, count: usize) -> (f32, f32) {
