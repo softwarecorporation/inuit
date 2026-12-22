@@ -21,6 +21,7 @@ pub type Parsing = unsafe extern "C" fn(
 
 /// The functions of `inaug/binding.in`, each with the C calling convention.
 pub struct Binding {
+    rebind: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut [usize; 2], usize) -> usize,
     /// Reads one step of a binding, as `parse_step` does in the Rust.
     pub parse_step: Parsing,
     /// 1 when the `len` bytes at `text` are a plain path with whitespace
@@ -29,6 +30,12 @@ pub struct Binding {
 }
 
 impl Binding {
+    /// Move borrowed text ranges across a single plain string replacement.
+    pub fn rebind(&self, old: &[u8], data: &[u8], pairs: &mut [[usize; 2]]) -> bool {
+        // SAFETY: both slices and all pairs are lent for the duration of the call.
+        unsafe { (self.rebind)(old.as_ptr(), old.len(), data.as_ptr(), data.len(), pairs.as_mut_ptr(), pairs.len()) == 1 }
+    }
+
     /// Reads one step of a binding, as `parse_step` does in the Rust: a name
     /// and, when the step has a position in brackets or is a position on its
     /// own, that position. An empty name goes with a position on its own.
@@ -57,6 +64,8 @@ impl Binding {
 #[cfg(inauguration_binding)]
 pub fn binding() -> Option<&'static Binding> {
     unsafe extern "C" {
+        #[link_name = "inuit-binding-rebind"]
+        fn rebind(old: *const u8, before: usize, data: *const u8, after: usize, pairs: *mut [usize; 2], count: usize) -> usize;
         #[link_name = "inuit-binding-parse-step"]
         fn parse_step(
             text: *const u8,
@@ -68,6 +77,7 @@ pub fn binding() -> Option<&'static Binding> {
         fn is_path(text: *const u8, len: usize) -> usize;
     }
     static BINDING: Binding = Binding {
+        rebind,
         parse_step,
         is_path,
     };

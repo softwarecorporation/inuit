@@ -1053,6 +1053,11 @@ with sorted keys and a new `id` for each change.
    drawn. The painter applies pair kerning. PNG accepts Adam7 and 16-bit
    samples together or separately. Packed samples are refused by name.
 7. **Keep a steady frame.** Live screens reuse unchanged subtrees and records.
+   With `inaug/binding.in` linked, a live screen can replace one nonempty,
+   unescaped JSON string at a time. It checks every byte outside the binding,
+   updates all uses and shifts later offsets. The changed paths rebuild their
+   layout and accessibility labels. A different viewport, interaction state,
+   derived text, string-dependent action or ambiguous edit takes the full reader.
    The guest reuses an unchanged frame, keeps the layout and the records of
    unchanged subtrees when its data changes, and repaints only the damaged
    region. Metal windows replay records in damaged rectangles.

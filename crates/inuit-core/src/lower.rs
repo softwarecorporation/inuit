@@ -53,16 +53,17 @@ pub fn read_for_cache<'a>(
     scale: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read_with_fields(ir, context, scale, scratch, &mut |_, _| {})
+    read(ir, context, scale, scratch, false, &mut |_, _, _| Ok(()))
 }
 
 /// Give the editor the resolved binding before masking. No clear value is
 /// stored in the display tree, its debug output or a retained layout.
+/// Unlike the drawing-only cache, live frames also expose events and names.
 pub fn read_with_fields<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
     secure_field: &mut dyn FnMut(&'a str, &'a str),
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, scale, scratch, &mut |path, text, _| {
+    read(ir, context, scale, scratch, true, &mut |path, text, _| {
         secure_field(path, text);
         Ok(())
     })
@@ -74,7 +75,7 @@ pub fn read_for_edit<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>, focused: u32,
 ) -> Result<(Screen<'a>, Option<&'a str>), ReadError> {
     let mut fields = ScratchVec::with_capacity(scratch, 0)?;
-    let (screen, _) = read(ir, context, scale, scratch, &mut |path, text, arena| fields.push(arena, (path, text)))?;
+    let (screen, _) = read(ir, context, scale, scratch, false, &mut |path, text, arena| fields.push(arena, (path, text)))?;
     let source = screen.node(focused).and_then(|node| fields.into_slice().iter()
         .find(|(path, _)| *path == node.path).map(|(_, text)| *text));
     Ok((screen, source))
@@ -84,6 +85,7 @@ type SecureField<'a, 'f> = dyn FnMut(&'a str, &'a str, &mut Scratch<'a>) -> Resu
 
 fn read<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
+    live: bool,
     secure_field: &mut SecureField<'a, '_>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
     if !(scale > 0.0 && scale <= MAX_SCALE) {
@@ -119,7 +121,10 @@ fn read<'a>(
         scale,
         template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
         inherited: Inherited::default(),
-        direct: context.field("inuit").is_none(),
+        // Live frames insert empty interaction maps even before any input.
+        live,
+        direct: context.field("inuit").is_none_or(|state| live && matches!(state, Json::Obj([])
+            | Json::Obj([json::Field { key: "fields", value: Json::Obj([]) }]))),
     };
     lower.nodes.push(scratch, root_node(scale))?;
     for (index, node) in root.iter().enumerate() {
@@ -272,6 +277,7 @@ struct Lower<'a, 'f> {
     /// What the nodes around this one have said about text, which reaches the
     /// text inside them as a stylesheet's do.
     inherited: Inherited,
+    live: bool,
     direct: bool,
 }
 
@@ -1129,10 +1135,13 @@ impl<'a> Lower<'a, '_> {
         Ok(value)
     }
 
-    fn attribute(&self, node: Json<'a>, field: &str, scope: Option<&Scope<'a, '_>>) -> &'a str {
+    fn attribute(&mut self, node: Json<'a>, field: &str, scope: Option<&Scope<'a, '_>>) -> &'a str {
         let text = node.field(field).and_then(Json::str).unwrap_or("");
         match text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-            Some(path) => self.lookup(path.trim(), scope).ok().and_then(Json::str).unwrap_or(""),
+            Some(path) => {
+                if self.live { self.direct = false; }
+                self.lookup(path.trim(), scope).ok().and_then(Json::str).unwrap_or("")
+            }
             None => text,
         }
     }
@@ -1293,6 +1302,8 @@ impl<'a> Lower<'a, '_> {
             let end = after.find('}').ok_or_else(|| unsupported_expression(at, handler))?;
             let name = after[..end].trim();
             let value = self.held(name, scope, at, scratch)?.unwrap_or(Json::Null);
+            // A live frame also exposes the resolved event to its caller.
+            if self.live && matches!(value, Json::Str(_)) { self.direct = false; }
             let text = self.value_text(value, scratch)?;
             push(&mut out, text, scratch)?;
             rest = &after[end + 1..];
@@ -2555,6 +2566,7 @@ mod tests {
             scale: 1.0,
             template: false,
             inherited: Inherited::default(),
+            live: false,
             direct: true,
         };
         // The text of the number starts with room for four bytes. Its fifth

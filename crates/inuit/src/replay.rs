@@ -87,6 +87,7 @@ impl Replay {
         })?;
         let (width, height, scale) = self.viewport;
         Ok(Frame {
+            rebound: &[],
             screen: Screen { nodes, scale, warnings: &[], images: &[] },
             layout: Layout { nodes: laid, width: width * scale, height: height * scale, warnings: &[], paint_indices: &self.order },
             records: &self.records,

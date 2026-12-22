@@ -9,6 +9,7 @@
 //! the script of the headless command, and [`change_line`] is the line a change
 //! of a field's text prints.
 
+mod bindings;
 mod fields;
 mod links;
 mod masks;
@@ -390,6 +391,7 @@ impl<'f> Font<'f> {
 
 /// One frame of a screen.
 pub struct Frame<'a> {
+    rebound: &'a [Memo],
     secure_fields: Vec<(&'a str, &'a str)>,
     input_stops: Vec<(u32, Vec<inuit_text::shaping::Stop>)>,
     pub screen: Screen<'a>,
@@ -829,6 +831,8 @@ fn label_of(screen: &Screen<'_>, index: usize) -> String {
 /// can also switch templates and fonts, so it only replays exact matches.
 #[derive(Default)]
 struct Retained {
+    bindings: Option<bindings::Bindings>,
+    presented: bool,
     viewport: (f32, f32, f32),
     nodes: Vec<Saved>,
     // Unchanged runs can still be borrowed by the returned frame. Install
@@ -864,18 +868,24 @@ fn paint_runs(node: inuit_core::Node<'_>) -> impl Iterator<Item = inuit_core::tr
 
 impl Retained {
     fn install(&mut self) {
+        // A cold frame replaces every node. Do not retain a second tree's
+        // worth of staging space for subsequent single-row changes.
+        if self.nodes.is_empty() && !self.pending.is_empty() {
+            self.nodes = std::mem::take(&mut self.pending).into_iter().map(|(_, saved)| saved).collect();
+            return;
+        }
         for (i, saved) in self.pending.drain(..) {
-            if i == self.nodes.len() { self.nodes.push(saved); } else { self.nodes[i] = saved; }
+            self.nodes[i] = saved;
         }
     }
 
-    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32) {
-        self.install();
+    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32, rebound: bool) {
         let viewport = (width, height, screen.scale);
         let count = screen.nodes.len();
         if self.viewport != viewport || self.nodes.len() != count {
             self.viewport = viewport;
             self.nodes.clear();
+            self.pending.reserve_exact(count);
             self.memo.clear();
             self.memo.resize_with(count, Memo::default);
             self.starts.resize(count, 0);
@@ -883,6 +893,7 @@ impl Retained {
         }
         // Parents precede children. Invalidate the path, not sibling rows.
         for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate() {
+            if rebound && node.text == old.text { continue; }
             // A picture may change dimensions without changing its name.
             let current = inputs(*node);
             if node.kind != Kind::Image && node.text == old.text && paint_runs(*node).eq(old.inline.iter().copied())
@@ -1102,7 +1113,7 @@ impl<'f> BorrowedHost<'f> {
         width: f32,
         height: f32,
         scale: f32,
-        cache: Option<&'a mut Retained>,
+        mut cache: Option<&'a mut Retained>,
     ) -> Result<Frame<'a>, FrameError> {
         if !valid_size(width, height, scale) {
             return Err(FrameError::Size);
@@ -1116,8 +1127,22 @@ impl<'f> BorrowedHost<'f> {
         let tried_emoji = self.tried_emoji;
         let scratch = &mut Scratch::new(&mut *self.arena);
         let mut secure_fields = Vec::new();
-        let (screen, _) = inuit_core::lower::read_with_fields(ir, Some(context), scale, scratch,
-            &mut |path, text| secure_fields.push((path, text)))?;
+        let mut rebound = None;
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.install();
+            if std::mem::take(&mut cache.presented) && cache.viewport == viewport && let Some(bindings) = &mut cache.bindings {
+                rebound = bindings.rebind(&cache.nodes, context, scale, scratch)?;
+            }
+        }
+        let reused = rebound.is_some();
+        let screen = if let Some(screen) = rebound { screen } else {
+            let (screen, direct) = inuit_core::lower::read_with_fields(ir, Some(context), scale, scratch,
+                &mut |path, text| secure_fields.push((path, text)))?;
+            if let Some(cache) = cache.as_deref_mut() {
+                cache.bindings = if direct { bindings::Bindings::capture(&screen, context, scratch.used()) } else { None };
+            }
+            screen
+        };
         if self.picture_scale != scale {
             self.pictures.clear();
             self.picture_scale = scale;
@@ -1153,14 +1178,16 @@ impl<'f> BorrowedHost<'f> {
         }
         parallel::prewarm(&screen, &mut measurer);
         let mut update = None;
+        let mut rebound: &[Memo] = &[];
         let layout = if let Some(cache) = cache {
-            cache.prepare(&screen, width, height);
+            cache.prepare(&screen, width, height, reused);
             let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
                 text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, cells: &old.cells, ..t }),
                 plain_cells: &old.plain_cells,
                 ..old.layout
             }).collect();
             let layout = inuit_layout::layout_cached_borrowed(&screen, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous)?;
+            if reused { rebound = &cache.memo; }
             update = Some((&cache.nodes, &cache.memo, &mut cache.starts, &mut cache.pending));
             layout
         } else {
@@ -1205,7 +1232,7 @@ impl<'f> BorrowedHost<'f> {
             .map(|page| MaskPage { width: page.width, height: page.height, pixels: page.data.as_slice() })
             .collect();
         let marks = self.atlas.pages().iter().map(|page| page.mark).collect();
-        let frame = Frame { screen, layout, records, pages, marks, images, input_stops, secure_fields };
+        let frame = Frame { screen, layout, records, pages, marks, images, input_stops, secure_fields, rebound };
         if headless && tried_emoji == self.tried_emoji {
             self.replay = replay::Replay::capture(ir, context, viewport, &frame);
         }
@@ -1909,7 +1936,10 @@ mod live {
                 }
                 self.caret = caret_rect(&frame);
                 self.handle.0.borrow_mut().edited = false;
-                self.controls.clear();
+                // Direct edits preserve control order and actions. A changed
+                // descendant invalidates its button's spoken label too.
+                if frame.rebound.is_empty() { self.controls.clear(); }
+                let mut next_control = 0;
                 visit(&frame.screen, 0, &mut |index, node| {
                     if let Some(parts) = frame.reading_parts(index) {
                         for part in parts {
@@ -1939,17 +1969,24 @@ mod live {
                         return;
                     }
                     let rect = control_rect(&frame, index);
+                    let rect = [rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale];
+                    let slot = next_control;
+                    next_control += 1;
+                    if frame.rebound.get(index).is_some_and(Memo::reused) {
+                        self.controls[slot].rect = rect;
+                        return;
+                    }
                     let path = node.path.to_owned();
                     let handle = self.handle.clone();
                     let name = label_of(&frame.screen, index);
                     let role = node.role;
                     let event = node.event.to_owned();
-                    self.controls.push(inuit_window::Control {
+                    let control = inuit_window::Control {
                         path: path.clone(),
                         role: node.role,
                         semantics: semantics(&frame.screen, node),
                         name: name.clone(),
-                        rect: [rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale],
+                        rect,
                         focused: node.focused,
                         disabled: node.disabled || boxed(&frame.screen, node.parent),
                         pressed: node.pressed,
@@ -1959,7 +1996,8 @@ mod live {
                                 path: path.clone(), name: name.clone(), event: event.clone(), role,
                             }))
                         },
-                    });
+                    };
+                    if frame.rebound.is_empty() { self.controls.push(control); } else { self.controls[slot] = control; }
                 });
                 if let Some(placed) = self.layout.as_mut() {
                     // Every node is given, in the order a reader meets them.
@@ -1979,7 +2017,10 @@ mod live {
                     self.redraw.extend_from_slice(frame.records);
                 }
                 draw(&frame);
-                if let Some(cache) = &mut self.retained { cache.install(); }
+                if let Some(cache) = &mut self.retained {
+                    cache.install();
+                    cache.presented = true;
+                }
                 return Ok(());
             }
         }
@@ -2187,12 +2228,19 @@ mod live {
         // Both atlases see the same sequence, including intermediate focus
         // frames, so page numbers and mask coordinates must match exactly.
         fn compare(live: &mut ScreenFrames, full: &mut ScreenFrames, input: &[Input], size: (f32, f32, f32)) -> Vec<String> {
+            compare_edit(live, full, input, size).0
+        }
+
+        fn compare_edit(live: &mut ScreenFrames, full: &mut ScreenFrames, input: &[Input], size: (f32, f32, f32)) -> (Vec<String>, bool) {
             full.retained = None;
             let (w, h, scale) = size;
             let mut calls = Vec::new();
+            let mut rebound = false;
             full.show(input, w, h, scale, &mut |expected| {
                 MEASURED.with_borrow_mut(Vec::clear);
                 live.show(input, w, h, scale, &mut |actual| {
+                    rebound = !actual.rebound.is_empty();
+                    assert_eq!(actual.screen, expected.screen);
                     assert_eq!(actual.layout, expected.layout);
                     assert_eq!(tree_json(actual), tree_json(expected));
                     assert_eq!(actual.records, expected.records);
@@ -2200,7 +2248,61 @@ mod live {
                 }).unwrap();
                 calls = MEASURED.take();
             }).unwrap();
-            calls
+            assert_eq!(live.controls.len(), full.controls.len());
+            for (a, b) in live.controls.iter().zip(&full.controls) {
+                assert_eq!((&a.path, &a.name, a.rect, a.role, a.disabled), (&b.path, &b.name, b.rect, b.role, b.disabled));
+            }
+            (calls, rebound)
+        }
+
+        #[test]
+        fn direct_edits_move_later_bindings_and_miss_on_structural_changes() {
+            let template = "vstack\n  span\n    \"{a}\"\n  span\n    \"{a}\"\n  span\n    \"{b}\"\n";
+            let data = br#"{"a":"cat","b":"cat"}"#;
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (180., 120., 1.);
+            compare(&mut live, &mut full, &[], size);
+            for (a, b, direct) in [
+                ("cats", "cat", true), ("cats", "猫", true), ("c", "猫", true),
+                ("d", "bird", false), ("", "bird", false), ("line\nbreak", "bird", false),
+                ("line\nbreak", "dog", true),
+            ] {
+                let bytes = serde_json::to_vec(&json!({"a": a, "b": b})).unwrap();
+                for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
+                let (_, hit) = compare_edit(&mut live, &mut full, &[], size);
+                assert_eq!(hit, direct && inuit_inaug::binding().is_some(), "{a:?} {b:?}");
+            }
+        }
+
+        #[test]
+        fn edited_rows_match_a_rebuild_including_actions_and_viewport_changes() {
+            let template = include_str!("../../../examples/companion/CompanionScreen.inui");
+            let mut context: Value = serde_json::from_slice(include_bytes!("../../../examples/companion/context.json")).unwrap();
+            context["items"] = (0..320).map(|i| {
+                let mut row = context["items"][i % 5].clone();
+                row["id"] = i.into();
+                row
+            }).collect();
+            let data = serde_json::to_vec(&context).unwrap();
+            // Serial cold shaping can exceed the default arena on one core.
+            let make = || {
+                let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+                let host = Host::with_room(font.to_vec(), 0, 8 * 1024 * 1024).unwrap();
+                ScreenFrames::new(host, template, &data).unwrap()
+            };
+            let (mut live, mut full) = (make(), make());
+            compare(&mut live, &mut full, &[], (390., 844., 2.));
+            for (row, key, value, width, direct) in [
+                (1, "label", "Ridge map!", 390., true), (319, "tag", "later", 390., true),
+                (1, "label", "Short", 360., false), (1, "id", "new", 360., false),
+                (1, "label", "Next", 360., false),
+            ] {
+                context["items"][row][key] = value.into();
+                let bytes = serde_json::to_vec(&context).unwrap();
+                for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
+                let (_, hit) = compare_edit(&mut live, &mut full, &[], (width, 844., 2.));
+                assert_eq!(hit, direct && inuit_inaug::binding().is_some(), "{row} {key}");
+            }
         }
 
         #[test]

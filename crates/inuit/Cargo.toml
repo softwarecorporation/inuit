@@ -28,6 +28,7 @@ inuit-text = { path = "../inuit-text", features = ["atlas"] }
 # The words of what a person does to a window, which the headless script replays too.
 inuit-window = { path = "../inuit-window" }
 inuit-gpu = { path = "../inuit-gpu" }
+inuit-inaug = { path = "../inuit-inaug" }
 serde_json.workspace = true
 # Compresses the pixel rows of a PNG. The file format itself is written here.
 miniz_oxide = "0.8"
