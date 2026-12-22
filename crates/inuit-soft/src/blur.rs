@@ -1,0 +1,96 @@
+use super::{DrawRecord, PageSource, Region, Surface, bounds, composite, op, paint_into};
+
+const TILE: usize = 64;
+const PASSES: usize = 3;
+
+pub(super) fn radius(records: &[DrawRecord]) -> u32 {
+    // scratch_bytes can be called before validation, even on arbitrary words.
+    records.iter().filter(|r| r.operation() == op::BEGIN).map(|r| r.extra).max().unwrap_or(0).min(64)
+}
+
+pub(super) fn bytes(radius: u32) -> usize {
+    if radius == 0 {
+        return 0;
+    }
+    let side = TILE + 2 * PASSES * radius as usize;
+    4 * side * (side + 1)
+}
+
+pub(super) fn expand((l, t, r, b): Region, radius: u32, limit: Region) -> Region {
+    let halo = PASSES as i32 * radius as i32;
+    (
+        l.saturating_sub(halo).max(limit.0),
+        t.saturating_sub(halo).max(limit.1),
+        r.saturating_add(halo).min(limit.2),
+        b.saturating_add(halo).min(limit.3),
+    )
+}
+
+pub(super) fn paint(
+    begin: &DrawRecord,
+    children: &[DrawRecord],
+    effects: &[DrawRecord],
+    pages: &impl PageSource,
+    parent: &mut Surface<'_>,
+    area: Region,
+    scratch: &mut [u8],
+) {
+    // Only the result sees the inherited clip. Input pixels can also lie
+    // outside the damage or the enclosing opacity tile, but not the viewport.
+    let viewport = bounds(&DrawRecord { clip: begin.rect, ..*begin }, parent.screen);
+    for top in (area.1..area.3).step_by(TILE) {
+        for left in (area.0..area.2).step_by(TILE) {
+            let right = left.saturating_add(TILE as i32).min(area.2);
+            let bottom = top.saturating_add(TILE as i32).min(area.3);
+            let output = (left, top, right, bottom);
+            let input = expand(output, begin.extra, viewport);
+            let width = (input.2 - input.0) as usize;
+            let height = (input.3 - input.1) as usize;
+            let (pixels, line) = scratch.split_at_mut(width * height * 4);
+            pixels.fill(0);
+            let mut tile = Surface { pixels, stride: width * 4, origin: Some((input.0, input.1)), screen: viewport };
+            // Scene validation excludes a second active blur.
+            paint_into(children, effects, pages, &mut tile, input, &mut []);
+            let data = tile.pixels.as_chunks_mut::<4>().0;
+            let line = line.as_chunks_mut::<4>().0;
+            for _ in 0..PASSES {
+                for row in data.chunks_exact_mut(width) {
+                    filter(row, 1, begin.extra as usize, line);
+                }
+                for x in 0..width {
+                    filter(data.split_at_mut(x).1, width, begin.extra as usize, line);
+                }
+            }
+            composite(begin, effects, parent, &tile, output);
+        }
+    }
+}
+
+// Copy just the current row or column before overwriting it. Keep the full
+// divisor at both edges: outside the viewport stays transparent at every pass.
+fn filter(data: &mut [[u8; 4]], step: usize, radius: usize, line: &mut [[u8; 4]]) {
+    let line = line.split_at_mut(data.len().div_ceil(step)).0;
+    for (dst, src) in line.iter_mut().zip(data.iter().step_by(step)) {
+        *dst = *src;
+    }
+    let mut sum = [radius as u32; 4]; // half the odd divisor, for nearest rounding
+    for pixel in line.iter().take(radius) {
+        for (s, &v) in sum.iter_mut().zip(pixel) {
+            *s += u32::from(v);
+        }
+    }
+    let divisor = (2 * radius + 1) as u32;
+    for (i, dst) in data.iter_mut().step_by(step).enumerate() {
+        if let Some(pixel) = line.get(i + radius) {
+            for (s, &v) in sum.iter_mut().zip(pixel) {
+                *s += u32::from(v);
+            }
+        }
+        *dst = sum.map(|v| (v / divisor) as u8);
+        if let Some(pixel) = i.checked_sub(radius).and_then(|j| line.get(j)) {
+            for (s, &v) in sum.iter_mut().zip(pixel) {
+                *s -= u32::from(v);
+            }
+        }
+    }
+}

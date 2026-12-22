@@ -21,7 +21,8 @@ the first argument in RDI, the second in RSI, and the code of the result in EAX.
 | --- | --- | --- | --- |
 | `inuit_render` | `RenderRequest` | `RenderReport` | Draws a screen with the processor. |
 | `inuit_export_scene` | `RenderRequest` | `SceneExport` | Reads and lays a screen out, and describes its scene. `pixels` and `stride` are not read. |
-| `inuit_paint` | `PaintRequest` | a `uint32_t`, which receives how many records there are, or null | Draws any list of records with the processor. |
+| `inuit_paint` | `PaintRequest` | optional `uint32_t *` result | Replays records without temporary storage. |
+| `inuit_paint_with_scratch` | `PaintRequest` | same result | Replays records with writable bytes in RDX and their `uint32_t` length in ECX. |
 | `inuit_edit` | `EditRequest` | `EditReport` | Changes the text of one field as the keyboard would. |
 | `inuit_render_cached` | `RenderRequest` | `RenderReport` | Draws a screen as `inuit_render` does, and keeps what a later frame can use in a cache the caller owns, given in RDX. [`guest-cache.md`](guest-cache.md) describes it. |
 | `inuit_controls` | `RenderRequest` | `ControlExport` | Describes the controls. EDX holds the focused ID. |
@@ -118,10 +119,16 @@ layer. Operation 8 pops it; its other words and high bits are zero.
 | 1 | 1 for isolated source-over |
 | 2–5 | Viewport x, y, width, height as floats in device pixels |
 | 6–9 | Inherited rectangular clip in the same units |
-| 10–14 | Zero |
+| 10–13 | Zero |
+| 14 | Unsigned box radius in device pixels, 0–64 |
 | 15 | Finite float opacity in [0,1] |
 
-At pop, test both inherited clips at the pixel centre. Multiply each
+At pop, filter the group's own pixels before applying either inherited clip.
+For positive radius r repeat a horizontal pass followed by a vertical pass
+three times. For each premultiplied channel sum the 2r+1 samples centred on
+the pixel, counting samples beyond the viewport as zero. Store the integer
+quotient (sum + r) / (2r + 1) after each pass. Then test both inherited clips
+at the pixel centre. Multiply each
 premultiplied channel including alpha by opacity and round to nearest
 (halves up). Add the saved channel scaled by (255 − scaled alpha) / 255,
 rounded to nearest. The parent may itself be a layer. The outer target's
@@ -129,13 +136,24 @@ fourth byte remains unused. Validate the entire stream first: unmatched
 markers, more than eight open groups or invalid fields give `INVALID`.
 Unknown kinds give `UNSUPPORTED` with the number in `SceneExport.node` or
 the second argument of `inuit_paint`. No offsets or pixels are written.
-The View IR reader warns and draws a ninth group without its opacity.
+Nested nonzero radii are invalid. The View IR reader instead warns and drops
+the inner or oversized blur, or both effects of a ninth group, keeping its draws.
 
-With eight nested opacity groups around a 64 × 64 red box, `inuit_paint`
-reached 9,176 bytes below the caller's stack top on the freestanding x86_64
-release payload under QEMU and 10,352 on arm64 macOS. Both probes filled
-a separate 512 KiB stack with `0xa5` and verified the centre red byte was
-26 after eight applications of 0.75. See `tests/group_stack.rs` in `inuit-abi`.
+Both paint calls return the record count through RSI on `OK`, the offending
+number on `UNSUPPORTED`, or the required scratch bytes on `NO_ROOM`. The last
+two cases change no pixels. `inuit_paint` supplies null and zero. For the new
+call lend a separate buffer, disjoint from the request, result and all other
+buffers. Null is valid only with length zero. An unfiltered scene needs no scratch. For
+the largest positive radius r lend 4 × (64 + 6r) × (65 + 6r) bytes, at most
+804,608. `inuit_render` and `inuit_render_cached` take these from their arena.
+
+With eight groups around a 448 × 448 red box, the freestanding x86_64 release
+payload under QEMU reached 9,720 bytes below the stack top for `inuit_paint`
+and 10,200 for `inuit_paint_with_scratch` with outer radius 64. The central
+64 × 64 output clip exercises a full 448 × 448 input tile. On arm64 macOS
+the full frame reached 10,704 and 11,120 bytes. Both probes filled a separate
+512 KiB stack with `0xa5` and verified centre red 26 after eight applications
+of 0.75. See `tests/group_stack.rs` in `inuit-abi`.
 
 ## Rounded clips
 

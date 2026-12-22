@@ -17,8 +17,11 @@
 
 use inuit_core::color::alpha;
 use inuit_core::math::{ceil, floor, sqrt};
+use inuit_core::scratch::Full;
 use inuit_scene::{op, same_effects, split_effects, DrawRecord};
 use inuit_text::{MaskPage, RgbaPage};
+
+mod blur;
 
 /// The picture the painter draws into.
 ///
@@ -93,26 +96,47 @@ impl PageSource for (&[MaskPage<'_>], &[RgbaPage<'_>]) {
 
 /// Draws every record in order into the target, taking each page from `pages`.
 ///
-/// Unknown draw operations are skipped. An invalid effect or clip leaves the target untouched.
+/// Invalid scenes and scenes requiring scratch leave the target untouched.
 pub fn paint_from(records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>) {
+    let _ = paint_with_scratch(records, pages, target, &mut []);
+}
+
+/// Bytes for the largest blur tile and one filter line, reused by sibling groups.
+pub fn scratch_bytes(records: &[DrawRecord]) -> usize {
+    blur::bytes(blur::radius(records))
+}
+
+/// Draw a scene, checking the caller's scratch before touching any output.
+pub fn paint_with_scratch(records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>, scratch: &mut [u8]) -> Result<(), Full> {
     if inuit_scene::validate_effects(records).is_err() {
-        return;
+        return Ok(());
     }
+    let needed = scratch_bytes(records);
+    if scratch.len() < needed { return Err(Full { needed }); }
     let screen = (0, 0, target.width as i32, target.height as i32);
-    paint_region(split_effects(records), pages, target, screen);
+    paint_region(split_effects(records), pages, target, screen, scratch);
+    Ok(())
 }
 
 type Region = (i32, i32, i32, i32);
+
+/// Repaint without scratch. Scenes needing blur leave the target untouched.
+pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>) -> u64 {
+    repaint_with_scratch(previous, records, pages, target, &mut []).unwrap_or(0)
+}
 
 /// Reconstruct a frame over zero. `previous` must describe the current
 /// pixels with stable mask page numbers. Picture contents can change even
 /// when their records don't, so always include those in the damage.
 /// A change to the shared effect and clip table invalidates the whole frame.
 /// Returns the number of pixels in the region replayed.
-pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>) -> u64 {
+pub fn repaint_with_scratch(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>, scratch: &mut [u8]) -> Result<u64, Full> {
     if inuit_scene::validate_effects(records).is_err() {
-        return 0;
+        return Ok(0);
     }
+    let radius = blur::radius(records);
+    let needed = blur::bytes(radius);
+    if scratch.len() < needed { return Err(Full { needed }); }
     let screen = (0, 0, target.width as i32, target.height as i32);
     let (records, effects) = split_effects(records);
     let mut region = screen;
@@ -134,21 +158,25 @@ pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &
             }
         }
     }
+    if region.0 >= region.2 || region.1 >= region.3 { return Ok(0); }
+    // A changed group marker already invalidated the screen. Otherwise the
+    // largest current filter also bounds the old ink's influence.
+    let region = blur::expand(region, radius, screen);
     let (l, t, r, b) = region;
-    if l >= r || t >= b { return 0; }
     for y in t..b {
         let row = y as usize * target.stride;
         if let Some(span) = target.pixels.get_mut(row + l as usize * 4..row + r as usize * 4) {
             span.fill(0);
         }
     }
-    paint_region((records, effects), pages, target, region);
-    (r - l) as u64 * (b - t) as u64
+    paint_region((records, effects), pages, target, region, scratch);
+    Ok((r - l) as u64 * (b - t) as u64)
 }
 
-fn paint_region((records, effects): (&[DrawRecord], &[DrawRecord]), pages: &impl PageSource, target: &mut Target<'_>, clip: Region) {
-    let mut screen = Surface { pixels: target.pixels, stride: target.stride, origin: None };
-    paint_into(records, effects, pages, &mut screen, clip);
+fn paint_region((records, effects): (&[DrawRecord], &[DrawRecord]), pages: &impl PageSource, target: &mut Target<'_>, clip: Region, scratch: &mut [u8]) {
+    let screen = (0, 0, target.width as i32, target.height as i32);
+    let mut surface = Surface { pixels: target.pixels, stride: target.stride, origin: None, screen };
+    paint_into(records, effects, pages, &mut surface, clip, scratch);
 }
 
 // Keep geometry, sampling and clip tests in screen coordinates. Only the
@@ -157,6 +185,7 @@ struct Surface<'a> {
     pixels: &'a mut [u8],
     stride: usize,
     origin: Option<(i32, i32)>,
+    screen: Region,
 }
 
 impl Surface<'_> {
@@ -166,7 +195,7 @@ impl Surface<'_> {
     }
 }
 
-fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl PageSource, target: &mut Surface<'_>, clip: Region) {
+fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl PageSource, target: &mut Surface<'_>, clip: Region, scratch: &mut [u8]) {
     while let Some((record, rest)) = records.split_first() {
         records = rest;
         match record.operation() {
@@ -175,23 +204,34 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                 // Scan once for the group's footprint, not once per screen tile.
                 let limit = bounds(record, clip);
                 let mut area = (i32::MAX, i32::MAX, 0, 0);
+                let mut radius = record.extra;
                 let mut depth = 1;
                 for (i, child) in rest.iter().enumerate() {
                     match child.operation() {
-                        op::BEGIN => depth += 1,
+                        op::BEGIN => {
+                            depth += 1;
+                            radius = radius.max(child.extra);
+                        }
                         op::END => {
                             depth -= 1;
                             if depth == 0 {
                                 let (children, tail) = rest.split_at(i);
                                 records = tail.split_at(1).1;
+                                // A nested blur can spill into an opacity tile
+                                // even if no child intersects that tile directly.
+                                let area = blur::expand(area, radius, limit);
                                 if record.border > 0.0 && area.0 < area.2 && area.1 < area.3 {
-                                    paint_group(record, children, effects, pages, target, area);
+                                    if record.extra == 0 {
+                                        paint_group(record, children, effects, pages, target, area, scratch);
+                                    } else {
+                                        blur::paint(record, children, effects, pages, target, area, scratch);
+                                    }
                                 }
                                 break;
                             }
                         }
                         _ => {
-                            let (l, t, r, b) = bounds(child, limit);
+                            let (l, t, r, b) = bounds(child, target.screen);
                             if l < r && t < b {
                                 area = (area.0.min(l), area.1.min(t), area.2.max(r), area.3.max(b));
                             }
@@ -218,7 +258,7 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
     }
 }
 
-fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecord], pages: &impl PageSource, parent: &mut Surface<'_>, area: Region) {
+fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecord], pages: &impl PageSource, parent: &mut Surface<'_>, area: Region, scratch: &mut [u8]) {
     const WIDTH: usize = 16;
     const HEIGHT: usize = 8;
     for top in (area.1..area.3).step_by(HEIGHT) {
@@ -226,18 +266,24 @@ fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecor
             let right = left.saturating_add(WIDTH as i32).min(area.2);
             let bottom = top.saturating_add(HEIGHT as i32).min(area.3);
             let mut pixels = [0; WIDTH * HEIGHT * 4];
-            let mut tile = Surface { pixels: &mut pixels, stride: WIDTH * 4, origin: Some((left, top)) };
-            paint_into(children, effects, pages, &mut tile, (left, top, right, bottom));
-            for (y, row) in (top..bottom).zip(pixels.chunks_exact(WIDTH * 4)) {
-                for (x, pixel) in (left..right).zip(row.as_chunks::<4>().0) {
-                    if pixel[3] == 0 || !inside(begin, effects, x as f32 + 0.5, y as f32 + 0.5) {
-                        continue;
-                    }
-                    let [b, g, r, a] = pixel.map(|v| (f32::from(v) * begin.border + 0.5) as u32);
-                    if a != 0 {
-                        over(parent, x, y, [b * 255, g * 255, r * 255], a);
-                    }
-                }
+            let mut tile = Surface { pixels: &mut pixels, stride: WIDTH * 4, origin: Some((left, top)), screen: parent.screen };
+            let output = (left, top, right, bottom);
+            paint_into(children, effects, pages, &mut tile, output, scratch);
+            composite(begin, effects, parent, &tile, output);
+        }
+    }
+}
+
+fn composite(begin: &DrawRecord, effects: &[DrawRecord], parent: &mut Surface<'_>, tile: &Surface<'_>, (left, top, right, bottom): Region) {
+    for y in top..bottom {
+        let Some(row) = tile.pixels.get(tile.offset(left, y)..tile.offset(right, y)) else { continue };
+        for (x, pixel) in (left..right).zip(row.as_chunks::<4>().0) {
+            if pixel[3] == 0 || !inside(begin, effects, x as f32 + 0.5, y as f32 + 0.5) {
+                continue;
+            }
+            let [b, g, r, a] = pixel.map(|v| (f32::from(v) * begin.border + 0.5) as u32);
+            if a != 0 {
+                over(parent, x, y, [b * 255, g * 255, r * 255], a);
             }
         }
     }
@@ -245,7 +291,7 @@ fn paint_group(begin: &DrawRecord, children: &[DrawRecord], effects: &[DrawRecor
 
 /// Draws every record in order into the target.
 ///
-/// A record of a kind the painter does not know is skipped.
+/// For a scene with blur use [`paint_with_scratch`].
 pub fn paint(records: &[DrawRecord], pages: &[MaskPage<'_>], images: &[RgbaPage<'_>], target: &mut Target<'_>) {
     paint_from(records, &(pages, images), target)
 }

@@ -211,6 +211,17 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
     let frame = host.frame(ir.as_bytes(), b"{}", 320., 320., 1.).unwrap();
     assert!(frame.records.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.border == 0.5));
     check(&frame, 320, 320);
+    let blur = include_str!("../../../examples/effects/blur.v7.json");
+    for size in ["blur-sm", "blur-3xl"] {
+        let ir = blur.replace("blur-sm", size);
+        let frame = host.frame(ir.as_bytes(), b"{}", 160., 140., 1.).unwrap();
+        assert!(frame.records.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.extra != 0));
+        check(&frame, 160, 140);
+    }
+    let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/Blur.inui")).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 320., 2.).unwrap();
+    assert!(frame.records.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.extra == 24));
+    check(&frame, 640, 640);
     let rounded = include_bytes!("../../../examples/effects/rounded.v7.json");
     for context in [b"{}".as_slice(), include_bytes!("../../../examples/effects/scrolled.json")] {
         let frame = host.frame(rounded, context, 160., 140., 1.).unwrap();

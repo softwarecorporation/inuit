@@ -43,6 +43,7 @@ pub struct Renderer {
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     composite: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    blur: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
     replace: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     screen: RefCell<Option<Screen>>,
@@ -149,13 +150,20 @@ impl Renderer {
         attachment.setBlendingEnabled(false);
         let replace = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the copy pipeline could not be made: {}", message(&error)))?;
+        let fullscreen = library.newFunctionWithName(&NSString::from_str("inuit_fullscreen")).ok_or("missing fullscreen vertex function")?;
+        let box_filter = library.newFunctionWithName(&NSString::from_str("inuit_box")).ok_or("missing box filter function")?;
+        descriptor.setVertexDescriptor(None);
+        descriptor.setVertexFunction(Some(&fullscreen));
+        descriptor.setFragmentFunction(Some(&box_filter));
+        let blur = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|error| format!("the blur pipeline could not be made: {}", message(&error)))?;
         let sampler = MTLSamplerDescriptor::new();
         sampler.setMinFilter(MTLSamplerMinMagFilter::Nearest);
         sampler.setMagFilter(MTLSamplerMinMagFilter::Nearest);
         sampler.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
         sampler.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
         let sampler = device.newSamplerStateWithDescriptor(&sampler).ok_or("Metal made no sampler")?;
-        Ok(Self { device, queue, pipeline, layer, composite, sampler, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
+        Ok(Self { device, queue, pipeline, layer, composite, blur, sampler, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
     }
 
     /// Draws a screen and gives its picture.
@@ -349,6 +357,27 @@ impl Renderer {
         }
     }
 
+    fn blur_layer(&self, commands: &ProtocolObject<dyn MTLCommandBuffer>, layer: &Texture, scratch: &Texture, radius: u32) -> Result<(), String> {
+        // Each horizontal pass writes scratch; each vertical pass restores
+        // the layer. Only the final composite applies the group's clips.
+        for _ in 0..3 {
+            for (source, target, axis) in [(layer, scratch, 0), (scratch, layer, 1)] {
+                let encoder = Self::pass(commands, target, MTLLoadAction::DontCare, None)?;
+                encoder.setRenderPipelineState(&self.blur);
+                let params = [radius, axis];
+                // SAFETY: Metal copies the two uints. The fullscreen quad uses
+                // no vertex buffer and reads only the previous pass's texture.
+                unsafe {
+                    encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), 8, 0);
+                    encoder.setFragmentTexture_atIndex(Some(source), 0);
+                    encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
+                }
+                encoder.endEncoding();
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn encode_records(&self, scene: &[DrawRecord], target: &ProtocolObject<dyn MTLTexture>, commands: &ProtocolObject<dyn MTLCommandBuffer>, masks: &[Texture], pictures: &[Texture], damage: Option<&[Region]>, viewport: [f32; 2], cover: Option<u32>) -> Result<(), String> {
         let (draws, effects) = inuit_scene::split_effects(scene);
@@ -385,6 +414,7 @@ impl Renderer {
         // Siblings reuse the same texture after the parent has sampled it.
         let mut layers = Vec::new();
         let mut begins = Vec::new();
+        let mut scratch = None;
         let mut first = usize::from(cover.is_some());
         for (i, end) in ends.into_iter().enumerate() {
             if let Some(regions) = damage {
@@ -410,6 +440,14 @@ impl Renderer {
                 } else {
                     let begin = begins.pop().ok_or("unmatched group end")?;
                     let (parents, children) = layers.split_at(begins.len());
+                    let radius = records[begin].extra;
+                    if radius != 0 {
+                        let temp = match &scratch {
+                            Some(texture) => texture,
+                            None => scratch.insert(self.texture(viewport[0] as u32, viewport[1] as u32)?),
+                        };
+                        self.blur_layer(commands, &children[0], temp, radius)?;
+                    }
                     let parent = parents.last().map_or(target, |layer| &**layer);
                     encoder = Self::pass(commands, parent, MTLLoadAction::Load, None)?;
                     self.bind(&encoder, &viewport);
@@ -649,6 +687,25 @@ mod tests {
         let picture = renderer.render(&source, 2, 1).unwrap();
         // Two half-alpha reds give 192, then each group halves RGB and alpha.
         assert_eq!(picture.pixels, [0, 0, 48, 48, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn blur_rounds_each_axis_and_counts_offscreen_pixels_as_zero() {
+        if MTLCreateSystemDefaultDevice().is_none() {
+            return;
+        }
+        let _device = DEVICE.lock().unwrap();
+        let renderer = Renderer::new().unwrap();
+        let viewport = [0., 0., 4., 3.];
+        let begin = DrawRecord { op: op::BEGIN, extra: 1, border: 1., ..DrawRecord::fill(viewport, viewport, 1) };
+        let corner = DrawRecord::fill([0., 0., 1., 1.], viewport, 0xff00_00ff);
+        let records = [begin, corner, DrawRecord::end()];
+        let source = Source { records: &records, masks: &[], pictures: &[], marks: &[] };
+        let picture = renderer.render(&source, 4, 3).unwrap();
+        let expected = [6, 7, 4, 1, 7, 9, 5, 2, 4, 5, 3, 1];
+        for (pixel, value) in picture.pixels.chunks_exact(4).zip(expected) {
+            assert_eq!(pixel, [0, 0, value, value]);
+        }
     }
 
     #[test]

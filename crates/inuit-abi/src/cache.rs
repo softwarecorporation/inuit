@@ -218,6 +218,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         cache.needed = full.needed.min(u32::MAX as usize) as u32;
         return Err(no_room(full, report));
     }
+    let work = scratch.filled(inuit_soft::scratch_bytes(&out[..n]), 0u8).map_err(|e| no_room(e, report))?;
     let capacity = payload.len();
     let mut overflow = |full: Full| snapshot_full(store.stats, report, full, capacity);
     let mut bytes = Scratch::new(payload);
@@ -249,8 +250,8 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     // SAFETY: stride and length were checked above, and the caller owns these rows.
     let pixels = unsafe { core::slice::from_raw_parts_mut(req.pixels, stride * height as usize) };
     let before = same_target.then(|| align_tail(previous, old_count, &out[..n]));
-    let area = inuit_soft::repaint(before, &out[..n], &Pages { store: &store, pictures },
-        &mut Target { pixels, stride, width, height });
+    let area = inuit_soft::repaint_with_scratch(before, &out[..n], &Pages { store: &store, pictures },
+        &mut Target { pixels, stride, width, height }, work).map_err(|e| no_room(e, report))?;
     previous[..n].copy_from_slice(&out[..n]);
     cache.repainted = area;
     report.records = n as u32;

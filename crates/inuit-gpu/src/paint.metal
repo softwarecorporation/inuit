@@ -140,6 +140,30 @@ float4 gradient(float2 point, float4 segment, uint2 colours, uint kind) {
     return round(mix(channels(colours.x), channels(colours.y), t)) / 255.0;
 }
 
+vertex float4 inuit_fullscreen(uint corner [[vertex_id]]) {
+    float2 edge = float2(corner & 1u, (corner >> 1u) & 1u);
+    return float4(edge * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fragment float4 inuit_box(float4 position [[position]],
+                          constant uint2& params [[buffer(0)]],
+                          texture2d<float, access::read> source [[texture(0)]]) {
+    uint radius = params.x;
+    uint axis = params.y;
+    uint2 pixel = uint2(position.xy);
+    uint extent = axis == 0u ? source.get_width() : source.get_height();
+    uint first = max(pixel[axis], radius) - radius;
+    uint end = min(pixel[axis] + radius + 1u, extent);
+    uint4 sum = uint4(0u);
+    for (uint i = first; i < end; ++i) {
+        pixel[axis] = i;
+        sum += uint4(round(source.read(pixel) * 255.0));
+    }
+    // Keep the full divisor at the edges: missing pixels are transparent.
+    // The odd width makes adding radius before integer division round to nearest.
+    return float4((sum + radius) / (2u * radius + 1u)) / 255.0;
+}
+
 fragment float4 inuit_fragment(
     VertexOut in [[stage_in]],
     const device Clip* clips [[buffer(2)]],

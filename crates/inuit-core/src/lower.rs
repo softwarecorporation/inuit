@@ -510,17 +510,24 @@ impl<'a> Lower<'a> {
         if style.hidden {
             return Ok(());
         }
-        if style.opacity < 1. {
+        if style.isolated() {
             let mut ancestor = parent;
             let mut groups = 0;
+            let mut filtered = false;
             while ancestor != ROOT {
                 let node = &self.nodes.as_slice()[ancestor as usize];
-                groups += usize::from(node.style.opacity < 1.);
+                groups += usize::from(node.style.isolated());
+                filtered |= node.style.blur != 0;
                 ancestor = node.parent;
             }
             if groups >= 8 {
-                self.warn_around(at, "more than eight nested groups: ", "opacity", " ignored", scratch)?;
+                self.warn_around(at, "more than eight nested groups: ", "group effects", " ignored", scratch)?;
                 style.opacity = 1.;
+                style.blur = 0;
+            } else if style.blur > 64 || (filtered && style.blur != 0) {
+                let reason = if filtered { "nested blur" } else { "blur above 64 device pixels" };
+                self.warn_around(at, "", reason, " ignored", scratch)?;
+                style.blur = 0;
             }
         }
         // A size, a weight, a family, a colour or a line height named on a node
@@ -1473,7 +1480,9 @@ impl<'a> Lower<'a> {
                 }
                 b"classes" => {
                     for class in value.arr().iter().filter_map(|c| c.str()) {
-                        if class == "bg-gradient-radial" {
+                        if let Some(radius) = group_blur(class) {
+                            style.blur = (radius * self.scale + 0.5) as u8;
+                        } else if class == "bg-gradient-radial" {
                             direction = Some([0, 0]);
                         } else if class == "shadow-none" {
                             shadow_none = true;
@@ -1629,6 +1638,16 @@ pub fn border_width(size: &str) -> Option<f32> {
         }
     };
     Some(points)
+}
+
+// Native 0.7 preserves blur utilities in classes without a resolved field.
+fn group_blur(class: &str) -> Option<f32> {
+    Some(match class {
+        "blur-none" => 0., "blur-sm" => 4., "blur" => 8., "blur-md" => 12.,
+        "blur-lg" => 16., "blur-xl" => 24., "blur-2xl" => 40., "blur-3xl" => 64.,
+        _ => class.strip_prefix("blur-[")?.strip_suffix("px]")?.parse::<f32>().ok()
+            .filter(|v| v.is_finite() && *v >= 0.)?,
+    })
 }
 
 /// Crepuscularity Native 0.7's radius scale. Bit zero is top left, then clockwise.

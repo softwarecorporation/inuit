@@ -320,9 +320,8 @@ impl Presenter {
             self.make_chain(capabilities, output)?;
             self.stale = false;
         }
-        let words = pack(source, output, self.renderer.limits().max_storage_buffer_range)?;
-        let pixels = u64::from(width) * u64::from(height) * 4;
-        let storage = self.renderer.storage(words.len() as u64 * 4 + pixels)?;
+        let frame = pack(source, output, self.renderer.limits().max_storage_buffer_range)?;
+        let storage = self.renderer.storage(frame.bytes)?;
         let device = self.renderer.device().clone();
         // SAFETY: the device is alive while the fence is used and destroyed.
         let fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) }.map_err(|e| format!("Vulkan could not make a fence: {e:?}"))?;
@@ -339,21 +338,21 @@ impl Presenter {
             // SAFETY: the command buffer of the storage is begun, and the barrier is recorded into it.
             unsafe { device.cmd_pipeline_barrier(held.storage.command, vk::PipelineStageFlags::TRANSFER, then.1, vk::DependencyFlags::empty(), &[written], &[], &[]) };
         } else {
-            held.storage.write(&words)?;
-            self.renderer.compute(&held.storage, x, y, then);
+            held.storage.write(&frame.words)?;
+            self.renderer.compute(&held.storage, &frame, x, y, then);
         }
         if chain.swap {
             // The queue draws now. The processor changes the pixels when it has
             // finished, and a later call copies them to an image.
             held.storage.submit(held.storage.command, self.renderer.queue(), vk::Semaphore::null(), vk::Semaphore::null(), held.fence)?;
-            held.waiting = Some(Waiting::Exchanging { words: words.len() });
+            held.waiting = Some(Waiting::Exchanging { words: frame.words.len() });
             self.held = Some(held);
             return Ok(Outcome::Submitted);
         }
         // The copy is recorded after the drawing, and the queue is given both
         // together. The surface may give no image now: nothing was submitted,
         // and the frame is given again.
-        let (held, copied) = self.copy(held, words.len())?;
+        let (held, copied) = self.copy(held, frame.words.len())?;
         if !copied {
             return Ok(Outcome::Busy);
         }

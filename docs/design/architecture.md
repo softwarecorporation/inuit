@@ -38,7 +38,7 @@ filtering. Both come from the working memory the caller lends, never the
 stack. For 64 × 64 output the maximum is 4 × (64 + 6r) × (65 + 6r)
 bytes, including the line. Reuse this storage across tiles and siblings.
 If it does not fit, return `NO_ROOM` and the required byte count before
-painting. Measure the remaining stack by a watermark with eight groups.
+painting. See the [stack watermarks](abi.md#isolated-groups) for eight groups.
 The scene arena pays 128 bytes per pair, not another 4 × width × height
 sheet. A short arena returns `NO_ROOM` and the required byte count before
 drawing. Tiling trades repeated record scans for bounded storage. Opacity
@@ -54,6 +54,18 @@ respectively, excluding the output and atlas. The 4 MiB default fits both.
 A smaller arena returns `FrameError::Full` with a lower bound on the bytes
 needed; a host can retry with `Host::with_room`. The sheet's processor tile
 uses 16 × 8 × 4 = 512 bytes per active group on the stack.
+
+The 320 × 240 card in `group_cost` measured these medians over 11 paints
+after three warmups, in release on the same Mac. Metal and software differed
+by at most one level per colour channel. Scratch excludes the target.
+
+| Radius (device pixels) | Scratch bytes | Software µs | Metal GPU µs |
+| ---: | ---: | ---: | ---: |
+| 0 | 0 | 145 | 89 |
+| 4 | 31,328 | 1,520 | 467 |
+| 12 | 74,528 | 5,408 | 927 |
+| 24 | 173,888 | 10,771 | 1,601 |
+| 64 | 804,608 | 29,284 | 3,748 |
 
 As in [Impeller's passes](../research/impeller.md#render-passes-and-transparency),
 Metal can isolate each open layer in a 4 × width × height byte texture,
