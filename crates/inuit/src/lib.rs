@@ -139,7 +139,7 @@ const SHAPINGS: usize = 1024;
 const SHAPING_ROOM: usize = 8 * 1024 * 1024;
 
 /// For how many rooms a shaping keeps the lines of its text. The lines for the
-/// room used least recently are dropped when another one is kept.
+/// first room inserted are dropped first. A lookup does not change this order.
 const KEPT_ROOMS: usize = 4;
 
 /// The shapings a host keeps, each with what it was shaped for.
@@ -276,6 +276,21 @@ mod shaping_cache {
     use inuit_text::shaping::{Cluster, Glyph, Runs};
 
     const EMPTY: TextLayout<'static> = TextLayout { width: 0., min_width: 0., height: 0., lines: 0, glyphs: &[], cells: &[] };
+
+    #[test]
+    fn room_hits_do_not_change_fifo_eviction() {
+        let mut cache = Shapings::default();
+        let entry = cache.kept("a", 12., 400, false, Runs::default).ok().unwrap();
+        for room in 1..=KEPT_ROOMS {
+            entry.keep_lines(room as f32, None, 0, &EMPTY);
+        }
+        assert!(entry.lines(1_f32.to_bits(), None, 0).is_some());
+        entry.keep_lines((KEPT_ROOMS + 1) as f32, None, 0, &EMPTY);
+        assert!(entry.lines(1_f32.to_bits(), None, 0).is_none());
+        for room in 2..=KEPT_ROOMS + 1 {
+            assert!(entry.lines((room as f32).to_bits(), None, 0).is_some());
+        }
+    }
 
     #[test]
     fn charges_spare_capacity_in_every_buffer() {
