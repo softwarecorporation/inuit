@@ -401,7 +401,10 @@ unhandled, even when another control exists outside that subtree.
 
 Space reads the offset of each entry from the manifest that
 `scripts/inuit_payload.py` writes, so a function may have another name inside
-the image. Inauguration names its functions with hyphens, so an entry written
+the image. When the build finds Inauguration's compiler, the payload holds the
+code of `inaug/` that Inuit draws through, and the manifest names the files.
+Without the compiler, and with `INUIT_INAUGURATION=off`, the payload is built
+from the Rust alone and the manifest says so. Inauguration names its functions with hyphens, so an entry written
 in Inauguration is `inuit-edit-entry` in the image, and the manifest gives it
 the name the guest knows, `inuit_edit`. When the image holds both names, the
 manifest gives the offset of `inuit_edit`.

@@ -86,6 +86,8 @@ fn main() {
     if env::var_os("INUIT_INAUGURATION").is_some_and(|value| *value == *"off") {
         built.rust = Some("INUIT_INAUGURATION is off".to_owned());
     } else if let Some(compiler) = compiler() {
+        // A compiler installed again in the same place builds everything again.
+        println!("cargo::rerun-if-changed={}", compiler.display());
         built.compiler = Some((compiler.clone(), version(&compiler)));
         build(
             &root, &out, &target, &compiler, &sources, &imported, &mut built,

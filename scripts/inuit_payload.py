@@ -2,7 +2,7 @@
 """Checks that Inuit's payload keeps its contract and writes it as a flat file.
 
     python3 scripts/inuit_payload.py inuit-render.so inuit-render-x86_64.bin \
-        inuit-render-x86_64.json "rustc 1.98.1 (...)"
+        inuit-render-x86_64.json "rustc 1.98.1 (...)" target/x86_64-unknown-none/release/build
 
 The contract:
 
@@ -15,6 +15,12 @@ The contract:
 - All functions in ENTRIES are exported, and their offsets from the
   start are in the manifest. An entry written in Inauguration has a name with
   hyphens in the image, and the manifest gives it the name the guest knows.
+- What the build says it linked from `inaug/` is in the image. The build of
+  inuit-inaug writes `inauguration.json` under the last argument, naming the
+  files of `inaug/` whose functions it linked. The manifest repeats them, and
+  the script fails if a function of one of them is not in the image, or if the
+  image holds a function with a hyphen in its name, which only Inauguration
+  writes, when the build says it linked none.
 
 The flat file is the image's loadable parts, from the first to the last. The
 script fails with a message when a rule is broken.
@@ -24,8 +30,11 @@ what is loaded. The section headers, at `e_shoff`, name the parts. Both are
 read here from their own place.
 """
 
+import glob
 import hashlib
 import json
+import os
+import re
 import struct
 import sys
 
@@ -58,9 +67,12 @@ def u64(data, at):
     return struct.unpack_from("<Q", data, at)[0]
 
 
+class Broken(Exception):
+    """A rule of the contract that the payload does not keep."""
+
+
 def fail(message):
-    print(f"inuit payload: {message}", file=sys.stderr)
-    sys.exit(1)
+    raise Broken(message)
 
 
 def entry_names(defined):
@@ -95,9 +107,18 @@ def flatten(program, data):
     return start, blob
 
 
-def main(image, flat, manifest, compiler):
+def main(image, flat, manifest, compiler, build):
     test_flatten_keeps_each_part_at_its_own_address()
     test_an_entry_of_inauguration_takes_the_name_of_the_guest()
+    test_the_manifest_names_files_whose_functions_are_in_the_image()
+    try:
+        check(image, flat, manifest, compiler, build)
+    except Broken as broken:
+        print(f"inuit payload: {broken}", file=sys.stderr)
+        sys.exit(1)
+
+
+def check(image, flat, manifest, compiler, build):
     data = open(image, "rb").read()
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         fail("the image is not a little-endian 64-bit ELF file")
@@ -165,6 +186,7 @@ def main(image, flat, manifest, compiler):
     # The exported entries, and no symbol left to a loader.
     exported, undefined = {}, []
     constants = []
+    functions = set()
     for section in sections:
         if section[1] not in (SHT_SYMTAB, SHT_DYNSYM) or not section[9]:
             continue
@@ -177,6 +199,8 @@ def main(image, flat, manifest, compiler):
             text = data[start : data.index(b"\0", start)]
             if not defined and info & 0xf in (1, 2, 10):
                 undefined.append(text.decode())
+            if defined and info & 0xf == 2:
+                functions.add(text.decode())
             if value and (text in ENTRIES or text in ALIASES.values()):
                 exported[text] = value
             if defined and defined < len(sections):
@@ -238,6 +262,9 @@ def main(image, flat, manifest, compiler):
         "writable_bytes_at_run": 0,
         "constants_outside_relro": sorted(set(constants)),
         "zero_padding": zero_padding,
+        # The code written in Inauguration that the payload holds, as the
+        # build of inuit-inaug says it linked it. Nothing of it when the way is rust.
+        "inauguration": held_by_inauguration(inauguration(build), functions, declared),
     }
     open(manifest, "w").write(json.dumps(description, indent=2) + "\n")
     print(json.dumps(description, indent=2))
@@ -273,5 +300,78 @@ def test_an_entry_of_inauguration_takes_the_name_of_the_guest():
     assert entry_names({b"inuit-edit-insert": 9}) == {}
 
 
+def inauguration(build):
+    """What the build of inuit-inaug says it linked from `inaug/`.
+
+    The build writes `inauguration.json` into its own folder under `build`.
+    When more than one is there, from builds that differ, the newest is the
+    one of the archive just built.
+    """
+    written = sorted(glob.glob(os.path.join(build, "**", "inauguration.json"), recursive=True), key=os.path.getmtime)
+    if not written:
+        fail(f"the build of inuit-inaug wrote no inauguration.json under {build}")
+    with open(written[-1]) as source:
+        return json.load(source)
+
+
+def declared(name):
+    """The names of the functions of the file `inaug/<name>.in`.
+
+    The binding of the file, `crates/inuit-inaug/src/<name>.rs`, declares
+    every function of it, each under the name it has in the image.
+    """
+    path = os.path.join("crates", "inuit-inaug", "src", f"{name}.rs")
+    try:
+        with open(path) as source:
+            return set(re.findall(r'link_name = "([^"]+)"', source.read()))
+    except OSError:
+        fail(f"the binding of {name}.in, {path}, cannot be read")
+
+
+def held_by_inauguration(written, functions, declared):
+    """Checks that the image holds what the build says it linked, and describes it.
+
+    `functions` are the names of the functions the image defines, and
+    `declared` gives the names of the functions of one file of `inaug/`. No
+    function written in Rust has a hyphen in its name.
+    """
+    written = {key: written.get(key) for key in ("way", "reason", "compiler", "files")}
+    hyphenated = sorted(name for name in functions if "-" in name)
+    files = written["files"] or []
+    held = 0
+    if written["way"] == "inauguration":
+        for name in files:
+            missing = sorted(declared(name) - functions)
+            if missing:
+                fail(f"the build says {name}.in is linked, and the image does not hold its function {missing[0]}")
+            held += len(declared(name))
+    elif hyphenated:
+        fail(f"the build says no file of inaug/ is linked, and the image holds {len(hyphenated)} functions with a hyphen in their name, as {hyphenated[:3]}")
+    return {"way": written["way"], "reason": written["reason"], "compiler": written["compiler"], "files": files, "functions": held}
+
+
+def test_the_manifest_names_files_whose_functions_are_in_the_image():
+    declared_by = {"soft": {"inuit-soft-add", "soft-width"}, "paint": {"inuit-paint-distance"}}
+    declared = declared_by.__getitem__
+    written = {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "files": ["soft", "paint"]}
+    functions = {"inuit-paint-distance", "soft-width", "inuit-soft-add", "inuit_render"}
+    held = held_by_inauguration(written, functions, declared)
+    assert held == {"way": "inauguration", "reason": None, "compiler": "in 0.9.322", "files": ["soft", "paint"], "functions": 3}, held
+    # Built from the Rust alone: no file is named, and no function has a hyphen.
+    alone = held_by_inauguration({"way": "rust", "reason": "INUIT_INAUGURATION is off", "files": None}, {"inuit_render"}, declared)
+    assert alone["files"] == [] and alone["functions"] == 0, alone
+    # A function of a file the build names must be in the image.
+    for bad, names, wanted in [
+        (written, {"inuit-paint-distance", "inuit-soft-add"}, "does not hold its function soft-width"),
+        ({"way": "rust", "files": []}, {"inuit-soft-add"}, "holds 1 functions"),
+    ]:
+        try:
+            held_by_inauguration(bad, names, declared)
+        except Broken as broken:
+            assert wanted in str(broken), str(broken)
+        else:
+            raise AssertionError(f"accepted {bad} with {names}")
+
+
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:6])

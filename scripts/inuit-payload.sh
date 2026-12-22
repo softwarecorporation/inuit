@@ -8,6 +8,13 @@
 # data of the interface with no header, and a manifest beside it. The contract
 # the payload must keep is in docs/design/architecture.md under "The payload".
 # The script fails if the payload breaks one of its rules.
+#
+# When the build finds Inauguration's compiler `in` on the PATH or in
+# ~/.cargo/bin, it compiles the files of inaug/ for the guest and links them,
+# and the payload carries their code. The manifest names the files. Without
+# the compiler, and with INUIT_INAUGURATION=off, the payload is built from the
+# Rust alone and the manifest says so. CARGO_TARGET_DIR names the folder cargo
+# builds in; it is target when nothing does.
 set -eu
 cd "$(dirname "$0")/.."
 target=x86_64-unknown-none
@@ -16,9 +23,9 @@ out=tools/inuit-payload
 # system, its floating point is done in software, and nothing unwinds.
 export RUSTFLAGS="-C relocation-model=pic -C code-model=small -C panic=abort -C debuginfo=0"
 mkdir -p "$out"
-export CARGO_TARGET_DIR="$PWD/target"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 cargo build --locked --release --target "$target" --manifest-path crates/inuit-payload/Cargo.toml
-archive=$(ls target/$target/release/libinuit_payload.a)
+archive=$(ls "$CARGO_TARGET_DIR/$target/release/libinuit_payload.a")
 sysroot=$(rustc --print sysroot)
 host=$(rustc -vV | sed -n 's/^host: //p')
 lld="$sysroot/lib/rustlib/$host/bin/rust-lld"
@@ -26,4 +33,5 @@ lld="$sysroot/lib/rustlib/$host/bin/rust-lld"
 "$lld" -flavor gnu -shared -o "$out/inuit-render.so" -z text --no-undefined \
   -Bsymbolic --build-id=none --whole-archive "$archive" --no-whole-archive
 python3 scripts/inuit_payload.py "$out/inuit-render.so" \
-  "$out/inuit-render-x86_64.bin" "$out/inuit-render-x86_64.json" "$(rustc --version)"
+  "$out/inuit-render-x86_64.bin" "$out/inuit-render-x86_64.json" "$(rustc --version)" \
+  "$CARGO_TARGET_DIR/$target/release/build"
