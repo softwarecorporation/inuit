@@ -413,7 +413,9 @@ is copied into the frame, and one measured for a new room is only broken into
 lines. `inuit-text` gives the two stages apart for this: `inuit_text::shape`
 and `inuit_text::shaping::layout_runs`. A new font or fallback makes the host
 forget every shaping, because a shaping is right only for the faces it was
-made with. A direct label edit drops the replaced text's matching shaping.
+made with. Plain single-line ASCII fields use the same runs for insertion
+points and layout. Each frame still builds its own map for clicks and caret
+placement. A direct label edit drops the replaced text's matching shaping.
 Unchanged rows still own their laid-out glyphs. An identical redraw reuses
 the last binding offsets without looking for an edit.
 The texts, the shapings and their lines take at most eight megabytes

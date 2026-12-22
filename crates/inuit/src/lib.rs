@@ -1190,16 +1190,25 @@ impl<'f> BorrowedHost<'f> {
             folder: &self.folder,
             shaped: &mut self.shaped,
         };
-        // Field maps include visual insertion points at direction changes.
-        // Rebuild them even on cache hits for both clicks and caret placement.
+        // Prewarm labels before a field can populate the cold cache.
+        parallel::prewarm(&screen, &mut measurer);
+        // Plain ASCII fields share their shaping with layout. Inline layout
+        // shapes its own runs, including at direction changes.
         let mut runs = inuit_text::shaping::Runs::default();
         for (index, node) in screen.nodes.iter().enumerate() {
             if node.kind != Kind::Input || node.multiline || node.muted || node.text.is_empty() { continue; }
-            let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight, node.style.axes);
-            inuit_text::shaping::shape(face, fallbacks, node.text, node.style.font_size, &mut runs);
-            measurer.input_stops.push((index as u32, inuit_text::shaping::stops_spaced(node.text, &runs, node.style.letter_spacing)));
+            let kept;
+            let field_runs = if node.text.is_ascii() && node.inline.is_empty() {
+                (_, _, kept) = measurer.shaping(node.text, &node.style);
+                match &kept { Ok(shaping) => &shaping.runs, Err(runs) => runs }
+            } else {
+                let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight, node.style.axes);
+                inuit_text::shaping::shape(face, fallbacks, node.text, node.style.font_size, &mut runs);
+                &runs
+            };
+            let stops = inuit_text::shaping::stops_spaced(node.text, field_runs, node.style.letter_spacing);
+            measurer.input_stops.push((index as u32, stops));
         }
-        parallel::prewarm(&screen, &mut measurer);
         let mut update = None;
         let mut rebound: &[Memo] = &[];
         let layout = if let Some(cache) = cache {
@@ -2514,6 +2523,23 @@ mod live {
         }
 
         #[test]
+        fn retained_fields_share_shaping_but_keep_click_stops_after_an_edit() {
+            let mut view = screen("vstack\n  input bind=q w-60 h-12\n  input bind=r w-60 h-12\n", br#"{"q":"f","r":"other"}"#);
+            view.show(&[], 240., 96., 1., &mut |_| {}).unwrap();
+            SHAPED.with_borrow_mut(Vec::clear);
+            view.show(&[Input::Text("i".into())], 240., 96., 1., &mut |_| {}).unwrap();
+            assert_eq!(SHAPED.take(), ["fi"]);
+            let mut middle = 0.;
+            view.show(&[], 240., 96., 1., &mut |frame| {
+                let node = frame.layout.nodes[frame.input_stops[0].0 as usize];
+                middle = node.text_origin.0 + node.text.unwrap().width * 0.5;
+            }).unwrap();
+            assert!(SHAPED.take().is_empty());
+            view.show(&[Input::Tap(middle, 18.), Input::Text("!".into())], 240., 96., 1., &mut |_| {}).unwrap();
+            assert_eq!(view.field().unwrap().text, "f!i");
+        }
+
+        #[test]
         fn a_text_is_shaped_once_while_the_fonts_of_its_host_stay() {
             let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/companion/CompanionScreen.inui")).unwrap();
             let data = include_bytes!("../../../examples/companion/context.json");
@@ -2682,12 +2708,7 @@ mod live {
 }
 
 impl<'f> Measurer<'_, 'f> {
-    /// Lays a text out from what the host keeps: its shaping, which is made
-    /// now when the host has none for this text at this size and weight, and
-    /// its lines for this room, which are copied when it has them and broken
-    /// now when it has none.
-    fn laid<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        let (px, height, clamp) = (style.font_size, style.line_height, style.line_clamp);
+    fn shaping(&mut self, text: &str, style: &Style) -> (&Face<'f>, &[Face<'f>], Result<&mut Shaping, inuit_text::shaping::Runs>) {
         let (face, fallbacks, changed) = Self::faces(text, style.family, style.font_weight, style.axes, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.serif_bold.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
         if changed {
             self.shaped.clear();
@@ -2695,8 +2716,18 @@ impl<'f> Measurer<'_, 'f> {
         let kept = self.shaped.kept(text, style, || {
             #[cfg(test)]
             SHAPED.with_borrow_mut(|texts| texts.push(text.to_owned()));
-            inuit_text::shape(face, fallbacks, text, px)
+            inuit_text::shape(face, fallbacks, text, style.font_size)
         });
+        (face, fallbacks, kept)
+    }
+
+    /// Lays a text out from what the host keeps: its shaping, which is made
+    /// now when the host has none for this text at this size and weight, and
+    /// its lines for this room, which are copied when it has them and broken
+    /// now when it has none.
+    fn laid<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        let (px, height, clamp) = (style.font_size, style.line_height, style.line_clamp);
+        let (face, fallbacks, kept) = self.shaping(text, style);
         if let Some(lines) = kept.as_ref().ok().and_then(|s| s.lines(room.to_bits(), height, clamp)) {
             return Ok(TextLayout { glyphs: scratch.put_slice(&lines.glyphs)?, cells: scratch.put_slice(&lines.cells)?, ..lines.laid });
         }
