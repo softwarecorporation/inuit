@@ -297,11 +297,13 @@ text to port `0xe9` (`-debugcon stdio`) and the result to `isa-debug-exit` at
 nonzero count from the case file with zero differences. Status 1 alone can
 also mean that QEMU could not start. A QEMU from Homebrew may name a folder
 of OpenSSL that is not installed; the runner then looks for its library once
-in the folders that are. Each command has a minute to finish.
+in the folders that are. Each command has three minutes to finish.
 
-Only when QEMU is absent does a Mac try `/usr/bin/arch -x86_64` (Rosetta on
-Apple Silicon) with the same harness and the system library. A missing tool
-or runtime prints a reason and skips the comparison. The image and tools are
+When QEMU is absent or `INUIT_GUEST_ARCH=1` is set, a Mac tries `/usr/bin/arch
+-x86_64` (Rosetta on Apple Silicon) with the same harness and the system library.
+A missing tool or runtime prints a reason and skips the comparison locally.
+Linux CI installs QEMU and NASM before the workspace tests and sets
+`INUIT_GUEST_REQUIRED=1` so a skipped comparison fails the job. The image and tools are
 for these tests alone. Neither a program nor the payload links the shim.
 
 The [scroll comparison](../../crates/inuit-abi/tests/inauguration-scroll-guest.rs)

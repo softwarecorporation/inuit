@@ -212,7 +212,11 @@ fn harness(dir: &Path, guest: &Path, lld: &Path) -> Result<Runtime, &'static str
 }
 
 pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
-    let skip = |reason: &str| println!("{port}.in guest: skipped: {reason}");
+    let skip = |reason: &str| {
+        assert!(env::var("INUIT_GUEST_REQUIRED").as_deref() != Ok("1"),
+            "{port}.in guest comparison required: {reason}");
+        println!("{port}.in guest: skipped: {reason}");
+    };
     let Some(compiler) = find("in") else {
         return skip("in not found on PATH or in ~/.cargo/bin");
     };
