@@ -51,7 +51,7 @@ whose licence is none of the four would be listed at the end.
 | `jni-macros` | 0.22.5 | MIT OR Apache-2.0 | through jni |
 | `jni-sys` | 0.4.1 | MIT OR Apache-2.0 | through jni |
 | `jni-sys-macros` | 0.4.1 | MIT OR Apache-2.0 | through jni-sys |
-| `libc` | 0.2.192 | MIT OR Apache-2.0 | through dispatch2 |
+| `libc` | 0.2.192 | MIT OR Apache-2.0 | inuit-window |
 | `libloading` | 0.8.9 | ISC | through jni |
 | `libm` | 0.2.16 | MIT | inuit-image |
 | `log` | 0.4.35 | MIT OR Apache-2.0 | through jni |

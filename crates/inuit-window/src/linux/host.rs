@@ -1,0 +1,104 @@
+use crate::{Frames, Input};
+use std::io;
+use std::os::{fd::AsRawFd, unix::net::UnixStream};
+
+/// Initial content size in points and window title.
+pub struct Options {
+    pub size: (f32, f32),
+    pub title: String,
+}
+
+/// Run one desktop window until the window manager closes it.
+pub fn show(options: Options, mut frames: Box<dyn Frames>) -> Result<(), String> {
+    let size = (options.size.0.round() as u32, options.size.1.round() as u32);
+    extent(size, 1.).map_err(|e| e.to_string())?;
+    let host = Host {
+        size,
+        title: options.title,
+        input: Vec::new(),
+        capture: frames.key_capture(),
+        frames,
+        gpu: inuit_gpu::Renderer::new().ok(),
+    };
+    if let Some(display) = std::env::var_os("WAYLAND_DISPLAY") {
+        super::wayland::run(host, display).map_err(|e| format!("Wayland: {e}"))
+    } else {
+        super::x11::run(host).map_err(|e| format!("X11: {e}"))
+    }
+}
+
+pub(super) struct Host {
+    pub size: (u32, u32),
+    pub title: String,
+    pub input: Vec<Input>,
+    capture: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    frames: Box<dyn Frames>,
+    gpu: Option<inuit_gpu::Renderer>,
+}
+
+// Match the screen's pixel budget before sizing a pool or a GPU target.
+pub(super) fn extent((w, h): (u32, u32), scale: f32) -> io::Result<(u32, u32)> {
+    let width = (w as f32 * scale).round() as u32;
+    let height = (h as f32 * scale).round() as u32;
+    if !(1..=67_108_864).contains(&(u64::from(width) * u64::from(height))) {
+        return Err(io::Error::other("invalid window dimensions"));
+    }
+    Ok((width, height))
+}
+
+impl Host {
+    pub fn key(&mut self, code: u32, pressed: bool, mods: u32) {
+        super::keys::key(&mut self.input, code, pressed, mods, self.capture.as_deref());
+    }
+
+    pub fn needs_frame(&self) -> bool {
+        !self.input.is_empty() || self.frames.needs_frame()
+    }
+
+    pub fn draw(&mut self, scale: f32) -> io::Result<Vec<u8>> {
+        let (width, height) = extent(self.size, scale)?;
+        let mut result = Err(io::Error::other("screen gave no drawing records"));
+        self.frames
+            .frame(self.size.0 as f32, self.size.1 as f32, scale, &self.input, &mut |source| {
+                if let Some(gpu) = &mut self.gpu {
+                    match gpu.render(&source, width, height) {
+                        Ok(picture) => {
+                            result = Ok(picture.pixels);
+                            return;
+                        }
+                        Err(_) => self.gpu = None,
+                    }
+                }
+                let stride = width as usize * 4;
+                let mut pixels = vec![0; stride * height as usize];
+                let mut scratch = vec![0; inuit_soft::scratch_bytes(source.records)];
+                result = inuit_soft::paint_with_scratch(
+                    source.records,
+                    &(source.masks, source.pictures),
+                    &mut inuit_soft::Target { width, height, stride, pixels: &mut pixels },
+                    &mut scratch,
+                )
+                .map(|_| pixels)
+                .map_err(|_| io::Error::other("cannot paint screen"));
+            })
+            .map_err(io::Error::other)?;
+        self.input.clear();
+        result
+    }
+}
+
+// Frames can request a redraw without producing a socket event.
+pub(super) fn readable(socket: &UnixStream) -> io::Result<bool> {
+    let mut fd = libc::pollfd { fd: socket.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    loop {
+        // SAFETY: fd describes a live socket and the array contains one pollfd.
+        let n = unsafe { libc::poll(&mut fd, 1, 16) };
+        if n >= 0 {
+            return Ok(n != 0);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}

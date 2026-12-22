@@ -313,7 +313,7 @@ fn save_tree(frame: &inuit::Frame<'_>, path: &str) -> Result<(), String> {
 
 /// Shows a screen until the window closes. A click prints the line a tap
 /// prints headlessly.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn window(args: &[String]) -> Result<(), String> {
     let (context, args) = context(args)?;
     let (width, args) = number(&args, "--width", 390.0)?;
@@ -324,9 +324,9 @@ fn window(args: &[String]) -> Result<(), String> {
     inuit::show_in_window(host, ir, context.bytes, (width, height), title)
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn window(_args: &[String]) -> Result<(), String> {
-    Err("window requires macOS or Windows. Draw headlessly with `inuit render`".into())
+    Err("window requires macOS, Linux or Windows. Draw headlessly with `inuit render`".into())
 }
 
 /// The font a screen is drawn with: one a file names, or else the default font

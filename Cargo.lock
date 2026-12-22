@@ -487,6 +487,7 @@ dependencies = [
  "inuit-gpu",
  "inuit-scene",
  "inuit-soft",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

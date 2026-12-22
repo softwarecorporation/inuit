@@ -1,0 +1,249 @@
+//! Native-endian Wayland messages. File descriptors travel outside the byte stream.
+use crate::Input;
+use std::io::{self, Read};
+
+#[cfg(target_os = "linux")]
+mod desktop;
+#[cfg(target_os = "linux")]
+pub(super) use desktop::run;
+
+fn malformed() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid Wayland message")
+}
+
+fn message(id: u32, opcode: u16, words: &[u32]) -> Vec<u8> {
+    let header = ((8 + 4 * words.len()) as u32) << 16 | u32::from(opcode);
+    [id, header].iter().chain(words).flat_map(|w| w.to_ne_bytes()).collect()
+}
+
+fn string(value: &str) -> io::Result<Vec<u32>> {
+    if value.len() > 4000 || value.contains('\0') {
+        return Err(malformed());
+    }
+    let mut words = vec![value.len() as u32 + 1];
+    let mut bytes = value.as_bytes().to_vec();
+    bytes.resize((bytes.len() + 1).next_multiple_of(4), 0);
+    words.extend(bytes.chunks_exact(4).map(|b| u32::from_ne_bytes(b.try_into().unwrap())));
+    Ok(words)
+}
+
+struct Event {
+    id: u32,
+    op: u16,
+    words: Vec<u32>,
+}
+
+impl Event {
+    fn read(stream: &mut impl Read) -> io::Result<Self> {
+        let mut header = [0; 8];
+        stream.read_exact(&mut header)?;
+        let id = u32::from_ne_bytes(header[..4].try_into().unwrap());
+        let packed = u32::from_ne_bytes(header[4..].try_into().unwrap());
+        let size = (packed >> 16) as usize;
+        if id == 0 || size < 8 || size % 4 != 0 {
+            return Err(malformed());
+        }
+        let mut body = vec![0; size - 8];
+        stream.read_exact(&mut body)?;
+        let words = body.chunks_exact(4).map(|b| u32::from_ne_bytes(b.try_into().unwrap())).collect();
+        let event = Self { id, op: packed as u16, words };
+        if id == 1 && event.op == 0 {
+            return Err(io::Error::other(format!(
+                "object {} error {}: {}",
+                event.arg(0)?,
+                event.arg(1)?,
+                event.text(2)?
+            )));
+        }
+        Ok(event)
+    }
+
+    fn arg(&self, i: usize) -> io::Result<u32> {
+        self.words.get(i).copied().ok_or_else(malformed)
+    }
+
+    fn text(&self, i: usize) -> io::Result<String> {
+        let n = self.arg(i)? as usize;
+        let mut bytes: Vec<_> = self.words[i + 1..].iter().flat_map(|w| w.to_ne_bytes()).collect();
+        if n == 0 || bytes.get(n - 1) != Some(&0) {
+            return Err(malformed());
+        }
+        bytes.truncate(n - 1);
+        String::from_utf8(bytes).map_err(|_| malformed())
+    }
+
+    fn global(&self) -> io::Result<(String, u32, u32)> {
+        let interface = self.text(1)?;
+        let version = self.arg(2 + (interface.len() + 1).div_ceil(4))?;
+        Ok((interface, self.arg(0)?, version))
+    }
+
+    fn configured_size(&self, current: (u32, u32)) -> io::Result<(u32, u32)> {
+        let (w, h) = (self.arg(0)?, self.arg(1)?);
+        if w > i32::MAX as u32 || h > i32::MAX as u32 {
+            return Err(malformed());
+        }
+        Ok((if w == 0 { current.0 } else { w }, if h == 0 { current.1 } else { h }))
+    }
+}
+
+#[derive(Default)]
+struct Keyboard {
+    mods: u32,
+}
+
+impl Keyboard {
+    fn event(&mut self, e: &Event) -> io::Result<Option<(u32, bool, u32)>> {
+        match e.op {
+            2 => self.mods = 0,
+            3 => return Ok(Some((e.arg(2)?, e.arg(3)? != 0, self.mods))),
+            4 => self.mods = e.arg(1)? | e.arg(2)? | e.arg(3)?,
+            _ => {}
+        }
+        Ok(None)
+    }
+}
+
+#[derive(Default)]
+struct Pointer {
+    x: f32,
+    y: f32,
+    down: bool,
+}
+
+impl Pointer {
+    fn event(&mut self, e: &Event, scale: f32) -> io::Result<Option<Input>> {
+        let fixed = |i| e.arg(i).map(|v| v as i32 as f32 / 256.);
+        if matches!(e.op, 0 | 2) {
+            let first = if e.op == 0 { 2 } else { 1 };
+            self.x = fixed(first)?;
+            self.y = fixed(first + 1)?;
+        }
+        let (x, y) = (self.x * scale, self.y * scale);
+        Ok(Some(match e.op {
+            2 if self.down => Input::Drag(x, y),
+            0 | 2 => Input::Hover(Some((x, y))),
+            1 => Input::Hover(None),
+            3 if e.arg(2)? == 0x110 => {
+                self.down = e.arg(3)? != 0;
+                if self.down { Input::PressDown(x, y) } else { Input::PressUp(x, y) }
+            }
+            4 => {
+                let delta = fixed(2)?;
+                let (dx, dy) = if e.arg(1)? == 0 { (0., delta) } else { (delta, 0.) };
+                Input::Scroll { x, y, dx, dy }
+            }
+            _ => return Ok(None),
+        }))
+    }
+}
+
+// A frame callback permits drawing again, never writing to the last buffer.
+#[derive(Default)]
+struct Pacing {
+    callback: Option<u32>,
+    busy: [Option<u32>; 2],
+}
+
+impl Pacing {
+    fn available(&self) -> Option<usize> {
+        if self.callback.is_some() {
+            return None;
+        }
+        self.busy.iter().position(Option::is_none)
+    }
+    fn done(&mut self, id: u32) {
+        if self.callback == Some(id) {
+            self.callback = None;
+        }
+        for slot in &mut self.busy {
+            if *slot == Some(id) {
+                *slot = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configure_preserves_only_unspecified_dimensions() {
+        let configure = |w, h| Event::read(&mut &message(9, 0, &[w, h, 0])[..]).unwrap().configured_size((390, 844));
+        assert_eq!(configure(0, 480).unwrap(), (390, 480));
+        assert_eq!(configure(768, 0).unwrap(), (768, 844));
+        assert!(configure(u32::MAX, 480).is_err());
+    }
+
+    #[test]
+    fn keyboard_uses_evdev_without_x11_offset_and_resets_on_leave() {
+        let mut keyboard = Keyboard::default();
+        let mut input = vec![];
+        for bytes in [
+            message(8, 4, &[1, 1, 0, 0, 0]),
+            message(8, 3, &[2, 100, 30, 1]),
+            message(8, 3, &[3, 101, 30, 0]),
+            message(8, 2, &[4, 7]),
+            message(8, 3, &[5, 110, 30, 1]),
+        ] {
+            let e = Event::read(&mut &bytes[..]).unwrap();
+            if let Some((code, pressed, mods)) = keyboard.event(&e).unwrap() {
+                crate::linux::keys::key(&mut input, code, pressed, mods, None);
+            }
+        }
+        assert_eq!(input, [Input::Text("A".into()), Input::Text("a".into())]);
+    }
+
+    #[test]
+    fn bind_has_padded_name_and_native_header() {
+        let mut args = vec![17];
+        args.extend(string("wl_shm").unwrap());
+        args.extend([1, 5]);
+        let bind = message(2, 0, &args);
+        assert_eq!(bind.len(), 32);
+        assert_eq!(&bind[4..8], &(32u32 << 16).to_ne_bytes());
+        assert_eq!(&bind[12..24], &[&7u32.to_ne_bytes()[..], b"wl_shm\0\0"].concat());
+        let event = Event::read(&mut &bind[..]).unwrap();
+        assert_eq!(event.global().unwrap(), ("wl_shm".into(), 17, 1));
+    }
+
+    #[test]
+    fn rejects_short_unaligned_and_truncated_events() {
+        for size in [4u32, 9, 12] {
+            let bytes = [1u32.to_ne_bytes(), (size << 16).to_ne_bytes()].concat();
+            assert!(Event::read(&mut &bytes[..]).is_err());
+        }
+        assert!(Event::read(&mut &message(2, 0, &[1, 256, 0])[..]).unwrap().global().is_err());
+    }
+
+    #[test]
+    fn pointer_at_fractional_scale_keeps_wheel_in_points() {
+        let mut pointer = Pointer::default();
+        let mut send = |op, args: &[u32]| {
+            let event = Event::read(&mut &message(12, op, args)[..]).unwrap();
+            pointer.event(&event, 1.25).unwrap().unwrap()
+        };
+        assert_eq!(send(0, &[1, 7, 384, 1024]), Input::Hover(Some((1.875, 5.))));
+        assert_eq!(send(3, &[2, 3, 272, 1]), Input::PressDown(1.875, 5.));
+        assert_eq!(send(2, &[4, 512, 768]), Input::Drag(2.5, 3.75));
+        assert_eq!(send(3, &[5, 6, 272, 0]), Input::PressUp(2.5, 3.75));
+        assert_eq!(send(4, &[7, 1, (-128i32) as u32]), Input::Scroll { x: 2.5, y: 3.75, dx: -0.5, dy: 0. });
+    }
+
+    #[test]
+    fn callbacks_and_releases_can_arrive_in_either_order() {
+        let mut pace = Pacing { callback: Some(15), busy: [Some(12), Some(14)] };
+        for (id, expected) in [(15, None), (99, None), (14, Some(1))] {
+            let event = Event::read(&mut &message(id, 0, &[])[..]).unwrap();
+            pace.done(event.id);
+            assert_eq!(pace.available(), expected);
+        }
+        pace.callback = Some(16);
+        pace.busy[1] = Some(14);
+        pace.done(12);
+        assert_eq!(pace.available(), None);
+        pace.done(16);
+        assert_eq!(pace.available(), Some(0));
+    }
+}

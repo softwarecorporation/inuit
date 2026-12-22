@@ -1,6 +1,6 @@
 [package]
 name = "inuit-window"
-description = "Shows an Inuit screen in a window on macOS or Windows"
+description = "Shows an Inuit screen in a window on macOS, Linux or Windows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,11 @@ license.workspace = true
 [dependencies]
 inuit-core = { path = "../inuit-core" }
 inuit-gpu = { path = "../inuit-gpu" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+inuit-gpu = { path = "../inuit-gpu", features = ["vulkan"] }
+inuit-soft = { path = "../inuit-soft" }
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

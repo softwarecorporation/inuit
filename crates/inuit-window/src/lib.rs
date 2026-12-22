@@ -1,7 +1,7 @@
 //! Names what a person does to a window and what a program does when its
 //! screen needs a frame, in words that do not depend on the system, so that a
-//! screen behaves the same on a desktop and on a phone. On macOS and
-//! Windows it also shows an Inuit screen in a window.
+//! screen behaves the same on a desktop and on a phone. Linux presents
+//! Vulkan or software frames over Wayland or X11.
 //!
 //! AppKit hosts a Metal layer on macOS. Win32 hosts a Vulkan swapchain on
 //! Windows, with a fallback to a bitmap when presentation is unavailable.
@@ -239,3 +239,9 @@ mod window;
 
 #[cfg(target_os = "macos")]
 pub use window::{Attached, InputView, Options, Window, attach, show};
+
+#[cfg(any(target_os = "linux", test))]
+mod linux;
+
+#[cfg(target_os = "linux")]
+pub use linux::{Options, show};

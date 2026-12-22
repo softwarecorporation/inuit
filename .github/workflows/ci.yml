@@ -55,6 +55,48 @@ jobs:
           VK_DRIVER_FILES: C:\no-inuit-driver.json
           VK_ICD_FILENAMES: C:\no-inuit-driver.json
         run: cargo test --locked -j 2 -p inuit-window --test windows companion_reaches_the_client_and_receives_click_and_tab -- --ignored --nocapture --exact
+      - name: Compare the companion window and inject input on X11 and Wayland
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        env:
+          VK_DRIVER_FILES: /nonexistent/inuit-software-only.json
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool imagemagick sway grim mesa-vulkan-drivers libvulkan1
+          unset WAYLAND_DISPLAY SWAYSOCK
+          xvfb-run -a -s '-screen 0 390x844x24' cargo test -j 2 -p inuit-window --test linux -- --ignored --exact companion_pixels_and_input --nocapture
+          env -u VK_DRIVER_FILES INUIT_TEST_VULKAN=1 xvfb-run -a -s '-screen 0 390x844x24' cargo test -j 2 -p inuit-window --test linux -- --ignored --exact companion_pixels_and_input --nocapture
+          # The second Xvfb supplies Sway's seat with a pointer and a US keyboard.
+          # Only HEADLESS-1 hosts the companion; grim captures that output alone.
+          xvfb-run -a -s '-screen 0 800x600x24' bash -eu <<'SESSION'
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          cat > "$XDG_RUNTIME_DIR/config" <<'CONFIG'
+          xwayland disable
+          default_border none
+          focus_follows_mouse no
+          # Pixman can paint the cursor into the captured output even without grim -c.
+          mouse_warping none
+          seat seat0 hide_cursor 100
+          output HEADLESS-1 mode 390x844 pos 0 0
+          output X11-1 pos 390 0
+          CONFIG
+          WLR_BACKENDS=headless,x11 WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman sway -c "$XDG_RUNTIME_DIR/config" &
+          pid=$!
+          trap 'kill "$pid" || true; wait "$pid" || true; rm -rf "$XDG_RUNTIME_DIR"' EXIT
+          export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$UID.$pid.sock"
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ -S "$SWAYSOCK" ]] && swaymsg -t get_outputs | grep -q HEADLESS-1; then break; fi
+            sleep 0.1
+          done
+          for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+            if [[ -S "$socket" ]]; then export WAYLAND_DISPLAY=${socket##*/}; break; fi
+          done
+          : "${WAYLAND_DISPLAY:?Sway did not start}"
+          xdotool mousemove 20 20
+          swaymsg focus output HEADLESS-1
+          cargo test -j 2 -p inuit-window --test linux -- --ignored --exact companion_pixels_and_input --nocapture
+          SESSION
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-none
       - if: runner.os == 'Linux'

@@ -1420,7 +1420,7 @@ pub fn caret_rect(frame: &Frame<'_>) -> Option<(f32, f32, f32, f32)> {
 /// same line that a tap of a script prints. A click on an input gives it the
 /// focus, and what is typed into it changes its text, which is drawn with its
 /// caret; each change prints the line [`change_line`] describes.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn show_in_window(host: Host, ir: Vec<u8>, context: Vec<u8>, size: (f32, f32), title: String) -> Result<(), String> {
     let screen = ScreenFrames::from_ir(host, ir, &context)?;
     inuit_window::show(inuit_window::Options { size, title }, Box::new(screen))

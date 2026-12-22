@@ -1,0 +1,134 @@
+use super::*;
+
+#[test]
+fn local_display_and_authority_select_only_the_matching_cookie() {
+    assert_eq!(display(":4").unwrap(), (4, 0));
+    assert_eq!(display("unix:4.2").unwrap(), (4, 2));
+    for value in ["host:0", "localhost:10", ":1/2", ":1.", ":"] {
+        assert!(display(value).is_err());
+    }
+    let record = b"\x01\0\0\x03box\0\x014\0\x12MIT-MAGIC-COOKIE-1\0\x100123456789abcdef";
+    assert_eq!(cookie(record, b"box", b"5").unwrap(), None);
+    assert_eq!(cookie(record, b"other", b"4").unwrap(), None);
+    assert!(cookie(&record[..record.len() - 1], b"box", b"4").is_err());
+    let mut wire = Vec::new();
+    hello(&mut wire, cookie(record, b"box", b"4").unwrap()).unwrap();
+    assert_eq!(&wire[..12], &[108, 0, 11, 0, 0, 0, 18, 0, 16, 0, 0, 0]);
+    assert_eq!(&wire[12..32], b"MIT-MAGIC-COOKIE-1\0\0");
+    assert_eq!(&wire[32..], b"0123456789abcdef");
+}
+
+fn reply() -> [u8; 124] {
+    let mut data = [0; 124];
+    data[..8].copy_from_slice(&[1, 0, 11, 0, 0, 0, 29, 0]);
+    data[12] = 64;
+    data[16] = 15;
+    data[24..30].copy_from_slice(&[3, 0, 64, 0, 1, 1]);
+    data[40..47].copy_from_slice(b"x11\0\x18\x20\x20");
+    data[52] = 9;
+    data[84] = 42;
+    data[90..95].copy_from_slice(&[24, 1, 24, 0, 1]);
+    data[100] = 42;
+    data[104] = 4;
+    data[110] = 255;
+    data[113] = 255;
+    data[116] = 255;
+    data
+}
+
+#[test]
+fn require_compatible_root_visual_format_and_complete_records() {
+    assert_eq!(setup(&mut &reply()[..], 0).unwrap(), Setup { root: 9, window: 65, gc: 66, limit: 64 });
+    for offset in [0, 26, 30, 44, 45, 46, 84, 90, 92, 94, 104, 110, 113, 116] {
+        let mut bad = reply();
+        bad[offset] ^= if offset == 26 { 64 } else { 1 };
+        assert!(setup(&mut &bad[..], 0).is_err(), "offset {offset}");
+    }
+    assert!(setup(&mut &reply()[..], 1).is_err());
+    assert!(setup(&mut &reply()[..123], 0).is_err());
+}
+
+fn requests(mut wire: &[u8]) -> Vec<&[u8]> {
+    let mut result = Vec::new();
+    while !wire.is_empty() {
+        let len = 4 * usize::from(half(wire, 2));
+        assert!(len > 0);
+        result.push(take(&mut wire, len).unwrap());
+    }
+    result
+}
+
+#[test]
+fn register_delete_and_titles_before_mapping_then_accept_only_our_close() {
+    let server = setup(&mut &reply()[..], 0).unwrap();
+    let mut atoms = [0; 128];
+    for (id, chunk) in (80..).zip(atoms.chunks_exact_mut(32)) {
+        chunk[0] = 1;
+        chunk[8] = id;
+    }
+    let mut wire = Vec::new();
+    let close = server.open(&mut &atoms[..], &mut wire, (300, 200), "Aé").unwrap();
+    let sent = requests(&wire);
+    assert_eq!(sent.iter().map(|r| r[0]).collect::<Vec<_>>(), [16, 16, 16, 16, 1, 55, 18, 18, 18, 8]);
+    assert_eq!(&sent[1][8..], b"WM_DELETE_WINDOW");
+    assert_eq!(word(sent[4], 32), 0x2807f);
+    assert_eq!(word(sent[6], 24), 81);
+    assert_eq!(&sent[7][24..], b"A\xe9\0\0");
+    assert_eq!(&sent[8][24..], b"A\xc3\xa9\0");
+    let mut msg = [0; 32];
+    msg[..16].copy_from_slice(&[161, 32, 0, 0, 65, 0, 0, 0, 80, 0, 0, 0, 81, 0, 0, 0]);
+    assert_eq!(event(&msg, &close), Event::Close);
+    msg[12] = 82;
+    assert_eq!(event(&msg, &close), Event::Ignore);
+}
+
+#[test]
+fn put_image_preserves_each_pixel_across_partial_rows_and_full_row_bands() {
+    let mut server = setup(&mut &reply()[..], 0).unwrap();
+    let pixels: Vec<u8> = (0..60).collect();
+    for limit in [9, 11, 17, 64] {
+        server.limit = limit;
+        let mut wire = Vec::new();
+        server.present(&mut wire, (5, 3), &pixels).unwrap();
+        let mut image = [0; 60];
+        for tile in requests(&wire) {
+            assert!(tile.len() <= 4 * usize::from(limit));
+            assert_eq!(&tile[..2], &[72, 2]);
+            assert_eq!(tile[21], 24);
+            let [w, h, x, y] = [12, 14, 16, 18].map(|pos| usize::from(half(tile, pos)));
+            assert!(x + w <= 5 && y + h <= 3);
+            assert_eq!(tile.len(), 24 + 4 * w * h);
+            for row in 0..h {
+                let dest = 4 * ((y + row) * 5 + x);
+                let src = 24 + 4 * row * w;
+                image[dest..dest + 4 * w].copy_from_slice(&tile[src..src + 4 * w]);
+            }
+        }
+        assert_eq!(image.as_slice(), pixels.as_slice());
+    }
+    assert!(server.present(&mut Vec::new(), (5, 3), &pixels[..59]).is_err());
+}
+
+#[test]
+fn core_events_keep_signed_coordinates_button_state_and_evdev_modifiers() {
+    let close = Close { window: 1, protocols: 2, delete: 3 };
+    let decode = |kind, detail, state: u16| {
+        let mut msg = [0; 32];
+        msg[0] = kind;
+        msg[1] = detail;
+        msg[8] = 1;
+        msg[20..28].copy_from_slice(&[0, 4, 0, 3, 254, 255, 10, 0]);
+        msg[28..30].copy_from_slice(&state.to_le_bytes());
+        event(&msg, &close)
+    };
+    assert_eq!(decode(4, 1, 0), Event::Input(Input::PressDown(-2., 10.)));
+    assert_eq!(decode(6, 0, 256), Event::Input(Input::Drag(-2., 10.)));
+    assert_eq!(decode(5, 1, 256), Event::Input(Input::PressUp(-2., 10.)));
+    assert_eq!(decode(8, 0, 0), Event::Input(Input::Hover(None)));
+    assert_eq!(decode(4, 5, 0), Event::Input(Input::Scroll { x: -2., y: 10., dx: 0., dy: 16. }));
+    assert_eq!(decode(5, 5, 0), Event::Ignore);
+    assert_eq!(decode(2, 38, 5), Event::Key(30, true, 5));
+    assert_eq!(decode(3, 38, 5), Event::Key(30, false, 5));
+    assert_eq!(decode(12, 0, 0), Event::Expose);
+    assert_eq!(decode(22, 0, 0), Event::Resize(1024, 768));
+}

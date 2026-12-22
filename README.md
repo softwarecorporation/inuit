@@ -110,11 +110,13 @@ MoltenVK. Run `cargo test -p inuit-gpu --features vulkan --test parity`
 with a Vulkan driver and loader. The test uses bundled Geist if no system
 font is available. Set `INUIT_TEST_FONT` to try another TrueType font.
 The command-line renderer still uses the processor
-for headless output. [Linux display](docs/design/linux-display.md) describes
-the remaining window and direct scanout work.
+for headless output. The [Linux host](docs/design/linux-display.md) uses
+`WAYLAND_DISPLAY` when set, otherwise local X11 (`DISPLAY`). It tries Vulkan
+first and falls back to software. The keyboard assumes a US layout.
+Direct scanout is separate work.
 [Windows display](docs/design/windows-display.md) describes the Win32 host,
 its Vulkan swapchain and the software fallback. To open the companion on
-Windows, run `cargo run -j 2 -p inuit --bin inuit -- window examples/companion/CompanionScreen.inui --context examples/companion/context.json --font examples/fonts/Geist-Regular.ttf --width 360 --height 400`.
+either platform, run `cargo run -j 2 -p inuit --bin inuit -- window examples/companion/CompanionScreen.inui --context examples/companion/context.json --font examples/fonts/Geist-Regular.ttf --width 360 --height 400`.
 [The architecture](docs/design/architecture.md) lists the milestones in order
 and says what is built.
 
@@ -291,9 +293,8 @@ Inuit is a line of small crates, and one shape passes through all of them.
   the Metal framework, with no graphics library above it. If Xcode's Metal
   tools are available, the build embeds a compiled shader. Otherwise Metal
   compiles the same source when the renderer starts. The window on macOS
-  is made with AppKit directly, with no window library between. Vulkan is
-  next, and on Linux a frame will also reach a screen through the kernel's
-  own calls.
+  is made with AppKit directly. On Linux Inuit sends Wayland or X11 messages
+  over a local socket without a window library.
 - **Nothing is allocated behind the caller's back.** The six crates at the
   core build without the Rust standard library and work only in memory the
   caller lends them. A call that runs out of room says how much it needed.
@@ -571,6 +572,10 @@ cargo run -p inuit -- render examples/field/Search.inui --context examples/field
 # A tap in a script names its node by key, as the iOS companion sends it
 echo '[{"type":"tap","key":"items[1]"}]' > tap.json
 cargo run -p inuit -- render examples/companion/CompanionScreen.inui --context examples/companion/context.json --script tap.json
+
+# Open the companion on Linux with the bundled font. Close it through the
+# window manager. To choose X11 in a Wayland session, unset WAYLAND_DISPLAY.
+cargo test -p inuit-window --test linux -- --ignored --exact open_companion --nocapture
 
 # The companion screen in a window on macOS, drawn with Metal. A click in the
 # window prints the line a tap prints. A click on an input gives it the focus,

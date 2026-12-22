@@ -6,19 +6,44 @@ from a session that controls the display selects KMS. A failed window connection
 never authorizes a modeset. No toolkit, display socket or device file belongs in
 the [shared renderer](architecture.md#one-interface-over-metal-vulkan-and-the-processor).
 
-**Implementation boundary.** [Vulkan](../../crates/inuit-gpu/src/vulkan.rs#L215-L216)
-returns tightly packed BGRX in host memory after a [queue wait and copy](../../crates/inuit-gpu/src/vulkan.rs#L328-L349).
-The single-CRTC [KMS module](../../crates/inuit-gpu/src/kms.rs) covers flip state
-and event decoding only. The calls below describe proposed host code, not a
-working window, a kernel connection or a Vulkan memory exporter.
+## Desktop entry point
 
-Start with two presentation buffers. Copy each row from Vulkan or the
-[software renderer](../../crates/inuit-soft/src/lib.rs) into a free
-buffer using its actual pitch. Check dimensions, row lengths and offsets against
-the allocation before copying. If both buffers are busy, keep the newest scene
-and dispatch events. On resize, retain old storage until its consumer releases it.
+The [Linux host](../../crates/inuit-window/src/linux/host.rs) exports the same
+call from `inuit_window` as macOS. The caller supplies the initial content size
+in points, a title and the screen, for example `Box::new(screen)` for an
+`inuit::ScreenFrames`. The call runs the event loop until close or error.
 
-## Wayland window
+```rust
+pub struct Options {
+    pub size: (f32, f32),
+    pub title: String,
+}
+
+pub fn show(options: Options, frames: Box<dyn Frames>) -> Result<(), String>;
+```
+
+The Linux implementation selects
+Wayland when `WAYLAND_DISPLAY` is set, otherwise local `DISPLAY`. Each host
+decodes wire events into ordered `Input` batches. As on macOS a click is
+press then release, positions are device pixels and wheel motion is in points.
+The [keyboard](../../crates/inuit-window/src/linux/keys.rs) uses US evdev positions
+and conventional XKB modifier bits, including Shift, shortcuts and key capture.
+It does not interpret the compositor's keymap. Other layouts, composition,
+clipboard, Wayland key repeat, reconnect and GPU memory export remain separate work.
+
+The host draws the borrowed records with [Vulkan](../../crates/inuit-gpu/src/vulkan.rs)
+and reads back tight BGRX rows. If initialization or rendering fails, it uses
+`inuit-soft` for that frame and the rest of the session. It polls for program
+updates every 16 ms when idle. The [KMS module](../../crates/inuit-gpu/src/kms.rs)
+covers flip state and event decoding only. KMS and DMA-BUF below are proposals.
+
+## Step 1: host pixels
+
+### Wayland window
+
+The [Wayland host](../../crates/inuit-window/src/linux/wayland/desktop.rs) has two
+slots, allocated on demand. If both are busy it keeps dispatching events. On
+resize it replaces only a free slot. The other file survives until release.
 
 1. On the compositor socket, use `wl_display.get_registry` and `wl_registry.bind`
    for `wl_compositor` (version 4 or later), `wl_shm` and `xdg_wm_base`.
@@ -27,38 +52,85 @@ and dispatch events. On resize, retain old storage until its consumer releases i
    dimensions (choose any unspecified size) and acknowledge the corresponding
    `xdg_surface.configure` with `ack_configure(serial)` before attaching pixels.
    [xdg-shell protocol](https://wayland.app/protocols/xdg-shell)
-2. Size a `memfd_create` file with `ftruncate`, then `mmap` it shared.
-   Use `wl_shm.create_pool` and `wl_shm_pool.create_buffer` at distinct offsets
-   with `XRGB8888`. For each frame issue `wl_surface.attach(buffer,0,0)`,
+2. Size one `memfd_create` file per slot and pass it with `SCM_RIGHTS` in
+   `wl_shm.create_pool`. Create an `XRGB8888` buffer at offset zero with
+   pitch four times its pixel width. `write_all_at` copies the frame into
+   the shared file without a client mapping. Issue `wl_surface.attach(buffer,0,0)`,
    `damage_buffer` in pixels, `frame` and `commit`. Dispatch `wl_callback.done`
    to pace redraws. Only `wl_buffer.release` frees a shared-memory slot.
    [Shared files](https://man7.org/linux/man-pages/man2/memfd_create.2.html) ·
    [Wayland core](https://wayland.app/protocols/wayland)
 3. For fractional scale, use `wp_fractional_scale_v1.preferred_scale / 120`,
    render at the scaled size, keep buffer scale at one and set
-   `wp_viewport.set_destination` to the logical size.
+   `wp_viewport.set_destination` to the logical size. Without both extensions
+   the host uses one pixel per point.
    [Scale and viewport rules](../research/linux-drm-compositors.md#fractional-scaling)
 
-## X11 window
+### X11 window
 
-Use an authenticated local Unix socket, never TCP. Read the setup reply's
+The [X11 host](../../crates/inuit-window/src/linux/x11.rs) uses a local Unix
+socket, never TCP. It offers the matching `MIT-MAGIC-COOKIE-1` from `XAUTHORITY`
+or `~/.Xauthority` when present. The server decides access. Read the setup reply's
 visual masks, image byte order, bits per pixel, scanline padding and maximum
 request length. Use BGRX unchanged only for matching little-endian, depth-24,
-32-bit TrueColor with RGB masks `0xff0000`, `0xff00`, `0xff`. Convert or reject
+32-bit TrueColor with RGB masks `0xff0000`, `0xff00`, `0xff`. Reject
 other layouts. Send `CreateWindow` with `Exposure` and `StructureNotify`,
 `CreateGC`, then `MapWindow`. Redraw on `Expose` and resize on `ConfigureNotify`.
 Send `PutImage(ZPixmap)` in tiles that fit the request limit. Once the transport
 has copied the bytes, the source is reusable. This says nothing about vblank.
 [X11 setup, requests and events](https://www.x.org/releases/current/doc/xproto/x11protocol.html)
 
-For shared GPU storage, require [DRI3](https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/dri3proto.txt)
+For future shared GPU storage, require [DRI3](https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/dri3proto.txt)
 and [Present](https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/presentproto.txt)
 1.4 with `PresentCapabilitySyncobj`. Query supported modifiers, then use
 `DRI3PixmapFromBuffers`, `DRI3ImportSyncobj`, `PresentSelectInput` and
 `PresentPixmapSynced` with acquire and release points. Use `PresentCompleteNotify`
 for timing, the release point for reuse. Otherwise keep `PutImage`.
 
-## Atomic KMS without a compositor
+## Step 2: a Vulkan swapchain on the window (proposed)
+
+Follow the [Android presenter](../../crates/inuit-gpu/src/android.rs) in a new
+Linux presentation module. Keep scene packing and painting unchanged. The only
+choice in `vulkan.rs` should be the output target: host readback or transfer
+to the acquired image. Keep step 1 for unsupported surfaces and devices.
+
+1. Enable `VK_KHR_surface` and `VK_KHR_wayland_surface` or `VK_KHR_xlib_surface`.
+   `vkCreateWaylandSurfaceKHR` needs live `wl_display` and `wl_surface` proxies.
+   `vkCreateXlibSurfaceKHR` needs a live Xlib `Display` and the window XID.
+   The direct clients have socket descriptors and object numbers, **not**
+   those native library objects. Neither casting the numbers nor opening a
+   second Wayland connection for the existing surface works.
+2. Select a compute queue that can present, enable `VK_KHR_swapchain`, and
+   negotiate extent, FIFO mode and a compatible BGRX/BGRA transfer destination.
+   Acquire an image, wait on acquisition before transfer, barrier shader writes
+   for transfer reads, copy buffer to image, transition to `PRESENT_SRC_KHR`
+   and signal the image's presentation semaphore for `vkQueuePresentKHR`.
+3. As in `present` and `settle`, keep storage until its submission fence signals.
+   Reuse the presentation semaphore only after reacquiring that image and
+   waiting for acquisition. Keep processing input when busy. Rebuild on resize,
+   suboptimal or out-of-date results and retire the old chain after presentation
+   completes. Never treat submission as a measurement of visibility.
+
+Choose the route when building this step. Record why, including driver support,
+release synchronization, fallback behaviour and measured transfer cost:
+
+- Where necessary, load `libwayland-client` or `libX11` at run time only for
+  Vulkan surface integration. Keep the required native objects alive through
+  surface destruction. On Wayland the native connection must own the surface
+  from creation and dispatch its events. Never let two readers share the socket.
+  Record each library and its licence in `THIRD_PARTY.md` before using it.
+- On Wayland, bypass the Vulkan window surface entirely: export each Vulkan
+  image as a [DMA-BUF](#dma-buf-and-synchronization), import it as a `wl_buffer`
+  and attach it on Inuit's own connection. This keeps the direct protocol but
+  requires compatible modifiers and an explicit plan for release fences.
+
+Compare both paths on the same device, scene and size, including completion
+rather than timing only queue submission. Step 1 reads 390 × 844 × 4 = 1,316,640
+bytes per companion frame before the display copy. The public `Renderer::render`
+includes packing, drawing, waiting and reading. Timing it cannot isolate the
+copy in `Storage::read`. Step 2 should eliminate the host pixel transfer.
+
+## Step 3: atomic KMS without a compositor (proposed)
 
 The caller needs an active seat, an authorized `/dev/dri/cardN` file with DRM
 master and a connected output. A render node cannot modeset. Obtain the file
@@ -155,9 +227,20 @@ If negotiation or import fails, use the host copy.
   tolerance. [Parity](../../crates/inuit-gpu/tests/parity.rs#L33-L65) checks
   pixels, not presentation. Run `cargo test -p inuit-gpu --lib kms` for flip
   logic without display hardware. Check that tests actually ran.
-- Once host code exists, alternate two distinct frames under local Wayland
-  and X11. Resize, obscure and reveal the window. Log each slot's submission
-  and release. Delay a release and verify no write reaches that slot.
+- `cargo test -p inuit-window --lib linux::` runs the wire and input fixtures
+  without a display. Manual checks still include fractional scaling on
+  a physical output, and obscuring and revealing a window.
+- The [Linux CI step](../../.github/workflows/ci.yml) runs the [companion test](../../crates/inuit-window/tests/linux/main.rs)
+  on private 390 × 844 displays. Xvfb and headless Sway each show a software
+  frame. A second Xvfb run requires Vulkan. Each compares every displayed RGB
+  byte with its offscreen reference before and after a live resize to 360 × 800
+  points (450 × 1000 pixels at 125% on Sway, 360 × 800 pixels on X11).
+  The test clicks the second action (`choose:1`) at the new scale,
+  then sends Down and `a`. Sway gets its keyboard from a nested X11 output;
+  the window and screen capture use only its headless Wayland output.
+  The Vulkan run also checks the software reference within `inuit_gpu::TOLERANCE`
+  and logs the median of nine render-through-readback calls after one warm-up.
+  Mesa on CI need not use a physical GPU. Do not use that time as a hardware result.
 - On an isolated [VKMS](https://docs.kernel.org/gpu/vkms.html) seat, reject an
   invalid test commit without changing the current image. Flip A to B and
   verify only A becomes writable on completion. Repeat on a physical output

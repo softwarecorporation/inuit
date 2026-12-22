@@ -1,0 +1,230 @@
+use super::{Event, Keyboard, Pacing, Pointer, message, string};
+use crate::linux::{Host, host::extent, readable};
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::{fs::FileExt, net::UnixStream};
+use std::path::PathBuf;
+
+const DISPLAY: u32 = 1;
+const REGISTRY: u32 = 2;
+const SYNC: u32 = 3;
+
+struct Connection {
+    socket: UnixStream,
+    globals: HashMap<String, (u32, u32)>,
+    next: u32,
+    recycled: Vec<u32>,
+}
+
+impl Connection {
+    fn connect(display: OsString) -> io::Result<Self> {
+        let mut path = PathBuf::from(display);
+        if path.is_relative() {
+            let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| io::Error::other("missing XDG_RUNTIME_DIR"))?;
+            path = PathBuf::from(dir).join(path);
+        }
+        let mut c = Self { socket: UnixStream::connect(path)?, globals: HashMap::new(), next: 4, recycled: vec![] };
+        c.send(DISPLAY, 1, &[REGISTRY])?;
+        c.send(DISPLAY, 0, &[SYNC])?;
+        loop {
+            let e = Event::read(&mut c.socket)?;
+            match (e.id, e.op) {
+                (REGISTRY, 0) => {
+                    let (interface, name, version) = e.global()?;
+                    c.globals.entry(interface).or_insert((name, version));
+                }
+                (SYNC, 0) => return Ok(c),
+                _ => {}
+            }
+        }
+    }
+
+    fn send(&mut self, id: u32, op: u16, args: &[u32]) -> io::Result<()> {
+        self.socket.write_all(&message(id, op, args))
+    }
+
+    fn id(&mut self) -> u32 {
+        self.recycled.pop().unwrap_or_else(|| {
+            let id = self.next;
+            self.next += 1;
+            id
+        })
+    }
+
+    fn bind(&mut self, interface: &str, version: u32) -> io::Result<u32> {
+        let &(name, _) = self
+            .globals
+            .get(interface)
+            .filter(|(_, v)| *v >= version)
+            .ok_or_else(|| io::Error::other(format!("missing {interface} version {version}")))?;
+        let id = self.id();
+        let mut args = vec![name];
+        args.extend(string(interface)?);
+        args.extend([version, id]);
+        self.send(REGISTRY, 0, &args)?;
+        Ok(id)
+    }
+
+    fn create(&mut self, parent: u32, op: u16, args: &[u32]) -> io::Result<u32> {
+        let id = self.id();
+        let mut words = vec![id];
+        words.extend_from_slice(args);
+        self.send(parent, op, &words)?;
+        Ok(id)
+    }
+}
+
+struct Buffer {
+    file: File,
+    id: u32,
+    size: (u32, u32),
+}
+
+impl Buffer {
+    fn new(c: &mut Connection, shm: u32, (w, h): (u32, u32)) -> io::Result<Self> {
+        // SAFETY: the name is terminated; ownership of a successful result passes to File.
+        let fd = unsafe { libc::memfd_create(c"inuit".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        let bytes = w * h * 4;
+        file.set_len(bytes.into())?;
+        let pool = c.id();
+        let mut request = message(shm, 0, &[pool, bytes]);
+        let mut iov = libc::iovec { iov_base: request.as_mut_ptr().cast(), iov_len: request.len() };
+        let mut control = [0usize; 8];
+        // SAFETY: control is word aligned and holds one SCM_RIGHTS descriptor.
+        // All storage and both descriptors stay live through sendmsg.
+        let n = unsafe {
+            let mut msg: libc::msghdr = std::mem::zeroed();
+            msg.msg_iov = &mut iov;
+            msg.msg_iovlen = 1;
+            msg.msg_control = control.as_mut_ptr().cast();
+            msg.msg_controllen = libc::CMSG_SPACE(size_of::<i32>() as u32) as usize;
+            let header = libc::CMSG_FIRSTHDR(&msg);
+            (*header).cmsg_level = libc::SOL_SOCKET;
+            (*header).cmsg_type = libc::SCM_RIGHTS;
+            (*header).cmsg_len = libc::CMSG_LEN(size_of::<i32>() as u32) as usize;
+            libc::CMSG_DATA(header).cast::<i32>().write_unaligned(fd);
+            libc::sendmsg(c.socket.as_raw_fd(), &msg, libc::MSG_NOSIGNAL)
+        };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if n == 0 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        c.socket.write_all(&request[n as usize..])?;
+        let id = c.create(pool, 0, &[0, w, h, w * 4, 1])?; // WL_SHM_FORMAT_XRGB8888
+        c.send(pool, 1, &[])?; // the buffer retains its pool
+        Ok(Self { file, id, size: (w, h) })
+    }
+}
+
+pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()> {
+    let mut c = Connection::connect(display)?;
+    let compositor = c.bind("wl_compositor", 4)?;
+    let shm = c.bind("wl_shm", 1)?;
+    let wm = c.bind("xdg_wm_base", 1)?;
+    let surface = c.create(compositor, 0, &[])?;
+    let xdg = c.create(wm, 2, &[surface])?;
+    let top = c.create(xdg, 1, &[])?;
+    c.send(top, 2, &string(&host.title)?)?;
+    let (viewport, fractional) =
+        if c.globals.contains_key("wp_viewporter") && c.globals.contains_key("wp_fractional_scale_manager_v1") {
+            let viewporter = c.bind("wp_viewporter", 1)?;
+            let manager = c.bind("wp_fractional_scale_manager_v1", 1)?;
+            (c.create(viewporter, 1, &[surface])?, c.create(manager, 1, &[surface])?)
+        } else {
+            (0, 0)
+        };
+    let seat = if c.globals.contains_key("wl_seat") { c.bind("wl_seat", 1)? } else { 0 };
+    c.send(surface, 6, &[])?; // initial empty commit
+
+    let mut slots: [Option<Buffer>; 2] = [None, None];
+    let mut pace = Pacing::default();
+    let mut pointer = Pointer::default();
+    let mut keys = Keyboard::default();
+    let (mut mouse, mut keyboard) = (0, 0);
+    let mut pending = None;
+    let mut configured = false;
+    let mut dirty = false;
+    let mut scale = 1.;
+    loop {
+        if configured
+            && (dirty || host.needs_frame())
+            && let Some(index) = pace.available()
+        {
+            let size = extent(host.size, scale)?;
+            let slot = &mut slots[index];
+            if slot.as_ref().is_none_or(|b| b.size != size) {
+                if let Some(old) = slot.take() {
+                    c.send(old.id, 0, &[])?;
+                }
+                *slot = Some(Buffer::new(&mut c, shm, size)?);
+            }
+            let buffer = slot.as_ref().unwrap();
+            let pixels = host.draw(scale)?;
+            buffer.file.write_all_at(&pixels, 0)?;
+            if viewport != 0 {
+                c.send(viewport, 2, &[host.size.0, host.size.1])?;
+            }
+            c.send(surface, 1, &[buffer.id, 0, 0])?;
+            c.send(surface, 9, &[0, 0, size.0, size.1])?;
+            pace.callback = Some(c.create(surface, 3, &[])?);
+            pace.busy[index] = Some(buffer.id);
+            c.send(surface, 6, &[])?;
+            dirty = false;
+        }
+        if !readable(&c.socket)? {
+            continue;
+        }
+        // Linux discards ancillary fds on read: the US map needs no keymap file.
+        let e = Event::read(&mut c.socket)?;
+        match (e.id, e.op) {
+            (DISPLAY, 1) => c.recycled.push(e.arg(0)?),
+            (id, 0) if id == wm => c.send(wm, 3, &[e.arg(0)?])?,
+            (id, 1) if id == top => return Ok(()),
+            (id, 0) if id == top => {
+                pending = Some(e.configured_size(host.size)?);
+            }
+            (id, 0) if id == xdg => {
+                c.send(xdg, 4, &[e.arg(0)?])?;
+                if let Some(size) = pending.take() {
+                    host.size = size;
+                }
+                configured = true;
+                dirty = true;
+            }
+            (id, 0) if id == fractional => {
+                scale = e.arg(0)? as f32 / 120.;
+                dirty = true;
+            }
+            (id, 0) if id == seat => {
+                let caps = e.arg(0)?;
+                if caps & 1 != 0 && mouse == 0 {
+                    mouse = c.create(seat, 0, &[])?;
+                }
+                if caps & 2 != 0 && keyboard == 0 {
+                    keyboard = c.create(seat, 1, &[])?;
+                }
+            }
+            (id, _) if id == mouse => {
+                if let Some(input) = pointer.event(&e, scale)? {
+                    host.input.push(input);
+                }
+            }
+            (id, _) if id == keyboard => {
+                if let Some((code, pressed, mods)) = keys.event(&e)? {
+                    host.key(code, pressed, mods);
+                }
+            }
+            (id, 0) => pace.done(id),
+            _ => {}
+        }
+    }
+}
