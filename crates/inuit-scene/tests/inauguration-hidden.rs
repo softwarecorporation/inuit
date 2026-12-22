@@ -2,8 +2,8 @@
 //! Rust does it and as Inauguration does it.
 //!
 //! `inaug/hidden.in` holds `compact` of `inuit_scene` written in Inauguration.
-//! That file needs a compiler that has the type `f32`, and the build passes it
-//! over without one. When a compiler with the type has built its library for
+//! That file needs a compiler that has the type `f32`; the release `0.9.322`
+//! of Inauguration builds nothing of `inaug/`. When a compiler with the type has built its library for
 //! this machine, the library is linked here and is called through C on the
 //! same records as the Rust function, over the cases of `common/hidden.rs`:
 //! lists of up to forty records whose rectangles lie on a grid, where one often
@@ -60,7 +60,7 @@ fn first_different(left: &[DrawRecord], right: &[DrawRecord]) -> Option<String> 
 #[test]
 fn hidden_draws_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::hidden() else {
-        println!("inauguration: the library of inaug/hidden.in is not linked into this test, so nothing was compared. It needs a compiler that has the type f32, and the build passes it over without one.");
+        println!("inauguration: the library of inaug/hidden.in is not linked into this test, so nothing was compared. It needs a compiler of the generation that has the type f32; the release 0.9.322 builds nothing of inaug/.");
         return;
     };
     let mut drawn = 0;

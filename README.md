@@ -343,11 +343,12 @@ when nothing is linked.
 
 When the build finds Inauguration's compiler `in` on the PATH or in
 `~/.cargo/bin`, the build of `inuit-inaug` compiles the files for the target
-and links them. Without the compiler, with `INUIT_INAUGURATION=off`, or for a
-target the compiler has no static library for, nothing is linked, the Rust is
-called, and the build says which way it built. The arithmetic of rectangles and
-the draws it hides need a compiler that has the type `f32`; the build passes
-them over without one. A test compares each part with the Rust, and another
+and links them. Without the compiler, with `INUIT_INAUGURATION=off`, for a
+target the compiler has no static library for, or with the release `0.9.322`,
+nothing is linked, the Rust is called, and the build says which way it built. The files of `inaug/` need a
+compiler of the generation that has the type `f32`, the first of which is the
+revision `0ed6b598` of Inauguration; the release `0.9.322` builds nothing of
+them. A test compares each part with the Rust, and another
 draws every screen under `examples/` through Inauguration and through the
 Rust and finds the same records and the same pixels. With the compiler
 installed, run `cargo test -p inuit-core --test inauguration -- --nocapture`

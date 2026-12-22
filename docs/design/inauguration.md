@@ -120,7 +120,7 @@ of the build. Its source is copied there first, because the compiler keeps a
 cache in a folder `target` beside what it compiles, and nothing may be written
 into `inaug/`.
 
-Nothing is built, and the Rust of every part is called, in three cases. The
+Nothing is built, and the Rust of every part is called, in four cases. The
 build says which way it built, in a warning of `inuit-inaug`, and writes the
 same to `inauguration.json` in the folder of the build:
 
@@ -131,6 +131,9 @@ same to `inauguration.json` in the folder of the build:
   and `f771dbe2` it has one for `aarch64-apple-darwin` and for targets of ELF,
   such as `x86_64-unknown-none` and `x86_64-unknown-linux-gnu`, and for none of
   iOS, of Mac Catalyst, of Android or of Windows.
+- The compiler is not of the generation that has the type `f32`. The release
+  `0.9.322` is one: it would leave a load and a store of one byte to be
+  provided and write calls that the linker cannot repair.
 
 A file is also left out on its own when the compiler cannot build it. The
 message names it and gives the compiler's reason.
@@ -140,19 +143,16 @@ writes one relocatable object under the name of the library, and the build
 puts that object into an archive in the format of GNU, with a table of its
 symbols. A linker reads it as a library, and the payload can hold it.
 
-A file that uses the type `f32` needs a compiler that has it. The release
-`0.9.322` of Inauguration has it not: the first that has it is the revision
-`0ed6b598` on the branch `inuit-compiler-f32-c-abi` of Inauguration, and the
-revision `f771dbe2` on its `main` has it too. A compiler that cannot read the
-type passes such a file over, with a message, and compiles the others. So
-[`inaug/math.in`](../../inaug/math.in) is built only where such a compiler is
-found. Its functions are called with numbers of 32 bits, which needs the
-revision `cdfa540f` or a later one, the first that passes such a number to and
-from C in a register of floats. A compiler is told apart by its revision and
-not by the number it gives of itself: the compiler installed on this Mac is
-`f771dbe2` and still says `0.9.322`. Whether a file uses the type is read from
-its code and not from its comments, so that a file which only speaks of it in
-a comment is built with every compiler.
+The files of `inaug/` need a compiler of the generation that has the type
+`f32`. The first of it is the revision `0ed6b598` on the branch
+`inuit-compiler-f32-c-abi` of Inauguration, and the compiler installed on this
+Mac is `60f62d6d` on its `main`. Such a compiler also loads and stores one byte
+by an instruction on the Mac, writes a relocation for each call from one
+function to another, and keeps the first argument of a call whose second
+argument is a call. A small file that uses the type says whether the compiler
+is of that generation, and one that is not builds nothing. The release
+`0.9.322` is not. A compiler is told apart by its revision and not by the
+number it gives of itself: the installed one still says `0.9.322`.
 
 The crate [`inuit-inaug`](../../crates/inuit-inaug/src/lib.rs) binds the
 libraries to Rust. Each file of `inaug/` is one library, and its binding is a
@@ -1584,9 +1584,10 @@ The Rust of every part stays where it is. It is the measure of the comparison
 of that part, and it is called when the build has linked nothing.
 
 **How the build decides.** [How it is built and checked](#how-it-is-built-and-checked)
-says it. In three cases nothing is linked and the Rust is called:
-`INUIT_INAUGURATION` is `off`, the compiler is not found, or it has no static
-library for the target. The build says which way it built. The simulator of
+says it. In four cases nothing is linked and the Rust is called:
+`INUIT_INAUGURATION` is `off`, the compiler is not found, it has no static
+library for the target, or it is not of the generation that has the type
+`f32`. The build says which way it built. The simulator of
 iOS, a device with iOS and Android are such targets today: for them the
 compiler answers `native-target-not-implemented`, so Inuit draws with the Rust
 there, as it does on a machine without the compiler.
@@ -1708,10 +1709,14 @@ What the compiler has for this target is a load and a store of eight bytes at
 an address. The functions of `edit.in` that write a new text use that store and
 write in words of eight bytes, which is why the room is counted in words. To
 read a byte, and to write the new text of the entry of the guest, `edit.in`
-calls `load8` and `store8`. On the Mac the crate `inuit-inaug` lends these two
-functions from Rust, from its root, to every library that calls them, until the
-compiler has them. For `x86_64-unknown-none` they are instructions and nothing
-is lent.
+calls `load8` and `store8`. For `x86_64-unknown-none` they are instructions.
+Until the revision `0ed6b598` the crate `inuit-inaug` lent these two functions
+from Rust, from its root, to every library that called them. The revision
+`0ed6b598` loads and stores one byte by an instruction on the Mac, and so does
+`60f62d6d`: `load8` becomes `ldrb` and `store8` becomes `strb`, and the object
+of the smallest example has no symbol undefined. The lending is removed. The
+tests of `inuit-core` link the libraries with nothing lent, and no test binary
+names `load8` or `store8` as undefined.
 
 **A call from one function to another does not survive every linking.** The
 compiler writes a call between two functions of the library as a branch at a
@@ -1979,13 +1984,13 @@ In the order in which each blocks the work:
    length and the function returns the room it needed. It has not been tried
    for the guest.
 5. **A load and a store of one byte on the targets of Arm**: in `0.9.322`,
-   on `aarch64-apple-darwin`, `load8` and `store8` must load and store a byte,
-   and not call two functions that do not exist. On `aarch64-unknown-none` the
-   compiler must accept them at all. `x86_64-unknown-none` has them. The
-   revision `0ed6b598` has them on `aarch64-apple-darwin`; `aarch64-unknown-none`
-   still refuses them. Until a compiler with them is installed here, the
-   binding of the editing lends them both from Rust on the Mac, and the
-   functions that write a new text count the room in words of eight bytes.
+   on `aarch64-apple-darwin`, `load8` and `store8` call two functions that do
+   not exist. `x86_64-unknown-none` has them as instructions. The revision
+   `0ed6b598` has them on `aarch64-apple-darwin` and `60f62d6d` accepts them
+   for `aarch64-unknown-none` too. The compiler installed on this Mac has them,
+   so the binding of the editing lends nothing. The functions that write a new
+   text still count the room in words of eight bytes, which is what a guest
+   without them needed.
 6. **A relocation for every call between two functions**, so that a linker can
    remove the code nothing uses and still link the library. In `0.9.322` the
    calls are fixed distances on every target tried. The revision `0ed6b598`
