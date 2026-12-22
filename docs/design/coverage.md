@@ -69,7 +69,7 @@ Each column covers 142 capabilities. [Build order](#build-order) follows the tab
 
 **Through `44ee508`.** Templates [accept quoted bindings](#F46), and a loop can [call `line.is_empty()`](#F47). [Line spacing](#F48), [ellipsis](#F49), [gaps](#L13) and [column scroll limits](#L14) now affect the picture. [Android landscape](#W16) has emulator evidence only. Replacing a screen on the same view has a [separate test](#W14).
 
-The [host](#L10) and [guest](../../crates/inuit-abi/src/lib.rs#L804-L832) handle a 10,000-glyph label. The guest test checks 10,001 records, export, cached rendering and a short buffer. That does not settle [nested scratch use](#L12) or [the 412-point paragraph comparison](#L11). [Scene export](#W17) reports warnings. [Field editing](#T4), [colours](#T5) and [scratch storage](#T6) already have Inauguration implementations at this revision.
+The [host](#L10) and [guest](../../crates/inuit-abi/src/lib.rs#L804-L832) handle a 10,000-glyph label. The guest test checks 10,001 records, export, cached rendering and a short buffer. Separate tests compare [nested scratch use](#L12) and [paragraph wrapping at three widths](#L11). [Scene export](#W17) reports warnings. [Field editing](#T4), [colours](#T5) and [scratch storage](#T6) already have Inauguration implementations at this revision.
 
 **Local additions beyond `origin/main` (`53c465c`).** [Placeholder colour](#F50) and [disabled ancestors](#I12) reach the screen. The guest [rejects infinite dimensions before parsing](#W18), and [`inuit_key`](#I13) handles [shortcuts, capture and editing](../../crates/inuit-abi/tests/keys.rs#L108-L185). The [Inauguration `inuit_edit` entry](#T7) joins the three earlier parts. These are [comparisons with Rust](inauguration.md?plain=1#L457-L462), not a completed runtime switch.
 
@@ -208,8 +208,8 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="L8"></a>L8 · Rounded ancestor clips for descendants | [S](architecture.md#rounded-ancestor-clips) | ? | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L152) | ? | ? |
 | <a id="L9"></a>L9 · Retain subtree measurements | [S](../../crates/inuit-layout/src/lib.rs#L202) | ? | ? | ? | ? | [S](../research/fabric.md?plain=1#L52) | ? | ? | ? |
 | <a id="L10"></a>L10 · Draw a screen with 10,000 glyphs in one bound label | [S](../../crates/inuit-host/src/tests.rs#L65-L80) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="L11"></a>L11 · Loop-bound `"{line}"` at 412 pt (word width fixed, literal parity unverified) | [P](../../crates/inuit-text/src/lib.rs#L880) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="L12"></a>L12 · Long text in nested stacks (same scratch budget as the root case unverified) | [P](../../crates/inuit-layout/src/lib.rs#L421-L432) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="L11"></a>L11 · Loop-bound `"{line}"` wraps like a literal at 320, 412 and 600 pt | [S](../../crates/inuit/tests/loop_paragraph.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="L12"></a>L12 · About licences two stacks deep fit the root arena at equal node count | [S](../../crates/inuit/tests/about_licence.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="L13"></a>L13 · Keep the declared gap between children in rows and columns | [S](../../crates/inuit-layout/tests/gap.rs#L22-L27) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="L14"></a>L14 · Constrain a scroll box to the remaining height in a column | [S](../../crates/inuit-layout/tests/layout.rs#L129) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="L15"></a>L15 · Shrink row children before moving a word to the next line | [M](../../crates/inuit-layout/src/lib.rs#L888-L895) | ? | ? | ? | ? | ? | ? | ? | ? |

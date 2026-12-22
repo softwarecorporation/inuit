@@ -599,6 +599,22 @@ its frames lay out in, back when it is dropped. A host that borrows fonts with
 `BorrowedHost::from_font` and the `borrow_` methods keeps them only for as long
 as it lives.
 
+At 412 points, the [About test](crates/inuit/tests/about_licence.rs) draws
+the complete Inuit and Geist licences between two buttons. It moves two
+stacks from the heading to the text so both screens have the same node count.
+On a 64-bit Mac the smallest cold frame arenas were:
+
+| Text position | Host | Guest C interface on the Mac |
+| --- | ---: | ---: |
+| Direct child of the root | 805,651 bytes | 813,231 bytes |
+| Two stacks deep | 805,643 bytes | 813,223 bytes |
+
+These figures exclude output pixels and the host's separate font and shape
+caches. If layout runs out of the default 4 MiB, `Host::frame` returns
+`FrameError::Full` instead of a partial frame. `needed` is the minimum for
+the failed allocation, not a guarantee that all remaining work will fit.
+The guest reports `NO_ROOM` and `needed` before it paints.
+
 The core also builds for a target with no operating system:
 
 ```sh
