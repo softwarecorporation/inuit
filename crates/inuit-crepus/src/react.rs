@@ -139,7 +139,7 @@ impl ReactScreen<'_> {
             &Scope {
                 source: self.source,
                 vars,
-                slot,
+                slot: slot.filter(|_| props.get("children").is_none()),
                 children,
             },
             depth,
@@ -206,6 +206,10 @@ impl ReactScreen<'_> {
         let mut nodes = if jsx.tag.is_empty() {
             children
         } else if self.components.contains_key(jsx.tag) {
+            // A false conditional is still a nested child, even with no nodes.
+            if !jsx.children.is_empty() {
+                props.remove("children");
+            }
             self.component(jsx.tag, &Value::Object(props), &children, depth + 1)?
         } else {
             vec![Node::Element(
