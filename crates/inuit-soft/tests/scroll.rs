@@ -69,6 +69,31 @@ fn diagonal_scroll_reversal_and_fractional_motion() {
 }
 
 #[test]
+fn fixed_viewport_edges_in_row_gaps_allow_reuse() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut history = list([0., 0.]);
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let mask = std::array::from_fn::<_, 64, _>(|i| i as u8 * 4);
+    let mut step = |dy, height, mask: &[u8], generation| {
+        let offset = [0., dy];
+        let mut records = list(offset);
+        for draw in &mut records[1..] {
+            draw.clip = [21.25, 37.25, 60., height];
+        }
+        check(&mut cache, &records, offset, mask, generation)
+    };
+    step(0., 443.5, &mask, 1);
+    for dy in [-1., 0.] {
+        let work = step(dy, 443.5, &mask, 1);
+        assert_eq!(work, ScrollWork { copied: 520 * 97, repainted: 97, bands_reused: 5 });
+    }
+    // Cut through the last visible button and its mask, inside content band 384..512.
+    assert_eq!(step(-1., 416., &mask, 1).repainted, 129 * 97);
+    assert_eq!(step(0., 416., &mask, 1).repainted, 129 * 97);
+    assert_eq!(step(-1., 416., &[255; 64], 2).repainted, AREA);
+}
+
+#[test]
 fn mask_origin_crossing_zero_and_fractional_clip_changes_are_not_hits() {
     let mut pixels = vec![0x55; STRIDE * H];
     let mut history = list([0., 0.]);

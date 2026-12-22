@@ -15,6 +15,13 @@ unread rows. It repaints changed bands and exposed strips. Fractional motion,
 effects and short history fall back to ordinary painting. A stationary edit
 still uses the original damage rectangle. No offscreen pixels survive.
 
+The cache compares clips only inside each draw's bounds in the band. A fixed
+viewport edge in the gap between rows does not change the ink. In the
+[97 × 521 inset list](../../crates/inuit-soft/tests/scroll.rs), a one-pixel
+scroll now repaints 97 pixels instead of 24,832. Cutting the clip through
+a button and its mask repaints the affected band too. A changed mask revision
+still repaints the entire target.
+
 The [release probe](../../crates/inuit/tests/scroll_pixels.rs) alternated 400
 and 412 points on a previous 320-row companion fixture with Geist at 780 × 1688 pixels. It
 checked every frame against fresh software pixels outside the timer. Five

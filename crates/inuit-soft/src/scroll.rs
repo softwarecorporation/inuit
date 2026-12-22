@@ -132,10 +132,10 @@ fn axis(a: f32, b: f32, size: f32, shift: i32, mask: bool) -> bool {
     translated(a, b) && if mask { a as i32 + shift == b as i32 } else { translated(a + size * 0.5, b + size * 0.5) }
 }
 
-// Compare only the draws that can touch this band, in paint order. Restrict
-// both the painter's conservative bounds and the pixel-centre clip to it.
+// Compare only the draws that can touch this band, in paint order. A fixed
+// viewport edge in a row gap cannot affect any pixel inside the draw bounds.
 fn draws(records: &[DrawRecord], region: Region) -> impl Iterator<Item = (&DrawRecord, Region, [f64; 4])> {
-    let (l, t, r, b) = region;
+    let (l, t, _, _) = region;
     records.iter().skip(1).filter_map(move |draw| {
         let (x, y, right, bottom) = bounds(draw, region);
         if x >= right || y >= bottom {
@@ -143,10 +143,10 @@ fn draws(records: &[DrawRecord], region: Region) -> impl Iterator<Item = (&DrawR
         }
         let [cx, cy, cw, ch] = draw.clip;
         let clip = [
-            f64::from(cx.max(l as f32)) - f64::from(l),
-            f64::from(cy.max(t as f32)) - f64::from(t),
-            f64::from((cx + cw).min(r as f32)) - f64::from(l),
-            f64::from((cy + ch).min(b as f32)) - f64::from(t),
+            f64::from(cx.max(x as f32)) - f64::from(l),
+            f64::from(cy.max(y as f32)) - f64::from(t),
+            f64::from((cx + cw).min(right as f32)) - f64::from(l),
+            f64::from((cy + ch).min(bottom as f32)) - f64::from(t),
         ];
         Some((draw, (x - l, y - t, right - l, bottom - t), clip))
     })
