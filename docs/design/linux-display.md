@@ -248,8 +248,10 @@ If negotiation or import fails, use the host copy.
   The test clicks the second action (`choose:1`) at the new scale,
   then sends Down and `a`. Sway gets its keyboard from a nested X11 output;
   the window and screen capture use only its headless Wayland output.
-  The test switches Sway to French, checks physical Ctrl+A, switches back to
-  US, then tests US international dead keys and Compose.
+  German AltGr selects a level without sending shortcut Alt or cancelling a
+  pending accent. The test checks this with dead acute and AltGr+A (`ǽ`),
+  Caps Lock with Shift, a nonprinting Neo key and physical Alt+Y. It switches
+  to French for physical Ctrl+A, then to US international for dead keys and Compose.
   The Vulkan run also checks the software reference within `inuit_gpu::TOLERANCE`
   and logs the median of nine render-through-readback calls after one warm-up.
   Mesa on CI need not use a physical GPU. Do not use that time as a hardware result.

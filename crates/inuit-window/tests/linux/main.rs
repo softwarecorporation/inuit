@@ -228,6 +228,37 @@ fn companion_pixels_and_input() {
             run("xdotool", &format!("key {keys}").split_whitespace().collect::<Vec<_>>());
             assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Text(expected.into()));
         };
+        keyboard("xkb_layout", "de");
+        // Xvfb supplies Sway's modifier mask. Use the actual right Alt key
+        // (X11 108, evdev 100), not the virtual ISO_Level3_Shift key.
+        run("setxkbmap", &["-layout", "us", "-option", "lv3:ralt_switch"]);
+        text("equal 108+a", "ǽ");
+        text("108+q", "@");
+        text("108+e", "€");
+        run("xdotool", &["key", "Caps_Lock", "y", "shift+y", "1", "Caps_Lock", "shift+108+q", "alt+y"]);
+        let modifier = |modifier, pressed| Input::Key(Key::Modifier { modifier, pressed });
+        for expected in [
+            modifier("caps-lock", true),
+            Input::Text("Z".into()),
+            modifier("shift", true),
+            Input::Text("z".into()),
+            modifier("shift", false),
+            Input::Text("1".into()),
+            modifier("caps-lock", false),
+            modifier("shift", true),
+            Input::Text("Ω".into()),
+            modifier("shift", false),
+            modifier("alt", true),
+            Input::Key(Key::Command(Chord::named("alt+y"))),
+            modifier("alt", false),
+        ] {
+            assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), expected);
+        }
+        run("setxkbmap", &["-layout", "us", "-option", ""]);
+        keyboard("xkb_variant", "neo");
+        // Neo puts a nonprinting level selector on the US backslash key.
+        text("backslash q", "x");
+        keyboard("xkb_variant", "basic");
         keyboard("xkb_layout", "fr");
         text("q", "a");
         run("xdotool", &["key", "ctrl+a"]);

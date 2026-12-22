@@ -1,6 +1,7 @@
 use crate::{Input, Key};
 use unicode_normalization::char::compose;
 
+const ISO_LEVEL3_SHIFT: u32 = 0xfe03;
 const MULTI_KEY: u32 = 0xff20;
 
 #[derive(Default)]
@@ -18,7 +19,9 @@ impl Pending {
     }
 
     pub(super) fn key(&mut self, host: &mut super::Host, code: u32, pressed: bool, mods: u32, sym: u32) {
-        if !pressed && sym == MULTI_KEY {
+        // AltGr selects a symbol level. It neither presses shortcut Alt nor
+        // consumes a pending accent, even when mapped to a printing position.
+        if sym == ISO_LEVEL3_SHIFT || (!pressed && sym == MULTI_KEY) {
             return;
         }
         // Both protocols keep physical positions for capture and shortcuts.
