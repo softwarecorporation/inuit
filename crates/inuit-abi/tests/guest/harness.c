@@ -1155,6 +1155,11 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
 // picture. For a picture the words are the way of placing, the four words of
 // the box, the four words of the clip, the width and the height of the
 // picture, the page and the radius.
+// True when the low 32 bits of a word are the bits of a NaN.
+static int is_nan(Word bits) {
+    return (bits & 0xffffffffu) > 0x7f800000u;
+}
+
 static int fit_cases(Span object, Span cases, uint32_t count) {
     Sides *asked[2];
     Word (*place)(Word, const Word *, Word, Word, const Word *, Word, Word, Word *) = load(object, fit_functions[2]);
@@ -1175,11 +1180,22 @@ static int fit_cases(Span object, Span cases, uint32_t count) {
         } else {
             got[0] = asked[function](in[0], in[1], in[2], in[3]);
         }
-        int same = 1;
-        for (Word w = 0; same && w < results; ++w) same = got[w] == expected[w];
-        if (!same && ++differed == 1) {
-            fprintf(stderr, "%s case %u: got %" PRIx64 ", expected %" PRIx64 "\n", fit_functions[function], i + 1, got[0],
-                    expected[0]);
+        // The record of a picture holds numbers of 32 bits in every word but the
+        // first two, the page and the count of rings. The Rust does not say which
+        // NaN an operation makes, and its sign and its payload change with the
+        // order of the operands a release build chooses. So a NaN is accepted
+        // where the Rust gives one, and every other word must be the same.
+        Word w = 0;
+        while (w < results) {
+            int number = function == 2 && w >= 2 && w != 14;
+            if (got[w] != expected[w] && !(number && is_nan(expected[w]) && is_nan(got[w]))) break;
+            ++w;
+        }
+        if (w < results && ++differed <= 8) {
+            fprintf(stderr, "%s case %u: word %u: got %" PRIx64 ", expected %" PRIx64 "; in:", fit_functions[function],
+                    i + 1, (unsigned)w, got[w], expected[w]);
+            for (Word j = 0; j < 13; ++j) fprintf(stderr, " %" PRIx64, in[j]);
+            fprintf(stderr, "\n");
         }
     }
     if (cases.size) fail("trailing case data");

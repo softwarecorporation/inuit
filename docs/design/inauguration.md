@@ -1500,12 +1500,31 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 `x86_64-unknown-none`. The harness reads a case of this piece in its kind 20.
 One case in ten of those drawn from the seed is read: 176,644 cases.
 
-**This comparison has not run in the code of the guest**, for the reason given
-under the class names of a style: Rosetta on this Mac hangs on every freshly
-built program for x86_64. The object builds for the guest with the installed
-compiler and with the newer one. The loop of the harness was run on this Mac
-with the library it builds for this machine and the same file of 176,644 cases,
-and finds no difference.
+In a build with no optimization all 176,644 cases run in the code of the guest
+under QEMU with no difference, so the code of Inauguration agrees with the Rust
+of that build to the last bit.
+
+**A NaN in a build with optimization.** In a release build of the test the
+Rust gives other bits in 119 of the 176,644 records. Never is the number
+another one: only the sign or the payload of a NaN changes. The first is case
+61,697, a picture shrunk to fit inside a box whose corner is the NaN
+`0xffc00000` and whose sides are the two infinities. The corner of the record
+is `rect.x + (box_width - width * by) / 2.0`, and its second operand is a NaN
+that the subtraction of two infinities makes. In a build with no optimization
+the NaN of `rect.x` comes out, `0xffc00000`, since the processor keeps the NaN
+of the first operand. The optimizer of a release build changes the order of the
+operands of a sum, and then the NaN made by the subtraction comes out,
+`0x7fc00000`. In case 67,722 the release build gives the NaN of a side of the
+box, `0xfffb2237`, and the build with no optimization gives `0x7fc00000`. So
+the Rust does not say which NaN a sum of two NaNs gives, and the answer changes
+with the build. The two builds were compared with one file of cases and one
+object of the guest; only the Rust moved.
+
+A comparison treats a word that holds a number as the same when the Rust gives
+a NaN and the port gives a NaN, and demands that every other word be the same.
+The harness does so for the thirteen words of a record of kind 20 that hold a
+number, and for the distances of kind 22. CI runs in a build with no
+optimization, where the order of the operands is as it is written.
 
 ```sh
 cargo test -p inuit-scene --test inauguration-fit -j 2 -- --nocapture
