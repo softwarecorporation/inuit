@@ -58,32 +58,76 @@ pub fn keep_whole_numbers() -> usize {
     paint().map_or(0, |held| held.kept())
 }
 
-/// Asks that the Rust of every part be called although its library is linked,
-/// so that a screen can be drawn both ways in one program and the two compared.
-/// Only a build with the feature `rust-way` can be asked: a guest has no state
-/// of its own to keep the answer in, and a build without the feature always
-/// gives the binding.
-pub fn draw_with_rust(yes: bool) {
-    #[cfg(feature = "rust-way")]
-    RUST.store(yes, core::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(feature = "rust-way"))]
-    let _ = yes;
+/// How a program draws. Only a build with the feature `rust-way` can be asked
+/// for another way than the one it was built in: a guest has no state of its
+/// own to keep the answer in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// As the program was built: through Inauguration where its library is
+    /// linked, and through the Rust elsewhere.
+    Built,
+    /// Through the Rust, although the libraries are linked.
+    Rust,
+    /// Through Inauguration everywhere its library is linked, even where the
+    /// processor computes with numbers of 32 bits.
+    Inauguration,
 }
 
-/// Whether the Rust has been asked for. It lies in a static that can be
-/// written, so it exists only where a test can ask.
 #[cfg(feature = "rust-way")]
-static RUST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+impl Way {
+    fn as_number(self) -> u8 {
+        match self {
+            Self::Built => 0,
+            Self::Rust => 1,
+            Self::Inauguration => 2,
+        }
+    }
+}
+
+/// Asks how every program that uses this crate draws from now on.
+pub fn choose(way: Way) {
+    #[cfg(feature = "rust-way")]
+    WAY.store(way.as_number(), core::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "rust-way"))]
+    let _ = way;
+}
+
+/// The way that was asked for. It lies in a static that can be written, so it
+/// exists only where a test can ask.
+#[cfg(feature = "rust-way")]
+static WAY: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// The way that was asked for: 0 as the program was built, 1 through the Rust
+/// and 2 through Inauguration everywhere.
+fn asked() -> u8 {
+    #[cfg(feature = "rust-way")]
+    return WAY.load(core::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "rust-way"))]
+    0
+}
 
 /// The binding of a library, or `None` when a test has asked that the Rust be
 /// called.
 #[inline]
 pub(crate) fn given<T>(binding: &'static T) -> Option<&'static T> {
-    #[cfg(feature = "rust-way")]
-    if RUST.load(core::sync::atomic::Ordering::Relaxed) {
-        return None;
-    }
-    Some(binding)
+    (asked() != 1).then_some(binding)
+}
+
+/// True where the processor has no instruction for a number of 32 bits, so that
+/// every one is computed in software. The guest is such a target: it is
+/// x86_64 without SSE.
+#[cfg(all(target_arch = "x86_64", not(target_feature = "sse2")))]
+const SOFTWARE_NUMBERS: bool = true;
+#[cfg(not(all(target_arch = "x86_64", not(target_feature = "sse2"))))]
+const SOFTWARE_NUMBERS: bool = false;
+
+/// Whether the painter draws through `inaug/paint.in` where the build has
+/// linked it. It does where numbers are computed in software, as in the guest,
+/// where Inauguration costs no more than the Rust. Where the processor computes
+/// with numbers of 32 bits the Rust is many times faster, and there the painter
+/// draws through the Rust, until Inauguration computes with such numbers.
+pub fn painter_through_inauguration() -> bool {
+    SOFTWARE_NUMBERS || asked() == 2
 }
 
 /// Copies `text` into the first words of `room`, and gives where it lies and

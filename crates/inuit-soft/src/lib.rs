@@ -76,21 +76,30 @@ pub fn coverage(d: f32) -> u32 {
     }
 }
 
+/// The binding through which the painter draws, when it draws through
+/// Inauguration on this target.
+fn drawing() -> Option<&'static inuit_inaug::Paint> {
+    inuit_inaug::paint().filter(|_| inuit_inaug::painter_through_inauguration())
+}
+
 /// The distance of a point from the edge of a rounded rectangle, through
-/// Inauguration when the build has linked `inaug/paint.in` and through the
-/// Rust otherwise. The Rust functions above stay as they are, as the measure
-/// of the part written in Inauguration, so the painter calls these.
+/// Inauguration where numbers are computed in software and its library is
+/// linked, and through the Rust elsewhere. The Rust functions above stay as
+/// they are, as the measure of the part written in Inauguration, so the painter
+/// calls these. On a processor with numbers of 32 bits the Rust is many times
+/// faster.
 fn distance_through(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> f32 {
-    match inuit_inaug::paint() {
+    match drawing() {
         Some(inaug) => inaug.distance_of(px, py, rect, radii),
         None => distance(px, py, rect, radii),
     }
 }
 
 /// The coverage of a pixel at a distance from an edge, through Inauguration
-/// when the build has linked `inaug/paint.in` and through the Rust otherwise.
+/// where numbers are computed in software and its library is linked, and
+/// through the Rust elsewhere.
 fn coverage_through(d: f32) -> u32 {
-    match inuit_inaug::paint() {
+    match drawing() {
         Some(inaug) => inaug.coverage_of(d),
         None => coverage(d),
     }
