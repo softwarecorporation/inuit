@@ -273,6 +273,18 @@ the last four layouts of its text for different rooms, so a text is measured
 twice. The stage `layout` fell from 220 to 38 microseconds and `frame` from
 230 to 51. A whole frame of a host, read to records, fell from 248 to 64.
 
+**A host keeps the shaping and the lines of its texts.** Shaping a text, which
+the layout of a bidirectional line needs, cost more than everything else
+around it: the stage `layout` rose to 211 µs for the companion screen and to
+12.4 ms for a list of 320 rows. A host now keeps the shaping of each text and
+the lines it was broken into for each room it was measured at, so that a text
+measured again is only copied. A measurement of a stack no longer places its
+children, and the layout engine lends a node instead of copying it. Timed by a
+profiler of a whole frame without Metal, at the shortest, with a load average
+of 24 before and of 320 after these changes, a frame of the companion screen
+fell from 240 to 46 µs, of 20 rows from 739 to 117 µs, of 80 rows from 2.5 to
+0.41 ms and of 320 rows from 13.2 to 1.6 ms.
+
 **Metal clears to the colour of the page.** The first record of a screen is
 usually a plain rectangle over the whole target. The target is now cleared to
 its colour and the record is not drawn. The graphics processor's time for a
