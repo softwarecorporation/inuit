@@ -77,7 +77,8 @@ fn main() {
                             None
                         }
                         _ => Some(inuit_soft::repaint(
-                            (i != 0).then_some(previous.as_slice()),
+                            (i != 0 && marks == source.marks && marks.len() == source.masks.len()
+                                && !marks.contains(&0)).then_some(previous.as_slice()),
                             source.records,
                             &(source.masks, source.pictures),
                             &mut inuit_soft::Target {

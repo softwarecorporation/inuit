@@ -178,13 +178,15 @@ pub fn paint_with_scratch(records: &[DrawRecord], pages: &impl PageSource, targe
 type Region = (i32, i32, i32, i32);
 
 /// Repaint without scratch. Scenes needing blur leave the target untouched.
+/// The mask stability requirement of [`repaint_with_scratch`] also applies here.
 pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>) -> u64 {
     repaint_with_scratch(previous, records, pages, target, &mut []).unwrap_or(0)
 }
 
-/// Reconstruct a frame over zero. `previous` must describe the current
-/// pixels with stable mask page numbers. Picture contents can change even
-/// when their records don't, so always include those in the damage.
+/// Reconstruct a frame over zero. `previous` must describe the current pixels.
+/// Equal blits must sample the same mask bytes. Pass `None` if a page was
+/// replaced under the same number and its samples may have changed.
+/// Pictures always contribute damage, even when their records match.
 /// A change to the shared effect and clip table invalidates the whole frame.
 /// Returns the number of pixels in the region replayed.
 pub fn repaint_with_scratch(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>, scratch: &mut [u8]) -> Result<u64, Full> {

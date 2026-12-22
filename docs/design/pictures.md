@@ -67,7 +67,11 @@ data-driven scroll, not wheel-event latency. The probe checks every output
 against fresh software outside the timer, exactly on CPU and within four
 levels per colour channel on Metal.
 
-Software here calls `inuit_soft::repaint` on retained pixels. It compares
+Software here calls `inuit_soft::repaint` on retained pixels. The probe
+reuses the previous records only when every mask has an unchanged nonzero
+page mark. A replacement mask can change the ink without changing the blit.
+The guest instead invalidates only the old frame-local path blits, keeping
+its stable glyph slots. The software painter compares
 records by index, so an added glyph shifts later records. The guest and
 Metal first match the identical tail. Replay counts mean records whose
 clipped bounds intersect damage, not records scanned or GPU draw calls.
