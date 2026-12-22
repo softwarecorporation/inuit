@@ -246,7 +246,8 @@ def check(image, flat, manifest, compiler, out_dir):
     table = b"".join(struct.pack("<Qq", offset - start, addend) for offset, addend in sorted(fixups))
     description = {
         "format": "inuit payload 1",
-        "scene": {"plain": 1, "with_effects": 2, "with_clips": 3, "with_groups": 4, "record_bytes": 64,
+        "scene": {"plain": 1, "with_effects": 2, "with_clips": 3, "with_groups": 4, "with_transforms": 5,
+                  "transformed": 2, "record_bytes": 64,
                   "begin_group": 7, "end_group": 8, "isolated": 1, "group_depth": 8,
                   "blur_radius_limit": 64, "blur_tile": 64, "blur_box_pairs": 3,
                   "clip_table_suffix": 6, "rounded_clip": 1, "clip_index_shift": 8,

@@ -152,6 +152,10 @@ fn controls<'a>(
             return None;
         }
         let placed = layout.nodes.get(id as usize)?;
+        if inuit_scene::transformed(screen, id as usize) {
+            let rect = inuit_scene::projected_rect(screen, layout, id as usize, placed.rect);
+            return Some((id, node, rect));
+        }
         let rect = placed
             .rect
             .intersect(placed.clip.unwrap_or(viewport))

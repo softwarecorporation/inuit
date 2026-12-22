@@ -197,7 +197,8 @@ impl Fields {
             }
         }
         let Some((_, stops)) = frame.input_stops.iter().find(|(id, _)| *id == index) else { return changed };
-        let x = x - frame.layout.nodes[index as usize].text_origin.0;
+        let Some(map) = inuit_scene::mapping(&frame.screen, &frame.layout, index as usize) else { return changed };
+        let x = map.point(x, y)[0] - frame.layout.nodes[index as usize].text_origin.0;
         // A tap on the field's padding only focuses it.
         if x < 0. || stops.iter().all(|stop| stop.x < x) { return changed; }
         if let Some(field) = &mut self.focused
