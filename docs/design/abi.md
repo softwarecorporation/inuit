@@ -421,6 +421,17 @@ controls` (controls, scene and keycap fixtures) and `20480 22 controls`
 passed. Both overflowed at 16,384. These are requested thread stack sizes,
 not exact high-water marks: the system rounds allocations to pages.
 
+Measured again on 2026-12-22, on arm64 macOS with rustc 1.98.1 and in a release
+build of `5dd01cf`, the least requested stack that drew and exported the
+controls, the scene fixture and the keycap was 20,480 bytes, and for a screen
+nested 22 levels deep it was 36,864 bytes. In the tree that draws through
+Inauguration, with its library linked, the same screens needed 20,480 and
+57,344 bytes: the frame of the function of the layout that places a node grows
+from 1,376 to 1,792 bytes, because it calls other code where it computed
+before. A guest that draws with the Rust lends at least 36,864 bytes for such
+a screen, and one that draws through Inauguration 57,344. Nothing has been
+measured in a guest.
+
 ## Working memory
 
 The working memory holds the tree, the layout, the records, the glyph masks

@@ -127,10 +127,10 @@ same to `inauguration.json` in the folder of the build:
 - `INUIT_INAUGURATION` is `off`. A machine that has the compiler can so be
   shown to build as one that has it not.
 - The compiler is not found. The message says how to install it.
-- The compiler has no static library for the target. With `in 0.9.322` it has
-  one for `aarch64-apple-darwin` and for targets of ELF, such as
-  `x86_64-unknown-none` and `x86_64-unknown-linux-gnu`, and for none of iOS,
-  of Mac Catalyst, of Android or of Windows.
+- The compiler has no static library for the target. With the releases `0.9.322`
+  and `f771dbe2` it has one for `aarch64-apple-darwin` and for targets of ELF,
+  such as `x86_64-unknown-none` and `x86_64-unknown-linux-gnu`, and for none of
+  iOS, of Mac Catalyst, of Android or of Windows.
 
 A file is also left out on its own when the compiler cannot build it. The
 message names it and gives the compiler's reason.
@@ -140,16 +140,19 @@ writes one relocatable object under the name of the library, and the build
 puts that object into an archive in the format of GNU, with a table of its
 symbols. A linker reads it as a library, and the payload can hold it.
 
-A file that uses the type `f32` needs a compiler that has it. Inauguration
-`0.9.322` has it not; the first that has it is the revision `0ed6b598` on the
-branch `inuit-compiler-f32-c-abi` of Inauguration. A compiler that cannot read
-the type passes such a file over, with a message, and compiles the others. So
-[`inaug/math.in`](../../inaug/math.in) is built only where that compiler, or a
-later one, is on the PATH. Its functions are called with numbers of 32 bits,
-which needs the revision `cdfa540f` on the same branch, the first that passes
-such a number to and from C in a register of floats. Whether a file uses the
-type is read from its code and not from its comments, so that a file which
-only speaks of it in a comment is built with the installed compiler.
+A file that uses the type `f32` needs a compiler that has it. The release
+`0.9.322` of Inauguration has it not: the first that has it is the revision
+`0ed6b598` on the branch `inuit-compiler-f32-c-abi` of Inauguration, and the
+revision `f771dbe2` on its `main` has it too. A compiler that cannot read the
+type passes such a file over, with a message, and compiles the others. So
+[`inaug/math.in`](../../inaug/math.in) is built only where such a compiler is
+found. Its functions are called with numbers of 32 bits, which needs the
+revision `cdfa540f` or a later one, the first that passes such a number to and
+from C in a register of floats. A compiler is told apart by its revision and
+not by the number it gives of itself: the compiler installed on this Mac is
+`f771dbe2` and still says `0.9.322`. Whether a file uses the type is read from
+its code and not from its comments, so that a file which only speaks of it in
+a comment is built with every compiler.
 
 The crate [`inuit-inaug`](../../crates/inuit-inaug/src/lib.rs) binds the
 libraries to Rust. Each file of `inaug/` is one library, and its binding is a
@@ -1562,6 +1565,72 @@ cargo test -p inuit-abi --test inauguration-paint-guest -j 2 -- --nocapture
 cargo run --release -p inuit --example bench
 ```
 
+### Inuit draws through the parts that pass in both places
+
+Five parts are written with whole numbers alone and pass in the code of the
+guest. When the build has linked their library, Inuit calls each of them where
+it called the Rust:
+
+- `inuit-core` reads a leading, a border and a radius through
+  `inaug/style.in`, and `inuit-layout` reads the gaps of a stack through it.
+- `inuit-layout` uses the nine small helpers of `inaug/layout.in`.
+- `inuit-scene` places a picture and counts the rings of a border through
+  `inaug/fit.in`.
+- `inuit-soft` draws the edge of a rounded rectangle through `inaug/paint.in`
+  where numbers are computed in software, which is the guest.
+- The arithmetic in software, `inaug/soft.in`, is called by the four others.
+
+The Rust of every part stays where it is. It is the measure of the comparison
+of that part, and it is called when the build has linked nothing.
+
+**How the build decides.** [How it is built and checked](#how-it-is-built-and-checked)
+says it. In three cases nothing is linked and the Rust is called:
+`INUIT_INAUGURATION` is `off`, the compiler is not found, or it has no static
+library for the target. The build says which way it built. The simulator of
+iOS, a device with iOS and Android are such targets today: for them the
+compiler answers `native-target-not-implemented`, so Inuit draws with the Rust
+there, as it does on a machine without the compiler.
+
+**How a class is lent.** A reader of `inaug/style.in` reads a byte through the
+word of eight bytes that holds it. So the binding copies a class into words of
+its own before it lends it, and nothing beyond them is read.
+
+**Pictures.** [`crates/inuit/tests/drawn_both_ways.rs`](../../crates/inuit/tests/drawn_both_ways.rs)
+draws every screen under `examples/` twice in one program: once through
+Inauguration everywhere, which a test can ask for although this processor
+computes with numbers of 32 bits, and once through the Rust. The records, as
+sixteen words each, and every pixel of the software path are the same. On a
+Mac with a graphics device that has Metal, every pixel of Metal is the same
+too. The wave of `examples/emoji` is the picture committed beside it, both
+ways. Without the libraries the test prints one line and passes.
+
+**The payload.** `scripts/inuit-payload.sh` builds the payload for the guest
+from the same code. The build of `inuit-inaug` compiles the files of `inaug/`
+for `x86_64-unknown-none`, where the compiler writes one relocatable object
+under the name of each library. The build puts each object into an archive
+with a table of its symbols, which is what the linker of cargo reads. The
+manifest of the payload says which files of `inaug/` it holds, and
+`scripts/inuit_payload.py` fails when a function of one of them is not in the
+image, or when the image holds a function with a hyphen in its name and the
+build says it linked none. The rules of the payload hold with that code: no
+symbol from outside, no byte written at run, and no relocation that names a
+symbol, because the compiler writes none in these objects.
+
+**Continuous integration.** The workflow in `.github/workflows/ci.yml` installs
+the compiler before it builds, so that CI tests the path through Inauguration.
+The release `v0.9.322` of Inauguration has a binary for Linux on x86_64 and
+for macOS on ARM64. A host of another kind, and Windows, which has no binary
+and whose target the compiler has no static library for, builds with the Rust
+and says so.
+
+**Building Inuit from source.** A machine
+without the compiler builds Inuit as before, with the Rust. A machine that has
+the compiler builds the code of `inaug/` for its target and draws through it
+where the target has a static library. `INUIT_INAUGURATION=off` makes such a
+machine build with the Rust. Nothing in the result depends on the way: the
+comparisons above find every number, every record and every pixel the same,
+and a screen that the two ways refuse is refused for the same reason.
+
 ### What Inauguration could not do
 
 **For the Mac it cannot load or store one byte.** These two functions are the
@@ -1921,8 +1990,10 @@ guest. So are the small helpers of the layout that work on numbers alone, with
 the reader of a gap and the gaps of a stack, the placing of a picture in its
 box, which divides, and the distance and the coverage of the painter in
 software. With the newer compiler all of them pass in both, as
-[above](#what-a-newer-compiler-gives). Their Rust stays until the check
-has passed in the guest itself.
+[above](#what-a-newer-compiler-gives), and Inuit draws through these five,
+as [Inuit draws through the parts that pass in both
+places](#inuit-draws-through-the-parts-that-pass-in-both-places) says. The
+Rust of every other part stays until its check has passed in the guest.
 
 ## How a step is checked
 
@@ -1935,6 +2006,9 @@ part has passed:
   is this check for the editing of a field.
 - **Pictures.** A screen drawn through the new part is compared pixel by pixel
   with the screen drawn through the Rust.
+  [`crates/inuit/tests/drawn_both_ways.rs`](../../crates/inuit/tests/drawn_both_ways.rs)
+  does this for every screen under `examples/`, through Inauguration and
+  through the Rust.
 - **Host and guest.** A desktop host draws the same screen, and Space runs
   the same payload in its guest.
 
