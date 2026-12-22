@@ -423,7 +423,7 @@ pub unsafe extern "C" fn inuit_render(request: *const RenderRequest, report: *mu
     let (Some(request), Some(report)) = (unsafe { request.as_ref() }, unsafe { report.as_mut() }) else {
         return INVALID;
     };
-    *report = RenderReport { code: OK, node: 0, needed: 0, records: 0, warnings: 0 };
+    *report = RenderReport { code: INVALID, node: 0, needed: 0, records: 0, warnings: 0 };
     // The size is read before any count is made from it.
     let Some((width, _)) = size_of(request) else { return INVALID };
     let stride = request.stride as usize;

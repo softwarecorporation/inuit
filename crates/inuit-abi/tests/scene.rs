@@ -697,3 +697,17 @@ fn reserved_parameter_words_are_checked_before_replay() {
         }
     }
 }
+
+#[test]
+fn invalid_dimensions_and_stride_set_the_report_code() {
+    let mut fixture = Fixture::new(512 * 1024);
+    for (width, stride) in [(0., 640), (160., 639)] {
+        let mut request = fixture.request();
+        request.width = width;
+        request.stride = stride;
+        let mut report = RenderReport { code: OK, node: 0, needed: 0, records: 0, warnings: 0 };
+        // SAFETY: these invalid dimensions only reduce the buffers required.
+        assert_eq!(unsafe { inuit_render(&request, &mut report) }, INVALID);
+        assert_eq!(report.code, INVALID);
+    }
+}
