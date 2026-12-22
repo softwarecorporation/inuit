@@ -22,6 +22,7 @@ use inuit_scene::{op, same_effects, split_effects, DrawRecord, Map};
 use inuit_text::{MaskPage, RgbaPage};
 
 mod blur;
+mod occlusion;
 mod scroll;
 pub use scroll::{ScrollCache, ScrollWork};
 
@@ -310,21 +311,27 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                     }
                 }
             }
-            op::RECT => paint_rect(record, effects, clip, target, alpha(record.color) == 255, |_, _| record.color),
-            op::EFFECT => {
-                let Some(slot) = effects.get(record.color as usize) else { continue };
-                match slot.color {
-                    inuit_scene::LINEAR_GRADIENT | inuit_scene::RADIAL_GRADIENT => {
-                        let opaque = alpha(slot.clip[0].to_bits() & slot.clip[1].to_bits()) == 255;
-                        paint_rect(record, effects, clip, target, opaque, gradient(slot));
+            operation => {
+                // Only unmapped siblings share pixel coordinates with the clip.
+                let later = if target.map.is_none() { rest } else { &[] };
+                occlusion::visible(record, later, clip, |clip| match operation {
+                    op::RECT => paint_rect(record, effects, clip, target, alpha(record.color) == 255, |_, _| record.color),
+                    op::EFFECT => {
+                        let Some(slot) = effects.get(record.color as usize) else { return };
+                        match slot.color {
+                            inuit_scene::LINEAR_GRADIENT | inuit_scene::RADIAL_GRADIENT => {
+                                let opaque = alpha(slot.clip[0].to_bits() & slot.clip[1].to_bits()) == 255;
+                                paint_rect(record, effects, clip, target, opaque, gradient(slot));
+                            }
+                            inuit_scene::SHADOW => paint_shadow(record, effects, slot, clip, target),
+                            _ => {}
+                        }
                     }
-                    inuit_scene::SHADOW => paint_shadow(record, effects, slot, clip, target),
+                    op::BLIT => paint_blit(record, effects, pages, clip, target),
+                    op::IMAGE => paint_image(record, effects, pages, clip, target),
                     _ => {}
-                }
+                });
             }
-            op::BLIT => paint_blit(record, effects, pages, clip, target),
-            op::IMAGE => paint_image(record, effects, pages, clip, target),
-            _ => {}
         }
     }
 }

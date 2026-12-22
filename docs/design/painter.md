@@ -62,13 +62,15 @@ Of what remains on the companion screen, the full-screen background takes about
 116 microseconds, which is the time of writing its five megabytes. The rest is
 the rounded cards and the glyphs.
 
-## What is not done
+## Partial covers
 
-- A record that a later opaque rectangle covers completely is still painted.
-  The panel draws two full-screen backgrounds in a row, and the first cannot be
-  seen.
-- The distance of a pixel that an edge cuts is still computed with a square
-  root in software.
+After [whole draws are removed](architecture.md#draws-hidden-by-a-solid-fill),
+the software painter checks up to eight later siblings for one opaque,
+square, borderless fill. It paints up to four strips around the fully covered
+pixels, keeping the original sampling coordinates and fractional edges.
+It skips the search below 256 square pixels, under a transform or across a
+group boundary. [Pixel comparisons](../../crates/inuit-soft/tests/occlusion.rs)
+cover translucent ink, blur and images. Cut edges still use a square root.
 
 ## The two painters agree
 
