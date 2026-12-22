@@ -970,7 +970,11 @@ it needs.
    share the room left over, or takes the size of its content. A child that
    grows is measured after the other children and fills the room they leave:
    a `flex-1` button before a `Deny` button leaves `Deny` the width of its
-   label. A size the
+   label. When a growing child reaches its maximum width in a row or height
+   in a column, the other growing children share the remaining room by their
+   grow factors. Margins and gaps keep their sizes. If every child reaches
+   its maximum, justification positions the group in the remaining room.
+   A size the
    caller only limits is not filled: a stack that is limited is as large as its
    content unless it asks for all the room, as `w-full` does, and a stretched
    child fills the stack only where the stack's own size is fixed. A button

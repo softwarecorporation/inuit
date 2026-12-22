@@ -302,6 +302,12 @@ zstack w-[336px] h-[208px] overflow-hidden
 [Overlay.inui](examples/overlay/Overlay.inui) puts both controls in a scrolling page.
 Run `inuit render examples/overlay/Overlay.inui --context examples/overlay/context.json --width 384 --height 288 --scale 1 --snap overlay.png`.
 
+## Growing children
+
+When a child reaches its maximum width in a row or maximum height in a
+column, the other growing children divide the remaining room by grow factor.
+The gap and each child's margins stay the same.
+
 ## Wrapping rows
 
 Use `flex flex-row flex-wrap` to move children to a new line when they run

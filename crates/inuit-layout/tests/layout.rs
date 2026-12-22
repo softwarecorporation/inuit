@@ -20,6 +20,61 @@ fn laid(ir: &str, context: &str, width: f32, height: f32) -> Laid {
     (screen, layout)
 }
 
+fn capped_pair(axis: &str) {
+    let (size, max, before, after) = if axis == "row" {
+        ("width", "maxWidth", "marginLeft", "marginRight")
+    } else {
+        ("height", "maxHeight", "marginTop", "marginBottom")
+    };
+    let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"{axis}","spacing":10,
+        "children":[
+          {{"kind":"spacer","style":{{"{size}":20,"flexGrow":1,"{max}":50,"{before}":3,"{after}":7}}}},
+          {{"kind":"spacer","style":{{"{size}":20,"flexGrow":1,"{before}":4,"{after}":6}}}}
+        ]}}]}}"#);
+    let (_, layout) = laid(&ir, "{}", 200., 200.);
+    let along = |i: usize| {
+        let r = layout.nodes[i].rect;
+        if axis == "row" { (r.x, r.w) } else { (r.y, r.h) }
+    };
+    assert_eq!((along(2), along(3)), ((3., 50.), (74., 120.)));
+    assert!(layout.warnings.is_empty());
+}
+
+#[test]
+fn row_redistributes_capped_growth() {
+    capped_pair("row");
+}
+
+#[test]
+fn column_redistributes_capped_growth() {
+    capped_pair("column");
+}
+
+#[test]
+fn growth_freezes_in_rounds_then_shares_by_factor() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"row","children":[
+        {"kind":"spacer","style":{"width":10,"flexGrow":1,"maxWidth":20}},
+        {"kind":"spacer","style":{"width":10,"flexGrow":1,"maxWidth":42}},
+        {"kind":"spacer","style":{"width":10,"flexGrow":2}},
+        {"kind":"spacer","style":{"width":10,"flexGrow":1}},
+        {"kind":"stack","axis":"column","style":{"width":15}}
+    ]}]}"#;
+    // Of 150 spare pixels the first child takes 10. The second now
+    // reaches its cap at 32. The remaining 108 split 72:36.
+    let (_, layout) = laid(ir, "{}", 205., 40.);
+    assert_eq!([2, 3, 4, 5, 6].map(|i| layout.nodes[i].rect.w), [20., 42., 82., 46., 15.]);
+}
+
+#[test]
+fn justification_gets_the_room_no_child_can_take() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"row","spacing":10,"justifyContent":"center","children":[
+        {"kind":"spacer","style":{"width":10,"flexGrow":1,"maxWidth":10}},
+        {"kind":"spacer","style":{"width":10,"flexGrow":1,"maxWidth":40}}
+    ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 200., 40.);
+    assert_eq!([2, 3].map(|i| layout.nodes[i].rect.x), [70., 90.]);
+}
+
 #[test]
 fn grid_reserves_later_cells_before_placing_rows_and_auto_spans() {
     let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",

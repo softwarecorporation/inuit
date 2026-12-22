@@ -692,6 +692,31 @@ struct Child {
     cross: Constraint,
 }
 
+/// Freeze only the children that reach their maximum this round. The other
+/// bases stay unchanged until their final shares are known.
+fn grow_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut left: f32) {
+    while left > 0.0 {
+        let total: f64 = limits.iter().map(|&(_, grow)| f64::from(grow)).sum();
+        if total == 0.0 { return; }
+        let fraction = f64::from(left) / total;
+        let mut frozen = false;
+        for (child, (max, grow)) in plan.iter_mut().zip(limits.iter_mut()) {
+            if *grow > 0.0 && fraction * f64::from(*grow) >= f64::from(*max - child.main) {
+                left -= *max - child.main;
+                child.main = *max;
+                *grow = 0.0;
+                frozen = true;
+            }
+        }
+        if !frozen {
+            for (child, &(_, grow)) in plan.iter_mut().zip(limits.iter()) {
+                child.main += (fraction * f64::from(grow)) as f32;
+            }
+            return;
+        }
+    }
+}
+
 /// Freeze children at their minima and divide the remaining shortage again.
 /// Until a child freezes, its main size is still its original basis. Multiply
 /// in f64 so even a large finite factor times a size stays finite.
@@ -1600,6 +1625,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         });
         let mut used = 0.0f32;
         let mut growing = 0.0f32;
+        let mut capped = false;
         // True when a child could not fit in the room that was left for it
         // without breaking a word, so the row continues on a new line for it.
         let mut continues = false;
@@ -1660,6 +1686,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 }
             };
             let grow = if child.style.flex_grow > 0.0 { child.style.flex_grow } else { 0.0 };
+            if grow > 0.0 {
+                let max = if row { child.style.max_width } else { child.style.max_height };
+                capped |= max.is_finite();
+            }
             if let Some(slot) = plan.get_mut(position) {
                 *slot = Child { index: child_index, main, cross };
             }
@@ -1683,7 +1713,16 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // A child that grows shares out the room that is left.
         if let Some(room) = inner_main {
             let left = room - used - main_gap * gaps_through(count);
-            if left > 0.0 && growing > 0.0 {
+            if left > 0.0 && capped {
+                // Borrow the second pass's storage. Neither margins nor gaps
+                // participate in the distribution.
+                for (child, slot) in plan.iter().zip(sizes.iter_mut()) {
+                    let Some(n) = self.node(child.index) else { continue };
+                    let max = if row { n.style.max_width } else { n.style.max_height };
+                    *slot = (max.max(child.main), n.style.flex_grow.max(0.0));
+                }
+                grow_children(plan, sizes, left);
+            } else if left > 0.0 && growing > 0.0 {
                 for child in plan.iter_mut() {
                     if let Some(n) = self.node(child.index).filter(|n| n.style.flex_grow > 0.0) {
                         child.main += left * n.style.flex_grow / growing;
