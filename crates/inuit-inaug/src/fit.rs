@@ -1,7 +1,5 @@
 //! The binding of `inaug/layout/fit.in`, the way a picture is placed in its box and the
-//! count of the rings of a border. That file imports `inaug/layout/layout.in`, which
-//! imports `inaug/layout/style.in`, so the library holds every file written with whole
-//! numbers alone.
+//! count of the rings of a border. Dimensions cross the binding as `f32` bits.
 
 /// Gives how many rings a box draws for its border, from the bits of its four
 /// widths: the top, the right, the bottom and the left.

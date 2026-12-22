@@ -1646,11 +1646,9 @@ fits. `ring_count` and `even` say how many rings a border of four widths draws.
 They are written again in [`inaug/layout/fit.in`](../../inaug/layout/fit.in), bound by
 [`fit.rs`](../../crates/inuit-inaug/src/fit.rs) and compared with the Rust by
 [`inauguration-fit.rs`](../../crates/inuit-scene/tests/inauguration-fit.rs).
-`place` divides, multiplies and compares lengths, which it does with the
-arithmetic in software. The file imports `inaug/layout/layout.in` and through it every
-other file written with whole numbers alone, so its library holds them all and
-every test written with whole numbers links it. A guest can run it. Inuit still
-places its pictures with the Rust.
+`place` uses `f32` arithmetic to centre the crop for `cover` or the image
+for `contain`. Stretching needs no scale calculation. The binding copies
+untouched fields as words to preserve their exact bits on host and guest.
 
 | Function in `inaug/layout/fit.in` | Takes | Gives |
 | --- | --- | --- |
@@ -1676,12 +1674,9 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 `x86_64-unknown-none`. The harness reads a case of this piece in its kind 20.
 One case in ten of those drawn from the seed is read: 176,644 cases.
 
-**This comparison has not run in the code of the guest**, for the reason given
-under the class names of a style: Rosetta on this Mac hangs on every freshly
-built program for x86_64. The object builds for the guest with the installed
-compiler and with the newer one. The loop of the harness was run on this Mac
-with the library it builds for this machine and the same file of 176,644 cases,
-and finds no difference.
+On Apple silicon, `INUIT_GUEST_ARCH=1` ran all 176,644 cases through
+Rosetta with no differences. Set `INUIT_INAUGURATION=required` to make
+missing native libraries fail the build.
 
 ```sh
 cargo test -p inuit-scene --test inauguration-fit -j 2 -- --nocapture

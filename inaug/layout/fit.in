@@ -1,53 +1,7 @@
 import "./layout.in";
 
-// The way a picture is placed in its box, and the count of the rings of a
-// border, written in Inauguration.
-//
-// These are `place`, `ring_count` and `even` in crates/inuit-scene/src/lib.rs,
-// written again in Inauguration so that Rust can call them through C and compare
-// every word they write. A length is a number of 32 bits, which comes and goes
-// as its bits. The arithmetic is that of `inaug/layout/soft.in`, which this file
-// imports through `inaug/layout/layout.in` and `inaug/layout/style.in`, so everything here
-// is a whole number and a guest can run it. The library of this file holds
-// every file of `inaug/` that is written with whole numbers alone.
-//
-// A rectangle is four words: the bits of its corner and of its size. A record
-// of the scene is sixteen words, as `inaug/scene/hidden.in` lists them. A way of
-// placing comes as 0 when the picture is stretched to the box, 1 when it is
-// enlarged until the box is covered and 2 when it is shrunk until it fits.
-// Nothing is allocated.
-
-// True when two numbers are equal, as `==` is in the Rust: two zeros of either
-// sign are equal, and a number that is not a number is equal to nothing.
-fn fit-same(left: Int, right: Int) -> Int {
-  if soft-is-nan(left) == 1 {
-    return 0;
-  }
-  if soft-is-nan(right) == 1 {
-    return 0;
-  }
-  if left == right {
-    return 1;
-  }
-  if soft-is-zero(left) == 1 && soft-is-zero(right) == 1 {
-    return 1;
-  }
-  return 0;
-}
-
-// True when the number is above zero, as `> 0.0` is in the Rust.
-fn fit-above-zero(bits: Int) -> Int {
-  if soft-is-nan(bits) == 1 {
-    return 0;
-  }
-  if (bits & 0x80000000) != 0 {
-    return 0;
-  }
-  if soft-is-zero(bits) == 1 {
-    return 0;
-  }
-  return 1;
-}
+// The host and guest lend the same rectangle and draw-record words. Keep
+// unmodified fields as words so even their original NaN bits survive a copy.
 
 // Gives how many rings a box draws for its border: 1 when the four widths are
 // the same, and otherwise how many of them are above zero. The widths come as
@@ -57,16 +11,16 @@ fn inuit-scene-ring-count(top: Int, right: Int, bottom: Int, left: Int) -> Int {
     return 1;
   }
   let count = 0;
-  if fit-above-zero(top) == 1 {
+  if f32_from_bits(top) > 0.0 {
     count = count + 1;
   }
-  if fit-above-zero(right) == 1 {
+  if f32_from_bits(right) > 0.0 {
     count = count + 1;
   }
-  if fit-above-zero(bottom) == 1 {
+  if f32_from_bits(bottom) > 0.0 {
     count = count + 1;
   }
-  if fit-above-zero(left) == 1 {
+  if f32_from_bits(left) > 0.0 {
     count = count + 1;
   }
   return count;
@@ -75,7 +29,8 @@ fn inuit-scene-ring-count(top: Int, right: Int, bottom: Int, left: Int) -> Int {
 // True when the four widths of a border are the same: 1 when they are and 0
 // when they are not.
 fn inuit-scene-even(top: Int, right: Int, bottom: Int, left: Int) -> Int {
-  if fit-same(top, right) == 1 && fit-same(top, bottom) == 1 && fit-same(top, left) == 1 {
+  let width = f32_from_bits(top);
+  if width == f32_from_bits(right) && width == f32_from_bits(bottom) && width == f32_from_bits(left) {
     return 1;
   }
   return 0;
@@ -84,52 +39,44 @@ fn inuit-scene-even(top: Int, right: Int, bottom: Int, left: Int) -> Int {
 // Puts a picture of `width` by `height` pixels into a box, the way `fit` says,
 // and writes the record it draws to the sixteen words at `out`. The box is the
 // rectangle at `rect` and the record is confined to the rectangle at `clip`,
-// four words each. Writes 1 to the word that says what the record draws, 0 to
+// four words each. Writes 3 to the word that says what the record draws, 0 to
 // the word of its colour, the box or the part of it to `out[2]` to `out[5]`,
 // the clip to `out[6]` to `out[9]`, the part of the picture to `out[10]` to
 // `out[13]`, the page to `out[14]` and the corner radius to `out[15]`. Returns 1.
 fn inuit-scene-place(fit: Int, rect: Int, width: Int, height: Int, clip: Int, page: Int, radius: Int, out: Int) -> Int {
-  let box-width = rect[2];
-  let box-height = rect[3];
-  let across = inuit-soft-over(box-width, width);
-  let down = inuit-soft-over(box-height, height);
   let into-x = rect[0];
   let into-y = rect[1];
-  let into-width = box-width;
-  let into-height = box-height;
+  let into-width = rect[2];
+  let into-height = rect[3];
+  let box-width = f32_from_bits(into-width);
+  let box-height = f32_from_bits(into-height);
+  let image-width = f32_from_bits(width);
+  let image-height = f32_from_bits(height);
   let from-x = 0;
   let from-y = 0;
   let from-width = width;
   let from-height = height;
   // Enlarged until the box is covered; the middle of the picture is kept.
   if fit == 1 {
-    let by = inuit-soft-larger(across, down);
-    let part-width = inuit-soft-over(box-width, by);
-    let part-height = inuit-soft-over(box-height, by);
-    let beyond-width = inuit-soft-take(width, part-width);
-    let beyond-height = inuit-soft-take(height, part-height);
-    from-x = inuit-soft-over(beyond-width, 0x40000000);
-    from-y = inuit-soft-over(beyond-height, 0x40000000);
-    from-width = part-width;
-    from-height = part-height;
+    let by = (box-width / image-width).max(box-height / image-height);
+    let part-width = box-width / by;
+    let part-height = box-height / by;
+    from-x = ((image-width - part-width) / 2.0).to_bits();
+    from-y = ((image-height - part-height) / 2.0).to_bits();
+    from-width = part-width.to_bits();
+    from-height = part-height.to_bits();
   } else if fit == 2 {
     // Shrunk until it fits, and centred in the box.
-    let by = inuit-soft-smaller(across, down);
-    let shown-width = inuit-soft-times(width, by);
-    let shown-height = inuit-soft-times(height, by);
-    let spare-width = inuit-soft-take(box-width, shown-width);
-    let spare-height = inuit-soft-take(box-height, shown-height);
-    let moved-width = inuit-soft-over(spare-width, 0x40000000);
-    let moved-height = inuit-soft-over(spare-height, 0x40000000);
-    into-x = inuit-soft-add(rect[0], moved-width);
-    into-y = inuit-soft-add(rect[1], moved-height);
-    into-width = shown-width;
-    into-height = shown-height;
+    let by = (box-width / image-width).min(box-height / image-height);
+    let shown-width = image-width * by;
+    let shown-height = image-height * by;
+    into-x = (f32_from_bits(into-x) + (box-width - shown-width) / 2.0).to_bits();
+    into-y = (f32_from_bits(into-y) + (box-height - shown-height) / 2.0).to_bits();
+    into-width = shown-width.to_bits();
+    into-height = shown-height.to_bits();
   }
-  let shorter = inuit-soft-smaller(into-width, into-height);
-  let half = inuit-soft-over(shorter, 0x40000000);
-  let small = inuit-soft-smaller(radius, half);
-  let corner = inuit-soft-larger(small, 0);
+  let shorter = f32_from_bits(into-width).min(f32_from_bits(into-height));
+  let corner = f32_from_bits(radius).min(shorter / 2.0).max(0.0);
   out[0] = 3;
   out[1] = 0;
   out[2] = into-x;
@@ -145,6 +92,6 @@ fn inuit-scene-place(fit: Int, rect: Int, width: Int, height: Int, clip: Int, pa
   out[12] = from-width;
   out[13] = from-height;
   out[14] = page;
-  out[15] = corner;
+  out[15] = corner.to_bits();
   return 1;
 }

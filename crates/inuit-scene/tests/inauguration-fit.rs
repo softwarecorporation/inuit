@@ -2,7 +2,7 @@
 //! them and as Inauguration does them.
 //!
 //! `inaug/layout/fit.in` holds `place`, `ring_count` and `even` of `inuit_scene`
-//! written in Inauguration, on the arithmetic of numbers of 32 bits in software.
+//! written in Inauguration with `f32` arithmetic.
 //! When its library is built, it is linked here and each function is called
 //! through C on the same numbers as the Rust, over the cases of
 //! `common/fit.rs`: four widths from the numbers at the edges, boxes and
