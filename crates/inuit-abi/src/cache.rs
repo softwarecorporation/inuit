@@ -1,6 +1,7 @@
 //! Retained guest memory. No reference into a frame's scratch survives a call.
 use super::*;
-use core::mem::MaybeUninit;
+use core::mem::{MaybeUninit, size_of};
+use core::num::NonZeroU32;
 use inuit_core::scratch::ScratchVec;
 use inuit_core::tree::{Family, Kind, Node, Screen};
 use inuit_layout::{LayoutNode, Memo, layout_cached};
@@ -124,16 +125,22 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
             ..Header::default()
         };
     }
-    // Fixed partitions keep the records and mask indices stable even when
-    // the tree or the documents grow. The snapshot owns a third of the rest.
+    // Budget in aligned words before rounding down to whole records and
+    // slots. Otherwise adding one slot can shrink a snapshot that just fit.
+    arena.alloc(0, 8).map_err(&mut short)?;
+    let words = arena.remaining() / 8;
+    let records = words / 8;
+    let index = ((words - records) as u64 * size_of::<Slot>() as u64 / 256) as usize;
+    let mut draws = Scratch::new(arena.alloc(records * 8, 8).map_err(&mut short)?);
+    let mut masks = Scratch::new(arena.alloc(index * 8, 8).map_err(&mut short)?);
     // SAFETY: the cache memory is zeroed or holds what the last call left,
     // and any bytes are a record or a slot: both hold numbers only.
-    let previous = unsafe { arena.retain::<DrawRecord>(arena.remaining() / 512) }.map_err(&mut short)?;
-    // One index entry per 256 bytes. Payloads are packed without pointers.
-    let slots = unsafe { arena.retain::<Slot>(arena.remaining() / 256) }.map_err(&mut short)?;
-    let snapshot = arena.alloc(arena.remaining() / 3, 1).map_err(&mut short)?;
+    let previous = unsafe { draws.retain::<DrawRecord>(draws.remaining() / size_of::<DrawRecord>()) }.map_err(&mut short)?;
+    let slots = unsafe { masks.retain::<Slot>(masks.remaining() / size_of::<Slot>()) }.map_err(&mut short)?;
+    let pool_bytes = (words - records - index) * 8;
+    let snapshot = arena.alloc(pool_bytes / 3, 8).map_err(&mut short)?;
     let input_len = ir.len() + context.len();
-    let available = arena.remaining();
+    let available = pool_bytes - snapshot.len();
     let required = input_len.saturating_add(header.used as usize);
     if required > available {
         return Err(short(grow(cache.len, required - available)));
@@ -238,8 +245,10 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
             let ends = bytes.filled(node.inline.len(), 0u32).map_err(&mut overflow)?;
             for (end, span) in ends.iter_mut().zip(node.inline) { *end = span.end as u32; }
         }
-        let binding = (!node.text.is_empty() && context.as_ptr_range().contains(&node.text.as_ptr()))
-            .then(|| (node.text.as_ptr() as usize - context.as_ptr() as usize) as u32);
+        // A bound string starts after its opening quote, never at byte zero.
+        let binding = if !node.text.is_empty() && context.as_ptr_range().contains(&node.text.as_ptr()) {
+            NonZeroU32::new((node.text.as_ptr() as usize - context.as_ptr() as usize) as u32)
+        } else { None };
         let end = starts.get(i + 1).copied().unwrap_or(n) as u32;
         let layout_classes = inuit_layout::uses_layout_classes(&node, screen.scale);
         direct &= !layout_classes && node.inline.is_empty();
@@ -404,7 +413,7 @@ struct Saved {
     layout_classes: bool,
     layout: LayoutNode<'static>,
     // These offsets and counts are bounded by the u32-sized ABI buffers.
-    binding: Option<u32>,
+    binding: Option<NonZeroU32>,
     len: u32,
     glyphs: u32,
     end: u32,
@@ -424,7 +433,7 @@ fn rebind<'a>(
     };
     if diff == old.len().min(context.len()) { return Ok(None); }
     let Some((start, len)) = saved.iter().find_map(|s| {
-        let at = s.binding? as usize;
+        let at = s.binding?.get() as usize;
         (at <= diff && diff <= at + s.len as usize).then_some((at, s.len as usize))
     }) else { return Ok(None) };
     let suffix = &old[start + len..];
@@ -439,7 +448,7 @@ fn rebind<'a>(
     for (node, was) in nodes.iter_mut().zip(saved) {
         let text = bytes.alloc(was.len as usize, 1)?;
         bytes.alloc(was.glyphs as usize * core::mem::size_of::<Placed>(), core::mem::align_of::<Placed>())?;
-        let value = match was.binding.map(|at| at as usize) {
+        let value = match was.binding.map(|at| at.get() as usize) {
             Some(at) if at == start => body,
             Some(at) => {
                 let at = if at > start { at - len + body.len() } else { at };

@@ -141,10 +141,13 @@ glyph does not dirty every row after it. Row padding is untouched.
 
 ## Sizing the cache
 
-After the header and optional font copy, every 512 bytes buy one 64-byte
-record. The index gets one slot per 256 remaining bytes. A third of what
-remains holds the node snapshot, the rest the documents and text and mask
-payloads. Snapshot offsets and counts use 32 bits, matching the maximum
+After the header and optional font copy, Inuit divides the cache in aligned
+eight-byte words. Records get one eighth and the index gets a slot's share
+per 256 remaining bytes. A third of the balance holds the node snapshot,
+the rest the documents and text and mask payloads. Rounding within each
+partition keeps a new slot from shrinking the snapshot. Binding offsets use
+zero for an absent string because JSON strings start after a quote.
+Snapshot offsets and counts use 32 bits, matching the maximum
 length of the buffers the caller can supply. Only measured runs and masks
 accumulate across frames. On
 `NO_ROOM`, grow and zero the cache if `cache.needed` is nonzero, otherwise

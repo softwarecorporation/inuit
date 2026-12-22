@@ -4,6 +4,36 @@ const KEY: &[u8] = include_bytes!("../../../examples/keycap/keycap.v7.json");
 const SELECTED: &[u8] = include_bytes!("../../../examples/keycap/selected.json");
 
 #[test]
+fn growing_the_cache_never_loses_a_frame_at_a_partition_boundary() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let ir = br#"{"root":[{"content":"AAAA","kind":"text"}],"version":7}"#;
+    let mut scratch = vec![0; 64 * 1024];
+    let mut pixels = vec![0; 300 * 100 * 4];
+    let req = RenderRequest {
+        view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: core::ptr::null(), context_len: 0,
+        font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+        width: 300., height: 100., scale: 1., pixels: pixels.as_mut_ptr(), stride: 1200,
+        scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+    };
+    let mut bytes = vec![0; 16384];
+    let mut first = None;
+    for len in (4096..=bytes.len()).step_by(8) {
+        bytes[..len].fill(0);
+        let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: len as u32, font_revision: 1, ..Default::default() };
+        // SAFETY: every attempt starts with fresh cache memory and disjoint live buffers.
+        let code = unsafe { inuit_render_cached(&req, &mut RenderReport::default(), &mut cache) };
+        if code == OK {
+            if len >= *first.get_or_insert(len) + 512 { return; }
+        } else {
+            assert_eq!(code, NO_ROOM);
+            assert!(first.is_none(), "{first:?} bytes worked but {len} failed");
+            assert!(cache.needed > cache.len);
+        }
+    }
+    panic!("no complete block fit");
+}
+
+#[test]
 fn guest_ligatures_match_shaped_ink_across_edits() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     check_ligatures(font, true);
