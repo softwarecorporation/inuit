@@ -579,8 +579,10 @@ cargo build --target x86_64-unknown-none -p inuit-soft
 ```
 
 When several threads build Inuit on one Mac, each goes through
-`scripts/build-slot.sh`, which lets two builds run at once and none start
-below 25 GB of free space.
+`scripts/build-slot.sh`, which lets two builds run at once, gives each of the
+two build places one folder for the output of cargo that every thread shares,
+and lets none start below 25 GB of free space. A thread that sets
+`CARGO_TARGET_DIR` builds in the folder it names.
 
 The library for a phone is built for its targets and packed with its header:
 

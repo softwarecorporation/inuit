@@ -6,10 +6,16 @@
 # The Mac that builds Inuit is shared with other projects. At most two builds
 # of Inuit run on it at once, and none starts while less than 25 GB is free.
 # A slot is held until the command ends. A slot whose owner is gone is taken.
+#
+# Each slot has one folder for the output of cargo, and every thread that
+# builds in that slot shares it. A dependency is compiled once in a slot and
+# not once for each thread, so many threads take the room of two. A command
+# that names CARGO_TARGET_DIR builds in the folder it names.
 set -eu
 
 slots=${INUIT_BUILD_SLOTS:-/tmp/inuit-build-slots}
-mkdir -p "$slots"
+targets=${INUIT_BUILD_TARGETS:-/tmp/inuit-target-place}
+mkdir -p "$slots" "$targets"
 
 # True when a process below the one numbered `$1` is building or compiling.
 # The commands are listed by their names, so that a cargo of rustup is counted
@@ -92,6 +98,11 @@ while :; do
         slot="$slots/$name"
         if mkdir "$slot" 2>/dev/null; then
             echo $$ > "$slot/pid"
+            if [ -z "${CARGO_TARGET_DIR:-}" ]; then
+                CARGO_TARGET_DIR="$targets/$name"
+                export CARGO_TARGET_DIR
+                echo "inuit: cargo builds in $CARGO_TARGET_DIR" >&2
+            fi
             child=""
             trap 'release' EXIT
             trap 'kill "$child" 2>/dev/null; release; exit 130' INT
