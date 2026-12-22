@@ -24,6 +24,8 @@ pub struct Soft {
     pub take: Both,
     /// The product, as `*` gives it.
     pub times: Both,
+    /// The first number by the second, as `/` gives it.
+    pub over: Both,
     /// The larger of the two, as `max` gives it.
     pub larger: Both,
     /// The smaller of the two, as `min` gives it.
@@ -37,7 +39,7 @@ impl Soft {
     /// How many functions of `inaug/soft.in` this binding names, which keeps
     /// them all for the linker.
     pub fn kept(&self) -> usize {
-        5 + self.called.len()
+        6 + self.called.len()
     }
 }
 
@@ -51,6 +53,8 @@ pub fn soft() -> Option<&'static Soft> {
         fn take(left: usize, right: usize) -> usize;
         #[link_name = "inuit-soft-times"]
         fn times(left: usize, right: usize) -> usize;
+        #[link_name = "inuit-soft-over"]
+        fn over(left: usize, right: usize) -> usize;
         #[link_name = "inuit-soft-larger"]
         fn larger(left: usize, right: usize) -> usize;
         #[link_name = "inuit-soft-smaller"]
@@ -78,6 +82,7 @@ pub fn soft() -> Option<&'static Soft> {
         add,
         take,
         times,
+        over,
         larger,
         smaller,
         called: [

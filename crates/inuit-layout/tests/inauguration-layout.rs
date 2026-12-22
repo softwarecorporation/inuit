@@ -32,7 +32,7 @@ fn main_check() {
         return;
     };
     // Every function of the library is named, as `keep_whole_numbers` says.
-    assert_eq!(inuit_inaug::keep_whole_numbers(), 51, "the bindings must name every function the library holds");
+    assert_eq!(inuit_inaug::keep_whole_numbers(), 52, "the bindings must name every function the library holds");
 
     let mut work = [MARK; 64];
     let mut cases = 0;

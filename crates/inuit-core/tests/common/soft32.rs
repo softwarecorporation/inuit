@@ -5,7 +5,7 @@
 //! `inauguration-soft.rs` in this crate, which calls the library on this Mac,
 //! and `inauguration-soft-guest.rs` in `inuit-abi`, which runs the code the
 //! compiler writes for the guest. The Rust is the measure: its own `+`, `-`,
-//! `*`, `max` and `min` on numbers of 32 bits give the expected bits.
+//! `*`, `/`, `max` and `min` on numbers of 32 bits give the expected bits.
 //!
 //! The pairs are every pair of twenty-eight numbers at the edges, every pair of
 //! a smaller set that surrounds the smallest and the largest numbers with a
@@ -28,8 +28,9 @@ pub struct Pair {
     pub right: u32,
 }
 
-/// How many operations each pair is asked of: `+`, `-`, `*`, `max` and `min`.
-pub const OPERATIONS: usize = 5;
+/// How many operations each pair is asked of: `+`, `-`, `*`, `/`, `max` and
+/// `min`.
+pub const OPERATIONS: usize = 6;
 
 /// What the Rust gives for the five operations on a pair, or `None` for one
 /// that is left out when `nan_results` is false.
@@ -41,6 +42,7 @@ pub fn answers(pair: &Pair, nan_results: bool) -> [Option<u32>; OPERATIONS] {
         (!nan(left + right)).then(|| (left + right).to_bits()),
         (!nan(left - right)).then(|| (left - right).to_bits()),
         (!nan(left * right)).then(|| (left * right).to_bits()),
+        (!nan(left / right)).then(|| (left / right).to_bits()),
         (!nan(left.max(right)) && !mixed_zeroes).then(|| left.max(right).to_bits()),
         (!nan(left.min(right)) && !mixed_zeroes).then(|| left.min(right).to_bits()),
     ]

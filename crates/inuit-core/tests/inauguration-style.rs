@@ -28,7 +28,7 @@ fn class_names_in_inauguration_match_rust() {
     };
     // The library holds the functions of every file written with whole numbers
     // alone, and all of them are named, as `keep_whole_numbers` says.
-    assert_eq!(inuit_inaug::keep_whole_numbers(), 51, "the bindings must name every function the library holds");
+    assert_eq!(inuit_inaug::keep_whole_numbers(), 52, "the bindings must name every function the library holds");
 
     let mut work = [MARK; 64];
     let (mut cases, mut read) = (0, 0);
