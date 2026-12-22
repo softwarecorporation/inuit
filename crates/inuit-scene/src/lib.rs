@@ -769,7 +769,7 @@ fn emit<'a, const VIEWPORT: bool>(
         // A cover that moved may reveal a whole node or just a few glyphs.
         // The last cached run can include the previous frame's table. Indices
         // depend on which boxes survive compaction, so rebuild effect draws.
-        if !grouped && has_box && ink_view.is_some() && let Some(Some(run)) = previous.get(index)
+        if !grouped && node.kind != Kind::Image && has_box && ink_view.is_some() && let Some(Some(run)) = previous.get(index)
             && let (run, _) = split_effects(run) && !run.is_empty() && node.style.gradient.is_none()
             && node.style.shadow.is_none()
             && !run.iter().any(|r| matches!(r.operation(), op::EFFECT | op::BEGIN))
@@ -883,7 +883,12 @@ fn emit<'a, const VIEWPORT: bool>(
             }
         }
         if has_box && node.kind == Kind::Image && !node.src.is_empty() {
-            if let Some((page, width, height)) = images.image(node.src) {
+            if node.src.starts_with("path:") {
+                let commands = screen.paths.binary_search_by_key(&(index as u32), |p| p.0)
+                    .ok().and_then(|i| screen.paths.get(i)).ok_or(Full { needed: usize::MAX })?.1;
+                let draw = path::image(commands, rect, style.color, masks, scratch)?;
+                push(DrawRecord { clip, ..draw })?;
+            } else if let Some((page, width, height)) = images.image(node.src) {
                 push(place_through(node.style.fit, rect, width.max(1) as f32, height.max(1) as f32, clip, page, node.style.corner_radius))?;
             }
         }

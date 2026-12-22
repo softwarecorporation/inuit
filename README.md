@@ -122,7 +122,21 @@ and says what is built.
 
 ### Pictures
 
-`img src="…"` reads a file beside the screen or a base64 data address.
+`image href="noon.svg"` reads a file beside the screen. `image href={photo}`
+reads its source from the current data. [Indentation](examples/pictures/Href.inui)
+and [markup](examples/pictures/HrefMarkup.inui) use the same attributes.
+`img` and `src` still work. Give an image just one source. Links keep their
+own `href` action. Inuit never fetches a picture from the network.
+
+Use `image href="path:v1:M 0 0 L 12 0 L 0 12 Z" w-3 h-3 text-[#143f5a]`
+for a [filled mask](docs/design/inauguration.md#path-masks). To draw the same
+screen with a bound mask between two local pictures, run:
+
+```sh
+inuit render examples/pictures/Href.inui --context examples/pictures/path.json --width 336 --height 120 --scale 2 --snap href.png
+```
+
+The host also accepts base64 data addresses.
 `inuit-image` returns straight RGBA bytes. PNG accepts ordinary and Adam7
 order for grayscale and RGB, with or without alpha, at 8 or 16 bits per
 sample, and indexed colour at 8 bits. Grayscale and indexed colour also

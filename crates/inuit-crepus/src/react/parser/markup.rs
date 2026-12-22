@@ -172,12 +172,13 @@ impl Reader<'_> {
     fn markup_element(&mut self, tag: &str, svelte: bool, depth: usize) -> Result<Element> {
         let at = self.pos() - tag.len() - 1;
         let field = matches!(tag, "input" | "textarea");
+        let picture = matches!(tag, "image" | "img");
         let mut props = Props::new();
         let mut bindings = Vec::new();
         let mut seen = HashSet::new();
         let empty = loop {
             if self.eat(">") {
-                break tag == "input";
+                break matches!(tag, "input" | "img");
             }
             if self.eat("/>") {
                 break true;
@@ -205,11 +206,23 @@ impl Reader<'_> {
                 self.need("}")?;
             } else {
                 self.need("=")?;
+                if svelte && picture && matches!(name, "href" | "src" | "alt") && self.eat("{") {
+                    bindings.push(Binding {
+                        origin: BindingOrigin::Expression,
+                        prop: name.into(),
+                        value: self.path()?.into(),
+                    });
+                    self.need("}")?;
+                    continue;
+                }
                 let value = self.quoted()?;
                 if svelte && value.as_str().is_some_and(|s| s.contains(['{', '}'])) {
                     return Err(self.unexpected("static attribute"));
                 }
                 match name {
+                    "href" | "src" | "alt" if picture => {
+                        props.insert(name.into(), value);
+                    }
                     "id" | "class" => {
                         props.insert(
                             if name == "class" { "className" } else { "id" }.into(),
@@ -240,7 +253,7 @@ impl Reader<'_> {
         };
         let mut element =
             host(native, props, children).map_err(|why| error(self.source, at, why))?;
-        element.bindings = bindings;
+        element.bindings.extend(bindings);
         Ok(element)
     }
 }

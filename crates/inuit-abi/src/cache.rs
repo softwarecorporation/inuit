@@ -1,9 +1,10 @@
 //! Retained guest memory. No reference into a frame's scratch survives a call.
 use super::*;
 use core::mem::MaybeUninit;
+use inuit_core::scratch::ScratchVec;
 use inuit_core::tree::{Family, Kind, Node, Screen};
 use inuit_layout::{LayoutNode, Memo, layout_cached};
-use inuit_scene::build_cached;
+use inuit_scene::{build_cached, op};
 use inuit_text::{GlyphMask, MaskSource, Placed, TextLayout, TextMeasurer, raster};
 
 /// The caller supplies `data`, `len` and `font_revision`. The rest are outputs per call.
@@ -25,7 +26,8 @@ pub struct RenderCache {
 }
 
 /// Draw with subtrees retained across frames. Start with zeroed cache bytes. To
-/// discard the cache or change its capacity, zero it again. Allow room for
+/// discard the cache, replace the renderer or change capacity, zero it again.
+/// The private snapshot layout is specific to this build. Allow room for
 /// the inputs, text and masks in the working set, plus the font file when
 /// `font_revision` is zero. Entries accumulate until reset or a font change.
 /// This function owns the visible pixels: it draws over zero, preserves row
@@ -195,7 +197,8 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
             slot.seen = 0;
         }
     }
-    let mut text = Text { face: &face, store: &mut store };
+    let paths = ScratchVec::with_capacity(scratch, 0).map_err(|e| no_room(e, report))?;
+    let mut text = Text { face: &face, store: &mut store, paths };
     let laid = layout_cached(&screen, req.width * req.scale, req.height * req.scale, &mut text, scratch, memo, prior)
         .map_err(|e| no_room(e, report))?;
     let out = record_buffer(&screen, &laid, scratch).map_err(|e| no_room(e, report))?;
@@ -212,6 +215,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     } else { &mut [][..] };
     let n = build_cached(&screen, &laid, &mut text, &mut Held(screen.images), scratch, out, runs, starts)
         .map_err(|e| no_room(e, report))?;
+    let paths = text.paths.into_slice();
     let pictures = pages(screen.images, scratch, report)?;
     if n > previous.len() {
         let full = Full { needed: cache.len as usize + (n - previous.len()) * 512 };
@@ -253,8 +257,17 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         && (ir.as_ptr_range().end <= context.as_ptr() || context.as_ptr_range().end <= ir.as_ptr());
     // SAFETY: stride and length were checked above, and the caller owns these rows.
     let pixels = unsafe { core::slice::from_raw_parts_mut(req.pixels, stride * height as usize) };
+    // Path indices restart each frame. Make the old blits compare unequal
+    // even when different coverage occupies exactly the same box.
+    if same_target && !paths.is_empty() {
+        for record in &mut previous[..old_count] {
+            if record.operation() == op::BLIT && record.extra >= PATH_PAGE {
+                record.extra = u32::MAX;
+            }
+        }
+    }
     let before = same_target.then(|| align_tail(previous, old_count, &out[..n]));
-    let area = inuit_soft::repaint_with_scratch(before, &out[..n], &Pages { store: &store, pictures },
+    let area = inuit_soft::repaint_with_scratch(before, &out[..n], &Pages { store: &store, pictures, paths },
         &mut Target { pixels, stride, width, height }, work).map_err(|e| no_room(e, report))?;
     previous[..n].copy_from_slice(&out[..n]);
     cache.repainted = area;
@@ -405,7 +418,7 @@ fn rebind<'a>(
     }
     // SAFETY: the two slices above have the same length; every node was written.
     let nodes = unsafe { nodes.assume_init_ref() };
-    Ok(Some(Screen { nodes, images: &[], warnings: &[], scale }))
+    Ok(Some(Screen { nodes, images: &[], paths: &[], warnings: &[], scale }))
 }
 
 // No reference to either document or to scratch belongs in the snapshot.
@@ -486,14 +499,21 @@ impl Store<'_> {
     }
 }
 
+// Neither slots nor page descriptors can number 2^31 in a u32-sized arena.
+const PATH_PAGE: u32 = 1 << 31;
+
 // Resolve just the pages still in use, not every mask ever drawn.
 struct Pages<'a> {
     store: &'a Store<'a>,
     pictures: &'a [RgbaPage<'a>],
+    paths: &'a [MaskPage<'a>],
 }
 
 impl PageSource for Pages<'_> {
     fn mask(&self, page: u32) -> Option<MaskPage<'_>> {
+        if page >= PATH_PAGE {
+            return self.paths.get((page - PATH_PAGE) as usize).copied();
+        }
         let slot = self.store.entries().get(page as usize)?;
         Some(MaskPage {
             width: slot.width,
@@ -507,12 +527,13 @@ impl PageSource for Pages<'_> {
     }
 }
 
-struct Text<'a, 'b> {
+struct Text<'a, 'b, 'frame> {
     face: &'a Face<'a>,
     store: &'a mut Store<'b>,
+    paths: ScratchVec<'frame, MaskPage<'frame>>,
 }
 
-impl TextMeasurer for Text<'_, '_> {
+impl TextMeasurer for Text<'_, '_, '_> {
     fn plain_face(&self) -> Option<&Face<'_>> { Some(self.face) }
 
     fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
@@ -596,7 +617,13 @@ impl TextMeasurer for Text<'_, '_> {
     }
 }
 
-impl<'a> MaskSource<'a> for Text<'_, '_> {
+impl<'a> MaskSource<'a> for Text<'_, '_, 'a> {
+    fn install_path(&mut self, page: MaskPage<'a>, scratch: &mut Scratch<'a>) -> Result<u32, Full> {
+        let index = self.paths.len() as u32;
+        self.paths.push(scratch, page)?;
+        Ok(PATH_PAGE + index)
+    }
+
     fn mask(&mut self, glyph: u16, px: f32, weight: u16, _: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         self.glyph_mask(glyph, px, weight, Default::default(), scratch)
     }
@@ -606,7 +633,7 @@ impl<'a> MaskSource<'a> for Text<'_, '_> {
     }
 }
 
-impl Text<'_, '_> {
+impl Text<'_, '_, '_> {
     fn glyph_mask(&mut self, glyph: u16, px: f32, weight: u16, axes: inuit_core::tree::FontAxes, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
         let coordinates = [axes.width, axes.slant, axes.optical_size, axes.italic].map(|v| v.unwrap_or(i32::MIN));
         let store = &mut self.store;

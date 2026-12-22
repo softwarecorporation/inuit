@@ -1311,6 +1311,7 @@ fn picture<'p>(
 /// The bytes of a picture: a file beside the screen, or a data address that
 /// holds the picture as base64 text.
 fn read_picture(name: &str, folder: &std::path::Path) -> Option<Vec<u8>> {
+    if name.starts_with("path:") || name.contains("://") || name.starts_with("//") { return None; }
     if let Some(rest) = name.strip_prefix("data:") {
         let encoded = rest.split_once("base64,")?.1;
         return Some(unbase64(encoded));

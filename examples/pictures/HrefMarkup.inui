@@ -1,0 +1,5 @@
+<hstack class="w-[336px] h-[120px] p-3 gap-3 bg-[#f2f2ee]">
+  <image href="noon.svg" class="w-24 h-24" />
+  <image href={photo} class="w-24 h-24 text-[#143f5a]" />
+  <image href="adam7.png" class="w-24 h-24" />
+</hstack>

@@ -89,7 +89,7 @@ impl Replay {
         Ok(Frame {
             rebound: &[],
             rows: Some(&[]),
-            screen: Screen { nodes, scale, warnings: &[], images: &[] },
+            screen: Screen { nodes, scale, warnings: &[], images: &[], paths: &[] },
             layout: Layout { nodes: laid, width: width * scale, height: height * scale, warnings: &[], paint_indices: &self.order },
             records: &self.records,
             pages: atlas.pages().iter().map(|p| MaskPage { width: p.width, height: p.height, pixels: &p.data }).collect(),

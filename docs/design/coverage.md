@@ -135,7 +135,7 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 
 ## Drawing
 
-**Paths and strokes ([D3](#D3)) are partial.** The [scene rasterizer](inauguration.md#path-masks) draws lines and curves with two fill rules and round strokes. A template cannot yet supply the commands. The [differential test](../../crates/inuit-abi/tests/inauguration-path-guest.rs) compares mask bytes, limits and rendered output with the Rust reference.
+**Paths and strokes ([D3](#D3)) are partial.** An [image](../../examples/pictures/Href.inui) can bind a nonzero fill. The [scene rasterizer](inauguration.md#path-masks) also supports even-odd fills and round strokes, which templates cannot yet select. The [differential test](../../crates/inuit-abi/tests/inauguration-path-guest.rs) compares mask bytes, limits and rendered output with the Rust reference.
 
 **Colour glyphs ([D21](#D21)).** The [host atlas](../../crates/inuit-text/src/atlas.rs#L230-L240) caches COLR layers, CBDT PNG or BGRA, plain or gzip SVG and `sbix` PNG or JPEG on first use. [Four test fonts](../../crates/inuit/tests/colour.rs) compare the colours, baseline and advance on software and Metal. [Android's Noto Color Emoji](../../crates/inuit/tests/android_emoji.rs) uses COLR v1 with transformed outlines and radial gradients. The atlas also reads linear gradients. Nested glyph clips, sweep gradients, composite nodes, palettes beyond zero, SVG outside [Inuit's subset](../../README.md#L110-L125), TIFF and PDF strikes are not supported.
 

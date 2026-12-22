@@ -1,7 +1,7 @@
 //! An atlas that keeps glyph masks for a host with `alloc`.
 
 use crate::raster::{self, Mask};
-use crate::{Face, FontError, GlyphMask, MaskSource, Placed, BOLD_FROM};
+use crate::{Face, FontError, GlyphMask, MaskPage, MaskSource, Placed, BOLD_FROM};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -87,6 +87,10 @@ impl Prepared<'_, '_> {
 }
 
 impl<'a> MaskSource<'a> for Prepared<'_, '_> {
+    fn install_path(&mut self, page: MaskPage<'a>, scratch: &mut Scratch<'a>) -> Result<u32, Full> {
+        self.atlas.install_path(page, scratch)
+    }
+
     fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         self.atlas.mask(glyph, px, weight, family, scratch)
     }
@@ -125,12 +129,12 @@ pub struct AtlasPage {
     pub height: u32,
     /// One byte of coverage for each pixel, a row at a time.
     pub data: Vec<u8>,
-    /// Changed every time a glyph is written into the page, so that a
+    /// Changed when a glyph is written or a path mask changes, so that a
     /// backend can tell whether the page changed since the last frame.
     pub mark: u64,
 }
 
-/// Glyph masks packed into square pages.
+/// Glyph masks packed into square pages and one dedicated page per path.
 ///
 /// Each mask is kept once per font, glyph, size, weight, family and axes. Masks
 /// go into pages from left to right in rows, in the order they are first
@@ -138,6 +142,10 @@ pub struct AtlasPage {
 /// serif or monospace family.
 pub struct Atlas<'f> {
     pages: Vec<AtlasPage>,
+    // Path and glyph pages can be interleaved. Never renumber cached glyphs.
+    glyph_page: Option<usize>,
+    path_pages: Vec<usize>,
+    path_cursor: usize,
     pictures: Vec<inuit_image::Image>,
     size: u32,
     cursor_x: u32,
@@ -167,8 +175,10 @@ pub struct Atlas<'f> {
 }
 
 impl<'f> Atlas<'f> {
-    /// Stage coverage masks without writing pages before the scene asks.
+    /// Begin a frame. Reuse path pages in installation order, keeping as
+    /// many slots as the largest frame so far. Glyph pages stay in place.
     pub fn prepare(&mut self) -> Prepared<'_, 'f> {
+        self.path_cursor = 0;
         Prepared { atlas: self, pending: BTreeMap::new() }
     }
 
@@ -197,6 +207,9 @@ impl<'f> Atlas<'f> {
     ) -> Self {
         Self {
             pages: Vec::new(),
+            glyph_page: None,
+            path_pages: Vec::new(),
+            path_cursor: 0,
             pictures: Vec::new(),
             size,
             cursor_x: 0,
@@ -333,19 +346,22 @@ impl<'f> Atlas<'f> {
             self.row_height = 0;
         }
         // A mask that does not fit on the row starts a new page.
-        let needs_page = self.pages.is_empty() || self.cursor_y + mask.height > self.size;
-        if needs_page {
+        let page = if let Some(page) = self.glyph_page && self.cursor_y + mask.height <= self.size {
+            page
+        } else {
+            let page = self.pages.len();
             self.pages.push(AtlasPage {
                 width: self.size,
                 height: self.size,
                 data: vec![0; (self.size * self.size) as usize],
                 mark: 0,
             });
+            self.glyph_page = Some(page);
             self.cursor_x = 0;
             self.cursor_y = 0;
             self.row_height = 0;
-        }
-        let page = self.pages.len() - 1;
+            page
+        };
         let (x, y) = (self.cursor_x, self.cursor_y);
         let stride = self.size as usize;
         for row in 0..mask.height as usize {
@@ -403,6 +419,33 @@ impl<'f> Atlas<'f> {
 }
 
 impl<'a> MaskSource<'a> for Atlas<'_> {
+    fn install_path(&mut self, page: MaskPage<'a>, _scratch: &mut Scratch<'a>) -> Result<u32, Full> {
+        let slot = self.path_cursor;
+        self.path_cursor += 1;
+        if let Some(&index) = self.path_pages.get(slot) {
+            let held = self.pages.get_mut(index).ok_or(Full { needed: 0 })?;
+            if held.width != page.width || held.height != page.height || held.data != page.pixels {
+                held.width = page.width;
+                held.height = page.height;
+                held.data.clear();
+                held.data.extend_from_slice(page.pixels);
+                self.revision += 1;
+                held.mark = self.revision;
+            }
+            return Ok(index as u32);
+        }
+        let index = self.pages.len();
+        self.revision += 1;
+        self.pages.push(AtlasPage {
+            width: page.width,
+            height: page.height,
+            data: page.pixels.to_vec(),
+            mark: self.revision,
+        });
+        self.path_pages.push(index);
+        Ok(index as u32)
+    }
+
     fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         self.mask_in((0, glyph), px, weight, family, FontAxes::default(), scratch)
     }
@@ -419,6 +462,47 @@ impl<'a> MaskSource<'a> for Atlas<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_do_not_take_over_the_glyph_packing_cursor() {
+        let mut atlas = Atlas::new(&[], 0, 4);
+        let mut scratch = Scratch::new(&mut []);
+        let path = MaskPage { width: 2, height: 1, pixels: &[11, 22] };
+        let glyph = Mask { width: 1, height: 1, left: 0, top: 0, pixels: &[99] };
+        assert_eq!(atlas.install_path(path, &mut scratch), Ok(0));
+        assert_eq!(atlas.pack(&glyph).unwrap().page, 1);
+        assert_eq!(atlas.install_path(path, &mut scratch), Ok(2));
+        let packed = atlas.pack(&glyph).unwrap();
+        assert_eq!((packed.page, packed.x), (1, 2));
+        assert_eq!(&atlas.pages()[1].data[..3], &[99, 0, 99]);
+        assert_eq!(atlas.pages()[0].data, path.pixels);
+        assert_eq!(atlas.pages()[2].data, path.pixels);
+        let mut frame = atlas.prepare();
+        assert_eq!(frame.install_path(path, &mut scratch), Ok(0));
+        assert_eq!(frame.install_path(path, &mut scratch), Ok(2));
+        assert_eq!(atlas.pages().len(), 3);
+    }
+
+    #[test]
+    fn reused_paths_change_marks_only_when_pixels_or_dimensions_change() {
+        let mut atlas = Atlas::new(&[], 0, 4);
+        let mut scratch = Scratch::new(&mut []);
+        let path = MaskPage { width: 2, height: 1, pixels: &[11, 22] };
+        assert_eq!(atlas.prepare().install_path(path, &mut scratch), Ok(0));
+        let first = atlas.pages()[0].mark;
+        assert_eq!(atlas.prepare().install_path(path, &mut scratch), Ok(0));
+        assert_eq!(atlas.pages()[0].mark, first);
+        let changed = MaskPage { pixels: &[11, 23], ..path };
+        assert_eq!(atlas.prepare().install_path(changed, &mut scratch), Ok(0));
+        let second = atlas.pages()[0].mark;
+        assert_ne!(second, first);
+        let resized = MaskPage { width: 1, height: 2, ..changed };
+        assert_eq!(atlas.prepare().install_path(resized, &mut scratch), Ok(0));
+        assert_eq!(atlas.pages().len(), 1);
+        let held = &atlas.pages()[0];
+        assert_ne!(held.mark, second);
+        assert_eq!((held.width, held.height, held.data.as_slice()), (1, 2, resized.pixels));
+    }
 
     #[test]
     fn prepared_masks_pack_only_when_requested_in_scene_order() {

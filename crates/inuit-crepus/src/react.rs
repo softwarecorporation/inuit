@@ -4,7 +4,7 @@ mod parser;
 pub use parser::{lower_html, lower_svelte};
 
 use crate::{LowerError, inuit};
-use crepuscularity_core::ast::{Element, EventHandler, Node, TextPart};
+use crepuscularity_core::ast::{Binding, BindingOrigin, Element, EventHandler, Node, TextPart};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -268,13 +268,15 @@ fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result
                 | "vstack"
                 | "zstack"
                 | "button"
+                | "image"
+                | "img"
                 | "input"
                 | "textarea"
         )
     {
         return Err(format!("tag or component {tag}"));
     }
-    if matches!(tag, "input" | "textarea") && !children.is_empty() {
+    if matches!(tag, "input" | "textarea" | "image" | "img") && !children.is_empty() {
         return Err(format!("children of {tag}"));
     }
     if is_text
@@ -298,6 +300,13 @@ fn host(tag: &str, mut props: Props, children: Vec<Node>) -> std::result::Result
     for (name, value) in props {
         match (name.as_str(), value) {
             ("id", Value::String(id)) if valid_id(&id) => element.id = Some(id),
+            ("href" | "src" | "alt", Value::String(text)) if matches!(tag, "image" | "img") => {
+                element.bindings.push(Binding {
+                    origin: BindingOrigin::Literal,
+                    value: if name == "alt" { Value::String(text).to_string() } else { text },
+                    prop: name,
+                });
+            }
             ("className", Value::String(classes))
                 if !classes.contains(['\n', '\r', '{', '}', '"', '\'', '=']) =>
             {

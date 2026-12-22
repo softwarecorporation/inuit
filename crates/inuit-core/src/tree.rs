@@ -502,6 +502,8 @@ pub struct Screen<'a> {
     pub nodes: &'a [Node<'a>],
     /// The pictures the context holds, pixel by pixel.
     pub images: &'a [Image<'a>],
+    /// Filled image paths in quarter device pixels, sorted by node index.
+    pub paths: &'a [(u32, &'a [inuit_inaug::PathCommand])],
     pub warnings: &'a [Warning<'a>],
     /// Device pixels per point.
     pub scale: f32,

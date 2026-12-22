@@ -7,6 +7,41 @@ fn root(source: &str) -> Value {
 }
 
 #[test]
+fn image_href_uses_the_existing_source_fields() {
+    for tag in ["img", "image"] {
+        for name in ["path:v1:M 0 0 L 12 0 L 0 12 Z", "assets/my icon.png", "{row.icon}"] {
+            let expected = root(&format!("{tag} object-cover src=\"{name}\""));
+            for source in [
+                format!("<{tag} href=\"{name}\" class=\"object-cover\" />"),
+                format!("{tag} object-cover href=\"{name}\""),
+                format!("{tag} href=\"{name}\" object-cover"),
+            ] {
+                assert_eq!(root(&source), expected, "{source}");
+            }
+        }
+        for path in ["photo", "row.icon", "row.replacement"] {
+            for source in [
+                format!("<{tag} href={{{path}}} />"),
+                format!("{tag} href={{{path}}}"),
+            ] {
+                let image = root(&source);
+                assert_eq!(image["srcBind"], path, "{source}");
+                assert!(image.get("src").is_none());
+            }
+        }
+    }
+    assert_eq!(root(r#"image href="photo.png""#)["src"], "photo.png");
+    for source in [
+        r#"<img href="other" src="first" />"#,
+        r#"img src={first} href="other""#,
+        r#"image :src="{first}" href={photo}"#,
+        r#"image href={photo} src="first""#,
+    ] {
+        assert!(lower_for_inuit(source).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn attributes_keep_native_names_and_locations() {
     for (source, keys) in [
         (r#"<img src="photo.png" alt="A tree"/>"#, &["/alt"][..]),

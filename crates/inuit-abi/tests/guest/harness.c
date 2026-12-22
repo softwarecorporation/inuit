@@ -162,7 +162,7 @@ static const char *functions[] = {
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
     "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance",
     "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink", "inuit-spring-sqrt",
-    "inuit-scene-offscreen", "inuit-path-mask"
+    "inuit-scene-offscreen", "inuit-path-mask", "inuit-path-read"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -1505,6 +1505,32 @@ static int path_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+enum { PATH_READ = 28 };
+static int path_read_cases(Span object, Span cases, uint32_t count) {
+    int64_t (*parse)(Bytes, Word, Word *, Word) = load(object, functions[PATH_READ]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        int64_t header[3];
+        memcpy(header, take(&cases, sizeof header), sizeof header);
+        Word len = header[0], room = header[1];
+        int64_t expected = header[2];
+        if (room > 4096 || expected > (int64_t)room) fail("invalid path reader fixture");
+        Bytes text = take(&cases, len);
+        size_t size = expected > 0 ? expected * 7 * sizeof(Word) : 0;
+        Bytes commands = take(&cases, size);
+        Word *out = malloc((room * 7 + 2) * sizeof(Word));
+        if (!out) fail("path reader allocation");
+        memset(out, 0xff, (room * 7 + 2) * sizeof(Word));
+        int64_t result = parse(text, len, out + 1, room);
+        if (out[0] != UINT64_MAX || out[room * 7 + 1] != UINT64_MAX) fail("path reader overrun");
+        if (result != expected || memcmp(out + 1, commands, size)) ++differed;
+        free(out);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, PATH_READ, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1534,6 +1560,7 @@ int main(int argc, char **argv) {
     if (kind == SPRING) return spring_cases(read_file(argv[1]), cases, count);
     if (kind == VIEWPORT) return viewport_cases(read_file(argv[1]), cases, count);
     if (kind == PATH_MASK) return path_cases(read_file(argv[1]), cases, count);
+    if (kind == PATH_READ) return path_read_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

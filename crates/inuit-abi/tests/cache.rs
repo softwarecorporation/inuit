@@ -256,6 +256,18 @@ fn changed_picture_pixels_repaint_even_when_the_record_is_identical() {
 }
 
 #[test]
+fn changed_bound_path_repaints_the_same_box_beside_cached_text() {
+    let ir = br##"{"version":7,"root":[
+        {"kind":"image","srcBind":"icon","style":{"width":12,"height":12,"foregroundColor":"#ff0000"}},
+        {"kind":"text","content":"A","style":{"fontSize":10}}
+    ]}"##;
+    let left = br#"{"icon":"path:v1:M 0 0 L 12 0 L 0 12 Z"}"#;
+    let right = br#"{"icon":"path:v1:M 0 0 L 12 0 L 12 12 Z"}"#;
+    let areas = check_rows(ir, &[left, right, right, left], false);
+    assert_eq!(&areas[1..], &[12 * 12, 0, 12 * 12]);
+}
+
+#[test]
 fn changing_the_first_glyph_in_a_size_bucket_updates_later_masks() {
     let ir = br#"{"version":7,"root":[
         {"kind":"text","bind":"a","style":{"fontSize":12.02}},

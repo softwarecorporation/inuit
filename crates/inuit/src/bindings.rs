@@ -87,7 +87,7 @@ impl Bindings {
             Node { text, name: text, key: &strings[key.clone()],
                 path: &strings[path.clone()], event: &strings[event.clone()], classes: &classes[span.clone()], ..input }
         })?;
-        let screen = Screen { nodes, scale, warnings: &[], images: &[] };
+        let screen = Screen { nodes, scale, warnings: &[], images: &[], paths: &[] };
         if self.key_bindings.iter().all(|&i| nodes[i].text == saved[i].text) {
             return Ok(Some((screen, None)));
         }

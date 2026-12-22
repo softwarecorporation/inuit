@@ -1,6 +1,6 @@
 //! Draw a path as one ordinary BLIT. The mask and temporary edges belong to
 //! the caller. Command coordinates and stroke radii are in quarter pixels.
-use super::{DrawRecord, op};
+use super::{DrawRecord, Full, MaskSource, Rect, Scratch, op, round};
 pub use inuit_inaug::PathCommand as Command;
 use inuit_text::MaskPage;
 
@@ -21,6 +21,29 @@ pub enum Error {
     EdgesFull = 2,
     PixelsFull = 3,
     WorkLimit = 4,
+}
+
+pub(super) fn image<'a>(
+    commands: &[Command],
+    rect: Rect,
+    color: u32,
+    masks: &mut impl MaskSource<'a>,
+    scratch: &mut Scratch<'a>,
+) -> Result<DrawRecord, Full> {
+    // No path coordinate can reach beyond 4096 device pixels. A larger
+    // layout box therefore needs no coverage beyond that point.
+    let [w, h] = [rect.w, rect.h].map(|n| round(n).clamp(1., 4096.) as i32);
+    let capacity = commands.iter().map(|cmd| match cmd.words()[0] {
+        2 | 3 => 16,
+        _ => 1, // A move reserves the implicit closing edge.
+    }).sum();
+    let edges = scratch.filled(capacity, [0i64; 4])?;
+    let pixels = scratch.alloc((w * h) as usize, 1)?;
+    let (mut draw, page) = rasterize(commands, Paint::NonZero, [0, 0, w, h], 0, color, edges, pixels)
+        .map_err(|_| Full { needed: usize::MAX })?;
+    draw.extra = masks.install_path(page, scratch)?;
+    draw.rect = [round(rect.x), round(rect.y), w as f32, h as f32];
+    Ok(draw)
 }
 
 /// Rasterize only `window` (left, top, width, height in whole device pixels).

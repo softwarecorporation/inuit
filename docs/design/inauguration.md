@@ -1542,8 +1542,27 @@ The call rejects more than 4096 commands or a work estimate above 16,777,216,
 calculated as `window area × (edge count + 1)`. Errors leave pixels untouched. The
 [host and guest test](../../crates/inuit-abi/tests/inauguration-path-guest.rs)
 compares coverage bytes and limits against Rust, and paints the host records.
-This is a scene API. Templates and View IR do not yet provide commands or
-assign mask pages for a path.
+
+An image can name a filled mask with `href="path:v1:M 0 0 L 12 0 L 0 12 Z"`
+or `href={photo}`. Both [markup](../../examples/pictures/HrefMarkup.inui) and
+[indentation](../../examples/pictures/Href.inui) use `=`. They lower to the
+existing View IR 7 `src` or `srcBind`. Bindings can change from an asset to a
+path and back. A conflicting source, unknown path version or invalid command
+fails before drawing. No path goes to a file or network loader.
+
+Give the image a width and height. The origin is its top left. Separate
+absolute `M x y`, `L x y`, `Q cx cy x y`, `C ax ay bx by x y` and `Z` tokens
+with whitespace. Coordinates are whole points within ±4096, rounded after
+scaling to the nearest quarter device pixel, with ties away from zero. The
+device limit still applies. The reader accepts at most 131072 bytes after the
+prefix and 4096 commands. The image uses the foreground colour and nonzero
+fill. Stroke and even-odd options remain scene-only.
+
+Hosts reuse dedicated atlas slots and change the upload mark when coverage
+changes. The guest keeps coverage in frame scratch and invalidates old path
+draws on a rebuild. The [image tests](../../crates/inuit/tests/image_href.rs)
+and [cache tests](../../crates/inuit-abi/tests/cache.rs) change geometry without
+changing the image box.
 
 ### Reader identity
 

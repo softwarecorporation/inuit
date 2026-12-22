@@ -4,6 +4,35 @@ use inuit_crepus::{
 use serde_json::json;
 
 #[test]
+fn image_sources_keep_live_paths_and_resolved_snapshots_distinct() {
+    for tag in ["image", "img"] {
+        for attr in ["href", "src"] {
+            let jsx = format!("export default function Icon({{icon}}) {{ return <{tag} {attr}={{icon}} alt=\"Map\" />; }}");
+            let tsx = jsx.replacen("{icon}", "{icon}: {icon: string}", 1);
+            let components = [ReactScreen::parse(&jsx).unwrap(), ReactScreen::parse_tsx(&tsx).unwrap()];
+            for name in ["path:v1:M 0 0 L 12 0 L 0 12 Z", "icons/map.png", "{literal}"] {
+                let html = lower_html(&format!("<{tag} {attr}=\"{name}\" alt=\"Map\" />")).unwrap();
+                let tree: serde_json::Value = serde_json::from_str(&html).unwrap();
+                assert_eq!(tree["version"], 7);
+                assert_eq!(tree["root"][0]["src"], name);
+                assert_eq!(tree["root"][0]["alt"], "Map");
+                for component in &components {
+                    assert_eq!(component.render(&json!({"icon":name})).unwrap(), html);
+                }
+            }
+            let svelte = lower_svelte(&format!("<{tag} {attr}={{row.icon}} />")).unwrap();
+            assert_eq!(svelte, lower_for_inuit("img src={row.icon}").unwrap());
+        }
+    }
+    assert_eq!(lower_html("<img href='map.png'>").unwrap(), lower_for_inuit("img src=\"map.png\"").unwrap());
+    assert!(lower_svelte("<img href={get()} />").is_err());
+    assert!(lower_html("<img href='map.png' src='other.png'>").is_err());
+    assert!(lower_svelte("<image href={photo} src='other.png' />").is_err());
+    let conflict = r#"export default function Icon({photo}) { return <img href={photo} src="other.png" />; }"#;
+    assert!(lower_react(conflict, &json!({"photo":"map.png"})).is_err());
+}
+
+#[test]
 fn html_document_fragment_and_typed_component_match_the_jsx_snapshot() {
     let data = serde_json::from_str(include_str!("../../../examples/react/card.json")).unwrap();
     let expected = lower_react(include_str!("../../../examples/react/card.jsx"), &data).unwrap();

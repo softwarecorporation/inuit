@@ -1,0 +1,4 @@
+hstack w-[336px] h-[120px] p-3 gap-3 bg-[#f2f2ee]
+  image href="noon.svg" w-24 h-24
+  image href={photo} w-24 h-24 text-[#143f5a]
+  image href="adam7.png" w-24 h-24

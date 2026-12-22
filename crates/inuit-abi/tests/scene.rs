@@ -189,6 +189,33 @@ fn the_exported_scene_is_painted_to_the_same_pixels() {
 }
 
 #[test]
+fn a_bound_path_exports_a_mask_and_replays_with_its_parent_clip() {
+    let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start",
+        "style":{"width":8,"height":12,"overflowHidden":true},"children":[
+        {"kind":"image","srcBind":"icon","style":{"width":12,"height":12,"foregroundColor":"#ff0000"}}]}]}"##;
+    let data = br#"{"icon":"path:v1:M 0 0 L 12 0 L 0 12 Z"}"#;
+    let mut f = Fixture::new(128 * 1024);
+    let req = RenderRequest { view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
+        context: data.as_ptr(), context_len: data.len() as u32, ..f.request() };
+    let mut scene = empty();
+    // SAFETY: the documents and the fixture's buffers live through both calls.
+    assert_eq!(unsafe { inuit_export_scene(&req, &mut scene) }, OK);
+    assert_eq!((scene.records, scene.masks, scene.pictures), (2, 1, 0));
+    let page = read_page(&f.scratch[scene.page_offset as usize..]);
+    assert_eq!((page.format, page.width, page.height), (MASK, 12, 12));
+    let paint = PaintRequest {
+        records: f.scratch[scene.record_offset as usize..].as_ptr(), records_len: scene.records * scene.record_size,
+        pages: &page, masks: 1, pictures: 0, base: f.scratch.as_ptr(), base_len: scene.used,
+        pixels: req.pixels, stride: req.stride, width: scene.width, height: scene.height,
+    };
+    // SAFETY: the exported ranges lie in scratch, separate from the output.
+    assert_eq!(unsafe { inuit_paint(&paint, &mut 0) }, OK);
+    assert_eq!(pixel(&f.pixels, 7, 1), [0, 0, 255, 255]);
+    assert_eq!(pixel(&f.pixels, 8, 1), [255; 4]);
+    assert_eq!(pixel(&f.pixels, 7, 9), [255; 4]);
+}
+
+#[test]
 fn the_export_names_the_room_it_needed_when_the_export_itself_runs_out() {
     let mut fixture = Fixture::new(512 * 1024);
     let request = fixture.request();

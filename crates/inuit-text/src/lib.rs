@@ -942,8 +942,14 @@ impl GlyphMask {
     }
 }
 
-/// Something that gives the mask of a glyph.
+/// Supplies coverage pages for glyphs and paths.
 pub trait MaskSource<'a> {
+    /// Keep a path mask for this frame and return its coverage page number.
+    /// Glyph-only sources report that they cannot store the page.
+    fn install_path(&mut self, page: MaskPage<'a>, _scratch: &mut Scratch<'a>) -> Result<u32, Full> {
+        Err(Full { needed: page.pixels.len() })
+    }
+
     /// Sources with variable faces can select the same instance used for measurement.
     fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, _axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         self.placed_mask(placed, px, weight, family, scratch)
@@ -963,7 +969,7 @@ pub trait MaskSource<'a> {
 }
 
 #[derive(Clone, Copy)]
-/// One page of glyph masks.
+/// One page of glyph masks or a single path mask.
 pub struct MaskPage<'a> {
     pub width: u32,
     pub height: u32,
@@ -1061,6 +1067,12 @@ impl<'a, 'f> ScratchMasks<'a, 'f> {
 }
 
 impl<'a, 'f> MaskSource<'a> for ScratchMasks<'a, 'f> {
+    fn install_path(&mut self, page: MaskPage<'a>, scratch: &mut Scratch<'a>) -> Result<u32, Full> {
+        let index = self.pages.len() as u32;
+        self.pages.push(scratch, page)?;
+        Ok(index)
+    }
+
     fn mask(&mut self, glyph: u16, px: f32, weight: u16, _family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         self.instance_mask(glyph, px, weight, FontAxes::default(), scratch)
     }
@@ -1069,4 +1081,21 @@ impl<'a, 'f> MaskSource<'a> for ScratchMasks<'a, 'f> {
         if placed.fallback != 0 { return Ok(GlyphMask::EMPTY); }
         self.instance_mask(placed.glyph, px, weight, axes, scratch)
     }
+}
+
+#[test]
+fn scratch_paths_share_page_numbers_but_not_glyph_cache_entries() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let mut storage = vec![0; 64 * 1024];
+    let mut scratch = Scratch::new(&mut storage);
+    let mut masks = ScratchMasks::new(&face, &mut scratch).unwrap();
+    let path = MaskPage { width: 2, height: 1, pixels: &[42, 84] };
+    assert_eq!(masks.install_path(path, &mut scratch), Ok(0));
+    let glyph = masks.mask(face.glyph('A'), 16., 400, Family::Sans, &mut scratch).unwrap();
+    assert_eq!(glyph.page, 1);
+    assert_eq!(masks.install_path(path, &mut scratch), Ok(2));
+    assert_eq!(masks.mask(face.glyph('A'), 16., 400, Family::Sans, &mut scratch), Ok(glyph));
+    assert_eq!(masks.pages()[0].pixels, path.pixels);
+    assert_eq!(masks.pages().len(), 3);
 }

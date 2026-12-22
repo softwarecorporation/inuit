@@ -24,7 +24,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crepuscularity_core::ast::{Element, Node, TextPart};
+use crepuscularity_core::ast::{BindingOrigin, Element, Node, TextPart};
 use crepuscularity_core::context::TemplateContext;
 use crepuscularity_native::{render_template_to_ir, to_json, IR_VERSION};
 use serde_json::{json, Value};
@@ -52,6 +52,10 @@ const HEADER_COLOR: &str = "#71717a";
 const MAX_INCLUDE_DEPTH: usize = 64;
 
 /// Lowers an `.inui` file to the tree Inuit draws.
+///
+/// An `image` or `img` accepts one source, `src` or `href`. Use
+/// `image href="photo.png"` for a literal or `image href={photo}` for a
+/// binding. Markup uses the same attributes, as in `<image href={photo} />`.
 ///
 /// Inuit extends View IR version 7 with button children, disabled controls
 /// and text parts that are literal text or a binding. A construct it cannot lower is refused by
@@ -214,12 +218,14 @@ impl Lower {
                 // A picture names its file, or a binding that holds a file name or
                 // the pixels of the picture.
                 let mut value = json!({ "kind": "image", "style": known["style"].clone() });
-                // The source is written as `src="…"`, `bind:src="{…}"`, or as
-                // `:src="{…}"`, which this parser keeps among the classes.
-                let source = raw_attribute(element, "src").unwrap_or("\"\"");
-                match expression(source) {
-                    Some(path) => value["srcBind"] = json!(path),
-                    None => value["src"] = json!(unquote(source)),
+                let (source, literal) = image_source(element)?;
+                if literal {
+                    // HTML and resolved React props are data, even with braces.
+                    value["src"] = json!(source);
+                } else if let Some(path) = expression(source) {
+                    value["srcBind"] = json!(path);
+                } else {
+                    value["src"] = json!(unquote(source));
                 }
                 if let Some(id) = &element.id {
                     value["style"]["id"] = json!(id);
@@ -685,6 +691,21 @@ fn text_part(part: &TextPart) -> Value {
             None => json!({ "kind": "expr", "value": value.trim() }),
         },
     }
+}
+
+fn image_source(element: &Element) -> Result<(&str, bool), LowerError> {
+    let mut sources = element.bindings.iter()
+        .filter(|b| b.matches_prop("src") || b.matches_prop("href") || b.prop == ":src")
+        .map(|b| (b.value.as_str(), b.origin == BindingOrigin::Literal))
+        .chain(element.classes.iter().filter_map(|class| {
+            let (key, value) = class.split_once('=')?;
+            (key.trim_start_matches(':') == "src" || key == "href").then_some((value, false))
+        }));
+    let first = sources.next().unwrap_or(("", true));
+    if sources.next().is_some() {
+        return Err(LowerError::Template("an image takes only one source (src or href)".into()));
+    }
+    Ok(first)
 }
 
 fn raw_attribute<'a>(element: &'a Element, name: &str) -> Option<&'a str> {

@@ -131,6 +131,7 @@ fn read<'a>(
         nodes: ScratchVec::with_capacity(scratch, root.len().saturating_add(1))?,
         warnings: ScratchVec::new(scratch)?,
         pictures: ScratchVec::new(scratch)?,
+        paths: ScratchVec::with_capacity(scratch, 0)?,
         context,
         scale,
         template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
@@ -155,7 +156,10 @@ fn read<'a>(
         for row in lower.rows.as_mut_slice() { row.index = map[row.index] as usize; }
         *rows = lower.rows.into_slice();
     }
-    let screen = Screen { nodes, images: lower.pictures.into_slice(), warnings: lower.warnings.into_slice(), scale };
+    let paths = lower.paths.as_mut_slice();
+    for (index, _) in paths.iter_mut() { *index = map[*index as usize]; }
+    paths.sort_unstable_by_key(|p| p.0);
+    let screen = Screen { nodes, images: lower.pictures.into_slice(), paths: lower.paths.into_slice(), warnings: lower.warnings.into_slice(), scale };
     Ok((screen, lower.direct))
 }
 
@@ -293,6 +297,7 @@ struct Lower<'a, 'f> {
     nodes: ScratchVec<'a, Node<'a>>,
     warnings: ScratchVec<'a, Warning<'a>>,
     pictures: ScratchVec<'a, crate::tree::Image<'a>>,
+    paths: ScratchVec<'a, (u32, &'a [inuit_inaug::PathCommand])>,
     context: Json<'a>,
     scale: f32,
     template: bool,
@@ -917,6 +922,9 @@ impl<'a> Lower<'a, '_> {
                 }
                 // A picture comes from a file, or from pixels the context holds.
                 let name = node.field("srcBind").and_then(Json::str).unwrap_or("");
+                if !name.is_empty() && node.field("src").and_then(Json::str).is_some_and(|s| !s.is_empty()) {
+                    return Err(ReadError::BadField { at, field: "src and srcBind" });
+                }
                 // A picture the data does not hold is not drawn.
                 let from = if name.is_empty() {
                     Json::Null
@@ -930,6 +938,20 @@ impl<'a> Lower<'a, '_> {
                     out.src = node.field("src").and_then(Json::str).unwrap_or("");
                 } else {
                     out.src = self.value_text(from, scratch)?;
+                }
+                if out.src.starts_with("path:") {
+                    let bad = || ReadError::BadField { at, field: "image path:v1:" };
+                    let text = out.src.strip_prefix("path:v1:").ok_or_else(bad)?;
+                    if text.len() > 131072 { return Err(bad()); }
+                    let count = text.bytes().filter(u8::is_ascii_uppercase).take(4097).count();
+                    if !(1..=4096).contains(&count) { return Err(bad()); }
+                    let commands = scratch.filled(count, inuit_inaug::PathCommand::close())?;
+                    let n = inuit_inaug::path_read(text.as_bytes(), commands).map_err(|_| bad())?;
+                    let commands = commands.get_mut(..n).ok_or_else(bad)?;
+                    for cmd in commands.iter_mut() {
+                        *cmd = cmd.scaled(self.scale).map_err(|_| bad())?;
+                    }
+                    self.paths.push(scratch, (self.nodes.len() as u32, commands))?;
                 }
                 out.style.clip = out.style.fit == Fit::Cover;
             }
@@ -2607,6 +2629,7 @@ mod tests {
             nodes: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             warnings: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             pictures: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
+            paths: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             context: Json::Null,
             scale: 1.0,
             template: false,
