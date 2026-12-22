@@ -2,8 +2,8 @@
 //! does.
 //!
 //! `inaug/list.in` holds `ScratchVec` of `inuit_core::scratch` written in
-//! Inauguration. When `scripts/inaugurate.sh` has built its library for this
-//! machine, it is linked here and a list is opened and pushed into through C,
+//! Inauguration. When the build of `inuit-inaug` has compiled its library, it
+//! is linked here and a list is opened and pushed into through C,
 //! step by step beside the Rust list, over the cases of `common/lists.rs`:
 //! items of twelve kinds, lists opened with room for no item to eight, up to
 //! seventeen items pushed, arenas with one byte too little for each block the
@@ -25,11 +25,11 @@ use std::path::Path;
 #[test]
 fn lists_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::list() else {
-        println!("inauguration: the library of inaug/list.in is not linked into this test, so nothing was compared. sh scripts/inaugurate.sh builds it.");
+        println!("inauguration: the library of inaug/list.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     let Some(scratch) = inuit_inaug::arena() else {
-        panic!("the arena of inaug/scratch.in is not linked into this test. sh scripts/inaugurate.sh builds it.");
+        panic!("the arena of inaug/scratch.in is not linked into this test. The build of inuit-inaug links it with the library that holds it.");
     };
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/list.in");
     let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();

@@ -105,17 +105,40 @@ it a store of one byte.
 
 ### How it is built and checked
 
-`sh scripts/inaugurate.sh` compiles each file of `inaug/` into a static library
-for an Apple Silicon Mac, `target/inaug/aarch64-apple-darwin/libinuit-<name>.a`,
-with Inauguration's compiler. For `edit.in` the command is this, with
-`in 0.9.322` when this was written:
+The build of [`inuit-inaug`](../../crates/inuit-inaug/build.rs) compiles the
+files of `inaug/` and links them when it finds Inauguration's compiler. `in` is
+looked for in a folder of the PATH and in `~/.cargo/bin`. For `edit.in` the
+command is this, with `in 0.9.322` when this was written, and with the target
+that cargo builds:
 
 ```sh
-in compile --path inaug/edit.in --target native --target-triple aarch64-apple-darwin --linkage static-lib --profile lean --out target/inaug/aarch64-apple-darwin/libinuit-edit.a
+in compile --path edit.in --target native --target-triple aarch64-apple-darwin --linkage static-lib --profile lean --out libinuit-edit.a
 ```
 
-When the compiler is not installed, the script says how to install it and
-compiles nothing.
+Each file that no other file imports becomes one static library in the folder
+of the build. Its source is copied there first, because the compiler keeps a
+cache in a folder `target` beside what it compiles, and nothing may be written
+into `inaug/`.
+
+Nothing is built, and the Rust of every part is called, in three cases. The
+build says which way it built, in a warning of `inuit-inaug`, and writes the
+same to `inauguration.json` in the folder of the build:
+
+- `INUIT_INAUGURATION` is `off`. A machine that has the compiler can so be
+  shown to build as one that has it not.
+- The compiler is not found. The message says how to install it.
+- The compiler has no static library for the target. With `in 0.9.322` it has
+  one for `aarch64-apple-darwin` and for targets of ELF, such as
+  `x86_64-unknown-none` and `x86_64-unknown-linux-gnu`, and for none of iOS,
+  of Mac Catalyst, of Android or of Windows.
+
+A file is also left out on its own when the compiler cannot build it. The
+message names it and gives the compiler's reason.
+
+For a target of Apple the compiler writes an archive. For a target of ELF it
+writes one relocatable object under the name of the library, and the build
+puts that object into an archive in the format of GNU, with a table of its
+symbols. A linker reads it as a library, and the payload can hold it.
 
 A file that uses the type `f32` needs a compiler that has it. Inauguration
 `0.9.322` has it not; the first that has it is the revision `0ed6b598` on the
@@ -132,15 +155,15 @@ The crate [`inuit-inaug`](../../crates/inuit-inaug/src/lib.rs) binds the
 libraries to Rust. Each file of `inaug/` is one library, and its binding is a
 file of the same name in `crates/inuit-inaug/src/`, as
 [`edit.rs`](../../crates/inuit-inaug/src/edit.rs) is for this one. The build
-script of the crate links a library into the tests and sets the configuration
-`inauguration_<name>` when the library exists for the machine and is newer than
-every file whose functions it holds; otherwise it links nothing. It lists the
-bindings itself, so a new piece needs no change to any other file. A binding
-also names every function of its library, for the second reason under [What
-Inauguration could not do](#what-inauguration-could-not-do). One library
-cannot call another, and the functions of all the libraries need different
-names, because the tests link them into one program. No other build of Inuit
-changes, so a guest, another machine and CI build as before.
+script of the crate links a library into every program that uses the crate and
+sets the configuration `inauguration_<name>` for the file and for every file
+whose functions the library holds; otherwise it links nothing, and a binding
+gives `None`. It lists the bindings itself, so a new piece needs no change to
+any other file. A binding also names every function of its library, for the
+second reason under [What Inauguration could not
+do](#what-inauguration-could-not-do). One library cannot call another, and the
+functions of all the libraries need different names, because the tests link
+them into one program.
 
 A file can import another with `import "./name.in";`. The compiler then puts the
 functions of both into the library of the first, which is how the strings of
@@ -187,8 +210,9 @@ checks that a function with too small a room writes nothing, and that one with
 enough room writes nothing beyond the room it needed. Without the library the
 test prints one line and passes.
 
+With the compiler installed the tests find the libraries by themselves:
+
 ```sh
-sh scripts/inaugurate.sh
 cargo test -p inuit-core --test inauguration -j 2 -- --nocapture
 cargo test -p inuit-core --test inauguration-color -j 2 -- --nocapture
 cargo test -p inuit-core --test inauguration-scratch -j 2 -- --nocapture
@@ -804,8 +828,8 @@ vector registers that Space's guest has none of, as below. Inauguration
 `0.9.322` has no type for a number of 32 bits and refuses the file. The
 revision `0ed6b598`, on the branch `inuit-compiler-f32-c-abi` of Inauguration,
 has the type `f32` and computes with it as the `f32` of the Rust does, to the
-last bit. [`scripts/inaugurate.sh`](../../scripts/inaugurate.sh)
-compiles each file with the compiler it finds. When that compiler cannot read
+last bit. The build of `inuit-inaug` compiles each file with the compiler
+it finds. When that compiler cannot read
 the type, it passes this file over with a message and compiles the others, so
 the pieces written before still build with `0.9.322`.
 

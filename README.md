@@ -334,10 +334,12 @@ the placing of a picture in its box, and the distance and the coverage of the
 painter in software, in `inaug/`. The arithmetic of
 rectangles and the draws it hides need a compiler newer than `0.9.322` that has
 the type `f32` and passes a number of it through C; the build script passes
-them over without one. A test compares each with the Rust when its library
-is built. On a Mac with Inauguration's compiler installed, run
-`sh scripts/inaugurate.sh` and then
-`cargo test -p inuit-core --test inauguration -- --nocapture`.
+them over without one. When the build finds Inauguration's compiler `in` on
+the PATH or in `~/.cargo/bin`, the build of `inuit-inaug` compiles the files
+for the target and links them, and a test compares each with the Rust.
+Without the compiler, and with `INUIT_INAUGURATION=off`, nothing is linked and
+the Rust is called, and the build says which way it built. With the compiler
+installed, run `cargo test -p inuit-core --test inauguration -- --nocapture`.
 [Inuit in Inauguration](docs/design/inauguration.md) says what moved and what
 Inauguration could not do.
 

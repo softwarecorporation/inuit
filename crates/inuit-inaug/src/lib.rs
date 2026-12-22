@@ -1,14 +1,15 @@
 //! The code of Inuit that is written in Inauguration, bound so that Rust can
 //! call it.
 //!
-//! Each file `inaug/<name>.in` is one piece, which `scripts/inaugurate.sh`
-//! compiles into a static library. The binding of a library is `src/<name>.rs`,
-//! with `_` for every `-` in its name. The build script of this crate links a
-//! library into what uses the crate when it exists for the machine and is
-//! newer than its source, and it lists the bindings of `src/`, so a new piece
-//! needs no change to any other file. A binding gives the functions of its
-//! library when it is linked and `None` when it is not, so a test can say so
-//! and pass on every machine.
+//! Each file `inaug/<name>.in` is one piece, which the build script of this
+//! crate compiles into a static library when it finds Inauguration's compiler
+//! `in` on the PATH or in `~/.cargo/bin`, and links into what uses the crate.
+//! `INUIT_INAUGURATION=off` makes it build nothing, and the Rust of every part
+//! is called then, as it is without the compiler. The binding of a library is
+//! `src/<name>.rs`, with `_` for every `-` in its name. The build script lists
+//! the bindings of `src/`, so a new piece needs no change to any other file. A
+//! binding gives the functions of its library when it is linked and `None` when
+//! it is not, so a test can say so and pass on every machine.
 //!
 //! Every argument and every result of these functions is an integer of 64
 //! bits, except in the binding of `inaug/math.in`, where they are numbers of

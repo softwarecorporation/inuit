@@ -23,7 +23,7 @@ const MARK: usize = 0xa5a5_a5a5_a5a5_a5a5;
 #[test]
 fn class_names_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::style() else {
-        println!("inauguration: the library of inaug/style.in is not linked into this test, so nothing was compared. Run sh scripts/inaugurate.sh to build it.");
+        println!("inauguration: the library of inaug/style.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     // The library holds the functions of every file written with whole numbers

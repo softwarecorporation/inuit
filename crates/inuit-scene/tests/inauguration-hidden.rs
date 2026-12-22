@@ -60,7 +60,7 @@ fn first_different(left: &[DrawRecord], right: &[DrawRecord]) -> Option<String> 
 #[test]
 fn hidden_draws_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::hidden() else {
-        println!("inauguration: the library of inaug/hidden.in is not linked into this test, so nothing was compared. It needs a compiler that has the type f32, and sh scripts/inaugurate.sh builds it with one.");
+        println!("inauguration: the library of inaug/hidden.in is not linked into this test, so nothing was compared. It needs a compiler that has the type f32, and the build passes it over without one.");
         return;
     };
     let mut drawn = 0;

@@ -19,7 +19,7 @@ mod soft32;
 #[test]
 fn software_arithmetic_of_32_bits_in_inauguration_matches_rust() {
     let Some(inaug) = inuit_inaug::soft() else {
-        println!("inauguration: the library of inaug/soft.in is not linked into this test, so nothing was compared. Run sh scripts/inaugurate.sh to build it.");
+        println!("inauguration: the library of inaug/soft.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
     // `inaug/style.in` imports `inaug/soft.in`, so this test links the library
