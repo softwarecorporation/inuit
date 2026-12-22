@@ -28,7 +28,7 @@
 //! says about the controls, and VoiceOver presses a control through the action
 //! of the last frame.
 
-use crate::screen::Screen;
+use crate::screen::{Pending, Screen, Update, voice_over};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -46,7 +46,7 @@ use objc2_ui_kit::{UIGestureRecognizerState, UIPanGestureRecognizer, UIScrollTyp
 use objc2_ui_kit::{
     NSObjectUIAccessibility, NSObjectUIAccessibilityContainer, UIAccessibilityConvertFrameToScreenCoordinates, UIAccessibilityElement, UIAccessibilityIdentification, UIAccessibilityLayoutChangedNotification,
     UIAccessibilityPostNotification, UIAccessibilityScreenChangedNotification, UIAccessibilityTraitButton, UIAccessibilityTraitNone,
-    UIAccessibilityTraitNotEnabled, UIAccessibilityTraitStaticText,
+    UIAccessibilityTraitImage, UIAccessibilityTraitNotEnabled, UIAccessibilityTraitStaticText,
 };
 use objc2_metal::{MTLCommandBuffer, MTLPixelFormat};
 use objc2_quartz_core::{CADisplayLink, CAMetalDrawable, CAMetalLayer};
@@ -103,24 +103,9 @@ fn press(control: &Rc<dyn Fn()>, shared: &Weak<RefCell<Shared>>, input: bool) {
     control();
     if let Some(shared) = shared.upgrade() {
         shared.borrow_mut().tapped |= input;
+        shared.borrow_mut().data_pending = true;
         wake(&shared);
     }
-}
-
-/// Whether the text at `at` belongs to a control: it lies inside one, or it
-/// says the same as the input that follows it and names it.
-fn inside(controls: &[Control], at: usize) -> bool {
-    let text = &controls[at];
-    controls.iter().any(|other| other.path != text.path && holds(other.rect, text.rect))
-        || controls.get(at + 1).is_some_and(|next| next.role == Role::Input && next.name == text.name)
-}
-
-/// Whether the rectangle `outer` holds the rectangle `inner`, with a point to
-/// spare for the rounding of either.
-fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
-    let [x, y, w, h] = outer;
-    let [ix, iy, iw, ih] = inner;
-    ix >= x - 1.0 && iy >= y - 1.0 && ix + iw <= x + w + 1.0 && iy + ih <= y + h + 1.0
 }
 
 /// What the view shares with what draws it.
@@ -187,6 +172,14 @@ fn scroll(finger: bool, (x, y): (f32, f32), dx: f32, dy: f32) -> Input {
 }
 
 impl Shared {
+    fn take_pending(&mut self, size: (f32, f32, f32)) -> Pending {
+        Pending {
+            size,
+            input: std::mem::take(&mut self.input),
+            data: std::mem::take(&mut self.data_pending),
+        }
+    }
+
     /// Moves the screen on by a fling for the time that passed since the last
     /// frame, a little slower each time. Returns whether the fling goes on.
     fn flown(&mut self) -> bool {
@@ -652,7 +645,7 @@ impl InuitView {
         // that gives no text.
         let text = text.to_string();
         if text == "\n" {
-            self.push(Input::Key(Key::Enter));
+            self.edit(Input::Key(Key::Enter));
         } else {
             self.edit(Input::Text(text));
         }
@@ -768,7 +761,7 @@ impl InuitView {
         // has the focus.
         let takes_keyboard = self.isFirstResponder() || shared.tapped || on_mac();
         let mut changed = false;
-        for (_, control) in controls.iter().enumerate().filter(|(at, control)| control.role != Role::Text || !inside(controls, *at)) {
+        for (control, pressable) in voice_over(controls) {
             let element = match kept.iter().position(|(path, name, _)| path == &control.path && name == &control.name) {
                 Some(at) => kept.swap_remove(at).2,
                 None => {
@@ -785,13 +778,13 @@ impl InuitView {
             {
                 let (action, disabled, focused) = element.ivars();
                 focused.set(control.focused);
-                // A text is read and cannot be pressed.
-                let own = Rc::clone(&control.activate);
-                let shared = Rc::downgrade(self.ivars());
-                *action.borrow_mut() = match control.role {
-                    Role::Text => None,
-                    Role::Input => Some(Rc::new(move || press(&own, &shared, true))),
-                    _ => Some(Rc::new(move || press(&own, &shared, false))),
+                *action.borrow_mut() = if pressable {
+                    let own = Rc::clone(&control.activate);
+                    let shared = Rc::downgrade(self.ivars());
+                    let input = control.role == Role::Input;
+                    Some(Rc::new(move || press(&own, &shared, input)))
+                } else {
+                    None
                 };
                 disabled.set(control.disabled);
             }
@@ -811,6 +804,7 @@ impl InuitView {
             let traits = unsafe {
                 let mut traits = match control.role {
                     Role::Button => UIAccessibilityTraitButton,
+                    Role::Image => UIAccessibilityTraitImage,
                     Role::Text => UIAccessibilityTraitStaticText,
                     _ => UIAccessibilityTraitNone,
                 };
@@ -874,22 +868,46 @@ impl InuitView {
         wake(&self.ivars());
     }
 
+    /// Keep the same delegate for both calls. A delegate can ask about the
+    /// field inside either call, so never hold a borrow of Shared across it.
+    fn updates(&self) -> impl FnMut(Update) + '_ {
+        let delegate = self.ivars().borrow().delegate.load();
+        let view = ProtocolObject::from_ref(self);
+        move |update| match update {
+            Update::Will { text, selection } => {
+                if let Some(delegate) = &delegate {
+                    if text { delegate.textWillChange(Some(view)); }
+                    if selection { delegate.selectionWillChange(Some(view)); }
+                }
+            }
+            Update::Did { text, selection, field } => {
+                self.ivars().borrow_mut().field = field;
+                if let Some(delegate) = &delegate {
+                    if selection { delegate.selectionDidChange(Some(view)); }
+                    if text { delegate.textDidChange(Some(view)); }
+                }
+            }
+        }
+    }
+
     /// Do not overtake a queued tap or key that may change focus. Keep the
     /// shared state free while the program receives the change callback.
     fn edit(&self, input: Input) {
         let state = self.ivars().borrow().drawer.upgrade();
-        let ready = {
-            let shared = self.ivars().borrow();
-            shared.input.is_empty() && !shared.data_pending
-        };
-        if ready
-            && let Some(state) = state
+        if let Some(state) = state
             && let Ok(mut app) = state.try_borrow_mut()
-            && let Some(result) = app.screen.edit(&input)
+            && app.size.2 > 0.0
         {
-            match result {
-                Ok(field) => self.ivars().borrow_mut().field = field,
-                Err(error) => eprintln!("inuit: {error}"),
+            let pending = self.ivars().borrow_mut().take_pending(app.size);
+            match app.screen.edit(&input, &pending, self.updates()) {
+                Some(Ok(field)) => self.ivars().borrow_mut().field = field,
+                Some(Err(error)) => eprintln!("inuit: {error}"),
+                None => {
+                    let mut shared = self.ivars().borrow_mut();
+                    shared.input = pending.input;
+                    shared.data_pending = pending.data;
+                    shared.input.push(input);
+                }
             }
             drop(app);
             wake(self.ivars());
@@ -1198,29 +1216,26 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
         wake(&app.shared);
     }
     // A touch or a key is answered on a screen that was just made.
-    let input = std::mem::take(&mut app.shared.borrow_mut().input);
-    let frames = app.screen.frames();
-    let dirty = app.shared.borrow_mut().dirty || frames.needs_frame();
-    if !dirty && input.is_empty() {
-        app.shared.borrow_mut().input = input;
+    let dirty = app.shared.borrow().dirty || app.screen.frames().needs_frame();
+    if !dirty && app.shared.borrow().input.is_empty() {
         return false;
     }
     app.shared.borrow_mut().dirty = false;
     let Some(drawable) = app.layer.nextDrawable() else {
         // Every drawable is still on the screen. The next frame draws.
-        app.shared.borrow_mut().input = input;
         wake(&app.shared);
         return false;
     };
     let mut failure = None;
     let mut commands = None;
-    app.shared.borrow_mut().data_pending = false;
-    let drawn = frames.frame(width, height, scale, &input, &mut |source| {
+    let pending = app.shared.borrow_mut().take_pending(app.size);
+    let drawn = app.screen.frame(&pending, &mut |source| {
         match app.renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h) {
             Ok(shown) => commands = Some(shown),
             Err(error) => failure = Some(error),
         }
-    });
+    }, app.view.updates());
+    let frames = app.screen.frames();
     // The commands may still be running when the next frame is made.
     app.last = commands;
     if let Some(error) = failure.or(drawn.err()) {
@@ -1238,34 +1253,6 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     // A program may have queued new data from inside the event callback.
     if frames.needs_frame() {
         wake(&app.shared);
-    }
-    // Notify UIKit around changes to the field it can read. Echoing its own
-    // edit as an external change interrupts an input method's composition.
-    let field = frames.field();
-    let (text, selection) = {
-        let shared = app.shared.borrow();
-        let old = shared.field.as_ref();
-        let new = field.as_ref();
-        (old.map(|f| &f.text) != new.map(|f| &f.text), old != new)
-    };
-    let delegate = app.shared.borrow().delegate.load();
-    let view = ProtocolObject::from_ref(&*app.view);
-    if let Some(delegate) = &delegate {
-        if text {
-            delegate.textWillChange(Some(view));
-        }
-        if selection {
-            delegate.selectionWillChange(Some(view));
-        }
-    }
-    app.shared.borrow_mut().field = field;
-    if let Some(delegate) = &delegate {
-        if selection {
-            delegate.selectionDidChange(Some(view));
-        }
-        if text {
-            delegate.textDidChange(Some(view));
-        }
     }
     // A fling goes on until it slows down or a new touch begins.
     app.shared.borrow_mut().flown();

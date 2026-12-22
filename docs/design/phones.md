@@ -192,7 +192,12 @@ the last frame.
   range of the text of the field and gives the text that replaces it. The view
   gives the screen `Input::Replace`, with the range in UTF-16 units from the
   start of the field, as UIKit counts it, and the caret stands after the new
-  text.
+  text. Once the screen has drawn, UIKit can read the new text, selection and
+  marked range as soon as an edit returns. The screen applies earlier keys and
+  program data first, without waiting for a Metal drawable. For a change from
+  outside the keyboard, the view notifies the text input delegate before the
+  frame and again after the new field is available. Drawing the keyboard's own
+  edit does not send those notifications.
 - On Android a view must be written in Kotlin, so `InuitView` is the text input.
   Its `InputConnection` commits text and composing text to Inuit, and after each
   frame it tells the input method where the caret and the selection are. The
@@ -239,8 +244,8 @@ for the screen reader too: they are read but cannot be activated.
 - **On iOS** a plain view around the view that draws is an accessibility
   container of UIKit with one element for each control. UIKit takes the view
   that draws, which is a text input, for an element of its own, and an element
-  holds no elements. A button has the trait of a button and a text the trait of
-  static text; an input carries its value, because UIKit has no trait for a text
+  holds no elements. Buttons, images and static text carry their UIKit traits.
+  An input carries its value, because UIKit has no trait for a text
   field that an element of this kind can carry. A disabled control is not
   enabled, which VoiceOver reads as dimmed. The field that has the keyboard is
   read through the view that draws, which is the first responder: a test of
