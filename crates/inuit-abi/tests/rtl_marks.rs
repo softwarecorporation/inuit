@@ -49,6 +49,28 @@ fn hebrew_marks_follow_host_ink() {
 }
 
 #[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn mixed_field_clicks_match_shaped_stops() {
+    let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
+    let data = std::fs::read(path).unwrap();
+    let face = Face::new(&data, 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":20,"letterSpacing":1.5}}]}"#;
+    for text in ["אב fi", "fi אב", "AV אבג", "א fly"] {
+        let values = serde_json::json!({"s":text}).to_string();
+        let mut bytes = vec![0; 64 * 1024];
+        let mem = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir, Some(values.as_bytes()), 1., mem).unwrap();
+        let field = layout(&screen, 256., 40., &mut SingleFace(&face), mem).unwrap().nodes[1];
+        let runs = inuit_text::shape(&face, &[], text, 20.);
+        for stop in inuit_text::shaping::stops_spaced(text, &runs, 1.5) {
+            let (x, _) = inuit_layout::field_position(text, field.cells(), 40., stop.byte);
+            assert!((x - stop.x).abs() < 0.001, "{text}: {stop:?} vs {x}");
+            assert_eq!(inuit_layout::field_hit(text, field.cells(), 40., stop.x, 0.), stop.byte);
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires DejaVu Sans with Hebrew positioning tables"]
 fn marked_field_fits_one_cell_per_grapheme() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());

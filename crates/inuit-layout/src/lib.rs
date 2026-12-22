@@ -266,9 +266,16 @@ fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLa
     Ok(cells.into_slice())
 }
 
+fn mixed_line(text: &str, cells: &[Cell]) -> bool {
+    !text.is_ascii() && cells.first().zip(cells.last()).is_some_and(|(a, b)| {
+        a.top == b.top && a.level != b.level && rtl::mixed(text, a.level == 2).is_some()
+    })
+}
+
 /// At a soft wrap use the leading edge of the next row. A final newline
 /// leaves an empty row with no cell to supply that edge.
 pub fn field_position(text: &str, cells: &[Cell], line: f32, byte: usize) -> (f32, f32) {
+    if mixed_line(text, cells) { return (rtl::pen(cells, byte), 0.); }
     if let Some(c) = cells.iter().find(|c| c.start <= byte && byte < c.end) {
         return (if c.level % 2 == 0 { c.left } else { c.right }, c.top);
     }
@@ -280,6 +287,10 @@ pub fn field_position(text: &str, cells: &[Cell], line: f32, byte: usize) -> (f3
 /// Pick a row first, then the nearest insertion point on that row.
 pub fn field_hit(text: &str, cells: &[Cell], line: f32, x: f32, top: f32) -> usize {
     let (end, bottom) = field_position(text, cells, line, text.len());
+    if mixed_line(text, cells) {
+        return rtl::stops(cells).map(|(c, pen)| (c.start, pen)).chain([(text.len(), end)])
+            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map_or(0, |p| p.0);
+    }
     cells.iter().map(|c| (c.start, if c.level % 2 == 0 { c.left } else { c.right }, c.top))
         .chain([(text.len(), end, bottom)])
         .min_by(|a, b| (a.2 - top).abs().total_cmp(&(b.2 - top).abs())
@@ -1015,8 +1026,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         };
         let align = match style.text_align { Align::Start | Align::Stretch => 0, Align::Center => 1, Align::End => 2 };
         let rtl = (align != 1 || node.kind == Kind::Input) && inuit_text::starts_right(node.text);
-        let plain_rtl = rtl && node.kind == Kind::Input && !node.multiline && node.inline.is_empty()
-            && self.text.plain_face().is_some();
+        let single = node.kind == Kind::Input && !node.multiline && node.inline.is_empty()
+            && !node.text.is_ascii() && self.text.plain_face().is_some();
+        let mixed = if single && style.line_clamp == 0 {
+            rtl::mixed(node.text, rtl)
+        } else { None };
+        let plain_rtl = single && (rtl || mixed.is_some());
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
             if !self.measuring {
@@ -1068,9 +1083,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         };
         let visual = if let Some((_, cells)) = placed {
             cells
-        } else if plain_rtl
-            && laid.lines == 1 && laid.cells().is_empty() && let Some(face) = self.text.plain_face()
-            && let Some(cell_count) = rtl::simple_cells(node.text, laid.glyphs.len()) {
+        } else if plain_rtl && laid.lines == 1 && laid.cells().is_empty() && let Some(face) = self.text.plain_face() {
             // Previous frames already have visual glyphs. Measurements from
             // the guest's font cache are still in logical order.
             if old.is_some() {
@@ -1078,9 +1091,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     Some(saved) => saved.plain_cells,
                     None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
                 }
-            } else {
+            } else if let Some(run) = mixed {
+                run.place(face, node, &mut laid, scratch)?
+            } else if let Some(cell_count) = rtl::simple_cells(node.text, laid.glyphs.len()) {
                 rtl::place(face, node, &mut laid, cell_count, scratch)?
-            }
+            } else { &[] }
         } else { &[] };
         // The longest word is independent of the width used to break lines.
         if let Some(entry) = self.memo.get_mut(index as usize) {

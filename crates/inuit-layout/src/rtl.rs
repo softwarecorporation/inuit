@@ -4,6 +4,66 @@
 use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, tree::Node};
 use inuit_text::{Cell, Face, Placed, TextLayout};
 
+// With one word of each script, the space takes the paragraph level.
+// Both orders put Latin on the left and Hebrew on the right.
+pub(super) struct Mixed<'a> {
+    latin: &'a str,
+    hebrew: &'a str,
+    rtl: bool,
+}
+
+pub(super) fn mixed(text: &str, rtl: bool) -> Option<Mixed<'_>> {
+    let (first, second) = text.split_once(' ')?;
+    let (latin, hebrew) = if rtl { (second, first) } else { (first, second) };
+    (!latin.is_empty() && !hebrew.is_empty() && latin.bytes().all(|b| b.is_ascii_alphabetic())
+        && hebrew.chars().all(|c| matches!(c, 'א'..='ת'))).then_some(Mixed { latin, hebrew, rtl })
+}
+
+impl Mixed<'_> {
+    pub(super) fn place<'a>(&self, face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+        let style = &node.style;
+        let styled = face.varied(style.font_weight, style.axes);
+        let face = styled.as_ref().unwrap_or(face);
+        let n = self.hebrew.chars().count();
+        let glyphs = scratch.put_slice_mut(laid.glyphs)?;
+        if self.rtl { glyphs.rotate_left(n); }
+        let (latin, hebrew) = glyphs.split_at_mut(glyphs.len() - n);
+        hebrew.reverse();
+        let origin = latin.first().map_or(0., |g| g.x);
+        for g in latin.iter_mut() { g.x -= origin; }
+        let mut cells = ScratchVec::with_capacity(scratch, self.latin.len() + 1 + n)?;
+        let offset = if self.rtl { self.hebrew.len() + 1 } else { 0 };
+        let mut x = 0.;
+        // The tracking gap belongs to the preceding cluster, even when
+        // its two caret cells divide a ligature at the end of the word.
+        let latin_text = if self.rtl { self.latin } else { node.text.split_at(self.latin.len() + 1).0 };
+        for &c in inuit_text::plain_cells(face, latin_text, style, f32::INFINITY, scratch)?.iter().take(self.latin.len()) {
+            x = c.right;
+            cells.push(scratch, Cell { start: offset + c.start, end: offset + c.end,
+                level: if self.rtl { 2 } else { 0 }, ..c })?;
+        }
+        let space = if self.rtl { self.hebrew.len() } else { self.latin.len() };
+        let right = x + face.advance(face.glyph(' ')) * style.font_size + style.letter_spacing;
+        cells.push(scratch, Cell { start: space, end: space + 1, left: x, right, level: self.rtl as u8,
+            top: 0., bottom: laid.height, glyph_end: latin.len(), span: 0 })?;
+        x = right;
+        let offset = if self.rtl { 0 } else { space + 1 };
+        for (i, ((at, ch), g)) in self.hebrew.char_indices().rev().zip(hebrew).enumerate() {
+            let start = offset + at;
+            let end = start + ch.len_utf8();
+            let left = x;
+            if end < node.text.len() { x += style.letter_spacing; }
+            g.x = x;
+            x += face.advance(g.glyph) * style.font_size;
+            cells.push(scratch, Cell { start, end, left, right: x, level: 1, top: 0., bottom: laid.height,
+                glyph_end: latin.len() + i + 1, span: 0 })?;
+        }
+        laid.glyphs = glyphs;
+        laid.width = x;
+        Ok(cells.into_slice())
+    }
+}
+
 // Hebrew needs no joining. Also allow an isolated RTL letter, but leave
 // mixed scripts and explicit embeddings to the ordinary plain path.
 pub(super) fn simple_cells(text: &str, glyphs: usize) -> Option<usize> {
@@ -109,16 +169,25 @@ pub(super) fn place<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<
     Ok(cells.into_slice())
 }
 
-// At a number's outer boundaries the paragraph direction wins. Only its
-// interior stops advance left to right, as in the host's visual_bytes.
+// At a run's outer boundaries the paragraph direction wins. Only interior
+// stops follow the embedded direction, as in the host's visual_bytes.
+pub(super) fn stops(cells: &[Cell]) -> impl Iterator<Item = (&Cell, f32)> {
+    let ltr = cells.first().is_some_and(|c| c.level == 0);
+    cells.chunk_by(|a, b| a.level == b.level).flat_map(move |run| {
+        run.iter().enumerate().map(move |(i, c)| {
+            let x = match c.level {
+                2 if i == 0 => run.last().map_or(c.right, |last| last.right),
+                1 if ltr && i + 1 == run.len() => run.first().map_or(c.left, |first| first.left),
+                1 => c.right,
+                _ => c.left,
+            };
+            (c, x)
+        })
+    })
+}
+
 pub(super) fn pen(cells: &[Cell], byte: usize) -> f32 {
-    for run in cells.chunk_by(|a, b| a.level == b.level) {
-        if let (Some(first), Some(last)) = (run.first(), run.last()) && first.level == 2 && byte == first.start {
-            return last.right;
-        }
-        if let Some(cell) = run.iter().find(|c| c.start <= byte && byte < c.end) {
-            return if cell.level == 2 { cell.left } else { cell.right };
-        }
-    }
-    cells.first().map_or(0., |cell| cell.left)
+    if let Some((_, x)) = stops(cells).find(|(c, _)| c.start <= byte && byte < c.end) { return x; }
+    let ltr = cells.first().is_some_and(|c| c.level == 0);
+    if ltr { cells.last().map_or(0., |c| c.right) } else { cells.first().map_or(0., |c| c.left) }
 }

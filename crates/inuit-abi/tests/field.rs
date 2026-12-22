@@ -10,6 +10,22 @@ const FONT: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 #[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn composed_launcher_ink_matches_the_shaped_host() {
+    compare_fields(&[("e\u{301}", 0, 0), ("e\u{301}", 3, 3), ("e\u{301}", 0, 3), ("e\u{301}", 3, 0)], 0.);
+}
+
+#[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn mixed_fields_match_the_host_at_run_boundaries() {
+    let mut cases = Vec::new();
+    for s in ["אב fi", "fi אב", "א fly", "AV אבג"] {
+        for caret in s.char_indices().map(|(i, _)| i).chain([s.len()]) {
+            for anchor in [0, caret, s.len()] { cases.push((s, caret, anchor)); }
+        }
+    }
+    for spacing in [0., 2.] { compare_fields(&cases, spacing); }
+}
+
+fn compare_fields(cases: &[(&str, usize, usize)], spacing: f32) {
     use inuit_abi::{RenderCache, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let font = std::fs::read(path).unwrap();
@@ -17,17 +33,19 @@ fn composed_launcher_ink_matches_the_shaped_host() {
     assert_ne!(face.glyph('\u{301}'), 0);
     assert_ne!(face.glyph('é'), 0);
     let mut host = inuit::Host::new(font.clone(), 0).unwrap();
-    let ir = br##"{"version":7,"root":[{"kind":"input","bind":"query","style":{"width":643,"height":16,"padding":0,"fontSize":16,"lineHeight":16,"foregroundColor":"#000000","backgroundColor":"#ffffff","cornerRadius":0}}]}"##;
+    let source = serde_json::json!({"version":7,"root":[{"kind":"input","bind":"query","style":{"width":643,"height":16,"padding":0,"fontSize":16,"lineHeight":16,"letterSpacing":spacing,"foregroundColor":"#000000","backgroundColor":"#ffffff","cornerRadius":0}}]}).to_string();
+    let ir = source.as_bytes();
     let mut scratch = vec![0; 1 << 20];
     let mut bytes = vec![0; font.len() + 128 * 1024];
     let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
     let mut retained = vec![0; 643 * 16 * 4];
-    let mut differences = Vec::new();
-    for (caret, anchor) in [(0, 0), (3, 3), (0, 3), (3, 0)] {
-        let data = serde_json::json!({"query":"e\u{301}","inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string();
+    for &(query, caret, anchor) in cases {
+        let data = serde_json::json!({"query":query,"inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string();
         let frame = host.frame(ir, data.as_bytes(), 643., 16., 1.).unwrap();
-        let [glyph] = frame.layout.nodes[1].text.unwrap().glyphs else { panic!("expected one host glyph") };
-        assert_eq!(glyph.glyph, face.glyph('é'));
+        if query == "e\u{301}" {
+            let [glyph] = frame.layout.nodes[1].text.unwrap().glyphs else { panic!("expected one host glyph") };
+            assert_eq!(glyph.glyph, face.glyph('é'));
+        }
         assert!(inuit::caret_rect(&frame).is_some());
         let expected = inuit::software(&frame);
         let mut direct = vec![0; retained.len()];
@@ -48,9 +66,9 @@ fn composed_launcher_ink_matches_the_shaped_host() {
             assert!(direct == retained, "caret={caret} anchor={anchor}");
         }
         assert_eq!((cache.measured, cache.rasterized, cache.repainted), (0, 0, 0));
-        differences.push(direct.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(a, b)| a != b).count());
+        let diff = direct.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(a, b)| a != b).count();
+        assert_eq!(diff, 0, "{query:?} caret={caret} anchor={anchor} spacing={spacing}");
     }
-    assert_eq!(differences, [0; 4]);
 }
 
 /// Draws the screen, 300 by 80 points at scale 2, with `query` as the text of

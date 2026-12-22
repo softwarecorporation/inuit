@@ -475,8 +475,11 @@ numbers in reading order. The caret and selection use the same visual cells
 as the ink. Unicode directional controls keep their byte offsets without
 drawing a glyph or adding width. A leading right-to-left or Arabic letter
 mark sets the outer edges of an ASCII alphanumeric run without reversing it.
-A snapshot keeps the glyphs but rebuilds those cells when the
-caret moves. Mixed scripts, punctuation and Arabic joining still need host
+An unclamped single-line field also places one unmarked Hebrew word and
+one ASCII Latin word separated by a space, in either order. At the run
+boundaries the paragraph direction decides the caret and click position.
+A snapshot keeps the glyphs but rebuilds those cells when the caret moves.
+More complex mixed scripts, punctuation and Arabic joining still need host
 shaping. Mark positions can differ from the host.
 
 The build host derives the direction table from `unicode-bidi` so the guest
