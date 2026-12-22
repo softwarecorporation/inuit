@@ -134,6 +134,8 @@ layer. Operation 8 pops it; its other words and high bits are zero.
 | 15 | Finite float opacity in [0,1] |
 
 At pop, filter the group's own pixels before applying either inherited clip.
+The producer puts those clips on BEGIN alone for a blur. Draws and clip
+chains inside the layer start over at the group's own clipping box.
 For positive radius r repeat a horizontal pass followed by a vertical pass
 three times. For each premultiplied channel sum the 2r+1 samples centred on
 the pixel, counting samples beyond the viewport as zero. Store the integer

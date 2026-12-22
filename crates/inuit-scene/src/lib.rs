@@ -513,7 +513,7 @@ pub fn build_cached<'a>(
                 if clip_count == 0x7f_ffff { return Err(Full { needed: usize::MAX }); }
                 clip_count += 1;
                 clip_count
-            } else { inherited };
+            } else if node.style.blur != 0 { 0 } else { inherited };
         }
     }
     let grouped = screen.nodes.iter().any(|n| n.style.isolated());
@@ -521,22 +521,42 @@ pub fn build_cached<'a>(
     // run, which the ordinary frame path also excludes from reuse below.
     if grouped { starts.fill(0); }
     let mut written = 0usize;
+    let mut blur_root = None;
     for (index, leaving) in paint_order(screen.nodes, grouped) {
         let Some(node) = screen.nodes.get(index) else { continue };
         let Some(laid) = layout.nodes.get(index) else { continue };
-        let inherited = clips.get(node.parent as usize).copied().unwrap_or(0);
+        let mut inherited = clips.get(node.parent as usize).copied().unwrap_or(0);
+        let mut outer = layout.nodes.get(node.parent as usize).and_then(|p| p.clip);
+        // Layout's intersection includes clips above the filter. Only clips
+        // inside the layer may cut its input, even for nested opacity groups.
+        if let Some(root) = blur_root && !leaving {
+            outer = None;
+            let mut parent = node.parent as usize;
+            while let Some(ancestor) = screen.nodes.get(parent) {
+                if ancestor.style.clip && let Some(box_) = layout.nodes.get(parent) {
+                    outer = inuit_layout::clipped(outer, box_.rect);
+                }
+                if parent == root { break; }
+                parent = ancestor.parent as usize;
+            }
+        }
         if !grouped && let Some(start) = starts.get_mut(index) { *start = written; }
         if node.style.isolated() {
             let slot = out.get_mut(written).ok_or(Full { needed: (written + 1) * 64 })?;
             written += 1;
             if leaving {
+                if blur_root == Some(index) { blur_root = None; }
                 *slot = DrawRecord::end();
                 continue;
             }
-            let outer = layout.nodes.get(node.parent as usize).and_then(|p| p.clip);
             let clip = outer.map_or(whole, |r| [r.x, r.y, r.w, r.h]);
             *slot = DrawRecord { op: op::BEGIN | inherited << 8, border: node.style.opacity,
                 extra: u32::from(node.style.blur), ..DrawRecord::fill(whole, clip, 1) };
+            if node.style.blur != 0 {
+                blur_root = Some(index);
+                inherited = 0;
+                outer = None;
+            }
         }
         // A node that lies outside the screen draws nothing, so its glyphs are
         // not looked for in the atlas. A focus ring and a glyph that overhangs
@@ -574,7 +594,10 @@ pub fn build_cached<'a>(
             written += 1;
             Ok(())
         };
-        let clip = laid.clip.map_or(whole, |clip| [clip.x, clip.y, clip.w, clip.h]);
+        let local = if blur_root.is_none() { laid.clip } else if node.style.clip {
+            inuit_layout::clipped(outer, laid.rect)
+        } else { outer };
+        let clip = local.map_or(whole, |clip| [clip.x, clip.y, clip.w, clip.h]);
         let rect = laid.rect;
         let style = node.style;
         if rect.w <= 0.0 || rect.h <= 0.0 {
@@ -588,7 +611,6 @@ pub fn build_cached<'a>(
         if let Some(shadow) = style.shadow {
             let [dx, dy] = shadow.offset;
             let b = shadow.blur;
-            let outer = layout.nodes.get(node.parent as usize).and_then(|parent| parent.clip);
             push(DrawRecord {
                 op: op::EFFECT, color: index as u32,
                 rect: [x + dx - b, y + dy - b, w + 2. * b, h + 2. * b],
@@ -630,7 +652,6 @@ pub fn build_cached<'a>(
                 if node.focus_ring {
                     let width = FOCUS_WIDTH * screen.scale;
                     // A field clips its own text, but only ancestors clip the outline.
-                    let outer = layout.nodes.get(node.parent as usize).and_then(|parent| parent.clip);
                     push(DrawRecord {
                         op: op::RECT,
                         color: 0,
@@ -744,7 +765,9 @@ pub fn build_cached<'a>(
         for (node, laid) in screen.nodes.iter().zip(layout.nodes) {
             if node.child_count == 0 { continue; }
             let Some(radii) = clip_radii(node) else { continue };
-            let parent = clips.get(node.parent as usize).copied().unwrap_or(0);
+            let parent = if node.style.blur != 0 { 0 } else {
+                clips.get(node.parent as usize).copied().unwrap_or(0)
+            };
             let r = laid.rect;
             let slot = table.get_mut(entries).ok_or(Full { needed: (count + entries + 1) * 64 })?;
             *slot = DrawRecord::rounded_clip([r.x, r.y, r.w, r.h], radii, parent);
