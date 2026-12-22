@@ -335,7 +335,8 @@ clip and report the enclosing whole pixels. If none survive, the control has
 zero bounds, lacks the visible flag and cannot receive focus. Rectangular
 clips alone preserve fractional bounds.
 
-These three structures align to 4 bytes. All fields are `uint32_t` except
+The default v1 export lists buttons and inputs only. All structures
+align to 4 bytes. All fields are `uint32_t` except
 the four `float` coordinates. Offsets and lengths count bytes.
 
 | Structure | Offset | Fields in order |
@@ -357,6 +358,51 @@ Each string starts at `scratch + text_offset + field_offset` and holds UTF-8
 without a terminator. A label takes precedence over the joined, trimmed text
 inside a button or the placeholder of an input. The key is the fallback.
 An action is the resolved event string. Disabled buttons expose no event.
+
+### Reading accessibility records on a phone or in a guest
+
+Use the same `inuit_controls` entry and the same 44-byte output. Request v2
+by setting bit 31 of the focused ID. A node index cannot reach this bit
+in a render arena whose byte length fits in `uint32_t`.
+
+```c
+ControlExport out;
+uint32_t code = inuit_controls(request, &out, focused | INUIT_ACCESSIBILITY);
+```
+
+Check `code` first, then the
+returned `version` and `record_size`: an older payload returns v1. Step by
+`record_size`, not by the size of the common prefix. On `NO_ROOM` retry
+with more scratch and the same flag. The output is never read as input.
+
+`ControlRecordV2` is 136 bytes. Its first 64 bytes are `ControlRecord` with
+version 2, two more numeric roles (3 image, 4 text), and two additional
+flag bits (16 required, 32 invalid). Each string pair below uses the same
+UTF-8 text block as `name`.
+
+| Offset | Fields in order |
+| --- | --- |
+| 64, 68 | `role_offset`, `role_len` (optional semantic role, distinct from the numeric role) |
+| 72, 76 | `form_name_offset`, `form_name_len` |
+| 80, 84 | `input_type_offset`, `input_type_len` |
+| 88, 92 | `value_offset`, `value_len` |
+| 96, 100 | `min_offset`, `min_len` |
+| 104, 108 | `max_offset`, `max_len` |
+| 112, 116 | `step_offset`, `step_len` |
+| 120, 124 | `html_for_offset`, `html_for_len` (original target string) |
+| 128, 132 | `label_for`, `labelled_by` (target and label node IDs respectively, zero if absent) |
+
+Use `name` for the resolved accessible name, including alternative text,
+ARIA names and explicit labels. Match labels by node ID, not record index.
+Read the input's displayed `value` separately: secure text stays masked and
+a placeholder gives an empty value. Other nodes can carry a form value.
+These records are a snapshot, not an editable copy of the field.
+
+The reading order includes text, explicit labels, named images, buttons and
+inputs. Decorative images and descendants of buttons and inputs have no
+separate record. Text and images add no keyboard stops: `inuit_focus_next`
+still walks only controls. Use the visible bit and clipped device-pixel bounds
+to place the accessible elements for the current frame.
 
 ## Keys and committed text
 

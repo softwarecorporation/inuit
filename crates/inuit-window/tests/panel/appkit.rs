@@ -6,22 +6,26 @@ use std::rc::Rc;
 
 use inuit_gpu::Source;
 use inuit_scene::DrawRecord;
-use inuit_window::{Chord, Frames, Input, Key, attach};
+use inuit_window::{Chord, Control, Frames, Input, Key, Semantics, attach};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, define_class, msg_send};
-use objc2_app_kit::NSTextInputClient;
+use objc2_app_kit::{NSAccessibility, NSAccessibilityElement, NSTextInputClient};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPanel, NSView,
     NSWindow, NSWindowStyleMask,
 };
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
+use objc2_foundation::{MainThreadMarker, NSNumber, NSPoint, NSRange, NSRect, NSSize, NSString};
 
 type Asked = (f32, f32, f32, Vec<Input>);
 
-struct Panel(Rc<RefCell<Vec<Asked>>>);
+struct Panel(Rc<RefCell<Vec<Asked>>>, Vec<Control>);
 
 impl Frames for Panel {
+    fn accessibility(&self) -> &[Control] {
+        &self.1
+    }
+
     fn frame(
         &mut self,
         width: f32,
@@ -42,6 +46,58 @@ impl Frames for Panel {
         });
         Ok(())
     }
+}
+
+fn form_controls() -> Vec<Control> {
+    use inuit_core::tree::Role;
+
+    let control = |path: &str, role, name: &str, y, semantics| Control {
+        path: path.into(), role, name: name.into(), rect: [0.0, y, 100.0, 20.0],
+        focused: false, disabled: false, pressed: false, value: None, semantics, activate: Rc::new(|| {}),
+    };
+    vec![
+        control("logo", Role::Image, "Arctic fox", 0.0, Semantics::default()),
+        control("label", Role::Text, "Volume", 20.0, Semantics { label_for: "volume".into(), ..Default::default() }),
+        control("volume", Role::Group, "Volume", 40.0, Semantics {
+            role: "slider".into(), labelled_by: "label".into(), required: true, invalid: true,
+            min: "-1".into(), max: "5".into(), value: "2.25".into(), step: "0.5".into(), ..Default::default()
+        }),
+        Control {
+            value: Some("•••".into()),
+            ..control("pin", Role::Input, "PIN", 60.0, Semantics {
+                input_type: "password".into(), value: "123".into(), ..Default::default()
+            })
+        },
+        control("docs", Role::Button, "Help", 80.0, Semantics { role: "link".into(), ..Default::default() }),
+    ]
+}
+
+fn check_form(view: &NSView) {
+    let children = view.accessibilityChildren().unwrap();
+    assert_eq!(children.count(), 5);
+    let child = |i| children.objectAtIndex(i).downcast::<NSAccessibilityElement>().unwrap();
+    let [image, label, slider, pin, link] = [0, 1, 2, 3, 4].map(child);
+    assert_eq!(image.accessibilityRole().unwrap().to_string(), "AXImage");
+    assert_eq!(image.accessibilityLabel().unwrap().to_string(), "Arctic fox");
+    assert!(!image.accessibilityPerformPress());
+    assert_eq!(slider.accessibilityRole().unwrap().to_string(), "AXSlider");
+    assert_eq!(slider.accessibilityLabel().unwrap().to_string(), "Volume");
+    assert!(slider.isAccessibilityRequired());
+    let help = slider.accessibilityHelp().unwrap().to_string();
+    assert!(help.contains("Invalid") && help.contains("Step 0.5"), "{help}");
+    assert_eq!(slider.accessibilityMinValue().unwrap().downcast::<NSNumber>().unwrap().as_f64(), -1.0);
+    assert_eq!(slider.accessibilityMaxValue().unwrap().downcast::<NSNumber>().unwrap().as_f64(), 5.0);
+    assert_eq!(slider.accessibilityValue().unwrap().downcast::<NSNumber>().unwrap().as_f64(), 2.25);
+    let title = slider.accessibilityTitleUIElement().unwrap().downcast::<NSAccessibilityElement>().unwrap();
+    assert!(std::ptr::eq(&*title, &*label));
+    let targets = label.accessibilityServesAsTitleForUIElements().unwrap();
+    assert_eq!(targets.count(), 1);
+    let target = targets.objectAtIndex(0).downcast::<NSAccessibilityElement>().unwrap();
+    assert!(std::ptr::eq(&*target, &*slider));
+    assert_eq!(pin.accessibilityRole().unwrap().to_string(), "AXTextField");
+    assert_eq!(pin.accessibilitySubrole().unwrap().to_string(), "AXSecureTextField");
+    assert_eq!(pin.accessibilityValue().unwrap().downcast::<NSString>().unwrap().to_string(), "•••");
+    assert_eq!(link.accessibilityRole().unwrap().to_string(), "AXLink");
 }
 
 /// A screen of one rectangle, which can be told to refuse to make a frame.
@@ -143,13 +199,14 @@ pub(super) fn run() {
     assert!(scale > 0.0);
     let asked = Rc::new(RefCell::new(Vec::new()));
     let frame = NSRect::new(NSPoint::new(30.0, 20.0), NSSize::new(200.0, 100.0));
-    let attached = attach(&parent, frame, Box::new(Panel(Rc::clone(&asked)))).unwrap();
+    let attached = attach(&parent, frame, Box::new(Panel(Rc::clone(&asked), form_controls()))).unwrap();
     assert_eq!(parent.subviews().count(), 1);
     let view = parent.subviews().objectAtIndex(0);
     assert!(std::ptr::eq(&*window.firstResponder().unwrap(), &**view));
     assert_eq!(view.frame(), frame);
     assert!(asked.borrow().is_empty());
     assert!(attached.draw(), "the first tick draws the panel");
+    check_form(&view);
     assert!(!attached.draw(), "an idle tick draws nothing");
     assert_eq!(&*asked.borrow(), &[(200.0, 100.0, scale, vec![])]);
 
@@ -157,6 +214,7 @@ pub(super) fn run() {
     attached.set_frame(resized);
     assert_eq!(view.frame(), resized);
     assert!(attached.draw(), "resizing redraws the panel");
+    check_form(&view);
     assert!(!attached.draw());
 
     // The panel's top left is now (50, 160) in window points. Interleave a
@@ -230,7 +288,7 @@ pub(super) fn run() {
     };
     parent.addSubview(&host);
     let asked = Rc::new(RefCell::new(Vec::new()));
-    let second = attach(&host, host.frame(), Box::new(Panel(Rc::clone(&asked)))).unwrap();
+    let second = attach(&host, host.frame(), Box::new(Panel(Rc::clone(&asked), vec![]))).unwrap();
     let view = host.subviews().objectAtIndex(0);
     view.keyUp(&pressed(NSEventType::KeyUp, NSEventModifierFlags(0), &window, 0, "a"));
     assert_eq!(*releases.borrow(), 0, "the release reaches no view above Inuit's");

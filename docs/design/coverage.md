@@ -94,7 +94,7 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 
 * F13 covers `span text p label caption h1 h2 h3 h4 h5 h6 strong b em i u s small mark code q abbr cite sub sup kbd a`. The [text branch](../../crates/inuit-crepus/src/inuit.rs#L156-L169) joins text parts, rejects child elements and retains the ID. This does not prove link navigation or HTML semantics. The [reader](../../crates/inuit-core/src/lower.rs#L445-L457) also knows the IR kinds `stack` and `listItem`. Unknown kinds fail by name.
 * For F9, compare [`src`, `bind:src` and `:src`](../../crates/inuit-crepus/src/inuit.rs#L173-L188) with [fill, contain and cover](../../crates/inuit-scene/src/lib.rs#L73-L99). [F11](#F11) wraps at the [inner width of the field](../../crates/inuit-layout/src/lib.rs#L677-L683). Before `0e4e5cd`, [F12](#F12) set the secure flag but the field drew clear text. [I11](#I11) now draws [one bullet per UTF-16 unit and maps the caret and selection into the bullets](../../crates/inuit-core/src/lower.rs#L718-L740). This covers display only. F25's [change line](../../crates/inuit/src/fields.rs#L440-L441) reports the value, key and path.
-* F20–F31 distinguish [missing values](../../crates/inuit-core/src/lower.rs#L2075), [indexed paths](../../crates/inuit-core/src/lower.rs#L2141), [scoped methods](../../crates/inuit-core/src/lower.rs#L1999) and [refused calls](../../crates/inuit-core/src/lower.rs#L2027). [Form and semantic metadata](../../crates/inuit-core/src/lower.rs#L1416-L1419) still have limited effect.
+* F20–F31 distinguish [missing values](../../crates/inuit-core/src/lower.rs#L2075), [indexed paths](../../crates/inuit-core/src/lower.rs#L2141), [scoped methods](../../crates/inuit-core/src/lower.rs#L1999) and [refused calls](../../crates/inuit-core/src/lower.rs#L2027). [Form and semantic metadata](abi.md#reading-accessibility-records-on-a-phone-or-in-a-guest) reaches readers through View IR. Native 0.7 supplies `ariaLabel`, `htmlFor`, `required` and form attributes. `role` and `invalid` are Inuit IR extensions.
 * F32–F45 and F48–F50 describe resolved classes. The [style reader](../../crates/inuit-core/src/lower.rs#L1260-L1419) reads line limits and spacing. [Button content](../../crates/inuit-core/src/lower.rs#L1889-L1892) keeps its own gap. A [rounded fill](../../crates/inuit-scene/src/lib.rs#L184-L212) does not round its children’s clip.
 * Parsing [Crepus JSX](logic.md?plain=1#L19) does not mount React. [Fabric](../research/fabric.md?plain=1#L99) receives React operations, not source files. Its [props and children](../research/fabric.md?plain=1#L78) do not establish every JSX spelling. [Native UI](../research/vercel-native.md?plain=1#L141) has its own XML-like grammar. A [WebView](../research/vercel-native.md?plain=1#L10) or a [DOM adapter](../research/vercel-ui.md?plain=1#L14) is not a React renderer input.
 * [Phone trials](phones.md?plain=1#L326) cover Catalyst and a software Android emulator. [Android font selection](../../crates/inuit-android/src/capi.rs#L132-L166) complements the iOS link in W13. [Desktop Vulkan](architecture.md?plain=1#L434) draws offscreen. B2 measures drawing, W5–W7 measure display. [Guest export parity](../../crates/inuit-abi/tests/scene.rs#L137) does not prove [Space compositor integration](architecture.md?plain=1#L452-L458).
@@ -308,8 +308,8 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="A1"></a>A1 · Named controls, bounds and focus state | [S](../../crates/inuit/tests/accessibility.rs#L30) | [P](../research/rune.md?plain=1#L135) | [S](../research/masonry.md?plain=1#L240) | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L169) | ? |
 | <a id="A2"></a>A2 · Invoke a control by its current identity | [S](../../crates/inuit/tests/accessibility.rs#L184) | [S](../research/rune.md?plain=1#L149) | [P](../research/masonry.md?plain=1#L242) | ? | ? | ? | ? | ? | [P](../research/vercel-ui.md?plain=1#L143) |
-| <a id="A3"></a>A3 · Native assistive technology bridge (AppKit controls) | [P](../../crates/inuit-window/src/window.rs#L806) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L179) | ? |
-| <a id="A4"></a>A4 · Image descriptions from alt text | [M](../../crates/inuit-core/src/lower.rs#L1390) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="A3"></a>A3 · AppKit roles, labels, values, ranges and required state; invalid and step in help. Other desktop bridges pending | [P](../../crates/inuit-window/tests/panel/appkit.rs#L75) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L179) | ? |
+| <a id="A4"></a>A4 · View IR image descriptions from `alt`; decorative images omitted | [S](../../crates/inuit/tests/accessibility.rs#L12) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="A5"></a>A5 · Distinguish a replacement row with the same name and path after a list update | [M](../../crates/inuit-ios/src/view.rs#L721-L725) | ? | ? | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L136-L139) | ? |
 
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
@@ -320,12 +320,12 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [A1](#A1) · Named controls, bounds and focus state | [S](../../crates/inuit/tests/accessibility.rs#L30) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L394) | ? | ? | ? | ? | ? |
 | [A2](#A2) · Invoke a control by its current identity | [S](../../crates/inuit/tests/accessibility.rs#L184) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L394) | ? | ? | ? | ? | ? |
-| [A3](#A3) · Native assistive technology bridge (AppKit controls) | [P](../../crates/inuit-window/src/window.rs#L806) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L414) | ? | ? | ? | ? | ? |
+| [A3](#A3) · Native assistive technology bridge (AppKit controls) | [P](../../crates/inuit-window/tests/panel/appkit.rs#L75) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L414) | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [A1](#A1) · Named controls, bounds and focus state | [S](../../crates/inuit/tests/accessibility.rs#L30) | ? | ? | [P](../research/windows-graphics.md?plain=1#L237) | ? | ? | ? | ? |
-| [A3](#A3) · Native assistive technology bridge (AppKit controls) | [P](../../crates/inuit-window/src/window.rs#L806) | ? | ? | [S](../research/windows-graphics.md?plain=1#L237) | ? | ? | ? | ? |
+| [A3](#A3) · Native assistive technology bridge (AppKit controls) | [P](../../crates/inuit-window/tests/panel/appkit.rs#L75) | ? | ? | [S](../research/windows-graphics.md?plain=1#L237) | ? | ? | ? | ? |
 
 ## Animation
 
@@ -536,7 +536,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="F19"></a>F19 · IDs and generated row keys for single-child loops | [S](../../crates/inuit-core/src/lower.rs#L1556) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F20"></a>F20 · Control `label` and boolean or path `disabled` | [S](../../crates/inuit-crepus/src/inuit.rs#L426) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F21"></a>F21 · Form and semantic attributes (metadata ignored) | [P](../../crates/inuit-core/src/lower.rs#L1416) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F21"></a>F21 · View IR labels and targets, role, input type, form name, value, min/max/step, required and invalid | [S](../../crates/inuit-abi/tests/controls.rs#L219) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F22"></a>F22 · Dotted and indexed data paths | [S](../../crates/inuit-core/src/lower.rs#L2141) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
 | <a id="F23"></a>F23 · Literal and bound text parts | [S](../../crates/inuit-core/src/lower.rs#L1056) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F24"></a>F24 · `@click` event strings with interpolation | [S](../../crates/inuit-core/src/lower.rs#L1083) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |

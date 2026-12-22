@@ -134,10 +134,29 @@ pub enum Input {
     Pasted(String),
 }
 
+/// Metadata retained after the frame arena is released. Relationships use
+/// paths rather than the node indices of a particular frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Semantics {
+    pub role: String,
+    pub form_name: String,
+    pub input_type: String,
+    pub value: String,
+    pub min: String,
+    pub max: String,
+    pub step: String,
+    pub required: bool,
+    pub invalid: bool,
+    pub html_for: String,
+    pub label_for: String,
+    pub labelled_by: String,
+}
+
 /// A control from the last drawing, in points from the top left of the view.
 pub struct Control {
     pub path: String,
     pub role: inuit_core::tree::Role,
+    pub semantics: Semantics,
     pub name: String,
     pub rect: [f32; 4],
     pub focused: bool,

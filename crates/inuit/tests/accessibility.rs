@@ -9,6 +9,61 @@ fn host() -> Host {
     Host::new(font.to_vec(), 0).unwrap()
 }
 
+#[test]
+fn readers_get_named_pictures_and_linked_fields_as_the_value_changes() {
+    use inuit_window::{Frames, Input};
+    let ir = br#"{"version":7,"root":[
+        {"kind":"image","alt":"Fox","style":{"id":"fox","width":20,"height":20}},
+        {"kind":"image","alt":"","style":{"id":"decoration"}},
+        {"kind":"text","content":"Count","style":{"id":"title","htmlFor":"qty"}},
+        {"kind":"input","bind":"q","role":"spinbutton","invalid":true,"style":{"id":"qty",
+          "required":true,"formMin":"1","formMax":"99","formStep":"2","formName":"quantity","inputType":"number"}}
+    ]}"#;
+    let data = br#"{"q":"1"}"#;
+    let mut renderer = host();
+    let tree = tree_json(&renderer.frame(ir, data, 300., 180., 1.).unwrap());
+    assert_eq!(entry(&tree, "fox")["name"], "Fox");
+    assert_eq!(entry(&tree, "title")["labelFor"], "screen/qty");
+    let qty = entry(&tree, "qty");
+    for (field, expected) in [("name", "Count"), ("role", "spinbutton"), ("inputType", "number"), ("formName", "quantity"),
+        ("min", "1"), ("max", "99"), ("step", "2"), ("value", "1"), ("labelledBy", "screen/title")] {
+        assert_eq!(qty[field], expected, "{field}");
+    }
+    assert_eq!((&qty["required"], &qty["invalid"]), (&json!(true), &json!(true)));
+    // No field has the focus until the screen gives it one: a screen that
+    // takes typing from its first frame asks for it.
+    let mut app = inuit::ScreenFrames::from_ir(renderer, ir.to_vec(), data).unwrap().autofocus();
+    app.frame(300., 180., 1., &[Input::Text("3".into())], &mut |_| {}).unwrap();
+    let controls = app.accessibility();
+    assert_eq!(controls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Fox", "Count", "Count"]);
+    assert_eq!(controls[1].semantics.label_for, controls[2].path);
+    assert_eq!(controls[2].semantics.labelled_by, controls[1].path);
+    assert_eq!(controls[2].value.as_deref(), Some("13"));
+}
+
+#[test]
+fn a_reader_action_follows_the_row_instead_of_its_old_index() {
+    use inuit_window::Frames;
+    use std::{cell::RefCell, rc::Rc};
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"row","itemBody":[
+        {"kind":"button","onClick":"open:{row.id}","labelParts":[{"kind":"expr","value":"row.name"}]}]}]}"#;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), br#"{"rows":[{"id":7,"name":"A"},{"id":9,"name":"B"}]}"#)
+        .unwrap().on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    let press = app.accessibility()[0].activate.clone();
+    press();
+    app.handle().set_data(br#"{"rows":[{"id":9,"name":"B"},{"id":7,"name":"A"}]}"#).unwrap();
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    assert_eq!(events.borrow()[0]["event"], "open:7");
+    assert_eq!(events.borrow()[0]["path"], "screen/rows[1]");
+    app.handle().set_data(br#"{"rows":[{"id":9,"name":"B"}]}"#).unwrap();
+    press();
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    assert_eq!(events.borrow().len(), 1);
+}
+
 fn entry<'a>(tree: &'a Value, key: &str) -> &'a Value {
     let find = |section: &str| {
         tree[section]

@@ -193,3 +193,98 @@ fn an_excluded_corner_has_no_geometry_or_focus() {
     assert_eq!(step(&req, 0, 0, 0), visible.id);
     assert!(visible.x > 0. && visible.w < 200.);
 }
+
+fn accessibility<const N: usize>(req: &RenderRequest) -> (ControlExport, [ControlRecordV2; N]) {
+    let mut out = ControlExport::default();
+    // SAFETY: the caller keeps the fixture and exclusive scratch alive.
+    assert_eq!(unsafe { inuit_controls(req, &mut out, ACCESSIBILITY) }, OK);
+    assert_eq!((out.size, out.version, out.record_size), (44, 2, 136));
+    assert_eq!(out.records as usize, N);
+    assert_eq!(size_of::<ControlRecordV2>(), 136);
+    assert_eq!(out.record_offset + out.records * out.record_size, out.text_offset);
+    assert_eq!(out.text_offset + out.text_len, out.used);
+    assert!(out.used <= req.scratch_len);
+    // SAFETY: the checked record block fits in the fixture's scratch.
+    let records = unsafe {
+        req.scratch
+            .add(out.record_offset as usize)
+            .cast::<[ControlRecordV2; N]>()
+            .read_unaligned()
+    };
+    assert!(records.iter().all(|r| r.base.version == 2));
+    (out, records)
+}
+
+#[test]
+fn accessibility_includes_labels_and_named_images_without_extra_focus_stops() {
+    let ir = r#"{"version":7,"root":[
+        {"kind":"text","content":"Quantity","style":{"htmlTag":"label","htmlFor":"qty"}},
+        {"kind":"input","bind":"query","placeholder":"Count","style":{"id":"qty","formName":"units",
+            "inputType":"number","formMin":"1","formMax":"9","formStep":"2","required":true,"invalid":true,"role":"spinbutton"}},
+        {"kind":"image","style":{"alt":"","width":12,"height":12}},
+        {"kind":"image","style":{"alt":"Cart","width":12,"height":12}},
+        {"kind":"text","content":"Total"},
+        {"kind":"button","onClick":"pay","style":{"ariaLabel":"Check out"},"children":[
+            {"kind":"text","content":"Pay"},{"kind":"image","style":{"alt":"Card","width":12,"height":12}}]}
+    ]}"#;
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(ir, &mut scratch);
+    let (out, [label, input, image, total, button]) = accessibility::<5>(&req);
+    let get = |offset, len| text(&req, &out, offset, len);
+    let name = |r: ControlRecordV2| get(r.base.name_offset, r.base.name_len);
+    assert_eq!([label, input, image, total, button].map(|r| r.base.role), [4, 2, 3, 4, 1]);
+    assert_eq!(name(label), b"Quantity");
+    assert_eq!(name(input), b"Quantity");
+    assert_eq!(label.label_for, input.base.id);
+    assert_eq!(input.labelled_by, label.base.id);
+    assert_eq!(get(label.html_for_offset, label.html_for_len), b"qty");
+    assert_eq!(get(input.form_name_offset, input.form_name_len), b"units");
+    assert_eq!(get(input.input_type_offset, input.input_type_len), b"number");
+    assert_eq!(get(input.min_offset, input.min_len), b"1");
+    assert_eq!(get(input.max_offset, input.max_len), b"9");
+    assert_eq!(get(input.step_offset, input.step_len), b"2");
+    assert_ne!(input.base.flags & 16, 0);
+    assert_ne!(input.base.flags & 32, 0);
+    assert_eq!(get(input.role_offset, input.role_len), b"spinbutton");
+    assert_eq!(name(image), b"Cart");
+    assert_eq!(name(total), b"Total");
+    assert_eq!(name(button), b"Check out");
+    assert_eq!(get(button.base.action_offset, button.base.action_len), b"pay");
+    assert_eq!(step(&req, 0, 0, 0), input.base.id);
+    assert_eq!(step(&req, input.base.id, 0, 0), button.base.id);
+}
+
+#[test]
+fn accessibility_values_hide_secrets_and_omit_placeholders() {
+    let ir = r#"{"version":7,"root":[
+        {"kind":"input","bind":"query","secure":true,"style":{"formValue":"files"}},
+        {"kind":"input","bind":"missing","placeholder":"Search"}
+    ]}"#;
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(ir, &mut scratch);
+    let (out, [secret, empty]) = accessibility::<2>(&req);
+    assert_eq!(text(&req, &out, secret.value_offset, secret.value_len), "•••••".as_bytes());
+    assert_eq!(empty.value_len, 0);
+    assert!(!text(&req, &out, 0, out.text_len).windows(5).any(|w| w == b"files"));
+}
+
+#[test]
+fn accessibility_reports_the_missing_byte_and_retries_with_the_same_header() {
+    let mut scratch = vec![0; 128 * 1024];
+    let mut req = request(SCREEN, &mut scratch);
+    let (mut out, [open, _, input]) = accessibility::<3>(&req);
+    assert_eq!(text(&req, &out, open.base.name_offset, open.base.name_len), b"Open file");
+    assert_eq!(text(&req, &out, input.value_offset, input.value_len), b"files");
+    let used = out.used;
+    // SAFETY: both lengths fit the original exclusive scratch buffer.
+    unsafe {
+        req.scratch_len = used - 1;
+        assert_eq!(inuit_controls(&req, &mut out, ACCESSIBILITY), NO_ROOM);
+        assert_eq!((out.version, out.needed, out.records), (2, used, 0));
+        req.scratch_len = out.needed;
+        assert_eq!(inuit_controls(&req, &mut out, ACCESSIBILITY), OK);
+        assert_eq!((out.version, out.used, out.records), (2, used, 3));
+        assert_eq!(inuit_controls(&req, &mut out, 0), OK);
+        assert_eq!((out.version, out.record_size), (1, 64));
+    }
+}

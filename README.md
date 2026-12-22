@@ -609,6 +609,20 @@ view exposes the controls to AppKit, and on iOS and Android the views expose
 them to VoiceOver and to TalkBack. `handle.activate("launch-at-login")`
 queues a tap for the next frame. Pass the full path when keys repeat.
 
+In View IR, put a picture's description in `alt`. Omit it or use `alt: ""`
+for decoration. An image inside a button contributes to its spoken name.
+Set `style.htmlFor` on a text label to the control's `style.id`. The reader
+gets the link in both directions. `style.ariaLabel` takes precedence over a
+linked label. A field reports its current value separately from its name,
+with secure values masked. `style.formValue` supplies the initial value when
+the binding is absent.
+
+AppKit uses the semantic `role`, `required` state and range (`formMin`,
+`formMax`). Its help text gives `invalid` state and `formStep`. The
+[accessibility export](docs/design/abi.md#reading-accessibility-records-on-a-phone-or-in-a-guest)
+also includes `inputType` and `formName`. Give repeated buttons distinct
+actions, such as `open:{row.id}`, so a queued press follows a row that moves.
+
 Every node has a key and a path of its own. A child of a loop whose body has
 several children is named from the item of its turn and its place in the body,
 as `rows[1].#0` is. A child of a conditional that would share a name with a

@@ -18,8 +18,11 @@ typedef struct RenderRequest {
 } RenderRequest;
 
 enum {
+    INUIT_CONTROL_VERSION_V2 = 2,
     INUIT_ROLE_BUTTON = 1,
     INUIT_ROLE_INPUT = 2,
+    INUIT_ROLE_IMAGE = 3,
+    INUIT_ROLE_TEXT = 4,
 };
 
 enum {
@@ -27,6 +30,8 @@ enum {
     INUIT_CONTROL_DISABLED = 2,
     INUIT_CONTROL_PRESSED = 4,
     INUIT_CONTROL_VISIBLE = 8,
+    INUIT_CONTROL_REQUIRED = 16,
+    INUIT_CONTROL_INVALID = 32,
 };
 
 enum {
@@ -50,11 +55,25 @@ typedef struct ControlRecord {
     uint32_t action_offset, action_len;
 } ControlRecord;
 
+/* The numeric role is in base. The optional role string comes from the screen.
+   Input values are display text (masked when secure), never placeholders.
+   label_for and labelled_by are node IDs, zero when absent. */
+typedef struct ControlRecordV2 {
+    ControlRecord base;
+    uint32_t role_offset, role_len, form_name_offset, form_name_len;
+    uint32_t input_type_offset, input_type_len, value_offset, value_len;
+    uint32_t min_offset, min_len, max_offset, max_len, step_offset, step_len;
+    uint32_t html_for_offset, html_for_len, label_for, labelled_by;
+} ControlRecordV2;
+
 typedef struct FocusReport {
     uint32_t code, node, needed, handled, id;
 } FocusReport;
 
-/* IDs are node indices. Zero means no focus or, for scope, the whole screen. */
+#define INUIT_ACCESSIBILITY (UINT32_C(1) << 31)
+/* IDs are node indices. Zero means no focus or, for scope, the whole screen.
+   For accessibility pass focused | INUIT_ACCESSIBILITY to inuit_controls.
+   Check returned version and record_size before reading ControlRecordV2. */
 uint32_t inuit_controls(const RenderRequest *request, ControlExport *out, uint32_t focused);
 uint32_t inuit_focus_next(const RenderRequest *request, FocusReport *out,
                          uint32_t current, uint32_t direction, uint32_t scope);

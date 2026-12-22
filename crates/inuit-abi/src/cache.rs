@@ -413,7 +413,7 @@ fn inputs(node: Node<'_>) -> Node<'static> {
     Node {
         #[cfg(not(target_os = "none"))]
         inline: &[],
-        classes: &[], text: "", name: "", src: "", bind: "", event: "", key: "", path: "", ..node
+        semantics: None, classes: &[], text: "", name: "", src: "", bind: "", event: "", key: "", path: "", ..node
     }
 }
 

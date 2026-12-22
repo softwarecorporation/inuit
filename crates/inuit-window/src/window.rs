@@ -30,7 +30,7 @@ use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions as Tracking};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityStaticTextRole, NSAccessibilityTextFieldRole,
-    NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityPostNotification,
+    NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityPostNotification, NSAccessibilityValueChangedNotification,
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard,
     NSPasteboardTypeString, NSTextInputClient, NSView, NSWindow, NSWindowStyleMask,
 };
@@ -156,7 +156,11 @@ define_class!(
     impl InuitControl {
         #[unsafe(method(accessibilityPerformPress))]
         fn press(&self) -> bool {
-            if self.isAccessibilityEnabled() && let Some(activate) = self.ivars().upgrade() {
+            // SAFETY: AppKit's role constants are immutable.
+            let passive = self.accessibilityRole().is_some_and(|role| unsafe {
+                &*role == NSAccessibilityStaticTextRole || &*role == objc2_app_kit::NSAccessibilityImageRole
+            });
+            if !passive && self.isAccessibilityEnabled() && let Some(activate) = self.ivars().upgrade() {
                 activate();
                 true
             } else {
@@ -385,6 +389,92 @@ define_class!(
     }
 );
 
+fn describe_control(element: &NSAccessibilityElement, control: &crate::Control) {
+    use inuit_core::tree::Role;
+    use objc2_app_kit as ax;
+    use objc2_foundation::NSNumber;
+
+    let info = &control.semantics;
+    let number = |text: &str| text.parse::<f64>().ok().filter(|n| n.is_finite()).map(NSNumber::new_f64);
+    // SAFETY: AppKit's role constants are immutable. Range limits and
+    // numeric values are NSNumbers; editable text stays an NSString.
+    unsafe {
+        let role = match info.role.as_str() {
+            "button" => NSAccessibilityButtonRole,
+            "link" => ax::NSAccessibilityLinkRole,
+            "checkbox" | "switch" => ax::NSAccessibilityCheckBoxRole,
+            "radio" => ax::NSAccessibilityRadioButtonRole,
+            "slider" => ax::NSAccessibilitySliderRole,
+            "spinbutton" => ax::NSAccessibilityIncrementorRole,
+            "progressbar" => ax::NSAccessibilityProgressIndicatorRole,
+            "meter" => ax::NSAccessibilityLevelIndicatorRole,
+            "textbox" | "searchbox" => NSAccessibilityTextFieldRole,
+            "combobox" => ax::NSAccessibilityComboBoxRole,
+            "img" | "image" => ax::NSAccessibilityImageRole,
+            "group" | "form" => ax::NSAccessibilityGroupRole,
+            "list" | "listbox" => ax::NSAccessibilityListRole,
+            "listitem" | "option" => ax::NSAccessibilityRowRole,
+            other => {
+                if !other.is_empty() {
+                    element.setAccessibilityRoleDescription(Some(&NSString::from_str(other)));
+                }
+                match control.role {
+                    Role::Input if info.input_type == "range" => ax::NSAccessibilitySliderRole,
+                    Role::Input => NSAccessibilityTextFieldRole,
+                    Role::Text => NSAccessibilityStaticTextRole,
+                    Role::Image => ax::NSAccessibilityImageRole,
+                    Role::Button => NSAccessibilityButtonRole,
+                    Role::List => ax::NSAccessibilityListRole,
+                    Role::ListItem => ax::NSAccessibilityRowRole,
+                    Role::Group | Role::Screen => ax::NSAccessibilityGroupRole,
+                }
+            }
+        };
+        element.setAccessibilityRole(Some(role));
+        if info.input_type == "password" {
+            element.setAccessibilitySubrole(Some(ax::NSAccessibilitySecureTextFieldSubrole));
+        } else if info.role == "searchbox" || info.input_type == "search" {
+            element.setAccessibilitySubrole(Some(ax::NSAccessibilitySearchFieldSubrole));
+        } else if info.role == "switch" {
+            element.setAccessibilitySubrole(Some(ax::NSAccessibilitySwitchSubrole));
+        }
+        if let Some(min) = number(&info.min) {
+            element.setAccessibilityMinValue(Some(&min));
+        }
+        if let Some(max) = number(&info.max) {
+            element.setAccessibilityMaxValue(Some(&max));
+        }
+        // A missing or empty live input must never reveal its template value.
+        let value = control.value.as_deref().or_else(|| {
+            (control.role != Role::Input && !info.value.is_empty()).then_some(info.value.as_str())
+        });
+        if matches!(info.role.as_str(), "checkbox" | "switch" | "radio") {
+            element.setAccessibilityValue(Some(&NSNumber::new_bool(control.pressed)));
+        } else if let Some(value) = value {
+            if (matches!(info.role.as_str(), "spinbutton" | "progressbar" | "meter") || role == ax::NSAccessibilitySliderRole)
+                && let Some(value) = number(value)
+            {
+                element.setAccessibilityValue(Some(&value));
+            } else {
+                element.setAccessibilityValue(Some(&NSString::from_str(value)));
+            }
+        }
+    }
+    element.setAccessibilityRequired(info.required);
+    // AppKit has no public invalid or step property. Keep both in help
+    // rather than changing the label or replacing the live value.
+    let mut help = Vec::new();
+    if info.invalid {
+        help.push("Invalid value".to_owned());
+    }
+    if !info.step.is_empty() {
+        help.push(format!("Step {}", info.step));
+    }
+    if !help.is_empty() {
+        element.setAccessibilityHelp(Some(&NSString::from_str(&help.join(". "))));
+    }
+}
+
 impl InputView {
     fn publish_controls(&self, controls: &[crate::Control]) {
         let mut children = Vec::with_capacity(controls.len());
@@ -395,21 +485,9 @@ impl InputView {
             // SAFETY: NSAccessibilityElement uses NSObject's plain initializer.
             let element: Retained<InuitControl> = unsafe { msg_send![super(allocated), init] };
             let element = element.into_super();
-            // SAFETY: AppKit's role constants are immutable. The parent is a
-            // live NSView and a text field's value is an NSString.
-            unsafe {
-                element.setAccessibilityParent(Some(self));
-                let role = match control.role {
-                    inuit_core::tree::Role::Input => NSAccessibilityTextFieldRole,
-                    // Text is read by a screen reader and has no action.
-                    inuit_core::tree::Role::Text => NSAccessibilityStaticTextRole,
-                    _ => NSAccessibilityButtonRole,
-                };
-                element.setAccessibilityRole(Some(role));
-                if let Some(value) = &control.value {
-                    element.setAccessibilityValue(Some(&NSString::from_str(value)));
-                }
-            }
+            // SAFETY: the parent is a live NSView.
+            unsafe { element.setAccessibilityParent(Some(self)) };
+            describe_control(&element, control);
             element.setAccessibilityElement(true);
             element.setAccessibilityLabel(Some(&NSString::from_str(&control.name)));
             element.setAccessibilityIdentifier(Some(&NSString::from_str(&control.path)));
@@ -422,6 +500,26 @@ impl InputView {
             }
             children.push(element);
         }
+        // Resolve both directions within this frame, regardless of draw order.
+        // AppKit holds the title weakly and the elements it titles strongly.
+        for (control, element) in controls.iter().zip(&children) {
+            let lookup = |path: &str| {
+                if path.is_empty() || path == control.path {
+                    return None;
+                }
+                controls.iter().position(|c| c.path == path).map(|i| &children[i])
+            };
+            // SAFETY: each linked object is an NSAccessibilityElement of this view.
+            unsafe {
+                if let Some(label) = lookup(&control.semantics.labelled_by) {
+                    element.setAccessibilityTitleUIElement(Some(label));
+                }
+                if let Some(target) = lookup(&control.semantics.label_for) {
+                    let targets = NSArray::<AnyObject>::from_slice(&[target]);
+                    element.setAccessibilityServesAsTitleForUIElements(Some(&targets));
+                }
+            }
+        }
         let previous = self.ivars().borrow_mut().focused.take();
         let changed = previous.as_ref().and_then(|c| c.accessibilityIdentifier())
             != focused.as_ref().and_then(|c| c.accessibilityIdentifier());
@@ -430,8 +528,14 @@ impl InputView {
         // SAFETY: every child is an NSAccessibilityElement of this view.
         unsafe {
             self.setAccessibilityChildren(Some(&NSArray::from_slice(&children)));
-            if changed && let Some(element) = focused {
-                NSAccessibilityPostNotification(&element, NSAccessibilityFocusedUIElementChangedNotification);
+            if let Some(element) = focused {
+                if changed {
+                    NSAccessibilityPostNotification(&element, NSAccessibilityFocusedUIElementChangedNotification);
+                } else if let Some(old) = previous.and_then(|c| c.accessibilityValue())
+                    && let Some(new) = element.accessibilityValue() {
+                    let equal: bool = msg_send![&*old, isEqual: &*new];
+                    if !equal { NSAccessibilityPostNotification(&element, NSAccessibilityValueChangedNotification); }
+                }
             }
         }
     }

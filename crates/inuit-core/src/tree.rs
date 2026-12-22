@@ -353,11 +353,31 @@ pub struct Caret {
     pub marked: Option<(usize, usize)>,
 }
 
+/// Authored semantics are independent of the kind used for layout and input.
+/// Relationship IDs refer to the grouped screen, with zero for no target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Semantics<'a> {
+    pub(crate) explicit_name: bool,
+    pub role: &'a str,
+    pub form_name: &'a str,
+    pub input_type: &'a str,
+    pub value: &'a str,
+    pub min: &'a str,
+    pub max: &'a str,
+    pub step: &'a str,
+    pub required: bool,
+    pub invalid: bool,
+    pub html_for: &'a str,
+    pub label_for: u32,
+    pub labelled_by: u32,
+}
+
 /// One node of a screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Node<'a> {
     pub kind: Kind,
     pub role: Role,
+    pub semantics: Option<&'a Semantics<'a>>,
     pub axis: Axis,
     pub spacing: f32,
     pub align: Align,

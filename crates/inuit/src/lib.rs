@@ -586,7 +586,8 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         .collect();
     let mut accessibility = Vec::new();
     visit(&frame.screen, 0, &mut |index, node| {
-        if matches!(node.role, Role::Group | Role::Screen) {
+        if matches!(node.role, Role::Group | Role::Screen) && !node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty())
+            || node.role == Role::Image && node.name.is_empty() {
             return;
         }
         let name = label_of(&frame.screen, index);
@@ -597,6 +598,19 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         });
         if node.role == Role::Input {
             entry["value"] = json!(if node.muted { "" } else { node.text });
+        }
+        if let Some(s) = node.semantics {
+            if !s.role.is_empty() { entry["role"] = json!(s.role); }
+            entry["required"] = json!(s.required);
+            entry["invalid"] = json!(s.invalid);
+            for (key, value) in [("formName", s.form_name), ("inputType", s.input_type), ("min", s.min),
+                ("max", s.max), ("step", s.step), ("htmlFor", s.html_for)] {
+                if !value.is_empty() { entry[key] = json!(value); }
+            }
+            if node.role != Role::Input && !s.value.is_empty() { entry["value"] = json!(s.value); }
+            for (key, id) in [("labelFor", s.label_for), ("labelledBy", s.labelled_by)] {
+                if id != 0 && let Some(target) = frame.screen.node(id) { entry[key] = json!(target.path); }
+            }
         }
         accessibility.push(entry);
     });
@@ -717,11 +731,11 @@ fn label_of(screen: &Screen<'_>, index: usize) -> String {
     }
     let mut name = String::new();
     visit(screen, index, &mut |_, child| {
-        if child.role == Role::Text && !child.text.trim().is_empty() {
+        if matches!(child.role, Role::Text | Role::Image) && !child.name.trim().is_empty() {
             if !name.is_empty() {
                 name.push(' ');
             }
-            name.push_str(child.text.trim());
+            name.push_str(child.name.trim());
         }
     });
     if name.is_empty() { node.key.to_owned() } else { name }
@@ -751,7 +765,7 @@ struct Saved {
 // string, and events, paths and classes are read from the new screen.
 fn inputs(node: inuit_core::Node<'_>) -> inuit_core::Node<'static> {
     inuit_core::Node {
-        classes: &[], inline: &[], text: "", name: "", focused: false, pressed: false,
+        semantics: None, classes: &[], inline: &[], text: "", name: "", focused: false, pressed: false,
         src: "", bind: "", event: "", key: "", path: "", ..node
     }
 }
@@ -1239,13 +1253,51 @@ mod live {
     use super::*;
     use std::{cell::{Cell, RefCell}, rc::Rc};
 
+    fn semantics(screen: &Screen<'_>, node: &inuit_core::Node<'_>) -> inuit_window::Semantics {
+        let Some(s) = node.semantics else { return Default::default() };
+        let path = |id| screen.node(id).filter(|_| id != 0).map_or_else(String::new, |n| n.path.to_owned());
+        inuit_window::Semantics {
+            role: s.role.into(), form_name: s.form_name.into(), input_type: s.input_type.into(),
+            value: s.value.into(), min: s.min.into(), max: s.max.into(), step: s.step.into(),
+            required: s.required, invalid: s.invalid, html_for: s.html_for.into(),
+            label_for: path(s.label_for), labelled_by: path(s.labelled_by),
+        }
+    }
+
+    enum Activation {
+        Key(String),
+        Reader { path: String, name: String, event: String, role: Role },
+    }
+
+    impl Activation {
+        fn target<'s, 'a>(&self, screen: &'s Screen<'a>) -> Option<&'s inuit_core::Node<'a>> {
+            let controls = screen.nodes.iter().enumerate().filter(|(_, n)| matches!(n.role, Role::Button | Role::Input));
+            match self {
+                Self::Key(key) => controls.map(|(_, n)| n).find(|n| n.path == key || n.key == key),
+                Self::Reader { path, name, event, role } => {
+                    // A loop path names a position. Follow a unique named action
+                    // across a reorder, never the replacement in its old slot.
+                    let mut candidate = None;
+                    let mut count = 0;
+                    for (i, n) in controls {
+                        if n.role != *role || n.event != event || label_of(screen, i) != *name { continue; }
+                        if n.path == path { return Some(n); }
+                        candidate = Some(n);
+                        count += 1;
+                    }
+                    candidate.filter(|_| count == 1 && !event.is_empty())
+                }
+            }
+        }
+    }
+
     struct Updates {
         bytes: Vec<u8>,
         data: Option<Value>,
         reveal: Option<String>,
         has_controls: bool,
         focus: Vec<Input>,
-        activations: Vec<String>,
+        activations: Vec<Activation>,
         /// An input was applied to a field before the frame, which must now
         /// be drawn to show it.
         edited: bool,
@@ -1266,7 +1318,7 @@ mod live {
         /// Tap a control on the next frame. Use its full path for repeated keys.
         /// Disabled or absent controls do nothing.
         pub fn activate(&self, key: &str) {
-            self.0.borrow_mut().activations.push(key.to_owned());
+            self.0.borrow_mut().activations.push(Activation::Key(key.to_owned()));
         }
 
         /// Queue a Tab step if the last frame contained a button or input.
@@ -1423,7 +1475,7 @@ mod live {
             // field.
             let press = matches!(input, Input::Key(Key::Enter)) || matches!(input, Input::Text(text) if text == " ");
             if press && let Some(path) = self.focused_button() {
-                self.handle.0.borrow_mut().activations.push(path);
+                self.handle.0.borrow_mut().activations.push(Activation::Key(path));
                 return Ok(());
             }
             let capture = self.handle.0.borrow().capture.clone();
@@ -1540,10 +1592,8 @@ mod live {
                         continue;
                     }
                 }
-                for key in activations.by_ref() {
-                    let Some(node) = frame.screen.nodes.iter().find(|n| {
-                        matches!(n.role, Role::Button | Role::Input) && (n.path == key || n.key == key)
-                    }) else { continue };
+                for activation in activations.by_ref() {
+                    let Some(node) = activation.target(&frame.screen) else { continue };
                     if node.disabled || boxed(&frame.screen, node.parent) {
                         continue;
                     }
@@ -1651,22 +1701,32 @@ mod live {
                 // Text is listed with the controls, so that a screen reader can
                 // read it. It has no action.
                 visit(&frame.screen, 0, &mut |index, node| {
-                    if !matches!(node.role, Role::Button | Role::Input | Role::Text) {
+                    if !matches!(node.role, Role::Button | Role::Input | Role::Text)
+                        && !(node.role == Role::Image && !node.name.is_empty())
+                        && !(node.role == Role::Group && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty())) {
                         return;
                     }
                     let rect = control_rect(&frame, index);
                     let path = node.path.to_owned();
                     let handle = self.handle.clone();
+                    let name = label_of(&frame.screen, index);
+                    let role = node.role;
+                    let event = node.event.to_owned();
                     self.controls.push(inuit_window::Control {
                         path: path.clone(),
                         role: node.role,
-                        name: label_of(&frame.screen, index),
+                        semantics: semantics(&frame.screen, node),
+                        name: name.clone(),
                         rect: [rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale],
                         focused: node.focused,
                         disabled: node.disabled || boxed(&frame.screen, node.parent),
                         pressed: node.pressed,
                         value: (node.role == Role::Input).then(|| if node.muted { String::new() } else { node.text.to_owned() }),
-                        activate: if node.role == Role::Text { Rc::new(|| {}) } else { Rc::new(move || handle.activate(&path)) },
+                        activate: if !matches!(role, Role::Button | Role::Input) { Rc::new(|| {}) } else {
+                            Rc::new(move || handle.0.borrow_mut().activations.push(Activation::Reader {
+                                path: path.clone(), name: name.clone(), event: event.clone(), role,
+                            }))
+                        },
                     });
                 });
                 if let Some(placed) = self.layout.as_mut() {

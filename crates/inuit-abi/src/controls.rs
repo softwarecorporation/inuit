@@ -9,6 +9,9 @@ use inuit_layout::Layout;
 use inuit_scene::{clip_radii, inside_rounded};
 
 pub const CONTROL_VERSION: u32 = 1;
+pub const CONTROL_VERSION_V2: u32 = 2;
+/// A node index cannot reach bit 31 in a u32-sized render arena.
+pub const ACCESSIBILITY: u32 = 1 << 31;
 
 #[repr(C)]
 #[derive(Default)]
@@ -48,6 +51,30 @@ pub struct ControlRecord {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ControlRecordV2 {
+    pub base: ControlRecord,
+    pub role_offset: u32,
+    pub role_len: u32,
+    pub form_name_offset: u32,
+    pub form_name_len: u32,
+    pub input_type_offset: u32,
+    pub input_type_len: u32,
+    pub value_offset: u32,
+    pub value_len: u32,
+    pub min_offset: u32,
+    pub min_len: u32,
+    pub max_offset: u32,
+    pub max_len: u32,
+    pub step_offset: u32,
+    pub step_len: u32,
+    pub html_for_offset: u32,
+    pub html_for_len: u32,
+    pub label_for: u32,
+    pub labelled_by: u32,
+}
+
+#[repr(C)]
 #[derive(Default)]
 pub struct FocusReport {
     pub code: u32,
@@ -59,12 +86,18 @@ pub struct FocusReport {
 
 // Siblings occupy consecutive slots. Climb the parent links instead of
 // keeping a stack of ancestors on the guest's stack or in scratch.
-fn subtree<'a>(screen: &'a Screen<'_>, root: u32) -> impl Iterator<Item = (u32, &'a Node<'a>)> {
+fn subtree<'a>(
+    screen: &'a Screen<'_>,
+    root: u32,
+    prune_controls: bool,
+) -> impl Iterator<Item = (u32, &'a Node<'a>)> {
     let nodes = screen.nodes;
     core::iter::successors(
         nodes.get(root as usize).map(|n| (root, n)),
         move |&(mut id, node)| {
-            if let Some(first) = node.children().next() {
+            if !(prune_controls && matches!(node.role, Role::Button | Role::Input))
+                && let Some(first) = node.children().next()
+            {
                 return Some((first, nodes.get(first as usize)?));
             }
             while id != root {
@@ -145,11 +178,16 @@ fn controls<'a>(
     screen: &'a Screen<'_>,
     layout: &Layout<'_>,
     scope: u32,
+    accessibility: bool,
 ) -> impl Iterator<Item = (u32, &'a Node<'a>, Option<Rect>)> {
     let viewport = Rect::new(0.0, 0.0, request.width * request.scale, request.height * request.scale);
-    subtree(screen, scope).filter_map(move |(id, node)| {
-        if !matches!(node.role, Role::Button | Role::Input) {
-            return None;
+    subtree(screen, scope, accessibility).filter_map(move |(id, node)| {
+        match node.role {
+            Role::Button | Role::Input => {}
+            Role::Text if accessibility => {}
+            Role::Image if accessibility && !node.name.trim().is_empty() => {}
+            Role::Group if accessibility && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty()) => {}
+            _ => return None,
         }
         let placed = layout.nodes.get(id as usize)?;
         if inuit_scene::transformed(screen, id as usize) {
@@ -176,12 +214,12 @@ fn write_name(
         return Ok(());
     }
     let start = scratch.used();
-    for (_, child) in subtree(screen, id) {
-        if child.role == Role::Text && !child.text.trim().is_empty() {
+    for (_, child) in subtree(screen, id, false) {
+        if matches!(child.role, Role::Text | Role::Image) && !child.name.trim().is_empty() {
             if scratch.used() != start {
                 scratch.put_str(" ")?;
             }
-            scratch.put_str(child.text.trim())?;
+            scratch.put_str(child.name.trim())?;
         }
     }
     if scratch.used() == start {
@@ -213,11 +251,22 @@ fn export(
     focused: u32,
     out: &mut ControlExport,
 ) -> Result<(), Full> {
-    let count = controls(request, screen, layout, 0).count();
-    let records = scratch.filled(count, ControlRecord::default())?;
+    let v2 = out.version == CONTROL_VERSION_V2;
+    let entries = || controls(request, screen, layout, 0, v2);
+    let count = entries().count();
+    enum Slot<'a> {
+        V1(&'a mut ControlRecord),
+        V2(&'a mut ControlRecordV2),
+    }
+    let (legacy, extended): (&mut [ControlRecord], &mut [ControlRecordV2]) = if v2 {
+        (&mut [], scratch.filled(count, ControlRecordV2::default())?)
+    } else {
+        (scratch.filled(count, ControlRecord::default())?, &mut [])
+    };
     out.text_offset = scratch.used() as u32;
     out.record_offset = out.text_offset - count as u32 * out.record_size;
-    for (record, (id, node, rect)) in records.iter_mut().zip(controls(request, screen, layout, 0)) {
+    let slots = legacy.iter_mut().map(Slot::V1).chain(extended.iter_mut().map(Slot::V2));
+    for (slot, (id, node, rect)) in slots.zip(entries()) {
         let path_offset = scratch.used() as u32 - out.text_offset;
         scratch.put_str(node.path)?;
         let key_offset = scratch.used() as u32 - out.text_offset;
@@ -226,21 +275,27 @@ fn export(
         write_name(screen, id, node, scratch)?;
         let action_offset = scratch.used() as u32 - out.text_offset;
         let disabled = node.disabled || boxed(screen, node.parent);
-        let action = if disabled { "" } else { node.event };
+        let interactive = matches!(node.role, Role::Button | Role::Input);
+        let action = if disabled || !interactive { "" } else { node.event };
         scratch.put_str(action)?;
         let flags = (id == focused) as u32
             | (disabled as u32) << 1
             | (node.pressed as u32) << 2
             | (rect.is_some() as u32) << 3;
         let Rect { x, y, w, h } = rect.unwrap_or(Rect::ZERO);
-        *record = ControlRecord {
-            version: CONTROL_VERSION,
+        let base = ControlRecord {
+            version: out.version,
             id,
             path_offset,
             path_len: node.path.len() as u32,
             key_offset,
             key_len: node.key.len() as u32,
-            role: if node.role == Role::Button { 1 } else { 2 },
+            role: match node.role {
+                Role::Button => 1,
+                Role::Input => 2,
+                Role::Image => 3,
+                _ => 4,
+            },
             name_offset,
             name_len: action_offset - name_offset,
             flags,
@@ -251,6 +306,38 @@ fn export(
             action_offset,
             action_len: action.len() as u32,
         };
+        let record = match slot {
+            Slot::V1(record) => {
+                *record = base;
+                continue;
+            }
+            Slot::V2(record) => record,
+        };
+        record.base = base;
+        let mut put = |s: &str| -> Result<(u32, u32), Full> {
+            let offset = scratch.used() as u32 - out.text_offset;
+            scratch.put_str(s)?;
+            Ok((offset, s.len() as u32))
+        };
+        // Never copy an input's raw form value or its placeholder.
+        let value = match node.role {
+            Role::Input if node.muted => "",
+            Role::Input => node.text,
+            _ => node.semantics.map_or("", |s| s.value),
+        };
+        (record.value_offset, record.value_len) = put(value)?;
+        if let Some(s) = node.semantics {
+            record.base.flags |= (s.required as u32) << 4 | (s.invalid as u32) << 5;
+            record.label_for = s.label_for;
+            record.labelled_by = s.labelled_by;
+            (record.role_offset, record.role_len) = put(s.role)?;
+            (record.form_name_offset, record.form_name_len) = put(s.form_name)?;
+            (record.input_type_offset, record.input_type_len) = put(s.input_type)?;
+            (record.min_offset, record.min_len) = put(s.min)?;
+            (record.max_offset, record.max_len) = put(s.max)?;
+            (record.step_offset, record.step_len) = put(s.step)?;
+            (record.html_for_offset, record.html_for_len) = put(s.html_for)?;
+        }
     }
     out.records = count as u32;
     out.used = scratch.used() as u32;
@@ -258,10 +345,11 @@ fn export(
     Ok(())
 }
 
-/// Describe buttons and inputs in document order, marking `focused` (zero for none).
+/// Describe controls (v1) or accessible nodes (v2) in document order.
 /// # Safety
 /// As for `inuit_export_scene`: the inputs must be readable for their stated
 /// lengths. Scratch and `out` must be exclusively writable and disjoint.
+/// Set the ACCESSIBILITY bit of `focused` to request v2.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_controls(
     request: *const RenderRequest,
@@ -272,10 +360,13 @@ pub unsafe extern "C" fn inuit_controls(
     let (Some(request), Some(out)) = (unsafe { request.as_ref() }, unsafe { out.as_mut() }) else {
         return INVALID;
     };
+    let size = size_of::<ControlExport>() as u32;
+    let v2 = focused & ACCESSIBILITY != 0;
+    let focused = focused & !ACCESSIBILITY;
     *out = ControlExport {
-        size: size_of::<ControlExport>() as u32,
-        version: CONTROL_VERSION,
-        record_size: size_of::<ControlRecord>() as u32,
+        size,
+        version: if v2 { CONTROL_VERSION_V2 } else { CONTROL_VERSION },
+        record_size: if v2 { size_of::<ControlRecordV2>() } else { size_of::<ControlRecord>() } as u32,
         ..Default::default()
     };
     let mut report = RenderReport::default();
@@ -321,7 +412,7 @@ pub unsafe extern "C" fn inuit_focus_next(
         }
         let mut previous = 0;
         let mut seen = current == 0;
-        for (id, node, rect) in controls(request, screen, layout, scope) {
+        for (id, node, rect) in controls(request, screen, layout, scope, false) {
             if id == current {
                 if direction == 1 {
                     return Ok(previous);

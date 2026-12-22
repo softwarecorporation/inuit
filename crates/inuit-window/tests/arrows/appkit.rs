@@ -75,13 +75,14 @@ fn controls(
 ) -> Vec<Retained<NSAccessibilityElement>> {
     let view = parent.subviews().lastObject().expect("attached view");
     let children = view.accessibilityChildren().expect("accessible controls");
-    // Text is listed with the controls, so that a screen reader can read it.
-    // The controls are the elements that are not text, in their order.
+    // Text and images are listed alongside the keyboard controls.
     let elements: Vec<Retained<NSAccessibilityElement>> =
         (0..children.count()).map(|i| children.objectAtIndex(i).downcast::<NSAccessibilityElement>().expect("AppKit element")).collect();
     let is_text = |element: &NSAccessibilityElement| element.accessibilityRole().is_some_and(|role| role.to_string() == "AXStaticText");
     assert!(elements.iter().any(|element| is_text(element)), "text is listed for a screen reader");
-    let elements: Vec<Retained<NSAccessibilityElement>> = elements.into_iter().filter(|element| !is_text(element)).collect();
+    let elements: Vec<_> = elements.into_iter().filter(|element| {
+        !matches!(element.accessibilityRole().unwrap().to_string().as_str(), "AXStaticText" | "AXImage")
+    }).collect();
     assert_eq!(elements.len(), expected.len(), "the buttons and the inputs, beside the text");
     if let Some(index) = focused {
         let current = view.accessibilityFocusedUIElement().expect("focused control");

@@ -14,7 +14,7 @@ use crate::edit;
 use crate::theme;
 use crate::tree::{
     unknown_kind, unsupported_expression, Align, Axis, Caret, Edges, Family, Fit, Justify, Kind, Node, ReadError,
-    Role, Screen, Selection, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
+    Role, Screen, Selection, Semantics, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
 };
 
 fn pressed_fill(base: Json<'_>, hover: Option<Json<'_>>) -> color::Color {
@@ -161,7 +161,31 @@ fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Resu
         slot.first_child = first_child;
         slot.child_count = count;
     }
+    link_labels(out.as_mut_slice(), scratch)?;
     Ok(out.into_slice())
+}
+
+// Resolve after grouping: forward references are legal and grouping changes IDs.
+fn link_labels<'a>(nodes: &mut [Node<'a>], scratch: &mut Scratch<'a>) -> Result<(), Full> {
+    for i in 1..nodes.len() {
+        let Some(label) = nodes[i].semantics.filter(|s| !s.html_for.is_empty()) else { continue };
+        let key = label.html_for.strip_prefix('#').unwrap_or(label.html_for);
+        let mut candidates = nodes.iter().enumerate().filter(|(_, n)| {
+            matches!(n.role, Role::Input | Role::Button) && n.key == key
+        });
+        let Some((first, _)) = candidates.next() else { continue };
+        let target = if nodes[first].parent == nodes[i].parent { first } else {
+            candidates.find(|(_, n)| n.parent == nodes[i].parent).map_or(first, |(j, _)| j)
+        };
+        let control = nodes[target].semantics.copied().unwrap_or_default();
+        if control.labelled_by != 0 { continue; }
+        nodes[i].semantics = scratch.filled(1, Semantics { label_for: target as u32, ..*label })?.first();
+        nodes[target].semantics = scratch.filled(1, Semantics { labelled_by: i as u32, ..control })?.first();
+        if !nodes[i].name.trim().is_empty() && !control.explicit_name {
+            nodes[target].name = nodes[i].name;
+        }
+    }
+    Ok(())
 }
 
 /// How many of the nodes from `first` on have the parent `parent`.
@@ -177,6 +201,7 @@ fn root_node(scale: f32) -> Node<'static> {
     Node {
         kind: Kind::Stack,
         role: Role::Screen,
+        semantics: None,
         axis: Axis::Column,
         spacing: 0.0,
         align: Align::Stretch,
@@ -576,6 +601,7 @@ impl<'a> Lower<'a, '_> {
         let mut out = Node {
             kind,
             role,
+            semantics: None,
             axis: Axis::Column,
             spacing: 0.0,
             align: Align::Stretch,
@@ -605,6 +631,34 @@ impl<'a> Lower<'a, '_> {
             child_count: 0,
         };
 
+        let mut semantics = Semantics::default();
+        let mut spoken = "";
+        for field in base.fields().iter().chain(node.fields()) {
+            let dest = match field.key {
+                "ariaLabel" | "aria-label" => &mut spoken,
+                "role" => &mut semantics.role,
+                "formName" => &mut semantics.form_name,
+                "inputType" => &mut semantics.input_type,
+                "formMin" | "min" => &mut semantics.min,
+                "formMax" | "max" => &mut semantics.max,
+                "formStep" | "step" => &mut semantics.step,
+                "formValue" | "value" => &mut semantics.value,
+                "htmlFor" | "for" => &mut semantics.html_for,
+                "required" | "ariaRequired" | "aria-required" | "invalid" | "ariaInvalid" | "aria-invalid" => {
+                    let value = self.semantic_value(field.value, scope);
+                    let yes = truth(value) || matches!(value, Json::Str("" | "true" | "required" | "invalid" | "grammar" | "spelling"));
+                    if matches!(field.key, "required" | "ariaRequired" | "aria-required") {
+                        semantics.required = yes;
+                    } else { semantics.invalid = yes; }
+                    continue;
+                }
+                _ => continue,
+            };
+            let value = self.semantic_value(field.value, scope);
+            *dest = self.value_text(value, scratch)?;
+        }
+        if spoken.trim().is_empty() { spoken = ""; }
+        semantics.explicit_name = !spoken.is_empty() || !self.attribute(node, "label", scope).is_empty();
         let pushed = match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
                 if matches!(kind, Kind::Stack | Kind::Scroll) {
@@ -667,14 +721,15 @@ impl<'a> Lower<'a, '_> {
                     return Err(unsupported_expression(at, bind));
                 }
                 // A binding with no value yet leaves the field empty.
-                let value = self.lookup(bind, scope).unwrap_or(Json::Null);
+                let value = self.lookup(bind, scope).unwrap_or(Json::Str(semantics.value));
                 let text = self.value_text(value, scratch)?;
                 out.muted = text.is_empty();
                 // A field that hides its text, as one for a password does, draws
                 // a mark for each unit of its text, as a keyboard counts them,
                 // so that the caret keeps its place. The text itself is kept by
                 // the program behind the screen and is drawn nowhere.
-                let secure = node.field("secure").and_then(Json::bool).unwrap_or(false);
+                let secure = node.field("secure").and_then(Json::bool).unwrap_or(false) || semantics.input_type == "password";
+                if secure { semantics.value = ""; }
                 let hidden = secure && !out.muted;
                 out.text = if hidden { self.masked(text, scratch)? } else { text };
                 if out.muted {
@@ -733,6 +788,12 @@ impl<'a> Lower<'a, '_> {
             }
             Kind::Image => {
                 self.direct = false;
+                let alt = if node.field("alt").is_some() { node } else { base };
+                out.name = self.attribute(alt, "alt", scope).trim();
+                if matches!(semantics.role, "none" | "presentation") || (alt.field("alt").is_some() && out.name.is_empty()) {
+                    out.name = "";
+                    spoken = "";
+                }
                 // A picture comes from a file, or from pixels the context holds.
                 let name = node.field("srcBind").and_then(Json::str).unwrap_or("");
                 // A picture the data does not hold is not drawn.
@@ -773,7 +834,22 @@ impl<'a> Lower<'a, '_> {
             }
         };
         self.inherited = outer;
-        pushed
+        pushed?;
+        if let Some(entry) = self.nodes.as_mut_slice().get_mut(at as usize) {
+            if !spoken.is_empty() { entry.name = spoken; }
+            if semantics != Semantics::default() {
+                entry.semantics = scratch.filled(1, semantics)?.first();
+            }
+        }
+        Ok(())
+    }
+
+    fn semantic_value(&mut self, value: Json<'a>, scope: Option<&Scope<'a, '_>>) -> Json<'a> {
+        if let Some(path) = value.str().and_then(|v| v.strip_prefix('{')).and_then(|v| v.strip_suffix('}')) {
+            self.direct = false;
+            return self.lookup(path, scope).unwrap_or(Json::Null);
+        }
+        value
     }
 
     /// Lays the content of a button under it.
@@ -805,6 +881,7 @@ impl<'a> Lower<'a, '_> {
                 let text = Node {
                     kind: Kind::Text,
                     role: Role::Text,
+                    semantics: None,
                     text: label,
                     parent: at,
                     path,
@@ -1584,7 +1661,8 @@ impl<'a> Lower<'a, '_> {
 
                 b"id" | b"flexDirection" | b"htmlTag" | b"htmlDisplayContents" | b"htmlFor" | b"formName"
                 | b"formValue" | b"inputType" | b"formMin" | b"formMax" | b"formStep" | b"required"
-                | b"ariaLabel" | b"cursor" | b"userSelect" => {}
+                | b"ariaLabel" | b"invalid" | b"ariaInvalid" | b"ariaRequired" | b"role"
+                | b"aria-label" | b"aria-invalid" | b"aria-required" | b"cursor" | b"userSelect" => {}
                 _ => self.undrawn(at, name, scratch)?,
             }
         }
@@ -2011,6 +2089,34 @@ mod tests {
     fn read(ir: &str, context: &str, scale: f32) -> Screen<'static> {
         read_view_ir(owned(ir), Some(owned(context)), scale, &mut Scratch::new(arena(64 * 1024)))
             .unwrap()
+    }
+
+    #[test]
+    fn labels_link_after_grouping_and_the_live_value_wins() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"stack","axis":"column","children":[
+                {"kind":"text","content":"Volume","style":{"htmlFor":"volume"}}]},
+            {"kind":"input","bind":"current","placeholder":"Level","style":{"id":"volume",
+                "formName":"gain","inputType":"number","formValue":"3","formMin":"-2",
+                "formMax":10,"formStep":"0.5","required":true,"ariaInvalid":"{bad}","role":"spinbutton"}},
+            {"kind":"image","alt":"{description}"},
+            {"kind":"image","alt":"","style":{"ariaLabel":"Do not read"}},
+            {"kind":"button","label":"Go","style":{"ariaLabel":"{action}"}}
+        ]}"#;
+        let screen = read(ir, r#"{"description":"A ship","action":"Sail","bad":true,"current":7}"#, 1.);
+        let input = screen.nodes[2];
+        let info = input.semantics.unwrap();
+        assert_eq!((input.name, input.text, info.value), ("Volume", "7", "3"));
+        assert_eq!((info.role, info.form_name, info.input_type), ("spinbutton", "gain", "number"));
+        assert_eq!((info.min, info.max, info.step), ("-2", "10", "0.5"));
+        assert!(info.required && info.invalid);
+        let label = screen.node(info.labelled_by).unwrap().semantics.unwrap();
+        assert_eq!((label.html_for, label.label_for), ("volume", 2));
+        assert_eq!((screen.nodes[3].name, screen.nodes[4].name, screen.nodes[5].name), ("A ship", "", "Sail"));
+        let default = read(ir, "{}", 1.);
+        assert_eq!(default.nodes[2].text, "3");
+        assert!(!default.nodes[2].semantics.unwrap().invalid);
+        assert_eq!(default.nodes[5].name, "Go");
     }
 
     #[test]
