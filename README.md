@@ -615,7 +615,8 @@ second time with numbers of 32 bits, in `inaug/scene/edge.in`, and give the bit 
 Rust gives on a desktop and in a guest. Three parts are written with numbers of
 64 bits: the end of a number of JSON in `inaug/data/number.in`, the shrinking of the
 children of a stack in `inaug/layout/shrink.in` and the construction and sampling of
-springs in `inaug/animation/spring.in`.
+springs in `inaug/animation/spring.in`. The stack uses typed `Float` weights
+and rounds each share to `f32` before subtracting it from a child's size.
 **Inuit draws through most of them** when their library is linked: the colours,
 the steps of a binding, the addresses of the items of a list, the hidden text of
 a field, the strings of JSON and the memory they are read into, the editing of

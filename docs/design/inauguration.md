@@ -2067,12 +2067,10 @@ numbers of 32 bits. It is written again in
 `inuit-layout-shrink` takes the children as `count` triples of words: the size
 of a child along the main axis, its minimum and its factor, each as the 32 bits
 of a number in the low half of its word. It changes the size and the factor in
-place, writes the shortage that is left to a word and returns 1. The compiler
-at `60f62d6d` keeps every number of 32 bits as 64 bits in a register of whole
-numbers, so the function makes one of a number of 64 bits and back with the
-bits alone, as `shrink-wide` and `shrink-narrow` do. `shrink-narrow` rounds to
-the nearest and, halfway between two, to the one whose last bit is 0, as
-`as f32` does.
+place, writes the shortage that is left to a word and returns 1. A typed
+`Float` local widens each size and factor before multiplication. A typed
+`f32` local rounds each share before subtraction. This order preserves the
+Rust result even when the product would overflow a 32-bit float.
 
 [`crates/inuit-layout/tests/inauguration-shrink.rs`](../../crates/inuit-layout/tests/inauguration-shrink.rs)
 calls it through C on the same children and the same shortage as the Rust,
@@ -2572,10 +2570,9 @@ what rounding it applies was not found.
 
 So [`inaug/data/number.in`](../../inaug/data/number.in) makes a number of a whole number
 with arithmetic alone, as [its section](#the-end-of-a-number-of-json-moved-with-numbers-of-64-bits)
-says, and [`inaug/layout/shrink.in`](../../inaug/layout/shrink.in) turns a number of 32 bits
-into one of 64 bits and back with the bits, in `shrink-wide` and
-`shrink-narrow`. The rounding to 32 bits is written there as `as f32` does it:
-to the nearest and, halfway between two, to the one whose last bit is 0.
+says. In [`inaug/layout/shrink.in`](../../inaug/layout/shrink.in), typed local
+bindings work where explicit cast expressions failed. The compiler converts
+between `f32` and `Float` without a manual exponent or rounding calculation.
 
 **A shift by 64 places or more turns around.** The count of a shift is taken
 modulo 64, as the instruction of the machine does, and nothing is refused.
@@ -2593,7 +2590,7 @@ Called from C, it writes 8 and 1: `113` is taken as `49`, and `64` as `0`. In
 the Rust both shifts overflow, and a debug build stops on the first. So the
 first `shrink-narrow` turned a number near 2^-209, which is 0 as a number of
 32 bits, into 76 times the smallest one, and a child that could not shrink lost
-more than it had. The function now gives 0 when the shift is 64 or more.
+more than it had. Typed conversion removes that shift altogether.
 
 ### What a newer compiler gives
 
@@ -2762,11 +2759,9 @@ In the order in which each blocks the work:
     at `60f62d6d`: `f64_from_bits(pair[0])` ends with
     `IEEE bit conversion needs its canonical source type`, as [What Inauguration
     could not do](#what-inauguration-could-not-do) shows.
-11. **A whole number made a number, a number of 32 bits made one of 64 bits
-    and back.** The language has neither, as [What Inauguration could not
-    do](#what-inauguration-could-not-do) shows. Until it has them, every file
-    that needs one writes it with the bits, and a rounding that the Rust gives
-    in one instruction is written out by hand, as `shrink-narrow` is.
+11. **Numeric conversions.** Use typed locals for conversions between `f32`
+    and `Float`, as the [stack shrinker](#the-shrinking-of-the-children-of-a-stack-moved)
+    does. The explicit cast spellings above still fail on older compilers.
 12. **A shift by 64 places or more refused.** Its count is taken modulo 64 and
     nothing is said. A file must know the range of what it shifts.
 
