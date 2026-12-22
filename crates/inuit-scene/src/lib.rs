@@ -407,13 +407,18 @@ fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool
     })
 }
 
-#[cfg(not(target_os = "none"))]
 fn link_lines(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32) -> impl Iterator<Item = DrawRecord> {
     let (x, y) = laid.text_origin;
     let cells = if node.inline.iter().any(|s| s.focused) { laid.cells() } else { &[] };
-    cells.chunk_by(|a, b| a.top == b.top && a.span == b.span).filter_map(move |row| {
+    // Plain cells have no style index. Their byte offsets, like run ends,
+    // refer to the resolved UTF-8 text, including spaces without glyphs.
+    let run = move |cell: &inuit_text::Cell| {
+        if laid.plain_cells.is_empty() { cell.span }
+        else { node.inline.partition_point(|s| s.end <= cell.start) }
+    };
+    cells.chunk_by(move |a, b| a.top == b.top && run(a) == run(b)).filter_map(move |row| {
         let first = row.first()?;
-        let span = node.inline.get(first.span).filter(|s| s.focused)?;
+        let span = node.inline.get(run(first)).filter(|s| s.focused)?;
         let left = round(x + first.left);
         let width = round(x + row.last()?.right) - left;
         let h = round(2. * scale).max(1.);
@@ -556,7 +561,7 @@ pub fn viewport_record_buffer_cached<'a>(
     scratch.filled(count, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
 }
 
-fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, _scale: f32, has_box: bool, has_ink: bool) -> Option<usize> {
+fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32, has_box: bool, has_ink: bool) -> Option<usize> {
     let total = if has_box {
         let sides = node.style.borders();
         let border = ring_count_through(sides) > 0 && node.style.border_color & 0xff != 0;
@@ -574,8 +579,7 @@ fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'
     if !has_ink { return Some(total); }
     let extras = 3 * usize::from(laid.caret.is_some());
     let mut highlights = if laid.caret.is_some() { selections(node, laid, false).count().saturating_sub(1) } else { 0 };
-    #[cfg(not(target_os = "none"))]
-    { highlights += link_lines(node, laid, _scale).count(); }
+    highlights += link_lines(node, laid, scale).count();
     if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
         highlights += selections(node, laid, true).count().saturating_sub(1);
     }
@@ -914,7 +918,6 @@ fn emit<'a, const VIEWPORT: bool>(
             }
         }
         if let Some(text) = laid.text {
-            #[cfg(not(target_os = "none"))]
             for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
             let mut cells = (if node.inline.is_empty() { &[] } else { text.cells() }).iter().peekable();
             // SingleFace places one glyph per scalar except spaces, tabs and line breaks.

@@ -65,6 +65,68 @@ fn guest_recolors_adjacent_expr_parts_when_only_the_boundary_moves() {
 }
 
 #[test]
+fn inline_focus_wraps_moves_and_clears_without_remeasuring() {
+    let ir = r##"{"version":7,"root":[{"kind":"text","style":{"id":"route","fontSize":18,"lineHeight":28},"parts":[
+        {"kind":"literal","value":"Café "},
+        {"kind":"literal","value":"guide to night trains across the Alps","link":"guide","onClick":"/guide","style":{"foregroundColor":"#ff0000"}},
+        {"kind":"literal","value":". "},
+        {"kind":"literal","value":"East","link":"east","onClick":"/east","style":{"foregroundColor":"#00ff00"}},
+        {"kind":"literal","value":"West","link":"west","onClick":"/west","style":{"foregroundColor":"#0000ff"}}
+    ]}]}"##;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut scratch = vec![0; 1 << 20];
+    let mut bytes = vec![0; font.len() + 128 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+    let mut pixels = vec![0; 220 * 144 * 4];
+    let mut fresh = vec![0; pixels.len()];
+    let mut plain = Vec::new();
+    let mut east_end = 0;
+    let mut report = RenderReport::default();
+    for key in ["none", "guide", "east", "west", "none"] {
+        let context = if key == "none" { "{}".to_owned() } else {
+            serde_json::json!({"inuit":{"focus":{(format!("screen/route/{key}")): {}}}}).to_string()
+        };
+        let mut req = RenderRequest {
+            view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
+            context: context.as_ptr(), context_len: context.len() as u32,
+            font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+            width: 220., height: 144., scale: 1., pixels: pixels.as_mut_ptr(), stride: 220 * 4,
+            scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+        };
+        // SAFETY: the buffers stay alive and disjoint for both calls.
+        scratch.fill(0xa5);
+        assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+        if plain.is_empty() { plain = pixels.clone(); }
+        else { assert_eq!((cache.measured, cache.rasterized), (0, 0)); }
+        let records = report.records;
+        req.pixels = fresh.as_mut_ptr();
+        fresh.fill(0);
+        scratch.fill(0x5a);
+        assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+        assert_eq!(records, report.records, "{key}");
+        assert!(pixels == fresh, "cached focus differs from fresh: {key}");
+        let mut rows = Vec::new();
+        for (i, (a, b)) in pixels.chunks_exact(4).zip(plain.chunks_exact(4)).enumerate() {
+            if a == b { continue; }
+            let ink = match key {
+                "guide" => [0, 0, 255], "east" => [0, 255, 0], "west" => [255, 0, 0],
+                _ => panic!("focus left stale pixels"),
+            };
+            assert_eq!(a[..3], ink);
+            let (x, y) = (i % 220, i / 220);
+            if key == "east" { east_end = east_end.max(x + 1); }
+            if key == "west" && rows.is_empty() { assert_eq!(x, east_end); }
+            if rows.last() != Some(&y) { rows.push(y); }
+        }
+        match key {
+            "guide" => assert_eq!(rows, [26, 27, 54, 55]),
+            "east" | "west" => assert_eq!(rows, [54, 55]),
+            _ => assert!(rows.is_empty()),
+        }
+    }
+}
+
+#[test]
 fn changed_context_reuses_text_without_retaining_scratch() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let mut scratch = vec![0; 1 << 20];

@@ -61,6 +61,11 @@ inline text rebuild their records. Moving the boundary between two bindings
 can change a glyph's colour without changing the paragraph or its layout.
 The cache keeps the positioned glyphs and a flag for inline text, never a
 reference to a run in scratch. See the [boundary test](../../crates/inuit-abi/tests/cache.rs#L7).
+When an inline link has focus, placement rebuilds its paragraph's cells in
+scratch using the original wrapping width. The scene underlines each line
+of the focused run. [Moving or clearing focus](../../crates/inuit-abi/tests/cache.rs#L68)
+keeps the cached glyphs and masks. Unfocused links need no extra cells.
+
 If distinct font sizes share a sixteenth-pixel mask
 bucket in either frame, the scene visits the glyphs in order again so the
 first size wins as it does in `inuit_render`.
