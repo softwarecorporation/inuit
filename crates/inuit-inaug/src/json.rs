@@ -65,8 +65,11 @@ pub fn json() -> Option<&'static Json> {
         #[link_name = "json-grow"]
         fn grow();
     }
-    static JSON: Json = Json { string, called: [byte_at, utf8, hex4, grow] };
-    Some(&JSON)
+    static JSON: Json = Json {
+        string,
+        called: [byte_at, utf8, hex4, grow],
+    };
+    crate::given(&JSON)
 }
 
 #[cfg(not(inauguration_json))]

@@ -178,12 +178,16 @@ twice.
 
 With the compiler installed on this Mac a call is a branch to a fixed distance.
 So when the functions of a file call those of the file it imports, every
-function of the library must be named, and not only those of the file a test
-reads: when the linker removes one function, every call that lies after it ends
-in other code. A test that links the library of `inaug/paint.in`, which holds
-the six files written with whole numbers alone, calls
-`inuit_inaug::keep_whole_numbers` first. It names all 65 functions and says
-how many it named.
+function of the library must be named, and not only those of the file a
+program calls: when the linker removes one function, every call that lies
+after it ends in other code. The library of `inaug/paint.in` holds the six
+files written with whole numbers alone. Its binding names all 65 functions,
+and the other four bindings keep the library through it, so that a program
+which calls only one of them still links the whole. Each function is declared
+once, by the binding of its file. Six tests call
+`inuit_inaug::keep_whole_numbers` first and check that it says 65. The first
+painter that drew through `inaug/paint.in` alone crashed, because nothing
+named the functions of the other five files.
 
 A file can import a file that imports another, and two files at once. Both
 compilers accept it. So `inaug/layout.in` imports `inaug/style.in`, which

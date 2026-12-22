@@ -20,7 +20,12 @@ pub type Decimal = unsafe extern "C" fn(arena: *mut usize, value: usize, out: *m
 ///
 /// Lend an arena, two writable words at `out`, and for each piece its address
 /// and `2 * count` readable words at `parts`.
-pub type Concat = unsafe extern "C" fn(arena: *mut usize, parts: *const usize, count: usize, out: *mut usize) -> usize;
+pub type Concat = unsafe extern "C" fn(
+    arena: *mut usize,
+    parts: *const usize,
+    count: usize,
+    out: *mut usize,
+) -> usize;
 
 /// Names the item at `position` of a list, as `item_address` does in the Rust.
 ///
@@ -84,7 +89,13 @@ pub fn address() -> Option<&'static Address> {
         #[link_name = "inuit-address-concat"]
         fn concat(arena: *mut usize, parts: *const usize, count: usize, out: *mut usize) -> usize;
         #[link_name = "inuit-address-item"]
-        fn item(arena: *mut usize, list: *const u8, len: usize, position: usize, out: *mut usize) -> usize;
+        fn item(
+            arena: *mut usize,
+            list: *const u8,
+            len: usize,
+            position: usize,
+            out: *mut usize,
+        ) -> usize;
         #[link_name = "inuit-address-unnamed"]
         fn unnamed(
             arena: *mut usize,
@@ -124,9 +135,11 @@ pub fn address() -> Option<&'static Address> {
         concat,
         item,
         unnamed,
-        called: [bracket, copy, digits, div_ten, dot, hash, inner, mod_ten, number, room, take],
+        called: [
+            bracket, copy, digits, div_ten, dot, hash, inner, mod_ten, number, room, take,
+        ],
     };
-    Some(&ADDRESS)
+    crate::given(&ADDRESS)
 }
 
 #[cfg(not(inauguration_address))]

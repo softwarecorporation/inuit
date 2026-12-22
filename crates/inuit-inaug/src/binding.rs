@@ -44,7 +44,12 @@ impl Binding {
 pub fn binding() -> Option<&'static Binding> {
     unsafe extern "C" {
         #[link_name = "inuit-binding-parse-step"]
-        fn parse_step(text: *const u8, len: usize, name_len: *mut usize, position: *mut usize) -> usize;
+        fn parse_step(
+            text: *const u8,
+            len: usize,
+            name_len: *mut usize,
+            position: *mut usize,
+        ) -> usize;
         #[link_name = "inuit-binding-is-path"]
         fn is_path(text: *const u8, len: usize) -> usize;
         #[link_name = "binding-word"]
@@ -63,7 +68,7 @@ pub fn binding() -> Option<&'static Binding> {
         is_path,
         called: [word, name, number, step, space],
     };
-    Some(&BINDING)
+    crate::given(&BINDING)
 }
 
 #[cfg(not(inauguration_binding))]

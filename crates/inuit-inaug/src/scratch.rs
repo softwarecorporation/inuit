@@ -46,8 +46,15 @@ pub fn arena() -> Option<&'static Arena> {
         #[link_name = "inuit-scratch-alloc"]
         fn alloc(arena: *mut usize, len: usize, align: usize, needed: *mut usize) -> *mut u8;
     }
-    static ARENA: Arena = Arena { start, used, remaining, mark, reset_to, alloc };
-    Some(&ARENA)
+    static ARENA: Arena = Arena {
+        start,
+        used,
+        remaining,
+        mark,
+        reset_to,
+        alloc,
+    };
+    crate::given(&ARENA)
 }
 
 #[cfg(not(inauguration_scratch))]

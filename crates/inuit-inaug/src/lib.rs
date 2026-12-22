@@ -47,21 +47,65 @@ extern "C" fn store8(at: *mut u8, value: i64) {
     unsafe { *at = value as u8 };
 }
 
-/// Names every function of the library that holds the file written with whole
-/// numbers alone that imports all the others,
-/// and says how many it named. A test that links that library calls this before
-/// anything else: with the compiler installed on this Mac a call is a branch to
-/// a fixed distance, and when the linker removes one function of the library
+/// Says how many functions of the six files written with whole numbers alone
+/// the binding of `inaug/paint.in` names, which is all of them when its library
+/// is linked and none when it is not. The other four bindings keep the library
+/// through that one, so a program that draws needs nothing more. A test calls
+/// this to check it: with the compiler installed on this Mac a call is a branch
+/// to a fixed distance, and when the linker removes one function of the library
 /// every call that lies after it ends in other code.
 pub fn keep_whole_numbers() -> usize {
-    let paint = paint().map_or(0, |held| held.kept());
-    let fit = fit().map_or(0, |held| held.kept());
-    let layout = layout().map_or(0, |held| held.kept());
-    let style = style().map_or(0, |held| held.kept());
-    let soft = soft().map_or(0, |held| held.kept());
-    // The binding of the reader of decimals names its functions again.
-    let _ = decimal();
-    paint + fit + layout + style + soft
+    paint().map_or(0, |held| held.kept())
+}
+
+/// Asks that the Rust of every part be called although its library is linked,
+/// so that a screen can be drawn both ways in one program and the two compared.
+/// Only a build with the feature `rust-way` can be asked: a guest has no state
+/// of its own to keep the answer in, and a build without the feature always
+/// gives the binding.
+pub fn draw_with_rust(yes: bool) {
+    #[cfg(feature = "rust-way")]
+    RUST.store(yes, core::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "rust-way"))]
+    let _ = yes;
+}
+
+/// Whether the Rust has been asked for. It lies in a static that can be
+/// written, so it exists only where a test can ask.
+#[cfg(feature = "rust-way")]
+static RUST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The binding of a library, or `None` when a test has asked that the Rust be
+/// called.
+#[inline]
+pub(crate) fn given<T>(binding: &'static T) -> Option<&'static T> {
+    #[cfg(feature = "rust-way")]
+    if RUST.load(core::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    Some(binding)
+}
+
+/// Copies `text` into the first words of `room`, and gives where it lies and
+/// how long it is, or `None` when the words of `text` do not fit in `room`.
+///
+/// A function of Inauguration reads a byte through the word of eight bytes that
+/// holds it. So `text` must lie in a block that begins at a multiple of eight
+/// bytes, and it must not end within a word that is not lent. `room` is such a
+/// block: its words after `text` are 0, and nothing beyond them is read.
+pub(crate) fn lend(text: &str, room: &mut [usize]) -> Option<(*const u8, usize)> {
+    let words = text.len().div_ceil(core::mem::size_of::<usize>());
+    room.get_mut(..words)?;
+    // SAFETY: a word of `room` is plain bytes, and a byte can be written anywhere.
+    let bytes = unsafe {
+        core::slice::from_raw_parts_mut(
+            room.as_mut_ptr().cast::<u8>(),
+            words * core::mem::size_of::<usize>(),
+        )
+    };
+    bytes.fill(0);
+    bytes[..text.len()].copy_from_slice(text.as_bytes());
+    Some((bytes.as_ptr(), text.len()))
 }
 
 // The build script writes the list of the bindings: for each file of `src/`

@@ -12,7 +12,8 @@
 /// Lend `count` writable records of 64 bytes at `records`, and `runs` writable
 /// words of eight bytes at `starts`. The words at `starts` must be in draw
 /// order: none smaller than the one before it, and none beyond `count`.
-pub type Compact = unsafe extern "C" fn(records: *mut u8, count: usize, starts: *mut usize, runs: usize) -> usize;
+pub type Compact =
+    unsafe extern "C" fn(records: *mut u8, count: usize, starts: *mut usize, runs: usize) -> usize;
 
 /// The function of `inaug/hidden.in`, with the C calling convention.
 pub struct Hidden {
@@ -28,7 +29,7 @@ pub fn hidden() -> Option<&'static Hidden> {
         fn compact(records: *mut u8, count: usize, starts: *mut usize, runs: usize) -> usize;
     }
     static HIDDEN: Hidden = Hidden { compact };
-    Some(&HIDDEN)
+    crate::given(&HIDDEN)
 }
 
 #[cfg(not(inauguration_hidden))]
