@@ -469,10 +469,7 @@ fn inuit-decimal-read(text: Int, len: Int, work: Int, room: Int) -> Int {
     i = i + 1;
   }
   if size > 0 {
-    // The power of ten is read into its own place before the call: Inauguration
-    // `0.9.322` loses the first argument of a call when the second is a call.
-    let power = decimal-ten(size);
-    if decimal-step(work, power, group, room) == 1 {
+    if decimal-step(work, decimal-ten(size), group, room) == 1 {
       return 0 - 42;
     }
   }

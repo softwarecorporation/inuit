@@ -109,9 +109,7 @@ fn hidden-solid(record: Int) -> Int {
 fn hidden-copy(to: Int, from: Int) -> Int {
   let word = 0;
   while word < 64 {
-    // The word is read into its own place before the store.
-    let value = load32(from + word);
-    store32(to + word, value);
+    store32(to + word, load32(from + word));
     word = word + 4;
   }
   return 0;
