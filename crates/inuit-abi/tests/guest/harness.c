@@ -162,7 +162,7 @@ static const char *functions[] = {
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
     "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance",
     "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink", "inuit-spring-sqrt",
-    "inuit-scene-offscreen"
+    "inuit-scene-offscreen", "inuit-path-mask"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -1457,6 +1457,38 @@ static int viewport_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Kind 27 compares every coverage byte, including unwritten bytes on failure.
+enum { PATH_MASK = 27 };
+static int path_cases(Span object, Span cases, uint32_t count) {
+    Word (*mask)(const Word *, Word, const Word *, Word *, Word, uint8_t *, Word) = load(object, functions[PATH_MASK]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word header[9];
+        memcpy(header, take(&cases, sizeof header), sizeof header);
+        Word n = header[5], room = header[6], bytes = header[7];
+        if (n > 4097 || room > 4096 || bytes > 65536) fail("invalid path fixture");
+        Word *commands = malloc((7 * n + 1) * sizeof(Word));
+        Word *edges = malloc((room * 4 + 2) * sizeof(Word));
+        uint8_t *out = malloc(bytes + 2);
+        if (!commands || !edges || !out) fail("path fixture allocation");
+        memcpy(commands, take(&cases, 7 * n * sizeof(Word)), 7 * n * sizeof(Word));
+        Bytes expected = take(&cases, bytes);
+        edges[0] = edges[room * 4 + 1] = UINT64_MAX;
+        memset(out, 0xa5, bytes + 2);
+        Word status = mask(commands, n, header, edges + 1, room, out + 1, bytes);
+        if (edges[0] != UINT64_MAX || edges[room * 4 + 1] != UINT64_MAX ||
+            out[0] != 0xa5 || out[bytes + 1] != 0xa5) fail("path wrote outside caller memory");
+        if ((status != header[8] || memcmp(out + 1, expected, bytes)) && ++differed <= 4)
+            fprintf(stderr, "path case %u differed, status %u\n", i + 1, (unsigned)status);
+        free(commands);
+        free(edges);
+        free(out);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, PATH_MASK, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1485,6 +1517,7 @@ int main(int argc, char **argv) {
     if (kind == SHRINK) return shrink_cases(read_file(argv[1]), cases, count);
     if (kind == SPRING) return spring_cases(read_file(argv[1]), cases, count);
     if (kind == VIEWPORT) return viewport_cases(read_file(argv[1]), cases, count);
+    if (kind == PATH_MASK) return path_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

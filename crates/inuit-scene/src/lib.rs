@@ -28,6 +28,7 @@ use inuit_layout::Layout;
 use inuit_text::MaskSource;
 
 mod hidden;
+pub mod path;
 mod transform;
 mod viewport;
 
@@ -41,7 +42,7 @@ pub const FOCUS_WIDTH: f32 = 1.5;
 pub mod op {
     /// A filled rectangle with a border and rounded corners.
     pub const RECT: u32 = 1;
-    /// A glyph's mask, copied from a page and coloured.
+    /// A glyph or path mask, copied from a page and coloured.
     pub const BLIT: u32 = 2;
     /// A picture, copied from a page into a rectangle.
     pub const IMAGE: u32 = 3;

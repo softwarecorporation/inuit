@@ -1,0 +1,155 @@
+// Commands have a verb and three pairs of quarter-pixel coordinates. A line
+// takes one pair, a quadratic two, a cubic three. The caller lends four words
+// per flattened edge. No pointer is kept once the call returns.
+fn path-curve(kind: Int, a: Int, b: Int, c: Int, d: Int, t: Int) -> Int {
+  let u = 16 - t;
+  // Bias the numerator before division so negative coordinates round the
+  // same way on both sides of zero. The weights sum to 256 or 4096.
+  if kind == 2 {
+    return ((u * u * a + 2 * u * t * b + t * t * c + 4194432) >> 8) - 16384;
+  }
+  return ((u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d + 67110912) >> 12) - 16384;
+}
+
+fn path-edge(edges: Int, n: Int, x: Int, y: Int, end-x: Int, end-y: Int) -> Int {
+  let edge = edges + n * 32;
+  edge[0] = x;
+  edge[1] = y;
+  edge[2] = end-x;
+  edge[3] = end-y;
+  return n + 1;
+}
+
+// Fills close each contour at a move or at the end. Strokes close only on
+// an explicit close. A fresh move must follow a close before another segment.
+fn path-flatten(commands: Int, count: Int, fill: Int, edges: Int, room: Int) -> Int {
+  let n = 0;
+  let x = 0;
+  let y = 0;
+  let first-x = 0;
+  let first-y = 0;
+  let active = 0;
+  let i = 0;
+  while i <= count {
+    let cmd = commands + i * 56;
+    let verb = 0;
+    if i < count {
+      verb = cmd[0];
+      if verb < 0 || verb > 4 { return 0 - 1; }
+      let j = 1;
+      while j < 7 {
+        if cmd[j] < 0 - 16384 || cmd[j] > 16384 { return 0 - 1; }
+        j = j + 1;
+      }
+    }
+    if verb != 0 && active == 0 { return 0 - 1; }
+    if verb == 0 || verb == 4 {
+      if active == 1 && (fill == 1 || verb == 4) {
+        if x != first-x || y != first-y {
+          if n >= room { return 0 - 2; }
+          n = path-edge(edges, n, x, y, first-x, first-y);
+        }
+      }
+      if i == count { return n; }
+      active = 0;
+      if verb == 0 {
+        x = cmd[1];
+        y = cmd[2];
+        first-x = x;
+        first-y = y;
+        active = 1;
+      }
+    } else if verb == 1 {
+      if n >= room { return 0 - 2; }
+      n = path-edge(edges, n, x, y, cmd[1], cmd[2]);
+      x = cmd[1];
+      y = cmd[2];
+    } else {
+      if n + 16 > room { return 0 - 2; }
+      let a = x;
+      let b = y;
+      let t = 1;
+      while t <= 16 {
+        let next-x = path-curve(verb, a, cmd[1], cmd[3], cmd[5], t);
+        let next-y = path-curve(verb, b, cmd[2], cmd[4], cmd[6], t);
+        n = path-edge(edges, n, x, y, next-x, next-y);
+        x = next-x;
+        y = next-y;
+        t = t + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// A round stroke is the union of capsules. Clamp the projection to the
+// segment; compare squared distances without a square root or division.
+fn path-hit(edges: Int, count: Int, px: Int, py: Int, mode: Int) -> Int {
+  let winding = 0;
+  let i = 0;
+  while i < count {
+    let edge = edges + i * 32;
+    let x = px - edge[0];
+    let y = py - edge[1];
+    let dx = edge[2] - edge[0];
+    let dy = edge[3] - edge[1];
+    let cross = dx * y - dy * x;
+    if mode > 0 {
+      let radius2 = mode * mode;
+      let dot = x * dx + y * dy;
+      let length2 = dx * dx + dy * dy;
+      if dot <= 0 {
+        if x * x + y * y <= radius2 { return 1; }
+      } else if dot >= length2 {
+        let ex = px - edge[2];
+        let ey = py - edge[3];
+        if ex * ex + ey * ey <= radius2 { return 1; }
+      } else if cross * cross <= radius2 * length2 { return 1; }
+    } else {
+      if edge[1] <= py && py < edge[3] && cross > 0 { winding = winding + 1; }
+      if edge[3] <= py && py < edge[1] && cross < 0 { winding = winding - 1; }
+    }
+    i = i + 1;
+  }
+  if mode == 0 - 1 { return winding & 1; }
+  if winding != 0 { return 1; }
+  return 0;
+}
+
+// Window in whole pixels, then -1 for even-odd, 0 for nonzero or the stroke
+// radius in quarters. Bounds keep squared cross products inside signed i64.
+fn inuit-path-mask(commands: Int, count: Int, spec: Int, edges: Int, room: Int, pixels: Int, bytes: Int) -> Int {
+  let left = spec[0];
+  let top = spec[1];
+  let width = spec[2];
+  let height = spec[3];
+  let mode = spec[4];
+  if left < 0 - 4096 || left > 4096 || top < 0 - 4096 || top > 4096 { return 1; }
+  if width < 0 || width > 4096 - left || height < 0 || height > 4096 - top { return 1; }
+  if mode < 0 - 1 || mode > 16384 { return 1; }
+  if count > 4096 { return 4; }
+  let area = width * height;
+  if area > bytes { return 3; }
+  let fill = 0;
+  if mode <= 0 { fill = 1; }
+  let n = path-flatten(commands, count, fill, edges, room);
+  if n < 0 { return 0 - n; }
+  if area * (n + 1) > 16777216 { return 4; }
+  let row = 0;
+  while row < height {
+    let py = (top + row) * 4 + 1;
+    let col = 0;
+    while col < width {
+      let px = (left + col) * 4 + 1;
+      let hits = path-hit(edges, n, px, py, mode);
+      hits = hits + path-hit(edges, n, px + 2, py, mode);
+      hits = hits + path-hit(edges, n, px, py + 2, mode);
+      hits = hits + path-hit(edges, n, px + 2, py + 2, mode);
+      store8(pixels + row * width + col, (hits * 255 + 2) >> 2);
+      col = col + 1;
+    }
+    row = row + 1;
+  }
+  return 0;
+}

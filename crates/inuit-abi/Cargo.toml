@@ -17,7 +17,7 @@ unicode-bidi = { version = "0.3.18", default-features = false, features = ["hard
 
 [dev-dependencies]
 inuit = { path = "../inuit" }
-inuit-inaug = { path = "../inuit-inaug" }
+inuit-inaug = { path = "../inuit-inaug", features = ["rust-way"] }
 inuit-scene = { path = "../inuit-scene" }
 inuit-window = { path = "../inuit-window" }
 serde_json.workspace = true

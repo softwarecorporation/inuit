@@ -229,7 +229,7 @@ With the compiler installed on this Mac, a call from one function of a
 library to another carries a relocation, as the revision `0ed6b598` was the
 first to write. So the linker may remove a function that nothing uses, and
 every call that remains still ends where it should. A binding declares only
-the functions that Rust calls: 86 of all the functions of the twenty-three files.
+the functions that Rust calls: 89 of all the functions of the twenty-five files.
 Each is declared once, by the binding of its file. With `0.9.322` a call was a
 branch to a fixed distance, and every binding had to name every function of
 its library, or the linker removed a function and the calls around it ended in
@@ -1517,6 +1517,31 @@ their library. The nine helpers are called through `fixed_through`,
 safe method of the binding, which lends the function the words it writes. The
 Rust functions stay as they are, as the measure and as the way when nothing is
 linked.
+
+### Path masks
+
+[`inuit_scene::path::rasterize`](../../crates/inuit-scene/src/path.rs) returns
+one ordinary `BLIT` record and a packed mask page. The caller supplies the page
+number, ink, pixel window and storage. Place the page at that number alongside
+the glyph masks and keep its bytes alive until drawing finishes. A changed mask
+needs a new page identity in a retained frame. No record or guest ABI changes.
+
+[`path.in`](../../inaug/path.in) reads moves, lines, quadratic and cubic curves
+and closes. Start each contour with a move. Nonzero and even-odd fills close
+open contours. Strokes have round caps and joins and only close explicitly.
+Coordinates and stroke radii use quarter device pixels. The rasterizer samples
+four points per pixel at the quarter and three-quarter positions. Curves use
+16 equal parameter steps, so large curves may show straight sections.
+
+The clip window is `[left, top, width, height]` in whole device pixels. Supply
+one byte per window pixel and one four-word edge per line or closing segment,
+16 per curve. Coordinates and window edges must lie within ±4096 pixels.
+The call rejects more than 4096 commands or a work estimate above 16,777,216,
+calculated as `window area × (edge count + 1)`. Errors leave pixels untouched. The
+[host and guest test](../../crates/inuit-abi/tests/inauguration-path-guest.rs)
+compares coverage bytes and limits against Rust, and paints the host records.
+This is a scene API. Templates and View IR do not yet provide commands or
+assign mask pages for a path.
 
 ### Viewport visibility
 
