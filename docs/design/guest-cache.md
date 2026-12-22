@@ -87,6 +87,14 @@ in 4,096 bytes of `abc `, the freestanding renderer needed 375,991 bytes
 of scratch instead of 1,436,935. Both rendered the same pixels and returned
 `NO_ROOM` one byte below their minimum. This includes parsing and paint.
 
+Repeated probes of a simple right-to-left field reuse the first probe's
+visual glyphs and caret cells. For the [4,096-scalar field](../../crates/inuit-layout/tests/audit_space_wrap.rs)
+at 96 × 32, the Linux release build used 414,464 bytes instead of 680,704
+for cold layout, measured by the change in `Scratch::used()` after parsing.
+Borrowing the previous frame still took 544 bytes. The flat guest's full
+`inuit_render` needed 633,442 bytes instead of 899,682. Only layout fits
+the test's 512 KiB budget.
+
 Multiline fields keep those cells. Layout rounds the caret down to a
 grapheme boundary before scrolling. For a nonempty selection or marked range,
 the scene rounds the start down and the end up. This covers the same letters

@@ -950,12 +950,17 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // second time.
         let slot = &mut self.texts[index as usize];
         let kept = slot.as_ref().and_then(|rooms| rooms.iter().flatten().find_map(|(kept, laid)| (*kept == room).then_some(*laid)));
-        let mut laid = match old {
-            Some(t) => match self.borrowed.get(index as usize).and_then(|saved| saved.text) {
+        // Single-line inputs always measure at infinite room. The first probe
+        // already left visual glyphs, their word width and stops on the node.
+        let placed = self.nodes.get(index as usize).filter(|n| plain_rtl && !n.plain_cells.is_empty())
+            .and_then(|n| n.text.map(|text| (text, n.plain_cells)));
+        let mut laid = match (placed, old) {
+            (Some((text, _)), _) => text,
+            (_, Some(t)) => match self.borrowed.get(index as usize).and_then(|saved| saved.text) {
                 Some(saved) => saved,
                 None => t.copy_into(scratch)?,
             },
-            None => match kept {
+            (_, None) => match kept {
                 Some(laid) => laid,
                 None => {
                     #[cfg(not(target_os = "none"))]
@@ -980,7 +985,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 }
             },
         };
-        let visual = if plain_rtl
+        let visual = if let Some((_, cells)) = placed {
+            cells
+        } else if plain_rtl
             && laid.lines == 1 && laid.cells().is_empty() && let Some(face) = self.text.plain_face()
             && rtl::simple(node.text, laid.glyphs.len()) {
             // Previous frames already have visual glyphs. Measurements from

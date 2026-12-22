@@ -88,6 +88,21 @@ fn rtl_numbers_marks_and_trailing_spaces_survive_caret_reuse() {
 }
 
 #[test]
+fn repeated_rtl_probes_fit_one_visual_line() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s",
+        "style":{"padding":0,"fontSize":16}}]}"#;
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let data = format!(r#"{{"s":"{}"}}"#, "123אַב  ".repeat(512));
+    let mut input = vec![0; 128 * 1024];
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., &mut Scratch::new(&mut input)).unwrap();
+    let mut bytes = vec![0; 512 * 1024];
+    let placed = layout(&screen, 96., 32., &mut SingleFace(&face), &mut Scratch::new(&mut bytes)).unwrap();
+    let field = placed.nodes[1];
+    assert_eq!(field.cells().len(), 7 * 512);
+    assert_eq!(field.text.unwrap().glyphs.len(), 6 * 512);
+}
+
+#[test]
 fn mixed_scripts_keep_the_plain_measurements_in_source_order() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s"}]}"#;
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
