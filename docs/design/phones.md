@@ -276,6 +276,21 @@ When the program gives no fonts, Inuit takes the font of the phone.
   with: Roboto Regular, Roboto Bold and Droid Sans Mono, which are under
   `/system/fonts`.
 
+A character that the fonts of a screen lack, such as a Chinese character in a
+screen drawn in Geist, is drawn from a font of the system that has it, when the
+phone has one. Inuit reads that font itself and still makes the glyph masks
+itself.
+
+- **On iOS** the fonts are the ones CoreText names: Helvetica, then the fonts
+  for Chinese, Japanese and Korean of the system.
+- **On Android** the fonts are under `/system/fonts`: the collection of Noto
+  for Chinese, Japanese and Korean, with its face for Simplified Chinese
+  first, and the fonts of Noto for Arabic, Devanagari, Hebrew, Bengali, Thai,
+  Armenian and Ethiopic. A file that a phone does not have is skipped.
+
+An emoji is not drawn on Android yet: Inuit reads no picture from the colour
+font of Android, so an emoji leaves its place empty.
+
 ## Building the libraries
 
 ### iOS and Mac Catalyst

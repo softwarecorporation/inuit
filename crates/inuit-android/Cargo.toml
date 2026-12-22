@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 inuit = { path = "../inuit" }
 inuit-core = { path = "../inuit-core" }
+inuit-text = { path = "../inuit-text" }
 inuit-window = { path = "../inuit-window" }
 serde_json.workspace = true
 

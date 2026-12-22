@@ -38,6 +38,8 @@ fn log(message: &str) {
 
 #[cfg(any(test, target_os = "android"))]
 mod capi;
+#[cfg(any(test, target_os = "android"))]
+mod font;
 #[cfg(target_os = "android")]
 mod jni;
 #[cfg(any(test, target_os = "android"))]
