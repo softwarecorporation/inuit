@@ -469,12 +469,14 @@ impl Layout<'_> {
 
     /// The topmost rectangular hit, without the screen's corner radii.
     pub fn hit(&self, x: f32, y: f32) -> Option<u32> {
+        if !Rect::new(0., 0., self.width, self.height).contains(x, y) { return None; }
         let index = self.topmost(|i| self.nodes.get(i).is_some_and(|node| node.contains(x, y)))?;
         Some(index as u32)
     }
 
     /// The press target after rectangular and rounded clipping, before transforms.
     pub fn hit_pressable(&self, screen: &Screen<'_>, x: f32, y: f32) -> Option<u32> {
+        if !Rect::new(0., 0., self.width, self.height).contains(x, y) { return None; }
         // A clipped corner can expose a sibling, so reject it during the search.
         let hit = self.topmost(|i| {
             self.nodes.get(i).is_some_and(|laid| laid.contains(x, y))

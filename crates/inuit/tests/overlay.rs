@@ -17,6 +17,32 @@ fn host() -> Host {
 }
 
 #[test]
+fn overflowing_controls_only_receive_hits_inside_the_viewport() {
+    let mut host = host();
+    let input = br#"{"version":7,"root":[{"kind":"input","bind":"query","style":{"id":"search","width":104,"height":32,"textAlign":"center"}}]}"#;
+    let button = br#"{"version":7,"root":[{"kind":"button","onClick":"go","style":{"width":104,"height":32}}]}"#;
+    for scale in [1., 2.] {
+        let (w, h) = (73. * scale, 19. * scale);
+        let outside = [(w, 0.5), (w + 0.5, 0.5), (0.5, h), (0.5, h + 0.5)];
+        let frame = host.frame(input, br#"{"query":"Clock"}"#, 73., 19., scale).unwrap();
+        let mut fields = inuit::Fields::new();
+        assert!(fields.focus(&frame, w - 0.5, h - 0.5));
+        for (x, y) in outside {
+            assert_eq!(frame.hit(x, y), None, "{x},{y} at {scale}x");
+            fields.focus(&frame, x, y);
+            assert!(fields.field().is_none());
+        }
+        let frame = host.frame(button, b"{}", 73., 19., scale).unwrap();
+        assert_eq!(inuit::tap_line(&frame, w - 0.5, h - 0.5, Value::Null)["type"], "event");
+        for (x, y) in outside {
+            assert_eq!(frame.layout.hit(x, y), None);
+            assert_eq!(frame.layout.hit_pressable(&frame.screen, x, y), None);
+            assert_eq!(inuit::tap_line(&frame, x, y, Value::Null)["hit"], false);
+        }
+    }
+}
+
+#[test]
 fn nested_scroll_hits_match_painted_corners() {
     let ir = br##"{"version":7,"root":[
         {"kind":"scroll","axis":"column","style":{"id":"outer","width":48,"height":40,"cornerRadius":17},"children":[

@@ -122,6 +122,8 @@ pixel of the outline and keeps the four-level frame limit elsewhere.
 
 ### Input and cost
 
+Reject hits outside the viewport before mapping a pointer into a node. The
+right and bottom edges are outside even if the control extends past them.
 Use the same mapping for a pointer, checking each ancestor clip in its own
 space before accepting a hit in reverse paint order. Map the pointer into
 the field before choosing a text position. The host keeps shaped insertion
