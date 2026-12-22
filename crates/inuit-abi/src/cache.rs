@@ -210,9 +210,9 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         for (i, was) in last.iter().enumerate() {
             // The same string can have different run boundaries after a rebind.
             if memo[i].reused() && !was.inline && screen.nodes[i].inline.is_empty() {
-                runs[i] = Some(&old[start..was.end]);
+                runs[i] = Some(&old[start..was.end as usize]);
             }
-            start = was.end;
+            start = was.end as usize;
         }
         runs
     } else { &mut [][..] };
@@ -229,16 +229,19 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     let capacity = payload.len();
     let mut overflow = |full: Full| snapshot_full(store.stats, report, full, capacity);
     let mut bytes = Scratch::new(payload);
+    let mut direct = direct;
     for (i, (&node, &layout)) in screen.nodes.iter().zip(laid.nodes).enumerate() {
         let glyphs = layout.text.map_or(&[][..], |t| t.glyphs);
         bytes.put_str(node.text).map_err(&mut overflow)?;
         bytes.put_slice(glyphs).map_err(&mut overflow)?;
         let binding = (!node.text.is_empty() && context.as_ptr_range().contains(&node.text.as_ptr()))
-            .then(|| node.text.as_ptr() as usize - context.as_ptr() as usize);
-        let end = starts.get(i + 1).copied().unwrap_or(n);
+            .then(|| (node.text.as_ptr() as usize - context.as_ptr() as usize) as u32);
+        let end = starts.get(i + 1).copied().unwrap_or(n) as u32;
+        let layout_classes = inuit_layout::uses_layout_classes(&node, screen.scale);
+        direct &= !layout_classes;
         if reuse && memo[i].reused() {
             // SAFETY: layout restored this node from the committed snapshot.
-            // Only its position in the documents and records can have moved.
+            // The positions and the inline paint may have changed.
             let was = unsafe { nodes[i].assume_init_mut() };
             was.binding = binding;
             was.inline = !node.inline.is_empty();
@@ -246,7 +249,8 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         } else {
             nodes[i].write(Saved {
                 inline: !node.inline.is_empty(),
-                input: inputs(node), len: node.text.len(), glyphs: glyphs.len(), binding, end,
+                layout_classes,
+                input: inputs(node), len: node.text.len() as u32, glyphs: glyphs.len() as u32, binding, end,
                 layout: LayoutNode { plain_cells: &[], text: layout.text.map(|t| TextLayout {
                     #[cfg(not(target_os = "none"))]
                     cells: &[],
@@ -304,13 +308,14 @@ fn restore<'a, 'b: 'a>(
     let mut bytes = Scratch::new(payload);
     for (i, was) in last.iter().enumerate() {
         let node = screen.nodes[i];
-        let text = bytes.alloc(was.len, 1)?;
+        let text = bytes.alloc(was.len as usize, 1)?;
         // SAFETY: the payload holds the glyphs that the last successful frame
         // wrote for this node.
-        let glyphs = unsafe { bytes.retain::<Placed>(was.glyphs)? };
+        let glyphs = unsafe { bytes.retain::<Placed>(was.glyphs as usize)? };
         prior[i].write(LayoutNode { text: was.layout.text.map(|t| TextLayout { glyphs, ..t }), ..was.layout });
         if node.kind != Kind::Image && node.text.as_bytes() == text
-            && (text_only || inputs(node) == (Node { caret: node.caret, ..was.input }))
+            && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
+                && inputs(node) == (Node { caret: node.caret, ..was.input })))
         {
             // Plain field cells borrow this frame's arena, not the snapshot.
             if !node.multiline && node.caret == was.input.caret { continue; }
@@ -384,11 +389,13 @@ impl<'a> Snapshot<'a> {
 struct Saved {
     input: Node<'static>,
     inline: bool,
+    layout_classes: bool,
     layout: LayoutNode<'static>,
-    binding: Option<usize>,
-    len: usize,
-    glyphs: usize,
-    end: usize,
+    // These offsets and counts are bounded by the u32-sized ABI buffers.
+    binding: Option<u32>,
+    len: u32,
+    glyphs: u32,
+    end: u32,
 }
 
 // A single unescaped string can change length. Check both enclosing quotes
@@ -399,8 +406,8 @@ fn rebind<'a>(
 ) -> Result<Option<Screen<'a>>, Full> {
     let Some(diff) = old.iter().zip(context).position(|(a, b)| a != b) else { return Ok(None) };
     let Some((start, len)) = saved.iter().find_map(|s| {
-        let at = s.binding?;
-        (at <= diff && diff <= at + s.len).then_some((at, s.len))
+        let at = s.binding? as usize;
+        (at <= diff && diff <= at + s.len as usize).then_some((at, s.len as usize))
     }) else { return Ok(None) };
     let suffix = &old[start + len..];
     let Some(body) = context[start..].strip_suffix(suffix) else { return Ok(None) };
@@ -410,13 +417,13 @@ fn rebind<'a>(
     let mut bytes = Scratch::new(payload);
     let nodes = scratch.reserve::<Node>(saved.len())?;
     for (node, was) in nodes.iter_mut().zip(saved) {
-        let text = bytes.alloc(was.len, 1)?;
-        bytes.alloc(was.glyphs * core::mem::size_of::<Placed>(), core::mem::align_of::<Placed>())?;
-        let value = match was.binding {
+        let text = bytes.alloc(was.len as usize, 1)?;
+        bytes.alloc(was.glyphs as usize * core::mem::size_of::<Placed>(), core::mem::align_of::<Placed>())?;
+        let value = match was.binding.map(|at| at as usize) {
             Some(at) if at == start => body,
             Some(at) => {
                 let at = if at > start { at - len + body.len() } else { at };
-                &context[at..at + was.len]
+                &context[at..at + was.len as usize]
             }
             None => scratch.put_slice(text)?,
         };

@@ -33,7 +33,15 @@ one nonempty, unescaped string bound directly to text, Inuit checks every
 byte outside that string and validates its replacement. It can then rebind
 all uses of that string by byte offset, including when its length changes.
 Inputs, pictures, composite labels, `inuit` state and reader warnings rule
-out this shortcut. Other edits read both documents again.
+out this shortcut. So do grid tracks, grid placement and gaps that differ
+from the stack's stored spacing. Layout reads those values from classes,
+which the snapshot does not retain. Other edits read both documents again.
+
+When either side of an edit uses these classes, the cache recalculates that
+node and its ancestors. A switch from a grid to a column can otherwise keep
+the old tracks even if the new text and child count match. The [guest tests](../../crates/inuit-abi/tests/cache.rs)
+compare each edit with a fresh render. The [host test](../../crates/inuit/tests/grid.rs)
+also checks the widths after switching back.
 
 Either way, each node keeps the inputs used for drawing, layout probes,
 placement, clip, warnings, positioned glyphs and its range of drawing
@@ -64,15 +72,24 @@ glyph does not dirty every row after it. Row padding is untouched.
 After the header and optional font copy, every 512 bytes buy one 64-byte
 record. The index gets one slot per 256 remaining bytes. A third of what
 remains holds the node snapshot, the rest the documents and text and mask
-payloads. Only measured runs and masks accumulate across frames. On
+payloads. Snapshot offsets and counts use 32 bits, matching the maximum
+length of the buffers the caller can supply. Only measured runs and masks
+accumulate across frames. On
 `NO_ROOM`, grow and zero the cache if `cache.needed` is nonzero, otherwise
 grow scratch to at least `report.needed`. Retry; a later allocation can
 request more space.
 
-For the companion at 390 × 844 points, scale 2, the original screen and
-the `Ridge map!` edit fit in **130,128 bytes** with a nonzero revision,
-or **903,364 bytes** including the 773,236-byte Arial file. These are
-working capacities measured on a 64-bit Mac, not limits for other data.
+For a previous companion fixture at 390 × 844 points, scale 2, the original
+screen and a one-character edit fit in **176,992 bytes** with a nonzero revision,
+or **950,240 bytes** with the Arial copy and alignment. Five alternating
+Mac runs of `frame --immutable-font` found the same capacities each time:
+181,120 bytes at `3f7e2a3` and 176,992 with the narrower snapshot fields.
+Both repainted 125 pixels. These numbers exclude scratch and framebuffers.
+
+Running the freestanding payload directly on Linux, a 200-cell grid at
+600 × 400 with a nonzero font revision needed 867,648 bytes instead of
+890,232. One byte less returned `NO_ROOM`. Changing `gap-px` to `gap-x-2`
+and back matched a fresh render both ways. The payload grew by 328 bytes.
 
 ## Measuring a changed frame
 

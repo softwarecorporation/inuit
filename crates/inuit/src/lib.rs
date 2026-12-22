@@ -847,6 +847,7 @@ struct Retained {
 
 struct Saved {
     input: inuit_core::Node<'static>,
+    uses_layout_classes: bool,
     inline: Vec<inuit_core::tree::Inline<'static>>,
     cells: Vec<inuit_text::Cell>,
     plain_cells: Vec<inuit_text::Cell>,
@@ -897,9 +898,12 @@ impl Retained {
         // Parents precede children. Invalidate the path, not sibling rows.
         for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate() {
             if rebound && node.text == old.text { continue; }
+            // Only a direct edit proves the omitted classes stayed the same.
+            // A branch switch can remove a grid or placement as well as add one.
+            let classes_match = rebound || (!old.uses_layout_classes && !inuit_layout::uses_layout_classes(node, screen.scale));
             // A picture may change dimensions without changing its name.
             let current = inputs(*node);
-            if node.kind != Kind::Image && node.text == old.text && paint_runs(*node).eq(old.inline.iter().copied())
+            if classes_match && node.kind != Kind::Image && node.text == old.text && paint_runs(*node).eq(old.inline.iter().copied())
                 && current == (inuit_core::Node { caret: node.caret, ..old.input })
             {
                 if node.caret == old.input.caret { continue; }
@@ -921,6 +925,7 @@ impl Retained {
             let end = starts.get(i + 1).copied().unwrap_or(records.len());
             let saved = Saved {
                 input: inputs(node),
+                uses_layout_classes: inuit_layout::uses_layout_classes(&node, screen.scale),
                 text: node.text.to_owned(),
                 inline: paint_runs(node).collect(),
                 cells: laid.text.map_or_else(Vec::new, |t| t.cells.to_vec()),

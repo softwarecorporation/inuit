@@ -277,6 +277,31 @@ fn changing_a_binding_moves_later_offsets_without_damaging_later_rows() {
 }
 
 #[test]
+fn direct_text_edits_keep_grid_columns_and_directional_gaps() {
+    let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"width":32,"height":20,"classes":["grid","grid-cols-2","gap-x-1"]},"children":[
+        {"kind":"text","bind":"a","style":{"fontSize":8}},
+        {"kind":"stack","axis":"column","style":{"height":8,"backgroundColor":"#ff0000"}}
+    ]}]}"##;
+    check_rows(ir, &[br#"{"a":"A"}"#, br#"{"a":"AB"}"#, br#"{"a":"A"}"#], false);
+}
+
+#[test]
+fn switching_only_gap_classes_moves_the_second_box() {
+    let ir = br##"{"version":7,"root":[{"kind":"if","condition":"wide","thenChildren":[
+        {"kind":"stack","axis":"row","style":{"classes":["gap-x-2"]},"children":[
+            {"kind":"spacer","size":4},
+            {"kind":"stack","axis":"column","style":{"width":8,"height":8,"backgroundColor":"#ff0000"}}
+        ]}],"elseChildren":[
+        {"kind":"stack","axis":"row","children":[
+            {"kind":"spacer","size":4},
+            {"kind":"stack","axis":"column","style":{"width":8,"height":8,"backgroundColor":"#ff0000"}}
+        ]}]}]}"##;
+    let areas = check_rows(ir, &[br#"{"wide":true}"#, br#"{"wide":false}"#, br#"{"wide":true}"#], false);
+    assert!(areas[1] > 0 && areas[1] == areas[2]);
+}
+
+#[test]
 fn changed_picture_pixels_repaint_even_when_the_record_is_identical() {
     let ir = br#"{"version":7,"root":[{"kind":"image","srcBind":"dot","style":{"width":8,"height":8}}]}"#;
     let areas = check_rows(ir, &[

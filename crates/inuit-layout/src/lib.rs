@@ -597,6 +597,20 @@ pub fn gap_points(token: &str) -> Option<f32> {
     Some(token.parse::<f32>().ok()? * 4.0)
 }
 
+/// Layout reads these classes after lowering. A snapshot that drops the
+/// original classes cannot reconstruct this node's geometry from Style alone.
+pub fn uses_layout_classes(node: &Node<'_>, scale: f32) -> bool {
+    let mut gap = false;
+    for class in node.classes.iter().filter_map(|c| c.str()) {
+        if class == "grid" || class.starts_with("col-") || class.starts_with("row-") {
+            return true;
+        }
+        gap |= class.starts_with("gap-");
+    }
+    // Crepus already writes ordinary uniform gaps into spacing.
+    gap && stack_gaps_through(node, scale) != (node.spacing, node.spacing)
+}
+
 // View IR has one spacing in device pixels. Directional and arbitrary gaps
 // survive lowering only in the ordered classes, still in points.
 /// The gaps across and along the main axis of a stack, from its spacing and

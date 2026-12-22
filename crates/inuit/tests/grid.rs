@@ -1,4 +1,27 @@
-use inuit::BorrowedHost;
+use inuit::{BorrowedHost, ScreenFrames};
+
+#[test]
+fn live_branches_update_grid_tracks_gaps_and_placement_in_both_directions() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let off = r#"{"on":false}"#;
+    let on = r#"{"on":true}"#;
+    for (parent, child, base, before, after) in [
+        ("grid grid-cols-3", "", "grid grid-cols-2", 60., 40.),
+        ("grid grid-cols-2 gap-x-2", "", "grid grid-cols-2", 60., 56.),
+        ("grid grid-cols-2", "col-span-2", "grid grid-cols-2", 60., 120.),
+        ("grid grid-cols-2", "", "", 120., 60.),
+    ] {
+        let source = format!("if {{on}}\n  div {parent}\n    div {child}\nelse\n  div {base}\n    div\n");
+        let host = BorrowedHost::new(font.to_vec(), 0).unwrap();
+        let mut live = ScreenFrames::new(host, &source, off.as_bytes()).unwrap();
+        for (data, expected) in [(off, before), (on, after), (off, before)] {
+            live.handle().set_data(data.as_bytes()).unwrap();
+            live.show(&[], 120., 40., 1., &mut |frame| {
+                assert_eq!(frame.layout.nodes[2].rect.w, expected, "{source} {data}");
+            }).unwrap();
+        }
+    }
+}
 
 #[test]
 fn two_hundred_cells_match_the_guest_export_geometry() {

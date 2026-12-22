@@ -428,8 +428,9 @@ of 320 rows of the companion's kind writes the same 378 records as one of 20.
 frames, as [`guest-cache.md`](docs/design/guest-cache.md) describes, does not
 read or lay out a screen again when its data has not changed: 33 microseconds
 for the companion screen, against 1.6 milliseconds for a frame built from empty
-memory. A changed frame keeps the layout and the drawing records of every
-subtree that did not change: one changed row of the companion screen takes 55
+memory. A changed frame reuses unchanged subtrees. Grid placement and
+directional gaps depend on classes, so a branch change rechecks them even
+when the text stays the same. One changed row of the companion screen takes 55
 microseconds where it took 260, and 125 pixels are painted again where 92,418
 were. The program `crates/inuit-abi/examples/frame.rs` measures these.
 
