@@ -541,7 +541,7 @@ fn plain_lines<'a>(
         let mut glyph = if newline || control { 0 } else if space { space_glyph } else { face.glyph(ch) };
         let mut source = face;
         let mut fallback = 0;
-        if glyph == 0 && !ch.is_whitespace() && !control {
+        if glyph == 0 && !ch.is_control() {
             for (slot, candidate) in (1..=u16::MAX).zip(fallbacks) {
                 glyph = candidate.glyph(ch);
                 if glyph != 0 {

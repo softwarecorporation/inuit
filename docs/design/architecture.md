@@ -865,10 +865,10 @@ with sorted keys and a new `id` for each change.
 - **A window without menus reads Command-A and Command-V itself.** AppKit finds
   those two in the Edit menu, which a window of Inuit has not, so the view takes
   them as select-all and paste after reporting their shortcut lines.
-- **Text is shaped plainly.** Ligatures and marks are not applied. For a
-  missing non-space character, the first fallback that maps it supplies the
-  glyph and advance before line breaking. Otherwise the main font supplies
-  them, including glyph zero when no face has the character. Spaces, the
+- **Simple text layout** does not apply ligatures or marks. For a missing
+  printable character, including a space, the first fallback that maps it
+  supplies the glyph and advance before line breaking. Otherwise the main font
+  supplies them, including glyph zero when no face has the character. The
   baseline and line height stay with the main font. Only neighbours in the
   same face kern. Kerning uses the font's default position, so the
   kerning of a variable font does not change with its weight. The variable form

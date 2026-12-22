@@ -460,8 +460,8 @@ License, and `examples/fonts/README.md` says where each came from.
 Both `inuit render` and `inuit window` accept `--fallback <file>` more than
 once. For example, add `--fallback "/System/Library/Fonts/Apple Symbols.ttf"`
 on macOS to draw ⌘⌥⌃⎋⏎ with Geist. The text's own font comes first. For a
-missing non-space character the first fallback that has it supplies both the
-outline and the advance, so line breaks account for its width. If none has it,
+missing character, including a space such as U+2006 in Pinyin composition,
+the first fallback that has it supplies the glyph and advance. If none has it,
 Inuit keeps the main font's missing glyph. A host prefers one face that covers
 the whole grapheme, so a combining mark and its base use the same tables.
 
