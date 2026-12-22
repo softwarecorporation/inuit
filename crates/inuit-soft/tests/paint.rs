@@ -94,6 +94,33 @@ fn a_record_is_confined_to_its_clip() {
 }
 
 #[test]
+fn overlapping_translucent_children_share_a_binary_rounded_clip() {
+    let screen = [0., 0., 8., 8.];
+    let child = DrawRecord { op: op::RECT | (1 << 8), ..DrawRecord::fill(screen, screen, 0xff00_0080) };
+    let records = [child, DrawRecord { color: 0x0000_ff80, ..child }, DrawRecord::rounded_clip(screen, [4.; 4], 0)];
+    let mut pixels = [0; 8 * 8 * 4];
+    paint(&records, &[], &[], &mut Target { pixels: &mut pixels, stride: 32, width: 8, height: 8 });
+    // Both pixels straddle the circle. Only the second centre is inside.
+    assert_eq!(&pixels[4..8], &[0; 4]);
+    assert_eq!(&pixels[8..12], &[128, 0, 64, 255]);
+}
+
+#[test]
+fn disjoint_parent_and_child_clips_leave_no_opaque_span() {
+    let screen = [0., 0., 16., 8.];
+    let background = DrawRecord::fill(screen, screen, 0x0000_00ff);
+    let records = [
+        background,
+        DrawRecord { op: op::RECT | (2 << 8), color: 0xffff_ffff, ..background },
+        DrawRecord::rounded_clip([0., 0., 8., 8.], [3.; 4], 0),
+        DrawRecord::rounded_clip([8., 0., 8., 8.], [3.; 4], 1),
+    ];
+    let mut pixels = [0; 16 * 8 * 4];
+    paint(&records, &[], &[], &mut Target { pixels: &mut pixels, stride: 64, width: 16, height: 8 });
+    assert!(pixels.chunks_exact(4).all(|pixel| pixel == [0, 0, 0, 255]));
+}
+
+#[test]
 fn translucent_ink_is_put_over_a_pixel_once() {
     // The ink of a placeholder has half the transparency of its colour. A mask
     // that covers a pixel whole gives half of the ink, and a mask that covers

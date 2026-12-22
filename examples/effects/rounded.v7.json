@@ -1,0 +1,13 @@
+{"version":7,"root":[
+  {"kind":"button","onClick":"behind","style":{"id":"base","width":120,"height":96,"padding":0,"cornerRadius":0,"backgroundColor":"#203040"},"children":[
+    {"kind":"stack","axis":"column","style":{"id":"card","width":120,"height":96,"cornerRadius":28,"overflowHidden":true},"children":[
+      {"kind":"scroll","axis":"column","style":{"id":"rows","width":100,"height":96,"cornerRadius":16},"children":[
+        {"kind":"button","onClick":"first","style":{"height":64,"width":100,"padding":0,"cornerRadius":0,"backgroundColor":"#ff000080"},"children":[
+          {"kind":"stack","axis":"row","style":{"width":100,"height":64,"backgroundColor":"#00ff0080"}}]},
+        {"kind":"button","onClick":"second","style":{"height":64,"width":100,"padding":0,"cornerRadius":0,"backgroundColor":"#0099ff"}},
+        {"kind":"stack","axis":"row","style":{"width":100,"height":48,"cornerRadius":12,"overflowHidden":true},"children":[
+          {"kind":"button","onClick":"outside","style":{"width":100,"height":48,"backgroundColor":"#ff00ff"}}]}
+      ]}
+    ]}
+  ]}
+]}

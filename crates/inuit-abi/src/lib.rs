@@ -75,6 +75,8 @@ pub const BAD_FONT: u32 = 5;
 pub const SCENE_VERSION: u32 = 1;
 /// Same descriptor, with an effect table at the end of the record span.
 pub const EFFECT_SCENE_VERSION: u32 = 2;
+/// The table includes rounded clip chains, indexed by the high bits of word zero.
+pub const CLIP_SCENE_VERSION: u32 = 3;
 /// The format of a page of glyph masks: one byte of coverage for each pixel.
 pub const MASK: u32 = 1;
 /// The format of a page of a picture: red, green, blue and alpha for each pixel.
@@ -309,7 +311,7 @@ fn run_edit(request: &EditRequest, report: &mut EditReport) -> Result<(), u32> {
 pub struct SceneExport {
     /// The size of this structure in bytes.
     pub size: u32,
-    /// [`SCENE_VERSION`] for ordinary scenes, [`EFFECT_SCENE_VERSION`] for effects.
+    /// [`SCENE_VERSION`], [`EFFECT_SCENE_VERSION`] or [`CLIP_SCENE_VERSION`].
     pub version: u32,
     /// The code of the result, as [`OK`] or one of the errors.
     pub code: u32,
@@ -623,7 +625,10 @@ fn export_scene(request: &RenderRequest, scene: Scene<'_>, scratch: &mut Scratch
         Err(inuit_scene::EffectError::Invalid) => return Err(INVALID),
         Ok(()) => {}
     }
-    if !inuit_scene::split_effects(scene.records).1.is_empty() {
+    let (_, table) = inuit_scene::split_effects(scene.records);
+    if table.iter().any(|r| r.op == inuit_scene::op::CLIP_DATA) {
+        export.version = CLIP_SCENE_VERSION;
+    } else if !table.is_empty() {
         export.version = EFFECT_SCENE_VERSION;
     }
     let (base, base_len) = (request.scratch as usize, request.scratch_len as usize);
@@ -826,14 +831,15 @@ mod tests {
     use std::{format, vec};
 
     #[test]
-    fn unknown_effect_is_named_before_exporting_any_offsets() {
-        let mut slot = DrawRecord::linear_gradient([0.; 4], 0, 0);
-        slot.color = 731;
-        let scene = Scene { records: &[slot], masks: &[], pictures: &[], width: 1, height: 1, scale: 1. };
-        // SAFETY: the request and descriptor contain only numbers and raw pointers.
-        let (request, mut export): (RenderRequest, SceneExport) = unsafe { core::mem::zeroed() };
-        assert_eq!(export_scene(&request, scene, &mut Scratch::new(&mut []), &mut export), Err(UNSUPPORTED));
-        assert_eq!((export.node, export.width, export.records, export.used), (731, 0, 0, 0));
+    fn unknown_effect_or_clip_is_named_before_exporting_any_offsets() {
+        for mut slot in [DrawRecord::linear_gradient([0.; 4], 0, 0), DrawRecord::rounded_clip([0.; 4], [0.; 4], 0)] {
+            slot.color = 731;
+            let scene = Scene { records: &[slot], masks: &[], pictures: &[], width: 1, height: 1, scale: 1. };
+            // SAFETY: the request and descriptor contain only numbers and raw pointers.
+            let (request, mut export): (RenderRequest, SceneExport) = unsafe { core::mem::zeroed() };
+            assert_eq!(export_scene(&request, scene, &mut Scratch::new(&mut []), &mut export), Err(UNSUPPORTED));
+            assert_eq!((export.node, export.width, export.records, export.used), (731, 0, 0, 0));
+        }
     }
 
     #[test]

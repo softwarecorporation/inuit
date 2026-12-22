@@ -164,7 +164,7 @@ impl Fields {
     /// from every input when the point is on none or on one that is bound to
     /// nothing. Says whether the focus changed, so the caller knows to draw.
     pub fn focus(&mut self, frame: &Frame<'_>, x: f32, y: f32) -> bool {
-        let hit = frame.layout.hit(x, y).and_then(|index| frame.screen.node(index));
+        let hit = frame.hit(x, y).and_then(|index| frame.screen.node(index));
         self.tap(hit)
     }
 

@@ -22,6 +22,19 @@ struct Effect {
     uint4 reserved[2];
 };
 
+// The same 64-byte table, as read by the fragment function.
+struct Clip {
+    uint tag;
+    uint shape;
+    float2 origin;
+    float2 size;
+    float2 top;
+    float2 bottom;
+    uint reserved[4];
+    uint parent;
+    uint padding;
+};
+
 // What the vertex function passes on for each pixel of a quad.
 struct VertexOut {
     float4 position [[position]];
@@ -35,6 +48,7 @@ struct VertexOut {
     float4 segment [[user(locn7), flat]];
     uint2 colours [[user(locn8), flat]];
     uint kind [[user(locn9), flat]];
+    uint clipIndex [[user(locn10), flat]];
 };
 
 vertex VertexOut inuit_vertex(
@@ -45,7 +59,8 @@ vertex VertexOut inuit_vertex(
 ) {
     float2 edge = float2(corner & 1u, (corner >> 1u) & 1u);
     float2 point;
-    if (record.op == 1u || record.op == 4u) {
+    uint op = record.op & 255u;
+    if (op == 1u || op == 4u) {
         // A rectangle is drawn half a pixel larger on every side, so that its
         // antialiased edge is not cut off.
         point = record.rect.xy - 0.5 + edge * (record.rect.zw + 1.0);
@@ -57,20 +72,38 @@ vertex VertexOut inuit_vertex(
     out.rect = record.rect;
     out.clip = record.clip;
     out.detail = record.detail;
-    out.op = record.op;
+    out.op = op;
+    out.clipIndex = record.op >> 8u;
     out.color = record.color;
     out.extra = record.extra;
     out.border = record.border;
     out.segment = float4(0.0);
     out.colours = uint2(0u);
     out.kind = 0u;
-    if (record.op == 4u) {
+    if (op == 4u) {
         const device Effect& effect = effects[record.color];
         out.kind = effect.kind;
         out.segment = float4(effect.start, effect.end);
         out.colours = effect.colours;
     }
     return out;
+}
+
+bool insideClips(float2 pixel, uint index, const device Clip* clips) {
+    while (index != 0u) {
+        const device Clip& clip = clips[index - 1u];
+        float2 end = clip.origin + clip.size;
+        if (any(pixel < clip.origin) || any(pixel >= end)) return false;
+        float2 half_size = clip.size * 0.5;
+        float2 middle = clip.origin + half_size;
+        float2 pair = pixel.y < middle.y ? clip.top : clip.bottom.yx;
+        float r = clamp(pixel.x < middle.x ? pair.x : pair.y, 0.0, min(half_size.x, half_size.y));
+        float2 centre = clamp(pixel, clip.origin + r, end - r);
+        float2 delta = pixel - centre;
+        if (dot(delta, delta) > r * r) return false;
+        index = clip.parent;
+    }
+    return true;
 }
 
 float rounded(float2 point, float4 rect, float4 radii) {
@@ -109,13 +142,15 @@ float4 gradient(float2 point, float4 segment, uint2 colours, uint kind) {
 
 fragment float4 inuit_fragment(
     VertexOut in [[stage_in]],
+    const device Clip* clips [[buffer(2)]],
     texture2d<float> masks [[texture(0)]],
     texture2d<float> pictures [[texture(1)]],
     sampler nearest [[sampler(0)]]
 ) {
     float2 pixel = in.position.xy;
     if (pixel.x < in.clip.x || pixel.y < in.clip.y ||
-        pixel.x >= in.clip.x + in.clip.z || pixel.y >= in.clip.y + in.clip.w) {
+        pixel.x >= in.clip.x + in.clip.z || pixel.y >= in.clip.y + in.clip.w ||
+        !insideClips(pixel, in.clipIndex, clips)) {
         discard_fragment();
     }
     if (in.kind == 2u) {

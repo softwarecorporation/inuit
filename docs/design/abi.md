@@ -63,7 +63,7 @@ at 8, `records` at 12 and `warnings` at 16, each a `uint32_t`.
 | Offset | Field | Type |
 | --- | --- | --- |
 | 0 | `size` | `uint32_t`, 68 |
-| 4 | `version` | `uint32_t`, 1 without effects, 2 with an effect table |
+| 4 | `version` | `uint32_t`, 1 for draws alone, 2 with effects only, 3 with rounded clips and optional effects |
 | 8 | `code` | `uint32_t` |
 | 12 | `node` | `uint32_t`, the position of the node that was refused |
 | 16 | `needed` | `uint32_t`, the working memory needed when the code is `NO_ROOM` |
@@ -104,6 +104,40 @@ pixel, and 2 for a picture, red, green, blue and alpha per pixel.
 `inserted_len` at 32, `extend` at 36, `out` (a pointer) at 40 and `out_len` at
 48. `EditReport` is 16 bytes, aligned to 4: `code`, `needed`, `caret` and
 `anchor`, each a `uint32_t`.
+
+## Rounded clips
+
+Version 3 keeps the 68-byte descriptor and 64-byte records. Walk backwards
+from the end of the record span over slots whose first word is 5 (effect) or
+6 (clip). Both kinds share one table in forward order. In each draw, use the
+low eight bits of word 0 as the operation. Shift word 0 right by eight for a
+**one-based** clip index into the table, zero for none. Operation 4 still
+indexes the same table from zero in word 1. Without rounded clips the format
+remains version 1 or 2, with unchanged operation words.
+
+| Clip words | Meaning |
+| --- | --- |
+| 0, 1 | Tag 6, then shape 1 (rounded rectangle) |
+| 2–5 | Original ancestor `x, y, width, height`, floats in device pixels |
+| 6–9 | Float radii, clockwise from top left |
+| 10–13, 15 | Zero |
+| 14 | One-based parent clip index, zero ends the chain |
+
+Every nonzero parent must address an earlier clip. Positions must be finite,
+sizes and radii finite and nonnegative. Reject invalid references, including
+references to the wrong slot kind, with `INVALID`. Reject an unknown shape
+with `UNSUPPORTED` and the shape number in `SceneExport.node` or the second
+argument of `inuit_paint`, before publishing offsets or painting any pixels.
+
+Test the pixel centre `p` against the draw's rectangular clip and **every**
+ancestor in the chain. Each rectangle includes its top and left edges and
+excludes its bottom and right edges. For each ancestor choose the radius of
+the quadrant containing `p` (ties go right and down). Limit it to half the
+shorter side. Clamp `p` on both axes to the rectangle inset by that radius
+`r`, giving `c`. Keep the sample only if `dot(p-c, p-c) <= r*r`. Never
+round the intersection rectangle. A rejected sample contributes nothing;
+an accepted sample uses the draw's ordinary coverage and blending. This
+binary rule applies no extra opacity to overlapping children or repeated arcs.
 
 ## Effect table
 

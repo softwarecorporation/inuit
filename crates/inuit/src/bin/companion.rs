@@ -90,7 +90,8 @@ fn run(args: &[String]) -> Result<(), String> {
         let Some(key) = step.get("key").and_then(Value::as_str) else { continue };
         let index = frame.screen.find(key).ok_or_else(|| format!("no node has the key `{key}`"))?;
         let rect = frame.layout.nodes[index as usize].rect;
-        let button = frame.layout.hit_pressable(&frame.screen, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0).ok_or("the tap hit no button")?;
+        let button = frame.hit(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+            .and_then(|hit| frame.screen.pressable(hit)).ok_or("the tap hit no button")?;
         let event = frame.screen.node(button).map(|node| node.event).unwrap_or("");
         let Some(id) = event.strip_prefix("choose:").and_then(|id| id.parse::<usize>().ok()) else { continue };
         let action = controls.get(id).cloned().ok_or("no action has that id")?;

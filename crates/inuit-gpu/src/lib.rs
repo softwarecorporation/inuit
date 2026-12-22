@@ -37,8 +37,8 @@ pub const TOLERANCE: u8 = 4;
 #[cfg(any(target_os = "macos", target_os = "ios", feature = "vulkan"))]
 fn validate_effects(records: &[inuit_scene::DrawRecord]) -> Result<(), String> {
     inuit_scene::validate_effects(records).map_err(|error| match error {
-        inuit_scene::EffectError::Unknown(kind) => format!("unknown effect {kind}"),
-        inuit_scene::EffectError::Invalid => "invalid effect table or index".into(),
+        inuit_scene::EffectError::Unknown(kind) => format!("unknown effect or clip shape {kind}"),
+        inuit_scene::EffectError::Invalid => "invalid effect or clip table entry or index".into(),
     })
 }
 

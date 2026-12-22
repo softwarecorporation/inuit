@@ -210,7 +210,8 @@ def main(image, flat, manifest, compiler):
         out.write(table)
     description = {
         "format": "inuit payload 1",
-        "scene": {"plain": 1, "with_effects": 2, "record_bytes": 64,
+        "scene": {"plain": 1, "with_effects": 2, "with_clips": 3, "record_bytes": 64,
+                  "clip_table_suffix": 6, "rounded_clip": 1, "clip_index_shift": 8,
                   "effect_draw": 4, "effect_table_suffix": 5, "linear_gradient": 1,
                   "shadow": 2, "radial_gradient": 3},
         "target": "x86_64-unknown-none",

@@ -553,10 +553,16 @@ and `shadow-2xl`. They set blur and downward offset in points to 2/1, 4/2,
 6/3, 10/4, 15/6 and 25/8 respectively. The default colour is `#00000040`.
 `shadow-none` disables the shadow.
 
+Combine `overflow-hidden` with `rounded-[32px]` or any of the corner classes
+to clip children to a panel. Rounded lists and scroll views clip automatically.
+Each ancestor keeps its own corners as the content moves. Taps outside the
+curve pass through to the node underneath. The example clips a 320 × 160
+picture to a 280 × 136 panel.
+
 Draw the [example](examples/effects/Gradient.inui) with:
 
 ```sh
-cargo run -p inuit -- render examples/effects/Gradient.inui --width 320 --height 392 --scale 2 --font examples/fonts/Geist-Regular.ttf --snap sunset.png
+cargo run -p inuit -- render examples/effects/Gradient.inui --width 320 --height 544 --scale 2 --font examples/fonts/Geist-Regular.ttf --snap effects.png
 ```
 
 ## Consumers
