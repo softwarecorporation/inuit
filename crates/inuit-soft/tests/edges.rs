@@ -158,6 +158,17 @@ fn radial_gradient_measures_local_distance_and_clamps_beyond_the_radius() {
 }
 
 #[test]
+fn radial_gradient_rounds_translucent_alpha_below_half() {
+    let rect = [4., 3.5, 39.5, 39.5];
+    let draw = DrawRecord { op: op::EFFECT, detail: [8.25; 4], ..DrawRecord::fill(rect, rect, 0) };
+    let gradient = DrawRecord::radial_gradient([19.75; 2], 19.75, 0xff40_8001, 0xffd0_301f);
+    let mut pixels = [0; 48 * 48 * 4];
+    paint(&[draw, gradient], &[], &[], &mut Target { pixels: &mut pixels, stride: 192, width: 48, height: 48 });
+    // Red over black reads out alpha: 1 + 30 * hypot(8.75, 5.25) / 19.75 = 16.4999987…
+    assert_eq!(pixels.as_chunks::<4>().0[28 * 48 + 32], [5, 9, 16, 255]);
+}
+
+#[test]
 fn zero_length_gradient_uses_first_colour_with_rectangle_coverage_and_border() {
     let mut rect = DrawRecord::fill([1.25, 2.5, 32.0, 16.0], [0.0, 0.0, 30.25, 24.0], 0x3366_cc80);
     rect.detail = [4.0, 2.0, 0.0, 6.0];

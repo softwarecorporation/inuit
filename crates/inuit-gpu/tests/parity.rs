@@ -198,6 +198,7 @@ fn vulkan_blends_clipped_pages_over_a_border() {
 }
 
 fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+    translucent_gradients(&mut render);
     narrow_blur(&mut render);
     turned_edges(&mut render);
     turned_picture(&mut render);
@@ -310,6 +311,33 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
     let placeholder = br#"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search"}]}"#;
     let frame = host.frame(placeholder, br#"{"query":""}"#, 200.0, 40.0, 2.0).unwrap();
     check(&frame, 400, 80);
+}
+
+fn translucent_gradients(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+    use inuit_scene::{DrawRecord, op};
+    // Repeated fills expose one-byte errors otherwise hidden by the tolerance.
+    for scale in [1., 2.] {
+        let size = (48. * scale) as u32;
+        let clip = [0., 0., size as f32, size as f32];
+        let rect = [4., 3.5, 39.5, 39.5].map(|n| n * scale);
+        let draw = DrawRecord { op: op::EFFECT, detail: [8.25 * scale; 4], ..DrawRecord::fill(rect, clip, 0) };
+        let (from, to) = (0xff408001, 0xffd0301f);
+        for gradient in [
+            DrawRecord::linear_gradient([0., 0., rect[2], rect[3]], from, to),
+            DrawRecord::radial_gradient([rect[2] / 2.; 2], rect[2] / 2., from, to),
+        ] {
+            let mut records = [draw; 9];
+            records[8] = gradient;
+            let source = Source { records: &records, masks: &[], pictures: &[], marks: &[] };
+            let gpu = render(&source, size, size);
+            let mut cpu = vec![0; gpu.pixels.len()];
+            inuit_soft::paint(&records, &[], &[], &mut inuit_soft::Target {
+                pixels: &mut cpu, width: size, height: size, stride: 4 * size as usize,
+            });
+            let (largest, beyond) = compare(&gpu.pixels, &cpu, TOLERANCE);
+            assert_eq!(beyond, 0, "{scale}× gradient {}, largest RGB difference {largest}", gradient.color);
+        }
+    }
 }
 
 fn turned_picture(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {

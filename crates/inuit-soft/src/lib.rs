@@ -456,9 +456,19 @@ fn gradient(slot: &DrawRecord) -> impl Fn(f32, f32) -> u32 {
     let from = slot.clip[0].to_bits();
     let to = slot.clip[1].to_bits();
     move |x, y| {
-        if divisor == 0.0 { return from; }
+        if divisor <= 0.0 { return from; }
         let (x, y) = (x - x0, y - y0);
-        let along = if radial { sqrt(x * x + y * y) } else { x * dx + y * dy };
+        let along = if radial {
+            let d2 = x * x + y * y;
+            if d2 == 0.0 { return from; }
+            if d2 >= divisor * divisor { return to; }
+            // A one-ulp error in the radius can tip alpha across a half byte.
+            // Refine in double precision before rounding to the shader's float.
+            let d = f64::from(sqrt(d2));
+            ((d + f64::from(d2) / d) * 0.5) as f32
+        } else {
+            x * dx + y * dy
+        };
         let t = (along / divisor).clamp(0.0, 1.0);
         u32::from_be_bytes([24u32, 16, 8, 0].map(|shift| {
             let a = ((from >> shift) & 255) as f32;

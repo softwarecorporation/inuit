@@ -167,7 +167,8 @@ float4 rgba(uint color) {
 float4 gradient(float2 point, float4 segment, uint2 colours, uint kind) {
     float t;
     if (kind == 3u) {
-        t = segment.z > 0.0 ? clamp(length(point - segment.xy) / segment.z, 0.0, 1.0) : 0.0;
+        float2 delta = point - segment.xy;
+        t = segment.z > 0.0 ? clamp(precise::sqrt(dot(delta, delta)) / segment.z, 0.0, 1.0) : 0.0;
     } else {
         float2 axis = segment.zw - segment.xy;
         float squared = dot(axis, axis);
@@ -238,6 +239,12 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
         float2 edge = rounded(pixel, in.rect, in.detail, mapping);
         float fill = coverage_of(edge.x / edge.y);
         if (in.border <= 0.0) {
+            if (!plain && in.op == 4u) {
+                // Match software and Vulkan: round coverage, then truncate the alpha product.
+                uint coverage = uint(fill * 255.0 + 0.5);
+                uint alpha = uint(fill_colour.a * 255.0 + 0.5) * coverage / 255u;
+                return float4(fill_colour.rgb, float(alpha) / 255.0);
+            }
             return float4(fill_colour.rgb, fill_colour.a * fill);
         }
         float4 edge_colour = rgba(in.extra);

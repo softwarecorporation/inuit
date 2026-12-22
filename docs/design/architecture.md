@@ -748,6 +748,11 @@ in device pixels. For `radial`, the scene uses the centre and half the shorter
 side. Native 0.7 preserves `bg-gradient-radial` in the class list. Incomplete
 triples leave the ordinary background in place.
 
+For borderless gradients, Metal, Vulkan and software round edge coverage to
+a byte, then truncate the product of coverage and stop-interpolated alpha
+divided by 255. Rounding only after the multiplication changes a single
+layer by at most one alpha step, but repeated layers make the error visible.
+
 `shadowRadius`, signed `shadowOffsetX` and `shadowOffsetY`, and `shadowColor`
 produce a separate draw before the fill. The scene translates and expands its
 bounds so damage tracking includes the penumbra. Only ancestors clip it.
