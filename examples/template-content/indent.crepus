@@ -1,0 +1,4 @@
+div
+  {"plain <b>"}
+  span
+    {"a < b"}

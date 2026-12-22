@@ -152,8 +152,12 @@ impl Lower {
                 }
                 self.component(&include.path, &include.props)
             }
-            Node::Embed(_) => Err(LowerError::Unsupported("embed".into())),
-            Node::RawText(_) | Node::RawHtml(_) => Err(LowerError::Unsupported("raw text".into())),
+            Node::Embed(embed) => {
+                let surface = embed.adapter.as_deref().unwrap_or("embedded island");
+                Err(LowerError::Unsupported(format!("embed {} needs a {surface} host surface", embed.src)))
+            }
+            Node::RawText(expr) => Ok(vec![text_node(&[TextPart::Expr(expr.clone())], &Value::Null)]),
+            Node::RawHtml(_) => Err(LowerError::Unsupported("raw HTML".into())),
         }
     }
 
@@ -192,6 +196,8 @@ impl Lower {
                 for child in &element.children {
                     match child {
                         Node::Text(text) => parts.extend(text.iter().cloned()),
+                        Node::RawText(expr) => parts.push(TextPart::Expr(expr.clone())),
+                        Node::RawHtml(_) => return Err(LowerError::Unsupported("raw HTML".into())),
                         _ => return Err(LowerError::Unsupported(format!("an element inside a {tag}"))),
                     }
                 }
@@ -521,6 +527,12 @@ impl Lower {
                         parts.push(part);
                     }
                 }
+                Node::RawText(expr) => {
+                    let mut part = text_part(&TextPart::Expr(expr.clone()));
+                    part["style"] = style.clone();
+                    parts.push(part);
+                }
+                Node::RawHtml(_) => return Err(LowerError::Unsupported("raw HTML".into())),
                 Node::Element(inner) if TEXT_TAGS.contains(&inner.tag.as_str()) => {
                     let known = self.ask(&inner.tag, &inner.classes.join(" "));
                     let mut nested = style.clone();
@@ -591,10 +603,10 @@ fn text_node(parts: &[TextPart], known: &Value) -> Value {
     if parts.len() == 1 {
         match &parts[0] {
             TextPart::Literal(text) => node["content"] = json!(text),
-            TextPart::Expr(expression) => {
-                node["content"] = json!("");
-                node["bind"] = json!(expression.trim());
-            }
+            TextPart::Expr(expr) => match literal_text(expr) {
+                Some(text) => node["content"] = json!(text),
+                None => node["bind"] = json!(expr.trim()),
+            },
         }
     } else if !parts.is_empty() {
         node["parts"] = Value::Array(parts.iter().map(text_part).collect());
@@ -602,10 +614,17 @@ fn text_node(parts: &[TextPart], known: &Value) -> Value {
     node
 }
 
+fn literal_text(expr: &str) -> Option<String> {
+    crepuscularity_core::eval::eval_literal(expr).map(|v| crepuscularity_core::context::value_to_str(&v))
+}
+
 fn text_part(part: &TextPart) -> Value {
     match part {
         TextPart::Literal(value) => json!({ "kind": "literal", "value": value }),
-        TextPart::Expr(value) => json!({ "kind": "expr", "value": value.trim() }),
+        TextPart::Expr(value) => match literal_text(value) {
+            Some(text) => json!({ "kind": "literal", "value": text }),
+            None => json!({ "kind": "expr", "value": value.trim() }),
+        },
     }
 }
 
@@ -728,6 +747,7 @@ fn bind_props(props: &[&Prop], nodes: Vec<Node>, source: &str) -> Result<Vec<Nod
 
 fn bind_node(props: &[&Prop], node: Node, source: &str) -> Result<Node, LowerError> {
     match node {
+        Node::RawText(expr) => Ok(Node::Text(vec![bind_text(props, expr)?])),
         Node::Text(parts) => Ok(Node::Text(
             parts
                 .into_iter()

@@ -505,8 +505,8 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="F14"></a>F14 · Nested inline elements and styled runs (hosts; guest draws plain text) | [P](../../crates/inuit/tests/inline.rs) | ? | ? | ? | [P](../research/gpui.md?plain=1#L210) | [S](../research/fabric.md?plain=1#L60) | ? | ? | ? |
 | <a id="F15"></a>F15 · Component tags match inline controls; unused props refused | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F16"></a>F16 · `include` with caller scope; cycles, unknown props and nonempty slots refused | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
-| <a id="F17"></a>F17 · `embed` | [M](../../crates/inuit-crepus/src/inuit.rs#L145) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F18"></a>F18 · Raw text and raw HTML nodes | [M](../../crates/inuit-crepus/src/inuit.rs#L146) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F17"></a>F17 · `embed` and `<island>` name the missing host surface; no webview | [M](../../crates/inuit-crepus/tests/content.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F18"></a>F18 · Literal raw text and paths; raw HTML refused as in Native | [P](../../crates/inuit-crepus/tests/content.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|

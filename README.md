@@ -22,6 +22,10 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   `formStep` and `formValue`. Write `aria-label`, `for`, `min`, `max`,
   `step` and `value` as in HTML. A binding such as `alt="{title}"` stays
   in the tree for the reader to resolve in its row.
+  [Raw text](examples/template-content) such as `{"plain <b>"}` draws the
+  characters literally. Like Native, Inuit refuses raw HTML (`{=body}`).
+  `embed` (`<island />` in markup) reports the missing host surface, even
+  when Native could emit a `webView` for `adapter="webview"`.
 - **A renderer of its own.** Inuit draws the screen itself on every platform:
   Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan
   do the drawing where they exist, through the lowest layer each system offers.
