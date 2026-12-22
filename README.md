@@ -47,7 +47,8 @@ Japanese work. An input method is told what the field holds, as the program
 reports it at each frame. A script can type into a field headlessly, and each change
 prints a line. A field written `type=password` or `secure` draws a bullet for
 each character in place of its text, with the focus and without it; the text
-itself goes to the program alone.
+itself goes to the program alone. The editor reads the binding, never the
+bullets. A tap counts one bullet per UTF-16 unit, as the keyboard does.
 
 Milestone 4, reaching phones, has begun. The same screen is drawn on a phone:
 `inuit-ios` shows it in a view of a UIKit program, on iOS and Mac Catalyst, and

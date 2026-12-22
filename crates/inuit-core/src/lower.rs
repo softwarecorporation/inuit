@@ -53,6 +53,15 @@ pub fn read_for_cache<'a>(
     scale: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
+    read_with_fields(ir, context, scale, scratch, &mut |_, _| {})
+}
+
+/// Give the editor the resolved binding before masking. No clear value is
+/// stored in the display tree, its debug output or a retained layout.
+pub fn read_with_fields<'a>(
+    ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
+    secure_field: &mut dyn FnMut(&'a str, &'a str),
+) -> Result<(Screen<'a>, bool), ReadError> {
     if !(scale > 0.0 && scale <= MAX_SCALE) {
         return Err(ReadError::BadScale(scale));
     }
@@ -78,6 +87,7 @@ pub fn read_for_cache<'a>(
     }
 
     let mut lower = Lower {
+        secure_field,
         nodes: ScratchVec::with_capacity(scratch, root.len().saturating_add(1))?,
         warnings: ScratchVec::new(scratch)?,
         pictures: ScratchVec::new(scratch)?,
@@ -208,7 +218,8 @@ fn root_node(scale: f32) -> Node<'static> {
     }
 }
 
-struct Lower<'a> {
+struct Lower<'a, 'f> {
+    secure_field: &'f mut dyn FnMut(&'a str, &'a str),
     nodes: ScratchVec<'a, Node<'a>>,
     warnings: ScratchVec<'a, Warning<'a>>,
     pictures: ScratchVec<'a, crate::tree::Image<'a>>,
@@ -318,7 +329,7 @@ impl<'a, 'p> Scope<'a, 'p> {
     }
 }
 
-impl<'a> Lower<'a> {
+impl<'a> Lower<'a, '_> {
     /// Keeps the pixels of a picture the context holds.
     fn picture(&mut self, name: &'a str, from: Json<'a>, scratch: &mut Scratch<'a>) -> Result<(), ReadError> {
         let width = from.field("width").and_then(Json::num).unwrap_or(0.0);
@@ -681,6 +692,7 @@ impl<'a> Lower<'a> {
                     // through the binding, so an input inside a loop keeps the
                     // path of its value, as `rows[1].label`, and not `item.label`.
                     out.bind = self.address(bind, scope, scratch)?;
+                    if secure { (self.secure_field)(out.path, text); }
                     // The caret stands in the text itself, and is placed among
                     // the marks that a field which hides it draws for it. The
                     // caret kept by key is taken only by the input that has the
@@ -2184,6 +2196,7 @@ mod tests {
     fn a_number_that_does_not_fit_reports_the_room_it_needed() {
         let mut storage = Scratch::new(arena(4096));
         let mut lower = Lower {
+            secure_field: &mut |_, _| {},
             nodes: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             warnings: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             pictures: ScratchVec::with_capacity(&mut storage, 0).unwrap(),

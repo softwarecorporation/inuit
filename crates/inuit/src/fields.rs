@@ -19,6 +19,11 @@ use serde_json::{json, Value};
 
 use crate::Frame;
 
+fn value<'a>(frame: &Frame<'a>, node: &inuit_core::Node<'a>) -> &'a str {
+    if node.muted { return ""; }
+    frame.secure_fields.iter().find(|(path, _)| *path == node.path).map_or(node.text, |(_, text)| *text)
+}
+
 /// A change made to the text of a field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -108,7 +113,7 @@ impl Fields {
         } else {
             crate::pointer::style(&mut self.styles, &classes)?
         };
-        self.focus_node(Some(node));
+        self.focus_node(frame, Some(node));
         self.keyboard = Some((node.path.to_owned(), style));
         let focus = if node.key.starts_with('#') { node.path.to_owned() } else { format!("#{}", node.key) };
         Ok(Some((i, json!({"focus": focus, "type": "focus"}))))
@@ -149,14 +154,14 @@ impl Fields {
 
     /// A host may echo a change while updating the results. Keep the caret
     /// and marked text unless it actually replaced the bound value.
-    pub(crate) fn sync(&mut self, node: Option<&inuit_core::Node<'_>>) -> bool {
+    pub(crate) fn sync(&mut self, frame: &Frame<'_>, node: Option<&inuit_core::Node<'_>>) -> bool {
         if let (Some(field), Some(node)) = (&self.focused, node) {
-            let text = if node.muted { "" } else { node.text };
+            let text = value(frame, node);
             if field.bind != node.bind || field.confirmed != text {
                 self.focused = None;
             }
         }
-        self.focus_node(node);
+        self.focus_node(frame, node);
         self.focused.is_some()
     }
 
@@ -164,26 +169,29 @@ impl Fields {
     /// from every input when the point is on none or on one that is bound to
     /// nothing. Says whether the focus changed, so the caller knows to draw.
     pub fn focus(&mut self, frame: &Frame<'_>, x: f32, y: f32) -> bool {
-        let Some(index) = frame.hit(x, y) else { return self.tap(None) };
-        let changed = self.tap(frame.screen.node(index));
+        let Some(index) = frame.hit(x, y) else { return self.tap(frame, None) };
+        let changed = self.tap(frame, frame.screen.node(index));
         let Some((_, stops)) = frame.input_stops.iter().find(|(id, _)| *id == index) else { return changed };
         let x = x - frame.layout.nodes[index as usize].text_origin.0;
         // A tap on the field's padding only focuses it.
         if x < 0. || stops.iter().all(|stop| stop.x < x) { return changed; }
         if let Some(field) = &mut self.focused
-            && field.text == frame.screen.nodes[index as usize].text
+            && field.text == value(frame, &frame.screen.nodes[index as usize])
             && let Some(stop) = stops.iter().min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
-            && field.selection != Selection::at(stop.byte)
         {
-            field.selection = Selection::at(stop.byte);
+            let at = if frame.secure_fields.iter().any(|(path, _)| *path == field.path) {
+                utf8_offset(&field.text, stop.byte / "•".len())
+            } else { stop.byte };
+            if field.selection == Selection::at(at) { return changed; }
+            field.selection = Selection::at(at);
             return true;
         }
         changed
     }
 
-    pub(crate) fn tap(&mut self, hit: Option<&inuit_core::Node<'_>>) -> bool {
+    pub(crate) fn tap(&mut self, frame: &Frame<'_>, hit: Option<&inuit_core::Node<'_>>) -> bool {
         let had_ring = self.keyboard.take().is_some();
-        self.focus_node(hit) || had_ring
+        self.focus_node(frame, hit) || had_ring
     }
 
     /// Gives the focus to the input a key names, as a script does. The node
@@ -195,11 +203,11 @@ impl Fields {
             return Err(format!("the node `{key}` is a {}, not an input", crate::kind_name(node.kind)));
         }
         self.keyboard = None;
-        Ok(self.focus_node(Some(node)))
+        Ok(self.focus_node(frame, Some(node)))
     }
 
     /// Gives the focus to an input, when it is one that is bound to something.
-    fn focus_node(&mut self, node: Option<&inuit_core::Node<'_>>) -> bool {
+    fn focus_node(&mut self, frame: &Frame<'_>, node: Option<&inuit_core::Node<'_>>) -> bool {
         let input = node.filter(|node| node.kind == Kind::Input && !node.bind.is_empty());
         match input {
             Some(input) => {
@@ -209,9 +217,7 @@ impl Fields {
                 if self.focused_path() == Some(input.path) {
                     return false;
                 }
-                // The field shows its text, or its placeholder when it has no
-                // text; the caret starts at the end of the text.
-                let text = if input.muted { String::new() } else { input.text.to_string() };
+                let text = value(frame, input).to_owned();
                 self.focused = Some(Focused {
                     key: input.key.to_string(),
                     path: input.path.to_string(),
@@ -564,7 +570,7 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
             let Some(node) = frame.screen.nodes.iter().find(|node| node.path == path && node.kind == Kind::Input) else {
                 return Err(format!("a step that types names the field by its key: {step}"));
             };
-            fields.focus_node(Some(node))
+            fields.focus_node(frame, Some(node))
         }
     };
     let text = |name: &str| step.get(name).and_then(Value::as_str).map(str::to_string);
