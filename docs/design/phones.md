@@ -285,11 +285,9 @@ itself.
   for Chinese, Japanese and Korean of the system.
 - **On Android** the fonts are under `/system/fonts`: the collection of Noto
   for Chinese, Japanese and Korean, with its face for Simplified Chinese
-  first, and the fonts of Noto for Arabic, Devanagari, Hebrew, Bengali, Thai,
-  Armenian and Ethiopic. A file that a phone does not have is skipped.
-
-An emoji is not drawn on Android yet: Inuit reads no picture from the colour
-font of Android, so an emoji leaves its place empty.
+  first, then `NotoColorEmoji.ttf` for colour emoji and the fonts of Noto for
+  Arabic, Devanagari, Hebrew, Bengali, Thai, Armenian and Ethiopic. A file that
+  a phone does not have is skipped.
 
 ## Building the libraries
 
