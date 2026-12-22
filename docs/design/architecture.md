@@ -974,7 +974,8 @@ it needs.
    a `flex-1` button before a `Deny` button leaves `Deny` the width of its
    label. When a growing child reaches its maximum width in a row or height
    in a column, the other growing children share the remaining room by their
-   grow factors. Margins and gaps keep their sizes. If every child reaches
+   grow factors. Layout sums the factors in double precision and rounds each
+   share to a single-precision size. Margins and gaps keep their sizes. If every child reaches
    its maximum, justification positions the group in the remaining room.
    A size the
    caller only limits is not filled: a stack that is limited is as large as its

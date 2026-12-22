@@ -20,6 +20,28 @@ fn laid(ir: &str, context: &str, width: f32, height: f32) -> Laid {
     (screen, layout)
 }
 
+#[test]
+fn uncapped_growth_preserves_proportions_at_extreme_scales() {
+    for (first, second, room, widths) in [
+        ("1", "2", 150., [50., 100.]),
+        ("1e38", "2e38", 150., [50., 100.]),
+        ("1.7014117e38", "3.4028234e38", 150., [50., 100.]),
+        ("3.4028234e38", "3.4028234e38", 1., [0.5, 0.5]),
+        ("1", "3", 0.5, [0.125, 0.375]),
+        // One and three times the smallest positive f32.
+        ("1.4e-45", "4.2e-45", 0.5, [0.125, 0.375]),
+    ] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"row","children":[
+            {{"kind":"spacer","style":{{"width":0,"flexGrow":{first}}}}},
+            {{"kind":"spacer","style":{{"width":0,"flexGrow":{second}}}}}
+        ]}}]}}"#);
+        let (_, layout) = laid(&ir, "{}", room, 40.);
+        let [a, b] = [2, 3].map(|i| layout.nodes[i].rect);
+        assert_eq!([a.w, b.w], widths, "grow {first}:{second}");
+        assert_eq!(b.x, a.w);
+    }
+}
+
 fn capped_pair(axis: &str) {
     let (size, max, before, after) = if axis == "row" {
         ("width", "maxWidth", "marginLeft", "marginRight")

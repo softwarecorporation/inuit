@@ -1624,7 +1624,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             })
         });
         let mut used = 0.0f32;
-        let mut growing = 0.0f32;
+        // Even finite factors can overflow an f32 sum or underflow when
+        // multiplied by fractional spare room. Round only the final share.
+        let mut growing = 0.0f64;
         let mut capped = false;
         // True when a child could not fit in the room that was left for it
         // without breaking a word, so the row continues on a new line for it.
@@ -1694,7 +1696,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 *slot = Child { index: child_index, main, cross };
             }
             used += main + around;
-            growing += grow;
+            growing += f64::from(grow);
         }
         // A screen with one view in it gives the view the whole screen, unless
         // the view names its own size.
@@ -1723,9 +1725,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 }
                 grow_children(plan, sizes, left);
             } else if left > 0.0 && growing > 0.0 {
+                let fraction = f64::from(left) / growing;
                 for child in plan.iter_mut() {
                     if let Some(n) = self.node(child.index).filter(|n| n.style.flex_grow > 0.0) {
-                        child.main += left * n.style.flex_grow / growing;
+                        child.main += (fraction * f64::from(n.style.flex_grow)) as f32;
                     }
                 }
             } else if left < -0.01 && shrink {
