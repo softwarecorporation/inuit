@@ -141,6 +141,7 @@ pub(crate) unsafe fn host(fonts: Option<&Fonts>) -> Result<inuit::Host, String> 
         if let Some(mono) = given(&fonts.mono) {
             host.set_mono_font(mono.to_vec(), fonts.mono.face)?;
         }
+        crate::font::add_fallbacks(&mut host);
         Ok(host)
     }
 }
@@ -157,6 +158,7 @@ fn system_host() -> Result<inuit::Host, String> {
     if let Ok(mono) = std::fs::read(SYSTEM_MONO) {
         host.set_mono_font(mono, 0)?;
     }
+    crate::font::add_fallbacks(&mut host);
     Ok(host)
 }
 

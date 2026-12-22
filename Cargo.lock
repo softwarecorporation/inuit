@@ -340,6 +340,7 @@ dependencies = [
  "inuit",
  "inuit-core",
  "inuit-gpu",
+ "inuit-text",
  "inuit-window",
  "jni",
  "serde_json",
