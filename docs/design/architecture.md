@@ -967,10 +967,13 @@ it needs.
    it and the glyph before it, read from `GPOS` or from the `kern` table. Line
    breaking decides where each line ends. In each lookup of `GPOS`, only the
    first pair subtable that holds a pair counts, so a pair is kerned once.
-   After wrapping, the plain guest uses the font's `mark` feature to attach
-   zero-advance marks to a base on the same line and in the same face.
-   Only the ink moves. Without matching mark-to-base anchors the glyph stays
-   at the pen. This path does not stack marks with `mkmk`.
+   After wrapping, the plain guest tries the font's `mkmk` anchors from the
+   preceding zero-advance mark's placed origin, then `mark` anchors from the
+   original base. Without either pair the mark stays at the pen. Only the ink
+   moves. A space, a missing glyph or a change of line or face ends the stack.
+   Missing nonspacing marks take no advance in layout or field replay.
+   `inuit-text/build.rs` extracts those ranges from `unicode-bidi` at build
+   time so the guest needs neither the allocator nor a second Unicode library.
    `leading-4` sets a 16-point line,
    `leading-[19px]` sets 19 points and `leading-tight` uses 1.25 times the
    inherited or explicit font size. Without units or a class, `lineHeight`

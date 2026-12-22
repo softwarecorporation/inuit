@@ -21,6 +21,9 @@ ttf-parser = { version = "0.25.1", default-features = false, features = ["no-std
 atlas = ["dep:inuit-image", "dep:miniz_oxide", "shaping", "ttf-parser/gvar-alloc"]
 shaping = ["dep:harfrust", "dep:unicode-bidi", "dep:unicode-script", "dep:unicode-segmentation"]
 
+[build-dependencies]
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
+
 [dev-dependencies]
 serde_json.workspace = true
 

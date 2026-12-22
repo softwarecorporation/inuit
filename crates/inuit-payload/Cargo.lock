@@ -90,6 +90,7 @@ version = "0.1.0"
 dependencies = [
  "inuit-core",
  "ttf-parser",
+ "unicode-bidi",
 ]
 
 [[package]]

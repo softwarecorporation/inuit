@@ -745,8 +745,10 @@ in the link's colour. Activation still needs the host. Fields and focused
 links [reuse cell storage for shaping](docs/design/guest-cache.md) when
 the paragraph has no line limit.
 Space maps characters and kerns in source order. It places zero-advance
-marks using the font's mark-to-base anchors, without stacking marks on one
-another. Arabic reads correctly on a host with an Arabic font, **not yet in Space**.
+marks using the font's mark-to-base and adjacent mark-to-mark anchors.
+Missing nonspacing marks add no width to a selection. A mark stays with
+its base even when the base alone is wider than the row.
+Arabic reads correctly on a host with an Arabic font, **not yet in Space**.
 HarfRust builds without `std` but needs a global allocator. The guest needs
 a shaper and bidi resolver that work entirely in memory the caller lends.
 

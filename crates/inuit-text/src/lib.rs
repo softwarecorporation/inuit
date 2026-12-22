@@ -1,7 +1,7 @@
 //! Text for Inuit, without a standard library.
 //!
 //! With `shaping`, HarfRust shapes runs of one script, direction and face.
-//! Without an allocator the guest maps characters, kerns pairs and anchors marks to bases.
+//! Without an allocator the guest maps characters, kerns pairs and anchors marks to bases and marks.
 //! Both paths break lines in logical order. Line breaking
 //! decides where each line ends: at a space when the next word does not fit,
 //! and inside a word that is longer than a line.
@@ -323,19 +323,26 @@ impl<'a> Face<'a> {
         adjustment as f32 * self.per_unit
     }
 
-    fn mark_offset(&self, base: u16, mark: u16, px: f32) -> Option<(f32, f32)> {
+    fn mark_offset(&self, parent: u16, mark: u16, px: f32, stacked: bool) -> Option<(f32, f32)> {
         let gpos = self.kerning.gpos.as_ref()?;
+        let tag = ttf_parser::Tag::from_bytes(if stacked { b"mkmk" } else { b"mark" });
         for index in positioning_language(gpos)?.feature_indices {
             let Some(feature) = gpos.features.get(index) else { continue };
-            if feature.tag != ttf_parser::Tag::from_bytes(b"mark") { continue; }
+            if feature.tag != tag { continue; }
             for index in feature.lookup_indices {
                 let Some(lookup) = gpos.lookups.get(index) else { continue };
                 for table in lookup.subtables.into_iter::<PositioningSubtable>() {
-                    let PositioningSubtable::MarkToBase(pair) = table else { continue };
-                    let Some(m) = pair.mark_coverage.get(GlyphId(mark)) else { continue };
-                    let Some(b) = pair.base_coverage.get(GlyphId(base)) else { continue };
-                    let Some((class, from)) = pair.marks.get(m) else { continue };
-                    let Some(to) = pair.anchors.get(b, class) else { continue };
+                    let (children, parents, marks, anchors) = match table {
+                        PositioningSubtable::MarkToMark(pair) if stacked =>
+                            (pair.mark1_coverage, pair.mark2_coverage, pair.marks, pair.mark2_matrix),
+                        PositioningSubtable::MarkToBase(pair) if !stacked =>
+                            (pair.mark_coverage, pair.base_coverage, pair.marks, pair.anchors),
+                        _ => continue,
+                    };
+                    let Some(m) = children.get(GlyphId(mark)) else { continue };
+                    let Some(b) = parents.get(GlyphId(parent)) else { continue };
+                    let Some((class, from)) = marks.get(m) else { continue };
+                    let Some(to) = anchors.get(b, class) else { continue };
                     // Font y points up; screen y points down.
                     let scale = self.per_unit * px;
                     return Some(((f32::from(to.x) - f32::from(from.x)) * scale,
@@ -623,7 +630,11 @@ fn plain_run<'a>(
                 }
             }
         }
-        let advance = if newline || control {
+        // The missing-glyph box has its own width, even when the character
+        // it stands for must leave the pen at the end of its base.
+        static MARKS: &[u32] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
+        let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1;
+        let advance = if newline || control || missing_mark {
             0.0
         } else if tab {
             face.advance(space_glyph) * 4.0 * px
@@ -707,20 +718,34 @@ fn plain_lines<'a>(
     let line_height = height.unwrap_or(natural);
     let ascent = face.ascent() * px + (line_height - natural) * 0.5;
     let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.1))?;
-    let mut base: Option<&Shaped> = None;
+    let mut base: Option<Placed> = None;
+    let mut mark: Option<Placed> = None;
+    let mut run = None;
     for item in shaped.as_slice().iter().take(visible) {
-        if item.space || item.newline { base = None; continue; }
+        if run != Some((item.line, item.fallback)) || item.space || item.newline || item.glyph == 0 {
+            base = None;
+            mark = None;
+        }
+        if item.space || item.newline { continue; }
+        run = Some((item.line, item.fallback));
         let mut placed = Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline: item.line as f32 * line_height + ascent };
         // Move only the ink after wrapping. Cells keep their insertion points.
-        if item.advance == 0. && item.glyph != 0 && let Some(previous) = base
-            && previous.line == item.line && previous.fallback == item.fallback
+        if item.advance == 0. && item.glyph != 0
             && let Some(source) = core::iter::once(face).chain(fallbacks).nth(usize::from(item.fallback))
-            && let Some((dx, dy)) = source.mark_offset(previous.glyph, item.glyph, px)
         {
-            placed.x = previous.x + dx;
-            placed.baseline += dy;
-        } else {
-            base = (item.glyph != 0).then_some(item);
+            // A missing stack anchor still allows attachment to the original base.
+            for (parent, stacked) in [(mark, true), (base, false)] {
+                let Some(parent) = parent else { continue };
+                if let Some((dx, dy)) = source.mark_offset(parent.glyph, item.glyph, px, stacked) {
+                    placed.x = parent.x + dx;
+                    placed.baseline = parent.baseline + dy;
+                    break;
+                }
+            }
+            mark = Some(placed);
+        } else if item.glyph != 0 {
+            base = Some(placed);
+            mark = None;
         }
         glyphs.push(scratch, placed)?;
     }
@@ -799,7 +824,7 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, m
         // A line that exceeds its room by less than [`FITS`] still fits: the
         // room is often the text's own width come back through the layout
         // engine, a rounding step smaller.
-        if pen + item.advance > max_width + FITS && index > line_start {
+        if item.advance > 0. && pen + item.advance > max_width + FITS && index > line_start {
             if word_start > line_start {
                 // The word moves to the next line whole, and the space before
                 // it stays behind on the line above.

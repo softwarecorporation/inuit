@@ -25,6 +25,61 @@ fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
 }
 
 #[test]
+fn missing_nonspacing_marks_do_not_advance_field_cells() {
+    let face = font();
+    let style = Style { font_size: 16., ..Style::plain_text(1.) };
+    assert_eq!(face.glyph('\u{350}'), 0);
+    let mut bytes = [0; 8192];
+    let mut scratch = Scratch::new(&mut bytes);
+    let x = face.advance(face.glyph('x')) * style.font_size;
+    for (text, width) in [("\u{350}", 0.), ("x\u{350}", x), ("你", face.advance(0) * style.font_size)] {
+        let laid = SingleFace(&face).measure_styled(text, &style, 96., &mut scratch).unwrap();
+        let cells = plain_cells(&face, text, &style, 96., &mut scratch).unwrap();
+        assert_eq!(laid.width, width, "{text:?}");
+        assert_eq!(cells.last().unwrap().right, width, "{text:?}");
+    }
+}
+
+#[cfg(feature = "shaping")]
+#[test]
+fn plain_stacks_match_shaped_ink() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    for (text, room) in [
+        ("q\u{301}\u{300}\u{308}z", 100.),
+        ("q\u{301}\u{300}", 8.), // The base alone exceeds the available width.
+        ("abcq\u{323}\u{323}z", 36.),
+        ("q\u{308}\u{301}z", 100.), // No stack anchor: use q again.
+        ("q\u{323}\u{301}z", 100.),
+        ("!\u{301}\u{300}", 100.), // No base anchor: stack from the pen.
+    ] {
+        let mut a = [0; 8192];
+        let mut b = [0; 8192];
+        let guest = plain_lines(&face, &[], text, 20., 0., room, None, 0, &mut Scratch::new(&mut a)).unwrap();
+        let host = layout(&face, text, 20., room, &mut Scratch::new(&mut b)).unwrap();
+        assert_eq!(guest.lines, host.lines, "{text:?}");
+        assert!((guest.width - host.width).abs() < 0.001, "{text:?}");
+        assert_eq!(guest.glyphs.len(), host.glyphs.len(), "{text:?}");
+        for (actual, expected) in guest.glyphs.iter().zip(host.glyphs) {
+            assert_eq!(actual.glyph, expected.glyph, "{text:?}");
+            assert!((actual.x - expected.x).abs() < 0.001 && (actual.baseline - expected.baseline).abs() < 0.001,
+                "{text:?}: {actual:?} != {expected:?}");
+        }
+    }
+}
+
+#[test]
+fn plain_marks_stack_from_the_last_origin_and_stop_at_a_newline() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let mut bytes = [0; 8192];
+    let text = "q\u{301}\u{300}\n\u{300}z";
+    let laid = plain_lines(&face, &[], text, 20., 0., 100., None, 0, &mut Scratch::new(&mut bytes)).unwrap();
+    let [base, acute, grave, lone, next] = laid.glyphs else { panic!("{:?}", laid.glyphs) };
+    assert!((grave.x - acute.x + 1.64).abs() < 0.001);
+    assert!((grave.baseline - base.baseline + 4.).abs() < 0.001);
+    assert_eq!((lone.x, lone.baseline), (next.x, next.baseline));
+}
+
+#[test]
 fn plain_cells_fit_a_compact_replay_and_clamping_keeps_only_visible_cells() {
     let face = font();
     let text = "Café\tword/word e\u{301}\n".repeat(128);
