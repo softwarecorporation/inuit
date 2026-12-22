@@ -1,0 +1,264 @@
+//! Run the same relocatable object and case file under QEMU or macOS arch.
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::{env, fs, thread};
+
+struct Temporary(PathBuf);
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn find(name: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    let cargo = env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo/bin"));
+    env::split_paths(&path)
+        .chain(cargo)
+        .map(|dir| dir.join(format!("{name}{}", env::consts::EXE_SUFFIX)))
+        .find(|file| file.is_file())
+        .map(|file| std::path::absolute(file).unwrap())
+}
+
+// Use files rather than pipes so a compiler diagnostic cannot block the child.
+fn run(dir: &Path, cmd: &mut Command) -> (ExitStatus, String, String) {
+    let stdout = dir.join("stdout");
+    let stderr = dir.join("stderr");
+    let mut child = cmd
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(fs::File::create(&stdout).unwrap())
+        .stderr(fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{cmd:?}: {e}"));
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed() >= Duration::from_secs(60) {
+            let _ = child.kill();
+            child.wait().unwrap();
+            panic!("timed out: {cmd:?}");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let read = |path| String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned();
+    (status, read(stdout), read(stderr))
+}
+
+fn build(dir: &Path, cmd: &mut Command) {
+    let (status, out, err) = run(dir, cmd);
+    assert!(status.success(), "{cmd:?}: {status}\n{out}{err}");
+}
+
+fn linker(dir: &Path) -> Option<PathBuf> {
+    // Some distributions omit rust-lld. Also look in rustup's toolchain.
+    for args in [&["rustc"][..], &["rustup", "run", "stable", "rustc"]] {
+        let Some(tool) = find(args[0]) else { continue };
+        let (status, lib, _) = run(
+            dir,
+            Command::new(tool)
+                .args(&args[1..])
+                .args(["--print", "target-libdir"]),
+        );
+        let lld = Path::new(lib.trim())
+            .join("../bin")
+            .join(format!("rust-lld{}", env::consts::EXE_SUFFIX));
+        if status.success() && lld.is_file() {
+            return Some(lld);
+        }
+    }
+    None
+}
+
+fn clang(dir: &Path) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return find("clang");
+    }
+    let developer = env::var_os("DEVELOPER_DIR")
+        .unwrap_or_else(|| "/Applications/Xcode.app/Contents/Developer".into());
+    let (status, path, _) = run(
+        dir,
+        Command::new(find("xcrun")?)
+            .env("DEVELOPER_DIR", developer)
+            .args(["--find", "clang"]),
+    );
+    status.success().then(|| PathBuf::from(path.trim()))
+}
+
+enum Runtime {
+    Qemu { qemu: PathBuf, nasm: PathBuf },
+    Arch,
+}
+
+fn harness(dir: &Path, guest: &Path) -> Result<Runtime, &'static str> {
+    let clang = clang(dir).ok_or("no clang")?;
+    if let Some(qemu) = find("qemu-system-x86_64") {
+        let boot = guest.join("qemu");
+        let nasm = find("nasm").ok_or("no nasm")?;
+        let lld = linker(dir).ok_or("no rust-lld")?;
+        // The shim supplies these headers' interfaces, not the host SDK.
+        fs::create_dir(dir.join("sys")).unwrap();
+        for header in [
+            "inttypes.h",
+            "stdio.h",
+            "stdlib.h",
+            "string.h",
+            "sys/mman.h",
+        ] {
+            fs::write(dir.join(header), "").unwrap();
+        }
+        build(
+            dir,
+            Command::new(clang)
+                .env_remove("SDKROOT")
+                .args([
+                    "--target=x86_64-unknown-none",
+                    "-ffreestanding",
+                    "-fno-stack-protector",
+                    "-O2",
+                    "-I.",
+                    "-c",
+                ])
+                .arg(boot.join("shim.c"))
+                .args(["-o", "shim.o"]),
+        );
+        build(
+            dir,
+            Command::new(lld)
+                .args(["-flavor", "gnu", "--oformat=binary", "-T"])
+                .arg(boot.join("harness.ld"))
+                .args(["shim.o", "-o", "harness.bin"]),
+        );
+        Ok(Runtime::Qemu { qemu, nasm })
+    } else if cfg!(target_os = "macos") {
+        if !run(
+            dir,
+            Command::new("/usr/bin/arch").args(["-x86_64", "/usr/bin/true"]),
+        )
+        .0
+        .success()
+        {
+            return Err("no QEMU or x86_64 runtime");
+        }
+        build(
+            dir,
+            Command::new(clang)
+                .args(["-arch", "x86_64", "-O1"])
+                .arg(guest.join("harness.c"))
+                .args(["-o", "harness"]),
+        );
+        Ok(Runtime::Arch)
+    } else {
+        Err("no qemu-system-x86_64 or macOS arch")
+    }
+}
+
+pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
+    let skip = |reason: &str| println!("{port}.in guest: skipped: {reason}");
+    let Some(compiler) = find("in") else {
+        return skip("in not found on PATH or in ~/.cargo/bin");
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let temp =
+        Temporary(env::temp_dir().join(format!("inuit-{port}-{}-{stamp}", std::process::id())));
+    let dir = &temp.0;
+    fs::create_dir(dir).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let guest = root.join("tests/guest");
+    let runner = match harness(dir, &guest) {
+        Ok(runner) => runner,
+        Err(reason) => return skip(reason),
+    };
+
+    let compile = |name: &str, output: &str| {
+        let mut cmd = Command::new(&compiler);
+        cmd.args(["compile", "--path"])
+            .arg(dir.join(format!("{name}.in")))
+            .args([
+                "--target",
+                "native",
+                "--target-triple",
+                "x86_64-unknown-none",
+                "--linkage",
+                "static-lib",
+                "--profile",
+                "lean",
+                "--out",
+            ])
+            .arg(dir.join(output));
+        cmd
+    };
+    if matches!(port, "math" | "hidden") {
+        fs::write(
+            dir.join("probe.in"),
+            "fn probe(value: f32) -> f32 {\n  return value;\n}\n",
+        )
+        .unwrap();
+        if !run(dir, &mut compile("probe", "probe.a")).0.success() {
+            return skip("compiler has no type f32");
+        }
+    }
+    // The compiler caches beside its source. Copy the port and its imports.
+    let import = match port {
+        "json" => Some("scratch"),
+        "style" => Some("decimal"),
+        _ => None,
+    };
+    for name in [Some(port), import].into_iter().flatten() {
+        let file = format!("{name}.in");
+        fs::copy(root.join("../../inaug").join(&file), dir.join(file)).unwrap();
+    }
+    build(dir, &mut compile(port, "guest.a"));
+
+    for cases in files {
+        let kind = u32::from_le_bytes(cases[8..12].try_into().unwrap());
+        let count = u32::from_le_bytes(cases[12..16].try_into().unwrap());
+        assert!(count > 0, "no cases for kind {kind}");
+        fs::write(dir.join("cases"), cases).unwrap();
+        let (mut cmd, runtime, success) = if let Runtime::Qemu { qemu, nasm } = &runner {
+            build(
+                dir,
+                Command::new(nasm)
+                    .args(["-f", "bin"])
+                    .arg(guest.join("qemu/boot.asm"))
+                    .args(["-o", "guest.img"]),
+            );
+            let mut cmd = Command::new(qemu);
+            cmd.args([
+                "-m",
+                "512M",
+                "-kernel",
+                "guest.img",
+                "-display",
+                "none",
+                "-no-reboot",
+                "-nic",
+                "none",
+                "-debugcon",
+                "stdio",
+                "-device",
+                "isa-debug-exit,iobase=0xf4,iosize=4",
+            ]);
+            (cmd, "QEMU", 1) // isa-debug-exit returns (status << 1) | 1.
+        } else {
+            let mut cmd = Command::new("/usr/bin/arch");
+            cmd.args(["-x86_64", "./harness", "guest.a", "cases"]);
+            (cmd, "macOS arch", 0)
+        };
+        let (status, out, err) = run(dir, &mut cmd);
+        let expected =
+            format!("{count} cases of kind {kind} ran in the code of the guest and 0 differed.");
+        assert!(
+            status.code() == Some(success) && out.trim() == expected,
+            "{runtime} kind {kind}: {status}\n{out}{err}"
+        );
+        print!("{runtime}: {out}");
+    }
+}

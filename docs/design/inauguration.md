@@ -194,6 +194,35 @@ cargo test -p inuit-core --test inauguration-color -j 2 -- --nocapture
 cargo test -p inuit-core --test inauguration-scratch -j 2 -- --nocapture
 ```
 
+The tests `inauguration-*-guest` in `inuit-abi` compare the answers of the Rust
+with the code that runs without an operating system. Their [shared runner](../../crates/inuit-abi/tests/common/guest.rs)
+copies the source and its imports into a temporary folder, so the compiler's
+cache stays there too. It asks `in` for a relocatable `x86_64-unknown-none`
+object. That code still does arithmetic on fractions in software and uses no
+vector registers. The [C harness](../../crates/inuit-abi/tests/guest/harness.c)
+reads the object's symbol table and calls the functions in its `.text`.
+
+```sh
+cargo test -p inuit-abi --test 'inauguration-*-guest' -j 2 -- --nocapture
+```
+
+With `qemu-system-x86_64` on the PATH, clang (Xcode's clang on a Mac) compiles
+the [shim](../../crates/inuit-abi/tests/guest/qemu/shim.c) and the unchanged
+harness together without a standard library. `rust-lld` from the Rust toolchain
+links them at `0x200000`. NASM puts that binary, the object and one file of
+cases into a [Multiboot image](../../crates/inuit-abi/tests/guest/qemu/boot.asm).
+QEMU loads it at `0x100000`. The stub enters long mode and enables SSE for C.
+The shim gives `main` the two embedded files and memory for this boot. It sends
+text to port `0xe9` (`-debugcon stdio`) and the result to `isa-debug-exit` at
+`0xf4`. A successful boot must both exit with status 1 and print the kind and
+nonzero count from the case file with zero differences. Status 1 alone can
+also mean that QEMU could not start. Each command has a minute to finish.
+
+Only when QEMU is absent does a Mac try `/usr/bin/arch -x86_64` (Rosetta on
+Apple Silicon) with the same harness and the system library. A missing tool
+or runtime prints a reason and skips the comparison. The image and tools are
+for these tests alone. Neither a program nor the payload links the shim.
+
 ### The colours moved the same way
 
 The colours of [`color.rs`](../../crates/inuit-core/src/color.rs) are written
