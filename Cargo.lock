@@ -408,6 +408,9 @@ dependencies = [
 [[package]]
 name = "inuit-inaug"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "inuit-ios"

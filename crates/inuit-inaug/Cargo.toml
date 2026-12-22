@@ -7,6 +7,15 @@ license.workspace = true
 
 [dependencies]
 
+# Reads what Inauguration's compiler says of a build, which it writes as JSON.
+# It is needed to run the build script, and never to build this crate.
+[build-dependencies]
+serde_json.workspace = true
+
+# The test that includes the build script reads the same reports.
+[dev-dependencies]
+serde_json.workspace = true
+
 [features]
 # Lets a test ask that the Rust of every part be called although the libraries
 # are linked, so that a screen can be drawn both ways in one program and the

@@ -130,10 +130,14 @@ build says which way it built, in a warning of `inuit-inaug`, and writes the
 same to `inauguration.json` in the folder of the build:
 
 - `INUIT_INAUGURATION` is `off`. A machine that has the compiler can so be
-  shown to build as one that has it not.
-- The compiler is not found. The message says how to install it. Every place
-  it is looked for is then watched, so a compiler installed into one of them
-  afterwards is found at the next build although the PATH did not change.
+  shown to build as one that has it not. The compiler is then not looked for.
+- The compiler is not found. The message says how to install it. Every folder
+  of the PATH that is there is then watched, so a compiler installed into one
+  of them afterwards is found at the next build although the PATH did not
+  change. A place where nothing is there is not watched: cargo runs a build
+  script again at every build when it names a file that is missing, and that is
+  what happened while a folder of the PATH held no `in`. When a compiler is
+  found, its file alone is watched, so that one put in its place is built again.
 - The compiler has no static library for the target. With the releases `0.9.322`
   and `f771dbe2` it has one for `aarch64-apple-darwin` and for targets of ELF,
   such as `x86_64-unknown-none` and `x86_64-unknown-linux-gnu`, and for none of
@@ -164,9 +168,18 @@ which includes it as a module, since Cargo compiles no build script as a test.
 They try on small files and folders what the script does with a compiler: that
 an object which lacks a function the binding declares is refused, that a
 library which cannot be put in place is reported, that every place of the
-compiler is a candidate, that what the compiler said is read from JSON
-whatever the spaces between its parts, and that a probe which failed for
-another reason is not taken for a missing type.
+compiler is a candidate, that the file of the compiler found is watched and
+not a file that is missing, that what the compiler said is read only from a
+whole object of JSON, and that a probe which failed for another reason is not
+taken for a missing type.
+
+The script reads the report of the compiler with `serde_json`. That is a
+dependency of the build script alone: it is compiled for the machine that
+builds and never for the target, and no crate of Inuit depends on it through
+`inuit-inaug`. Before, a scanner written for the purpose read a report that
+was cut short after `"success": true` as a success, and stripped the spaces
+from a message that was not JSON, so that a compiler without the type `f32` was
+not named as such.
 
 For a target of Apple the compiler writes an archive. For a target of ELF it
 writes one relocatable object under the name of the library, and the build
