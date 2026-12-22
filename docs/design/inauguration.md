@@ -1261,12 +1261,11 @@ Three class names of a style in
 They are bound by [`style.rs`](../../crates/inuit-inaug/src/style.rs) and
 compared with the Rust by
 [`inauguration-style.rs`](../../crates/inuit-core/tests/inauguration-style.rs).
-Every argument and every result is a whole number: a number of points or of
-pixels comes out as its 32 bits. The products are made in numbers of 32 bits,
-each with one operation as the Rust does it: by four for a token without a unit,
-by sixteen for one in `rem`, and by the scale of the screen for the gaps of a
-stack. So the file builds with the compiler installed on this Mac and a guest
-can run it. Inuit reads its classes through it when its library is linked.
+The readers use `f32` for line heights, radii and gap scales. A unitless
+gap multiplies by four, a `rem` gap by sixteen. The binding returns the
+32 bits of each result in a machine word. `style-points` gives literal
+widths an explicit `f32` type before that conversion. Otherwise `1.0`
+produces the bits of a 64-bit float on the guest.
 
 | Function in `inaug/layout/style.in` | Gives 1, with | Gives 0 when |
 | --- | --- | --- |
