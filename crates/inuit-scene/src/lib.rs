@@ -426,7 +426,10 @@ fn link_lines(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32) 
         if laid.plain_cells.is_empty() { cell.span }
         else { node.inline.partition_point(|s| s.end <= cell.start) }
     };
-    cells.chunk_by(move |a, b| a.top == b.top && run(a) == run(b)).filter_map(move |row| {
+    // Plain inline intervals follow source order; a direction change can
+    // leave another link between two pieces of the same span.
+    cells.chunk_by(move |a, b| a.top == b.top && run(a) == run(b)
+        && (laid.plain_cells.is_empty() || a.level == b.level)).filter_map(move |row| {
         let first = row.first()?;
         let span = node.inline.get(run(first)).filter(|s| s.focused)?;
         let left = round(x + first.left);

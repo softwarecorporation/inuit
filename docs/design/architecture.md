@@ -1171,8 +1171,11 @@ with sorted keys and a new `id` for each change.
 - **Simple text layout** joins `fi` and `fl` when the font's default Latin
   or fallback script enables the pair through its `liga` substitution table.
   A span boundary or non-joiner keeps the letters separate. The caret can
-  still stop halfway through the pair. Right-to-left inline paragraphs keep
-  separate letters. Pair kerning prefers the Latin script before the default
+  still stop halfway through the pair. Single-line inline labels containing
+  `fi` or `fl` can mix unmarked Hebrew letters, ASCII letters and spaces.
+  The guest moves the ink and focus underlines together, keeping span colours
+  in source order. Wrapped and truncated mixed labels still lack this visual
+  ordering. Pair kerning prefers the Latin script before the default
   script and stops at span boundaries. Guest snapshots keep each span end
   in four bytes so moving a boundary through `AV` reshapes the pair while
   changing focus alone reuses its positions. Letter spacing ends before the

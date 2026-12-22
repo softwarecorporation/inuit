@@ -3,6 +3,50 @@ use inuit_layout::layout;
 use inuit_text::{Face, SingleFace, layout_styled};
 
 #[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn mixed_inline_labels_keep_span_colours_in_both_directions() {
+    use inuit_abi::{OK, RenderCache, RenderReport, RenderRequest, inuit_render, inuit_render_cached};
+    let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
+    let font = std::fs::read(path).unwrap();
+    let mut host = inuit::Host::new(font.clone(), 0).unwrap();
+    let ir = br##"{"version":7,"root":[{"kind":"text","style":{"id":"route"},"parts":[
+        {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+        {"kind":"expr","value":"b","link":"two","onClick":"/two","style":{"foregroundColor":"#ff0000"}}]}]}"##;
+    let mut scratch = vec![0; 1 << 20];
+    let mut bytes = vec![0; font.len() + 256 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+    let mut retained = vec![0; 300 * 100 * 4];
+    let mut direct = vec![0; retained.len()];
+    for text in ["fi אב five", "א five", "אב five", "אב fly", "אב five  גד", "fi אב  five", "five", "Plain text", "AVA"] {
+        for (at, key) in text.char_indices().skip(1).flat_map(|(at, _)| ["", "one", "two", ""].map(|key| (at, key))) {
+            let (a, b) = text.split_at(at);
+            let mut data = serde_json::json!({"a":a,"b":b});
+            if !key.is_empty() { data["inuit"] = serde_json::json!({"focus":{(format!("screen/route/{key}")): {}}}); }
+            let data = data.to_string();
+            let frame = host.frame(ir, data.as_bytes(), 300., 100., 1.).unwrap();
+            assert_eq!(frame.screen.nodes[1].inline.iter().any(|s| s.focused), !key.is_empty());
+            let expected = inuit::software(&frame);
+            let mut req = RenderRequest {
+                view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
+                context: data.as_ptr(), context_len: data.len() as u32,
+                font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+                width: 300., height: 100., scale: 1., pixels: direct.as_mut_ptr(), stride: 1200,
+                scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+            };
+            let mut report = RenderReport::default();
+            // SAFETY: buffers are disjoint; only the retained pixels and cache survive edits.
+            assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+            assert!(direct == expected, "fresh {data}");
+            scratch.fill(0xa5);
+            req.pixels = retained.as_mut_ptr();
+            assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+            assert!(retained == expected, "cached {data}");
+            if !key.is_empty() { assert_eq!(cache.measured, 0, "focus only: {data}"); }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires DejaVu Sans with Hebrew positioning tables"]
 fn hebrew_marks_follow_host_ink() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());

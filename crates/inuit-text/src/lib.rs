@@ -750,11 +750,9 @@ fn latin_ligature(face: &Face<'_>, second: char) -> Option<u16> {
 
 // Match host composition without changing source byte ranges. Remaining
 // marks still go through GPOS, including mark-to-mark attachment.
-fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>]) -> impl Iterator<Item = (usize, usize, char, Option<u16>)> {
+fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bool) -> impl Iterator<Item = (usize, usize, char, Option<u16>)> {
     let mut chars = text.char_indices();
     let (mut fi, mut fl) = (None, None);
-    // Inline paint follows logical order, without the visual map used by RTL fields.
-    let join_pairs = spans.is_empty() || !starts_right(text);
     core::iter::from_fn(move || {
         let (start, mut ch) = chars.next()?;
         if join_pairs && ch == 'f' && let Some(next @ ('i' | 'l')) = chars.as_str().chars().next()
@@ -787,7 +785,7 @@ pub fn plain_ink(ch: char) -> bool {
 }
 
 fn plain_run<'a>(
-    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], scratch: &mut Scratch<'a>,
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], join_pairs: bool, scratch: &mut Scratch<'a>,
 ) -> Result<ScratchVec<'a, Shaped>, Full> {
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
@@ -796,7 +794,7 @@ fn plain_run<'a>(
     let check_boundaries = spacing != 0. && !text.is_ascii();
     let mut join = true;
     let mut boundaries = spans.iter().map(|span| span.end).peekable();
-    for (start, end, ch, pair) in plain_chars(face, text, spans) {
+    for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
         while boundaries.next_if(|&at| at <= start).is_some() { join = false; }
         if directional_control(ch) { continue; }
         let newline = ch == '\n';
@@ -855,7 +853,7 @@ pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, sc
     if style.line_clamp != 0 {
         let pens = plain_pens(face, text, style, room, scratch)?;
         let mut visible = 0..pens.len();
-        let count = plain_chars(face, text, &[])
+        let count = plain_chars(face, text, &[], true)
             .take_while(|&(_, _, ch, _)| directional_control(ch) || visible.next().is_some())
             .map(|(_, _, _, pair)| 1 + usize::from(pair.is_some())).sum();
         return replay_cells(face, text, height, pens, count, scratch);
@@ -879,7 +877,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
     let mut cells = ScratchVec::with_capacity(scratch, count)?;
     let mut glyph_end = 0;
     let mut stop = (0., 0., 0);
-    for (start, end, ch, pair) in plain_chars(face, text, &[]) {
+    for (start, end, ch, pair) in plain_chars(face, text, &[], true) {
         // Restore the original byte range without consuming ink or a tracking gap.
         let (left, right, line) = if directional_control(ch) {
             stop
@@ -906,7 +904,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
 fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>)
     -> Result<impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a>, Full> {
     let px = style.font_size;
-    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, &[], scratch)?;
+    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, &[], true, scratch)?;
     let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, false);
     let visible = &shaped.into_slice()[..broken.visible];
     Ok(visible.iter().enumerate().map(move |(i, item)| {
@@ -927,8 +925,22 @@ fn plain_spans<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, max_width: f32,
     height: Option<f32>, clamp: u32, spans: &[Inline<'_>], scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
-    let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, scratch)?;
-    let Broken { mut widest, min_width, line, visible, suffix } = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut shaped, !spans.is_empty());
+    let rtl_inline = !spans.is_empty() && starts_right(text);
+    let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, !rtl_inline, scratch)?;
+    let mut broken = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut shaped, !spans.is_empty());
+    // Only replace an RTL label's logical run if both versions fit one line.
+    // Otherwise retain its original wrap, including the clamp marker.
+    if rtl_inline && broken.line == 0 && broken.suffix.is_none() && broken.visible == shaped.len()
+        && (text.contains("fi") || text.contains("fl"))
+        && text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת')) {
+        let mut joined = plain_run(face, fallbacks, text, px, spacing, spans, true, scratch)?;
+        let fit = break_lines(face, fallbacks, px, spacing, max_width, 0, &mut joined, true);
+        if fit.line == 0 && fit.widest <= max_width + FITS {
+            shaped = joined;
+            broken = fit;
+        }
+    }
+    let Broken { mut widest, min_width, line, visible, suffix } = broken;
     let natural = face.line_height() * px;
     let line_height = height.unwrap_or(natural);
     let ascent = face.ascent() * px + (line_height - natural) * 0.5;
