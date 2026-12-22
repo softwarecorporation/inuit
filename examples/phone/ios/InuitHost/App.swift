@@ -14,8 +14,10 @@ struct InuitHostApp: App {
         WindowGroup {
             HostScreen()
                 .environment(\.colorScheme, .light)
+                #if targetEnvironment(macCatalyst)
                 // The window opens at the size of both screens side by side and can be made narrower, as a phone in portrait is.
                 .frame(minWidth: 620, idealWidth: 1180, maxWidth: .infinity, minHeight: 620, idealHeight: 940, maxHeight: .infinity)
+                #endif
         }
         .defaultSize(width: 1180, height: 940)
     }

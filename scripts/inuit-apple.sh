@@ -19,6 +19,8 @@ cd "$(dirname "$0")/.."
 folder=${1:-target}
 out=$folder/Inuit.xcframework
 cargo=${CARGO:-cargo}
+# Metal otherwise targets the SDK version, which older simulators cannot load.
+export IPHONEOS_DEPLOYMENT_TARGET=${IPHONEOS_DEPLOYMENT_TARGET:-17.0}
 # The builds write under target, wherever CARGO_TARGET_DIR points, and the
 # libraries are read from there.
 built=target

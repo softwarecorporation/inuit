@@ -332,8 +332,10 @@ The toolchain must have the five targets installed:
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-ios-macabi x86_64-apple-ios-macabi
 ```
 
-Each build goes through `scripts/build-slot.sh`. Set `IPHONEOS_DEPLOYMENT_TARGET`
-to the deployment target of the app, which is 17.0 by default.
+Each build goes through `scripts/build-slot.sh`. The script exports
+`IPHONEOS_DEPLOYMENT_TARGET` (17.0 by default) so Metal builds for the app's
+minimum system version. Otherwise Xcode 27.3 produces a shader library that
+the iOS 26.4 simulator cannot load.
 
 An Xcode project uses the XCFramework like this:
 
@@ -349,6 +351,19 @@ OTHER_LDFLAGS = $(inherited) -framework Metal -framework QuartzCore -framework C
 ```
 
 The host app under `examples/phone/ios` does exactly this.
+
+With the framework in `target`, run the two accessibility audits on an iPhone
+simulator. Use its identifier from `xcrun simctl list devices available`:
+
+```sh
+xcodebuild test -jobs 2 -project examples/phone/ios/InuitHost.xcodeproj \
+  -scheme InuitHost -destination "platform=iOS Simulator,id=$UDID" \
+  -parallel-testing-enabled NO
+```
+
+Each test selects one screen, checks that its title, actions and field labels
+appear once in the accessibility tree, then calls `performAccessibilityAudit()`.
+The test result keeps a screenshot of each screen.
 
 ### Android
 
@@ -384,10 +399,12 @@ gradle -p examples/phone/android :app:assembleDebug
   A list with 24 rows, which is longer than the
   window, was scrolled by a drag of the mouse, which went on as a fling, and
   by the wheel of the mouse in both directions.
-- **iOS, linked but not run.** The host app was built and linked against
-  `Inuit.xcframework` for a phone and for the simulator. Nothing has run on
-  them. The software keyboard of a phone and an input method that composes text
-  are written and have not been exercised.
+- **iOS, on the simulator.** Both `InuitHostUITests` accessibility audits
+  passed on an iPhone 17 simulator running iOS 26.4. The tests found the five
+  companion actions, the two pairing fields and both pairing actions. The
+  simulator checks the accessibility tree, not spoken VoiceOver output.
+- **iOS, on a phone.** The host app was linked but not run on a physical
+  phone. The software keyboard and composition on a phone remain untested.
 - **Android, on the emulator.** `libinuit_android.so` for arm64-v8a was built
   with the NDK, and the host app under `examples/phone/android` ran on an
   Android 15 emulator with software graphics. The host drew `.inui` files in

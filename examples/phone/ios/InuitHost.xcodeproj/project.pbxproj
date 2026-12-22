@@ -38,7 +38,24 @@
 
 /* End PBXBuildFile */
 
+/* Begin PBXContainerItemProxy */
+		C0FEED00000000000000053 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C0FEED00000000000000051 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C0FEED00000000000000050;
+			remoteInfo = InuitHost;
+		};
+/* End PBXContainerItemProxy */
+
 /* Begin PBXFileReference */
+		C0FEED00000000000000002 /* InuitHostUITests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = InuitHostUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
 		C0FEED00000000000000001 /* InuitHost.app */ = {
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
@@ -92,6 +109,11 @@
 /* End PBXFileReference */
 
 /* Begin PBXFileSystemSynchronizedRootGroup */
+		C0FEED00000000000000006 /* InuitHostUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = InuitHostUITests;
+			sourceTree = "<group>";
+		};
 		C0FEED00000000000000005 /* InuitHost */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = InuitHost;
@@ -117,6 +139,7 @@
 			isa = PBXGroup;
 			children = (
 				C0FEED00000000000000005 /* InuitHost */,
+				C0FEED00000000000000006 /* InuitHostUITests */,
 				C0FEED00000000000000010 /* CompanionScreen.inui */,
 				C0FEED00000000000000011 /* context.json */,
 				C0FEED00000000000000012 /* Geist[wght].ttf */,
@@ -132,6 +155,7 @@
 			isa = PBXGroup;
 			children = (
 				C0FEED00000000000000001 /* InuitHost.app */,
+				C0FEED00000000000000002 /* InuitHostUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -162,6 +186,24 @@
 			productReference = C0FEED00000000000000001 /* InuitHost.app */;
 			productType = "com.apple.product-type.application";
 		};
+		C0FEED00000000000000052 /* InuitHostUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C0FEED00000000000000062 /* Build configuration list for PBXNativeTarget "InuitHostUITests" */;
+			buildPhases = (
+				C0FEED00000000000000043 /* Sources */,
+			);
+			buildRules = ();
+			dependencies = (
+				C0FEED00000000000000054 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C0FEED00000000000000006 /* InuitHostUITests */,
+			);
+			name = InuitHostUITests;
+			productName = InuitHostUITests;
+			productReference = C0FEED00000000000000002 /* InuitHostUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 
 /* End PBXNativeTarget */
 
@@ -174,6 +216,10 @@
 				TargetAttributes = {
 					C0FEED00000000000000050 = {
 						CreatedOnToolsVersion = 27.3;
+					};
+					C0FEED00000000000000052 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = C0FEED00000000000000050;
 					};
 				};
 			};
@@ -193,6 +239,7 @@
 			projectRoot = "";
 			targets = (
 				C0FEED00000000000000050 /* InuitHost */,
+				C0FEED00000000000000052 /* InuitHostUITests */,
 			);
 		};
 
@@ -216,6 +263,12 @@
 /* End PBXResourcesBuildPhase */
 
 /* Begin PBXSourcesBuildPhase */
+		C0FEED00000000000000043 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C0FEED00000000000000040 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -225,6 +278,14 @@
 		};
 
 /* End PBXSourcesBuildPhase */
+
+/* Begin PBXTargetDependency */
+		C0FEED00000000000000054 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C0FEED00000000000000050 /* InuitHost */;
+			targetProxy = C0FEED00000000000000053 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency */
 
 /* Begin XCBuildConfiguration */
 		C0FEED00000000000000070 /* Debug */ = {
@@ -336,6 +397,30 @@
 			name = Release;
 		};
 
+		C0FEED00000000000000074 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = software.corporation.inuit.host.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = InuitHost;
+			};
+			name = Debug;
+		};
+		C0FEED00000000000000075 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = software.corporation.inuit.host.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = InuitHost;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration */
 
 /* Begin XCConfigurationList */
@@ -358,6 +443,15 @@
 			defaultConfigurationName = Release;
 		};
 
+		C0FEED00000000000000062 /* Build configuration list for PBXNativeTarget "InuitHostUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C0FEED00000000000000074 /* Debug */,
+				C0FEED00000000000000075 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList */
 	};
 	rootObject = C0FEED00000000000000051 /* Project object */;
