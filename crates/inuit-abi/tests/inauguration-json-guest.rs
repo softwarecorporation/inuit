@@ -23,10 +23,9 @@
 mod json_string;
 
 use json_string::Place;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
-use std::{env, fs};
+
+#[path = "common/guest.rs"]
+mod guest;
 
 /// The cases of kind 7 for the harness: one in sixteen of those the Mac test
 /// reads, each with what the Rust gave for it.
@@ -85,100 +84,7 @@ fn cases() -> Vec<u8> {
     bytes
 }
 
-struct Temporary(PathBuf);
-
-impl Drop for Temporary {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn guest_json_strings_match_rust() {
-    let path = env::var_os("PATH").unwrap_or_default();
-    let home = env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo/bin"));
-    let Some(compiler) = env::split_paths(&path)
-        .chain(home)
-        .map(|dir| dir.join("in"))
-        .find(|file| file.is_file())
-    else {
-        println!("inauguration-json-guest: skipped: in not found on PATH or in ~/.cargo/bin");
-        return;
-    };
-    let developer = env::var_os("DEVELOPER_DIR")
-        .unwrap_or_else(|| "/Applications/Xcode.app/Contents/Developer".into());
-    let xcrun = || {
-        let mut command = Command::new("xcrun");
-        command.env("DEVELOPER_DIR", &developer);
-        command
-    };
-    match xcrun().args(["--find", "clang"]).output() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            println!("inauguration-json-guest: skipped: xcrun not found");
-            return;
-        }
-        Err(e) => panic!("cannot run xcrun: {e}"),
-        Ok(output) if !output.status.success() => {
-            println!("inauguration-json-guest: skipped: xcrun could not find clang");
-            return;
-        }
-        Ok(_) => {}
-    }
-    if !Command::new("/usr/bin/arch")
-        .args(["-x86_64", "/usr/bin/true"])
-        .output()
-        .is_ok_and(|output| output.status.success())
-    {
-        println!("inauguration-json-guest: skipped: no x86_64 runtime");
-        return;
-    }
-
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let name = format!("inuit-json-{}-{}", std::process::id(), stamp.as_nanos());
-    let dir = env::temp_dir().join(name);
-    fs::create_dir(&dir).unwrap();
-    let temp = Temporary(dir);
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let object = temp.0.join("libjson.a");
-    // The compiler writes a cache beside its source, so compile copies of it
-    // and of the file it imports.
-    let source = temp.0.join("json.in");
-    let scratch = temp.0.join("scratch.in");
-    fs::copy(manifest.join("../../inaug/json.in"), &source).unwrap();
-    fs::copy(manifest.join("../../inaug/scratch.in"), &scratch).unwrap();
-    let status = Command::new(compiler.canonicalize().unwrap())
-        .current_dir(&temp.0)
-        .args(["compile", "--path"])
-        .arg(&source)
-        .args(["--target", "native"])
-        .args(["--target-triple", "x86_64-unknown-none"])
-        .args(["--linkage", "static-lib", "--profile", "lean", "--out"])
-        .arg(&object)
-        .status()
-        .unwrap();
-    assert!(status.success(), "in compile failed: {status}");
-
-    let harness = temp.0.join("harness");
-    let status = xcrun()
-        .args(["clang", "-arch", "x86_64", "-O1"])
-        .arg(manifest.join("tests/guest/harness.c"))
-        .arg("-o")
-        .arg(&harness)
-        .status()
-        .unwrap();
-    assert!(status.success(), "building the harness failed: {status}");
-
-    let file = temp.0.join("json.cases");
-    fs::write(&file, cases()).unwrap();
-    let ran = Command::new("/usr/bin/arch")
-        .arg("-x86_64")
-        .arg(&harness)
-        .arg(&object)
-        .arg(file)
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&ran.stdout);
-    let wrong = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{said}{wrong}");
-    print!("{said}");
+    guest::compare("json", std::iter::once_with(cases));
 }
