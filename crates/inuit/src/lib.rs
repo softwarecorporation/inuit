@@ -624,7 +624,7 @@ impl Retained {
                 text: node.text.to_owned(),
                 inline: node.inline.to_vec(),
                 cells: laid.text.map_or_else(Vec::new, |t| t.cells.to_vec()),
-                layout: LayoutNode { text: laid.text.map(|t| TextLayout { glyphs: &[], cells: &[], ..t }), ..laid },
+                layout: LayoutNode { plain_cells: &[], text: laid.text.map(|t| TextLayout { glyphs: &[], cells: &[], ..t }), ..laid },
                 glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
                 records: records[self.starts[i]..end].to_vec(),
             };
@@ -806,7 +806,7 @@ impl<'f> BorrowedHost<'f> {
         // Rebuild them even on cache hits for both clicks and caret placement.
         let mut runs = inuit_text::shaping::Runs::default();
         for (index, node) in screen.nodes.iter().enumerate() {
-            if node.kind != Kind::Input || node.muted || node.text.is_empty() { continue; }
+            if node.kind != Kind::Input || node.multiline || node.muted || node.text.is_empty() { continue; }
             let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight);
             inuit_text::shaping::shape(face, fallbacks, node.text, node.style.font_size, &mut runs);
             if !node.text.is_ascii() || runs.clusters.len() != node.text.len() || node.caret.is_some_and(|c| c.marked.is_some()) {
@@ -1276,7 +1276,8 @@ mod live {
         /// The fields and the callback are taken one by one, because a frame
         /// borrows the rest of the screen while its inputs are applied.
         fn edit(fields: &mut Fields, event: &mut dyn FnMut(&str), input: &Input) -> Result<bool, String> {
-            if let Input::Key(key) = input {
+            if let Input::Key(key) = input
+                && !(fields.multiline() && matches!(key, Key::Enter | Key::Up | Key::Down)) {
                 // An arrow key is a key event for the program and never text.
                 if let Some(line) = fields::key_line(key) {
                     event(&line.to_string());
@@ -1370,6 +1371,7 @@ mod live {
                     self.fields.bind(&mut self.context);
                     changed |= self.fields.tap(&frame, Some(node));
                 }
+                self.fields.reflow(&frame);
                 while let Some((position, input)) = events.next() {
                     // Native views already consumed capture at key down. Do not
                     // intercept earlier input still waiting for this frame.
@@ -1444,6 +1446,10 @@ mod live {
                             }
                             changed = true;
                         }
+                    }
+                    // Rebreak edited text before the next vertical move.
+                    if changed && self.fields.multiline() && matches!(events.peek(), Some((_, Input::Key(Key::Up | Key::Down)))) {
+                        break;
                     }
                     // A click after a wheel event must hit the newly visible row.
                     if changed && matches!(events.peek(), Some((_, Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..)))) {

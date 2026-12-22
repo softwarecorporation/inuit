@@ -40,7 +40,7 @@
 #![allow(unsafe_code)]
 #![warn(clippy::indexing_slicing, clippy::unwrap_used)]
 
-use inuit_core::edit::{delete_backward, delete_forward, insert, move_caret, select_all, Field, Move};
+use inuit_core::edit::{delete_grapheme, grapheme_boundary, insert, move_grapheme, select_all, Field, Move};
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{ReadError, Selection, ROOT};
 use inuit_core::read_view_ir;
@@ -136,15 +136,15 @@ pub mod edit {
     /// Put text in place of the selection, or at the caret when nothing is
     /// selected.
     pub const INSERT: u32 = 1;
-    /// Remove the selection, or when nothing is selected the character before
+    /// Remove the selection, or when nothing is selected the grapheme before
     /// the caret.
     pub const DELETE_BACKWARD: u32 = 2;
-    /// Remove the selection, or when nothing is selected the character at the
+    /// Remove the selection, or when nothing is selected the grapheme at the
     /// caret.
     pub const DELETE_FORWARD: u32 = 3;
-    /// Move the caret one character back.
+    /// Move the caret one grapheme back in logical order.
     pub const MOVE_BACKWARD: u32 = 4;
-    /// Move the caret one character forward.
+    /// Move the caret one grapheme forward in logical order.
     pub const MOVE_FORWARD: u32 = 5;
     /// Move the caret to the start of the text.
     pub const MOVE_TO_START: u32 = 6;
@@ -157,7 +157,7 @@ pub mod edit {
 /// What the caller gives to [`inuit_edit`].
 ///
 /// The structure has the layout of a C structure. Every length is in bytes, and
-/// every position is a byte offset in the text that starts a character.
+/// every position is a UTF-8 byte offset rounded down to a grapheme boundary.
 #[repr(C)]
 pub struct EditRequest {
     /// The text of the field, as UTF-8, and how many bytes it is.
@@ -253,7 +253,7 @@ fn run_edit(request: &EditRequest, report: &mut EditReport) -> Result<(), u32> {
         return Err(INVALID);
     }
     let after = if let Some(to) = to {
-        move_caret(&field, to, request.extend == 1)
+        move_grapheme(&field, to, request.extend == 1)
     } else if request.op == edit::SELECT_ALL {
         select_all(&field)
     } else {
@@ -262,9 +262,22 @@ fn run_edit(request: &EditRequest, report: &mut EditReport) -> Result<(), u32> {
         let out = unsafe { core::slice::from_raw_parts_mut(request.out, request.out_len as usize) };
         let scratch = &mut Scratch::new(out);
         let edited = match request.op {
-            edit::INSERT => insert(&field, inserted, scratch),
-            edit::DELETE_BACKWARD => delete_backward(&field, scratch),
-            edit::DELETE_FORWARD => delete_forward(&field, scratch),
+            edit::INSERT => {
+                let selection = Selection {
+                    caret: grapheme_boundary(text, field.selection.caret),
+                    anchor: grapheme_boundary(text, field.selection.anchor),
+                };
+                insert(&Field { text, selection }, inserted, scratch).map(|after| {
+                    // A commit can join the following text, e.g. a ZWJ between emoji.
+                    if grapheme_boundary(after.text, after.selection.caret) == after.selection.caret {
+                        after
+                    } else {
+                        move_grapheme(&after, Move::Forward, false)
+                    }
+                })
+            }
+            edit::DELETE_BACKWARD => delete_grapheme(&field, true, scratch),
+            edit::DELETE_FORWARD => delete_grapheme(&field, false, scratch),
             _ => return Err(INVALID),
         };
         let after = match edited {

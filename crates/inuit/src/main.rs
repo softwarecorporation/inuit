@@ -235,9 +235,14 @@ fn render(args: &[String]) -> Result<(), String> {
                     // focus of the keyboard, as a tap on it.
                     changed = true;
                 } else {
-                    if let Some(line) = presses.and_then(inuit::command_line) {
+                    let multiline = if names_field {
+                        step["key"].as_str().and_then(|key| frame.screen.find(key))
+                            .and_then(|i| frame.screen.node(i)).is_some_and(|node| node.multiline)
+                    } else { fields.multiline() };
+                    if !(multiline && matches!(presses, Some("enter" | "up" | "down")))
+                        && let Some(line) = presses.and_then(inuit::command_line) {
                         println!("{line}");
-                        if !names_field {
+                        if !names_field && !(multiline && matches!(presses, Some("left" | "right"))) {
                             continue;
                         }
                     }

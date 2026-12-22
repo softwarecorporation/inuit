@@ -47,7 +47,7 @@ use inuit_core::scratch::{Full, Scratch, ScratchVec};
 use inuit_core::tree::{Align, Axis, Edges, Justify, Kind, Node, Role, Screen, Size, Style};
 use inuit_core::edit::boundary;
 use inuit_core::math::Rect;
-use inuit_text::{TextLayout, TextMeasurer};
+use inuit_text::{Cell, TextLayout, TextMeasurer};
 
 /// A size the caller has fixed, or one the content decides.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,6 +93,8 @@ pub struct LayoutNode<'a> {
     pub scroll_max: f32,
     /// The text of a text node and where each of its glyphs goes.
     pub text: Option<TextLayout<'a>>,
+    /// SingleFace has no shaped cells. Keep its field positions in caller memory.
+    pub plain_cells: &'a [Cell],
     /// The top left of the text's own box, in device pixels from the top left
     /// of the screen.
     pub text_origin: (f32, f32),
@@ -101,11 +103,73 @@ pub struct LayoutNode<'a> {
 }
 
 impl LayoutNode<'_> {
+    pub fn cells(&self) -> &[Cell] {
+        if !self.plain_cells.is_empty() { return self.plain_cells; }
+        self.text.as_ref().map_or(&[], TextLayout::cells)
+    }
+
     /// True when a point of the screen is on this node and not cut off.
     pub fn contains(&self, x: f32, y: f32) -> bool {
         let inside_clip = self.clip.is_none_or(|clip| clip.contains(x, y));
         self.rect.contains(x, y) && inside_clip
     }
+}
+
+/// Recover the plain measurer's line positions from its placed glyphs. It
+/// omits spaces and breaks; probe the advance only where no next pen exists.
+fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let probe = fonts.measure_styled(" x", &node.style, f32::INFINITY, scratch)?;
+    let Some(sample) = probe.glyphs.first() else { return Ok(&[]) };
+    let line = probe.height;
+    let mut cells = ScratchVec::with_capacity(scratch, node.text.chars().count())?;
+    let mut glyphs = laid.glyphs.iter().peekable();
+    let (mut x, mut top) = (0., 0.);
+    let mut chars = node.text.char_indices().peekable();
+    while let Some((start, ch)) = chars.next() {
+        let end = start + ch.len_utf8();
+        let width = match ch {
+            '\n' => 0.,
+            ' ' => sample.x,
+            '\t' => sample.x * 4.,
+            _ => {
+                let Some(glyph) = glyphs.next() else { break };
+                x = glyph.x;
+                top = glyph.baseline - sample.baseline;
+                if let Some(next) = glyphs.peek() && next.baseline == glyph.baseline
+                    && chars.peek().is_some_and(|(_, c)| !c.is_whitespace()) {
+                    next.x - x
+                } else {
+                    fonts.measure_styled(&node.text[start..end], &node.style, f32::INFINITY, scratch)?.width
+                }
+            }
+        };
+        cells.push(scratch, Cell { start, end, top, bottom: top + line, left: x, right: x + width,
+            level: 0, span: 0, glyph_end: laid.glyphs.len() - glyphs.len() })?;
+        x += width;
+        if ch == '\n' { x = 0.; top += line; }
+    }
+    Ok(cells.into_slice())
+}
+
+/// At a soft wrap use the leading edge of the next row. A final newline
+/// leaves an empty row with no cell to supply that edge.
+pub fn field_position(text: &str, cells: &[Cell], line: f32, byte: usize) -> (f32, f32) {
+    if let Some(c) = cells.iter().find(|c| c.start <= byte && byte < c.end) {
+        return (if c.level % 2 == 0 { c.left } else { c.right }, c.top);
+    }
+    let Some(last) = cells.iter().max_by_key(|c| c.end) else { return (0., 0.) };
+    if text.ends_with('\n') { return (0., last.top + line); }
+    (if last.level % 2 == 0 { last.right } else { last.left }, last.top)
+}
+
+/// Pick a row first, then the nearest insertion point on that row.
+pub fn field_hit(text: &str, cells: &[Cell], line: f32, x: f32, top: f32) -> usize {
+    let (end, bottom) = field_position(text, cells, line, text.len());
+    cells.iter().map(|c| (c.start, if c.level % 2 == 0 { c.left } else { c.right }, c.top))
+        .chain([(text.len(), end, bottom)])
+        .min_by(|a, b| (a.2 - top).abs().total_cmp(&(b.2 - top).abs())
+            .then_with(|| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())))
+        .map_or(0, |p| inuit_core::edit::grapheme_boundary(text, p.0))
 }
 
 /// What a node does that a person may not expect.
@@ -222,7 +286,7 @@ pub fn layout_cached<'a>(
     }
     let nodes = scratch.filled(count, LayoutNode {
         rect: Rect::ZERO, clip: None, scroll: 0.0, scroll_max: 0.0,
-        text: None, text_origin: (0.0, 0.0), caret: None,
+        text: None, plain_cells: &[], text_origin: (0.0, 0.0), caret: None,
     })?;
     // A stack measures a child under one pair of constraints and then under
     // another, so each node keeps the last sizes measured for it.
@@ -510,7 +574,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             None => None,
         };
         if let Some(node) = self.nodes.get_mut(at) {
-            *node = LayoutNode { text, ..*old };
+            *node = LayoutNode { text, plain_cells: scratch.put_slice(old.plain_cells)?, ..*old };
         }
         if let Some(entry) = self.memo.get_mut(at) {
             entry.reused = true;
@@ -610,8 +674,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let padding = inset(&style);
         // Text wraps at the room the stack has, even when the text is not
         // stretched to fill it.
-        // An input keeps its text on one line and cuts off what does not fit.
-        let room = if node.kind == Kind::Input { f32::INFINITY } else { limit_width.map_or(f32::INFINITY, |value| (value - padding.horizontal()).max(0.0)) };
+        let room = if node.kind == Kind::Input && !node.multiline {
+            f32::INFINITY
+        } else {
+            let limit = limit_width.unwrap_or(f32::INFINITY);
+            let limit = if node.multiline { clamp(limit, style.min_width, style.max_width) } else { limit };
+            (limit - padding.horizontal()).max(0.0)
+        };
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
             if !self.measuring {
@@ -630,7 +699,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 Some(laid) => laid,
                 None => {
                     #[cfg(not(target_os = "none"))]
-                    let inline = !node.inline.is_empty() || (node.kind == Kind::Input && !node.text.is_ascii());
+                    let inline = !node.inline.is_empty() || node.multiline || (node.kind == Kind::Input && !node.text.is_ascii());
                     #[cfg(target_os = "none")]
                     let inline = false;
                     let laid = if inline {
@@ -657,11 +726,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let w = sized_through(style.width, width, limit_width, laid.width + padding.horizontal());
         let h = sized_through(style.height, height, limit_height, laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();
-        let inner_h = h - padding.vertical();
+        let inner_h = if node.multiline { clamp(h, style.min_height, style.max_height) } else { h } - padding.vertical();
         if laid.width > inner_w + 0.5 && node.kind != Kind::Input {
             self.warn(index, WarningKind::TextWiderThanBox, scratch)?;
         }
-        if laid.height > inner_h + 0.5 {
+        if !node.multiline && laid.height > inner_h + 0.5 {
             self.warn(index, WarningKind::TextTallerThanBox, scratch)?;
         }
         // Text is centred in its box when the box was made taller than the text
@@ -675,15 +744,33 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             Align::Center => extra_x / 2.0,
             Align::End => extra_x,
         };
-        let offset_y = match style.text_align {
-            Align::Center => extra_y / 2.0,
+        let mut offset_y = match style.text_align {
+            Align::Center if !node.multiline => extra_y / 2.0,
             _ => 0.0,
         };
         // The caret of an input keeps the text in view: a text wider than the
         // field is shifted left so that the caret is at the right edge of the
         // field.
         let (mut caret, mut shift) = (None, 0.0f32);
-        if node.kind == Kind::Text && let Some(held) = node.caret
+        let plain_cells = if node.multiline && laid.cells().is_empty() && !self.measuring && !node.text.is_empty() {
+            plain_field(self.text, &node, &laid, scratch)?
+        } else { &[] };
+        if node.multiline && let Some(held) = node.caret {
+            let cells = if plain_cells.is_empty() { laid.cells() } else { plain_cells };
+            let line = laid.height / laid.lines.max(1) as f32;
+            let position = |byte| field_position(node.text, cells, line, byte);
+            let (cx, row) = position(held.selection.caret);
+            let (anchor_x, anchor_row) = position(held.selection.anchor);
+            // Show the entire selection and preedit if they fit. Otherwise keep
+            // the active end visible even for a backward selection.
+            let mut last = row.max(anchor_row);
+            if let Some((start, end)) = held.marked {
+                last = last.max(position(start).1).max(position(end).1);
+            }
+            offset_y = -(last + line - inner_h).max(0.).min(row);
+            let top = y + padding.top + offset_y + row;
+            caret = Some(Caret { x: cx, anchor_x, top, bottom: top + line, marked: None });
+        } else if node.kind == Kind::Text && let Some(held) = node.caret
             && let Some((cx, top, bottom)) = laid.caret_at(held.selection.caret)
         {
             let anchor_x = laid.caret_at(held.selection.anchor).map_or(cx, |a| a.0);
@@ -708,6 +795,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         if let Some(entry) = self.nodes.get_mut(index as usize) {
             entry.text = Some(laid);
+            entry.plain_cells = plain_cells;
             entry.text_origin = (x + padding.left + offset_x - shift, y + padding.top + offset_y);
             entry.caret = caret.map(|caret| Caret {
                 x: x + padding.left + offset_x + caret.x,

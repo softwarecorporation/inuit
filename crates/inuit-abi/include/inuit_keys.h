@@ -15,7 +15,9 @@ enum {
 };
 
 /* logical is a keyboard-page HID name (Tab 43, Space 44, Escape 41, etc.)
-   or a Unicode scalar. Only the indicated bytes of buffer are committed. */
+   or a Unicode scalar. Only the indicated bytes of buffer are committed.
+   caret and anchor are UTF-8 byte offsets. Edits use extended graphemes;
+   Left and Right follow the field's first strong direction (default LTR). */
 typedef struct KeyRequest {
     uint32_t size, version, phase, usage_page, usage, kind, logical, modifiers;
     uint32_t commit_offset, commit_len;
@@ -27,8 +29,17 @@ typedef struct KeyRequest {
     uint32_t out_len;
 } KeyRequest;
 
+/* For a textarea pass &request.key, size = sizeof(MultilineKeyRequest),
+   version = 2. Up/Down measure the bound screen using its exclusive scratch. */
+typedef struct MultilineKeyRequest {
+    KeyRequest key;
+    const struct RenderRequest *screen;
+} MultilineKeyRequest;
+enum { INUIT_MULTILINE_VERSION = 2, INUIT_MOVE_UP = 9, INUIT_MOVE_DOWN = 10 };
+
 /* Feed capture back on success. Read out only for EDIT; op is an inuit_edit
-   operation. line holds line_len UTF-8 bytes without a newline or NUL. */
+   operation in logical order. line holds line_len UTF-8 bytes without a
+   newline or NUL. */
 typedef struct KeyReport {
     uint32_t size, version, code, handled, effect, suppress_text, capture;
     uint32_t op, needed, caret, anchor, line_len;

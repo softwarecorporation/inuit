@@ -397,6 +397,19 @@ fn an_input_places_its_caret_after_a_character_and_keeps_it_in_view() {
 }
 
 #[test]
+fn a_plain_textarea_wraps_and_scrolls_to_the_empty_last_row() {
+    let ir = r#"{"version":7,"root":[{"kind":"input","bind":"notes","multiline":true,"style":{"width":90,"height":60,"fontSize":16}}]}"#;
+    let (_, layout) = laid(ir, r##"{"notes":"one two three four five six\n","inuit":{"fields":{"#0":{"caret":28}}}}"##, 90., 60.);
+    let field = layout.nodes[1];
+    let text = field.text.unwrap();
+    assert!(text.lines >= 4 && text.width <= 66.01);
+    let caret = field.caret.unwrap();
+    assert!(field.text_origin.1 < 0.);
+    assert!((caret.x - 12.).abs() < 0.01 && (caret.bottom - 52.).abs() < 0.01, "{caret:?}");
+    assert!((caret.bottom - caret.top - text.height / text.lines as f32).abs() < 0.01);
+}
+
+#[test]
 fn a_child_that_grows_fills_the_room_a_later_child_leaves() {
     use inuit_core::tree::Kind;
     // The approval row of Rover's bar: a button that grows, with a spacer

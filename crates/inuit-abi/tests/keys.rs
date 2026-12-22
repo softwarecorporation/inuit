@@ -156,6 +156,69 @@ fn capture_is_one_down_in_the_same_field() {
 }
 
 #[test]
+fn visual_arrows_select_whole_graphemes_but_backspace_stays_logical() {
+    for (text, start, end, right_to_left) in [
+        ("e\u{301}x", 0, 3, false),
+        ("👍🏽x", 0, 8, false),
+        ("🇨🇦x", 0, 8, false),
+        ("👨‍👩‍👧‍👦x", 0, 25, false),
+        (" بِت", 1, 5, true),
+        ("1שׁת", 1, 5, true),
+    ] {
+        let mut out = [0; 32];
+        let (forward, backward) = if right_to_left { (80, 79) } else { (79, 80) };
+        let mut press = |usage, mods, caret, anchor| {
+            let mut e = event(usage, None, mods);
+            e.text = text.as_ptr();
+            e.text_len = text.len() as u32;
+            e.out = out.as_mut_ptr();
+            e.out_len = out.len() as u32;
+            e.caret = caret;
+            e.anchor = anchor;
+            send(&e, OK)
+        };
+        let r = press(forward, 2, start, start);
+        assert_eq!((r.op, r.caret, r.anchor), (edit::MOVE_FORWARD, end, start), "{text}");
+        let r = press(backward, 0, end, end);
+        assert_eq!((r.op, r.caret, r.anchor), (edit::MOVE_BACKWARD, start, start), "{text}");
+        let r = press(79, 8, start, start);
+        assert_eq!((r.op, r.caret), (edit::MOVE_TO_END, text.len() as u32), "{text}");
+        let r = press(42, 0, end, end);
+        assert_eq!((r.caret, r.anchor), (start, start), "{text}");
+        let expected = format!("{}{}", &text[..start as usize], &text[end as usize..]);
+        assert_eq!(&out[..r.needed as usize], expected.as_bytes(), "{text}");
+    }
+}
+
+#[test]
+fn multiline_keys_use_rows_from_the_guest_screen() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"notes","multiline":true}]}"#;
+    let data = br#"{"notes":"abc\nabc"}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut scratch = vec![0; 256 * 1024];
+    let screen = RenderRequest {
+        view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: data.as_ptr(), context_len: data.len() as u32,
+        width: 240., height: 100., scale: 1., font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+        scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32, pixels: std::ptr::null_mut(), stride: 0,
+    };
+    for (usage, at, caret, anchor, expected) in [(82, 6, 2, 6, "abc\nabc"), (81, 2, 6, 2, "abc\nabc"), (40, 2, 3, 3, "ab\nc\nabc")] {
+        let mut output = [0; 8];
+        let e = MultilineKeyRequest { screen: &screen, key: KeyRequest {
+            version: 2, size: size_of::<MultilineKeyRequest>() as u32, focused: 1,
+            text: b"abc\nabc".as_ptr(), text_len: 7, caret: at, anchor: at,
+            out: output.as_mut_ptr(), out_len: 8, ..event(usage, None, 2)
+        }};
+        let mut report = MaybeUninit::uninit();
+        // SAFETY: pass the whole v2 allocation through its prefix. All buffers are disjoint.
+        let result = unsafe { inuit_key((&raw const e).cast(), report.as_mut_ptr()) };
+        assert_eq!(result, OK);
+        let r = unsafe { report.assume_init() };
+        assert_eq!((r.caret, r.anchor, r.line_len, r.effect), (caret, anchor, 0, 2));
+        assert_eq!(&output[..r.needed as usize], expected.as_bytes());
+    }
+}
+
+#[test]
 fn shift_left_and_altgr_replace_a_scalar() {
     let mut out = [0; 12];
     let mut e = event(80, None, 2);
