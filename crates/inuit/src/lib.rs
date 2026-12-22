@@ -1841,7 +1841,7 @@ mod live {
             let capture = self.handle.0.borrow().capture.clone();
             let mut events = focus.iter().chain(input).enumerate().peekable();
             let mut hovered = false;
-            loop {
+            'frame: loop {
                 let context = self.frame_context(refocus.is_none())?;
                 let frame = match self.host.make_frame(&self.ir, &context, width, height, scale, false, self.retained.as_mut()) {
                     Ok(frame) => frame,
@@ -1919,8 +1919,11 @@ mod live {
                     if node.is_pressable() {
                         (self.event)(&event_line(node).to_string());
                     }
-                    self.fields.bind(&mut self.context);
-                    changed |= self.fields.tap(&frame, Some(node));
+                    self.fields.bind_confirmed(&mut self.context);
+                    // A queued activation must not read the previous editor's preview.
+                    if self.fields.tap(&frame, Some(node)) {
+                        continue 'frame;
+                    }
                 }
                 self.fields.reflow(&frame);
                 while let Some((position, input)) = events.next() {
@@ -1957,7 +1960,7 @@ mod live {
                             if matches!(input, Input::Tap(..)) {
                                 (self.event)(&tap_line(&frame, *x, *y, Value::Null).to_string());
                             }
-                            self.fields.bind(&mut self.context);
+                            self.fields.bind_confirmed(&mut self.context);
                             let mut change = None;
                             changed |= self.fields.focus_reporting(&frame, *x, *y, &mut change);
                             if let Some(change) = change {
@@ -1965,7 +1968,7 @@ mod live {
                             }
                         }
                         Input::Key(key @ (Key::Tab | Key::BackTab)) => {
-                            self.fields.bind(&mut self.context);
+                            self.fields.bind_confirmed(&mut self.context);
                             if let Some((index, line)) = self.fields.advance(&frame, *key == Key::BackTab)? {
                                 self.pointer.reveal_focus(&frame, scale, index, self.fields.keyboard_focus());
                                 (self.event)(&line.to_string());
@@ -2002,8 +2005,8 @@ mod live {
                     if changed && self.fields.multiline() && matches!(events.peek(), Some((_, Input::Key(Key::Up | Key::Down)))) {
                         break;
                     }
-                    // A click after a wheel event must hit the newly visible row.
-                    if changed && matches!(events.peek(), Some((_, Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..)))) {
+                    // Hit testing and focus traversal need current rows and field values.
+                    if changed && matches!(events.peek(), Some((_, Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..) | Input::Key(Key::Tab | Key::BackTab)))) {
                         break;
                     }
                 }

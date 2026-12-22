@@ -362,6 +362,11 @@ bytes before parsing, and queues a changed object for the next frame. The
 view checks `Frames::needs_frame` even when no input arrived. Callbacks can
 therefore update data without borrowing the renderer during drawing. A host
 that echoes a field's confirmed text keeps its selection and composition.
+The preview belongs to the drawn frame. On blur, Tab or activation of another
+editor, only confirmed text goes back into the binding. A second editor of
+that binding starts from the confirmed value even if the frame still shows
+the preview. [Composition tests](../../crates/inuit/tests/composition_tap.rs)
+cover these transitions and commits arriving before or after blur.
 The callback and headless script share the change, tap and command lines.
 
 ### What a live screen keeps

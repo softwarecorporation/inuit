@@ -929,7 +929,9 @@ that typing prints. A selection that stays inside the text an input method is
 composing keeps the composition; one outside it ends the composition.
 When confirmation joins characters into one grapheme, a lone caret moves
 past it and a selection expands to include the whole grapheme.
-A tap outside the marked range confirms the text once, just as a keyboard selection does.
+A tap in the same field outside the marked range confirms the text once,
+just as a keyboard selection does. Leaving the field instead cancels the
+preview and restores the last confirmed text without sending a change.
 In mixed writing the underline follows each visual run of the marked text.
 
 A screen applies the inputs it is given when it draws a frame, so a view that

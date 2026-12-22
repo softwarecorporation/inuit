@@ -297,7 +297,12 @@ impl Fields {
                 if self.focused_path() == Some(input.path) {
                     return false;
                 }
-                let text = value(frame, input).to_owned();
+                // Another input with the same binding also shows the preview
+                // in this frame. Start its editor from the last confirmation.
+                let text = match &self.focused {
+                    Some(old) if old.bind == input.bind => old.confirmed.clone(),
+                    _ => value(frame, input).to_owned(),
+                };
                 self.focused = Some(Focused {
                     key: input.key.to_string(),
                     path: input.path.to_string(),
@@ -556,6 +561,13 @@ impl Fields {
             anchor: units(&focused.text, focused.selection.anchor),
             marked: focused.marked.map(|(start, end)| (units(&focused.text, start), units(&focused.text, end))),
         })
+    }
+
+    /// Keep only confirmed edits in the application data across focus changes.
+    pub(crate) fn bind_confirmed(&self, context: &mut Value) {
+        if let Some(field) = &self.focused {
+            set_path(context, &field.bind, Value::String(field.confirmed.clone()));
+        }
     }
 
     /// Writes the state of the focused field into the context that binds the
