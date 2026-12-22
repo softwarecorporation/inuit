@@ -1,0 +1,328 @@
+//! Crepus JSX rejects spreads and has no module grammar. Keep source offsets
+//! through expansion, including expressions in a branch with no current rows.
+use super::*;
+
+struct Reader<'a> {
+    source: &'a str,
+    rest: &'a str,
+}
+
+impl<'a> Reader<'a> {
+    fn pos(&self) -> usize {
+        self.source.len() - self.rest.len()
+    }
+
+    fn space(&mut self) {
+        self.rest = self.rest.trim_start();
+    }
+
+    fn eat(&mut self, token: &str) -> bool {
+        self.space();
+        if let Some(rest) = self.rest.strip_prefix(token) {
+            self.rest = rest;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn need(&mut self, token: &str) -> Result<()> {
+        if self.eat(token) {
+            Ok(())
+        } else {
+            Err(self.unexpected(token))
+        }
+    }
+
+    fn unexpected(&self, expected: &str) -> LowerError {
+        let line = self.rest.lines().next().unwrap_or("end of file");
+        error(
+            self.source,
+            self.pos(),
+            format!(
+                "{} (expected {expected})",
+                line.chars().take(64).collect::<String>()
+            ),
+        )
+    }
+
+    fn name(&mut self) -> Result<&'a str> {
+        self.space();
+        let end = self
+            .rest
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(self.rest.len());
+        if end == 0 || self.rest.as_bytes()[0].is_ascii_digit() {
+            return Err(self.unexpected("identifier"));
+        }
+        let (name, rest) = self.rest.split_at(end);
+        self.rest = rest;
+        Ok(name)
+    }
+
+    fn path(&mut self) -> Result<&'a str> {
+        self.space();
+        let start = self.rest;
+        self.name()?;
+        while self.rest.starts_with('.') {
+            self.rest = &self.rest[1..];
+            if self.rest.starts_with(char::is_whitespace) {
+                return Err(self.unexpected("property"));
+            }
+            self.name()?;
+        }
+        Ok(&start[..start.len() - self.rest.len()])
+    }
+
+    fn quoted(&mut self) -> Result<Value> {
+        self.space();
+        let Some(q @ ('\'' | '"')) = self.rest.chars().next() else {
+            return Err(self.unexpected("string"));
+        };
+        let Some(end) = self.rest[1..].find(q) else {
+            return Err(self.unexpected("closing quote"));
+        };
+        let text = &self.rest[1..=end];
+        if text.contains(['\\', '\n', '&']) {
+            return Err(self.unexpected("plain string without escapes or entities"));
+        }
+        self.rest = &self.rest[end + 2..];
+        Ok(Value::String(text.into()))
+    }
+
+    fn expr(&mut self, depth: usize) -> Result<Expr<'a>> {
+        self.space();
+        if depth > LIMIT {
+            return Err(self.unexpected("shallower expression"));
+        }
+        let at = self.pos();
+        if self.eat("{") {
+            let mut fields = vec![];
+            while !self.eat("}") {
+                let name = if self.eat("...") {
+                    None
+                } else {
+                    let name = self.name()?;
+                    self.need(":")?;
+                    Some(name)
+                };
+                fields.push((name, self.expr(depth + 1)?));
+                if !self.eat(",") {
+                    self.need("}")?;
+                    break;
+                }
+            }
+            return Ok(Expr::Object(at, fields));
+        }
+        if self.rest.starts_with(['\'', '"']) {
+            return Ok(Expr::Literal(self.quoted()?));
+        }
+        if self.rest.starts_with(|c: char| c.is_ascii_digit()) {
+            let end = self
+                .rest
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(self.rest.len());
+            let n =
+                serde_json::from_str(&self.rest[..end]).map_err(|_| self.unexpected("number"))?;
+            self.rest = &self.rest[end..];
+            return Ok(Expr::Literal(n));
+        }
+        let path = self.path()?;
+        self.space();
+        if self.rest.starts_with('(') {
+            return Err(error(self.source, at, format!("call to {path}")));
+        }
+        Ok(match path {
+            "true" => Expr::Literal(Value::Bool(true)),
+            "false" => Expr::Literal(Value::Bool(false)),
+            "null" => Expr::Literal(Value::Null),
+            _ => Expr::Path(at, path),
+        })
+    }
+
+    fn child(&mut self, depth: usize) -> Result<Child<'a>> {
+        self.space();
+        let at = self.pos();
+        let path = self.path()?;
+        let child = if let Some(list) = path.strip_suffix(".map").filter(|_| self.eat("(")) {
+            let parens = self.eat("(");
+            let item = self.name()?;
+            if parens {
+                self.need(")")?;
+            }
+            self.need("=>")?;
+            let body = self.jsx(depth)?;
+            self.need(")")?;
+            if !body.props.iter().any(|(k, _)| *k == Some("key")) {
+                return Err(error(self.source, body.at, "map requires an explicit key"));
+            }
+            Child::Map(at, list, item, body)
+        } else if self.eat("&&") {
+            Child::If(at, path, self.jsx(depth)?)
+        } else {
+            if self.rest.starts_with('(') {
+                return Err(error(self.source, at, format!("call to {path}")));
+            }
+            Child::Binding(at, path)
+        };
+        self.need("}")?;
+        Ok(child)
+    }
+
+    fn jsx(&mut self, depth: usize) -> Result<Jsx<'a>> {
+        if depth > LIMIT {
+            return Err(self.unexpected("shallower JSX"));
+        }
+        let parens = self.eat("(");
+        let at = self.pos();
+        self.need("<")?;
+        let tag = if self.rest.starts_with('>') {
+            ""
+        } else {
+            self.name()?
+        };
+        let mut props = vec![];
+        while !self.eat(">") {
+            if self.eat("/>") {
+                if parens {
+                    self.need(")")?;
+                }
+                return Ok(Jsx {
+                    at,
+                    tag,
+                    props,
+                    children: vec![],
+                });
+            }
+            if self.eat("{") {
+                self.need("...")?;
+                props.push((None, self.expr(0)?));
+                self.need("}")?;
+            } else {
+                let name = self.name()?;
+                self.need("=")?;
+                let value = if self.eat("{") {
+                    let expr = self.expr(0)?;
+                    self.need("}")?;
+                    expr
+                } else {
+                    Expr::Literal(self.quoted()?)
+                };
+                props.push((Some(name), value));
+            }
+        }
+        let mut children = vec![];
+        while !self.rest.starts_with("</") {
+            if self.rest.starts_with('<') {
+                children.push(Child::Element(self.jsx(depth + 1)?));
+            } else if self.rest.starts_with('{') {
+                self.rest = &self.rest[1..];
+                children.push(self.child(depth + 1)?);
+            } else {
+                let Some(end) = self.rest.find(['<', '{']) else {
+                    return Err(self.unexpected("closing tag"));
+                };
+                let text = &self.rest[..end];
+                if text.contains(['&', '}', '>']) {
+                    return Err(self.unexpected("plain JSX text"));
+                }
+                self.rest = &self.rest[end..];
+                let text = if text.contains('\n') {
+                    text.lines()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                } else {
+                    text.to_owned()
+                };
+                if !text.is_empty() {
+                    children.push(Child::Text(text));
+                }
+            }
+        }
+        self.need("</")?;
+        self.need(tag)?;
+        self.need(">")?;
+        if parens {
+            self.need(")")?;
+        }
+        Ok(Jsx {
+            at,
+            tag,
+            props,
+            children,
+        })
+    }
+}
+
+impl<'a> ReactScreen<'a> {
+    /// Read one module. No code from the module is executed.
+    pub fn parse(source: &'a str) -> Result<Self> {
+        let mut r = Reader {
+            source,
+            rest: source,
+        };
+        let mut components = HashMap::new();
+        let mut entry = None;
+        r.space();
+        while !r.rest.is_empty() {
+            let at = r.pos();
+            let default = r.eat("export");
+            if default {
+                r.need("default")?;
+            }
+            r.need("function")?;
+            let name = r.name()?;
+            if !name.starts_with(|c: char| c.is_ascii_uppercase()) || components.contains_key(name)
+            {
+                return Err(error(
+                    source,
+                    at,
+                    format!("invalid or duplicate component {name}"),
+                ));
+            }
+            if default && entry.replace(name).is_some() {
+                return Err(error(source, at, "multiple default exports"));
+            }
+            r.need("(")?;
+            let params = if r.eat("{") {
+                let mut names = vec![];
+                while !r.eat("}") {
+                    names.push(r.name()?);
+                    if !r.eat(",") {
+                        r.need("}")?;
+                        break;
+                    }
+                }
+                Params::Fields(names)
+            } else if r.rest.starts_with(')') {
+                Params::Fields(vec![])
+            } else {
+                Params::All(r.name()?)
+            };
+            r.need(")")?;
+            r.need("{")?;
+            r.need("return")?;
+            if r.rest
+                .split(['(', '<'])
+                .next()
+                .unwrap_or_default()
+                .contains('\n')
+            {
+                return Err(r.unexpected("JSX on return line"));
+            }
+            let body = r.jsx(0)?;
+            r.eat(";");
+            r.need("}")?;
+            r.eat(";");
+            components.insert(name, (params, body));
+        }
+        let entry = entry.ok_or_else(|| error(source, 0, "missing export default function"))?;
+        Ok(Self {
+            source,
+            components,
+            entry,
+        })
+    }
+}
