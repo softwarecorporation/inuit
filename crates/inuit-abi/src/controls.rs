@@ -158,9 +158,11 @@ fn export(
         let name_offset = scratch.used() as u32 - out.text_offset;
         write_name(screen, id, node, scratch)?;
         let action_offset = scratch.used() as u32 - out.text_offset;
-        scratch.put_str(node.event)?;
+        let disabled = node.disabled || boxed(screen, node.parent);
+        let action = if disabled { "" } else { node.event };
+        scratch.put_str(action)?;
         let flags = (id == focused) as u32
-            | ((node.disabled || boxed(screen, node.parent)) as u32) << 1
+            | (disabled as u32) << 1
             | (node.pressed as u32) << 2
             | (rect.is_some() as u32) << 3;
         let Rect { x, y, w, h } = rect.unwrap_or(Rect::ZERO);
@@ -180,7 +182,7 @@ fn export(
             w,
             h,
             action_offset,
-            action_len: node.event.len() as u32,
+            action_len: action.len() as u32,
         };
     }
     out.records = count as u32;
