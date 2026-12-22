@@ -111,6 +111,12 @@ Metal bounds fragments by the transformed quad; Vulkan can reuse the local
 point across draws until the mapping changes. No second transformed image
 or new mandatory scratch is needed.
 
+Metal uses a [simpler fragment shader](../benchmarks/renderers.md#metal-spends-less-time-on-ordinary-draws)
+for root draws when the validated scene has no effect or clip table. Those
+draws have no transform, but still apply rectangular clips, rounded corners
+and borders. A group renders into a layer with the general shader and uses
+the composite pipeline to return to its parent.
+
 The [release measurement](../../crates/inuit-gpu/tests/transform_cost.rs)
 alternates the same 160 × 140 card at 0° and 12°, keeping its scaled child
 in both. The upright parent needs no isolated layer. After ten warmups per

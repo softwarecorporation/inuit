@@ -207,26 +207,21 @@ fragment float4 inuit_box(float4 position [[position]],
     return float4((sum + radius) / (2u * radius + 1u)) / 255.0;
 }
 
-fragment float4 inuit_fragment(
-    VertexOut in [[stage_in]],
-    const device Clip* clips [[buffer(2)]],
-    constant Mapping& mapping [[buffer(3)]],
-    texture2d<float> masks [[texture(0)]],
-    texture2d<float> pictures [[texture(1)]],
-    sampler nearest [[sampler(0)]]
-) {
+template<bool plain>
+inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& mapping,
+                    texture2d<float> masks, texture2d<float> pictures, sampler nearest) {
     float2 pixel = mapping.transformed != 0u ? mapped(mapping.toLocal, in.position.xy) : in.position.xy;
     if (pixel.x < in.clip.x || pixel.y < in.clip.y ||
         pixel.x >= in.clip.x + in.clip.z || pixel.y >= in.clip.y + in.clip.w ||
-        !insideClips(pixel, in.clipIndex, clips)) {
+        (!plain && !insideClips(pixel, in.clipIndex, clips))) {
         discard_fragment();
     }
-    if (in.op == 7u) {
+    if (!plain && in.op == 7u) {
         // The begin quad composites the finished layer. Its RGB is already
         // premultiplied, so opacity scales all four channels exactly once.
         return pictures.read(uint2(in.position.xy)) * in.border;
     }
-    if (in.kind == 2u) {
+    if (!plain && in.kind == 2u) {
         float blur = in.segment.z;
         float4 rect = float4(in.rect.xy + blur, in.rect.zw - 2.0 * blur);
         float2 edge = rounded(pixel, rect, in.detail, mapping);
@@ -239,7 +234,7 @@ fragment float4 inuit_fragment(
         return float4(colour.rgb, colour.a * strength);
     }
     if (in.op == 1u || in.op == 4u) {
-        float4 fill_colour = in.op == 4u ? gradient(pixel - in.rect.xy, in.segment, in.colours, in.kind) : rgba(in.color);
+        float4 fill_colour = !plain && in.op == 4u ? gradient(pixel - in.rect.xy, in.segment, in.colours, in.kind) : rgba(in.color);
         float2 edge = rounded(pixel, in.rect, in.detail, mapping);
         float fill = coverage_of(edge.x / edge.y);
         if (in.border <= 0.0) {
@@ -266,4 +261,22 @@ fragment float4 inuit_fragment(
     float4 colour = pictures.sample(nearest, (floor(in.detail.xy + within) + 0.5) / size);
     float2 edge = rounded(pixel, in.rect, float4(in.border), mapping);
     return float4(colour.rgb, colour.a * coverage_of(edge.x / edge.y));
+}
+
+fragment float4 inuit_fragment(VertexOut in [[stage_in]],
+                               const device Clip* clips [[buffer(2)]],
+                               constant Mapping& mapping [[buffer(3)]],
+                               texture2d<float> masks [[texture(0)]],
+                               texture2d<float> pictures [[texture(1)]],
+                               sampler nearest [[sampler(0)]]) {
+    return paint<false>(in, clips, mapping, masks, pictures, nearest);
+}
+
+constant Mapping identity = {};
+
+fragment float4 inuit_plain(VertexOut in [[stage_in]],
+                           texture2d<float> masks [[texture(0)]],
+                           texture2d<float> pictures [[texture(1)]],
+                           sampler nearest [[sampler(0)]]) {
+    return paint<true>(in, nullptr, identity, masks, pictures, nearest);
 }

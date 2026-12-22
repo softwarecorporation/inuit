@@ -398,8 +398,8 @@ measures that frame and describes how to keep the pixels of unchanged rows.
 and by Rune on the same Mac at `070a27a`, under a load average of 47 to 51.
 At its shortest, a steady frame cost the processor 126 µs in Inuit, 263 µs in
 GPUI and 100 µs in Rune; after one row changed, 88 µs in Inuit, 360 µs in
-GPUI and 235 µs in Rune; and the graphics processor took 166 µs for Inuit,
-244 µs for GPUI and 331 µs for Rune. A steady frame cost Inuit 96 µs before
+GPUI and 235 µs in Rune. Median GPU times were 167 µs for Inuit, 244 µs for
+GPUI and 334 µs for Rune. A steady frame cost Inuit 96 µs before
 the shaping of the scripts of the world and the helpers through Inauguration
 came in, and 322 µs before a host kept the shaping and the lines of its texts.
 Inuit had the changes above when it was measured. [Benchmarks of Inuit against
@@ -407,6 +407,11 @@ GPUI and Rune](docs/benchmarks/renderers.md) gives every measure, says how
 each number was taken and under what load, shows the same screen made heavier,
 measures a gradient, a shadow and a rounded clip beside Rune, and says how the
 three pictures differ.
+
+On `9364512`, [specializing the Metal shader](docs/benchmarks/renderers.md#metal-spends-less-time-on-ordinary-draws)
+cut the companion's median GPU time from 185 to 154 µs in alternating runs.
+At 320 rows it fell from 318 to 240 µs, but CPU work still dominates that frame.
+
 ![Time of a frame of the companion screen in Inuit, GPUI and Rune](docs/benchmarks/renderers.svg)
 
 To measure again and add a revision to the history:

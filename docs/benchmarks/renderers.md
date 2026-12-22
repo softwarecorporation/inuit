@@ -18,7 +18,7 @@ measured.
 | Measure | Inuit | GPUI 0.2.2 | Rune |
 | --- | ---: | ---: | ---: |
 | A steady frame: the processor's time | 126 / 205 µs | 263 / 316 µs | 100 / 262 µs |
-| A steady frame: the graphics processor's time | 166 / 167 µs | 244 / 244 µs | 331 / 334 µs |
+| A steady frame: the graphics processor's time | 166 / 167 µs | 53 / 244 µs | 331 / 334 µs |
 | A frame after one row changed: the processor's time | 88 / 170 µs | 360 / 425 µs | 235 / 429 µs |
 | A frame after one row changed: the graphics processor's time | 165 / 167 µs | 242 / 244 µs | 331 / 333 µs |
 | The first frame: the processor's time | 29.3 / 36.8 ms | 96.7 / 99.8 ms | 38.9 / 41.5 ms |
@@ -35,12 +35,10 @@ Three things to read the table by:
   same data again: that costs 65 / 131 µs. Only Inuit's program makes such a
   frame; Rune is asked for a steady frame the way a program asks Rune for one.
 - **Some frames read a shorter time of the graphics processor.** Of GPUI's
-  600 steady frames 16 read under 120 µs, and the shortest of them 53 µs, which
-  is not the time of a frame: its median of 244 µs is. Every steady frame of
-  Inuit read about 166 µs and every steady frame of Rune about 331 µs.
+  600 steady frames 16 read under 120 µs. The shortest was 53 µs and the
+  median was 244 µs. We did not establish why those 16 readings were low.
 
-Under a heavier load the shortest times were within a few percent of these and
-the medians were shorter or longer by turns. With the load average between 164
+Under a heavier load, with the load average between 164
 and 174 for Inuit, between 65 and 79 for GPUI and between 65 and 89 for Rune,
 five runs of each gave:
 
@@ -53,6 +51,42 @@ five runs of each gave:
 | The first frame: the processor's time | 38.2 ms | 82.8 ms | 34.0 ms |
 | The first frame: the graphics processor's time | 478 µs | 583 µs | 1079 µs |
 
+## Metal spends less time on ordinary draws
+
+On `9364512` the companion's five cards and page alone took 159 µs on the
+GPU, compared with 20 µs for the page alone. The general fragment shader
+handles transforms, shadows, gradients and chains of rounded clips even
+though this page uses none. Specializing that shader for root draws with
+no effect table brought the cards and page to 132 µs. Layers and scenes
+with a table still use the general shader.
+
+The comparison below alternates two release builds of that revision, with
+and without the specialization, on the same M5 Pro. The one-minute load
+average was 9.0 to 9.6. Each cell gives the median and range of five run
+medians in µs, 120 steady frames per run. Metal command buffer timestamps
+exclude the CPU's work and the wait for completion.
+
+| Screen | Records | GPU before | GPU after |
+| --- | ---: | ---: | ---: |
+| Companion | 253 | 185.4 (185.3–185.5) | 154.4 (154.3–154.5) |
+| 20 rows | 377 | 314.8 (314.6–315.1) | 237.0 (236.4–237.1) |
+| 80 rows | 377 | 314.7 (314.5–315.3) | 237.0 (236.4–237.1) |
+| 320 rows | 377 | 317.9 (317.5–318.4) | 239.7 (239.6–240.2) |
+| 600 characters | 693 | 217.2 (216.9–217.5) | 173.0 (172.8–173.4) |
+| 6000 characters | 5006 | 246.9 (246.7–247.6) | 193.8 (193.7–194.3) |
+
+After a row changed, the companion took 184.6 (184.5–185.0) µs on the GPU
+before and 153.8 (153.7–154.0) µs after. All six screens produced identical
+PNGs before and after, both steady and edited. The [Metal parity test](../../crates/inuit-gpu/tests/parity.rs)
+also draws the same scenes with both shaders and compares every byte.
+
+From ready data through the wait for Metal, the steady companion fell from
+422 (415–438) to 387 (383–410) µs. First frames overlapped at 20.4 (18.9–22.6)
+and 21.3 (18.1–23.3) ms. So did complete 320-row frames at 2.73 (2.53–2.94)
+and 2.67 (2.52–2.91) ms. The processor still visits rows outside the viewport.
+These runs isolate the shader change, not the differences between historical
+revisions or machines under different loads.
+
 ## What moved since the last measurement, and why
 
 The last measurement was made after three changes to Inuit, on a revision that
@@ -64,7 +98,7 @@ Rune were run again, so their smallest numbers moved only as the Mac did.
 | A steady frame: the processor's time | 96 µs | 126 µs | 244 µs | 263 µs | 96 µs | 100 µs |
 | A frame after one row changed: the processor's time | 66 µs | 88 µs | 347 µs | 360 µs | 158 µs | 235 µs |
 | The first frame: the processor's time | 38.9 ms | 29.3 ms | 81.6 ms | 96.7 ms | 30.9 ms | 38.9 ms |
-| A steady frame: the graphics processor's time | 139 µs | 166 µs | 244 µs | 244 µs | 333 µs | 331 µs |
+| A steady frame: the graphics processor's time | 139 µs | 166 µs | 244 µs | 53 µs | 333 µs | 331 µs |
 
 - **A steady frame of Inuit costs 30 µs more.** Four changes are in it. The
   layout now shapes the scripts of the world, which made a steady frame of the
@@ -78,8 +112,8 @@ Rune were run again, so their smallest numbers moved only as the Mac did.
   through Inauguration. The second wave below brought the steady frame from
   322 µs to 126 µs.
 - **The time of the graphics processor rose from 139 to 166 µs for Inuit.**
-  The screen and the records are the same as before, so the change is in the
-  backend of Metal or in the shaders it draws with; I have not found which.
+  The later controlled comparison above isolates the cost of the general
+  shader on `9364512`. It cannot attribute the entire historical difference.
 - **A frame after one row changed costs 22 µs more in Inuit.** That frame
   measures only the row that changed, so the second wave does not shorten it.
   The helpers of the layout and the painters are in it, as in a steady frame.
@@ -206,17 +240,16 @@ the graphics processor.
 
 | Workload | Inuit | GPUI 0.2.2 | Rune |
 | --- | ---: | ---: | ---: |
-| 5 rows | 126, 166 | 263, 244 | 100, 331 |
+| 5 rows | 126, 166 | 263, 53 | 100, 331 |
 | 20 rows | 319, 271 | 495, 314 | 160, 429 |
 | 80 rows | 1024, 271 | 1198, 314 | 280, 428 |
 | 320 rows | 3632, 274 | 4306, 314 | 617, 429 |
-| A paragraph of 600 characters | 136, 191 | 353, 278 | 177, 330 |
-| A paragraph of 6000 characters | 319, 218 | 438, 278 | 285, 333 |
+| A paragraph of 600 characters | 136, 191 | 353, 58 | 177, 330 |
+| A paragraph of 6000 characters | 319, 218 | 438, 88 | 285, 333 |
 
 The load average was between 176 and 204 for Inuit, between 202 and 230 for
-GPUI and between 208 and 224 for Rune. The graphics processor's time of GPUI on
-the two paragraphs is its median: its shortest readings, 58 and 88 µs, are not
-the time of a frame.
+GPUI and between 208 and 224 for Rune. GPUI's median GPU time was 278 µs on
+both paragraphs, well above its shortest readings of 58 and 88 µs.
 
 - **All three leave out what lies beyond the screen.** Their time on the
   graphics processor barely moves from 20 rows to 320. Inuit writes the same 377
@@ -224,15 +257,10 @@ the time of a frame.
   377 records.
 - **A row still costs Inuit far more than it costs Rune.** From 20 to 320 rows a
   frame costs 11.0 µs more per row in Inuit, 12.7 in GPUI and 1.5 in Rune. Before
-  the second wave a row cost Inuit 49 µs. What is left is the switch: the
-  helpers of the layout run through Inauguration, and a row costs about 4 µs
-  more than on the revision before it. Timed one by one through Inauguration and
-  through the Rust, counting the gaps between children costs 96 ns against 0.3,
-  reading the classes of a stack for its gaps 513 ns against 4 with two classes,
-  and finding the limit of a constraint 17 ns against 0.4. The first and the
-  second turn a number from one form to another in the code of Inauguration.
-  Reading every row again is the other part.
-- **A long paragraph no longer costs Inuit more than Rune.** A paragraph of
+  the second wave a row cost Inuit 49 µs. Inuit still reads and lays out every
+  row. This comparison does not separate that work from the cost of calling
+  the layout helpers through Inauguration.
+- **The gap on long paragraphs narrowed.** A paragraph of
   6000 characters takes 319 µs in Inuit and 285 in Rune, where it took 498 µs
   in Inuit and 223 in Rune before the second wave. Inuit measures every text of
   a frame twice, once at the width of its column and once at its own width, and

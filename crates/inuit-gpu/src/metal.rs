@@ -51,6 +51,7 @@ pub struct Renderer {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    plain: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     composite: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     blur: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -150,6 +151,11 @@ impl Renderer {
         let pipeline = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the drawing pipeline could not be made: {}", message(&error)))?;
+        let plain = library.newFunctionWithName(&NSString::from_str("inuit_plain")).ok_or("missing plain fragment function")?;
+        descriptor.setFragmentFunction(Some(&plain));
+        let plain = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|error| format!("the plain pipeline could not be made: {}", message(&error)))?;
+        descriptor.setFragmentFunction(Some(&fragment));
         // Only the intermediate layer needs real coverage in its fourth byte.
         attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
         let layer = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
@@ -173,7 +179,7 @@ impl Renderer {
         sampler.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
         sampler.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
         let sampler = device.newSamplerStateWithDescriptor(&sampler).ok_or("Metal made no sampler")?;
-        Ok(Self { device, queue, pipeline, layer, composite, blur, sampler, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
+        Ok(Self { device, queue, pipeline, plain, layer, composite, blur, sampler, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
     }
 
     /// Draws a screen and gives its picture.
@@ -395,6 +401,9 @@ impl Renderer {
     #[allow(clippy::too_many_arguments)]
     fn encode_records(&self, scene: &[DrawRecord], target: &ProtocolObject<dyn MTLTexture>, commands: &ProtocolObject<dyn MTLCommandBuffer>, masks: &[Texture], pictures: &[Texture], damage: Option<&[Region]>, viewport: [f32; 2], cover: Option<u32>) -> Result<(), String> {
         let (draws, effects) = inuit_scene::split_effects(scene);
+        // Only layers can transform a draw. Without a table, root draws
+        // cannot reference rounded clips, gradients or shadows either.
+        let root = if effects.is_empty() { &self.plain } else { &self.pipeline };
         let mut selected = Vec::new();
         let mut ends = Vec::new();
         let records = if let Some(regions) = damage {
@@ -438,7 +447,7 @@ impl Renderer {
             }
             bind_records(&encoder);
             loop {
-                encoder.setRenderPipelineState(if begins.is_empty() { &*self.pipeline } else { &*self.layer });
+                encoder.setRenderPipelineState(if begins.is_empty() { root } else { &self.layer });
                 first = Self::runs(&encoder, &records[..end], first, masks, pictures);
                 if first == end {
                     break;

@@ -52,7 +52,17 @@ fn metal_parity() {
         return;
     }
     let renderer = inuit_gpu::metal::Renderer::new().unwrap();
-    screens(|source, w, h| renderer.render(source, w, h).unwrap());
+    screens(|source, w, h| {
+        let picture = renderer.render(source, w, h).unwrap();
+        if inuit_scene::split_effects(source.records).1.is_empty() {
+            // An unreferenced clip selects the general shader without changing the picture.
+            let mut records = source.records.to_vec();
+            records.push(inuit_scene::DrawRecord::rounded_clip([0.; 4], [0.; 4], 0));
+            let general = renderer.render(&Source { records: &records, ..*source }, w, h).unwrap();
+            assert!(picture.pixels == general.pixels, "plain and general Metal shaders differ at {w} × {h}");
+        }
+        picture
+    });
 }
 
 #[cfg(target_os = "macos")]
