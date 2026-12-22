@@ -11,16 +11,23 @@ use inuit_text::{MaskPage, RgbaPage};
 fn exported_screens_match_the_original_painter() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let keycap = include_str!("../../../examples/keycap/keycap.v7.json");
+    let scene = include_str!("../../../examples/scene/scene.v7.json");
+    // Four points of padding plus two of border keep the child below the arc.
+    let at_arc = scene.replace("\"padding\":4.0", "\"padding\":0.0");
+    assert_ne!(scene, at_arc);
     for (name, screen, context, width, height) in [
         ("keycap", keycap, r#"{"selected":false,"title":"Ctrl"}"#, 64, 24),
         ("selected", keycap, r#"{"selected":true,"title":"Ctrl"}"#, 64, 24),
         (
             "scene",
-            include_str!("../../../examples/scene/scene.v7.json"),
+            scene,
             include_str!("../../../examples/scene/context.json"),
             160,
             140,
         ),
+        ("top-right arc", at_arc.as_str(), include_str!("../../../examples/scene/context.json"), 160, 140),
+        ("nested arcs", include_str!("../../../examples/effects/rounded.v7.json"),
+            include_str!("../../../examples/effects/scrolled.json"), 160, 140),
     ] {
         let mut scratch = vec![0u8; 1024 * 1024];
         let request = RenderRequest {
@@ -116,9 +123,10 @@ fn compare(
     let mut expected = actual.clone();
     paint(records, masks, pictures, &mut Target { pixels: &mut actual, stride, width, height });
     let mut target = Target { pixels: &mut expected, stride, width, height };
-    for record in records {
-        if record.op == op::RECT {
-            original_rect(record, &mut target);
+    let end = records.iter().position(|r| matches!(r.op, 5 | 6)).unwrap_or(records.len());
+    for record in &records[..end] {
+        if record.op & 255 == op::RECT {
+            original_rect(record, &records[end..], &mut target);
         } else {
             paint(std::slice::from_ref(record), masks, pictures, &mut target);
         }
@@ -136,7 +144,7 @@ fn compare(
 
 // Frozen scalar reference from 90366f8:crates/inuit-soft/src/lib.rs. Keep the
 // distance, coverage and blend arithmetic independent of the production path.
-fn original_rect(record: &DrawRecord, target: &mut Target<'_>) {
+fn original_rect(record: &DrawRecord, table: &[DrawRecord], target: &mut Target<'_>) {
     let [x, y, w, h] = record.rect;
     let [left, top, width, height] = record.clip;
     let right = left + width;
@@ -146,10 +154,23 @@ fn original_rect(record: &DrawRecord, target: &mut Target<'_>) {
     let x1 = ceil((x + w + 0.5).min(right).min(target.width as f32)) as i32;
     let y1 = ceil((y + h + 0.5).min(bottom).min(target.height as f32)) as i32;
     for py in y0..y1 {
-        for px in x0..x1 {
+        'sample: for px in x0..x1 {
             let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
             if !(cx >= left && cx < right && cy >= top && cy < bottom) {
                 continue;
+            }
+            let mut index = record.op >> 8;
+            while index != 0 {
+                let shape = table[index as usize - 1];
+                assert_eq!((shape.op, shape.color), (6, 1));
+                let [x, y, w, h] = shape.rect;
+                if cx < x || cy < y || cx >= x + w || cy >= y + h
+                    || distance(cx, cy, shape.rect, shape.clip) > 0.
+                {
+                    continue 'sample;
+                }
+                assert!(shape.extra < index);
+                index = shape.extra;
             }
             let d = distance(cx, cy, record.rect, record.detail);
             let fill = coverage(d);

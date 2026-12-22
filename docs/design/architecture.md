@@ -360,11 +360,28 @@ Every visible thing becomes one `DrawRecord`. There are four drawing operations.
   rectangle's clip, four corner radii and border, including separate rings
   for translucent borders.
 
+### Rounded ancestor clips
+
+Layout supplies a rectangular intersection. For `overflow-hidden`, scroll
+views and lists with rounded corners, the scene also links each descendant
+draw to its nearest [rounded clip](abi.md#rounded-clips). Each clip keeps the
+original ancestor box, clockwise radii and a link to the next ancestor. One
+slot per clipping parent and one temporary index per node come from caller
+memory. A cached run takes its new parent's index before compaction. A clipped
+fill cannot hide an earlier draw across the corners or clear the screen.
+
+The painters test a single pixel centre against every arc before blending.
+This chooses a binary intersection rather than multiplying fractional masks
+into overlapping children. `Frame::hit` walks candidates in reverse paint
+order, skipping the clipping box and its descendants outside the arc. It
+uses the same geometry for taps, hovering, focus and wheel input. The raw
+layout hit test knows only the rectangular bounds.
+
 ### Bounded effects
 
 The [table](abi.md#effect-table) follows the draws in the same allocation.
 `split_effects` separates the two slices without copying. The scene assigns
-indices after removing hidden draws, so a cached node never supplies an old
+effect indices after removing hidden draws, so a cached node never supplies an old
 index. Repaint compares parameter bits, since a colour word need not be a
 valid floating-point number. A changed table invalidates the frame. Otherwise
 Metal can replay just the damaged rectangles against the original table.

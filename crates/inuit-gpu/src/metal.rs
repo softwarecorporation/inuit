@@ -84,7 +84,7 @@ fn covers(record: Option<&DrawRecord>, width: u32, height: u32) -> Option<u32> {
     let [x, y, w, h] = record.rect;
     let [cx, cy, cw, ch] = record.clip;
     let whole = x <= 0.0 && y <= 0.0 && x + w >= width as f32 && y + h >= height as f32 && cx <= 0.0 && cy <= 0.0 && cx + cw >= width as f32 && cy + ch >= height as f32;
-    (record.op == op::RECT && record.detail == [0.0; 4] && record.border <= 0.0 && record.color & 0xff == 0xff && whole).then_some(record.color)
+    (record.operation() == op::RECT && record.clip_index() == 0 && record.detail == [0.0; 4] && record.border <= 0.0 && record.color & 0xff == 0xff && whole).then_some(record.color)
 }
 
 /// What Metal says about a failure.
@@ -336,6 +336,7 @@ impl Renderer {
         unsafe {
             encoder.setVertexBytes_length_atIndex(NonNull::from(&quad).cast(), size_of::<DrawRecord>(), 0);
             encoder.setVertexBytes_length_atIndex(NonNull::from(&quad).cast(), size_of::<DrawRecord>(), 2);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&quad).cast(), size_of::<DrawRecord>(), 2);
             encoder.setFragmentTexture_atIndex(None, 0);
             encoder.setFragmentTexture_atIndex(image, 1);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
@@ -373,10 +374,11 @@ impl Renderer {
             }
             encoder.setRenderPipelineState(&self.pipeline);
             // SAFETY: this buffer contains every run followed by the validated
-            // table. With no effects the shader never reads binding 2.
+            // table. Vertices read effects and fragments read clip chains.
             unsafe {
                 encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
                 encoder.setVertexBuffer_offset_atIndex(Some(&buffer), effects_offset, 2);
+                encoder.setFragmentBuffer_offset_atIndex(Some(&buffer), effects_offset, 2);
             }
             Self::runs(encoder, &records[..end], first, masks, pictures);
             first = end;
@@ -389,9 +391,10 @@ impl Renderer {
         // the same page is drawn with one call.
         while first < records.len() {
             let head = &records[first];
-            let same = |record: &DrawRecord| record.op == head.op && (record.op == op::RECT || record.extra == head.extra);
+            let operation = head.operation();
+            let same = |record: &DrawRecord| record.operation() == operation && (operation == op::RECT || record.extra == head.extra);
             let count = records[first..].iter().take_while(|record| same(record)).count();
-            match head.op {
+            match operation {
                 op::BLIT => {
                     if let Some(page) = masks.get(head.extra as usize) {
                         // SAFETY: the page is alive for the call and the index is in range.

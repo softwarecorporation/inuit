@@ -205,7 +205,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L179
 | <a id="L5"></a>L5 · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L130) | [P](../research/halcyon.md?plain=1#L126) | [P](../research/vercel-native.md?plain=1#L115) | ? |
 | <a id="L6"></a>L6 · Reveal a keyed row | [S](../../crates/inuit/src/pointer.rs#L160) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="L7"></a>L7 · Intersect nested rectangular clips | [S](../../crates/inuit-layout/src/lib.rs#L989) | ? | [S](../research/masonry.md?plain=1#L31) | ? | ? | ? | [S](../research/halcyon.md?plain=1#L150) | [P](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="L8"></a>L8 · Rounded ancestor clips for descendants | [M](../../crates/inuit-scene/src/lib.rs#L176) | ? | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L152) | ? | ? |
+| <a id="L8"></a>L8 · Rounded ancestor clips for descendants | [S](architecture.md#rounded-ancestor-clips) | ? | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L152) | ? | ? |
 | <a id="L9"></a>L9 · Retain subtree measurements | [S](../../crates/inuit-layout/src/lib.rs#L202) | ? | ? | ? | ? | [S](../research/fabric.md?plain=1#L52) | ? | ? | ? |
 | <a id="L10"></a>L10 · Draw a screen with 10,000 glyphs in one bound label | [S](../../crates/inuit-host/src/tests.rs#L65-L80) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="L11"></a>L11 · Loop-bound `"{line}"` at 412 pt (word width fixed, literal parity unverified) | [P](../../crates/inuit-text/src/lib.rs#L880) | ? | ? | ? | ? | ? | ? | ? | ? |

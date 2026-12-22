@@ -34,6 +34,20 @@ fn ancestors(frame: &Frame<'_>, start: u32) -> impl Iterator<Item = usize> {
     })
 }
 
+impl Frame<'_> {
+    /// Continue behind a rejected child and its clipping box, in reverse paint order.
+    pub fn hit(&self, x: f32, y: f32) -> Option<u32> {
+        self.layout.nodes.iter().enumerate().rev().find_map(|(i, laid)| {
+            if !laid.contains(x, y) { return None; }
+            ancestors(self, i as u32).all(|a| {
+                let Some(radii) = inuit_scene::clip_radii(&self.screen.nodes[a]) else { return true };
+                let r = self.layout.nodes[a].rect;
+                inuit_scene::inside_rounded([r.x, r.y, r.w, r.h], radii, x, y)
+            }).then_some(i as u32)
+        })
+    }
+}
+
 pub(super) fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(String, String)> {
     let classes = node.classes.iter().filter_map(|c| c.str()?.strip_prefix(prefix))
         .collect::<Vec<_>>().join(" ");
@@ -42,7 +56,7 @@ pub(super) fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(St
 
 fn target<'a>(frame: &'a Frame<'_>, point: Option<(f32, f32)>) -> Option<&'a inuit_core::Node<'a>> {
     let (x, y) = point?;
-    let hit = frame.layout.hit(x, y)?;
+    let hit = frame.hit(x, y)?;
     if let Some(index) = frame.screen.pressable(hit) {
         return frame.screen.node(index);
     }
@@ -53,7 +67,7 @@ fn target<'a>(frame: &'a Frame<'_>, point: Option<(f32, f32)>) -> Option<&'a inu
 }
 
 pub(super) fn disabled(frame: &Frame<'_>, x: f32, y: f32) -> bool {
-    frame.layout.hit(x, y).is_some_and(|hit| ancestors(frame, hit).any(|i| frame.screen.nodes[i].disabled))
+    frame.hit(x, y).is_some_and(|hit| ancestors(frame, hit).any(|i| frame.screen.nodes[i].disabled))
 }
 
 pub(super) fn resolve(classes: &str) -> Result<Value, String> {
@@ -125,7 +139,7 @@ impl Pointer {
         let point = self.position.map(|(x, y)| (x * scale, y * scale));
         self.track(frame, point, scale);
         let next = point.and_then(|(x, y)| {
-            let hit = frame.layout.hit(x, y)?;
+            let hit = frame.hit(x, y)?;
             ancestors(frame, hit).take_while(|&i| !frame.screen.nodes[i].disabled)
                 .find_map(|i| utilities(&frame.screen.nodes[i], "hover:"))
         });
@@ -207,7 +221,7 @@ impl Pointer {
         dx: f32,
         dy: f32,
     ) -> bool {
-        let Some(hit) = frame.layout.hit(x, y) else {
+        let Some(hit) = frame.hit(x, y) else {
             return false;
         };
         for i in ancestors(frame, hit) {
@@ -310,6 +324,23 @@ impl PressScript {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn taps_and_scrolling_follow_both_arcs_after_the_rows_move() {
+        let mut host = crate::Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+        let ir = include_bytes!("../../../examples/effects/rounded.v7.json");
+        let context = include_bytes!("../../../examples/effects/scrolled.json");
+        let frame = host.frame(ir, context, 160., 140., 1.).unwrap();
+        let tap = |x, y| tap_line(&frame, x, y, Value::Null)["event"].clone();
+        assert_eq!(tap(5.5, 5.5), "behind"); // Inside the scroll arc, outside the card.
+        assert_eq!(tap(99.5, 1.5), "behind"); // Outside the scroll arc, inside the card.
+        assert_eq!(tap(40.5, 39.5), "first");
+        assert_eq!(tap(40.5, 40.5), "second");
+        assert_eq!(tap(40.5, 110.5), Value::Null);
+        let mut pointer = Pointer::default();
+        assert!(!pointer.scroll(&frame, 1., 5.5, 5.5, 0., 10.));
+        assert!(pointer.scroll(&frame, 1., 40.5, 40.5, 0., 10.));
+    }
 
     #[test]
     fn clamping_the_scroll_offsets_walks_the_nodes_once() {

@@ -481,7 +481,7 @@ pub struct Placed {
 /// gives that event with the key and the path of the node. Any other tap says
 /// that it hit nothing, and names the key the tap was given.
 pub fn tap_line(frame: &Frame<'_>, x: f32, y: f32, key: Value) -> Value {
-    match frame.layout.hit_pressable(&frame.screen, x, y) {
+    match frame.hit(x, y).and_then(|hit| frame.screen.pressable(hit)) {
         Some(index) => {
             let Some(node) = frame.screen.node(index) else {
                 return json!({ "type": "tap", "key": key, "hit": false });
@@ -809,9 +809,9 @@ impl<'f> BorrowedHost<'f> {
         if self.atlas.has_pictures() {
             use inuit_scene::op;
             let mut used = std::collections::BTreeMap::new();
-            for draw in records.iter_mut().filter(|r| r.op == op::BLIT) {
+            for draw in records.iter_mut().filter(|r| r.operation() == op::BLIT) {
                 let Some(image) = self.atlas.picture(draw.extra) else { continue };
-                draw.op = op::IMAGE;
+                draw.op = (draw.clip_index() << 8) | op::IMAGE;
                 draw.color = 0;
                 draw.detail = [0., 0., image.width as f32, image.height as f32];
                 draw.extra = *used.entry(draw.extra).or_insert_with(|| {

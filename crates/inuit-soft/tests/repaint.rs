@@ -89,3 +89,19 @@ fn effect_table_damage_depends_on_colour_bits_not_float_equality() {
     paint_from(&changed, &pages, &mut Target { pixels: &mut fresh, stride: 64, width: 16, height: 8 });
     assert_eq!(pixels, fresh);
 }
+
+#[test]
+fn unknown_clip_shape_prevents_drawing_and_damage_clear() {
+    let screen = [0., 0., 8., 8.];
+    let records = [
+        DrawRecord::fill(screen, screen, 0xffff_ffff),
+        DrawRecord { color: 99, ..DrawRecord::rounded_clip(screen, [4.; 4], 0) },
+    ];
+    let pages: (&[MaskPage<'_>], &[RgbaPage<'_>]) = (&[], &[]);
+    let mut pixels = [42; 8 * 8 * 4];
+    let mut target = Target { pixels: &mut pixels, stride: 32, width: 8, height: 8 };
+    paint_from(&records, &pages, &mut target);
+    assert_eq!(target.pixels, &[42; 8 * 8 * 4]);
+    assert_eq!(repaint(None, &records, &pages, &mut target), 0);
+    assert_eq!(pixels, [42; 8 * 8 * 4]);
+}

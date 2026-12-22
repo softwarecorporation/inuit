@@ -7,6 +7,25 @@ vec4 floats(uint i) {
     return uintBitsToFloat(uvec4(frame[i], frame[i+1], frame[i+2], frame[i+3]));
 }
 
+bool insideClips(vec2 p, uint index) {
+    while (index != 0u) {
+        uint slot = frame[6] + (index - 1u) * 16u;
+        vec4 rect = floats(slot + 2u);
+        vec2 end = rect.xy + rect.zw;
+        if (any(lessThan(p, rect.xy)) || any(greaterThanEqual(p, end))) return false;
+        vec4 radii = floats(slot + 6u);
+        vec2 half_size = rect.zw * 0.5;
+        vec2 middle = rect.xy + half_size;
+        vec2 pair = p.y < middle.y ? radii.xy : radii.wz;
+        float r = clamp(p.x < middle.x ? pair.x : pair.y, 0.0, min(half_size.x, half_size.y));
+        vec2 centre = clamp(p, rect.xy + r, end - r);
+        vec2 delta = p - centre;
+        if (dot(delta, delta) > r * r) return false;
+        index = frame[slot + 14u];
+    }
+    return true;
+}
+
 float rounded(vec2 p, vec4 rect, vec4 radii) {
     vec2 half_size = rect.zw * 0.5;
     vec2 middle = rect.xy + half_size;
@@ -52,7 +71,8 @@ void main() {
     vec2 p = vec2(id) + 0.5;
     uint pixel = 0u;
     for (uint i = 7u; i < frame[6]; i += 16u) {
-        uint op = frame[i];
+        uint packedOp = frame[i];
+        uint op = packedOp & 255u;
         vec4 rect = floats(i+2u);
         bool box = op == 1u || op == 4u;
         float margin = box ? 0.5 : 0.0;
@@ -60,6 +80,7 @@ void main() {
             any(greaterThanEqual(vec2(id), ceil(rect.xy + rect.zw + margin)))) continue;
         vec4 clip = floats(i+6u);
         if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.xy + clip.zw))) continue;
+        if (!insideClips(p, packedOp >> 8u)) continue;
         uint color = frame[i+1];
         vec4 detail = floats(i+10u);
         uint extra = frame[i+14];

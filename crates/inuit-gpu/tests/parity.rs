@@ -202,18 +202,27 @@ fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) 
         assert_eq!(beyond, 0);
     };
     let mut host = host();
+    host.set_folder(example("examples/effects"));
+    let rounded = include_bytes!("../../../examples/effects/rounded.v7.json");
+    for context in [b"{}".as_slice(), include_bytes!("../../../examples/effects/scrolled.json")] {
+        let frame = host.frame(rounded, context, 160., 140., 1.).unwrap();
+        assert!(frame.records.iter().any(|r| r.clip_index() == 2));
+        check(&frame, 160, 140);
+    }
     let clipped = include_str!("../../../examples/effects/clipped.v7.json");
     for (ir, w, h) in [
         (clipped.to_owned(), 160, 140),
         // A retained frame first changes only the table, then only geometry.
         (clipped.replace("#302080", "#fff080"), 160, 140),
         (clipped.replace("#302080", "#fff080").replace("\"cornerRadius\":20", "\"cornerRadius\":4"), 160, 140),
-        (inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/Gradient.inui")).unwrap(), 320, 392),
+        (inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/Gradient.inui")).unwrap(), 320, 544),
     ] {
         let frame = host.frame(ir.as_bytes(), b"{}", w as f32, h as f32, 1.).unwrap();
         let effects = inuit_scene::split_effects(frame.records).1;
         if w == 320 {
-            assert_eq!(effects.len(), 4);
+            assert_eq!(effects.len(), 5);
+            assert!(frame.records.iter().any(|r| r.operation() == inuit_scene::op::IMAGE && r.clip_index() == 1
+                && r.rect[2] > r.clip[2] && r.rect[3] > r.clip[3]));
             let shadow = inuit_scene::DrawRecord::shadow([0., 6.], 15., 0x16244299);
             assert!(effects.iter().any(|r| r.effect() == shadow.effect()));
             assert!(effects.iter().any(|r| r.color == inuit_scene::RADIAL_GRADIENT));

@@ -32,7 +32,7 @@ impl Region {
     fn intersection(self, record: &DrawRecord) -> Option<Self> {
         let [x, y, w, h] = record.rect;
         let [cx, cy, cw, ch] = record.clip;
-        let pad = if matches!(record.op, op::RECT | op::EFFECT) { 0.5 } else { 0.0 };
+        let pad = if matches!(record.operation(), op::RECT | op::EFFECT) { 0.5 } else { 0.0 };
         let left = self.left.max((x - pad).max(cx) as usize);
         let top = self.top.max((y - pad).max(cy) as usize);
         let right = self.right.min((x + w + pad).min(cx + cw).ceil() as usize);
@@ -72,7 +72,7 @@ pub(super) fn changes(
             continue;
         }
         for record in [old.get(i), new.get(i)].into_iter().flatten() {
-            if !matches!(record.op, op::RECT | op::BLIT | op::IMAGE | op::EFFECT)
+            if !matches!(record.operation(), op::RECT | op::BLIT | op::IMAGE | op::EFFECT)
                 || !record
                     .rect
                     .iter()
@@ -103,6 +103,21 @@ pub(super) fn changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounded_clip_keeps_edge_damage_until_the_table_changes() {
+        let screen = Region::screen(100, 100);
+        let bounds = [0., 0., 100., 100.];
+        let clip = DrawRecord::rounded_clip(bounds, [8.; 4], 0);
+        let mut draw = DrawRecord::fill([20., 20., 4., 4.], bounds, 255);
+        draw.op |= 1 << 8;
+        let before = [draw, clip];
+        draw.color = 0xffff_ffff;
+        let regions = changes(&before, &[draw, clip], screen).unwrap();
+        assert_eq!(regions[0].scissor().width, 6);
+        let changed = DrawRecord::rounded_clip(bounds, [12.; 4], 0);
+        assert_eq!(changes(&before, &[before[0], changed], screen), None);
+    }
 
     #[test]
     fn moving_or_removing_a_caret_skips_the_row_between_positions() {

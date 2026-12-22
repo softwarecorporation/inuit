@@ -23,7 +23,7 @@
 use inuit_core::color::alpha;
 use inuit_core::math::{Rect, round};
 use inuit_core::scratch::{Full, Scratch};
-use inuit_core::tree::{Fit, Kind, Screen};
+use inuit_core::tree::{Fit, Kind, Node, Screen};
 use inuit_layout::Layout;
 use inuit_text::MaskSource;
 
@@ -46,6 +46,7 @@ pub mod op {
     pub const EFFECT: u32 = 4;
     /// A table slot after the draws. Never rasterized.
     pub const EFFECT_DATA: u32 = 5;
+    pub const CLIP_DATA: u32 = 6;
 }
 
 pub const LINEAR_GRADIENT: u32 = 1;
@@ -68,7 +69,7 @@ const _: () = assert!(core::mem::size_of::<Effect>() == 64);
 
 /// Draws and their table travel in one allocation, including in retained frames.
 pub fn split_effects(records: &[DrawRecord]) -> (&[DrawRecord], &[DrawRecord]) {
-    let count = records.iter().rev().take_while(|r| r.op == op::EFFECT_DATA).count();
+    let count = records.iter().rev().take_while(|r| matches!(r.op, op::EFFECT_DATA | op::CLIP_DATA)).count();
     records.split_at(records.len() - count)
 }
 
@@ -86,7 +87,19 @@ pub enum EffectError {
 /// Check even unreferenced entries before publishing a scene to a device.
 pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
     let (draws, effects) = split_effects(records);
-    for slot in effects {
+    let valid_clip = |index: u32| index == 0 || effects.get(index as usize - 1).is_some_and(|s| s.op == op::CLIP_DATA);
+    for (i, slot) in effects.iter().enumerate() {
+        if slot.op == op::CLIP_DATA {
+            if slot.color != 1 { return Err(EffectError::Unknown(slot.color)); }
+            if slot.extra as usize > i || !valid_clip(slot.extra)
+                || !slot.rect.iter().all(|v| v.is_finite()) || slot.rect[2] < 0. || slot.rect[3] < 0.
+                || !slot.clip.iter().all(|v| v.is_finite() && *v >= 0.)
+                || slot.detail != [0.; 4] || slot.border != 0.
+            {
+                return Err(EffectError::Invalid);
+            }
+            continue;
+        }
         let effect = slot.effect();
         match effect.kind {
             LINEAR_GRADIENT => {}
@@ -101,7 +114,9 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
             return Err(EffectError::Invalid);
         }
     }
-    if draws.iter().any(|r| r.op == op::EFFECT_DATA || (r.op == op::EFFECT && r.color as usize >= effects.len())) {
+    if draws.iter().any(|r| matches!(r.operation(), op::EFFECT_DATA | op::CLIP_DATA)
+        || !valid_clip(r.clip_index())
+        || (r.operation() == op::EFFECT && !effects.get(r.color as usize).is_some_and(|s| s.op == op::EFFECT_DATA))) {
         return Err(EffectError::Invalid);
     }
     Ok(())
@@ -114,7 +129,7 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct DrawRecord {
-    /// A draw operation or a trailing [`op::EFFECT_DATA`] slot.
+    /// Low byte: operation. Upper bits: one-based rounded clip index, or zero.
     pub op: u32,
     /// The fill of a rectangle or the colour of a blit, as `0xRRGGBBAA`.
     pub color: u32,
@@ -171,6 +186,14 @@ pub fn place(
 }
 
 impl DrawRecord {
+    pub fn operation(&self) -> u32 { self.op & 255 }
+
+    pub fn clip_index(&self) -> u32 { self.op >> 8 }
+
+    pub fn rounded_clip(rect: [f32; 4], radii: [f32; 4], parent: u32) -> Self {
+        Self { op: op::CLIP_DATA, extra: parent, ..Self::fill(rect, radii, 1) }
+    }
+
     /// Interpret a slot from the table returned by [`split_effects`].
     pub fn effect(&self) -> Effect {
         let [a, b, c, d] = self.rect.map(f32::to_bits);
@@ -216,6 +239,37 @@ impl DrawRecord {
     }
 }
 
+/// A point sample, shared by pointer targeting and the software painter.
+pub fn inside_rounded([x, y, w, h]: [f32; 4], radii: [f32; 4], px: f32, py: f32) -> bool {
+    if !Rect::new(x, y, w, h).contains(px, py) { return false; }
+    let r = match (px < x + w * 0.5, py < y + h * 0.5) {
+        (true, true) => radii[0], (false, true) => radii[1],
+        (false, false) => radii[2], (true, false) => radii[3],
+    }.min(w.min(h) * 0.5);
+    let u = px - px.max(x + r).min(x + w - r);
+    let v = py - py.max(y + r).min(y + h - r);
+    u * u + v * v <= r * r
+}
+
+pub fn inside_clips(table: &[DrawRecord], mut index: u32, x: f32, y: f32) -> bool {
+    while index != 0 {
+        let Some(slot) = table.get(index as usize - 1) else { return false };
+        if slot.extra >= index || !inside_rounded(slot.rect, slot.clip, x, y) { return false; }
+        index = slot.extra;
+    }
+    true
+}
+
+pub fn clip_radii(node: &Node<'_>) -> Option<[f32; 4]> {
+    let style = &node.style;
+    let radii = style.corners.unwrap_or([style.corner_radius; 4]);
+    (style.clip && radii.iter().any(|r| *r > 0.)).then_some(radii)
+}
+
+fn clips_children(node: &Node<'_>) -> bool {
+    node.child_count != 0 && clip_radii(node).is_some()
+}
+
 /// Something that has the pictures a screen draws.
 pub trait ImageSource {
     /// Gives the page of a picture and its size in pixels. `None` when the
@@ -258,6 +312,7 @@ pub fn record_buffer<'a>(
         let filled = node.style.background.is_some() || node.style.gradient.is_some();
         let merged = filled && border && even(sides) && node.style.border_color & 0xff == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
+            + usize::from(clips_children(node))
             + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
             + usize::from(border) * ring_count(sides);
@@ -300,12 +355,27 @@ pub fn build_cached<'a>(
     starts: &mut [usize],
 ) -> Result<usize, Full> {
     let whole = [0.0, 0.0, layout.width, layout.height];
+    // Parents precede children. Keep the nearest clip for each branch even
+    // if its owner draws nothing or is outside the viewport.
+    let clips = if screen.nodes.iter().any(clips_children) {
+        scratch.filled(screen.nodes.len(), 0u32)?
+    } else { &mut [][..] };
+    let mut clip_count = 0u32;
     let mut written = 0usize;
     for (index, node) in screen.nodes.iter().enumerate() {
         if let Some(start) = starts.get_mut(index) {
             *start = written;
         }
         let Some(laid) = layout.nodes.get(index) else { continue };
+        let inherited = clips.get(node.parent as usize).copied().unwrap_or(0);
+        if let Some(chain) = clips.get_mut(index) {
+            *chain = if clips_children(node) {
+                // Bit 31 belongs to hidden::compact until all draws are emitted.
+                if clip_count == 0x7f_ffff { return Err(Full { needed: usize::MAX }); }
+                clip_count += 1;
+                clip_count
+            } else { inherited };
+        }
         // A node that lies outside the screen draws nothing, so its glyphs are
         // not looked for in the atlas. A focus ring and a glyph that overhangs
         // its line reach a little outside the node, so room is left for both.
@@ -322,12 +392,13 @@ pub fn build_cached<'a>(
         if let Some(Some(run)) = previous.get(index)
             && let (run, _) = split_effects(run) && !run.is_empty() && node.style.gradient.is_none()
             && node.style.shadow.is_none()
-            && !run.iter().any(|r| r.op == op::EFFECT)
-            && laid.text.is_none_or(|text| run.iter().filter(|r| r.op == op::BLIT).count() == text.glyphs.len())
+            && !run.iter().any(|r| r.operation() == op::EFFECT)
+            && laid.text.is_none_or(|text| run.iter().filter(|r| r.operation() == op::BLIT).count() == text.glyphs.len())
         {
             let end = written + run.len();
             let dest = out.get_mut(written..end).ok_or(Full { needed: end * core::mem::size_of::<DrawRecord>() })?;
             dest.copy_from_slice(run);
+            for draw in dest { draw.op = draw.operation() | (inherited << 8); }
             written = end;
             continue;
         }
@@ -337,6 +408,7 @@ pub fn build_cached<'a>(
             }
             let slot = out.get_mut(written).ok_or(Full { needed: (written + 1) * core::mem::size_of::<DrawRecord>() })?;
             *slot = record;
+            slot.op |= inherited << 8;
             written += 1;
             Ok(())
         };
@@ -488,8 +560,19 @@ pub fn build_cached<'a>(
     let count = hidden::compact(out.split_at_mut(written).0, starts.split_at_mut(runs).0);
     let (draws, table) = out.split_at_mut(count);
     let mut entries = 0;
-    for draw in draws.iter_mut().filter(|r| r.op == op::EFFECT) {
-        let style = screen.nodes[draw.color as usize].style;
+    if clip_count != 0 {
+        for (node, laid) in screen.nodes.iter().zip(layout.nodes) {
+            if node.child_count == 0 { continue; }
+            let Some(radii) = clip_radii(node) else { continue };
+            let parent = clips.get(node.parent as usize).copied().unwrap_or(0);
+            let r = laid.rect;
+            let slot = table.get_mut(entries).ok_or(Full { needed: (count + entries + 1) * 64 })?;
+            *slot = DrawRecord::rounded_clip([r.x, r.y, r.w, r.h], radii, parent);
+            entries += 1;
+        }
+    }
+    for draw in draws.iter_mut().filter(|r| r.operation() == op::EFFECT) {
+        let style = screen.nodes.get(draw.color as usize).expect("effect names its node").style;
         let slot = table.get_mut(entries).ok_or(Full { needed: (count + entries + 1) * 64 })?;
         *slot = if draw.extra == SHADOW {
             draw.extra = 0;

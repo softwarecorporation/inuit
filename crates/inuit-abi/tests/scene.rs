@@ -72,7 +72,7 @@ const PLACES: [(&str, usize, usize, [u8; 4]); 9] = [
 fn the_fixture_is_drawn_through_the_c_interface() {
     let mut fixture = Fixture::new(512 * 1024);
     let (code, report, pixels) = fixture.draw();
-    assert_eq!((code, report.code, report.records, report.warnings), (OK, OK, 9, 0));
+    assert_eq!((code, report.code, report.records, report.warnings), (OK, OK, 10, 0));
     for (what, x, y, expected) in PLACES {
         assert_eq!(pixel(&pixels, x, y), expected, "{what} at ({x}, {y})");
     }
@@ -142,9 +142,9 @@ fn the_exported_scene_is_painted_to_the_same_pixels() {
     let mut export = empty();
     // SAFETY: every buffer is alive and as long as its length says.
     assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, OK);
-    assert_eq!((export.size, export.version), (68, SCENE_VERSION));
+    assert_eq!((export.size, export.version), (68, 3));
     assert_eq!((export.width, export.height, export.scale), (160, 140, 1.0));
-    assert_eq!((export.records, export.record_size, export.page_size), (9, 64, 32));
+    assert_eq!((export.records, export.record_size, export.page_size), (10, 64, 32));
     // A page of glyph masks for "Hello", and one page for the picture.
     assert!(export.masks >= 1, "{} pages of masks", export.masks);
     assert_eq!(export.pictures, 1);
@@ -183,8 +183,8 @@ fn the_exported_scene_is_painted_to_the_same_pixels() {
     let mut count = 0;
     // SAFETY: every pointer names bytes inside the buffers it was taken from.
     assert_eq!(unsafe { inuit_paint(&paint, &mut count) }, OK);
-    // One record that a nearer opaque fill hides is left out of the scene.
-    assert_eq!(count, 9);
+    // Nine draws and the rounded parent's clip.
+    assert_eq!(count, 10);
     assert_eq!(painted, drawn);
 }
 
@@ -203,6 +203,79 @@ fn the_export_names_the_room_it_needed_when_the_export_itself_runs_out() {
     // SAFETY: every buffer is alive and as long as its length says.
     assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, inuit_abi::NO_ROOM);
     assert!(export.needed > 0, "the export says how much room it needed");
+}
+
+#[test]
+fn rectangular_overflow_keeps_the_plain_record_format() {
+    let ir = SCREEN.replace("\"cornerRadius\":8.0", "\"cornerRadius\":0.0").replace("rounded-lg", "rounded-none");
+    let mut fixture = Fixture::new(512 * 1024);
+    let mut request = fixture.request();
+    request.view_ir = ir.as_ptr();
+    request.view_ir_len = ir.len() as u32;
+    let mut export = empty();
+    // SAFETY: the request borrows the live fixture and IR.
+    assert_eq!(unsafe { inuit_export_scene(&request, &mut export) }, OK);
+    assert_eq!((export.version, export.records, export.record_size), (1, 9, 64));
+    let start = export.record_offset as usize;
+    for record in fixture.scratch[start..start + 9 * 64].chunks_exact(64) {
+        assert!(matches!(record[..4], [1..=3, 0, 0, 0]));
+    }
+}
+
+#[test]
+fn nested_scrolled_clips_replay_and_reject_unknown_or_cyclic_shapes() {
+    let ir = include_bytes!("../../../examples/effects/rounded.v7.json");
+    let context = include_bytes!("../../../examples/effects/scrolled.json");
+    let mut fixture = Fixture::new(512 * 1024);
+    let mut request = fixture.request();
+    request.view_ir = ir.as_ptr();
+    request.view_ir_len = ir.len() as u32;
+    request.context = context.as_ptr();
+    request.context_len = context.len() as u32;
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    let mut export = empty();
+    // SAFETY: the fixture owns both buffers for the duration of both calls.
+    unsafe {
+        assert_eq!(inuit_render(&request, &mut report), OK);
+        assert_eq!(inuit_export_scene(&request, &mut export), OK);
+    }
+    assert_eq!((export.version, export.record_size), (3, 64));
+    for (x, y) in [(5, 5), (99, 1), (1, 94)] {
+        assert_eq!(pixel(&fixture.pixels, x, y), [64, 48, 32, 255]);
+    }
+    assert_eq!(pixel(&fixture.pixels, 40, 39), [16, 140, 72, 255]);
+    assert_eq!(pixel(&fixture.pixels, 40, 40), [255, 153, 0, 255]);
+    assert_eq!(pixel(&fixture.pixels, 40, 110), [255; 4]); // Disjoint child leaves the screen white.
+    let start = export.record_offset as usize;
+    let len = export.records as usize * 64;
+    let mut words: Vec<u32> = fixture.scratch[start..start + len].chunks_exact(4)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let table = words.len() - 48;
+    assert_eq!(&words[table..table+6], &[6, 1, 0, 0, 120f32.to_bits(), 96f32.to_bits()]);
+    assert_eq!(&words[table+6..table+10], &[28f32.to_bits(); 4]);
+    assert_eq!([14, 30, 46].map(|i| words[table+i]), [0, 1, 2]);
+    let mut pixels = vec![0; fixture.pixels.len()];
+    let mut paint = PaintRequest {
+        records: words.as_ptr().cast(), records_len: len as u32,
+        pages: core::ptr::null(), masks: 0, pictures: 0, base: core::ptr::null(), base_len: 0,
+        pixels: pixels.as_mut_ptr(), stride: 640, width: 160, height: 140,
+    };
+    let mut count = 0;
+    // SAFETY: the vectors remain allocated and aligned throughout replay.
+    unsafe {
+        assert_eq!(inuit_paint(&paint, &mut count), OK);
+        assert_eq!(pixels, fixture.pixels);
+        pixels.fill(37);
+        words[table + 30] = 2;
+        paint.records = words.as_ptr().cast();
+        assert_eq!(inuit_paint(&paint, &mut count), INVALID);
+        words[table + 30] = 1;
+        words[table + 1] = 713;
+        paint.records = words.as_ptr().cast();
+        assert_eq!(inuit_paint(&paint, &mut count), inuit_abi::UNSUPPORTED);
+        assert_eq!(count, 713);
+        assert!(pixels.iter().all(|p| *p == 37));
+    }
 }
 
 #[test]
