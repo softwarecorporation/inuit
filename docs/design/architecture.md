@@ -422,7 +422,9 @@ is copied into the frame, and one measured for a new room is only broken into
 lines. `inuit-text` gives the two stages apart for this: `inuit_text::shape`
 and `inuit_text::shaping::layout_runs`. A new font or fallback makes the host
 forget every shaping, because a shaping is right only for the faces it was
-made with. Plain single-line ASCII fields use the same runs for insertion
+made with. For printable ASCII without fallback faces, the host gives HarfRust
+one left-to-right run. It skips script and direction segmentation but still
+shapes kerning and ligatures. Plain single-line ASCII fields use the same runs for insertion
 points and layout. Every ASCII byte boundary is a visual stop unless a
 carriage return and newline form one grapheme. Fields with carriage returns
 or non-ASCII text use the Unicode boundary and direction tables.

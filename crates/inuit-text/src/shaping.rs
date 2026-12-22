@@ -80,12 +80,20 @@ fn face_for(face: &Face<'_>, fallbacks: &[Face<'_>], grapheme: &str) -> u16 {
 /// Shape into reusable host buffers. Clusters and carets use UTF-8 offsets,
 /// including when the face is a member of a collection.
 pub fn shape(face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, out: &mut Runs) {
+    out.glyphs.clear();
+    out.clusters.clear();
+    // Printable ASCII alone forms one left-to-right run. Common characters
+    // inherit Latin only if the label contains a letter.
+    if fallbacks.is_empty() && !text.is_empty() && text.bytes().all(|b| matches!(b, b' '..=b'~')) {
+        let script = if text.bytes().any(|b| b.is_ascii_alphabetic()) { Script::Latin } else { Script::Common };
+        let run = Run { slot: 0, script, level: Level::ltr(), base: Level::ltr() };
+        out.run(face, text, 0..text.len(), px, run, None);
+        return;
+    }
     shape_paragraphs(face, fallbacks, &BidiInfo::new(text, None), px, out);
 }
 
 fn shape_paragraphs(face: &Face<'_>, fallbacks: &[Face<'_>], bidi: &BidiInfo<'_>, px: f32, out: &mut Runs) {
-    out.glyphs.clear();
-    out.clusters.clear();
     for para in &bidi.paragraphs {
         shape_range(face, fallbacks, bidi, px, para.range.clone(), para.level, None, out);
     }
@@ -192,9 +200,14 @@ impl Runs {
         let font = &face.font;
         let shaper = font.data.shaper(&font.font).instance(Some(&font.instance)).build();
         let mut buffer = UnicodeBuffer::new();
-        for (offset, grapheme) in part.grapheme_indices(true) {
-            for ch in grapheme.chars() {
-                buffer.add(ch, offset as u32);
+        // Controls are separate runs, so every ASCII byte here starts a grapheme.
+        if part.is_ascii() {
+            buffer.push_str(part);
+        } else {
+            for (offset, grapheme) in part.grapheme_indices(true) {
+                for ch in grapheme.chars() {
+                    buffer.add(ch, offset as u32);
+                }
             }
         }
         // A change of colour inside an Arabic word is not a joining break.
@@ -461,9 +474,7 @@ pub(super) fn layout_lines<'a>(
     clamp: u32,
     scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
-    let mut runs = Runs::default();
-    let bidi = BidiInfo::new(text, None);
-    shape_paragraphs(face, fallbacks, &bidi, px, &mut runs);
+    let runs = super::shape(face, fallbacks, text, px);
     layout_runs_spaced(face, fallbacks, text, px, spacing, max_width, height, clamp, &runs, scratch)
 }
 
