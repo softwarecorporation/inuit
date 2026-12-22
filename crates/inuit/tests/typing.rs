@@ -23,6 +23,37 @@ fn input_of(tree: &Value) -> &Value {
 }
 
 #[test]
+fn option_arrows_move_and_select_words() {
+    use inuit_window::{Chord, Input, Key};
+
+    let (mut host, ir) = host();
+    let frame = host.frame(&ir, br#"{"query":"","results":[]}"#, 400.0, 100.0, 2.0).unwrap();
+    let mut fields = Fields::new();
+    replay(&frame, &mut fields, &json!({ "key": "search", "type": "alpha beta" })).unwrap();
+    for press in ["cmd+left", "alt+right"] {
+        assert_eq!(replay(&frame, &mut fields, &json!({ "key": "search", "press": press })).unwrap(), None);
+    }
+    let change = fields.apply(&Input::Text("!".into())).unwrap().unwrap();
+    assert_eq!(change.value, "alpha! beta");
+
+    // A captured chord is a report, not another edit.
+    fields.apply(&Input::Key(Key::Command(Chord::named("alt+right")))).unwrap();
+    for press in ["alt+left", "alt+shift+right"] {
+        replay(&frame, &mut fields, &json!({ "key": "search", "press": press })).unwrap();
+    }
+    let change = fields.apply(&Input::Text("cafe\u{301}".into())).unwrap().unwrap();
+    assert_eq!(change.value, "cafe\u{301}! beta");
+    for press in ["cmd+left", "alt+right", "shift+alt+right", "ctrl+alt+left"] {
+        assert_eq!(replay(&frame, &mut fields, &json!({ "key": "search", "press": press })).unwrap(), None);
+    }
+    let change = fields.apply(&Input::Text("done".into())).unwrap().unwrap();
+    assert_eq!(change.value, "cafe\u{301}done");
+    replay(&frame, &mut fields, &json!({ "key": "search", "press": "alt+shift+left" })).unwrap();
+    let change = fields.apply(&Input::Text("ok".into())).unwrap().unwrap();
+    assert_eq!(change.value, "ok");
+}
+
+#[test]
 fn a_script_types_into_a_field_and_the_screen_shows_it() {
     let (mut host, ir) = host();
     let mut context = json!({ "query": "", "results": ["files", "filed"] });

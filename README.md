@@ -827,6 +827,10 @@ Keyboard focus draws a 1.5-point blue outline outside the control. Hover
 still fills the row. Use `focus:bg-[#354d77]` to add a keyboard-only fill.
 Clicking a field gives it a caret without the outline.
 
+In a replay, `{"key":"search","press":"alt+right"}` moves to the end of
+the next word. Add Shift (`alt+shift+right`) to select that range instead.
+The [word movement test](crates/inuit/tests/typing.rs) covers both directions.
+
 Give a button or input a spoken name with `label="Search files"`. Without a
 label, Inuit joins the text inside a button in reading order or uses an
 input's placeholder. The key is the last fallback. The `accessibility` list

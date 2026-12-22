@@ -336,6 +336,34 @@ impl Fields {
         self.apply_key(input, false)
     }
 
+    /// Skip separators, then cross one word in logical order. A command by
+    /// itself can be a captured shortcut, so only a separate edit calls this.
+    pub(crate) fn move_word(&mut self, to: Move, extend: bool) -> Option<Change> {
+        let focused = self.focused.as_mut()?;
+        if focused.marked.is_some() {
+            focused.select_whole_graphemes();
+        }
+        if let Some(p) = &mut focused.paragraph {
+            p.column = None;
+        }
+        let text = &focused.text;
+        let mut field = Field { text, selection: focused.selection };
+        let mut in_word = false;
+        loop {
+            let next = edit::move_grapheme(&field, to, false);
+            let (at, end) = (field.selection.caret, next.selection.caret);
+            if at == end { break; }
+            let word = text[at.min(end)..at.max(end)].chars().any(|ch| ch.is_alphanumeric() || ch == '_');
+            if in_word && !word { break; }
+            in_word = word;
+            field = next;
+        }
+        let caret = field.selection.caret;
+        let anchor = if extend { focused.selection.anchor } else { caret };
+        focused.selection = Selection { caret, anchor };
+        focused.confirm()
+    }
+
     fn apply_key(&mut self, input: &Input, extend_row: bool) -> Result<Option<Change>, String> {
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
         let marked = focused.marked;
@@ -659,6 +687,16 @@ fn shortcut(mut name: &str) -> Option<String> {
     (!name.is_empty() && (ctrl || alt || cmd)).then(|| Key::chord(name, ctrl, alt, shift, cmd))
 }
 
+pub(crate) fn word_motion(name: &str) -> Option<(Move, bool)> {
+    match name {
+        "alt+left" => Some((Move::Backward, false)),
+        "alt+right" => Some((Move::Forward, false)),
+        "alt+shift+left" => Some((Move::Backward, true)),
+        "alt+shift+right" => Some((Move::Forward, true)),
+        _ => None,
+    }
+}
+
 pub fn command_line(name: &str) -> Option<Value> {
     if let Some(chord) = shortcut(name) {
         return key_line(&Key::Command(Chord::named(chord)));
@@ -755,6 +793,9 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
     };
     let chord = shortcut(press);
     let name = chord.as_deref().unwrap_or(press);
+    if let Some((to, extend)) = word_motion(name) {
+        return Ok(fields.move_word(to, extend));
+    }
     let extend = name.starts_with("shift+");
     let key = match name.strip_prefix("shift+").unwrap_or(name) {
         "backspace" => Key::Backspace,
