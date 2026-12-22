@@ -113,11 +113,11 @@ whose licence is none of the four would be listed at the end.
 | `tracing-core` | 0.1.37 | MIT | through tracing |
 | `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | inuit-text |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | through hybrid-array |
-| `unicode-bidi` | 0.3.18 | MIT OR Apache-2.0 | inuit-text |
+| `unicode-bidi` | 0.3.18 | MIT OR Apache-2.0 | inuit-abi |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | through proc-macro2 |
 | `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | through crepuscularity-core |
 | `unicode-script` | 0.5.9 | MIT OR Apache-2.0 | inuit-text |
-| `unicode-segmentation` | 1.14.0 | MIT OR Apache-2.0 | inuit-text |
+| `unicode-segmentation` | 1.14.0 | MIT OR Apache-2.0 | inuit-core |
 | `unicode-width` | 0.1.14 | MIT OR Apache-2.0 | through codespan-reporting |
 | `unicode-xid` | 0.2.6 | MIT OR Apache-2.0 | through naga |
 | `winapi-util` | 0.1.11 | Unlicense OR MIT | through termcolor |

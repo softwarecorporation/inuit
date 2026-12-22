@@ -45,8 +45,15 @@ a click on an input gives it the focus and what is typed shows with a caret,
 through the system's own text input, so the input methods of Chinese and
 Japanese work. An input method is told what the field holds, as the program
 reports it at each frame. A script can type into a field headlessly, and each change
-prints a line. A field written `type=password` or `secure` draws a bullet for
-each character in place of its text, with the focus and without it; the text
+prints a line. Write `textarea #notes bind=notes w-60 h-24` or
+`<input multiline bind="notes" class="w-60 h-24" />` for a field that wraps.
+Enter inserts a newline. Up and Down follow the visible rows. The field scrolls
+to show the selection and composing text, keeping the caret visible if the
+range is taller than the field. Left, Right, Backspace and Delete treat a
+letter with its marks, a flag or a joined emoji as one character.
+
+A field written `type=password` or `secure` draws a bullet for
+each UTF-16 unit in place of its text, with the focus and without it; the text
 itself goes to the program alone. The editor reads the binding, never the
 bullets. A tap counts one bullet per UTF-16 unit, as the keyboard does.
 

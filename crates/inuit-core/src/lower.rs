@@ -205,6 +205,7 @@ fn root_node(scale: f32) -> Node<'static> {
         #[cfg(not(target_os = "none"))]
         inline: &[],
         muted: false,
+        multiline: false,
         placeholder_color: None,
         src: "",
         bind: "",
@@ -596,6 +597,7 @@ impl<'a> Lower<'a, '_> {
             #[cfg(not(target_os = "none"))]
             inline: &[],
             muted: false,
+            multiline: kind == Kind::Input && node.field("multiline").and_then(Json::bool) == Some(true),
             placeholder_color: None,
             src: "",
             bind: "",
@@ -839,6 +841,7 @@ impl<'a> Lower<'a, '_> {
                     #[cfg(not(target_os = "none"))]
                     inline: &[],
                     muted: false,
+                    multiline: false,
                     placeholder_color: None,
                     src: "",
                     bind: "",

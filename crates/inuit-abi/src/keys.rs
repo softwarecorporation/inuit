@@ -41,6 +41,13 @@ pub struct KeyRequest {
     pub out_len: u32,
 }
 
+/// The v1 prefix followed by the screen that supplies visual rows for Up/Down.
+#[repr(C)]
+pub struct MultilineKeyRequest {
+    pub key: KeyRequest,
+    pub screen: *const super::RenderRequest,
+}
+
 #[repr(C)]
 pub struct KeyReport {
     pub size: u32,
@@ -76,6 +83,7 @@ const META: u32 = 0x88;
 /// The request must be readable through its size word and for the declared
 /// size. All buffers must be valid for their lengths. The report and output
 /// must be writable, exclusive and disjoint from each other and the inputs.
+/// A v2 request must also lend the render request and its exclusive scratch.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_key(request: *const KeyRequest, report: *mut KeyReport) -> u32 {
     if report.is_null() || !report.is_aligned() {
@@ -93,20 +101,41 @@ pub unsafe extern "C" fn inuit_key(request: *const KeyRequest, report: *mut KeyR
         return INVALID;
     }
     // SAFETY: read only the size before borrowing a complete v1 request.
-    if unsafe { request.cast::<u32>().read() } != size_of::<KeyRequest>() as u32 {
+    let size = unsafe { request.cast::<u32>().read() } as usize;
+    if size != size_of::<KeyRequest>() && size != size_of::<MultilineKeyRequest>() {
         return INVALID;
     }
     let event = unsafe { &*request };
-    out.code = match dispatch(event, out) {
+    let screen = match event.version {
+        1 if size == size_of::<KeyRequest>() => None,
+        2 if size == size_of::<MultilineKeyRequest>() => {
+            // SAFETY: size covers the trailing pointer and the caller lends its target.
+            let ptr = unsafe { (*request.cast::<MultilineKeyRequest>()).screen };
+            if ptr.is_null() || !ptr.is_aligned() { return INVALID; }
+            Some(unsafe { &*ptr })
+        }
+        _ => return INVALID,
+    };
+    out.code = match dispatch(event, screen, out) {
         Ok(()) => OK,
         Err(code) => code,
     };
     out.code
 }
 
-fn dispatch(e: &KeyRequest, out: &mut KeyReport) -> Result<(), u32> {
-    if e.version != 1
-        || !(DOWN..=REPEAT).contains(&e.phase)
+// Without a shaped line we have one visual direction for the whole field.
+fn starts_right(text: &str) -> bool {
+    static STRONG: &[(u32, Option<bool>)] = include!(concat!(env!("OUT_DIR"), "/direction.rs"));
+    text.chars()
+        .find_map(|ch| {
+            let end = STRONG.partition_point(|&(start, _)| start <= ch as u32);
+            STRONG.get(end.checked_sub(1)?)?.1
+        })
+        .unwrap_or(false)
+}
+
+fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut KeyReport) -> Result<(), u32> {
+    if !(DOWN..=REPEAT).contains(&e.phase)
         || e.modifiers > 0x7ff
         || e.usage_page > 0xffff
         || e.usage > 0xffff
@@ -170,7 +199,12 @@ fn dispatch(e: &KeyRequest, out: &mut KeyReport) -> Result<(), u32> {
     }
 
     let modified = mods & (CTRL | ALT | META) != 0;
-    if modified || matches!(named, 40 | 41 | 43 | 79..=82 | 88) {
+    let multiline = screen.is_some() && e.focused != 0 && !modified;
+    if multiline && matches!(named, 81 | 82) {
+        return vertical(e, screen.ok_or(INVALID)?, out);
+    }
+    let newline = multiline && matches!(named, 40 | 88);
+    if !newline && (modified || matches!(named, 40 | 41 | 43 | 79..=82 | 88)) {
         // Plain arrows extend with Shift but keep their unmodified line.
         out.key(
             name,
@@ -193,7 +227,7 @@ fn dispatch(e: &KeyRequest, out: &mut KeyReport) -> Result<(), u32> {
         edit::SELECT_ALL
     } else if shortcut {
         0
-    } else if printable {
+    } else if printable || newline {
         edit::INSERT
     } else if modified {
         0
@@ -210,13 +244,23 @@ fn dispatch(e: &KeyRequest, out: &mut KeyReport) -> Result<(), u32> {
     if op == 0 || e.focused == 0 {
         return Ok(());
     }
+    let commit = if newline { "\n" } else { commit };
     let field = core::str::from_utf8(bytes(e.text, e.text_len)?).map_err(|_| INVALID)?;
     if !field.is_char_boundary(e.caret as usize)
         || !field.is_char_boundary(e.anchor as usize)
-        || (op == edit::INSERT && e.text_len.checked_add(e.commit_len).is_none())
+        || (op == edit::INSERT && e.text_len.checked_add(commit.len() as u32).is_none())
     {
         return Err(INVALID);
     }
+    let op = if matches!(named, 79 | 80) && starts_right(field) {
+        match op {
+            edit::MOVE_BACKWARD => edit::MOVE_FORWARD,
+            edit::MOVE_FORWARD => edit::MOVE_BACKWARD,
+            _ => op,
+        }
+    } else {
+        op
+    };
     let request = EditRequest {
         text: e.text,
         text_len: e.text_len,
@@ -224,7 +268,7 @@ fn dispatch(e: &KeyRequest, out: &mut KeyReport) -> Result<(), u32> {
         anchor: e.anchor,
         op,
         inserted: commit.as_ptr(),
-        inserted_len: e.commit_len,
+        inserted_len: commit.len() as u32,
         extend: u32::from(mods & SHIFT != 0),
         out: e.out,
         out_len: e.out_len,
@@ -241,6 +285,39 @@ fn dispatch(e: &KeyRequest, out: &mut KeyReport) -> Result<(), u32> {
     out.caret = edit.caret;
     out.anchor = edit.anchor;
     out.op = op;
+    out.effect = EDIT;
+    out.handled = 1;
+    out.suppress_text = 1;
+    Ok(())
+}
+
+fn vertical(e: &KeyRequest, screen: &super::RenderRequest, out: &mut KeyReport) -> Result<(), u32> {
+    let field = core::str::from_utf8(bytes(e.text, e.text_len)?).map_err(|_| INVALID)?;
+    if !field.is_char_boundary(e.caret as usize) || !field.is_char_boundary(e.anchor as usize) { return Err(INVALID); }
+    if e.out_len < e.text_len || e.out.is_null() {
+        out.needed = e.text_len;
+        return Err(NO_ROOM);
+    }
+    let mut report = super::RenderReport::default();
+    let caret = super::with_layout(screen, &mut report, |_, tree, layout, _, _| {
+        let node = tree.node(e.focused).ok_or(INVALID)?;
+        if !node.multiline || node.disabled || field != if node.muted { "" } else { node.text } { return Err(INVALID); }
+        let laid = layout.nodes.get(e.focused as usize).ok_or(INVALID)?;
+        let text = laid.text.ok_or(INVALID)?;
+        let line = text.height / text.lines.max(1) as f32;
+        let cells = if field.is_empty() { &[] } else { laid.cells() };
+        let at = super::grapheme_boundary(field, e.caret as usize);
+        let (x, top) = inuit_layout::field_position(field, cells, line, at);
+        let row = if e.logical == 82 { top - line } else { top + line };
+        Ok(inuit_layout::field_hit(field, cells, line, x, row))
+    });
+    out.needed = report.needed;
+    out.caret = caret? as u32;
+    out.anchor = if e.modifiers & SHIFT != 0 { super::grapheme_boundary(field, e.anchor as usize) as u32 } else { out.caret };
+    // SAFETY: capacity checked above and the caller lends disjoint buffers.
+    unsafe { core::ptr::copy_nonoverlapping(field.as_ptr(), e.out, field.len()) };
+    out.needed = e.text_len;
+    out.op = if e.logical == 82 { 9 } else { 10 };
     out.effect = EDIT;
     out.handled = 1;
     out.suppress_text = 1;

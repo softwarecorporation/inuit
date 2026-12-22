@@ -238,7 +238,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         } else {
             nodes[i].write(Saved {
                 input: inputs(node), len: node.text.len(), glyphs: glyphs.len(), binding, end,
-                layout: LayoutNode { text: layout.text.map(|t| TextLayout {
+                layout: LayoutNode { plain_cells: &[], text: layout.text.map(|t| TextLayout {
                     #[cfg(not(target_os = "none"))]
                     cells: &[],
                     glyphs: &[], ..t
@@ -294,7 +294,8 @@ fn restore<'a, 'b: 'a>(
         if node.kind != Kind::Image && node.text.as_bytes() == text
             && (text_only || inputs(node) == (Node { caret: node.caret, ..was.input }))
         {
-            if node.caret == was.input.caret { continue; }
+            // Plain field cells borrow this frame's arena, not the snapshot.
+            if !node.multiline && node.caret == was.input.caret { continue; }
             memo[i].invalidate_caret();
         } else {
             memo[i] = Memo::default();

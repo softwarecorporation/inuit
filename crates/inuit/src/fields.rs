@@ -36,7 +36,7 @@ pub struct Change {
 }
 
 /// The state of the input that has the focus.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 struct Focused {
     key: String,
     path: String,
@@ -51,6 +51,14 @@ struct Focused {
     /// The text an input method is composing, as the first byte of it and the
     /// byte after its last in `text`.
     marked: Option<(usize, usize)>,
+    paragraph: Option<Paragraph>,
+}
+
+#[derive(Debug, Default)]
+struct Paragraph {
+    cells: Vec<inuit_text::Cell>,
+    line: f32,
+    column: Option<f32>,
 }
 
 /// The fields of a screen: which input has the focus, and its state.
@@ -114,6 +122,7 @@ impl Fields {
             crate::pointer::style(&mut self.styles, &classes)?
         };
         self.focus_node(frame, Some(node));
+        self.reflow(frame);
         self.keyboard = Some((node.path.to_owned(), style));
         let focus = if node.key.starts_with('#') { node.path.to_owned() } else { format!("#{}", node.key) };
         Ok(Some((i, json!({"focus": focus, "type": "focus"}))))
@@ -175,6 +184,18 @@ impl Fields {
     pub(crate) fn focus_reporting(&mut self, frame: &Frame<'_>, x: f32, y: f32, change: &mut Option<Change>) -> bool {
         let Some(index) = frame.hit(x, y) else { return self.tap(frame, None) };
         let changed = self.tap(frame, frame.screen.node(index));
+        if self.multiline() {
+            self.reflow(frame);
+            let laid = &frame.layout.nodes[index as usize];
+            if let Some(field) = &mut self.focused && let Some(p) = &mut field.paragraph {
+                p.column = None;
+                let byte = inuit_layout::field_hit(&field.text, &p.cells, p.line, x - laid.text_origin.0, y - laid.text_origin.1 - p.line / 2.);
+                let selection = Selection::at(byte);
+                let moved = selection != field.selection;
+                *change = field.select(selection);
+                return changed || moved;
+            }
+        }
         let Some((_, stops)) = frame.input_stops.iter().find(|(id, _)| *id == index) else { return changed };
         let x = x - frame.layout.nodes[index as usize].text_origin.0;
         // A tap on the field's padding only focuses it.
@@ -207,7 +228,27 @@ impl Fields {
             return Err(format!("the node `{key}` is a {}, not an input", crate::kind_name(node.kind)));
         }
         self.keyboard = None;
-        Ok(self.focus_node(frame, Some(node)))
+        let changed = self.focus_node(frame, Some(node));
+        self.reflow(frame);
+        Ok(changed)
+    }
+
+    pub fn multiline(&self) -> bool {
+        self.focused.as_ref().is_some_and(|f| f.paragraph.is_some())
+    }
+
+    pub(crate) fn reflow(&mut self, frame: &Frame<'_>) {
+        let Some(field) = &mut self.focused else { return };
+        let Some(p) = &mut field.paragraph else { return };
+        let Some(i) = frame.screen.nodes.iter().position(|n| n.path == field.path) else { return };
+        let laid = &frame.layout.nodes[i];
+        if let Some(text) = laid.text {
+            p.line = text.height / text.lines.max(1) as f32;
+            p.cells.clear();
+            if !field.text.is_empty() && field.text == frame.screen.nodes[i].text {
+                p.cells.extend_from_slice(laid.cells());
+            }
+        }
     }
 
     /// Gives the focus to an input, when it is one that is bound to something.
@@ -230,6 +271,7 @@ impl Fields {
                     confirmed: text.clone(),
                     text,
                     marked: None,
+                    paragraph: input.multiline.then(Paragraph::default),
                 });
                 true
             }
@@ -257,8 +299,26 @@ impl Fields {
     /// is the start of that character, and one past the end is the end of the
     /// text.
     pub fn apply(&mut self, input: &Input) -> Result<Option<Change>, String> {
+        self.apply_key(input, false)
+    }
+
+    fn apply_key(&mut self, input: &Input, extend_row: bool) -> Result<Option<Change>, String> {
         let Some(focused) = self.focused.as_mut() else { return Ok(None) };
         let marked = focused.marked;
+        if let Some(p) = &mut focused.paragraph {
+            if let Input::Key(key @ (Key::Up | Key::Down)) = input {
+                let (x, top) = inuit_layout::field_position(&focused.text, &p.cells, p.line, focused.selection.caret);
+                let column = *p.column.get_or_insert(x);
+                let row = if *key == Key::Up { top - p.line } else { top + p.line };
+                let caret = inuit_layout::field_hit(&focused.text, &p.cells, p.line, column, row);
+                let anchor = if extend_row { focused.selection.anchor } else { caret };
+                return Ok(focused.select(Selection { caret, anchor }));
+            }
+            p.column = None;
+            if matches!(input, Input::Key(Key::Enter)) {
+                return self.apply(&Input::Text("\n".into()));
+            }
+        }
         match input {
             Input::Text(text) | Input::Pasted(text) => {
                 // Confirmed text replaces what was being composed, or else the
@@ -268,14 +328,14 @@ impl Fields {
                 }
                 self.edit(move |field, scratch| edit::insert(field, text, scratch))?;
             }
-            Input::Key(Key::Backspace) => self.edit(|field, scratch| edit::delete_backward(field, scratch))?,
-            Input::Key(Key::Delete) => self.edit(|field, scratch| edit::delete_forward(field, scratch))?,
+            Input::Key(Key::Backspace) => self.edit(|field, scratch| edit::delete_grapheme(field, true, scratch))?,
+            Input::Key(Key::Delete) => self.edit(|field, scratch| edit::delete_grapheme(field, false, scratch))?,
             Input::Key(Key::Move { to, extend }) => {
                 let field = Field { text: &focused.text, selection: focused.selection };
                 focused.selection = if !field.text.is_ascii() && matches!(to, Move::Backward | Move::Forward) {
                     edit::move_visual(&field, *to, *extend, &inuit_text::shaping::visual_bytes(field.text)).selection
                 } else {
-                    edit::move_caret(&field, *to, *extend).selection
+                    edit::move_grapheme(&field, *to, *extend).selection
                 };
             }
             Input::Key(Key::SelectAll) => {
@@ -345,6 +405,10 @@ impl Fields {
         };
         let focused = self.focused.as_mut().expect("a field is focused");
         (focused.text, focused.selection) = after;
+        if edit::grapheme_boundary(&focused.text, focused.selection.caret) != focused.selection.caret {
+            let field = Field { text: &focused.text, selection: focused.selection };
+            focused.selection = edit::move_grapheme(&field, Move::Forward, false).selection;
+        }
         self.scratch = scratch;
         Ok(())
     }
@@ -429,7 +493,7 @@ fn utf8_offset(text: &str, units: usize) -> usize {
     let mut seen = 0;
     for (at, ch) in text.char_indices() {
         if seen >= units || seen + ch.len_utf16() > units {
-            return at;
+            return edit::grapheme_boundary(text, at);
         }
         seen += ch.len_utf16();
     }
@@ -599,7 +663,10 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
         "delete" => Key::Delete,
         // Space is a character of the text, not a key the host keeps alone.
         "space" => return fields.apply(&Input::Text(" ".into())),
-        "up" | "down" | "enter" | "escape" => return Ok(None),
+        "up" => Key::Up,
+        "down" => Key::Down,
+        "enter" => Key::Enter,
+        "escape" => return Ok(None),
         "cmd+a" | "cmd+select-all" if !extend => Key::SelectAll,
         "cmd+left" | "cmd+up" => Key::Move { to: Move::Start, extend },
         "cmd+right" | "cmd+down" => Key::Move { to: Move::End, extend },
@@ -608,7 +675,8 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
         _ if chord.is_some() => return Ok(None),
         _ => return Err(format!("`{press}` is not a key a script can press")),
     };
-    fields.apply(&Input::Key(key))
+    fields.reflow(frame);
+    fields.apply_key(&Input::Key(key), extend)
 }
 
 /// A new identifier for a message: four random words in the shape of a UUID,

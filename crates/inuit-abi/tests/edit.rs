@@ -30,6 +30,18 @@ fn run_bytes(text: &[u8], caret: u32, anchor: u32, op: u32, inserted: &str, exte
 }
 
 #[test]
+fn edits_snap_incoming_positions_and_keep_joined_emoji_whole() {
+    let (code, report, _) = run("e\u{301}👍🏽", 1, 7, edit::MOVE_FORWARD, "", 1, 11);
+    assert_eq!((code, report.caret, report.anchor), (OK, 3, 3));
+    let (code, report, out) = run("e\u{301}👍🏽", 7, 1, edit::INSERT, "x", 0, 12);
+    assert_eq!((code, report.caret, report.anchor), (OK, 1, 1));
+    assert_eq!(&out[..report.needed as usize], "x👍🏽".as_bytes());
+    let (code, report, out) = run("👩👧", 4, 4, edit::INSERT, "\u{200d}", 0, 11);
+    assert_eq!((code, report.caret, report.anchor), (OK, 11, 11));
+    assert_eq!(&out[..report.needed as usize], "👩‍👧".as_bytes());
+}
+
+#[test]
 fn typing_backspace_and_the_arrows_edit_a_field() {
     let (code, report, out) = run("files", 5, 5, edit::INSERT, "x", 0, 32);
     assert_eq!((code, report.code, report.needed, report.caret, report.anchor), (OK, OK, 6, 6, 6));

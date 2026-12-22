@@ -106,6 +106,16 @@ pixel, and 2 for a picture, red, green, blue and alpha per pixel.
 48. `EditReport` is 16 bytes, aligned to 4: `code`, `needed`, `caret` and
 `anchor`, each a `uint32_t`.
 
+`inuit_edit` works in logical text order. Operations 1–8 are insert, delete
+backward, delete forward, move backward, move forward, move to start, move to
+end and select all. A step crosses one extended grapheme cluster (Unicode
+UAX #29). Set `extend` to 1 to keep the anchor on a move, 0 otherwise.
+The editor rounds each incoming offset down to a grapheme boundary, clamping
+past the end. A deletion removes the selection or, if the supplied offsets
+are equal, one adjacent grapheme. If an edit joins clusters across the edit
+point, deletion leaves the caret before the joined cluster and insertion
+leaves it after. Neither operation normalizes the UTF-8 bytes.
+
 ## Isolated groups
 
 Only scenes with groups use version 4. Keep the 68-byte descriptor, 64-byte
@@ -318,8 +328,8 @@ uint32_t inuit_key(const KeyRequest *request, KeyReport *report);
 ```
 
 Space owns the seat, focus, scope, system shortcuts and dispatch. Pass one
-event after deciding which field, if any, receives it. No layout, font or
-scratch is needed. The report and field output must be writable, separate
+event after deciding which field, if any, receives it. Version 1 needs no layout,
+font or scratch. The report and field output must be writable, separate
 from one another and from all inputs. All lengths and offsets count bytes.
 Except for pointers and the line itself, the fields are `uint32_t`.
 
@@ -332,10 +342,19 @@ Except for pointers and the line itself, the fields are `uint32_t`.
 | | 52, 56 | `focused` field ID and `capture` field ID, zero for none |
 | | 60, 64, 68, 72 | `text_len`, `caret`, `anchor`, `text` pointer |
 | | 80, 88 | `out` pointer and `out_len` |
+| `MultilineKeyRequest` (104 bytes, alignment 8) | 0, 96 | `KeyRequest` with `size` 104 and `version` 2, then a `RenderRequest` pointer |
 | `KeyReport` (176 bytes, alignment 4) | 0, 4, 8 | `size` (176), `version` (1), `code` |
 | | 12, 16, 20, 24 | `handled`, `effect`, `suppress_text`, next `capture` |
 | | 28, 32, 36, 40 | `op` as for `inuit_edit`, `needed`, `caret`, `anchor` |
 | | 44, 48 | `line_len`, `line` (128 bytes) |
+
+For a multiline field pass `&request.key` from a `MultilineKeyRequest`.
+Supply the same screen, font, dimensions, context and exclusive scratch as
+for rendering. `focused` is the input's node index. Enter inserts LF. Up and
+Down lay out the bound text (which must match `text`) and choose the nearest
+column on the adjacent row. Shift keeps the anchor. The unchanged v1 report
+returns effect `EDIT`, operation 9 (Up) or 10 (Down), and no key line.
+These two operations are reports only, not inputs to `inuit_edit`.
 
 Name a logical key by its HID **keyboard page** number, independent of its
 physical place: 4–57, 58–69 (F1–F12), 71, 74–83, 88 and 224–231. For
@@ -349,8 +368,22 @@ Only `commit_len` bytes at `buffer + commit_offset` can supply text. Send
 zero bytes for a dead key or during composition. An explicit commit can be
 several scalars. Alt and AltGr (right Alt, even with synthetic Ctrl) allow
 text. Other Ctrl chords and all Meta chords suppress it. Meta+A selects all,
-Meta+arrows move to an end, plain left/right move by a scalar and Shift
-extends. Backspace and Delete use the same editor as `inuit_edit`.
+Meta+arrows move to an end, plain Left/Right move by a grapheme and Shift
+extends. `inuit_key` rejects offsets that are not UTF-8 scalar boundaries
+before passing an edit to `inuit_edit`. Backspace and Delete stay logical.
+For plain or Shift+Left/Right, the first strong bidi class sets the field
+direction: R or AL makes Left advance and Right retreat; L or no strong
+character gives the reverse. `op` reports the resulting logical operation.
+This is one direction per field, not visual reordering of mixed runs. The
+build host derives the direction table from `unicode-bidi` so the guest
+does not link its allocator-dependent code.
+
+After `cargo build -p inuit-abi --release --target x86_64-unknown-none`, run
+`python3 crates/inuit-abi/tests/guest/qemu/graphemes.py target` with clang, rust-lld,
+NASM and QEMU. Substitute your target directory for `target` if different.
+The probe calls both freestanding entries with a decomposed é,
+an emoji with skin tone, a flag, a ZWJ family and marked Arabic and Hebrew
+letters. Their first graphemes end at bytes 3, 8, 8, 25, 4 and 4 respectively.
 
 Read the result only on `OK`, except that `NO_ROOM` gives the required
 capacity in `needed`. Lend the old length plus the commit length for an
@@ -381,11 +414,12 @@ Lengths in the records and in the pages are in device pixels as 32-bit floats.
 The origin of the screen is its top left corner, and y grows downwards. A
 colour is `0xRRGGBBAA`, with an alpha that is not multiplied in. A pixel of the
 output is four bytes: blue, green, red and an unused byte. Positions in the
-text of a field are byte offsets where a character of UTF-8 starts.
+text of a field are UTF-8 byte offsets. Both edit reports give grapheme boundaries.
 
 ## Stack
 
-`inuit_key` needs no screen traversal. In the `x86_64-unknown-none` release
+Version 1 of `inuit_key` needs no screen traversal. The following key measurements predate
+grapheme editing. In the `x86_64-unknown-none` release
 payload built with rustc 1.98.1, the deepest write for one flat field was
 560 bytes below the stack top, including the return address. A probe built
 for that target called the relocated payload under Rosetta on macOS. It

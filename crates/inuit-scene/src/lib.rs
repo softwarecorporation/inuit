@@ -388,7 +388,7 @@ fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool
     let (x, y) = laid.text_origin;
     let selected = move |c: &inuit_text::Cell| !range.is_empty() && c.start < range.end && c.end > range.start;
     let covered = selected.clone();
-    laid.text.as_ref().map_or(&[][..], |t| t.cells()).chunk_by(move |a, b| {
+    laid.cells().chunk_by(move |a, b| {
         a.top == b.top && a.span == b.span && a.level == b.level && selected(a) == selected(b)
     }).filter_map(move |run| {
         let first = run.first().filter(|c| covered(c))?;
@@ -424,7 +424,7 @@ pub fn record_buffer<'a>(
         let extras = box_records + usize::from(node.focus_ring)
             + usize::from(node.kind == Kind::Image) + 3 * usize::from(laid.caret.is_some());
         let mut highlights = if laid.caret.is_some() { selections(node, laid, false).count().saturating_sub(1) } else { 0 };
-        if laid.text.is_some_and(|t| !t.cells().is_empty()) && node.caret.is_some_and(|c| c.marked.is_some()) {
+        if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
             highlights += selections(node, laid, true).count().saturating_sub(1);
         }
         total.checked_add(extras)?.checked_add(highlights)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
@@ -669,7 +669,7 @@ pub fn build_cached<'a>(
         if let Some(caret) = caret {
             let (from, to) = (round(caret.anchor_x.min(caret.x)), round(caret.anchor_x.max(caret.x)));
             let selection = (style.color & 0xffff_ff00) | u32::from(alpha(style.color) / 4).max(1);
-            if !laid.text.as_ref().map_or(&[][..], |t| t.cells()).is_empty() {
+            if !laid.cells().is_empty() {
                 for rect in selections(node, laid, false) { push(DrawRecord::fill(rect, clip, selection))?; }
             } else if to > from {
                 push(DrawRecord::fill([from, round(caret.top), to - from, round(caret.bottom) - round(caret.top)], clip, selection))?;
@@ -716,7 +716,7 @@ pub fn build_cached<'a>(
         if let Some(caret) = caret {
             let thickness = round(screen.scale.max(1.0));
             let bottom = round(caret.bottom);
-            if laid.text.is_some_and(|t| !t.cells().is_empty()) && node.caret.is_some_and(|c| c.marked.is_some()) {
+            if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
                 for [x, y, w, h] in selections(node, laid, true) {
                     push(DrawRecord::fill([x, y + h - thickness, w, thickness], clip, style.color))?;
                 }

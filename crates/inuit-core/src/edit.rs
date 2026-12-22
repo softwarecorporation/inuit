@@ -16,6 +16,7 @@
 
 use crate::scratch::{Full, Scratch};
 use crate::tree::Selection;
+use unicode_segmentation::GraphemeCursor;
 
 /// Where a caret moves to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,49 @@ impl<'a> Field<'a> {
     pub fn new(text: &'a str) -> Self {
         Self { text, selection: Selection::at(text.len()) }
     }
+}
+
+/// The last extended grapheme boundary at or before the byte offset `at`.
+pub fn grapheme_boundary(text: &str, at: usize) -> usize {
+    let at = boundary(text, at);
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    // The entire string is available, so no cursor needs another chunk.
+    if cursor.is_boundary(text, 0) == Ok(true) {
+        at
+    } else {
+        cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
+    }
+}
+
+/// Moves by extended graphemes in logical order. Shift retains the anchor,
+/// rounded down to a grapheme boundary like the incoming caret.
+pub fn move_grapheme<'a>(field: &Field<'a>, to: Move, extend: bool) -> Field<'a> {
+    let text = field.text;
+    let at = grapheme_boundary(text, field.selection.caret);
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    let caret = match to {
+        Move::Backward => cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0),
+        Move::Forward => cursor.next_boundary(text, 0).ok().flatten().unwrap_or(text.len()),
+        Move::Start => 0,
+        Move::End => text.len(),
+    };
+    let anchor = if extend { grapheme_boundary(text, field.selection.anchor) } else { caret };
+    Field { text, selection: Selection { caret, anchor } }
+}
+
+/// Deletes the selected graphemes or one grapheme before or after the caret.
+pub fn delete_grapheme<'a>(field: &Field<'_>, backward: bool, scratch: &mut Scratch<'a>) -> Result<Field<'a>, Full> {
+    let range = if field.selection.is_empty() {
+        let to = if backward { Move::Backward } else { Move::Forward };
+        move_grapheme(field, to, true).selection.range()
+    } else {
+        let selected = field.selection.range();
+        grapheme_boundary(field.text, selected.start)..grapheme_boundary(field.text, selected.end)
+    };
+    let mut after = replace(field, range, "", scratch)?;
+    // The two sides can now form one grapheme (e.g. a pair of regional indicators).
+    after.selection = Selection::at(grapheme_boundary(after.text, after.selection.caret));
+    Ok(after)
 }
 
 /// The position in `text` nearest to `at` that starts a character, or the end
@@ -145,7 +189,7 @@ pub fn move_caret<'a>(field: &Field<'a>, to: Move, extend: bool) -> Field<'a> {
 }
 
 /// Move between UTF-8 grapheme boundaries supplied in left-to-right screen
-/// order. The guest without a shaped line continues to use `move_caret`.
+/// order. The guest without a shaped line uses [`move_grapheme`].
 pub fn move_visual<'a>(field: &Field<'a>, to: Move, extend: bool, stops: &[usize]) -> Field<'a> {
     let Some(i) = stops.iter().position(|&at| at == field.selection.caret) else {
         return move_caret(field, to, extend);
@@ -176,6 +220,29 @@ mod tests {
 
     fn at(text: &str, caret: usize, anchor: usize) -> Field<'_> {
         Field { text, selection: Selection { caret, anchor } }
+    }
+
+    #[test]
+    fn graphemes_keep_their_utf8_offsets_in_both_directions() {
+        let text = "e\u{301}👍🏽🇨🇦👨‍👩‍👧‍👦بِשׁ";
+        for (start, end, name) in [
+            (0, 3, "accented e"), (3, 11, "emoji with tone"), (11, 19, "flag"),
+            (19, 44, "ZWJ family"), (44, 48, "Arabic with kasra"), (48, 52, "Hebrew with shin dot"),
+        ] {
+            for byte in start..end {
+                assert_eq!(grapheme_boundary(text, byte), start, "{name} byte {byte}");
+            }
+            let selected = move_grapheme(&at(text, start, start), Move::Forward, true);
+            assert_eq!(selected, at(text, end, start), "{name}");
+            assert_eq!(move_grapheme(&selected, Move::Backward, false), at(text, start, start), "{name}");
+            let expected = format!("{}{}", &text[..start], &text[end..]);
+            for (field, backward) in [(at(text, end, end), true), (at(text, start, start), false), (selected, true)] {
+                assert_eq!(delete_grapheme(&field, backward, &mut scratch()).unwrap(), at(&expected, start, start), "{name}");
+            }
+        }
+        assert_eq!(grapheme_boundary(text, usize::MAX), 52);
+        let joined = delete_grapheme(&at("🇨x🇦", 5, 5), true, &mut scratch()).unwrap();
+        assert_eq!(joined, at("🇨🇦", 0, 0));
     }
 
     #[test]
