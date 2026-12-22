@@ -3,7 +3,7 @@
 //!
 //! `inaug/layout/layout.in` holds `fixed`, `sized`, `along`, `across`, `width_of`,
 //! `height_of`, `limit_of`, `gaps` and `clipped` of this crate, written in
-//! Inauguration on the arithmetic of numbers of 32 bits in software, and
+//! Inauguration with `f32` lengths, and
 //! `inaug/layout/style.in`, which it imports, holds `gap_points` and `stack_gaps`. When
 //! the libraries are built, they are linked here and each function is called
 //! through C on the same numbers and classes as the Rust, over the cases of

@@ -7,9 +7,8 @@ import "./style.in";
 // `limit_of`, `gaps` and `clipped` in crates/inuit-layout/src/lib.rs, written
 // again in Inauguration so that Rust can call them through C and compare every
 // result. A length is a number of 32 bits, which comes and goes as its bits.
-// The arithmetic is that of `inaug/layout/soft.in`, which `inaug/layout/style.in` imports and
-// this file imports with it, so everything here is a whole number and a guest
-// can run it.
+// The binding passes lengths as words. Clip arithmetic uses f32; sizing
+// keeps the signed-zero tie rule shared with the Rust layout.
 //
 // A kind comes as a small whole number, with the bits of a number where the
 // kind has one:
@@ -22,15 +21,6 @@ import "./style.in";
 //
 // Nothing is allocated and nothing is written outside the words each function
 // names.
-
-// True when the first number is above the second, as `>` is in the Rust. A
-// number that is not a number is above nothing.
-fn layout-above(left: Int, right: Int) -> Int {
-  if soft-is-nan(left) == 1 || soft-is-nan(right) == 1 {
-    return 0;
-  }
-  return soft-above(left, right);
-}
 
 // Reads a size the caller may have fixed. Writes the 32 bits of a number of
 // points to `out[0]` and gives 1 when the size is one.
@@ -52,26 +42,16 @@ fn inuit-layout-sized(kind: Int, bits: Int, fixed: Int, fixed-bits: Int, limit: 
   if kind == 3 {
     return content;
   }
-  // A node that asks for all the room takes it: the size the caller fixed, or
-  // else the most it may take.
-  if kind == 2 {
-    if fixed == 1 {
-      return fixed-bits;
-    }
-    if limit == 1 {
-      return limit-bits;
-    }
-    return content;
-  }
-  // Any other node takes the size the caller fixed, or else its content, and
-  // never more than the caller lets it take.
   if fixed == 1 {
     return fixed-bits;
   }
-  if limit == 1 {
-    return inuit-soft-smaller(content, limit-bits);
+  if limit == 0 {
+    return content;
   }
-  return content;
+  if kind == 2 {
+    return limit-bits;
+  }
+  return inuit-soft-smaller(content, limit-bits);
 }
 
 // Gives the first of two sizes when the axis is a row and the second when it is
@@ -143,7 +123,7 @@ fn inuit-layout-gaps(count: Int) -> Int {
   // The number of children is a whole number that is not below zero, which
   // `soft-make` turns into the bits of the nearest number of 32 bits, as `as
   // f32` does in the Rust.
-  return (f32_from_bits(soft-make(0, count, 0)) - f32_from_bits(0x3f800000)).to_bits();
+  return (f32_from_bits(soft-make(0, count, 0)) - 1.0).to_bits();
 }
 
 // Gives the clip of a node that cuts off its content, as `clipped` does in the
@@ -167,19 +147,21 @@ fn inuit-layout-clipped(has-clip: Int, clip: Int, rect: Int, out: Int) -> Int {
   }
   let clip-x = clip[0];
   let clip-y = clip[1];
-  let clip-right = inuit-soft-add(clip-x, clip[2]);
-  let rect-right = inuit-soft-add(rect-x, rect-w);
-  let clip-bottom = inuit-soft-add(clip-y, clip[3]);
-  let rect-bottom = inuit-soft-add(rect-y, rect-h);
-  let left = inuit-soft-larger(clip-x, rect-x);
-  let top = inuit-soft-larger(clip-y, rect-y);
-  let right = inuit-soft-smaller(clip-right, rect-right);
-  let bottom = inuit-soft-smaller(clip-bottom, rect-bottom);
-  if layout-above(right, left) == 1 && layout-above(bottom, top) == 1 {
-    out[0] = left;
-    out[1] = top;
-    out[2] = inuit-soft-take(right, left);
-    out[3] = inuit-soft-take(bottom, top);
+  let clip-w = clip[2];
+  let clip-h = clip[3];
+  let x = f32_from_bits(clip-x);
+  let y = f32_from_bits(clip-y);
+  let node-x = f32_from_bits(rect-x);
+  let node-y = f32_from_bits(rect-y);
+  let left = x.max(node-x);
+  let top = y.max(node-y);
+  let right = (x + f32_from_bits(clip-w)).min(node-x + f32_from_bits(rect-w));
+  let bottom = (y + f32_from_bits(clip-h)).min(node-y + f32_from_bits(rect-h));
+  if right > left && bottom > top {
+    out[0] = left.to_bits();
+    out[1] = top.to_bits();
+    out[2] = (right - left).to_bits();
+    out[3] = (bottom - top).to_bits();
   } else {
     out[0] = clip-x;
     out[1] = clip-y;

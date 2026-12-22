@@ -1446,13 +1446,11 @@ on numbers alone: `fixed`, `sized`, `along`, `across`, `width_of`, `height_of`,
 [`layout.rs`](../../crates/inuit-inaug/src/layout.rs) and compared with the
 Rust by
 [`inauguration-layout.rs`](../../crates/inuit-layout/tests/inauguration-layout.rs).
-They add, compare and take numbers of 32 bits, which they do with
-[`inaug/layout/soft.in`](../../inaug/layout/soft.in). Every argument and every result is a
-whole number, so the file builds with the compiler installed on this Mac and a
-guest can run it. `gaps` is the one that takes from the count in a number of 32
-bits: the count is made a number of 32 bits with `inaug/layout/soft.in` and one is
-taken from it in one operation, as the Rust does. Inuit lays out its screens
-through them when their library is linked.
+`clipped` intersects the parent and child bounds in `f32`. If the boxes
+only touch or miss entirely, it returns an empty clip at the parent's
+origin. With no parent clip it copies the child rectangle unchanged.
+`sized` keeps the signed-zero rule in [`soft.in`](../../inaug/layout/soft.in).
+`gaps` rounds the child count to `f32` before subtracting one, as Rust does.
 
 | Function in `inaug/layout/layout.in` | Takes | Gives |
 | --- | --- | --- |
