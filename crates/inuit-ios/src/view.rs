@@ -130,6 +130,9 @@ pub struct Shared {
     input: Vec<Input>,
     /// Whether the screen has to be drawn again.
     dirty: bool,
+    /// New host data must reach the field before the next edit. Otherwise
+    /// an echo of the previous key can overwrite the next one at draw time.
+    data_pending: bool,
     /// Where the caret was at the last frame, in points of the view from its
     /// top left corner.
     caret: Option<CGRect>,
@@ -875,7 +878,10 @@ impl InuitView {
     /// shared state free while the program receives the change callback.
     fn edit(&self, input: Input) {
         let state = self.ivars().borrow().drawer.upgrade();
-        let ready = self.ivars().borrow().input.is_empty();
+        let ready = {
+            let shared = self.ivars().borrow();
+            shared.input.is_empty() && !shared.data_pending
+        };
         if ready
             && let Some(state) = state
             && let Ok(mut app) = state.try_borrow_mut()
@@ -1068,6 +1074,7 @@ impl Attached {
     /// Says that the screen has to be drawn again. A program calls it after it
     /// has given the screen new data.
     pub fn wake(&self) {
+        self.shared.borrow_mut().data_pending = true;
         wake(&self.shared);
     }
 
@@ -1207,6 +1214,7 @@ fn draw(state: &Rc<RefCell<App>>) -> bool {
     };
     let mut failure = None;
     let mut commands = None;
+    app.shared.borrow_mut().data_pending = false;
     let drawn = frames.frame(width, height, scale, &input, &mut |source| {
         match app.renderer.present(&source, &drawable.texture(), drawable.as_ref(), pixels_w, pixels_h) {
             Ok(shown) => commands = Some(shown),
