@@ -1,11 +1,15 @@
-# Screen coverage through `44ee508` and local `f40213f`
+# Screen coverage at [Inuit `8502411`](../../)
+
+**Both references support five operations Inuit lacks:** [author-defined paths and strokes](#D3), [motion bound to elements](#N2), desktop windows on [Linux](#W5) and [Windows](#W6), and [Direct3D](#B3). [GPUI `a923622`](https://github.com/zed-industries/gpui/tree/a923622dad256b17ee2b95f64d7d847f510754cd) also establishes [custom elements](#D14) and [OpenGL or GLES](#B4). [Rune `2e1b499`](https://github.com/anomalyco/rune/tree/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac) separates [presentation feedback](#W12) from submission. These are the **S against M** rows. A partial match or an unanswered question cannot establish parity.
+
+**Speed and memory remain open.** The [companion results](../benchmarks/renderers.md?plain=1#L3-L35) compare an earlier Inuit with GPUI **0.2.2**, not the source revision above. [Text weight differs](../benchmarks/renderers.md?plain=1#L316-L328) and the [comparison programs](../benchmarks/renderers.md?plain=1#L341-L353) are outside this tree. For [T3](#T3), publish the harness, pins, fonts, viewport, scale and action trace. Compare pixels and events before timing. On the same device alternate release runs, report cold, unchanged, edited and scrolled frames separately (median and p95 CPU, GPU and display latency), and record peak and settled process memory, GPU allocations and binary sizes. A smaller draw record alone cannot establish a smaller working set.
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 80 | 24 | 38 | 0 |
-| [Rune](../research/rune.md?plain=1#L1) | 19 | 4 | 4 | 115 |
+| Inuit | 94 | 33 | 15 | 0 |
+| [Rune](../research/rune.md?plain=1#L1) | 34 | 19 | 4 | 85 |
 | [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 115 |
-| [GPUI](../research/gpui.md?plain=1#L3) | 18 | 11 | 3 | 110 |
+| [GPUI](../research/gpui.md?plain=1#L3) | 31 | 26 | 2 | 83 |
 | [gpui-ce](../research/gpui.md?plain=1#L208) | 5 | 4 | 0 | 133 |
 | [Fabric](../research/fabric.md?plain=1#L3) | 8 | 6 | 5 | 123 |
 | [Halcyon](../research/halcyon.md?plain=1#L5) | 16 | 9 | 5 | 112 |
@@ -71,20 +75,36 @@ Each column covers 142 capabilities. [Build order](#build-order) follows the tab
 
 The [host](#L10) and [guest](../../crates/inuit-abi/src/lib.rs#L804-L832) handle a 10,000-glyph label. The guest test checks 10,001 records, export, cached rendering and a short buffer. Separate tests compare [nested scratch use](#L12) and [paragraph wrapping at three widths](#L11). [Scene export](#W17) reports warnings. [Field editing](#T4), [colours](#T5) and [scratch storage](#T6) already have Inauguration implementations at this revision.
 
-**Local additions beyond `origin/main` (`53c465c`).** [Placeholder colour](#F50) and [disabled ancestors](#I12) reach the screen. The guest [rejects infinite dimensions before parsing](#W18), and [`inuit_key`](#I13) handles [shortcuts, capture and editing](../../crates/inuit-abi/tests/keys.rs#L108-L185). The [Inauguration `inuit_edit` entry](#T7) joins the three earlier parts. These are [comparisons with Rust](inauguration.md?plain=1#L457-L462), not a completed runtime switch.
+On main, [placeholder colour](#F50) and [disabled ancestors](#I12) reach the screen. The guest [rejects infinite dimensions before parsing](#W18), and [`inuit_key`](#I13) handles [shortcuts, capture and editing](../../crates/inuit-abi/tests/keys.rs#L108-L185). The [Inauguration sources](../../inaug/) include [shrink](../../inaug/shrink.in) and [springs](../../inaug/spring.in). [Layout can still call Rust](../../crates/inuit-layout/src/lib.rs#L453-L465). A passing fallback test does not prove that the Inauguration implementation ran.
 
-**Two gaps affect which control a person can use.** [A5](#A5): a different name tells the phone to retire a control, but a replacement at the [same path with the same name](phones.md?plain=1#L206-L212) is indistinguishable. [L15](#L15): reserving room for [a later child](../../crates/inuit-layout/tests/layout.rs#L381) does not shrink siblings. Inuit [moves the word to another line](../../crates/inuit-layout/src/lib.rs#L888-L895) where Atlas expects the children to shrink as in GPUI. The [GPUI study](../research/gpui.md?plain=1#L132-L141) establishes Taffy layout, not the result of this particular row, so that comparison stays unknown.
+**Control identity remains open.** [A5](#A5): UIKit reuses an element when path and name match. [Loop paths include positions](#F19), so replacing an item with another of the same name can redirect a retained action. [L15](#L15) now has a regression case: at 108 points the sibling shrinks while “Approval” keeps its width unless clamped. [Crepus defaults to shrink](../../crates/inuit-core/src/lower.rs#L1537-L1541); bare View IR opts in. The exact GPUI and Rune row remains unknown.
+
+### Reproduce the comparison
+
+From the repository root run `python3 scripts/check_coverage.py`. Add `--gpui /path/to/gpui --rune /path/to/rune` with clean checkouts at the linked commits to check revision IDs and upstream source ranges. The script checks totals, repeated Inuit cells, local cell files and line bounds, and that each partial or missing Inuit row appears once in the [priority list](#build-order). It does not judge what the cited code does.
+
+The following Linux run passed 41 tests at `8502411`, including [shadow edges](../../crates/inuit-soft/tests/edges.rs#L180-L204), [guest scene replay](#D5), [weighted shrink](#F44) and [narrow text](#L15). This ran host tests, including the ABI tests, without a guest boot, an Inauguration compiler, upstream builds or GPU/device trials.
+
+```sh
+cargo test --locked -p inuit-layout --test shrink -p inuit --test paths \
+  --test audit_immediate_rows --test loop_paragraph --test about_licence \
+  -p inuit-soft --test edges -p inuit-abi --test scene
+```
 
 ### Reading the matrix
 
 | Mark | Evidence required |
 |---|---|
-| S | The named operation exists at the stated boundary. A source or test shows how. This review ran no builds or tests. |
+| S | The named operation exists at the stated boundary. Source or a test shows how. Only the tests listed above ran for this audit. |
 | P | A useful subset, analogous construct in another grammar, limited backend, or incomplete platform validation. Parentheses in row labels describe **Inuit** only. |
 | M | The implementation rejects or omits the operation, or the study explicitly puts it outside this layer. A proposal earns no credit. |
 | ? | The linked study does not establish the result, including when it describes only a dependency, not how this subject uses it. An omitted continuation cell has this same meaning. |
 
-The links on **S**, **P** and **M** open the relevant source line or the start of the study passage. Read negative evidence against the closed lists of [scene operations](../../crates/inuit-scene/src/lib.rs#L33-L41), [node kinds](../../crates/inuit-core/src/lower.rs#L445-L457), [platform modules](../../crates/inuit-gpu/src/lib.rs#L13-L32) and [file inputs](../../crates/inuit/src/main.rs#L104-L113). The [earlier audit](audit-before-the-move.md?plain=1#L5) concerns faults within those operations. S does not promise a fault-free implementation.
+The links on **S**, **P** and **M** open source or study passages. Read negative evidence against the closed lists of [scene operations](../../crates/inuit-scene/src/lib.rs#L39-L58), [node kinds](../../crates/inuit-core/src/tree.rs#L27-L49), [platform modules](../../crates/inuit-gpu/src/lib.rs#L13-L32) and [file inputs](../../crates/inuit/src/main.rs#L103-L113). The [earlier audit](audit-before-the-move.md?plain=1#L5) concerns faults within those operations. S does not promise a fault-free implementation.
+
+* [D7](#D7) covers both decoders: see also [Rune JPEG](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-image/src/decode/jpeg.rs#L197) and [GPUI default features](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/Cargo.toml#L23-L29). [D12](#D12) distinguishes inherited alpha from blending a flattened group once. Rune's shape canvas does not establish the full [D14](#D14) element contract.
+* [I8](#I8): GPUI's [example editor](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/input.rs#L70-L113) uses grapheme boundaries. Rune can backspace one combining mark while preserving emoji sequences. [N3](#N3): Rune passes both sample and target times; this alone cannot establish that motion advances to the target. [W12](#W12) credits the [feedback API](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-present/src/frame.rs#L127-L136), without claiming every platform confirms scanout.
+* [B5](#B5): GPUI can consider CPU adapters through wgpu but [still needs a graphics API](../research/gpui.md?plain=1#L195). A Rust builder in F1–F50 earns at most P for analogous behavior. A [manual React port](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/REACT.md#L1-L12) establishes neither a JSX reader nor its absence. Keep [R1](#R1)–[R5](#R5) unknown for both until a source input boundary is verified.
 
 Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate forks, and additional drawing, text, layout and display systems the studies examine. Related platform APIs share a column. Incidental mentions, dependencies listed only for licensing, and users of a library are not independent comparisons. The studies pin different revisions. For example, use the [Iced source study](../research/supporting-crates-toolkits.md?plain=1#L389) for its processor fallback and distinguish [Vello compute from strips](../research/vello-sparse-strips.md?plain=1#L3).
 
@@ -109,56 +129,56 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="D1"></a>D1 · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L170) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L41) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D2"></a>D2 · Border on a filled box | [S](../../crates/inuit-scene/src/lib.rs#L202) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L41) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="D3"></a>D3 · Author-defined vector paths and strokes | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | ? | [P](../research/gpui.md?plain=1#L78) | ? | ? | [P](../research/halcyon.md?plain=1#L162) | [S](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="D4"></a>D4 · Gradient paint | [S](../../crates/inuit-gpu/tests/parity.rs#L204) | [S](../research/rune.md?plain=1#L94) | ? | [S](../research/gpui.md?plain=1#L72) | ? | ? | [S](../research/halcyon.md?plain=1#L139) | ? | ? |
-| <a id="D5"></a>D5 · Shadows | [M](../../crates/inuit-scene/src/lib.rs#L34) | [S](../research/rune.md?plain=1#L94) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L74) | ? | ? | [S](../research/halcyon.md?plain=1#L139) | [S](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="D6"></a>D6 · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | [S](../research/rune.md?plain=1#L94) | ? | [S](../research/gpui.md?plain=1#L77) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="D7"></a>D7 · PNG and JPEG decoding (Adam7 and 16-bit PNG, no packed samples) | [P](../../crates/inuit-image/src/png.rs#L15) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="D3"></a>D3 · Author-defined vector paths and strokes | [M](../../crates/inuit-scene/src/lib.rs#L39-L58) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-vector/src/item.rs#L123-L213) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/path.rs#L127-L146) | ? | ? | [P](../research/halcyon.md?plain=1#L162) | [S](../research/vercel-native.md?plain=1#L47) | ? |
+| <a id="D4"></a>D4 · Gradient paint | [S](../../crates/inuit-gpu/tests/parity.rs#L204) | [S](../research/rune.md?plain=1#L58) | ? | [S](../research/gpui.md?plain=1#L72) | ? | ? | [S](../research/halcyon.md?plain=1#L139) | ? | ? |
+| <a id="D5"></a>D5 · Shadows | [S](../../crates/inuit-abi/tests/scene.rs#L478) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L74) | ? | ? | [S](../research/halcyon.md?plain=1#L139) | [S](../research/vercel-native.md?plain=1#L47) | ? |
+| <a id="D6"></a>D6 · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | [S](../research/rune.md?plain=1#L58) | ? | [S](../research/gpui.md?plain=1#L77) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
+| <a id="D7"></a>D7 · PNG and JPEG decoding (Adam7 and 16-bit PNG, no packed samples) | [P](../../crates/inuit-image/src/png.rs#L31-L37) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-image/src/decode/png.rs#L234-L250) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/assets/image_adapter.rs#L99-L138) | ? | ? | ? | ? | ? |
 | <a id="D8"></a>D8 · Glyph rasterization | [S](../../crates/inuit-text/src/lib.rs#L806) | [S](../research/rune.md?plain=1#L76) | [S](../research/masonry.md?plain=1#L112) | [S](../research/gpui.md?plain=1#L119) | ? | ? | [S](../research/halcyon.md?plain=1#L28) | [S](../research/vercel-native.md?plain=1#L84) | ? |
 | <a id="D9"></a>D9 · Script shaping (HarfRust on hosts; Space needs caller-owned shaping memory for joined Arabic) | [P](../../crates/inuit-text/src/shaping.rs#L86) | [S](../research/rune.md?plain=1#L76) | [S](../research/masonry.md?plain=1#L87) | [S](../research/gpui.md?plain=1#L119) | [S](../research/gpui.md?plain=1#L208) | ? | [S](../research/halcyon.md?plain=1#L28) | [M](../research/vercel-native.md?plain=1#L86) | [M](../research/vercel-ui.md?plain=1#L54) |
 | <a id="D10"></a>D10 · Fallback faces before wrapping on a host | [S](../../crates/inuit/tests/fonts.rs#L75) | ? | [P](../research/masonry.md?plain=1#L87) | [P](../research/gpui.md?plain=1#L121) | ? | ? | ? | ? | ? |
 | <a id="D21"></a>D21 · Colour glyphs (COLR v0, CBDT, SVG, `sbix`) | [P](../../crates/inuit-text/tests/colour.rs) | ? | ? | [P](../research/gpui.md?plain=1#L87-L90) | ? | ? | ? | ? | ? |
 | <a id="D11"></a>D11 · Image filters such as blur | [P](../../crates/inuit-soft/tests/blur.rs) | [P](../research/rune.md?plain=1#L103) | ? | ? | [S](../research/gpui.md?plain=1#L210) | ? | ? | [S](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="D12"></a>D12 · Group opacity | [S](../../crates/inuit-soft/tests/groups.rs) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="D13"></a>D13 · Group transform beyond layout translation | [S](../../crates/inuit/tests/transforms.rs) | ? | [S](../research/masonry.md?plain=1#L31) | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="D14"></a>D14 · Custom drawable element type | [M](../../crates/inuit-core/src/lower.rs#L320) | ? | [S](../research/masonry.md?plain=1#L24) | ? | ? | ? | [S](../research/halcyon.md?plain=1#L258) | ? | ? |
-| <a id="D15"></a>D15 · User shader per element | [P](architecture.md#bounded-effects) | ? | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L168) | ? | ? |
-| <a id="D16"></a>D16 · 3D object geometry and depth | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L171) | ? | ? |
+| <a id="D12"></a>D12 · Group opacity | [S](../../crates/inuit-soft/tests/groups.rs) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/render/spatial_node_tests.rs#L801-L835) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/window.rs#L4814-L4825) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L47) | ? |
+| <a id="D13"></a>D13 · Group transform beyond layout translation | [S](../../crates/inuit/tests/transforms.rs) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/web_image_tests.rs#L120-L155) | [S](../research/masonry.md?plain=1#L31) | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L47) | ? |
+| <a id="D14"></a>D14 · Custom drawable element type | [M](../../crates/inuit-core/src/tree.rs#L27-L49) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-el/src/el.rs#L529-L545) | [S](../research/masonry.md?plain=1#L24) | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/element.rs#L53-L122) | ? | ? | [S](../research/halcyon.md?plain=1#L258) | ? | ? |
+| <a id="D15"></a>D15 · User shader per element | [P](architecture.md#bounded-effects) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-el/src/el/shader.rs#L510-L529) | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L168) | ? | ? |
+| <a id="D16"></a>D16 · 3D object geometry and depth | [M](../../crates/inuit-scene/src/lib.rs#L39-L58) | ? | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L171) | ? | ? |
 | <a id="D17"></a>D17 · Damage repaint (processor and retained Metal texture) | [P](../../crates/inuit-gpu/src/metal.rs#L242-L263) | [S](../research/rune.md?plain=1#L71) | [M](../research/masonry.md?plain=1#L70) | ? | ? | ? | ? | ? | ? |
-| <a id="D18"></a>D18 · Reuse painted tiles while scrolling | [M](../../crates/inuit-gpu/src/metal.rs#L266) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="D18"></a>D18 · Reuse painted tiles while scrolling | [M](../../README.md#L472-L476) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="D19"></a>D19 · Cull fully occluded draws (opaque covers, conservative at edges) | [P](../../crates/inuit-scene/tests/hidden.rs#L117-L123) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="D20"></a>D20 · SVG pictures (shapes, groups, transforms and gradients) | [P](../../crates/inuit-image/src/svg/mod.rs#L105) | ? | [S](../research/masonry.md?plain=1#L81) | [P](../research/gpui.md?plain=1#L94) | ? | ? | ? | ? | ? |
+| <a id="D20"></a>D20 · SVG pictures (shapes, groups, transforms and gradients) | [P](../../crates/inuit-image/src/svg/mod.rs#L105) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-image/src/svg.rs#L321-L350) | [S](../research/masonry.md?plain=1#L81) | [P](../research/gpui.md?plain=1#L94) | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [D1](#D1) · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L170) | [P](../research/clay.md?plain=1#L40) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | [P](../research/supporting-crates-toolkits.md?plain=1#L389) | ? | ? |
 | [D2](#D2) · Border on a filled box | [S](../../crates/inuit-scene/src/lib.rs#L202) | [P](../research/clay.md?plain=1#L40) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
-| [D3](#D3) · Author-defined vector paths and strokes | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
-| [D5](#D5) · Shadows | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
+| [D3](#D3) · Author-defined vector paths and strokes | [M](../../crates/inuit-scene/src/lib.rs#L39-L58) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
+| [D5](#D5) · Shadows | [S](../../crates/inuit-abi/tests/scene.rs#L478) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
 | [D6](#D6) · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | [P](../research/clay.md?plain=1#L40) | [S](../research/ghostty.md?plain=1#L56) | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | [S](../research/supporting-crates-toolkits.md?plain=1#L389) | ? | ? |
 | [D8](#D8) · Glyph rasterization | [S](../../crates/inuit-text/src/lib.rs#L806) | ? | [S](../research/ghostty.md?plain=1#L105) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | [S](../research/supporting-crates-toolkits.md?plain=1#L467) | ? |
 | [D21](#D21) · Colour glyphs (COLR v0, CBDT, SVG, `sbix`) | [P](../../crates/inuit-text/tests/colour.rs) | ? | [P](../research/ghostty.md?plain=1#L112-L113) | ? | ? | ? | ? |
 | [D9](#D9) · Script shaping (HarfRust on hosts; Space needs caller-owned shaping memory for joined Arabic) | [P](../../crates/inuit-text/src/shaping.rs#L86) | [M](../research/clay.md?plain=1#L33) | [S](../research/ghostty.md?plain=1#L136) | [S](../research/supporting-crates-toolkits.md?plain=1#L318) | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | [S](../research/supporting-crates-toolkits.md?plain=1#L467) | [P](../research/supporting-crates-toolkits.md?plain=1#L31) |
 | [D13](#D13) · Group transform beyond layout translation | [S](../../crates/inuit/tests/transforms.rs) | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L389) | ? | ? |
-| [D14](#D14) · Custom drawable element type | [M](../../crates/inuit-core/src/lower.rs#L320) | [P](../research/clay.md?plain=1#L40) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L378) | [S](../research/supporting-crates-toolkits.md?plain=1#L448) | ? |
-| [D15](#D15) · User shader per element | [M](../../crates/inuit-gpu/src/metal.rs#L257) | ? | [M](../research/ghostty.md?plain=1#L60) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L456) | ? |
+| [D14](#D14) · Custom drawable element type | [M](../../crates/inuit-core/src/tree.rs#L27-L49) | [P](../research/clay.md?plain=1#L40) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L378) | [S](../research/supporting-crates-toolkits.md?plain=1#L448) | ? |
+| [D15](#D15) · User shader per element | [P](architecture.md#bounded-effects) | ? | [M](../research/ghostty.md?plain=1#L60) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L456) | ? |
 
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [D2](#D2) · Border on a filled box | [S](../../crates/inuit-scene/src/lib.rs#L202) | ? | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | ? | ? | ? |
-| [D3](#D3) · Author-defined vector paths and strokes | [M](../../crates/inuit-scene/src/lib.rs#L34) | [S](../research/skia.md?plain=1#L113) | [S](../research/impeller.md?plain=1#L94) | [S](../research/rive-renderer.md?plain=1#L45) | ? | [S](../research/vello-sparse-strips.md?plain=1#L83) | [S](../research/vello-sparse-strips.md?plain=1#L83) | [S](../research/supporting-crates-drawing.md?plain=1#L317) | ? |
-| [D4](#D4) · Gradient paint | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | [S](../research/impeller.md?plain=1#L49) | [S](../research/rive-renderer.md?plain=1#L132) | [S](../research/supporting-crates-drawing.md?plain=1#L209) | [S](../research/supporting-crates-drawing.md?plain=1#L114) | [S](../research/vello-sparse-strips.md?plain=1#L77) | [S](../research/supporting-crates-drawing.md?plain=1#L338) | ? |
-| [D5](#D5) · Shadows | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | ? | ? | [P](../research/slug.md?plain=1#L115) |
+| [D3](#D3) · Author-defined vector paths and strokes | [M](../../crates/inuit-scene/src/lib.rs#L39-L58) | [S](../research/skia.md?plain=1#L113) | [S](../research/impeller.md?plain=1#L94) | [S](../research/rive-renderer.md?plain=1#L45) | ? | [S](../research/vello-sparse-strips.md?plain=1#L83) | [S](../research/vello-sparse-strips.md?plain=1#L83) | [S](../research/supporting-crates-drawing.md?plain=1#L317) | ? |
+| [D4](#D4) · Gradient paint | [S](../../crates/inuit-gpu/tests/parity.rs#L204) | ? | [S](../research/impeller.md?plain=1#L49) | [S](../research/rive-renderer.md?plain=1#L132) | [S](../research/supporting-crates-drawing.md?plain=1#L209) | [S](../research/supporting-crates-drawing.md?plain=1#L114) | [S](../research/vello-sparse-strips.md?plain=1#L77) | [S](../research/supporting-crates-drawing.md?plain=1#L338) | ? |
+| [D5](#D5) · Shadows | [S](../../crates/inuit-abi/tests/scene.rs#L478) | ? | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | ? | ? | [P](../research/slug.md?plain=1#L115) |
 | [D6](#D6) · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | [S](../research/skia.md?plain=1#L3) | ? | [S](../research/rive-renderer.md?plain=1#L129) | [S](../research/supporting-crates-drawing.md?plain=1#L209) | [S](../research/supporting-crates-drawing.md?plain=1#L114) | [S](../research/vello-sparse-strips.md?plain=1#L77) | [S](../research/supporting-crates-drawing.md?plain=1#L317) | ? |
-| [D7](#D7) · PNG and JPEG decoding (Adam7 and 16-bit PNG, no packed samples) | [P](../../crates/inuit-image/src/png.rs#L15) | [S](../research/skia.md?plain=1#L52) | ? | ? | ? | ? | ? | ? | ? |
+| [D7](#D7) · PNG and JPEG decoding (Adam7 and 16-bit PNG, no packed samples) | [P](../../crates/inuit-image/src/png.rs#L31-L37) | [S](../research/skia.md?plain=1#L52) | ? | ? | ? | ? | ? | ? | ? |
 | [D8](#D8) · Glyph rasterization | [S](../../crates/inuit-text/src/lib.rs#L806) | [S](../research/skia.md?plain=1#L164) | [S](../research/impeller.md?plain=1#L172) | [S](../research/rive-renderer.md?plain=1#L159) | [S](../research/supporting-crates-drawing.md?plain=1#L265) | [S](../research/supporting-crates-drawing.md?plain=1#L149) | [S](../research/vello-sparse-strips.md?plain=1#L105) | [M](../research/supporting-crates-drawing.md?plain=1#L339) | [S](../research/slug.md?plain=1#L38) |
 | [D21](#D21) · Colour glyphs (COLR v0, CBDT, SVG, `sbix`) | [P](../../crates/inuit-text/tests/colour.rs) | ? | [P](../research/impeller.md?plain=1#L172-L175) | [P](../research/rive-renderer.md?plain=1#L161-L162) | ? | ? | ? | ? | ? |
 | [D9](#D9) · Script shaping (HarfRust on hosts; Space needs caller-owned shaping memory for joined Arabic) | [P](../../crates/inuit-text/src/shaping.rs#L86) | [S](../research/skia.md?plain=1#L164) | [M](../research/impeller.md?plain=1#L165) | [M](../research/rive-renderer.md?plain=1#L165) | [M](../research/supporting-crates-drawing.md?plain=1#L261) | [M](../research/supporting-crates-drawing.md?plain=1#L157) | [M](../research/vello-sparse-strips.md?plain=1#L20) | [M](../research/supporting-crates-drawing.md?plain=1#L339) | [S](../research/slug.md?plain=1#L98) |
 | [D11](#D11) · Image filters such as blur | [P](../../crates/inuit-soft/tests/blur.rs) | [S](../research/skia.md?plain=1#L109) | [S](../research/impeller.md?plain=1#L126) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | [P](../research/supporting-crates-drawing.md?plain=1#L114) | [P](../research/vello-sparse-strips.md?plain=1#L152) | ? | ? |
 | [D12](#D12) · Group opacity | [S](../../crates/inuit-soft/tests/groups.rs) | [S](../research/skia.md?plain=1#L101) | [S](../research/impeller.md?plain=1#L126) | ? | ? | ? | [S](../research/vello-sparse-strips.md?plain=1#L77) | ? | ? |
-| [D13](#D13) · Group transform beyond layout translation | [S](../../crates/inuit-gpu/tests/parity.rs) | [S](../research/skia.md?plain=1#L90) | [S](../research/impeller.md?plain=1#L190) | [S](../research/rive-renderer.md?plain=1#L171) | [S](../research/supporting-crates-drawing.md?plain=1#L220) | ? | ? | ? | ? |
+| [D13](#D13) · Group transform beyond layout translation | [S](../../crates/inuit/tests/transforms.rs) | [S](../research/skia.md?plain=1#L90) | [S](../research/impeller.md?plain=1#L190) | [S](../research/rive-renderer.md?plain=1#L171) | [S](../research/supporting-crates-drawing.md?plain=1#L220) | ? | ? | ? | ? |
 | [D17](#D17) · Damage repaint (processor and retained Metal texture) | [P](../../crates/inuit-gpu/src/metal.rs#L242-L263) | ? | ? | ? | [S](../research/webrender.md?plain=1#L134) | ? | ? | ? | ? |
-| [D18](#D18) · Reuse painted tiles while scrolling | [M](../../crates/inuit-gpu/src/metal.rs#L266) | ? | ? | ? | [S](../research/webrender.md?plain=1#L85) | ? | ? | ? | ? |
+| [D18](#D18) · Reuse painted tiles while scrolling | [M](../../README.md#L472-L476) | ? | ? | ? | [S](../research/webrender.md?plain=1#L85) | ? | ? | ? | ? |
 | [D19](#D19) · Cull fully occluded draws (opaque covers, conservative at edges) | [P](../../crates/inuit-scene/tests/hidden.rs#L117-L123) | ? | ? | ? | ? | ? | [S](../research/vello-sparse-strips.md?plain=1#L61) | ? | ? |
 
 | Capability | Inuit | wgpu | AccessKit | Taffy | Parley | Fontique | HarfBuzz | HarfRust |
@@ -179,10 +199,10 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [D8](#D8) · Glyph rasterization | [S](../../crates/inuit-text/src/lib.rs#L806) | [S](../research/core-animation.md?plain=1#L124) | ? | ? | ? | ? | ? | ? |
 | [D9](#D9) · Script shaping (HarfRust on hosts; Space needs caller-owned shaping memory for joined Arabic) | [P](../../crates/inuit-text/src/shaping.rs#L86) | ? | [M](../research/fuchsia-flatland.md?plain=1#L100) | [M](../research/chromium-viz.md?plain=1#L113) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | ? |
 | [D12](#D12) · Group opacity | [S](../../crates/inuit-soft/tests/groups.rs) | ? | [M](../research/fuchsia-flatland.md?plain=1#L38) | ? | ? | ? | ? | ? |
-| [D13](#D13) · Group transform beyond layout translation | [S](../../crates/inuit-abi/tests/scene.rs) | ? | [S](../research/fuchsia-flatland.md?plain=1#L37) | [S](../research/chromium-viz.md?plain=1#L43) | ? | ? | ? | ? |
-| [D16](#D16) · 3D object geometry and depth | [M](../../crates/inuit-scene/src/lib.rs#L34) | ? | [M](../research/fuchsia-flatland.md?plain=1#L39) | ? | ? | ? | ? | ? |
+| [D13](#D13) · Group transform beyond layout translation | [S](../../crates/inuit/tests/transforms.rs) | ? | [S](../research/fuchsia-flatland.md?plain=1#L37) | [S](../research/chromium-viz.md?plain=1#L43) | ? | ? | ? | ? |
+| [D16](#D16) · 3D object geometry and depth | [M](../../crates/inuit-scene/src/lib.rs#L39-L58) | ? | [M](../research/fuchsia-flatland.md?plain=1#L39) | ? | ? | ? | ? | ? |
 | [D17](#D17) · Damage repaint (processor and retained Metal texture) | [P](../../crates/inuit-gpu/src/metal.rs#L242-L263) | [S](../research/core-animation.md?plain=1#L51) | ? | [S](../research/chromium-viz.md?plain=1#L77) | ? | ? | ? | ? |
-| [D18](#D18) · Reuse painted tiles while scrolling | [M](../../crates/inuit-gpu/src/metal.rs#L266) | ? | ? | [S](../research/chromium-viz.md?plain=1#L83) | ? | ? | ? | ? |
+| [D18](#D18) · Reuse painted tiles while scrolling | [M](../../README.md#L472-L476) | ? | ? | [S](../research/chromium-viz.md?plain=1#L83) | ? | ? | ? | ? |
 | [D19](#D19) · Cull fully occluded draws (opaque covers, conservative at edges) | [P](../../crates/inuit-scene/tests/hidden.rs#L117-L123) | ? | ? | [S](../research/chromium-viz.md?plain=1#L70) | ? | ? | ? | ? |
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
@@ -198,25 +218,25 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="L1"></a>L1 · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | [S](../research/rune.md?plain=1#L118) | [P](../research/masonry.md?plain=1#L143) | [S](../research/gpui.md?plain=1#L132) | ? | [P](../research/fabric.md?plain=1#L48) | [S](../research/halcyon.md?plain=1#L230) | [P](../research/vercel-native.md?plain=1#L115) | ? |
-| <a id="L2"></a>L2 · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [S](../research/rune.md?plain=1#L118) | ? | [S](../research/gpui.md?plain=1#L132) | ? | ? | [M](../research/halcyon.md?plain=1#L239) | [P](../research/vercel-native.md?plain=1#L115) | ? |
-| <a id="L3"></a>L3 · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [S](../research/rune.md?plain=1#L112) | [S](../research/masonry.md?plain=1#L103) | [S](../research/gpui.md?plain=1#L112) | [S](../research/gpui.md?plain=1#L208) | [S](../research/fabric.md?plain=1#L68) | [S](../research/halcyon.md?plain=1#L201) | [S](../research/vercel-native.md?plain=1#L107) | [M](../research/vercel-ui.md?plain=1#L54) |
+| <a id="L1"></a>L1 · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | [S](../research/rune.md?plain=1#L82) | [P](../research/masonry.md?plain=1#L143) | [S](../research/gpui.md?plain=1#L132) | ? | [P](../research/fabric.md?plain=1#L48) | [S](../research/halcyon.md?plain=1#L230) | [P](../research/vercel-native.md?plain=1#L115) | ? |
+| <a id="L2"></a>L2 · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [S](../research/rune.md?plain=1#L82) | ? | [S](../research/gpui.md?plain=1#L132) | ? | ? | [M](../research/halcyon.md?plain=1#L239) | [P](../research/vercel-native.md?plain=1#L115) | ? |
+| <a id="L3"></a>L3 · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [S](../research/rune.md?plain=1#L76) | [S](../research/masonry.md?plain=1#L103) | [S](../research/gpui.md?plain=1#L112) | [S](../research/gpui.md?plain=1#L208) | [S](../research/fabric.md?plain=1#L68) | [S](../research/halcyon.md?plain=1#L201) | [S](../research/vercel-native.md?plain=1#L107) | [M](../research/vercel-ui.md?plain=1#L54) |
 | <a id="L4"></a>L4 · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | ? | ? | ? | [S](../research/gpui.md?plain=1#L210) | ? | ? | ? | ? |
-| <a id="L5"></a>L5 · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L130) | [P](../research/halcyon.md?plain=1#L126) | [P](../research/vercel-native.md?plain=1#L115) | ? |
-| <a id="L6"></a>L6 · Reveal a keyed row | [S](../../crates/inuit/src/pointer.rs#L160) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="L7"></a>L7 · Intersect nested rectangular clips | [S](../../crates/inuit-layout/src/lib.rs#L989) | ? | [S](../research/masonry.md?plain=1#L31) | ? | ? | ? | [S](../research/halcyon.md?plain=1#L150) | [P](../research/vercel-native.md?plain=1#L47) | ? |
-| <a id="L8"></a>L8 · Rounded ancestor clips for descendants | [S](architecture.md#rounded-ancestor-clips) | ? | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L152) | ? | ? |
+| <a id="L5"></a>L5 · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/web_image_tests.rs#L84-L117) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/scrollable.rs#L12-L42) | ? | [P](../research/fabric.md?plain=1#L130) | [P](../research/halcyon.md?plain=1#L126) | [P](../research/vercel-native.md?plain=1#L115) | ? |
+| <a id="L6"></a>L6 · Reveal a keyed row | [S](../../crates/inuit/src/pointer.rs#L160) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/scroll_children.rs#L77-L84) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/elements/uniform_list.rs#L149-L162) | ? | ? | ? | ? | ? |
+| <a id="L7"></a>L7 · Intersect nested rectangular clips | [S](../../crates/inuit-layout/src/lib.rs#L989) | ? | [S](../research/masonry.md?plain=1#L31) | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/window.rs#L4759-L4772) | ? | ? | [S](../research/halcyon.md?plain=1#L150) | [P](../research/vercel-native.md?plain=1#L47) | ? |
+| <a id="L8"></a>L8 · Rounded ancestor clips for descendants | [S](architecture.md#rounded-ancestor-clips) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/render/cpu_boot/cache_tests.rs#L554-L580) | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L152) | ? | ? |
 | <a id="L9"></a>L9 · Retain subtree measurements | [S](../../crates/inuit-layout/src/lib.rs#L202) | ? | ? | ? | ? | [S](../research/fabric.md?plain=1#L52) | ? | ? | ? |
 | <a id="L10"></a>L10 · Draw a screen with 10,000 glyphs in one bound label | [S](../../crates/inuit-host/src/tests.rs#L65-L80) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="L11"></a>L11 · Loop-bound `"{line}"` wraps like a literal at 320, 412 and 600 pt | [S](../../crates/inuit/tests/loop_paragraph.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="L12"></a>L12 · About licences two stacks deep fit the root arena at equal node count | [S](../../crates/inuit/tests/about_licence.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="L13"></a>L13 · Keep the declared gap between children in rows and columns | [S](../../crates/inuit-layout/tests/gap.rs#L22-L27) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="L13"></a>L13 · Keep the declared gap between children in rows and columns | [S](../../crates/inuit-layout/tests/gap.rs#L22-L27) | ? | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/taffy.rs#L1009-L1014) | ? | ? | ? | ? | ? |
 | <a id="L14"></a>L14 · Constrain a scroll box to the remaining height in a column | [S](../../crates/inuit-layout/tests/layout.rs#L129) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="L15"></a>L15 · Shrink row children before moving a word to the next line | [M](../../crates/inuit-layout/src/lib.rs#L888-L895) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="L15"></a>L15 · Shrink row children before moving a word to the next line | [S](../../crates/inuit-layout/tests/shrink.rs#L44-L53) | ? | ? | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [L1](#L1) · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | [P](../research/clay.md?plain=1#L73) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L305) | [S](../research/supporting-crates-toolkits.md?plain=1#L385) | ? | ? |
+| [L1](#L1) · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | [P](../research/clay.md?plain=1#L73) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L305) | [S](../research/supporting-crates-toolkits.md?plain=1#L385) | ? | ? |
 | [L2](#L2) · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [M](../research/clay.md?plain=1#L80) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L305) | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [P](../research/clay.md?plain=1#L111) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | [S](../research/supporting-crates-toolkits.md?plain=1#L467) | ? |
 | [L5](#L5) · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | [S](../research/clay.md?plain=1#L121) | ? | ? | ? | ? | ? |
@@ -228,11 +248,11 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [L4](#L4) · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | [P](../research/skia.md?plain=1#L177) | ? | ? | ? | ? | ? | ? | [S](../research/slug.md?plain=1#L98) |
 | [L5](#L5) · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L220) | ? | ? | ? | ? |
 | [L7](#L7) · Intersect nested rectangular clips | [S](../../crates/inuit-layout/src/lib.rs#L989) | [S](../research/skia.md?plain=1#L90) | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | [S](../research/vello-sparse-strips.md?plain=1#L46) | [P](../research/supporting-crates-drawing.md?plain=1#L340) | ? |
-| [L8](#L8) · Rounded ancestor clips for descendants | [M](../../crates/inuit-scene/src/lib.rs#L176) | [S](../research/clipping.md?plain=1#L40) | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | [S](../research/vello-sparse-strips.md?plain=1#L46) | ? | ? |
+| [L8](#L8) · Rounded ancestor clips for descendants | [S](architecture.md#rounded-ancestor-clips) | [S](../research/clipping.md?plain=1#L40) | ? | ? | [S](../research/supporting-crates-drawing.md?plain=1#L209) | ? | [S](../research/vello-sparse-strips.md?plain=1#L46) | ? | ? |
 
 | Capability | Inuit | wgpu | AccessKit | Taffy | Parley | Fontique | HarfBuzz | HarfRust |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [L1](#L1) · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
+| [L1](#L1) · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
 | [L2](#L2) · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | ? | ? | [M](../research/supporting-crates-toolkits.md?plain=1#L107) | [S](../research/supporting-crates-toolkits.md?plain=1#L161) | [M](../research/supporting-crates-toolkits.md?plain=1#L253) | ? | ? |
 | [L4](#L4) · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L161) | ? | ? | ? |
@@ -240,13 +260,13 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Core Text | DirectWrite | FreeType | cosmic-text | Swash | rustybuzz | Yoga |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [L1](#L1) · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | ? | ? | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L48) |
+| [L1](#L1) · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | ? | ? | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L48) |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [S](../research/text-input.md?plain=1#L58) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | ? | ? | ? |
 | [L9](#L9) · Retain subtree measurements | [S](../../crates/inuit-layout/src/lib.rs#L202) | ? | ? | ? | ? | ? | ? | [S](../research/fabric.md?plain=1#L52) |
 
 | Capability | Inuit | Core Animation | Scenic / Flatland | Chromium cc / Viz | Smithay | wlroots | DRM / KMS | Wayland |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [L1](#L1) · Flex layout (grow and wrap, no shrink distribution) | [P](../../crates/inuit-layout/src/lib.rs#L888-L895) | [M](../research/core-animation.md?plain=1#L129) | ? | ? | ? | ? | ? | ? |
+| [L1](#L1) · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | [M](../research/core-animation.md?plain=1#L129) | ? | ? | ? | ? | ? | ? |
 | [L2](#L2) · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [M](../research/core-animation.md?plain=1#L129) | ? | ? | ? | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | ? | [M](../research/fuchsia-flatland.md?plain=1#L100) | [M](../research/chromium-viz.md?plain=1#L113) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | ? |
 | [L5](#L5) · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | [S](../research/chromium-viz.md?plain=1#L134) | ? | ? | ? | ? |
@@ -260,16 +280,16 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="I1"></a>I1 · Hit test in paint order | [S](../../crates/inuit-layout/src/lib.rs#L148) | ? | [S](../research/masonry.md?plain=1#L226) | [S](../research/gpui.md?plain=1#L165) | ? | [S](../research/fabric.md?plain=1#L138) | [S](../research/halcyon.md?plain=1#L305) | [S](../research/vercel-native.md?plain=1#L192) | ? |
+| <a id="I1"></a>I1 · Hit test in paint order | [S](../../crates/inuit-layout/src/lib.rs#L148) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/matched_in_place.rs#L207-L235) | [S](../research/masonry.md?plain=1#L226) | [S](../research/gpui.md?plain=1#L165) | ? | [S](../research/fabric.md?plain=1#L138) | [S](../research/halcyon.md?plain=1#L305) | [S](../research/vercel-native.md?plain=1#L192) | ? |
 | <a id="I2"></a>I2 · Pointer press and cancellation | [S](../../crates/inuit/src/pointer.rs#L76) | [P](../research/rune.md?plain=1#L140) | [P](../research/masonry.md?plain=1#L226) | ? | ? | ? | [P](../research/halcyon.md?plain=1#L315) | ? | [P](../research/vercel-ui.md?plain=1#L105) |
-| <a id="I3"></a>I3 · Touch tap and scroll input | [S](../../crates/inuit-android/src/screen.rs#L94) | ? | ? | [P](../research/gpui.md?plain=1#L163) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L229) | ? |
-| <a id="I4"></a>I4 · Keyboard shortcuts | [S](../../crates/inuit/tests/keyboard.rs#L73) | ? | ? | [S](../research/gpui.md?plain=1#L169) | ? | ? | [S](../research/halcyon.md?plain=1#L291) | ? | ? |
+| <a id="I3"></a>I3 · Touch tap and scroll input | [S](../../crates/inuit-android/src/screen.rs#L94) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/scroll_children.rs#L269-L300) | ? | [P](../research/gpui.md?plain=1#L163) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L229) | ? |
+| <a id="I4"></a>I4 · Keyboard shortcuts | [S](../../crates/inuit/tests/keyboard.rs#L73) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/edit.rs#L63-L80) | ? | [S](../research/gpui.md?plain=1#L169) | ? | ? | [S](../research/halcyon.md?plain=1#L291) | ? | ? |
 | <a id="I5"></a>I5 · Capture the next chord | [S](../../crates/inuit/tests/keyboard.rs#L46) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="I6"></a>I6 · Keyboard focus traversal and reveal | [S](../../crates/inuit/tests/keyboard.rs#L190) | ? | [S](../research/masonry.md?plain=1#L235) | ? | ? | ? | ? | ? | [S](../research/vercel-ui.md?plain=1#L100) |
-| <a id="I7"></a>I7 · Edit text and selection | [S](../../crates/inuit/tests/typing.rs#L27) | ? | ? | ? | ? | ? | [P](../research/halcyon.md?plain=1#L315) | ? | ? |
-| <a id="I8"></a>I8 · Move, select and delete by extended grapheme, including [guest byte offsets](../../crates/inuit-abi/tests/guest/qemu/graphemes.c) | [S](../../crates/inuit-core/src/edit.rs#L48) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="I9"></a>I9 · Input method composition (marks accepted, incomplete range queries) | [P](../../crates/inuit-window/src/window.rs#L203) | [P](../research/rune.md?plain=1#L140) | [P](../research/masonry.md?plain=1#L252) | [P](../research/gpui.md?plain=1#L163) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L229) | ? |
-| <a id="I10"></a>I10 · Scripted input replay | [S](../../crates/inuit/src/main.rs#L197) | [S](../research/rune.md?plain=1#L149) | [S](../research/masonry.md?plain=1#L262) | ? | ? | ? | [S](../research/halcyon.md?plain=1#L315) | ? | [P](../research/vercel-ui.md?plain=1#L124) |
+| <a id="I6"></a>I6 · Keyboard focus traversal and reveal | [S](../../crates/inuit/tests/keyboard.rs#L190) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/rich_blocks.rs#L203-L218) | [S](../research/masonry.md?plain=1#L235) | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/window/focus.rs#L224-L245) | ? | ? | ? | ? | [S](../research/vercel-ui.md?plain=1#L100) |
+| <a id="I7"></a>I7 · Edit text and selection | [S](../../crates/inuit/tests/typing.rs#L27) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/edit.rs#L653-L689) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/input.rs#L352-L381) | ? | ? | [P](../research/halcyon.md?plain=1#L315) | ? | ? |
+| <a id="I8"></a>I8 · Move, select and delete by extended grapheme, including [guest byte offsets](../../crates/inuit-abi/tests/guest/qemu/graphemes.c) | [S](../../crates/inuit-core/src/edit.rs#L48) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-edit/src/replace.rs#L5-L42) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/input.rs#L263-L279) | ? | ? | ? | ? | ? |
+| <a id="I9"></a>I9 · Input method composition (marks accepted, incomplete range queries) | [P](../../crates/inuit-window/src/window.rs#L203) | [P](../research/rune.md?plain=1#L104) | [P](../research/masonry.md?plain=1#L252) | [P](../research/gpui.md?plain=1#L163) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L229) | ? |
+| <a id="I10"></a>I10 · Scripted input replay | [S](../../crates/inuit/src/main.rs#L197) | [S](../research/rune.md?plain=1#L113) | [S](../research/masonry.md?plain=1#L262) | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/app/test_app.rs#L399-L458) | ? | ? | [S](../research/halcyon.md?plain=1#L315) | ? | [P](../research/vercel-ui.md?plain=1#L124) |
 | <a id="I11"></a>I11 · Password field with bullets and a caret among them (`a😀b` draws `••••`) | [S](../../crates/inuit-core/src/lower.rs#L1365-L1384) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="I12"></a>I12 · Block activation of a control inside a disabled box | [S](../../crates/inuit/tests/live.rs#L254-L271) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="I13"></a>I13 · Guest key events and focused field edits through `inuit_key` | [S](../../crates/inuit-abi/src/keys.rs#L66-L93) | ? | ? | ? | ? | ? | ? | ? | ? |
@@ -306,11 +326,11 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="A1"></a>A1 · Named controls, bounds and focus state | [S](../../crates/inuit/tests/accessibility.rs#L30) | [P](../research/rune.md?plain=1#L135) | [S](../research/masonry.md?plain=1#L240) | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L169) | ? |
-| <a id="A2"></a>A2 · Invoke a control by its current identity | [S](../../crates/inuit/tests/accessibility.rs#L184) | [S](../research/rune.md?plain=1#L149) | [P](../research/masonry.md?plain=1#L242) | ? | ? | ? | ? | ? | [P](../research/vercel-ui.md?plain=1#L143) |
+| <a id="A1"></a>A1 · Named controls, bounds and focus state | [S](../../crates/inuit/tests/accessibility.rs#L30) | [P](../research/rune.md?plain=1#L99) | [S](../research/masonry.md?plain=1#L240) | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/element.rs#L461-L480) | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L169) | ? |
+| <a id="A2"></a>A2 · Invoke a control by its current identity | [S](../../crates/inuit/tests/accessibility.rs#L184) | [S](../research/rune.md?plain=1#L113) | [P](../research/masonry.md?plain=1#L242) | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/window.rs#L7887-L7908) | ? | ? | ? | ? | [P](../research/vercel-ui.md?plain=1#L143) |
 | <a id="A3"></a>A3 · AppKit roles, labels, values, ranges and required state; invalid and step in help. Other desktop bridges pending | [P](../../crates/inuit-window/tests/panel/appkit.rs#L75) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L179) | ? |
 | <a id="A4"></a>A4 · View IR image descriptions from `alt`; decorative images omitted | [S](../../crates/inuit/tests/accessibility.rs#L12) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="A5"></a>A5 · Distinguish a replacement row with the same name and path after a list update | [M](../../crates/inuit-ios/src/view.rs#L721-L725) | ? | ? | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L136-L139) | ? |
+| <a id="A5"></a>A5 · Distinguish a replacement row with the same name and path after a list update | [M](../../crates/inuit-ios/src/view.rs#L772-L773) | ? | ? | ? | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L136-L139) | ? |
 
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -320,37 +340,37 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [A1](#A1) · Named controls, bounds and focus state | [S](../../crates/inuit/tests/accessibility.rs#L30) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L394) | ? | ? | ? | ? | ? |
 | [A2](#A2) · Invoke a control by its current identity | [S](../../crates/inuit/tests/accessibility.rs#L184) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L394) | ? | ? | ? | ? | ? |
-| [A3](#A3) · Native assistive technology bridge (AppKit controls) | [P](../../crates/inuit-window/tests/panel/appkit.rs#L75) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L414) | ? | ? | ? | ? | ? |
+| [A3](#A3) · AppKit roles, labels, values, ranges and required state; invalid and step in help. Other desktop bridges pending | [P](../../crates/inuit-window/tests/panel/appkit.rs#L75) | ? | [S](../research/supporting-crates-drawing.md?plain=1#L414) | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [A1](#A1) · Named controls, bounds and focus state | [S](../../crates/inuit/tests/accessibility.rs#L30) | ? | ? | [P](../research/windows-graphics.md?plain=1#L237) | ? | ? | ? | ? |
-| [A3](#A3) · Native assistive technology bridge (AppKit controls) | [P](../../crates/inuit-window/tests/panel/appkit.rs#L75) | ? | ? | [S](../research/windows-graphics.md?plain=1#L237) | ? | ? | ? | ? |
+| [A3](#A3) · AppKit roles, labels, values, ranges and required state; invalid and step in help. Other desktop bridges pending | [P](../../crates/inuit-window/tests/panel/appkit.rs#L75) | ? | ? | [S](../research/windows-graphics.md?plain=1#L237) | ? | ? | ? | ? |
 
 ## Animation
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="N1"></a>N1 · Retarget a spring with velocity | [S](../../crates/inuit-anim/src/lib.rs#L157) | [S](../research/animation.md?plain=1#L39) | ? | ? | ? | ? | ? | ? | ? |
-| <a id="N2"></a>N2 · Bind motion to a node property | [M](../../crates/inuit-core/src/tree.rs#L175) | [S](../research/rune.md?plain=1#L132) | ? | [P](../research/gpui.md?plain=1#L37) | [S](../research/gpui.md?plain=1#L210) | ? | ? | ? | ? |
-| <a id="N3"></a>N3 · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L673) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="N1"></a>N1 · Retarget a spring with velocity | [S](../../crates/inuit-anim/src/lib.rs#L157) | [S](../research/animation.md?plain=1#L39) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/elements/animation.rs#L697-L736) | ? | ? | ? | ? | ? |
+| <a id="N2"></a>N2 · Bind motion to a node property | [M](../../README.md#L477-L480) | [S](../research/rune.md?plain=1#L132) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/animation.rs#L275-L289) | [S](../research/gpui.md?plain=1#L210) | ? | ? | ? | ? |
+| <a id="N3"></a>N3 · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L985-L997) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-present/src/engine/effects.rs#L60-L71) | ? | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [N2](#N2) · Bind motion to a node property | [M](../../crates/inuit-core/src/tree.rs#L175) | ? | ? | [M](../research/rive-renderer.md?plain=1#L175) | ? | ? | ? | ? | ? |
+| [N2](#N2) · Bind motion to a node property | [M](../../README.md#L477-L480) | ? | ? | [M](../research/rive-renderer.md?plain=1#L175) | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Core Animation | Scenic / Flatland | Chromium cc / Viz | Smithay | wlroots | DRM / KMS | Wayland |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [N2](#N2) · Bind motion to a node property | [M](../../crates/inuit-core/src/tree.rs#L175) | [S](../research/core-animation.md?plain=1#L93) | ? | [S](../research/chromium-viz.md?plain=1#L125) | ? | ? | ? | ? |
-| [N3](#N3) · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L673) | [S](../research/animation.md?plain=1#L22) | ? | ? | ? | ? | ? | ? |
+| [N2](#N2) · Bind motion to a node property | [M](../../README.md#L477-L480) | [S](../research/core-animation.md?plain=1#L93) | ? | [S](../research/chromium-viz.md?plain=1#L125) | ? | ? | ? | ? |
+| [N3](#N3) · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L985-L997) | [S](../research/animation.md?plain=1#L22) | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [N3](#N3) · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L673) | ? | [P](../research/android-graphics.md?plain=1#L195) | ? | ? | ? | ? | ? |
+| [N3](#N3) · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L985-L997) | ? | [P](../research/android-graphics.md?plain=1#L195) | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Crepuscularity | FemtoVG | SWGL | TextKit | Android TextLayout | Fantom | DirectComposition |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [N3](#N3) · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L673) | ? | ? | ? | ? | ? | ? | [P](../research/windows-graphics.md?plain=1#L166) |
+| [N3](#N3) · Sample motion for predicted display time | [M](../../crates/inuit-window/src/window.rs#L985-L997) | ? | ? | ? | ? | ? | ? | [P](../research/windows-graphics.md?plain=1#L166) |
 
 ## Windows and platforms
 
@@ -360,18 +380,18 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="W1"></a>W1 · macOS window | [S](../../crates/inuit-window/src/window.rs#L686) | [S](../research/rune.md?plain=1#L100) | [P](../research/masonry.md?plain=1#L284) | [S](../research/gpui.md?plain=1#L180) | [P](../research/gpui.md?plain=1#L211) | ? | [S](../research/halcyon.md?plain=1#L30) | [S](../research/vercel-native.md?plain=1#L64) | [M](../research/vercel-ui.md?plain=1#L10) |
+| <a id="W1"></a>W1 · macOS window | [S](../../crates/inuit-window/src/window.rs#L839) | [S](../research/rune.md?plain=1#L64) | [P](../research/masonry.md?plain=1#L284) | [S](../research/gpui.md?plain=1#L180) | [P](../research/gpui.md?plain=1#L211) | ? | [S](../research/halcyon.md?plain=1#L30) | [S](../research/vercel-native.md?plain=1#L64) | [M](../research/vercel-ui.md?plain=1#L10) |
 | <a id="W2"></a>W2 · Embed in an AppKit panel | [S](../../crates/inuit-window/src/window.rs#L612) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="W3"></a>W3 · iOS view (Catalyst evidence only) | [P](../../crates/inuit-ios/src/view.rs#L937) | ? | ? | [P](../research/gpui.md?plain=1#L189) | ? | [S](../research/fabric.md?plain=1#L163) | [P](../research/halcyon.md?plain=1#L31) | [S](../research/vercel-native.md?plain=1#L67) | ? |
-| <a id="W4"></a>W4 · Android surface (emulator evidence only) | [P](../../crates/inuit-android/src/screen.rs#L304) | ? | [P](../research/masonry.md?plain=1#L282) | [M](../research/gpui.md?plain=1#L190) | ? | [S](../research/fabric.md?plain=1#L163) | [M](../research/halcyon.md?plain=1#L31) | [S](../research/vercel-native.md?plain=1#L67) | ? |
-| <a id="W5"></a>W5 · Linux desktop window | [M](../../crates/inuit/src/main.rs#L286) | ? | [P](../research/masonry.md?plain=1#L284) | [P](../research/gpui.md?plain=1#L120) | [P](../research/gpui.md?plain=1#L211) | ? | [P](../research/halcyon.md?plain=1#L30) | [S](../research/vercel-native.md?plain=1#L64) | [M](../research/vercel-ui.md?plain=1#L10) |
-| <a id="W6"></a>W6 · Windows desktop window | [M](../../crates/inuit/src/main.rs#L286) | ? | [P](../research/masonry.md?plain=1#L284) | [S](../research/gpui.md?plain=1#L107) | [P](../research/gpui.md?plain=1#L211) | ? | [S](../research/halcyon.md?plain=1#L30) | [S](../research/vercel-native.md?plain=1#L64) | [M](../research/vercel-ui.md?plain=1#L10) |
+| <a id="W3"></a>W3 · iOS view (Catalyst and simulator; no hardware trial) | [P](../../README.md#L94-L104) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/platform/ios/view.rs#L313-L330) | ? | [P](../research/gpui.md?plain=1#L189) | ? | [S](../research/fabric.md?plain=1#L163) | [P](../research/halcyon.md?plain=1#L31) | [S](../research/vercel-native.md?plain=1#L67) | ? |
+| <a id="W4"></a>W4 · Android surface (emulator evidence only) | [P](../../crates/inuit-android/src/screen.rs#L304) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/platform/embed/android.rs#L175-L214) | [P](../research/masonry.md?plain=1#L282) | [M](../research/gpui.md?plain=1#L190) | ? | [S](../research/fabric.md?plain=1#L163) | [M](../research/halcyon.md?plain=1#L31) | [S](../research/vercel-native.md?plain=1#L67) | ? |
+| <a id="W5"></a>W5 · Linux desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-window/src/unix/backend.rs#L158-L165) | [P](../research/masonry.md?plain=1#L284) | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_platform_linux/src/linux/display_connection.rs#L137-L147) | [P](../research/gpui.md?plain=1#L211) | ? | [P](../research/halcyon.md?plain=1#L30) | [S](../research/vercel-native.md?plain=1#L64) | [M](../research/vercel-ui.md?plain=1#L10) |
+| <a id="W6"></a>W6 · Windows desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-window/src/win32/event_loop.rs#L265-L283) | [P](../research/masonry.md?plain=1#L284) | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_platform_windows/src/platform.rs#L727-L750) | [P](../research/gpui.md?plain=1#L211) | ? | [S](../research/halcyon.md?plain=1#L30) | [S](../research/vercel-native.md?plain=1#L64) | [M](../research/vercel-ui.md?plain=1#L10) |
 | <a id="W7"></a>W7 · Direct Linux scanout (flip protocol only) | [P](../../crates/inuit-gpu/src/kms.rs#L32) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="W8"></a>W8 · Embedded display (pixel buffer, no board presenter) | [P](../../crates/inuit-soft/src/lib.rs#L149) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="W9"></a>W9 · Freestanding guest render in caller memory | [S](../../crates/inuit-abi/src/lib.rs#L395) | [M](../research/rune.md?plain=1#L229) | [M](../research/masonry.md?plain=1#L311) | [M](../research/gpui.md?plain=1#L193) | ? | [M](../research/fabric.md?plain=1#L164) | [M](../research/halcyon.md?plain=1#L336) | [M](../research/vercel-native.md?plain=1#L233) | [M](../research/vercel-ui.md?plain=1#L150) |
-| <a id="W10"></a>W10 · Guest device handoff (scene export, no compositor run established) | [P](../../crates/inuit-abi/src/lib.rs#L439) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="W10"></a>W10 · Guest device handoff (scene export, no compositor run established) | [P](../../crates/inuit-abi/tests/scene.rs#L137-L191) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="W11"></a>W11 · Headless picture and element tree | [S](../../crates/inuit/src/main.rs#L260) | [S](../research/rune.md?plain=1#L113) | [S](../research/masonry.md?plain=1#L270) | [P](../research/gpui.md?plain=1#L175) | ? | [P](../research/fabric.md?plain=1#L142) | [M](../research/halcyon.md?plain=1#L332) | [P](../research/vercel-native.md?plain=1#L207) | [M](../research/vercel-ui.md?plain=1#L121) |
-| <a id="W12"></a>W12 · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L199) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="W12"></a>W12 · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L264-L270) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-present/src/bridge/host_hit/feedback.rs#L115-L162) | ? | ? | ? | ? | ? | ? | ? |
 | <a id="W13"></a>W13 · Host-supplied fonts or system font on a phone | [S](../../crates/inuit-ios/src/capi.rs#L55) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="W14"></a>W14 · Android: replace a screen on the same window after releasing its surface | [S](../../crates/inuit-android/src/tests.rs#L131) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="W15"></a>W15 · Apple: build names the Metal shader language version (`-std=metal3.1`) | [S](../../crates/inuit-gpu/build.rs#L29-L33) | ? | ? | ? | ? | ? | ? | ? | ? |
@@ -381,11 +401,11 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [W1](#W1) · macOS window | [S](../../crates/inuit-window/src/window.rs#L686) | ? | [S](../research/ghostty.md?plain=1#L85) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
-| [W3](#W3) · iOS view (Catalyst evidence only) | [P](../../crates/inuit-ios/src/view.rs#L937) | ? | [P](../research/ghostty.md?plain=1#L85) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
+| [W1](#W1) · macOS window | [S](../../crates/inuit-window/src/window.rs#L839) | ? | [S](../research/ghostty.md?plain=1#L85) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
+| [W3](#W3) · iOS view (Catalyst and simulator; no hardware trial) | [P](../../README.md#L94-L104) | ? | [P](../research/ghostty.md?plain=1#L85) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
 | [W4](#W4) · Android surface (emulator evidence only) | [P](../../crates/inuit-android/src/screen.rs#L304) | ? | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
-| [W5](#W5) · Linux desktop window | [M](../../crates/inuit/src/main.rs#L286) | ? | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
-| [W6](#W6) · Windows desktop window | [M](../../crates/inuit/src/main.rs#L286) | ? | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
+| [W5](#W5) · Linux desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | ? | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
+| [W6](#W6) · Windows desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | ? | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
 | [W7](#W7) · Direct Linux scanout (flip protocol only) | [P](../../crates/inuit-gpu/src/kms.rs#L32) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L312) | ? | ? | ? |
 | [W8](#W8) · Embedded display (pixel buffer, no board presenter) | [P](../../crates/inuit-soft/src/lib.rs#L149) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L325) | ? | ? | ? |
 | [W9](#W9) · Freestanding guest render in caller memory | [S](../../crates/inuit-abi/src/lib.rs#L395) | [P](../research/clay.md?plain=1#L25) | [M](../research/ghostty.md?plain=1#L89) | [P](../research/supporting-crates-toolkits.md?plain=1#L328) | [M](../research/supporting-crates-toolkits.md?plain=1#L406) | [M](../research/supporting-crates-toolkits.md?plain=1#L472) | [P](../research/supporting-crates-toolkits.md?plain=1#L37) |
@@ -393,11 +413,11 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [W1](#W1) · macOS window | [S](../../crates/inuit-window/src/window.rs#L686) | ? | [P](../research/impeller.md?plain=1#L4) | ? | ? | ? | ? | ? | ? |
-| [W3](#W3) · iOS view (Catalyst evidence only) | [P](../../crates/inuit-ios/src/view.rs#L937) | ? | [P](../research/impeller.md?plain=1#L4) | ? | ? | ? | ? | ? | ? |
+| [W1](#W1) · macOS window | [S](../../crates/inuit-window/src/window.rs#L839) | ? | [P](../research/impeller.md?plain=1#L4) | ? | ? | ? | ? | ? | ? |
+| [W3](#W3) · iOS view (Catalyst and simulator; no hardware trial) | [P](../../README.md#L94-L104) | ? | [P](../research/impeller.md?plain=1#L4) | ? | ? | ? | ? | ? | ? |
 | [W4](#W4) · Android surface (emulator evidence only) | [P](../../crates/inuit-android/src/screen.rs#L304) | ? | [P](../research/impeller.md?plain=1#L4) | ? | ? | ? | ? | ? | ? |
-| [W5](#W5) · Linux desktop window | [M](../../crates/inuit/src/main.rs#L286) | ? | [P](../research/impeller.md?plain=1#L4) | ? | ? | ? | ? | ? | ? |
-| [W6](#W6) · Windows desktop window | [M](../../crates/inuit/src/main.rs#L286) | ? | [P](../research/impeller.md?plain=1#L4) | ? | ? | ? | ? | ? | ? |
+| [W5](#W5) · Linux desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | ? | [P](../research/impeller.md?plain=1#L4) | ? | ? | ? | ? | ? | ? |
+| [W6](#W6) · Windows desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | ? | [P](../research/impeller.md?plain=1#L4) | ? | ? | ? | ? | ? | ? |
 | [W9](#W9) · Freestanding guest render in caller memory | [S](../../crates/inuit-abi/src/lib.rs#L395) | [M](../research/skia.md?plain=1#L220) | [M](../research/impeller.md?plain=1#L217) | [M](../research/rive-renderer.md?plain=1#L204) | [M](../research/supporting-crates-drawing.md?plain=1#L281) | [M](../research/supporting-crates-drawing.md?plain=1#L167) | [P](../research/vello-sparse-strips.md?plain=1#L20) | [P](../research/supporting-crates-drawing.md?plain=1#L354) | [M](../research/slug.md?plain=1#L32) |
 | [W11](#W11) · Headless picture and element tree | [S](../../crates/inuit/src/main.rs#L260) | [P](../research/skia.md?plain=1#L209) | [P](../research/impeller.md?plain=1#L206) | [P](../research/rive-renderer.md?plain=1#L191) | [P](../research/webrender.md?plain=1#L204) | ? | [P](../research/vello-sparse-strips.md?plain=1#L123) | ? | [M](../research/slug.md?plain=1#L135) |
 
@@ -408,25 +428,25 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | Capability | Inuit | Core Animation | Scenic / Flatland | Chromium cc / Viz | Smithay | wlroots | DRM / KMS | Wayland |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [W4](#W4) · Android surface (emulator evidence only) | [P](../../crates/inuit-android/src/screen.rs#L304) | ? | ? | [P](../research/chromium-viz.md?plain=1#L155) | ? | ? | ? | ? |
-| [W5](#W5) · Linux desktop window | [M](../../crates/inuit/src/main.rs#L286) | ? | ? | ? | ? | ? | ? | [S](../research/presentation.md?plain=1#L49) |
+| [W5](#W5) · Linux desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | ? | ? | ? | ? | ? | ? | [S](../research/presentation.md?plain=1#L49) |
 | [W7](#W7) · Direct Linux scanout (flip protocol only) | [P](../../crates/inuit-gpu/src/kms.rs#L32) | ? | ? | [S](../research/chromium-viz.md?plain=1#L96) | [S](../research/linux-drm-compositors.md?plain=1#L79) | [S](../research/linux-drm-compositors.md?plain=1#L91) | [S](../research/linux-drm-compositors.md?plain=1#L75) | ? |
 | [W9](#W9) · Freestanding guest render in caller memory | [S](../../crates/inuit-abi/src/lib.rs#L395) | [M](../research/core-animation.md?plain=1#L170) | [M](../research/fuchsia-flatland.md?plain=1#L163) | [M](../research/chromium-viz.md?plain=1#L153) | [M](../research/linux-drm-compositors.md?plain=1#L149) | [M](../research/linux-drm-compositors.md?plain=1#L149) | [M](../research/linux-drm-compositors.md?plain=1#L149) | ? |
 | [W11](#W11) · Headless picture and element tree | [S](../../crates/inuit/src/main.rs#L260) | [P](../research/core-animation.md?plain=1#L160) | [P](../research/fuchsia-flatland.md?plain=1#L155) | [P](../research/chromium-viz.md?plain=1#L146) | ? | ? | ? | ? |
-| [W12](#W12) · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L199) | [S](../research/presentation.md?plain=1#L96) | [S](../research/fuchsia-flatland.md?plain=1#L83) | ? | ? | ? | [S](../research/presentation.md?plain=1#L35) | [S](../research/presentation.md?plain=1#L59) |
+| [W12](#W12) · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L264-L270) | [S](../research/presentation.md?plain=1#L96) | [S](../research/fuchsia-flatland.md?plain=1#L83) | ? | ? | ? | [S](../research/presentation.md?plain=1#L35) | [S](../research/presentation.md?plain=1#L59) |
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [W4](#W4) · Android surface (emulator evidence only) | [P](../../crates/inuit-android/src/screen.rs#L304) | ? | [S](../research/android-graphics.md?plain=1#L38) | ? | ? | ? | ? | ? |
-| [W5](#W5) · Linux desktop window | [M](../../crates/inuit/src/main.rs#L286) | [S](../research/presentation.md?plain=1#L66) | ? | ? | ? | ? | ? | ? |
-| [W6](#W6) · Windows desktop window | [M](../../crates/inuit/src/main.rs#L286) | ? | ? | [S](../research/windows-graphics.md?plain=1#L37) | ? | ? | ? | ? |
+| [W5](#W5) · Linux desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | [S](../research/presentation.md?plain=1#L66) | ? | ? | ? | ? | ? | ? |
+| [W6](#W6) · Windows desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | ? | ? | [S](../research/windows-graphics.md?plain=1#L37) | ? | ? | ? | ? |
 | [W7](#W7) · Direct Linux scanout (flip protocol only) | [P](../../crates/inuit-gpu/src/kms.rs#L32) | ? | ? | ? | [P](../research/embedded-gpus.md?plain=1#L38) | ? | ? | ? |
 | [W8](#W8) · Embedded display (pixel buffer, no board presenter) | [P](../../crates/inuit-soft/src/lib.rs#L149) | ? | ? | ? | [P](../research/embedded-gpus.md?plain=1#L38) | [S](../research/embedded-gpus.md?plain=1#L171) | [P](../research/guest-memory.md?plain=1#L44) | [S](../research/guest-memory.md?plain=1#L50) |
 | [W9](#W9) · Freestanding guest render in caller memory | [S](../../crates/inuit-abi/src/lib.rs#L395) | ? | ? | ? | ? | ? | [P](../research/guest-memory.md?plain=1#L44) | [P](../research/guest-memory.md?plain=1#L50) |
-| [W12](#W12) · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L199) | [P](../research/presentation.md?plain=1#L66) | [P](../research/android-graphics.md?plain=1#L200) | [S](../research/windows-graphics.md?plain=1#L143) | ? | ? | ? | ? |
+| [W12](#W12) · Report actual presentation separately from submission | [M](../../crates/inuit-gpu/src/metal.rs#L264-L270) | [P](../research/presentation.md?plain=1#L66) | [P](../research/android-graphics.md?plain=1#L200) | [S](../research/windows-graphics.md?plain=1#L143) | ? | ? | ? | ? |
 
 | Capability | Inuit | Crepuscularity | FemtoVG | SWGL | TextKit | Android TextLayout | Fantom | DirectComposition |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [W6](#W6) · Windows desktop window | [M](../../crates/inuit/src/main.rs#L286) | ? | ? | ? | ? | ? | ? | [P](../research/windows-graphics.md?plain=1#L152) |
+| [W6](#W6) · Windows desktop window | [M](../../crates/inuit/src/main.rs#L328-L331) | ? | ? | ? | ? | ? | ? | [P](../research/windows-graphics.md?plain=1#L152) |
 | [W11](#W11) · Headless picture and element tree | [S](../../crates/inuit/src/main.rs#L260) | ? | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L142) | ? |
 
 ## Backends
@@ -434,10 +454,10 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="B1"></a>B1 · Metal | [S](../../crates/inuit-gpu/src/metal.rs#L199) | [S](../research/rune.md?plain=1#L64) | ? | [S](../research/gpui.md?plain=1#L101) | ? | [M](../research/fabric.md?plain=1#L24) | ? | [P](../research/vercel-native.md?plain=1#L64) | ? |
-| <a id="B2"></a>B2 · Vulkan drawing | [S](../../crates/inuit-gpu/src/vulkan.rs#L420) | ? | ? | [S](../research/gpui.md?plain=1#L106) | ? | [M](../research/fabric.md?plain=1#L24) | ? | ? | ? |
-| <a id="B3"></a>B3 · Direct3D | [M](../../crates/inuit-gpu/src/lib.rs#L13) | ? | ? | [S](../research/gpui.md?plain=1#L107) | ? | ? | ? | ? | ? |
-| <a id="B4"></a>B4 · OpenGL or GLES | [M](../../crates/inuit-gpu/src/lib.rs#L13) | ? | ? | [S](../research/gpui.md?plain=1#L106) | ? | [M](../research/fabric.md?plain=1#L24) | ? | ? | ? |
-| <a id="B5"></a>B5 · Processor alone | [S](../../crates/inuit-soft/src/lib.rs#L149) | [S](../research/rune.md?plain=1#L100) | [P](../research/masonry.md?plain=1#L68) | [M](../research/gpui.md?plain=1#L194) | ? | [M](../research/fabric.md?plain=1#L24) | [M](../research/halcyon.md?plain=1#L176) | [S](../research/vercel-native.md?plain=1#L64) | [M](../research/vercel-ui.md?plain=1#L10) |
+| <a id="B2"></a>B2 · Vulkan drawing | [S](../../crates/inuit-gpu/src/vulkan.rs#L420) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-gpu/src/vulkan/pass_state.rs#L574-L600) | ? | [S](../research/gpui.md?plain=1#L106) | ? | [M](../research/fabric.md?plain=1#L24) | ? | ? | ? |
+| <a id="B3"></a>B3 · Direct3D | [M](../../crates/inuit-gpu/src/lib.rs#L13) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-gpu/src/dx12/command/pass.rs#L554-L583) | ? | [S](../research/gpui.md?plain=1#L107) | ? | ? | ? | ? | ? |
+| <a id="B4"></a>B4 · OpenGL or GLES | [M](../../crates/inuit-gpu/src/lib.rs#L13) | ? | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_renderer_wgpu/src/wgpu_context.rs#L484) | ? | [M](../research/fabric.md?plain=1#L24) | ? | ? | ? |
+| <a id="B5"></a>B5 · Processor alone | [S](../../crates/inuit-soft/src/lib.rs#L149) | [S](../research/rune.md?plain=1#L64) | [P](../research/masonry.md?plain=1#L68) | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_renderer_wgpu/src/wgpu_context.rs#L629-L643) | ? | [M](../research/fabric.md?plain=1#L24) | [M](../research/halcyon.md?plain=1#L176) | [S](../research/vercel-native.md?plain=1#L64) | [M](../research/vercel-ui.md?plain=1#L10) |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -493,15 +513,15 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="F2"></a>F2 · Indented template for supported elements | [S](../../crates/inuit-crepus/src/inuit.rs#L799) | [M](../research/rune.md?plain=1#L143) | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F3"></a>F3 · HTML-like JSX syntax (shared parser, parity unverified) | [P](../../crates/inuit-crepus/src/inuit.rs#L903-L917) | [M](../research/rune.md?plain=1#L143) | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
 | <a id="F4"></a>F4 · Native View IR input for known kinds | [S](../../crates/inuit/tests/live.rs#L70) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F5"></a>F5 · `div view group hstack vstack` | [S](../../crates/inuit-crepus/src/inuit.rs#L192) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
+| <a id="F5"></a>F5 · `div view group hstack vstack` | [S](../../crates/inuit-crepus/src/inuit.rs#L192) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/scroll_children.rs#L87-L102) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/hello_world.rs#L17-L41) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
 | <a id="F6"></a>F6 · `list` inset, `section` literal header, `scroll` | [S](../../crates/inuit-crepus/src/inuit.rs#L799) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F7"></a>F7 · Plain `spacer divider` | [S](../../crates/inuit-crepus/src/inuit.rs#L190) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F8"></a>F8 · `button` with children and click | [S](../../crates/inuit-crepus/src/inuit.rs#L781) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
-| <a id="F9"></a>F9 · `img image` literal or bound source, fit | [S](../../crates/inuit-crepus/src/inuit.rs#L827) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F8"></a>F8 · `button` with children and click | [S](../../crates/inuit-crepus/src/inuit.rs#L781) | ? | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/animation.rs#L111-L122) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
+| <a id="F9"></a>F9 · `img image` literal or bound source, fit | [S](../../crates/inuit-crepus/src/inuit.rs#L827) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/web_image_tests.rs#L45-L75) | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F10"></a>F10 · `input textfield textinput` value and literal or bound placeholder | [S](../../crates/inuit/tests/bar.rs#L69) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
 | <a id="F11"></a>F11 · `textarea` or `input multiline`: wrapping, Enter, vertical arrows and scrolling selections and marks | [S](../../crates/inuit/tests/textarea.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F12"></a>F12 · `input type=password` or `secure` requests masked display (I11) | [S](../../crates/inuit-crepus/src/inuit.rs#L235) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F13"></a>F13 · Plain text in the listed text tags | [S](../../crates/inuit-crepus/src/inuit.rs#L36) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F13"></a>F13 · Plain text in the listed text tags | [S](../../crates/inuit-crepus/src/inuit.rs#L36) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-el/src/el.rs#L60-L68) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/hello_world.rs#L29-L32) | ? | ? | ? | ? | ? |
 | <a id="F14"></a>F14 · Nested inline elements and styled runs (hosts; guest draws plain text) | [P](../../crates/inuit/tests/inline.rs) | ? | ? | ? | [P](../research/gpui.md?plain=1#L210) | [S](../research/fabric.md?plain=1#L60) | ? | ? | ? |
 | <a id="F15"></a>F15 · Component tags match inline controls; unused props refused | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F16"></a>F16 · `include` with caller scope; cycles, unknown props and nonempty slots refused | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
@@ -510,7 +530,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [F15](#F15) · Component tags with props (no child slots) | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L295) | ? | ? | ? |
+| [F15](#F15) · Component tags match inline controls; unused props refused | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L295) | ? | ? | ? |
 
 | Capability | Inuit | wgpu | AccessKit | Taffy | Parley | Fontique | HarfBuzz | HarfRust |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -534,7 +554,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="F19"></a>F19 · IDs and generated row keys for single-child loops | [S](../../crates/inuit-core/src/lower.rs#L1556) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F19"></a>F19 · IDs and generated row keys for single- and multi-child loops | [S](../../crates/inuit/tests/paths.rs#L23-L43) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F20"></a>F20 · Control `label` and boolean or path `disabled` | [S](../../crates/inuit-crepus/src/inuit.rs#L426) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F21"></a>F21 · View IR labels and targets, role, input type, form name, value, min/max/step, required and invalid | [S](../../crates/inuit-abi/tests/controls.rs#L219) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F22"></a>F22 · Dotted and indexed data paths | [S](../../crates/inuit-core/src/lower.rs#L2141) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
@@ -553,7 +573,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [F28](#F28) · `for` over arrays with nested item scopes for display | [S](../../crates/inuit-core/src/lower.rs#L1964) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L300) | ? | ? | ? |
-| [F31](#F31) · Crepus in snapshots, selected operations in live frames | [P](../../crates/inuit-crepus/tests/expressions.rs) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L298) | ? | ? | ? |
+| [F31](#F31) · [Crepus expressions in snapshots](../../crates/inuit-crepus/tests/expressions.rs); limited comparisons, logic and methods in live frames | [P](../../crates/inuit-core/src/lower.rs#L1999-L2033) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L298) | ? | ? | ? |
 
 | Capability | Inuit | Crepuscularity | FemtoVG | SWGL | TextKit | Android TextLayout | Fantom | DirectComposition |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -567,20 +587,20 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="F32"></a>F32 · Padding, margin and directional edges | [S](../../crates/inuit-core/src/lower.rs#L1321) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L117) | ? |
 | <a id="F33"></a>F33 · Width, height, min, max, fill and fit | [S](../../crates/inuit-core/src/lower.rs#L1351) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L117) | ? |
-| <a id="F34"></a>F34 · Gap, direction, alignment and justification | [S](../../crates/inuit-crepus/src/inuit.rs#L215-L233) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L117) | ? |
-| <a id="F35"></a>F35 · Self alignment, wrap, hidden and overflow clip | [S](../../crates/inuit-core/src/lower.rs#L1406) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F36"></a>F36 · Typography: size, weight, family, alignment and inherited line height | [S](../../crates/inuit/tests/leading_clamp.rs#L31-L44) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F37"></a>F37 · Foreground and background colors | [S](../../crates/inuit-core/src/lower.rs#L1391) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F34"></a>F34 · Gap, direction, alignment and justification | [S](../../crates/inuit-crepus/src/inuit.rs#L215-L233) | ? | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/hello_world.rs#L17-L26) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L117) | ? |
+| <a id="F35"></a>F35 · Self alignment, wrap, hidden and overflow clip | [S](../../crates/inuit-core/src/lower.rs#L1406) | ? | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/styled.rs#L290-L297) | ? | ? | ? | ? | ? |
+| <a id="F36"></a>F36 · Typography: size, weight, family, alignment and inherited line height | [S](../../crates/inuit/tests/leading_clamp.rs#L31-L44) | ? | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/styled.rs#L732-L771) | ? | ? | ? | ? | ? |
+| <a id="F37"></a>F37 · Foreground and background colors | [S](../../crates/inuit-core/src/lower.rs#L1391) | ? | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/styled.rs#L514-L543) | ? | ? | ? | ? | ? |
 | <a id="F38"></a>F38 · Ordered side and corner radius utilities on boxes | [S](../../crates/inuit-core/src/lower.rs#L1232) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F39"></a>F39 · `hover:` styles | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F40"></a>F40 · `active:` styles | [S](../../crates/inuit/src/pointer.rs#L94) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F41"></a>F41 · `focus:` styles | [S](../../crates/inuit/tests/keyboard.rs#L290) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F42"></a>F42 · `disabled:` styles | [S](../../crates/inuit-crepus/src/inuit.rs#L436) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F43"></a>F43 · Adaptive variants by viewport or theme | [M](../../crates/inuit-crepus/src/inuit.rs#L448) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L123) | ? |
-| <a id="F44"></a>F44 · `flexShrink` affects placement (nonzero value warns instead) | [M](../../crates/inuit-core/src/lower.rs#L1400-L1405) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F39"></a>F39 · `hover:` styles | [S](../../crates/inuit/tests/live.rs#L89) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-el/src/el/visuals/interaction.rs#L8-L19) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/elements/interactivity.rs#L902-L912) | ? | ? | ? | ? | ? |
+| <a id="F40"></a>F40 · `active:` styles | [S](../../crates/inuit/src/pointer.rs#L94) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-el/src/el/visuals/interaction.rs#L22-L33) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/elements/interactivity.rs#L1659-L1672) | ? | ? | ? | ? | ? |
+| <a id="F41"></a>F41 · `focus:` styles | [S](../../crates/inuit/tests/keyboard.rs#L290) | ? | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/elements/interactivity.rs#L1359-L1369) | ? | ? | ? | ? | ? |
+| <a id="F42"></a>F42 · `disabled:` styles | [S](../../crates/inuit-crepus/src/inuit.rs#L482-L486) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F43"></a>F43 · Adaptive variants by viewport or theme | [M](../../crates/inuit-core/src/lower.rs#L605-L620) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L123) | ? |
+| <a id="F44"></a>F44 · `flexShrink` affects placement | [S](../../crates/inuit-layout/tests/shrink.rs#L19-L42) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/el/text_tests.rs#L177-L194) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/taffy.rs#L1009-L1014) | ? | ? | ? | ? | ? |
 | <a id="F45"></a>F45 · Border classes without a background (repaired: border drawn over transparent fill) | [S](../../crates/inuit-scene/src/lib.rs#L240) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F48"></a>F48 · `leading` sets baseline spacing and measured height | [S](../../crates/inuit/tests/leading_clamp.rs#L13-L29) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F49"></a>F49 · `truncate` and `line-clamp-1` add an ellipsis only on overflow | [S](../../crates/inuit/tests/leading_clamp.rs#L47-L64) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L68) | ? | [P](../research/vercel-native.md?plain=1#L107) | ? |
+| <a id="F48"></a>F48 · `leading` sets baseline spacing and measured height | [S](../../crates/inuit/tests/leading_clamp.rs#L13-L29) | ? | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/styled.rs#L767-L771) | ? | ? | ? | ? | ? |
+| <a id="F49"></a>F49 · `truncate` and `line-clamp-1` add an ellipsis only on overflow | [S](../../crates/inuit/tests/leading_clamp.rs#L47-L64) | ? | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/styled.rs#L163-L175) | ? | [P](../research/fabric.md?plain=1#L68) | ? | [P](../research/vercel-native.md?plain=1#L107) | ? |
 | <a id="F50"></a>F50 · Placeholder ink uses the colour named by `placeholder:text-[#a6adc8]` | [S](../../crates/inuit/tests/bar.rs#L79-L88) | ? | ? | ? | ? | ? | ? | ? | ? |
 
 ## Format: React as input
@@ -597,15 +617,28 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="T1"></a>T1 · Inauguration migration with both consumer gates (four parts under comparison) | [P](../../crates/inuit-core/tests/inauguration.rs#L213) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="T1"></a>T1 · Inauguration migration with both consumer gates (22 source files, Rust fallback remains) | [P](../../README.md#L502-L535) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T2"></a>T2 · Matched language benchmarks (data, edits and springs across all three languages) | [P](../../examples/bench-languages/run.sh#L2) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T3"></a>T3 · GPUI and Rune comparison (first, steady and changed frames; not a full input replay) | [P](../benchmarks/renderers.md?plain=1#L3-L14) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T4"></a>T4 · Field editing written in Inauguration and compared with Rust | [S](../../crates/inuit-core/tests/inauguration.rs#L213) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T5"></a>T5 · Colour packing, alpha and hex parsing written in Inauguration | [S](../../crates/inuit-core/tests/inauguration-color.rs#L121) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T6"></a>T6 · Caller-owned scratch arena written in Inauguration | [S](../../crates/inuit-core/tests/inauguration-scratch.rs#L72) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="T7"></a>T7 · Guest `inuit_edit` entry written in Inauguration and compared with Rust | [S](../../crates/inuit-abi/tests/inauguration-edit-entry-guest.rs#L40) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="T7"></a>T7 · Guest `inuit_edit` entry written in Inauguration and compared with Rust | [S](../../crates/inuit-abi/tests/inauguration-edit-entry-guest.rs#L33-L35) | ? | ? | ? | ? | ? | ? | ? | ? |
 
 ## Build order
+
+This list orders open rows by consumer impact. The numbered cases below are acceptance checks, including regressions for operations already supported. Run the language and performance checks at each stage.
+
+| Priority | Open Inuit rows | First proof to collect |
+|---|---|---|
+| P0 Atlas | `A5` `I9` `A3` `W3` `W4` | Replace and reorder identical labels, then compose and cancel an edit across suspend and resume on real phones. |
+| P0 Space | `W10` `D9` `L4` `F14` | Boot and replay a mixed-direction paragraph through the compositor with caller-owned storage and an undersized buffer. |
+| P0 Desktop | `W5` `W6` | Present the same panel and replay focus and edits on Wayland, X11 and Win32. Vulkan pixel tests do not create windows. |
+| P0 Evidence | `T1` `T2` `T3` | Identify linked Inauguration stages and compare both consumers with Rust before timing matching scenes. |
+| P1 Drawing and motion | `D3` `D14` `D15` `N2` `N3` `W12` | Replay a custom stroked control, retarget it during movement and tie hit testing to confirmed presentation. |
+| P1 Images and repaint | `D7` `D11` `D17` `D18` `D19` `D20` `D21` | Compare clipped, filtered and scrolled output with a full repaint, including translucent edges. |
+| P1 Screen input | `F3` `F15` `F16` `F17` `F18` `F25` `F26` `F29` `F30` `F31` `F43` `R1` `R2` `R3` `R4` `R5` | Replay the same keyed state change through each grammar. Compare diagnostics as well as pixels and actions. |
+| P2 Additional targets | `W7` `W8` `B3` `B4` `D16` | Check scanout and board limits on hardware. Separate backend parity from the Windows window milestone. |
 
 Items 1–6 address the [desktop, phone and guest milestones](architecture.md#the-milestones). Each ID links to the existing implementation or its limit. References supply behavior to compare, not dependencies to add. For every new draw operation compare the same fixture on [both GPU paths](../../crates/inuit-gpu/tests/parity.rs#L48-L82) and [guest replay](../../crates/inuit-abi/tests/scene.rs#L137), including a [short buffer](../../crates/inuit-abi/tests/scene.rs#L192).
 
