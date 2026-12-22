@@ -271,7 +271,7 @@ impl Pointer {
         self.reveal_rect(frame, scale, index, target, inuit_scene::FOCUS_WIDTH);
     }
 
-    fn reveal_rect(&mut self, frame: &Frame<'_>, scale: f32, index: u32, target: inuit_core::math::Rect, margin: f32) -> bool {
+    pub(super) fn reveal_rect(&mut self, frame: &Frame<'_>, scale: f32, index: u32, target: inuit_core::math::Rect, margin: f32) -> bool {
         let Some(mut space) = inuit_scene::mapping(&frame.screen, &frame.layout, index as usize) else { return false };
         let margin = margin * scale;
         let (left, right) = (target.x - margin, target.right() + margin);

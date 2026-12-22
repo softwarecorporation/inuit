@@ -8,6 +8,56 @@ fn host() -> Host {
 }
 
 #[test]
+fn composing_reveals_the_active_end_in_a_scrolled_editor() {
+    use std::{cell::RefCell, rc::Rc};
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = changes.clone();
+    let source = "scroll h-[80px] w-full\n  textarea #notes bind=notes h-[160px] w-full\n";
+    let original = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight";
+    let data = json!({"notes":original}).to_string();
+    let mut app = ScreenFrames::new(host(), source, data.as_bytes()).unwrap().on_event(move |line| {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        if let Some(value) = event["change"].as_str() { log.borrow_mut().push(value.to_owned()); }
+    });
+    let draw = |app: &mut ScreenFrames, events: &[Input]| {
+        app.frame(240., 120., 1., events, &mut |_| {}).unwrap();
+    };
+    let select = Input::Select { caret: 0, anchor: 7 };
+    let scroll = Input::Scroll { x: 40., y: 40., dx: 0., dy: 80. };
+    draw(&mut app, &[select.clone()]);
+    let first = app.caret_rect().unwrap();
+    draw(&mut app, &[scroll.clone()]);
+    assert_eq!(app.caret_rect(), None);
+    let field = app.field().unwrap();
+    assert_eq!((field.caret, field.anchor), (0, 7));
+    let mark = Input::Marked { text: "ni".into(), selected: 0..0 };
+    draw(&mut app, &[mark.clone()]);
+    assert_eq!(app.field().unwrap().marked, Some((0, 2)));
+    let (_, y, _, h) = app.caret_rect().expect("the candidate needs a visible caret");
+    assert!(y >= 0. && y + h <= 80. && h == first.3);
+    draw(&mut app, &[Input::Marked { text: "nin".into(), selected: 3..3 }, scroll]);
+    assert_eq!(app.caret_rect(), None);
+    app.apply(&Input::Marked { text: "你😀".into(), selected: 3..3 }).unwrap();
+    draw(&mut app, &[]);
+    let field = app.field().unwrap();
+    assert_eq!((field.caret, field.anchor, field.marked), (3, 3, Some((0, 3))));
+    assert_eq!(field.text, "你😀\nthree\nfour\nfive\nsix\nseven\neight");
+    let (x, top, _, height) = app.caret_rect().unwrap();
+    assert!(x > first.0 && top == y && height == h);
+    draw(&mut app, &[Input::PressDown(40., 110.)]);
+    assert!(app.field().is_none() && app.caret_rect().is_none());
+    app.handle().activate("notes");
+    draw(&mut app, &[]);
+    assert_eq!(app.field().unwrap().text, original);
+    assert!(changes.borrow().is_empty());
+    draw(&mut app, &[select, mark, Input::Text("你".into()), Input::Unmarked]);
+    let field = app.field().unwrap();
+    assert_eq!((field.caret, field.anchor, field.marked), (1, 1, None));
+    assert_eq!(field.text, "你\nthree\nfour\nfive\nsix\nseven\neight");
+    assert_eq!(*changes.borrow(), [field.text]);
+}
+
+#[test]
 fn enter_and_vertical_keys_in_one_batch_reflow_before_moving() {
     let mut screen = ScreenFrames::new(host(), "textarea #notes bind=notes w-60 h-24\n", br#"{"notes":"abc"}"#).unwrap();
     let events = [Input::Key(Key::Enter), Input::Text("abc".into()), Input::Key(Key::Up)];

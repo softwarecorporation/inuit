@@ -966,6 +966,8 @@ A tap in the same field outside the marked range confirms the text once,
 just as a keyboard selection does. Leaving the field instead cancels the
 preview and restores the last confirmed text without sending a change.
 In mixed writing the underline follows each visual run of the marked text.
+When the input method revises the mark, enclosing scroll views bring the
+caret into view for the candidate window. A later scroll can hide it again.
 
 A screen applies the inputs it is given when it draws a frame, so a view that
 must answer the keyboard before then calls `screen.apply(&input)` and reads

@@ -680,7 +680,7 @@ Items 1–6 address the [desktop, phone and guest milestones](architecture.md#th
 | 3. Windows [W6](#W6) | Show the same screen on Win32 with Vulkan and software. Preserve selection through DPI and swapchain changes. | [Windows graphics](../research/windows-graphics.md?plain=1#L37) |
 | 4. iOS [W3](#W3) | On simulator and hardware, edit, scroll, rotate and resume with the same field and event stream. | [Phone cases](phones.md#what-was-checked-and-what-was-not), [UIKit input](../research/text-input.md?plain=1#L126) |
 | 5. Android [W4](#W4) | On a physical GPU, edit a field, fling the list, destroy and recreate the surface, then resume without a lost edit. | [Surface lifetime](../research/android-graphics.md?plain=1#L38) |
-| 6. Composition on all hosts [I9](#I9) | Replace a selection, revise preedit, cancel, then commit once. The candidate window, marked range and caret agree after scrolling. | [Five host contracts](../research/text-input.md?plain=1#L67) |
+| 6. Composition on all hosts [I9](#I9) | Replace a selection, revise preedit, cancel, then commit once. The candidate window, marked range and caret agree after scrolling. | [Portable caret replay](../../crates/inuit/tests/textarea.rs#L11), [five host contracts](../research/text-input.md?plain=1#L67) |
 
 ### Requested work
 

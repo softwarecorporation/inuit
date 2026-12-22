@@ -622,13 +622,16 @@ fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect) -> Rect {
     inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect).unwrap_or(Rect::ZERO)
 }
 
-fn projected_caret(frame: &Frame<'_>, index: usize) -> Option<Rect> {
+fn local_caret(frame: &Frame<'_>, index: usize) -> Option<Rect> {
     let caret = frame.layout.nodes[index].caret?;
     // Snap the local bar before projection, just as the scene draws it.
     let width = frame.screen.scale.max(1.).round();
     let top = caret.top.round();
-    let rect = Rect::new(caret.x.round(), top, width, caret.bottom.round() - top);
-    inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect)
+    Some(Rect::new(caret.x.round(), top, width, caret.bottom.round() - top))
+}
+
+fn projected_caret(frame: &Frame<'_>, index: usize) -> Option<Rect> {
+    inuit_scene::projected_rect(&frame.screen, &frame.layout, index, local_caret(frame, index)?)
 }
 
 fn selection_bounds(frame: &Frame<'_>, index: usize) -> Option<Rect> {
@@ -1866,6 +1869,7 @@ mod live {
                 refocus = self.fields.focused_path().map(str::to_owned);
             }
             let mut reveal = self.handle.0.borrow_mut().reveal.take();
+            let mut edited = self.handle.0.borrow().edited;
             let focus = std::mem::take(&mut self.handle.0.borrow_mut().focus);
             let activations = std::mem::take(&mut self.handle.0.borrow_mut().activations);
             let mut activations = activations.iter();
@@ -1900,6 +1904,15 @@ mod live {
                     if self.pointer.reveal(&frame, scale, &key) {
                         continue;
                     }
+                }
+                // Reveal the new preedit caret once after layout. A later scroll
+                // must still be able to move it out of view.
+                if std::mem::take(&mut edited)
+                    && let Some(i) = frame.screen.nodes.iter().position(|node| node.caret.is_some_and(|c| c.marked.is_some()))
+                    && let Some(rect) = local_caret(&frame, i)
+                    && self.pointer.reveal_rect(&frame, scale, i as u32, rect, 0.)
+                {
+                    continue;
                 }
                 let ids = self.readers.frame(&self.context, &frame);
                 if let Some(id) = focused_row.take() {
@@ -2029,8 +2042,12 @@ mod live {
                             if !Self::edit(&mut self.fields, &mut self.event, input)? {
                                 continue;
                             }
+                            edited = true;
                             changed = true;
                         }
+                    }
+                    if edited && matches!(events.peek(), Some((_, Input::Scroll { .. } | Input::FingerScroll { .. }))) {
+                        break;
                     }
                     // Rebreak edited text before the next vertical move.
                     if changed && self.fields.multiline() && matches!(events.peek(), Some((_, Input::Key(Key::Up | Key::Down)))) {
