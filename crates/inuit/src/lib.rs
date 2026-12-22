@@ -25,7 +25,8 @@ use inuit_soft::{paint_with_scratch, scratch_bytes, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
 use inuit_text::shaping::Fonts;
 pub use fields::{change_line, command_line, new_id, replay, Change, Fields};
-use inuit_window::{Frames, Input, Key};
+use inuit_window::Frames;
+pub use inuit_window::{Input, Key};
 use serde_json::{json, Value};
 
 /// Why a frame could not be made.
@@ -1535,7 +1536,7 @@ mod live {
 
         /// Draws the screen with what came in taken, and draws it again when a
         /// field changed.
-        fn show(
+        pub fn show(
             &mut self,
             input: &[Input],
             width: f32,
