@@ -1,9 +1,7 @@
 //! The binding of `inaug/fit.in`, the way a picture is placed in its box and the
 //! count of the rings of a border. That file imports `inaug/layout.in`, which
 //! imports `inaug/style.in`, so the library holds every file written with whole
-//! numbers alone. The binding of `inaug/paint.in` names every function of the
-//! library, and this binding keeps it through that one, so a program that uses
-//! only this binding links the whole library.
+//! numbers alone.
 
 /// Gives how many rings a box draws for its border, from the bits of its four
 /// widths: the top, the right, the bottom and the left.
@@ -41,11 +39,6 @@ pub struct Fit {
     pub ring_count: Four,
     /// The record that draws a picture in a box, in sixteen words.
     pub place: Placing,
-    // A call from one function of the library to another is a branch to a fixed
-    // distance, and the linker removes a function that nothing names. The
-    // binding of `inaug/paint.in` names every function of the library, and
-    // this keeps it through that binding.
-    keeps: &'static crate::paint::Paint,
 }
 
 // The functions of `inaug/fit.in`, which only a build that has linked their
@@ -67,19 +60,14 @@ unsafe extern "C" {
         radius: usize,
         out: *mut usize,
     ) -> usize;
-    #[link_name = "fit-same"]
-    pub(crate) fn same();
-    #[link_name = "fit-above-zero"]
-    pub(crate) fn above_zero();
 }
 
 /// The functions of `inaug/fit.in`.
 #[cfg(inauguration_fit)]
-pub(crate) static FIT: Fit = Fit {
+static FIT: Fit = Fit {
     even,
     ring_count,
     place,
-    keeps: &crate::paint::PAINT,
 };
 
 /// The functions of `inaug/fit.in`, or `None` without the library.
@@ -91,13 +79,6 @@ pub fn fit() -> Option<&'static Fit> {
 #[cfg(not(inauguration_fit))]
 pub fn fit() -> Option<&'static Fit> {
     None
-}
-
-impl Fit {
-    /// The binding that names every function of the library this one belongs to.
-    pub fn library(&self) -> &'static crate::paint::Paint {
-        self.keeps
-    }
 }
 
 impl Fit {

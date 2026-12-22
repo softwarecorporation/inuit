@@ -123,8 +123,6 @@ fn colours_in_inauguration_match_rust() {
         println!("inauguration: the library of inaug/color.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
-    let declared = include_str!("../../../inaug/color.in").lines().filter(|line| line.starts_with("fn ")).count();
-    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/color.in");
 
     let channels = compare_channels(inaug);
     let mut texts = 0usize;

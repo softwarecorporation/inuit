@@ -26,17 +26,6 @@ pub struct Binding {
     /// 1 when the `len` bytes at `text` are a plain path with whitespace
     /// allowed at either end, as `is_path` says in the Rust, and 0 otherwise.
     pub is_path: unsafe extern "C" fn(text: *const u8, len: usize) -> usize,
-    // Internal branches have no relocations. Keep every helper in place even
-    // though Rust never calls it directly.
-    called: [unsafe extern "C" fn(); 5],
-}
-
-impl Binding {
-    /// How many functions of `inaug/binding.in` this binding names, which keeps
-    /// them all for the linker.
-    pub fn kept(&self) -> usize {
-        2 + self.called.len()
-    }
 }
 
 /// The functions of `inaug/binding.in`, or `None` without the library.
@@ -52,21 +41,10 @@ pub fn binding() -> Option<&'static Binding> {
         ) -> usize;
         #[link_name = "inuit-binding-is-path"]
         fn is_path(text: *const u8, len: usize) -> usize;
-        #[link_name = "binding-word"]
-        fn word();
-        #[link_name = "binding-name"]
-        fn name();
-        #[link_name = "binding-number"]
-        fn number();
-        #[link_name = "binding-step"]
-        fn step();
-        #[link_name = "binding-space"]
-        fn space();
     }
     static BINDING: Binding = Binding {
         parse_step,
         is_path,
-        called: [word, name, number, step, space],
     };
     crate::given(&BINDING)
 }

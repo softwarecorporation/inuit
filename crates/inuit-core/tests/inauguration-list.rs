@@ -20,7 +20,6 @@ mod lists;
 const _: () = assert!(std::mem::size_of::<lists::Block>() == lists::MOST_ROOM);
 
 use lists::{Step, UNWRITTEN};
-use std::path::Path;
 
 #[test]
 fn lists_in_inauguration_match_rust() {
@@ -31,9 +30,6 @@ fn lists_in_inauguration_match_rust() {
     let Some(scratch) = inuit_inaug::arena() else {
         panic!("the arena of inaug/scratch.in is not linked into this test. The build of inuit-inaug links it with the library that holds it.");
     };
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/list.in");
-    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
-    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/list.in");
 
     let mut block = lists::Block::filled();
     let mut arena = [0usize; 3];

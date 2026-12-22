@@ -17,7 +17,6 @@
 mod rects;
 
 use rects::Ask;
-use std::path::Path;
 
 /// What the four words a rectangle is written to hold before the call.
 const UNWRITTEN: usize = 0xa5a5_a5a5;
@@ -38,9 +37,6 @@ fn rectangles_in_inauguration_match_rust() {
         println!("inauguration: the library of inaug/math.in is not linked into this test, so nothing was compared. It needs a compiler of the generation that has the type f32 and passes a number of it through C; the release 0.9.322 builds nothing of inaug/.");
         return;
     };
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/math.in");
-    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
-    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/math.in");
 
     // A compiler that has the type `f32` and does not pass a number of it
     // through C, as the revision `0ed6b598`, builds this library too, and then

@@ -2,9 +2,7 @@
 //! software.
 //!
 //! That file is imported by `inaug/style.in`, so the library of `inaug/paint.in`
-//! holds its functions too. The binding of `inaug/paint.in` names every
-//! function of the library, and this binding keeps it through that one, so a
-//! program that uses only this binding links the whole library.
+//! holds its functions too.
 
 /// An operation on one number of 32 bits, given as its bits.
 ///
@@ -37,11 +35,6 @@ pub struct Soft {
     pub larger: Both,
     /// The smaller of the two, as `min` gives it.
     pub smaller: Both,
-    // A call from one function of the library to another is a branch to a fixed
-    // distance, and the linker removes a function that nothing names. The
-    // binding of `inaug/paint.in` names every function of the library, and
-    // this keeps it through that binding.
-    keeps: &'static crate::paint::Paint,
 }
 
 // The functions of `inaug/soft.in`, which only a build that has linked their library declares.
@@ -61,32 +54,12 @@ unsafe extern "C" {
     pub(crate) fn smaller(left: usize, right: usize) -> usize;
     #[link_name = "inuit-soft-root"]
     pub(crate) fn root(bits: usize) -> usize;
-    #[link_name = "soft-root-digits"]
-    pub(crate) fn root_digits();
-    #[link_name = "soft-width"]
-    pub(crate) fn width();
-    #[link_name = "soft-round"]
-    pub(crate) fn round();
-    #[link_name = "soft-make"]
-    pub(crate) fn make();
-    #[link_name = "soft-is-nan"]
-    pub(crate) fn is_nan();
-    #[link_name = "soft-is-zero"]
-    pub(crate) fn is_zero();
-    #[link_name = "soft-above"]
-    pub(crate) fn above();
-    #[link_name = "soft-below-magnitudes"]
-    pub(crate) fn below_magnitudes();
-    #[link_name = "soft-finish"]
-    pub(crate) fn finish();
-    #[link_name = "soft-nan"]
-    pub(crate) fn nan();
 
 }
 
 /// The functions of `inaug/soft.in`.
 #[cfg(inauguration_soft)]
-pub(crate) static SOFT: Soft = Soft {
+static SOFT: Soft = Soft {
     add,
     take,
     times,
@@ -94,7 +67,6 @@ pub(crate) static SOFT: Soft = Soft {
     root,
     larger,
     smaller,
-    keeps: &crate::paint::PAINT,
 };
 
 /// The functions of `inaug/soft.in`, or `None` without the library.
@@ -106,11 +78,4 @@ pub fn soft() -> Option<&'static Soft> {
 #[cfg(not(inauguration_soft))]
 pub fn soft() -> Option<&'static Soft> {
     None
-}
-
-impl Soft {
-    /// The binding that names every function of the library this one belongs to.
-    pub fn library(&self) -> &'static crate::paint::Paint {
-        self.keeps
-    }
 }

@@ -215,19 +215,6 @@ fn the_editing_of_a_field_in_inauguration_is_the_editing_in_rust() {
         println!("inauguration: the library of inaug/edit.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
-    // Every function of the library must be named by the binding, or the
-    // linker removes it and the calls of the library end in other code.
-    let declared = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../inaug/edit.in"))
-        .unwrap()
-        .lines()
-        .filter(|line| line.starts_with("fn "))
-        .count();
-    assert_eq!(
-        inaug.kept(),
-        declared,
-        "inaug/edit.in declares {declared} functions and the binding in inuit-inaug names {}",
-        inaug.kept()
-    );
     let mut cases = 0;
     for text in texts() {
         let ats = positions(text.len());

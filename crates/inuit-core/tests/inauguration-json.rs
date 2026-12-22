@@ -18,7 +18,6 @@
 mod json_string;
 
 use json_string::{FILL, Place};
-use std::path::Path;
 use std::slice;
 
 /// The arena of a case, as words so that it is aligned as the arena of the
@@ -39,9 +38,6 @@ fn strings_of_json_in_inauguration_match_rust() {
     let Some(scratch) = inuit_inaug::arena() else {
         panic!("inaug/json.in imports inaug/scratch.in, so its library gives the arena.");
     };
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/json.in");
-    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
-    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/json.in");
 
     let pattern = u64::from(FILL) * 0x0101_0101_0101_0101;
     let mut block = vec![pattern; WORDS];

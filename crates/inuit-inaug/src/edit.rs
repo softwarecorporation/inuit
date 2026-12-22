@@ -8,14 +8,6 @@
 //! Their edits need the new length rounded up to eight bytes. They return
 //! zero on success or the room needed when nothing fits.
 
-/// The number of functions `inaug/edit.in` declares. A function added to the
-/// file must be named by [`Edit`] too, as [`Edit::called`] says.
-const FUNCTIONS: usize = 13;
-
-/// How many of them the fields of [`Edit`] give to Rust. The others are only
-/// called inside the library.
-const GIVEN: usize = 7;
-
 /// Writes `inserted` in place of the selection, or at the caret when nothing
 /// is selected, into `out`, and the new caret and anchor. Both are the caret
 /// after what was written.
@@ -95,24 +87,6 @@ pub struct Edit {
     ) -> usize,
     /// Selects all the text: the anchor at the start and the caret at the end.
     pub select_all: Moving,
-    /// The functions of `inaug/edit.in` that only its other functions call.
-    /// They are never called through this binding.
-    ///
-    /// A call from one function of the library to another is a branch to a
-    /// fixed distance, which nothing lets the linker repair. Rust has the
-    /// linker remove the code that nothing uses, and a function that nothing
-    /// names disappears. The calls around it then end in other code. Every
-    /// function of the library is named by a field of this structure, so all
-    /// of them stay where the compiler put them.
-    called: [unsafe extern "C" fn(); FUNCTIONS - GIVEN],
-}
-
-impl Edit {
-    /// How many functions of the library this binding names, which keeps them
-    /// all for the linker.
-    pub fn kept(&self) -> usize {
-        GIVEN + self.called.len()
-    }
 }
 
 /// The functions of `inaug/edit.in`, or `None` when their library is not linked
@@ -122,10 +96,6 @@ pub fn edit() -> Option<&'static Edit> {
     unsafe extern "C" {
         #[link_name = "inuit-edit-entry"]
         fn entry(request: *const u8, report: *mut u8) -> u32;
-        #[link_name = "edit-utf8"]
-        fn edit_utf8();
-        #[link_name = "edit-copy"]
-        fn edit_copy();
         #[link_name = "inuit-edit-boundary"]
         fn boundary(text: *const u8, len: usize, at: usize) -> usize;
         #[link_name = "inuit-edit-insert"]
@@ -183,14 +153,6 @@ pub fn edit() -> Option<&'static Edit> {
             new_caret: *mut usize,
             new_anchor: *mut usize,
         ) -> usize;
-        #[link_name = "byte-at"]
-        fn byte_at();
-        #[link_name = "replace"]
-        fn replace();
-        #[link_name = "start-after"]
-        fn start_after();
-        #[link_name = "start-before"]
-        fn start_before();
     }
     static EDIT: Edit = Edit {
         entry,
@@ -200,14 +162,6 @@ pub fn edit() -> Option<&'static Edit> {
         delete_forward,
         move_caret,
         select_all,
-        called: [
-            byte_at,
-            replace,
-            start_after,
-            start_before,
-            edit_utf8,
-            edit_copy,
-        ],
     };
     crate::given(&EDIT)
 }

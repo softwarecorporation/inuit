@@ -15,7 +15,6 @@
 mod hidden;
 
 use hidden::{Ask, FILL, UNWRITTEN};
-use std::path::Path;
 
 fn bytes(words: &mut [u64]) -> &mut [u8] {
     // SAFETY: a word is bytes and every byte count is allowed here.
@@ -31,9 +30,6 @@ fn hidden_text_in_inauguration_match_rust() {
     let Some(scratch) = inuit_inaug::arena() else {
         panic!("the arena of inaug/scratch.in is not linked into this test. The build of inuit-inaug links it with the library that holds it.");
     };
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/mask.in");
-    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
-    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/mask.in");
 
     let pattern = u64::from(FILL) * 0x0101_0101_0101_0101;
     let mut block = vec![pattern; hidden::MOST_ROOM / 8];

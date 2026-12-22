@@ -44,17 +44,6 @@ pub type Pushing = unsafe extern "C" fn(
 pub struct List {
     pub open: Opening,
     pub push: Pushing,
-    // Internal branches have no relocations. Keep every helper in place even
-    // though Rust never calls it directly.
-    called: [unsafe extern "C" fn(); 3],
-}
-
-impl List {
-    /// How many functions of `inaug/list.in` this binding names, which keeps
-    /// them all for the linker.
-    pub fn kept(&self) -> usize {
-        2 + self.called.len()
-    }
 }
 
 /// The functions of `inaug/list.in`, or `None` without the library.
@@ -73,18 +62,8 @@ pub fn list() -> Option<&'static List> {
         #[link_name = "inuit-list-push"]
         fn push(arena: *mut usize, list: *mut usize, value: *const u8, needed: *mut usize)
         -> usize;
-        #[link_name = "list-copy"]
-        fn copy();
-        #[link_name = "list-room"]
-        fn room();
-        #[link_name = "list-too-large"]
-        fn too_large();
     }
-    static LIST: List = List {
-        open,
-        push,
-        called: [copy, room, too_large],
-    };
+    static LIST: List = List { open, push };
     crate::given(&LIST)
 }
 

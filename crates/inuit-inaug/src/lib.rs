@@ -16,26 +16,12 @@
 //! 32 bits. Each function writes only into memory the caller lends, as its
 //! file of Inauguration says.
 //!
-//! A binding must name every function of its library. A call from one function
-//! of the library to another is a branch to a fixed distance, which nothing
-//! lets the linker repair. Rust has the linker remove the code that nothing
-//! uses, and a function that nothing names disappears, so the calls around it
-//! end in other code. The binding of the editing does it with a private field
-//! that holds the functions only its own library calls, and [`Edit::kept`]
-//! counts them.
+//! A call from one function of a library to another carries a relocation, which
+//! the compiler of the generation that has the type `f32` writes, so the
+//! linker may remove a function that nothing uses and leave every call that
+//! remains in place. A binding gives only the functions that Rust calls.
 
 #![no_std]
-
-/// Says how many functions of the six files written with whole numbers alone
-/// the binding of `inaug/paint.in` names, which is all of them when its library
-/// is linked and none when it is not. The other four bindings keep the library
-/// through that one, so a program that draws needs nothing more. A test calls
-/// this to check it: with the compiler installed on this Mac a call is a branch
-/// to a fixed distance, and when the linker removes one function of the library
-/// every call that lies after it ends in other code.
-pub fn keep_whole_numbers() -> usize {
-    paint().map_or(0, |held| held.kept())
-}
 
 /// How a program draws. Only a build with the feature `rust-way` can be asked
 /// for another way than the one it was built in: a guest has no state of its

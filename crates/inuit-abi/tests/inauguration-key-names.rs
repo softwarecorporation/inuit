@@ -12,7 +12,6 @@
 #[path = "common/key_names.rs"]
 mod key_names;
 
-use std::path::Path;
 
 #[test]
 fn names_of_keys_in_inauguration_match_rust() {
@@ -20,9 +19,6 @@ fn names_of_keys_in_inauguration_match_rust() {
         println!("inauguration: the library of inaug/keys.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../inaug/keys.in");
-    let declared = std::fs::read_to_string(&source).unwrap().lines().filter(|line| line.starts_with("fn ")).count();
-    assert_eq!(inaug.kept(), declared, "the binding must name every function in inaug/keys.in");
 
     let mut out = [0u8; key_names::LENT];
     let cases = key_names::for_each(|case| {

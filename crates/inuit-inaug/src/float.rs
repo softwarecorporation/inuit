@@ -17,17 +17,6 @@ pub struct Float {
     /// 1 when the number is finite, and 0 when it is too large for its exponent
     /// or is not a number.
     pub lives: unsafe extern "C" fn(bits: Bits) -> Bits,
-    // Internal branches have no relocations. Keep every helper in place even
-    // though Rust never calls it directly.
-    called: [unsafe extern "C" fn(); 2],
-}
-
-impl Float {
-    /// How many functions of `inaug/float.in` this binding names, which keeps
-    /// them all for the linker.
-    pub fn kept(&self) -> usize {
-        4 + self.called.len()
-    }
 }
 
 /// The functions of `inaug/float.in`, or `None` without the library.
@@ -42,17 +31,12 @@ pub fn float() -> Option<&'static Float> {
         fn over_ten(bits: Bits) -> Bits;
         #[link_name = "inuit-float-lives"]
         fn lives(bits: Bits) -> Bits;
-        #[link_name = "float-keep"]
-        fn keep();
-        #[link_name = "float-top"]
-        fn top();
     }
     static FLOAT: Float = Float {
         from_word,
         times_ten,
         over_ten,
         lives,
-        called: [keep, top],
     };
     crate::given(&FLOAT)
 }

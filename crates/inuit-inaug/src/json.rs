@@ -30,17 +30,6 @@ pub type Reading = unsafe extern "C" fn(
 pub struct Json {
     /// Reads one string of JSON.
     pub string: Reading,
-    // Internal branches have no relocations. Keep every helper in place even
-    // though Rust never calls it directly.
-    called: [unsafe extern "C" fn(); 4],
-}
-
-impl Json {
-    /// How many functions of `inaug/json.in` this binding names, which keeps
-    /// them all for the linker.
-    pub fn kept(&self) -> usize {
-        1 + self.called.len()
-    }
 }
 
 /// The functions of `inaug/json.in`, or `None` without the library.
@@ -56,19 +45,8 @@ pub fn json() -> Option<&'static Json> {
             after: *mut usize,
             out: *mut usize,
         ) -> usize;
-        #[link_name = "json-byte-at"]
-        fn byte_at();
-        #[link_name = "json-utf8"]
-        fn utf8();
-        #[link_name = "json-hex4"]
-        fn hex4();
-        #[link_name = "json-grow"]
-        fn grow();
     }
-    static JSON: Json = Json {
-        string,
-        called: [byte_at, utf8, hex4, grow],
-    };
+    static JSON: Json = Json { string };
     crate::given(&JSON)
 }
 
