@@ -1,0 +1,217 @@
+// The arithmetic of the springs, written in Inauguration with numbers of 64 bits.
+//
+// These are `sqrt`, `decay` and `sin_cos` of crates/inuit-anim/src/math.rs and
+// the arithmetic of `Spring::basis` and `Slot::sample`, written again in
+// Inauguration so that Rust can call them through C and compare every result.
+// Every number of 64 bits comes and goes as the 64 bits of an integer, since the
+// compiler keeps such a number in a register of whole numbers when a program
+// calls it through C. Each step is one operation on numbers of 64 bits, as it is
+// in the Rust, so every result is the bit the Rust gives.
+//
+// A whole number is made from a number by `as u64` and `as u32` in the Rust:
+// the digits below the unit are dropped, and a number below one, a NaN or one
+// too large gives 0, 0 and the largest whole number of that width. A number is
+// made from a whole number exactly, by `spring-part` below, since every whole
+// number this file needs is small.
+
+// The number with the other sign, as the `-` of the Rust is: its sign bit is
+// turned over.
+fn spring-less(bits: Int) -> Float {
+  return f64_from_bits(bits ^ (1 << 63));
+}
+
+// The power of two of a number of 64 bits that is not below one: 1023 is that
+// of one, and 0 says that the number has no leading one.
+fn spring-power(bits: Int) -> Int {
+  return (bits >> 52) & 2047;
+}
+
+// A number of 64 bits as the nearest whole number below it, as `as u64` makes
+// one in the Rust. The digits below the unit are dropped.
+fn spring-whole(bits: Int) -> Int {
+  // A negative number, a number below one and a NaN give nothing.
+  if bits < 0 || spring-power(bits) < 1023 {
+    return 0;
+  }
+  let power = spring-power(bits) - 1023;
+  let digits = (bits & 4503599627370495) | 4503599627370496;
+  if power > 63 {
+    return 0 - 1;
+  }
+  if power >= 52 {
+    return digits << (power - 52);
+  }
+  return digits >> (52 - power);
+}
+
+// A number of 64 bits as the nearest whole number below it, as `as u32` makes
+// one in the Rust, which gives the largest whole number of 32 bits above it.
+fn spring-small(bits: Int) -> Int {
+  if bits < 0 || spring-power(bits) < 1023 {
+    return 0;
+  }
+  let power = spring-power(bits) - 1023;
+  if power > 31 {
+    return 4294967295;
+  }
+  let digits = (bits & 4503599627370495) | 4503599627370496;
+  if power >= 52 {
+    return digits << (power - 52);
+  }
+  return digits >> (52 - power);
+}
+
+// The whole number `part`, which is below 2^52, as a number of 64 bits,
+// exactly. Its bits are laid under the leading one of one, which makes one and
+// `part` times 2^-52. Both are exact. One is taken away, which is exact too,
+// and the unit of 52 places of two multiplies what is left. `inaug/number.in`
+// makes the same conversion under its own name, since a library cannot share
+// a function with another library.
+fn spring-part(part: Int) -> Float {
+  let under = f64_from_bits(0x3ff0000000000000 + part) - f64_from_bits(0x3ff0000000000000);
+  return under * f64_from_bits(0x4330000000000000);
+}
+
+// The square root of a number of zero or more, as `sqrt` does in the Rust:
+// five steps of Newton's method after a first guess found by halving the
+// biased exponent.
+fn inuit-spring-sqrt(bits: Int) -> Int {
+  let value = f64_from_bits(bits);
+  if value == f64_from_bits(0) {
+    return 0;
+  }
+  // The bits are moved right by one place without their sign, as a whole number
+  // without a sign is in the Rust.
+  let guess = f64_from_bits(((bits >> 1) & 0x7fffffffffffffff) + (1023 << 51));
+  let half = f64_from_bits(0x3fe0000000000000);
+  let i = 0;
+  while i < 5 {
+    guess = (guess + value / guess) * half;
+    i = i + 1;
+  }
+  return guess.to_bits();
+}
+
+// The exponential of the negative of a number that is not below zero, as
+// `decay` does in the Rust.
+fn inuit-spring-decay(bits: Int) -> Int {
+  let value = f64_from_bits(bits);
+  if value >= f64_from_bits(0x4086200000000000) {
+    return 0;
+  }
+  // The base two logarithm of e, as the Rust keeps it.
+  let log-two = f64_from_bits(0x3fe62e42fefa39ef);
+  let n = spring-whole((value / log-two + f64_from_bits(0x3fe0000000000000)).to_bits());
+  let r = spring-part(n) * log-two - value;
+  let sum = f64_from_bits(0x3ff0000000000000);
+  let i = 13;
+  while i >= 1 {
+    sum = f64_from_bits(0x3ff0000000000000) + r * sum / spring-part(i);
+    i = i - 1;
+  }
+  return (f64_from_bits((1023 - n) << 52) * sum).to_bits();
+}
+
+// The sine and the cosine of a number, as `sin_cos` does in the Rust. Writes
+// the sine to `out[0]` and the cosine to `out[1]`, and returns 1.
+fn inuit-spring-sin-cos(bits: Int, out: Int) -> Int {
+  let angle = f64_from_bits(bits);
+  // Pi over two, as the Rust keeps it.
+  let quarter = f64_from_bits(0x3ff921fb54442d18);
+  let quadrant = spring-small((angle / quarter + f64_from_bits(0x3fe0000000000000)).to_bits());
+  let x = angle - spring-part(quadrant) * quarter;
+  let one = f64_from_bits(0x3ff0000000000000);
+  let sin = one;
+  let cos = one;
+  let square = x * x;
+  let i = 8;
+  while i >= 1 {
+    let n = 2 * i;
+    sin = one - square * sin / spring-part(n * (n + 1));
+    cos = one - square * cos / spring-part(n * (n - 1));
+    i = i - 1;
+  }
+  let sin = x * sin;
+  if quadrant % 4 == 0 {
+    out[0] = sin.to_bits();
+    out[1] = cos.to_bits();
+  } else if quadrant % 4 == 1 {
+    out[0] = cos.to_bits();
+    out[1] = spring-less(sin.to_bits()).to_bits();
+  } else if quadrant % 4 == 2 {
+    out[0] = spring-less(sin.to_bits()).to_bits();
+    out[1] = spring-less(cos.to_bits()).to_bits();
+  } else {
+    out[0] = spring-less(cos.to_bits()).to_bits();
+    out[1] = sin.to_bits();
+  }
+  return 1;
+}
+
+// The two functions a spring is made of at `t` seconds after it was set, as
+// `Spring::basis` does in the Rust: the first says how the distance to the
+// target fades and the second how a starting speed fades. Takes the
+// stiffness, half the damping and the gap between the roots of the spring.
+// Writes the first to `out[0]` and the second to `out[1]`. Returns 1.
+fn inuit-spring-basis(stiffness: Int, half-damping: Int, root-gap: Int, t: Int, out: Int) -> Int {
+  let a = f64_from_bits(half-damping);
+  let b = f64_from_bits(root-gap);
+  let time = f64_from_bits(t);
+  let zero = f64_from_bits(0);
+  let one = f64_from_bits(0x3ff0000000000000);
+  let half = f64_from_bits(0x3fe0000000000000);
+  if b == zero {
+    let e = f64_from_bits(inuit-spring-decay((a * time).to_bits()));
+    out[0] = e.to_bits();
+    out[1] = (time * e).to_bits();
+  } else if f64_from_bits(stiffness) < a * a {
+    let z = b * time;
+    if z < f64_from_bits(0x3f1a36e2eb1c432d) {
+      // Near a repeated root the two nearly equal exponentials are not subtracted: the series is used.
+      let e = f64_from_bits(inuit-spring-decay((a * time).to_bits()));
+      out[0] = (e * (one + z * z / f64_from_bits(0x4000000000000000))).to_bits();
+      out[1] = (e * time * (one + z * z / f64_from_bits(0x4018000000000000))).to_bits();
+    } else {
+      let slow = f64_from_bits(inuit-spring-decay((f64_from_bits(stiffness) / (a + b) * time).to_bits()));
+      let fast = f64_from_bits(inuit-spring-decay(((a + b) * time).to_bits()));
+      out[0] = ((slow + fast) * half).to_bits();
+      out[1] = ((slow - fast) * half / b).to_bits();
+    }
+  } else {
+    let sine = 0;
+    let cosine = 0;
+    // The function takes the address of the two words it writes.
+    let pair = out + 16;
+    inuit-spring-sin-cos((b * time).to_bits(), pair);
+    sine = pair[0];
+    cosine = pair[1];
+    let e = f64_from_bits(inuit-spring-decay((a * time).to_bits()));
+    out[0] = (e * f64_from_bits(cosine)).to_bits();
+    out[1] = (e * f64_from_bits(sine) / b).to_bits();
+  }
+  return 1;
+}
+
+// The value and the velocity of a spring at `t` seconds after it was set, as
+// the arithmetic of `Slot::sample` does in the Rust. Takes where the spring
+// started, its value and its velocity, the target it moves to, the
+// stiffness, half the damping and the gap between the roots of the spring.
+// Writes the value to `out[0]` and the velocity to `out[1]`. Returns 1.
+fn inuit-spring-value(start-value: Int, start-velocity: Int, target: Int, stiffness: Int, half-damping: Int, root-gap: Int, t: Int, out: Int) -> Int {
+  // The two functions of the spring are written to `out[0]` and `out[1]`, and
+  // the two words after them hold the sine and the cosine for a moment. The
+  // results take their place once they are read.
+  inuit-spring-basis(stiffness, half-damping, root-gap, t, out);
+  // The words are lent a name first: the compiler does not make a number of a
+  // word that was just loaded.
+  let first = out[0];
+  let second = out[1];
+  let c = f64_from_bits(first);
+  let s = f64_from_bits(second);
+  let x = f64_from_bits(start-value) - f64_from_bits(target);
+  let v = f64_from_bits(start-velocity);
+  let d = f64_from_bits(half-damping) * s;
+  out[0] = (f64_from_bits(target) + (c + d) * x + s * v).to_bits();
+  out[1] = ((c - d) * v - f64_from_bits(stiffness) * s * x).to_bits();
+  return 1;
+}

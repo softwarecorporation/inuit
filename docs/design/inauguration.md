@@ -206,12 +206,18 @@ when a library that holds it is linked, so its binding gives the functions from
 that library. Two libraries cannot both import one file, because the tests link
 them into one program and the linker would find each function of that file
 twice.
+When `inaug/number.in` and `inaug/spring.in` both imported
+`inaug/float.in`, the linker of this Mac reported `duplicate symbol
+'_float-keep'`, `'_float-top'` and `'_inuit-float-from-word'`, once in the
+object of each library, and linked the program all the same. So each of the two
+files now makes the number it needs under its own name.
+
 
 With the compiler installed on this Mac, a call from one function of a
 library to another carries a relocation, as the revision `0ed6b598` was the
 first to write. So the linker may remove a function that nothing uses, and
 every call that remains still ends where it should. A binding declares only
-the functions that Rust calls: 66 of all the functions of the eighteen files.
+the functions that Rust calls: 83 of all the functions of the twenty-two files.
 Each is declared once, by the binding of its file. With `0.9.322` a call was a
 branch to a fixed distance, and every binding had to name every function of
 its library, or the linker removed a function and the calls around it ended in
@@ -1874,6 +1880,71 @@ compares 6,576 cases the same way and finds none that differs.
 When the build has linked the library, `inuit-layout` writes the three words of
 every child into its arena and calls the function. When the arena has no room
 for them, the Rust shrinks the children.
+
+### The arithmetic of the springs moved
+
+`sqrt`, `decay` and `sin_cos` of
+[`inuit-anim`](../../crates/inuit-anim/src/math.rs), and the arithmetic of
+`Spring::basis` and `Slot::sample`, are written again in
+[`inaug/spring.in`](../../inaug/spring.in) with numbers of 64 bits, each step
+being one operation as it is in the Rust. Every number comes and goes as the
+64 bits of a whole number, in a register of whole numbers.
+
+| Function | Takes | Gives |
+| --- | --- | --- |
+| `inuit-spring-sqrt` | one number | The square root of a number of zero or more. |
+| `inuit-spring-decay` | one number | The exponential of its negative. |
+| `inuit-spring-sin-cos` | one number and two words | The sine and the cosine, in the two words. Returns 1. |
+| `inuit-spring-basis` | the stiffness, half the damping, the gap between the roots, the time, and four words | The two functions a spring is made of, in the first two words. Returns 1. |
+| `inuit-spring-value` | where the spring started, its value and velocity, the target, the three of the spring, the time, and four words | The value and the velocity, in the first two words. Returns 1. |
+
+A whole number is made from a number as `as u64` and `as u32` do in the Rust:
+the digits below the unit are dropped, and a number below one, a NaN or one too
+large gives 0 or the largest whole number of that width. `spring-whole` and
+`spring-small` write that with the bits. A number is made from a whole number
+exactly by `spring-part`, as [the end of a number of JSON](#the-end-of-a-number-of-json-moved-with-numbers-of-64-bits)
+says, since every whole number this file needs is below 2^52.
+
+The first `inuit-spring-value` wrote the sine and the cosine into the fifth and
+the sixth word after `out`, and the Rust lent four. Nothing saw it: the
+comparison read the first two words only, and the two words beyond them
+belonged to the stack of the caller. So the binding and the harness now hold a
+guard in the two words after the four lent, and fail when a function writes it.
+The function now lends `inuit-spring-basis` the same four words and reads its
+result before it writes its own in their place.
+
+[`crates/inuit-anim/tests/inauguration-spring.rs`](../../crates/inuit-anim/tests/inauguration-spring.rs)
+calls every function through C on the same numbers as the Rust, over the cases
+of [`common/springs.rs`](../../crates/inuit-anim/tests/common/springs.rs): the
+numbers at their edges, springs that a program can ask for at times from
+nothing to long after they rest, and 300,000 patterns of bits from a fixed
+seed. Every result is the same to the bit as the Rust gives, a NaN being the
+same as any NaN since the Rust does not say which one an operation makes:
+300,156 calls.
+
+In the code of the guest, where the compiler computes a number of 64 bits in
+software,
+[`inauguration-spring-guest.rs`](../../crates/inuit-abi/tests/inauguration-spring-guest.rs)
+compares 7,656 calls the same way and finds none that differs.
+
+[`springs_both_ways.rs`](../../crates/inuit-anim/tests/springs_both_ways.rs)
+drives stores of springs through their public life, a target being set and
+another replacing it while the spring moves, and samples each slot both ways.
+Every value and every velocity is the same to the bit: 28,800 samples.
+
+When the build has linked the library, `Spring::new` takes its square root
+through `inuit-spring-sqrt` and `Slot::sample` takes its value and velocity
+through `inuit-spring-value`.
+
+**What it costs.** One sample of a spring takes 27 ns through the Rust and from
+330 to 380 ns through Inauguration, in a release build on this Mac. The
+arithmetic is the same on both sides, about 130 operations on numbers of 64
+bits for a spring that swings, so the difference is in the code the compiler
+writes: it passes a number through the stack between two operations. A frame that samples a hundred
+springs costs 33 µs more. Making a whole number a number in the series, which
+happens 31 times in a sample, was tried with other arithmetic and changed
+nothing that could be measured. So the springs stay switched, and the Rust is
+called when the compiler is absent.
 
 ### Inuit draws through the parts that pass in both places
 

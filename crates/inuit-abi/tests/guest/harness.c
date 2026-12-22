@@ -161,7 +161,7 @@ static const char *functions[] = {
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
     "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance",
-    "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink"
+    "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink", "inuit-spring-sqrt"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -289,6 +289,14 @@ enum { NUMBER = 23 };
 // left and the three words of every child afterwards.
 enum { SHRINK = 24 };
 
+// Kind 25 is the arithmetic of the springs, with one of five functions, which
+// the case names: the square root, the decay, the sine with the cosine, the two
+// functions of a spring and the value with the velocity of a spring. A case
+// gives seven numbers and two words of result. The words lent hold the largest
+// word before the call.
+enum { SPRING = 25 };
+static const char *spring_functions[] = {"inuit-spring-sqrt", "inuit-spring-decay", "inuit-spring-sin-cos",
+                                         "inuit-spring-basis", "inuit-spring-value"};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert. A flag of 32 names
@@ -1327,6 +1335,17 @@ static int same_number(Word first, Word second) {
     return first == second || (is_nan(first) && is_nan(second));
 }
 
+// True when a word holds the bits of a NaN of 64 bits. The sign and what such
+// a number carries are not fixed by IEEE 754.
+static int is_not_number(Word bits) {
+    return (bits & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL;
+}
+
+// True when two numbers of 64 bits are the same, a NaN being the same as any NaN.
+static int same_double(Word first, Word second) {
+    return first == second || (is_not_number(first) && is_not_number(second));
+}
+
 // Runs the cases of kind 24 and returns 1 when any of them differs.
 static int shrink_cases(Span object, Span cases, uint32_t count) {
     Word (*shrink)(Word *, Word, Word, Word *) = load(object, functions[SHRINK]);
@@ -1365,6 +1384,50 @@ static int shrink_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Runs the cases of kind 25 and returns 1 when any of them differs. A NaN is
+// the same as any NaN, since the Rust does not say which one an operation makes.
+static int spring_cases(Span object, Span cases, uint32_t count) {
+    Word (*one)(Word) = load(object, spring_functions[0]);
+    Word (*decay)(Word) = load(object, spring_functions[1]);
+    Word (*pair)(Word, Word *) = load(object, spring_functions[2]);
+    Word (*basis)(Word, Word, Word, Word, Word *) = load(object, spring_functions[3]);
+    Word (*value)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, spring_functions[4]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word function, in[7], expected[2];
+        // A function is lent four words at the most. The guard stands in the
+        // two words after them, which no function may write.
+        Word out[6] = {UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
+        memcpy(&function, take(&cases, sizeof function), sizeof function);
+        memcpy(in, take(&cases, sizeof in), sizeof in);
+        memcpy(expected, take(&cases, sizeof expected), sizeof expected);
+        if (function > 4) fail("a case of kind 25 names a function that is above 4");
+        switch (function) {
+        case 0: out[0] = one(in[0]); break;
+        case 1: out[0] = decay(in[0]); break;
+        case 2: pair(in[0], out); break;
+        case 3: basis(in[0], in[1], in[2], in[3], out); break;
+        default: value(in[0], in[1], in[2], in[3], in[4], in[5], in[6], out); break;
+        }
+        // A function is lent four words at the most, so the two after them keep the guard.
+        int kept = out[4] == UINT64_MAX && out[5] == UINT64_MAX;
+        int same = kept && same_double(out[0], expected[0]);
+        // The first two functions give one number and the others give two.
+        same = same && (function < 2 || same_double(out[1], expected[1]));
+        if (!same && ++differed <= 4) {
+            if (kept) {
+                fprintf(stderr, "%s case %u: got (%" PRIx64 ", %" PRIx64 "), expected (%" PRIx64 ", %" PRIx64 ")\n",
+                        spring_functions[function], i + 1, out[0], out[1], expected[0], expected[1]);
+            } else {
+                fprintf(stderr, "%s case %u: wrote past the four words it was lent\n", spring_functions[function], i + 1);
+            }
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SPRING, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1391,6 +1454,7 @@ int main(int argc, char **argv) {
     if (kind == EDGE) return edge_cases(read_file(argv[1]), cases, count);
     if (kind == NUMBER) return number_cases(read_file(argv[1]), cases, count);
     if (kind == SHRINK) return shrink_cases(read_file(argv[1]), cases, count);
+    if (kind == SPRING) return spring_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

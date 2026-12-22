@@ -4,3 +4,12 @@ description = "Springs on a caller's clock in caller-owned storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+# The arithmetic of the springs is made through Inauguration when the build has
+# linked it.
+inuit-inaug = { path = "../inuit-inaug" }
+
+[dev-dependencies]
+# A test samples springs through Inauguration and through the Rust in one program.
+inuit-inaug = { path = "../inuit-inaug", features = ["rust-way"] }

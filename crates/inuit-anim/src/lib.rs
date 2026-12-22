@@ -3,7 +3,15 @@
 #![forbid(unsafe_code)]
 
 mod math;
-use math::{decay, sin_cos, sqrt};
+use math::{decay, sin_cos};
+
+/// The square root of a number of zero or more, through Inauguration when the
+/// build has linked `inaug/spring.in` and in the Rust otherwise. The functions
+/// of `math` stay as they are, as the measure of the part written in
+/// Inauguration.
+fn sqrt_through(x: f64) -> f64 {
+    inuit_inaug::spring().map_or_else(|| math::sqrt(x), |inaug| inaug.sqrt_of(x))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -38,7 +46,7 @@ impl Spring {
         if stiffness <= 0.0 || a <= 0.0 || !delta.is_finite() || !stiffness.is_normal() {
             return Err(Error::InvalidSpring);
         }
-        let gap = sqrt(delta.abs());
+        let gap = sqrt_through(delta.abs());
         // Rationalise a - gap to keep the slow root when damping is large.
         let slow = if delta < 0.0 { stiffness / (a + gap) } else { a };
         let seconds = 16.0 / slow;
@@ -128,6 +136,20 @@ impl Slot {
         }
         if time == self.since {
             return Ok(self.start);
+        }
+        // The arithmetic is made through Inauguration when the build has linked
+        // `inaug/spring.in`; what follows is its measure.
+        if let Some(inaug) = inuit_inaug::spring() {
+            let (value, velocity) = inaug.value_of(
+                (self.start.value, self.start.velocity),
+                self.target,
+                (self.spring.stiffness, self.spring.half_damping, self.spring.root_gap),
+                time - self.since,
+            );
+            if !value.is_finite() || !velocity.is_finite() {
+                return Err(Error::NonFiniteValue);
+            }
+            return Ok(Sample { value, velocity });
         }
         let (c, s) = self.spring.basis(time - self.since);
         let x = self.start.value - self.target;
