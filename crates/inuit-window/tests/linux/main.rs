@@ -289,6 +289,40 @@ fn companion_pixels_and_input() {
         run("xdotool", &["key", "a"]);
         assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), modifier("shift", false));
         assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Text("a".into()));
+
+        keyboard("repeat_delay", "200");
+        keyboard("repeat_rate", "10");
+        run("xdotool", &["keydown", "b"]);
+        let b = Input::Text("b".into());
+        assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), b);
+        assert_eq!(received.recv_timeout(Duration::from_secs(3)).expect("held b should repeat"), b);
+        // Shift is not repeatable, so it cannot mask a missed release by
+        // replacing b. Drain repeats that were already in flight before it.
+        run("xdotool", &["keyup", "b", "keydown", "Shift_L"]);
+        loop {
+            let input = received.recv_timeout(TIMEOUT).unwrap();
+            if input == modifier("shift", true) {
+                break;
+            }
+            assert_eq!(input, b);
+        }
+        let quiet = || {
+            assert_eq!(received.recv_timeout(Duration::from_millis(400)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+        };
+        quiet();
+        run("xdotool", &["keyup", "Shift_L"]);
+        assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), modifier("shift", false));
+        run("xdotool", &["keydown", "d"]);
+        assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Text("d".into()));
+        run("swaymsg", &["focus", "output", "X11-1"]);
+        run("xdotool", &["keyup", "d"]);
+        run("swaymsg", &["focus", "output", "HEADLESS-1"]);
+        quiet();
+        keyboard("repeat_rate", "0");
+        run("xdotool", &["keydown", "e"]);
+        assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Text("e".into()));
+        quiet();
+        run("xdotool", &["keyup", "e"]);
     }
     run("xdotool", &["key", "Up"]);
     assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Key(Key::Up));

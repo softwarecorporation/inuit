@@ -8,6 +8,9 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::{fs::FileExt, net::UnixStream};
 use std::path::PathBuf;
+use std::time::Instant;
+
+mod repeat;
 
 const DISPLAY: u32 = 1;
 const REGISTRY: u32 = 2;
@@ -260,7 +263,11 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
         } else {
             (0, 0)
         };
-    let seat = if c.globals.contains_key("wl_seat") { c.bind("wl_seat", 1)? } else { 0 };
+    // wl_keyboard inherits the seat version. Version 4 adds repeat_info.
+    let seat = match c.globals.get("wl_seat") {
+        Some(&(_, version)) => c.bind("wl_seat", version.min(4))?,
+        None => 0,
+    };
     c.send(surface, 6, &[])?; // initial empty commit
 
     let mut slots: [Option<Buffer>; 2] = [None, None];
@@ -268,7 +275,8 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
     let mut pointer = Pointer::default();
     let mut keys = Keyboard::default();
     let mut held = HeldModifiers::default();
-    let mut layout = None;
+    let mut repeat = repeat::Repeat::default();
+    let mut layout: Option<xkb::State> = None;
     let mut compose = Pending::default();
     let (mut mouse, mut keyboard) = (0, 0);
     let mut pending = None;
@@ -301,7 +309,17 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
             c.send(surface, 6, &[])?;
             dirty = false;
         }
-        if !readable(&c.socket)? {
+        // A queued release or leave takes priority over an expired timer.
+        // Don't accumulate synthetic input while the compositor stalls frames.
+        let deadline = if host.input.is_empty() { repeat.deadline() } else { None };
+        if !readable(&c.socket, deadline)? {
+            if deadline.is_some() && let Some(code) = repeat.due(Instant::now()) && let Some(state) = &mut layout {
+                if host.capturing_key() {
+                    repeat.cancel();
+                } else {
+                    compose.key(&mut host, code, true, keys.mods, keys.symbol(state, code)?);
+                }
+            }
             continue;
         }
         let e = Event::read(&mut c)?;
@@ -331,6 +349,15 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
                 }
                 if caps & 2 != 0 && keyboard == 0 {
                     keyboard = c.create(seat, 1, &[])?;
+                } else if caps & 2 == 0 && keyboard != 0 {
+                    if c.globals["wl_seat"].1 >= 3 {
+                        c.send(keyboard, 0, &[])?; // wl_keyboard.release
+                        keyboard = 0;
+                    }
+                    repeat = repeat::Repeat::default();
+                    held.leave(&mut host.input);
+                    keys = Keyboard::default();
+                    compose.reset();
                 }
             }
             (id, _) if id == mouse => {
@@ -341,22 +368,38 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
             (id, 0) if id == keyboard => {
                 let file = c.files.pop_front().ok_or_else(malformed)?;
                 layout = keymap(file, e.arg(0)?, e.arg(1)?)?;
+                repeat.cancel();
                 compose.reset();
+            }
+            (id, 5) if id == keyboard => {
+                repeat.configure(e.arg(0)? as i32, e.arg(1)? as i32, Instant::now());
             }
             (id, _) if id == keyboard => {
                 let group = keys.group;
                 if let Some((code, pressed, mods)) = keys.event(&e)? {
                     let start = host.input.len();
                     if let Some(state) = &mut layout {
+                        let capturing = host.capturing_key();
                         compose.key(&mut host, code, pressed, mods, keys.symbol(state, code)?);
+                        if !pressed {
+                            repeat.release(code);
+                        } else if state.key_repeats(code + 8) {
+                            match host.input.get(start) {
+                                Some(Input::Key(Key::Modifier { .. })) => {}
+                                Some(_) if !capturing => repeat.press(code, Instant::now()),
+                                _ => repeat.cancel(),
+                            }
+                        }
                     } else {
                         host.key(code, pressed, mods);
                     }
                     held.update(code, &mut host.input, start);
                 } else if e.op == 2 {
+                    repeat.cancel();
                     held.leave(&mut host.input);
                     compose.reset();
                 } else if group != keys.group {
+                    repeat.cancel();
                     compose.reset();
                 }
             }

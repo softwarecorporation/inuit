@@ -43,8 +43,16 @@ window. Left and right Shift share one state. Caps Lock stays a toggle. The
 another output and checks that the screen receives Shift up before the next
 letter. The [Xvfb test](../../crates/inuit-window/tests/x11.rs)
 switches from US international to plain US and then French in one window.
-Other X11 groups and levels, system input methods,
-clipboard, Wayland key repeat, reconnect and GPU memory export remain separate work.
+
+Wayland binds `wl_seat` up to version 4 and uses `wl_keyboard.repeat_info`
+for the delay in milliseconds and rate in keys per second. A zero rate or
+missing repeat settings disable repeat. The [timer](../../crates/inuit-window/src/linux/wayland/desktop/repeat.rs)
+tracks the most recent repeatable XKB key and looks up its symbol with the
+current modifiers on each tick. Releasing that key, losing keyboard focus or
+capability, or changing keymap or layout group cancels it. Returning focus
+does not replay held keys. The Sway test checks release, focus and zero rate.
+Other X11 groups and levels, system input methods, clipboard, reconnect and
+GPU memory export remain separate work.
 
 The host draws the borrowed records with [Vulkan](../../crates/inuit-gpu/src/vulkan.rs)
 and reads back tight BGRX rows. If initialization or rendering fails, it uses

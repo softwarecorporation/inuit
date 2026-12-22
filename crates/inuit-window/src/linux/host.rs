@@ -47,6 +47,10 @@ pub(super) fn extent((w, h): (u32, u32), scale: f32) -> io::Result<(u32, u32)> {
 }
 
 impl Host {
+    pub fn capturing_key(&self) -> bool {
+        self.capture.as_ref().is_some_and(|flag| flag.get())
+    }
+
     pub fn key(&mut self, code: u32, pressed: bool, mods: u32) {
         super::keys::key(&mut self.input, code, pressed, mods, self.capture.as_deref());
     }
@@ -88,11 +92,14 @@ impl Host {
 }
 
 // Frames can request a redraw without producing a socket event.
-pub(super) fn readable(socket: &UnixStream) -> io::Result<bool> {
+pub(super) fn readable(socket: &UnixStream, deadline: Option<std::time::Instant>) -> io::Result<bool> {
     let mut fd = libc::pollfd { fd: socket.as_raw_fd(), events: libc::POLLIN, revents: 0 };
     loop {
+        let timeout = deadline.map_or(16, |at| {
+            at.saturating_duration_since(std::time::Instant::now()).as_micros().div_ceil(1000).min(16) as i32
+        });
         // SAFETY: fd describes a live socket and the array contains one pollfd.
-        let n = unsafe { libc::poll(&mut fd, 1, 16) };
+        let n = unsafe { libc::poll(&mut fd, 1, timeout) };
         if n >= 0 {
             return Ok(n != 0);
         }

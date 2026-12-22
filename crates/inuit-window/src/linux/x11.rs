@@ -356,7 +356,7 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
             let next = if !waiting_for_map && let Some(queued) = deferred.pop_front() {
                 queued
             } else {
-                if input.buffer().is_empty() && (index != 0 || !super::readable(&socket)?) {
+                if input.buffer().is_empty() && (index != 0 || !super::readable(&socket, None)?) {
                     break;
                 }
                 event(&packet(&mut input)?, &close)
