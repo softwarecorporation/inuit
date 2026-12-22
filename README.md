@@ -318,8 +318,11 @@ explains how the benchmark passes 32-bit floats in memory.
 The build was made with Rust 1.98.1 and 1.100.1 and, on macOS, Xcode. The edition is 2024.
 
 [CI](.github/workflows/ci.yml) checks all features and runs the default
-workspace tests on Linux, macOS and Windows. Linux also builds `inuit-abi`
-and `inuit-soft` for `x86_64-unknown-none`. The AppKit and Metal tests need
+workspace tests on Linux, macOS and Windows. Each host installs Inauguration's
+compiler where its release has a binary for it, Linux on x86_64 and macOS on
+ARM64, so that CI tests the path through Inauguration; another host builds with
+the Rust and says so. Linux also builds `inuit-abi` and `inuit-soft` for
+`x86_64-unknown-none`, and the payload. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
 Nineteen parts are written in Inauguration: the editing of a field, the
@@ -331,17 +334,26 @@ of the keys, the draws that a later rectangle hides, the reader of a decimal,
 the class names that name a leading, a border, a radius and a gap, the
 arithmetic of numbers of 32 bits in software, the small helpers of the layout,
 the placing of a picture in its box, and the distance and the coverage of the
-painter in software, in `inaug/`. The arithmetic of
-rectangles and the draws it hides need a compiler newer than `0.9.322` that has
-the type `f32` and passes a number of it through C; the build script passes
-them over without one. When the build finds Inauguration's compiler `in` on
-the PATH or in `~/.cargo/bin`, the build of `inuit-inaug` compiles the files
-for the target and links them, and a test compares each with the Rust.
-Without the compiler, and with `INUIT_INAUGURATION=off`, nothing is linked and
-the Rust is called, and the build says which way it built. With the compiler
-installed, run `cargo test -p inuit-core --test inauguration -- --nocapture`.
-[Inuit in Inauguration](docs/design/inauguration.md) says what moved and what
-Inauguration could not do.
+painter in software, in `inaug/`. **Inuit draws through five of them** when
+their library is linked: the class names of a style, the small helpers of the
+layout, the placing of a picture and the rings of a border, and, where numbers
+are computed in software, the distance and the coverage of the painter. The
+Rust of each part stays as the measure of its comparison, and it is called
+when nothing is linked.
+
+When the build finds Inauguration's compiler `in` on the PATH or in
+`~/.cargo/bin`, the build of `inuit-inaug` compiles the files for the target
+and links them. Without the compiler, with `INUIT_INAUGURATION=off`, or for a
+target the compiler has no static library for, nothing is linked, the Rust is
+called, and the build says which way it built. The arithmetic of rectangles and
+the draws it hides need a compiler that has the type `f32`; the build passes
+them over without one. A test compares each part with the Rust, and another
+draws every screen under `examples/` through Inauguration and through the
+Rust and finds the same records and the same pixels. With the compiler
+installed, run `cargo test -p inuit-core --test inauguration -- --nocapture`
+and `cargo test -p inuit --test drawn_both_ways -- --nocapture`.
+[Inuit in Inauguration](docs/design/inauguration.md) says what moved, how the
+build decides and what Inauguration could not do.
 
 ```sh
 cargo build
