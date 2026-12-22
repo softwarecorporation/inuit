@@ -568,15 +568,16 @@ fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource
     let Some(page) = pages.mask(record.extra) else { return };
     let stride = pages.mask_stride(record.extra).unwrap_or(page.width as usize);
     let (x0, y0, x1, y1) = bounds(record, region);
-    let [left, top] = [record.rect[0] as i32, record.rect[1] as i32];
+    let dx = i64::from(record.detail[0] as i32) - i64::from(record.rect[0] as i32);
+    let dy = i64::from(record.detail[1] as i32) - i64::from(record.rect[1] as i32);
     for py in y0..y1 {
+        let Ok(y) = i32::try_from(dy + i64::from(py)) else { continue };
         for px in x0..x1 {
             let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
             if !inside(record, table, cx, cy) {
                 continue;
             }
-            let x = record.detail[0] as i32 + px - left;
-            let y = record.detail[1] as i32 + py - top;
+            let Ok(x) = i32::try_from(dx + i64::from(px)) else { continue };
             let [mask] = pixel(page.pixels, page.width, page.height, stride, x, y).unwrap_or([0]);
             if mask == 0 {
                 continue;
