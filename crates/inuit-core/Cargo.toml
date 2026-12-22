@@ -6,6 +6,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-
-[dev-dependencies]
+# The class names of a style are read through the readers written in
+# Inauguration when the build has linked them.
 inuit-inaug = { path = "../inuit-inaug" }
