@@ -78,6 +78,20 @@ fn check_ligatures(font: &[u8], enabled: bool) {
         assert_eq!(inuit_layout::field_hit("five", cells, text.height, stop.x, 0.), stop.byte);
         assert!((inuit_layout::field_position("five", cells, text.height, stop.byte).0 - stop.x).abs() < 0.001);
     }
+    for s in ["  AV fi  fl\t", "fi\t\tAV  fi", "office fly"] {
+        let data = serde_json::json!({"s":s}).to_string();
+        let mem = &mut inuit_core::scratch::Scratch::new(&mut scratch);
+        let screen = inuit_core::read_view_ir(field.as_bytes(), Some(data.as_bytes()), 1., mem).unwrap();
+        let laid = inuit_layout::layout(&screen, 300., 100., &mut inuit_text::SingleFace(&face), mem).unwrap();
+        let text = laid.nodes[1].text.unwrap();
+        let cells = laid.nodes[1].cells();
+        let replay = inuit_text::plain_cells(&face, s, &screen.nodes[1].style, f32::INFINITY, mem).unwrap();
+        assert_eq!(cells, replay, "{s:?}");
+        for byte in 0..=s.len() {
+            let (x, y) = inuit_layout::field_position(s, cells, text.height, byte);
+            assert_eq!(inuit_layout::field_hit(s, cells, text.height, x, y), byte, "{s:?}");
+        }
+    }
 }
 
 #[test]

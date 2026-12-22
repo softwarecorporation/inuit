@@ -95,6 +95,12 @@ Borrowing the previous frame still took 544 bytes. The flat guest's full
 `inuit_render` needed 633,442 bytes instead of 899,682. Only layout fits
 the test's 512 KiB budget.
 
+Single-line ASCII fields with `fi` or `fl` recover insertion points from the
+placed glyphs. The [cache test](../../crates/inuit-abi/tests/cache.rs) compares
+each cell with a full replay, including tabs, spaces and disabled substitutions.
+Skipping the temporary pen array saves 12 bytes per character. The field still
+keeps the cells for hit testing when it has no focus.
+
 The [visual field pass](../../crates/inuit-layout/src/rtl.rs) positions Hebrew
 marks on a copy of each cluster. The logical glyphs stay in source order so
 inline colours and caret offsets still refer to the original text. The pass

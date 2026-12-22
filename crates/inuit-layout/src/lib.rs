@@ -186,6 +186,50 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
     Ok(cells.into_slice())
 }
 
+// A single line already has every ink pen, including kerning and tracking.
+// Recover only the blanks missing from the glyph cache and the final advance.
+fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let style = &node.style;
+    let styled = face.varied(style.font_weight, style.axes);
+    let face = styled.as_ref().unwrap_or(face);
+    let px = style.font_size;
+    let space = face.glyph(' ');
+    let f = face.glyph('f');
+    let mut cells = ScratchVec::with_capacity(scratch, node.text.len())?;
+    let mut glyphs = laid.glyphs.iter().peekable();
+    let mut bytes = node.text.bytes().enumerate().peekable();
+    let mut left = 0.;
+    while let Some((start, ch)) = bytes.next() {
+        let glyph = if matches!(ch, b' ' | b'\t') { space } else {
+            // A font can substitute f itself for a pair. Only GSUB replay
+            // can recover the missing boundary in that case.
+            let Some(ink) = glyphs.next() else {
+                return inuit_text::plain_cells(face, node.text, style, f32::INFINITY, scratch);
+            };
+            ink.glyph
+        };
+        let pair = ch == b'f' && glyph != f && bytes.next_if(|&(_, b)| matches!(b, b'i' | b'l')).is_some();
+        let right = if bytes.peek().is_some_and(|&(_, b)| !matches!(b, b' ' | b'\t')) && let Some(next) = glyphs.peek() {
+            next.x
+        } else {
+            let mut advance = face.advance(glyph) * if ch == b'\t' { 4. } else { 1. } * px;
+            if bytes.peek().is_some() && glyph != 0 && space != 0 { advance += face.kerning(glyph, space) * px; }
+            left + advance + if bytes.peek().is_some() { style.letter_spacing } else { 0. }
+        };
+        let cell = Cell { start, end: start + 1, top: 0., bottom: laid.height, left, right,
+            level: 0, span: 0, glyph_end: laid.glyphs.len() - glyphs.len() };
+        if pair {
+            let middle = left + (right - left) * 0.5;
+            cells.push(scratch, Cell { right: middle, ..cell })?;
+            cells.push(scratch, Cell { start: start + 1, end: start + 2, left: middle, ..cell })?;
+        } else {
+            cells.push(scratch, cell)?;
+        }
+        left = right;
+    }
+    Ok(cells.into_slice())
+}
+
 /// Recover the plain measurer's line positions from its placed glyphs. It
 /// omits spaces and breaks; probe the advance only where no next pen exists.
 fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
@@ -1075,6 +1119,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 || (!node.inline.is_empty() && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}')))) {
             match self.text.plain_face() {
                 Some(face) if pairs && !node.inline.is_empty() => inline_ink(face, node, &laid, scratch)?,
+                Some(face) if pairs && !node.multiline && style.line_clamp == 0
+                    && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~')) => field_ink(face, node, &laid, scratch)?,
                 Some(face) => inuit_text::plain_cells(face, node.text, &style, room, scratch)?,
                 None => plain_field(self.text, &node, &laid, scratch)?,
             }
