@@ -469,8 +469,17 @@ For plain or Shift+Left/Right, layout and editing use the first strong
 character outside directional isolates in the first paragraph.
 R or AL makes Left advance and Right retreat; L or no strong
 character gives the reverse. `op` reports the resulting logical operation.
-This is one direction per field, not visual reordering of mixed runs. The
-build host derives the direction table from `unicode-bidi` so the guest
+This is one direction per field. The guest places plain single-line Hebrew
+fields and isolated right-to-left letters from the right, keeping ASCII
+numbers in reading order. The caret and selection use the same visual cells
+as the ink. Unicode directional controls keep their byte offsets without
+drawing a glyph or adding width. A leading right-to-left or Arabic letter
+mark sets the outer edges of an ASCII alphanumeric run without reversing it.
+A snapshot keeps the glyphs but rebuilds those cells when the
+caret moves. Mixed scripts, punctuation and Arabic joining still need host
+shaping. Mark positions can differ from the host.
+
+The build host derives the direction table from `unicode-bidi` so the guest
 does not link its allocator-dependent code.
 
 After `cargo build -p inuit-abi --release --target x86_64-unknown-none`, run
@@ -479,6 +488,10 @@ NASM and QEMU. Substitute your target directory for `target` if different.
 The probe calls both freestanding entries with a decomposed é,
 an emoji with skin tone, a flag, a ZWJ family and marked Arabic and Hebrew
 letters. Their first graphemes end at bytes 3, 8, 8, 25, 4 and 4 respectively.
+Run `cargo test -p inuit-abi --test selection_qemu -- --ignored --nocapture`
+to compare the guest pixels and caret column against the shaped host in
+wide and narrow fields. Set `INUIT_RTL_FONT` to DejaVu Sans if it is not
+installed at `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`.
 
 Read the result only on `OK`, except that `NO_ROOM` gives the required
 capacity in `needed`. Lend the old length plus the commit length for an

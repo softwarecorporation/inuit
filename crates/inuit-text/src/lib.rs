@@ -522,7 +522,7 @@ impl<'a> TextLayout<'a> {
     /// shaped fields use the UTF-8 stops from `shaping`. A glyph starts where the
     /// pen stands after the characters before it, with the kerning of the pair
     /// before it applied. The answer is `None` where there is no such glyph:
-    /// before a space, a tab or a newline, and at the end of the text. `at`
+    /// before whitespace or a directional control, and at the end of the text. `at`
     /// must be the first byte of a character.
     pub fn pen_before(&self, text: &str, at: usize) -> Option<f32> {
         #[cfg(feature = "shaping")]
@@ -531,20 +531,17 @@ impl<'a> TextLayout<'a> {
         }
         // A plain face can also turn a base and a missing accent into one glyph.
         #[cfg(not(feature = "shaping"))]
-        if !text.is_ascii() && self.glyphs.len() != text.chars().filter(|c| !matches!(c, ' ' | '\t' | '\n')).count() {
+        if !text.is_ascii() && self.glyphs.len() != text.chars().filter(|&c| plain_ink(c)).count() {
             return None;
         }
         let mut glyphs = self.glyphs.iter();
         let mut rest = at;
         for ch in text.chars() {
             if rest == 0 {
-                return match ch {
-                    ' ' | '\t' | '\n' => None,
-                    _ => glyphs.next().map(|glyph| glyph.x),
-                };
+                return if plain_ink(ch) { glyphs.next().map(|glyph| glyph.x) } else { None };
             }
             rest = rest.saturating_sub(ch.len_utf8());
-            if !matches!(ch, ' ' | '\t' | '\n') {
+            if plain_ink(ch) {
                 glyphs.next()?;
             }
         }
@@ -671,6 +668,15 @@ fn plain_chars(face: &Face<'_>, text: &str) -> impl Iterator<Item = (usize, usiz
     })
 }
 
+// Unicode Bidi_Control. These affect paragraph direction but never enter a glyph pair.
+fn directional_control(ch: char) -> bool {
+    matches!(ch, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn plain_ink(ch: char) -> bool {
+    !matches!(ch, ' ' | '\t' | '\n') && !directional_control(ch)
+}
+
 fn plain_run<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, scratch: &mut Scratch<'a>,
 ) -> Result<ScratchVec<'a, Shaped>, Full> {
@@ -680,6 +686,7 @@ fn plain_run<'a>(
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
     let check_boundaries = spacing != 0. && !text.is_ascii();
     for (_, end, ch) in plain_chars(face, text) {
+        if directional_control(ch) { continue; }
         let newline = ch == '\n';
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
@@ -731,19 +738,13 @@ pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, sc
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
     let height = style.line_height.unwrap_or(face.line_height() * px);
-    let mut glyph_end = 0;
-    let mut cell = |(start, end, ch): (usize, usize, char), (left, right, line): (f32, f32, u32)| {
-        if !matches!(ch, ' ' | '\t' | '\n') { glyph_end += 1; }
-        let top = line as f32 * height;
-        Cell { start, end, top, bottom: top + height,
-            left, right, level: 0, span: 0, glyph_end }
-    };
     // Clamping can hide nearly the entire paragraph. Reserve only visible cells.
     if style.line_clamp != 0 {
         let pens = plain_pens(face, text, style, room, scratch)?;
-        let mut cells = ScratchVec::with_capacity(scratch, pens.len())?;
-        for (ch, pen) in plain_chars(face, text).zip(pens) { cells.push(scratch, cell(ch, pen))?; }
-        return Ok(cells.into_slice());
+        let mut visible = 0..pens.len();
+        let count = plain_chars(face, text)
+            .take_while(|&(_, _, ch)| directional_control(ch) || visible.next().is_some()).count();
+        return replay_cells(face, text, height, pens, count, scratch);
     }
 
     // The final cells can lend their storage to shaping. Only the two edges
@@ -755,9 +756,29 @@ pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, sc
     for pen in plain_pens(face, text, style, room, &mut Scratch::new(storage))? {
         pens.push(scratch, pen)?;
     }
-    let out = &mut Scratch::new(storage);
-    let mut cells = ScratchVec::with_capacity(out, count)?;
-    for (ch, &pen) in plain_chars(face, text).zip(pens.as_slice()) { cells.push(out, cell(ch, pen))?; }
+    replay_cells(face, text, height, pens.as_slice().iter().copied(), count, &mut Scratch::new(storage))
+}
+
+fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
+    mut pens: impl Iterator<Item = (f32, f32, u32)>, count: usize, scratch: &mut Scratch<'a>,
+) -> Result<&'a [Cell], Full> {
+    let mut cells = ScratchVec::with_capacity(scratch, count)?;
+    let mut glyph_end = 0;
+    let mut stop = (0., 0., 0);
+    for (start, end, ch) in plain_chars(face, text) {
+        // Restore the original byte range without consuming ink or a tracking gap.
+        let (left, right, line) = if directional_control(ch) {
+            stop
+        } else {
+            let Some(pen) = pens.next() else { break };
+            pen
+        };
+        stop = if ch == '\n' { (0., 0., line + 1) } else { (right, right, line) };
+        if plain_ink(ch) { glyph_end += 1; }
+        let top = line as f32 * height;
+        cells.push(scratch, Cell { start, end, top, bottom: top + height,
+            left, right, level: 0, span: 0, glyph_end })?;
+    }
     Ok(cells.into_slice())
 }
 

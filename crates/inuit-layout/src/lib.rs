@@ -51,6 +51,7 @@ use inuit_text::{Cell, TextLayout, TextMeasurer};
 
 mod grid;
 pub mod motion;
+mod rtl;
 
 /// A size the caller has fixed, or one the content decides.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -931,19 +932,25 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let limit = if node.multiline { clamp(limit, style.min_width, style.max_width) } else { limit };
             (limit - padding.horizontal()).max(0.0)
         };
+        let align = match style.text_align { Align::Start | Align::Stretch => 0, Align::Center => 1, Align::End => 2 };
+        let rtl = (align != 1 || node.kind == Kind::Input) && inuit_text::starts_right(node.text);
+        let plain_rtl = rtl && node.kind == Kind::Input && !node.multiline && node.inline.is_empty()
+            && self.text.plain_face().is_some();
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
             if !self.measuring {
                 entry.room = Some(room);
             }
-            self.previous.get(index as usize).filter(|_| same)?.text
+            // A guest snapshot keeps visual glyphs but drops their byte map.
+            // Rebuild both from logical measurements when the caret moves.
+            self.previous.get(index as usize).filter(|prev| same && (!plain_rtl || !prev.plain_cells.is_empty()))?.text
         });
         // A text that was laid out in this pass for this room keeps its glyphs.
         // Each stack around it measures it again, and that lays it out no
         // second time.
         let slot = &mut self.texts[index as usize];
         let kept = slot.as_ref().and_then(|rooms| rooms.iter().flatten().find_map(|(kept, laid)| (*kept == room).then_some(*laid)));
-        let laid = match old {
+        let mut laid = match old {
             Some(t) => match self.borrowed.get(index as usize).and_then(|saved| saved.text) {
                 Some(saved) => saved,
                 None => t.copy_into(scratch)?,
@@ -973,6 +980,20 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 }
             },
         };
+        let visual = if plain_rtl
+            && laid.lines == 1 && laid.cells().is_empty() && let Some(face) = self.text.plain_face()
+            && rtl::simple(node.text, laid.glyphs.len()) {
+            // Previous frames already have visual glyphs. Measurements from
+            // the guest's font cache are still in logical order.
+            if old.is_some() {
+                match self.borrowed.get(index as usize) {
+                    Some(saved) => saved.plain_cells,
+                    None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
+                }
+            } else {
+                rtl::place(face, node, &mut laid, scratch)?
+            }
+        } else { &[] };
         // The longest word is independent of the width used to break lines.
         if let Some(entry) = self.memo.get_mut(index as usize) {
             entry.min_width = Some(laid.min_width);
@@ -989,8 +1010,6 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         let extra_x = inner_w - laid.width;
         let extra_y = inner_h - laid.height;
-        let align = match style.text_align { Align::Start | Align::Stretch => 0, Align::Center => 1, Align::End => 2 };
-        let rtl = align != 1 && inuit_text::starts_right(node.text);
         let (offset_x, mut offset_y) = inuit_inaug::text_origin_of(extra_x, extra_y, align, rtl, node.multiline).unwrap_or_else(|| {
             let x = match style.text_align {
                 Align::Center => extra_x.max(0.) / 2.,
@@ -1012,7 +1031,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 Some(face) => inuit_text::plain_cells(face, node.text, &style, room, scratch)?,
                 None => plain_field(self.text, &node, &laid, scratch)?,
             }
-        } else { &[] };
+        } else { visual };
         let bar_width = || inuit_core::math::round(self.screen.scale.max(1.0));
         if node.multiline && let Some(held) = node.caret {
             let cells = if plain_cells.is_empty() { laid.cells() } else { plain_cells };
@@ -1041,7 +1060,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             caret = Some(Caret { x: cx, anchor_x, top: origin + top, bottom: origin + bottom, marked: None });
         } else if node.kind == Kind::Input {
             if let Some(held) = node.caret {
-                let caret_x = self.pen_after(index, &node, &laid, held.selection.caret, scratch)?;
+                let mut position = |at| if !visual.is_empty() {
+                    Ok(rtl::pen(visual, boundary(node.text, at)))
+                } else {
+                    self.pen_after(index, &node, &laid, at, scratch)
+                };
+                let caret_x = position(held.selection.caret)?;
                 // The scene draws the bar to the right of the pen. Let it use
                 // the right padding first, then scroll the remaining width.
                 let bar = bar_width();
@@ -1050,11 +1074,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     let room = inner_w - (bar - padding.right).max(0.0);
                     (pen - room.max(0.0)).max(0.0)
                 });
-                let anchor_x = self.pen_after(index, &node, &laid, held.selection.anchor, scratch)? - shift;
+                let anchor_x = position(held.selection.anchor)? - shift;
                 let marked = match held.marked {
                     Some((start, end)) => {
-                        let from = self.pen_after(index, &node, &laid, start, scratch)? - shift;
-                        let to = self.pen_after(index, &node, &laid, end, scratch)? - shift;
+                        let from = position(start)? - shift;
+                        let to = position(end)? - shift;
                         Some((from.min(to), from.max(to)))
                     }
                     None => None,

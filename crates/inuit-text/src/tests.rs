@@ -28,6 +28,62 @@ fn paragraph_start_ignores_isolates_and_stops_at_the_first_break() {
 }
 
 #[test]
+fn plain_directional_controls_keep_byte_stops_without_ink() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 16., ..Style::plain_text(1.) };
+    for ch in "\u{200e}\u{200f}\u{61c}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}".chars() {
+        let mut bytes = [0; 4096];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let text = ch.to_string();
+        let laid = SingleFace(&face).measure_styled(&text, &style, 96., scratch).unwrap();
+        let cells = plain_cells(&face, &text, &style, 96., scratch).unwrap();
+        let [c] = cells else { panic!("{cells:?}") };
+        assert_eq!((c.start, c.end), (0, text.len()));
+        assert_eq!((laid.width, c.left, c.right, c.glyph_end, laid.glyphs.len()), (0., 0., 0., 0, 0), "{ch:?}");
+    }
+}
+
+#[test]
+fn plain_directional_controls_preserve_tracking_and_ink_indices() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let text = "\u{2067}A\u{200f}\u{200e}V\u{2069}";
+    for line_clamp in [0, 1] {
+        let mut bytes = [0; 8192];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let style = Style { font_size: 16., letter_spacing: 2., line_clamp, ..Style::plain_text(1.) };
+        let expected = SingleFace(&face).measure_styled("AV", &style, 96., scratch).unwrap();
+        let laid = SingleFace(&face).measure_styled(text, &style, 96., scratch).unwrap();
+        assert_eq!(laid, expected);
+        let cells = plain_cells(&face, text, &style, 96., scratch).unwrap();
+        let [first, a, r, l, v, last] = cells else { panic!("{cells:?}") };
+        assert_eq!((a.start, v.start, last.end), (3, 10, 14));
+        assert_eq!((a.right, v.left, v.glyph_end), (laid.glyphs[1].x, laid.glyphs[1].x, 2));
+        for (cell, x, ink) in [(first, 0., 0), (r, a.right, 1), (l, v.left, 1), (last, laid.width, 2)] {
+            assert_eq!((cell.left, cell.right, cell.glyph_end), (x, x, ink));
+        }
+        #[cfg(not(feature = "shaping"))]
+        assert_eq!(laid.pen_before(text, v.start), Some(v.left));
+    }
+}
+
+#[test]
+fn plain_directional_controls_follow_line_breaks_without_moving_marks() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., line_height: Some(24.), ..Style::plain_text(1.) };
+    let mut bytes = [0; 8192];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let text = "x\n\u{2068}e\u{301}\u{2069}z";
+    let laid = SingleFace(&face).measure_styled(text, &style, 12., scratch).unwrap();
+    let expected = SingleFace(&face).measure_styled("x\ne\u{301}z", &style, 12., scratch).unwrap();
+    assert_eq!(laid, expected);
+    let cells = plain_cells(&face, text, &style, 12., scratch).unwrap();
+    let [_, _, open, _, _, close, z] = cells else { panic!("{cells:?}") };
+    assert_eq!((open.top, open.left, open.right, open.glyph_end), (24., 0., 0., 1));
+    assert_eq!((close.top, close.left, close.right, close.glyph_end), (24., 12., 12., 3));
+    assert_eq!((z.top, z.left, z.start, z.glyph_end), (48., 0., 11, 4));
+}
+
+#[test]
 fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
     let mono = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let face = Face::new(mono, 0, 400).unwrap();

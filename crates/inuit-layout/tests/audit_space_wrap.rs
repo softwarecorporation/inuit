@@ -3,6 +3,105 @@ use inuit_layout::layout;
 use inuit_text::{Face, SingleFace, TextMeasurer};
 
 #[test]
+fn plain_single_line_stops_follow_the_first_strong_character() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s",
+        "style":{"width":96,"height":32,"padding":0,"fontSize":16}}]}"#;
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let digit = face.advance(face.glyph('1')) * 16.;
+    for (text, rtl) in [("א", true), ("1א", true), ("1ب", true), ("1", false)] {
+        let stops = || text.char_indices().map(|(i, _)| i).chain([text.len()]);
+        for anchor in stops() {
+            for caret in stops() {
+                let data = format!(r##"{{"s":"{text}","inuit":{{"fields":{{"#0":{{"caret":{caret},"anchor":{anchor}}}}}}}}}"##);
+                let mut bytes = vec![0; 64 * 1024];
+                let scratch = &mut Scratch::new(&mut bytes);
+                let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+                let field = layout(&screen, 96., 32., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+                let width = field.text.unwrap().width;
+                if rtl && text.starts_with('1') {
+                    let ink = field.text.unwrap().glyphs;
+                    let cells = field.cells();
+                    assert_eq!((cells[0].start, cells[1].start), (1, 0));
+                    assert_eq!(ink[1].glyph, face.glyph('1'));
+                    assert_eq!(ink[1].x, cells[1].left);
+                    assert!((cells[1].right - cells[1].left - digit).abs() < 0.001);
+                }
+                let expected = |at| {
+                    let advance = if at == 0 { 0. } else if at == 1 { digit } else { width };
+                    if rtl { 96. - f32::from(caret == 0) - advance } else { advance }
+                };
+                let bar = field.caret.unwrap();
+                assert!((bar.x - expected(caret)).abs() < 0.001, "{text} {anchor}->{caret}: {bar:?}");
+                assert!((bar.anchor_x - expected(anchor)).abs() < 0.001, "{text} {anchor}->{caret}: {bar:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rtl_numbers_marks_and_trailing_spaces_survive_caret_reuse() {
+    use inuit_layout::{Memo, layout_cached, layout_cached_borrowed};
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s",
+        "style":{"width":96,"height":32,"padding":0,"fontSize":16}}]}"#;
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut font = SingleFace(&face);
+    let mut bytes = vec![0; 128 * 1024];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let data = r##"{"s":"123אַב  ","inuit":{"fields":{"#0":{"anchor":1,"caret":11}}}}"##;
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+    let mut memo = vec![Memo::default(); screen.nodes.len()];
+    let initial = layout_cached(&screen, 96., 32., &mut font, scratch, &mut memo, &[]).unwrap();
+    let field = initial.nodes[1];
+    let cells = field.cells();
+    assert_eq!(cells.iter().map(|c| c.start).collect::<Vec<_>>(), [10, 9, 7, 3, 0, 1, 2]);
+    assert_eq!((cells[3].end, cells[3].glyph_end), (7, 3));
+    let glyphs = field.text.unwrap().glyphs;
+    let node = &screen.nodes[1];
+    let source = font.measure_styled(node.text, &node.style, f32::INFINITY, scratch).unwrap().glyphs;
+    assert!(((glyphs[2].x - glyphs[1].x) - (source[4].x - source[3].x)).abs() < 0.001);
+    assert_eq!(glyphs[2].baseline, source[4].baseline);
+    for (i, ch) in "123".chars().enumerate() {
+        assert_eq!(glyphs[3 + i].glyph, face.glyph(ch));
+        assert_eq!(glyphs[3 + i].x, cells[4 + i].left);
+    }
+    let x = field.text_origin.0;
+    let caret = field.caret.unwrap();
+    assert!((caret.x - (x - 2. * face.advance(face.glyph(' ')) * 16.)).abs() < 0.001);
+    assert!((caret.anchor_x - (x + cells[5].left)).abs() < 0.001);
+
+    let next = r##"{"s":"123אַב  ","inuit":{"fields":{"#0":{"anchor":11,"caret":5}}}}"##;
+    let screen = read_view_ir(ir, Some(next.as_bytes()), 1., scratch).unwrap();
+    for entry in &mut memo { entry.invalidate_caret(); }
+    let mut borrowed = memo.clone();
+    let copied = layout_cached(&screen, 96., 32., &mut font, scratch, &mut memo, initial.nodes).unwrap();
+    let lent = layout_cached_borrowed(&screen, 96., 32., &mut font, scratch, &mut borrowed, initial.nodes).unwrap();
+    let cold = layout(&screen, 96., 32., &mut font, scratch).unwrap();
+    assert_eq!(copied.nodes[1], cold.nodes[1]);
+    assert_eq!(lent.nodes[1], cold.nodes[1]);
+    // The guest snapshot retains glyphs but drops frame-local cells.
+    let mut snapshot = initial.nodes.to_vec();
+    snapshot[1].plain_cells = &[];
+    for entry in &mut memo { entry.invalidate_caret(); }
+    let restored = layout_cached(&screen, 96., 32., &mut font, scratch, &mut memo, &snapshot).unwrap();
+    assert_eq!(restored.nodes[1], cold.nodes[1]);
+    assert!((cold.nodes[1].caret.unwrap().x - (x + cells[3].right)).abs() < 0.001);
+}
+
+#[test]
+fn mixed_scripts_keep_the_plain_measurements_in_source_order() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s"}]}"#;
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut bytes = vec![0; 64 * 1024];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let data = r##"{"s":"אab","inuit":{"fields":{"#0":{"caret":2}}}}"##;
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 96., 32., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    assert!(field.cells().is_empty());
+    let ink = field.text.unwrap().glyphs;
+    assert_eq!((ink[1].glyph, ink[2].glyph), (face.glyph('a'), face.glyph('b')));
+}
+
+#[test]
 fn plain_selection_and_composition_fit_the_same_scratch_as_ink() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"width":280,"height":48}}]}"#;
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
