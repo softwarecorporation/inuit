@@ -3,7 +3,8 @@
 use super::{Face, FontError, Full, Placed, Scratch, ScratchVec, Shaped, TextLayout, break_lines};
 use alloc::vec::Vec;
 use core::ops::Range;
-use harfrust::{Direction, FontRef, ShaperData, ShaperInstance, Tag, UnicodeBuffer, Variation};
+use harfrust::{Direction, FontRef, NormalizedCoord, ShaperData, ShaperInstance, UnicodeBuffer};
+use inuit_core::tree::FontAxes;
 use unicode_bidi::{BidiInfo, Level};
 use unicode_script::{Script, UnicodeScript};
 use unicode_segmentation::UnicodeSegmentation;
@@ -15,16 +16,11 @@ pub(super) struct Font<'a> {
 }
 
 impl<'a> Font<'a> {
-    pub(super) fn new(bytes: &'a [u8], index: u32, weight: u16) -> Result<Self, FontError> {
+    pub(super) fn new(bytes: &'a [u8], index: u32, coords: &[ttf_parser::NormalizedCoordinate]) -> Result<Self, FontError> {
         let font = FontRef::from_index(bytes, index).map_err(|_| FontError::BadFont)?;
         let data = ShaperData::new(&font);
-        let instance = ShaperInstance::from_variations(
-            &font,
-            [Variation {
-                tag: Tag::new(b"wght"),
-                value: weight.into(),
-            }],
-        );
+        // Use the very same normalized coordinates as metrics and outlines, including avar.
+        let instance = ShaperInstance::from_coords(&font, coords.iter().map(|c| NormalizedCoord::from_bits(c.get())));
         Ok(Self { font, data, instance })
     }
 }
@@ -285,10 +281,15 @@ pub struct Stop {
 /// never between the bytes of one grapheme. At a direction change use the
 /// boundary of the enclosing run, so two stops don't land on the same pixel.
 pub fn stops(text: &str, runs: &Runs) -> Vec<Stop> {
+    stops_spaced(text, runs, 0.)
+}
+
+/// Insertion points for the same tracking used to lay out the field.
+pub fn stops_spaced(text: &str, runs: &Runs, spacing: f32) -> Vec<Stop> {
     // The line width excludes trailing spaces. In RTL they sit to the
     // left of the origin, just as in layout_lines.
     let mut pen = if runs.clusters.first().is_some_and(|c| c.base.is_rtl()) {
-        -trailing_width(text, &runs.clusters)
+        -trailing_width(text, &runs.clusters, |_| spacing)
     } else {
         0.
     };
@@ -297,14 +298,15 @@ pub fn stops(text: &str, runs: &Runs) -> Vec<Stop> {
     for index in visual_order(text, &runs.clusters) {
         let c = &runs.clusters[index];
         let part = &text[c.bytes.clone()];
+        let gap = gap_after(text, &runs.clusters, index, spacing, false);
         let count = part.graphemes(true).count();
         for (i, byte) in bytes.by_ref().take(count).enumerate() {
             result.push(Stop {
                 byte,
-                x: pen + c.advance * i as f32 / count as f32,
+                x: pen + (c.advance + gap) * i as f32 / count as f32,
             });
         }
-        pen += c.advance;
+        pen += c.advance + gap;
     }
     if let Some(byte) = bytes.next() {
         result.push(Stop { byte, x: pen });
@@ -335,22 +337,34 @@ pub fn visual_bytes(text: &str) -> Vec<usize> {
         .collect()
 }
 
-fn trailing_width(text: &str, clusters: &[Cluster]) -> f32 {
+fn gap_after(text: &str, clusters: &[Cluster], index: usize, spacing: f32, marker: bool) -> f32 {
+    match clusters.get(index + 1) {
+        Some(next) if !text[next.bytes.clone()].ends_with('\n') => spacing,
+        None if marker => spacing,
+        _ => 0.,
+    }
+}
+
+fn trailing_width(text: &str, clusters: &[Cluster], tracking: impl Fn(&Cluster) -> f32) -> f32 {
     clusters
         .iter()
+        .enumerate()
         .rev()
-        .take_while(|c| matches!(&text[c.bytes.clone()], " " | "\t" | "\n"))
-        .map(|c| c.advance)
+        .take_while(|(_, c)| matches!(&text[c.bytes.clone()], " " | "\t" | "\n" | "\r\n"))
+        .map(|(i, c)| {
+            let gap = if i == 0 || text[c.bytes.clone()].ends_with('\n') { 0. } else { tracking(&clusters[i - 1]) };
+            c.advance + gap
+        })
         .sum()
 }
 
 /// A host can change the active variable font between spans.
 pub trait Fonts {
-    fn faces(&mut self, text: &str, family: super::Family, weight: u16) -> (&Face<'_>, &[Face<'_>]);
+    fn faces(&mut self, text: &str, family: super::Family, weight: u16, axes: FontAxes) -> (&Face<'_>, &[Face<'_>]);
 }
 
 impl Fonts for (&Face<'_>, &[Face<'_>]) {
-    fn faces(&mut self, _: &str, _: super::Family, _: u16) -> (&Face<'_>, &[Face<'_>]) {
+    fn faces(&mut self, _: &str, _: super::Family, _: u16, _: FontAxes) -> (&Face<'_>, &[Face<'_>]) {
         *self
     }
 }
@@ -359,6 +373,8 @@ struct Span {
     end: usize,
     family: super::Family,
     weight: u16,
+    axes: FontAxes,
+    spacing: f32,
     px: f32,
     ascent: f32,
     height: f32,
@@ -383,11 +399,13 @@ pub fn inline<'a>(
             boundaries.next();
         }
         let end = boundaries.peek().copied().unwrap_or(node.text.len());
-        let (face, fallbacks) = fonts.faces(&node.text[start..end], span.family, span.font_weight);
+        let (face, fallbacks) = fonts.faces(&node.text[start..end], span.family, span.font_weight, span.axes);
         spans.push(Span {
             end,
             family: span.family,
             weight: span.font_weight,
+            axes: span.axes,
+            spacing: span.letter_spacing,
             px: span.font_size,
             ascent: face.ascent() * span.font_size,
             height: face.line_height() * span.font_size,
@@ -409,14 +427,15 @@ pub fn inline<'a>(
     }
     let style = node.style;
     if spans.is_empty() {
-        let (face, fallbacks) = fonts.faces(node.text, style.family, style.font_weight);
+        let (face, fallbacks) = fonts.faces(node.text, style.family, style.font_weight, style.axes);
         shape_paragraphs(face, fallbacks, &bidi, style.font_size, &mut runs);
     }
     place(
         fonts,
-        (style.family, style.font_weight),
+        (style.family, style.font_weight, style.axes),
         node.text,
         style.font_size,
+        style.letter_spacing,
         room,
         style.line_height,
         style.line_clamp,
@@ -432,6 +451,7 @@ pub(super) fn layout_lines<'a>(
     fallbacks: &[Face<'_>],
     text: &str,
     px: f32,
+    spacing: f32,
     max_width: f32,
     height: Option<f32>,
     clamp: u32,
@@ -440,7 +460,7 @@ pub(super) fn layout_lines<'a>(
     let mut runs = Runs::default();
     let bidi = BidiInfo::new(text, None);
     shape_paragraphs(face, fallbacks, &bidi, px, &mut runs);
-    layout_runs(face, fallbacks, text, px, max_width, height, clamp, &runs, scratch)
+    layout_runs_spaced(face, fallbacks, text, px, spacing, max_width, height, clamp, &runs, scratch)
 }
 
 /// Lays `text` out from a shaping of it, which [`super::shape`] makes for the
@@ -459,15 +479,25 @@ pub fn layout_runs<'a>(
     runs: &Runs,
     scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
-    place(&mut (face, fallbacks), Default::default(), text, px, max_width, height, clamp, scratch, runs, &[], false)
+    layout_runs_spaced(face, fallbacks, text, px, 0., max_width, height, clamp, runs, scratch)
+}
+
+/// Tracking affects line breaks and placement, not the cached OpenType shaping.
+#[allow(clippy::too_many_arguments)]
+pub fn layout_runs_spaced<'a>(
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32,
+    max_width: f32, height: Option<f32>, clamp: u32, runs: &Runs, scratch: &mut Scratch<'a>,
+) -> Result<TextLayout<'a>, Full> {
+    place(&mut (face, fallbacks), Default::default(), text, px, spacing, max_width, height, clamp, scratch, runs, &[], false)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn place<'a>(
     fonts: &mut impl Fonts,
-    base: (super::Family, u16),
+    base: (super::Family, u16, FontAxes),
     text: &str,
     px: f32,
+    spacing: f32,
     max_width: f32,
     height: Option<f32>,
     clamp: u32,
@@ -477,6 +507,7 @@ fn place<'a>(
     track: bool,
 ) -> Result<TextLayout<'a>, Full> {
     let span_at = |c: &Cluster| spans.partition_point(|s| s.end <= c.bytes.start);
+    let tracking = |c: &Cluster| spans.get(span_at(c)).map_or(spacing, |s| s.spacing);
     let mut cells = Vec::<super::Cell>::new();
     let mut items = ScratchVec::with_capacity(scratch, runs.clusters.len())?;
     for c in &runs.clusters {
@@ -485,6 +516,7 @@ fn place<'a>(
             scratch,
             Shaped {
                 advance: c.advance,
+                spacing: tracking(c),
                 space: matches!(part, " " | "\t"),
                 newline: part.ends_with('\n'),
                 soft: matches!(part, "\"" | "," | ":" | "-" | "/"),
@@ -492,8 +524,8 @@ fn place<'a>(
             },
         )?;
     }
-    let (face, fallbacks) = fonts.faces(text, base.0, base.1);
-    let broken = break_lines(face, fallbacks, px, max_width, clamp, &mut items, true);
+    let (face, fallbacks) = fonts.faces(text, base.0, base.1, base.2);
+    let broken = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut items, true);
     let marker = broken.suffix.map_or(0., |(glyph, count, _, step)| {
         (count - 1) as f32 * step + face.advance(glyph) * px
     });
@@ -530,10 +562,10 @@ fn place<'a>(
             let bounds = head.bytes.start..tail.bytes.end;
             for group in clusters.chunk_by(|a, b| span_at(a) == span_at(b)) {
                 let range = group[0].bytes.start..group[group.len() - 1].bytes.end;
-                let (family, weight, size) = spans
+                let (family, weight, axes, size) = spans
                     .get(span_at(&group[0]))
-                    .map_or((base.0, base.1, px), |s| (s.family, s.weight, s.px));
-                let (face, fallbacks) = fonts.faces(&text[range.clone()], family, weight);
+                    .map_or((base.0, base.1, base.2, px), |s| (s.family, s.weight, s.axes, s.px));
+                let (face, fallbacks) = fonts.faces(&text[range.clone()], family, weight, axes);
                 shape_range(
                     face,
                     fallbacks,
@@ -567,13 +599,16 @@ fn place<'a>(
             top = line as f32 * height;
         }
         let baseline = top + line_ascent;
-        let trailing = trailing_width(text, clusters);
+        let trailing = trailing_width(text, clusters, tracking);
+        let suffix = broken.suffix.filter(|_| line == broken.line);
         let mut x = 0.;
         let line_start = glyphs.len();
         for i in visual_order(text, clusters) {
             let c = &clusters[i];
             let part = &text[c.bytes.clone()];
             let space = matches!(part, " " | "\t");
+            let gap = gap_after(text, clusters, i, tracking(c), suffix.is_some());
+            let advance = c.advance + gap;
             if track {
                 let count = part.graphemes(true).count();
                 let from = cells.len();
@@ -586,8 +621,8 @@ fn place<'a>(
                         span: span_at(c),
                         level: c.level.number(),
                         glyph_end: glyphs.len() + if space { 0 } else { c.glyphs.len() },
-                        left: x + c.advance * i as f32 / count as f32,
-                        right: x + c.advance * (i + 1) as f32 / count as f32,
+                        left: x + advance * i as f32 / count as f32,
+                        right: x + advance * (i + 1) as f32 / count as f32,
                         top,
                         bottom: top + line_height,
                     });
@@ -597,9 +632,11 @@ fn place<'a>(
                 }
             }
             if space {
-                x += c.advance;
+                x += advance;
                 continue;
             }
+            // The gap follows the cluster in logical order, on the left for RTL.
+            if c.level.is_rtl() { x += gap; }
             for g in &source[c.glyphs.clone()] {
                 glyphs.push(
                     scratch,
@@ -612,9 +649,10 @@ fn place<'a>(
                 )?;
                 x += g.advance;
             }
+            if !c.level.is_rtl() { x += gap; }
         }
         let mut width = x - trailing;
-        if let Some((glyph, count, _, step)) = broken.suffix.filter(|_| line == broken.line) {
+        if let Some((glyph, count, _, step)) = suffix {
             let start = if rtl { -marker } else { x };
             width += marker;
             for i in 0..count {

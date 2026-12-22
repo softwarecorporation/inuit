@@ -104,6 +104,20 @@ pub enum Family {
     Mono,
 }
 
+/// OpenType design coordinates in signed 16.16 units. An absent coordinate
+/// leaves the choice to the font.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FontAxes {
+    /// `wdth`, as a percentage of normal width.
+    pub width: Option<i32>,
+    /// `slnt`, in degrees.
+    pub slant: Option<i32>,
+    /// `opsz`, in points, independent of the display scale.
+    pub optical_size: Option<i32>,
+    /// `ital`, zero for upright and 1.0 for italic.
+    pub italic: Option<i32>,
+}
+
 /// The same anchor may cover several styles or lines of a paragraph.
 #[cfg(not(target_os = "none"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +136,9 @@ pub struct Inline<'a> {
     pub family: Family,
     pub font_weight: u16,
     pub font_size: f32,
+    pub axes: FontAxes,
+    /// Extra space between letters in device pixels, possibly negative.
+    pub letter_spacing: f32,
     pub color: Color,
     pub link: Option<&'a Link<'a>>,
     pub focused: bool,
@@ -223,6 +240,9 @@ pub struct Style {
     pub max_height: f32,
     pub font_size: f32,
     pub font_weight: u16,
+    pub axes: FontAxes,
+    /// Extra space between letters in device pixels, possibly negative.
+    pub letter_spacing: f32,
     /// The family of font the text is drawn with.
     pub family: Family,
     /// How a picture is placed in its box.
@@ -290,6 +310,8 @@ impl Style {
             max_height: f32::INFINITY,
             font_size: theme::FONT_SIZE * scale,
             font_weight: 400,
+            axes: FontAxes::default(),
+            letter_spacing: 0.0,
             family: Family::Sans,
             line_height: None,
             line_clamp: 0,

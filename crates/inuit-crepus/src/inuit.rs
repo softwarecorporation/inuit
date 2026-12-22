@@ -7,10 +7,9 @@
 //! version 7 with those parts kept, for Inuit alone.
 //!
 //! Crepuscularity still does the work that needs its knowledge of the format.
-//! Its parser reads the template, and for every class it is asked about its
-//! lowering says what the class means. This module adds no class of its own. It
-//! only maps the tags of the format onto kinds of node, and fills in what a
-//! plain `button`, `list` or `section` means on a native screen.
+//! Its parser reads the template and its lowering resolves the classes. Inuit
+//! adds numeric font coordinates that native View IR omits, maps tags onto
+//! node kinds and fills in what a plain `button`, `list` or `section` means.
 //!
 //! A template is made of parts: an `include` names a component in another
 //! file, and a tag that is not one of the tags of the format names one in a
@@ -512,7 +511,36 @@ impl Lower {
             Ok(ir) => to_json(&ir).ok().and_then(|json| serde_json::from_str::<Value>(&json).ok()).and_then(|json| json.get("root").and_then(Value::as_array).and_then(|root| root.first()).cloned()),
             Err(_) => None,
         };
-        let known = known.unwrap_or_else(|| json!({ "style": {} }));
+        let mut known = known.unwrap_or_else(|| json!({ "style": {} }));
+        // Native already resolves named weights, italic and tracking. Let a
+        // later named weight override an earlier numeric one, and vice versa.
+        let mut weight = None;
+        for class in classes.split_whitespace() {
+            if matches!(class, "font-thin" | "font-extralight" | "font-light" | "font-normal" |
+                "font-medium" | "font-semibold" | "font-bold" | "font-extrabold" | "font-black") {
+                weight = None;
+                continue;
+            }
+            let Some((axis, raw)) = class.strip_suffix(']').and_then(|c| c.split_once("-[")) else { continue };
+            let field = match axis {
+                "font" => {
+                    if let Ok(n) = raw.parse::<u16>() {
+                        weight = Some(n);
+                    }
+                    continue;
+                }
+                "wdth" => "fontWidth",
+                "slnt" => "fontSlant",
+                "opsz" => "fontOpticalSizing",
+                _ => continue,
+            };
+            if let Ok(n) = raw.parse::<f64>() && n.is_finite() {
+                known["style"][field] = json!(n);
+            }
+        }
+        if let Some(weight) = weight {
+            known["style"]["fontWeight"] = json!(weight);
+        }
         self.oracle.insert(key, known.clone());
         known
     }
@@ -539,7 +567,8 @@ impl Lower {
                     let tag = if inner.tag == "a" { "span" } else { &inner.tag };
                     let known = self.ask(tag, &inner.classes.join(" "));
                     let mut nested = style.clone();
-                    for field in ["fontWeight", "fontFamily", "fontSize", "foregroundColor"] {
+                    for field in ["fontWeight", "fontFamily", "fontSize", "foregroundColor",
+                        "fontWidth", "fontSlant", "fontOpticalSizing", "italic", "letterSpacing"] {
                         if let Some(value) = known["style"].get(field) {
                             nested[field] = value.clone();
                         }
@@ -1071,6 +1100,27 @@ mod tests {
             {"kind":"literal","value":"B","style":{"fontFamily":"mono","fontWeight":600,"foregroundColor":"#52525c"}},
             {"kind":"literal","value":"C","style":{}}
         ]));
+    }
+
+    #[test]
+    fn numeric_font_classes_preserve_nested_styles_and_named_overrides() {
+        let source = r#"p font-bold font-[537] wdth-[85] slnt-[-9] opsz-[32] italic tracking-[-0.5px]
+  span font-[710] font-medium not-italic tracking-[1.25px] wdth-[76.5]
+    "A"
+  "B"
+"#;
+        let tree: Value = serde_json::from_str(&lower_for_inuit(source).unwrap()).unwrap();
+        let text = &tree["root"][0];
+        let style = &text["style"];
+        assert_eq!(style["fontWeight"], 537);
+        assert_eq!(style["fontWidth"], 85.0);
+        assert_eq!(style["fontSlant"], -9.0);
+        assert_eq!(style["fontOpticalSizing"], 32.0);
+        assert_eq!(style["italic"], true);
+        assert_eq!(style["letterSpacing"], -0.5);
+        assert_eq!(text["parts"][0]["style"], json!({
+            "fontWeight":500, "italic":false, "letterSpacing":1.25, "fontWidth":76.5
+        }));
     }
 
     #[test]

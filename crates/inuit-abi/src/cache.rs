@@ -439,6 +439,7 @@ struct Slot {
     seen: u32,
     limit: f32,
     weight: u32,
+    axes: [i32; 4],
     start: u32,
     end: u32,
     text_len: u32,
@@ -517,7 +518,8 @@ impl TextMeasurer for Text<'_, '_> {
     fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         // The guest's persistent measurement key has no line height or clamp.
         self.store.stats.measured += 1;
-        inuit_text::layout_styled(self.face, &[], text, style, room, scratch)
+        let varied = self.face.varied(style.font_weight, style.axes);
+        inuit_text::layout_styled(varied.as_ref().unwrap_or(self.face), &[], text, style, room, scratch)
     }
 
     fn measure<'a>(
@@ -567,7 +569,8 @@ impl TextMeasurer for Text<'_, '_> {
             });
         }
         store.stats.measured += 1;
-        let laid = inuit_text::layout(self.face, text, px, limit, scratch)?;
+        let varied = self.face.varied(weight as u16, Default::default());
+        let laid = inuit_text::layout(varied.as_ref().unwrap_or(self.face), text, px, limit, scratch)?;
         let slot = Slot {
             px,
             limit,
@@ -594,14 +597,25 @@ impl TextMeasurer for Text<'_, '_> {
 }
 
 impl<'a> MaskSource<'a> for Text<'_, '_> {
-    fn mask(&mut self, glyph: u16, px: f32, _: u16, _: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+    fn mask(&mut self, glyph: u16, px: f32, weight: u16, _: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.glyph_mask(glyph, px, weight, Default::default(), scratch)
+    }
+
+    fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, _: Family, axes: inuit_core::tree::FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.glyph_mask(placed.glyph, px, weight, axes, scratch)
+    }
+}
+
+impl Text<'_, '_> {
+    fn glyph_mask(&mut self, glyph: u16, px: f32, weight: u16, axes: inuit_core::tree::FontAxes, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
+        let coordinates = [axes.width, axes.slant, axes.optical_size, axes.italic].map(|v| v.unwrap_or(i32::MIN));
         let store = &mut self.store;
         let id = u32::from(glyph) + 1;
         // ScratchMasks shares the first size in a sixteenth-pixel bucket
         // within a frame. Across frames the first size must match exactly.
         let mut exact = None;
         for (i, s) in store.entries().iter().enumerate() {
-            if s.glyph != id {
+            if s.glyph != id || s.weight != u32::from(weight) || s.axes != coordinates {
                 continue;
             }
             if store.header.shared != 0 && s.seen != 0 && bucket(s.px) == bucket(px) {
@@ -616,7 +630,8 @@ impl<'a> MaskSource<'a> for Text<'_, '_> {
         let page = if let Some(i) = exact {
             i as u32
         } else {
-            let outline = raster::outline(self.face, glyph, px, scratch)?;
+            let varied = self.face.varied(weight, axes);
+            let outline = raster::outline(varied.as_ref().unwrap_or(self.face), glyph, px, scratch)?;
             if outline.width == 0 || outline.height == 0 {
                 return Ok(GlyphMask::EMPTY);
             }
@@ -625,6 +640,8 @@ impl<'a> MaskSource<'a> for Text<'_, '_> {
             let slot = Slot {
                 px,
                 glyph: id,
+                weight: u32::from(weight),
+                axes: coordinates,
                 width: mask.width,
                 height: mask.height,
                 left: mask.left,

@@ -17,7 +17,8 @@ ttf-parser = { version = "0.25.1", default-features = false, features = ["no-std
 [features]
 # An atlas of glyph masks that grows with `alloc`. A host uses it. A guest
 # brings masks that were made beforehand.
-atlas = ["dep:inuit-image", "dep:miniz_oxide", "shaping"]
+# Some variable fonts (Roboto Flex) exceed the 32-tuple stack outline limit.
+atlas = ["dep:inuit-image", "dep:miniz_oxide", "shaping", "ttf-parser/gvar-alloc"]
 shaping = ["dep:harfrust", "dep:unicode-bidi", "dep:unicode-script", "dep:unicode-segmentation"]
 
 [dev-dependencies]

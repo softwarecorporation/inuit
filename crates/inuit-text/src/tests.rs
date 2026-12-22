@@ -8,6 +8,79 @@ fn font() -> Face<'static> {
 }
 
 #[test]
+fn width_and_weight_select_the_same_instance_for_measurement_and_masks() {
+    let face = font();
+    let axes = FontAxes { width: Some(75 << 16), ..FontAxes::default() };
+    let narrow = face.varied(700, axes).unwrap();
+    let bold = Face::new(FONT, 0, 700).unwrap();
+    let glyph = face.glyph('M');
+    assert!(narrow.advance(glyph) < bold.advance(glyph));
+    assert!(narrow.varied(700, axes).is_none());
+    let mut buffer = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut buffer);
+    let style = Style { axes, font_size: 48., font_weight: 700, ..Style::plain_text(1.) };
+    let measured = SingleFace(&face).measure_styled("M", &style, 100., &mut scratch).unwrap();
+    let laid = layout(&narrow, "M", 48., 100., &mut scratch).unwrap();
+    assert!((measured.width - narrow.advance(glyph) * 48.).abs() < 0.01);
+    assert!((laid.width - measured.width).abs() < 0.06);
+    let mut masks = ScratchMasks::new(&face, &mut scratch).unwrap();
+    let regular = masks.mask(glyph, 48., 400, style.family, &mut scratch).unwrap();
+    let heavy = masks.mask(glyph, 48., 700, style.family, &mut scratch).unwrap();
+    let mut condensed = || masks.variable_mask(&laid.glyphs[0], 48., 700, style.family, axes, &mut scratch).unwrap();
+    assert_ne!(regular.page, heavy.page);
+    let first = condensed();
+    assert!(first.width < heavy.width);
+    assert_eq!(condensed(), first);
+    assert_eq!(masks.pages().len(), 3);
+}
+
+#[test]
+fn tracking_changes_wrapping_and_cells_without_a_gap_at_line_end() {
+    let face = font();
+    let mut bytes = [0; 8192];
+    let mut scratch = Scratch::new(&mut bytes);
+    let normal = layout(&face, "MM", 16., 100., &mut scratch).unwrap();
+    let tracked = face.layout_spaced(&[], "MM", 16., 3., normal.width, &mut scratch).unwrap();
+    assert_eq!(tracked.lines, 2);
+    assert!((tracked.min_width - normal.width - 3.).abs() < 0.01);
+    assert!((tracked.width - normal.width / 2.).abs() < 0.01);
+    let style = Style { font_size: 16., letter_spacing: -1.5, ..Style::plain_text(1.) };
+    let plain = SingleFace(&face).measure_styled("MM\nM", &style, 100., &mut scratch).unwrap();
+    let cells = plain_cells(&face, "MM\nM", &style, 100., &mut scratch).unwrap();
+    assert!((plain.width - normal.width + 1.5).abs() < 0.01);
+    assert_eq!(cells[0].right, plain.glyphs[1].x);
+    assert_eq!(cells[2].left, plain.width);
+    let marked = "M\u{301}M";
+    let untracked = SingleFace(&face).measure(marked, 16., 400, style.family, 100., &mut scratch).unwrap();
+    let tracked = SingleFace(&face).measure_styled(marked, &style, 100., &mut scratch).unwrap();
+    assert!((tracked.width - untracked.width + 1.5).abs() < 0.01);
+}
+
+#[cfg(feature = "shaping")]
+#[test]
+fn inline_tracking_and_input_stops_keep_combining_marks_with_their_base() {
+    use inuit_core::tree::Inline;
+    let face = font();
+    let mut bytes = vec![0; 65536];
+    let mut scratch = Scratch::new(&mut bytes);
+    let screen = inuit_core::read_view_ir(br#"{"version":7,"root":[]}"#, None, 1., &mut scratch).unwrap();
+    let mut node = screen.nodes[0];
+    node.text = "M\u{301}MM";
+    let first = Inline { end: 1, family: Family::Sans, font_size: 16., font_weight: 400,
+        axes: FontAxes::default(), letter_spacing: 3., color: node.style.color, link: None, focused: false };
+    let spans = [first, Inline { end: node.text.len(), letter_spacing: -1., ..first }];
+    node.inline = &spans;
+    let runs = shape(&face, &[], node.text, 16.);
+    let stops = shaping::stops_spaced(node.text, &runs, 3.);
+    let laid = shaping::inline(&mut (&face, &[][..]), &node, 100., &mut scratch).unwrap();
+    assert_eq!(laid.cells().len(), 3);
+    assert_eq!(stops.len(), 4);
+    assert_eq!(laid.cells()[0].end, 3);
+    assert_eq!(laid.cells()[1].left, stops[1].x);
+    assert!((laid.width - stops[3].x + 4.).abs() < 0.01);
+}
+
+#[test]
 fn a_font_without_an_ellipsis_reserves_three_dots() {
     let original = font();
     let dot = original.glyph('.');

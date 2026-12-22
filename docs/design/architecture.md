@@ -595,6 +595,21 @@ processor. The core keeps five rules for it.
   unused one: the order a virtio-gpu scanout and a Metal texture of `B8G8R8X8`
   both expect.
 
+### Variable type uses one instance for metrics and ink
+
+Each text and inline run inherits weight, width, slant, optical size, italic
+and tracking independently. Only tracking scales with the display. The host
+passes the outline reader's normalized coordinates to HarfRust. Face and mask
+keys distinguish coordinates, and the line cache distinguishes tracking.
+Spacing belongs between clusters: wrapping, selection and caret placement
+must agree on the last advance. See the [type tests](../../crates/inuit/tests/typography.rs).
+
+The hosted atlas enables `ttf-parser/gvar-alloc` for outlines with more than
+32 variation tuples, including Roboto Flex. The freestanding build keeps
+the allocation-free parser and its 32-tuple limit. Use a smaller variable
+font or a static instance there. It maps characters directly rather than
+running the host shaper.
+
 ### Overlapping siblings share one origin
 
 `zstack` lowers to a stack with `axis: "overlay"`. The reader requires fixed

@@ -1,0 +1,16 @@
+vstack w-[460px] h-[308px] p-[24px] bg-[#f8f4eb] text-[#283734] gap-[10px]
+  hstack w-[412px] items-center justify-between text-[15px] text-[#915037]
+    span font-[620] "Type specimen"
+    span "Size 36"
+  hstack w-[412px] items-center justify-between
+    span text-[36px] font-[412] "Waterline"
+    span text-[15px] "412 regular"
+  hstack w-[412px] items-center justify-between
+    span text-[36px] font-[673] wdth-[76] "Waterline"
+    span text-[15px] "673 condensed"
+  hstack w-[412px] items-center justify-between
+    span text-[36px] font-[537] slnt-[-10] opsz-[72] "Waterline"
+    span text-[15px] "537 slanted, optical 72"
+  hstack w-[412px] items-center justify-between
+    span text-[36px] font-[412] tracking-[3px] "Waterline"
+    span text-[15px] "412 spaced"

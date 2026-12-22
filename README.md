@@ -571,6 +571,14 @@ the other weights from `--font`. Text of the monospace family is drawn with
 `--mono`. The fonts under `examples/fonts` are under the SIL Open Font
 License, and `examples/fonts/README.md` says where each came from.
 
+For [variable text](examples/typography/Specimen.inui), try
+`span font-[537] wdth-[85] slnt-[-9] opsz-[32] tracking-[-0.5px] "Waterline"`.
+Weight accepts integers from 1 to 1000. Width is a percentage, slant is in
+degrees and optical size is in points. `italic` and `not-italic` set `ital`.
+The font decides which axes exist and how far they move. Use a font with
+all four numeric axes, such as Roboto Flex, for the 460 × 308 specimen.
+Tracking adds signed space between clusters, including in static fonts.
+
 For `font-serif`, call `host.set_serif_font(bytes, index)?` or lend the
 font to `host.borrow_serif_font(&bytes, index)?`. Both select the same face
 for [whole paragraphs and inline spans](crates/inuit/tests/serif.rs). For a

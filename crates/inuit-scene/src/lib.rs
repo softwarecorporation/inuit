@@ -741,17 +741,17 @@ pub fn build_cached<'a>(
             #[cfg(not(target_os = "none"))]
             let mut cells = text.cells.iter().peekable();
             for (_index, glyph) in text.glyphs.iter().enumerate() {
-                let base = (style.font_size, style.font_weight, style.family, style.color);
+                let base = (style.font_size, style.font_weight, style.family, style.axes, style.color);
                 #[cfg(not(target_os = "none"))]
                 let base = {
                     while cells.peek().is_some_and(|c| c.glyph_end <= _index) { cells.next(); }
                     match cells.peek().and_then(|c| node.inline.get(c.span)) {
-                        Some(s) => (s.font_size, s.font_weight, s.family, s.color),
+                        Some(s) => (s.font_size, s.font_weight, s.family, s.axes, s.color),
                         None => base,
                     }
                 };
-                let (size, weight, family, ink) = base;
-                let mask = masks.placed_mask(glyph, size, weight, family, scratch)?;
+                let (size, weight, family, axes, ink) = base;
+                let mask = masks.variable_mask(glyph, size, weight, family, axes, scratch)?;
                 if mask.is_empty() {
                     continue;
                 }

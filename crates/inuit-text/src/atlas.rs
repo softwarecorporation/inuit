@@ -6,7 +6,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 use inuit_core::scratch::{Full, Scratch};
-use inuit_core::tree::Family;
+use inuit_core::tree::{Family, FontAxes};
 
 #[path = "colour.rs"]
 mod colour;
@@ -14,6 +14,13 @@ mod colour;
 // Cached glyphs keep their atlas page number until the host assembles a
 // frame. Picture pages count from the high bit, apart from coverage pages.
 const PICTURE: u32 = 1 << 31;
+
+// BTreeMap needs an ordered key. Preserve absent coordinates separately from zero.
+type AxisKey = [Option<i32>; 4];
+
+fn axis_key(FontAxes { width, slant, optical_size, italic }: FontAxes) -> AxisKey {
+    [width, slant, optical_size, italic]
+}
 
 /// One page of an atlas.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +36,7 @@ pub struct AtlasPage {
 
 /// Glyph masks packed into square pages.
 ///
-/// Each mask is kept once for a font, glyph, size, weight and family. Masks
+/// Each mask is kept once per font, glyph, size, weight, family and axes. Masks
 /// go into pages from left to right in rows, in the order they are first
 /// drawn. The sans font draws text unless a font was registered for its
 /// serif or monospace family.
@@ -42,7 +49,7 @@ pub struct Atlas<'f> {
     row_height: u32,
     // A retained GPU texture can outlive a change of family fonts.
     revision: u64,
-    cache: BTreeMap<(Family, u16, u16, u16, u16), GlyphMask>,
+    cache: BTreeMap<(Family, u16, u16, u16, u16, AxisKey), GlyphMask>,
     /// The sans font and the face of it that is drawn. A variable font gives
     /// every weight from here.
     sans: (&'f [u8], u32),
@@ -57,10 +64,10 @@ pub struct Atlas<'f> {
     serif: Option<(&'f [u8], u32)>,
     serif_variable: bool,
     serif_bold: Option<(&'f [u8], u32)>,
-    /// A face for each family and weight asked for so far.
-    faces: Vec<(Family, u16, Face<'f>)>,
+    /// A face for each family, weight and set of axes asked for so far.
+    faces: Vec<((Family, u16, FontAxes), Face<'f>)>,
     fallbacks: Vec<(&'f [u8], u32)>,
-    fallback_faces: BTreeMap<u16, Vec<Face<'f>>>,
+    fallback_faces: BTreeMap<(u16, AxisKey), Vec<Face<'f>>>,
 }
 
 impl<'f> Atlas<'f> {
@@ -154,14 +161,19 @@ impl<'f> Atlas<'f> {
         Ok(())
     }
 
-    /// The same faces serve both shaping and rasterization.
+    /// Fallbacks at the font's default coordinates apart from weight.
     pub fn fallback_faces(&mut self, weight: u16) -> &[Face<'f>] {
+        self.fallback_faces_with_axes(weight, FontAxes::default())
+    }
+
+    /// The same faces serve both shaping and rasterization.
+    pub fn fallback_faces_with_axes(&mut self, weight: u16, axes: FontAxes) -> &[Face<'f>] {
         if self.fallbacks.is_empty() {
             return &[];
         }
-        self.fallback_faces.entry(weight).or_insert_with(|| {
+        self.fallback_faces.entry((weight, axis_key(axes))).or_insert_with(|| {
             self.fallbacks.iter().map(|&(data, index)| {
-                Face::new(data, index, weight).expect("validated fallback font")
+                Face::with_axes(data, index, weight, axes).expect("validated fallback font")
             }).collect()
         })
     }
@@ -181,18 +193,17 @@ impl<'f> Atlas<'f> {
         !self.pictures.is_empty()
     }
 
-    /// The face of a family for a weight, read from its font the first time
-    /// it is asked for. A weight of a variable font gives a face of its own.
-    fn face(&mut self, family: Family, weight: u16) -> Result<&Face<'f>, FontError> {
-        let found = self.faces.iter().position(|(held_family, held_weight, _)| *held_family == family && *held_weight == weight);
-        if let Some(position) = found {
-            return Ok(&self.faces[position].2);
+    /// Read each instance of a family from its font on first use.
+    fn face(&mut self, family: Family, weight: u16, axes: FontAxes) -> Result<&Face<'f>, FontError> {
+        let key = (family, weight, axes);
+        if let Some(position) = self.faces.iter().position(|(held, _)| *held == key) {
+            return Ok(&self.faces[position].1);
         }
         let (data, index) = self.font_of(family, weight);
-        let face = Face::new(data, index, weight)?;
-        self.faces.push((family, weight, face));
+        let face = Face::with_axes(data, index, weight, axes)?;
+        self.faces.push((key, face));
         let last = self.faces.len() - 1;
-        Ok(&self.faces[last].2)
+        Ok(&self.faces[last].1)
     }
 
     /// The font file and the face of it that draws a family at a weight.
@@ -260,17 +271,17 @@ impl<'f> Atlas<'f> {
         })
     }
 
-    fn mask_in(&mut self, fallback: u16, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
+    fn mask_in(&mut self, (fallback, glyph): (u16, u16), px: f32, weight: u16, family: Family, axes: FontAxes, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
         // A size is kept to a sixteenth of a pixel, which is finer than any
         // mask differs by.
-        let key = (family, fallback, glyph, (px * 16.0 + 0.5) as u16, weight);
+        let key = (family, fallback, glyph, (px * 16.0 + 0.5) as u16, weight, axis_key(axes));
         if let Some(found) = self.cache.get(&key) {
             return Ok(*found);
         }
         let face = if fallback == 0 {
-            self.face(family, weight).map_err(|_| Full { needed: 0 })?
+            self.face(family, weight, axes).map_err(|_| Full { needed: 0 })?
         } else {
-            self.fallback_faces(weight).get(usize::from(fallback - 1)).ok_or(Full { needed: 0 })?
+            self.fallback_faces_with_axes(weight, axes).get(usize::from(fallback - 1)).ok_or(Full { needed: 0 })?
         };
         // Colour fonts can also supply a monochrome outline for older readers.
         if face.has_colour() && let Some((mut packed, image)) = colour::read(face, glyph, px, scratch)?
@@ -294,11 +305,15 @@ impl<'f> Atlas<'f> {
 
 impl<'a> MaskSource<'a> for Atlas<'_> {
     fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
-        self.mask_in(0, glyph, px, weight, family, scratch)
+        self.mask_in((0, glyph), px, weight, family, FontAxes::default(), scratch)
     }
 
     fn placed_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
-        self.mask_in(placed.fallback, placed.glyph, px, weight, family, scratch)
+        self.variable_mask(placed, px, weight, family, FontAxes::default(), scratch)
+    }
+
+    fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.mask_in((placed.fallback, placed.glyph), px, weight, family, axes, scratch)
     }
 }
 

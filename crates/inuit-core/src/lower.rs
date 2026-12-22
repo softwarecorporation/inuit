@@ -13,7 +13,7 @@ use crate::scratch::{Full, Scratch, ScratchVec};
 use crate::edit;
 use crate::theme;
 use crate::tree::{
-    unknown_kind, unsupported_expression, Align, Axis, Caret, Edges, Family, Fit, Justify, Kind, Node, ReadError,
+    unknown_kind, unsupported_expression, Align, Axis, Caret, Edges, Family, Fit, FontAxes, Justify, Kind, Node, ReadError,
     Role, Screen, Selection, Semantics, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
 };
 
@@ -282,9 +282,22 @@ struct Lower<'a, 'f> {
 struct Inherited {
     font_size: Option<f32>,
     font_weight: Option<u16>,
+    axes: FontAxes,
+    letter_spacing: Option<f32>,
     family: Option<Family>,
     color: Option<crate::color::Color>,
     line_height: Option<Leading>,
+}
+
+impl FontAxes {
+    fn inherit(self, outer: Self) -> Self {
+        Self {
+            width: self.width.or(outer.width),
+            slant: self.slant.or(outer.slant),
+            optical_size: self.optical_size.or(outer.optical_size),
+            italic: self.italic.or(outer.italic),
+        }
+    }
 }
 
 /// What a class that names a leading gives: a number of points, or a multiple
@@ -542,6 +555,51 @@ impl<'a> Lower<'a, '_> {
             Some(id) => id,
             None => unnamed_through(scratch, index, turn)?,
         };
+        let outer = self.inherited;
+        let Some((semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, scratch)? else {
+            return Ok(());
+        };
+        if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
+            let children = node.field("children").map(Json::arr).unwrap_or(&[]);
+            // A child that is an `if` or a `forEach` becomes any number of
+            // nodes, so the children are counted after they are read.
+            let first = self.nodes.len() as u32;
+            for (index, child) in children.iter().enumerate() {
+                self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
+            }
+            let count = nodes_with_parent(self.nodes.as_slice(), first, at);
+            let Some(stack) = self.nodes.as_mut_slice().get_mut(at as usize) else {
+                return Err(ReadError::NoKind { at });
+            };
+            stack.first_child = first;
+            stack.child_count = count;
+        } else if kind == Kind::Button {
+            self.button_content(node, scope, at, depth, scratch)?;
+        }
+        self.inherited = outer;
+        if let Some(entry) = self.nodes.as_mut_slice().get_mut(at as usize) {
+            if !spoken.is_empty() { entry.name = spoken; }
+            if semantics != Semantics::default() {
+                entry.semantics = scratch.filled(1, semantics)?.first();
+            }
+        }
+        Ok(())
+    }
+
+    // Finish constructing the node before descending, so each ancestor does
+    // not keep a full Node and its style temporaries on the guest stack.
+    #[allow(clippy::too_many_arguments)]
+    fn push_node(
+        &mut self,
+        node: Json<'a>,
+        scope: Option<&Scope<'a, '_>>,
+        parent: u32,
+        at: u32,
+        kind: Kind,
+        role: Role,
+        key: &'a str,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<Option<(Semantics<'a>, &'a str)>, ReadError> {
         let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
         let path = concat_through(scratch, &[parent_path, "/", key])?;
         let base = node.field("style").unwrap_or(Json::Null);
@@ -564,7 +622,7 @@ impl<'a> Lower<'a, '_> {
             style.background = Some(pressed_fill(base, hover));
         }
         if style.hidden {
-            return Ok(());
+            return Ok(None);
         }
         if style.isolated() {
             let mut ancestor = parent;
@@ -588,10 +646,10 @@ impl<'a> Lower<'a, '_> {
                 style.blur = 0;
             }
         }
-        // A size, a weight, a family, a colour or a line height named on a node
-        // reaches the text inside it. A text that names one of them itself
-        // keeps its own.
+        // Text inherits each property, including each axis, independently.
         let outer = self.inherited;
+        style.axes = named.axes.inherit(outer.axes);
+        style.letter_spacing = named.letter_spacing.or(outer.letter_spacing).unwrap_or(0.0);
         if matches!(kind, Kind::Text | Kind::Input) {
             style.font_size = named.font_size.or(outer.font_size).unwrap_or(style.font_size);
             style.font_weight = named.font_weight.or(outer.font_weight).unwrap_or(style.font_weight);
@@ -617,6 +675,8 @@ impl<'a> Lower<'a, '_> {
         self.inherited = Inherited {
             font_size: named.font_size.or(outer.font_size),
             font_weight: named.font_weight.or(outer.font_weight),
+            axes: style.axes,
+            letter_spacing: named.letter_spacing.or(outer.letter_spacing),
             family: named.family.or(outer.family),
             color: named.color.or(outer.color),
             line_height: named.line_height.or(outer.line_height),
@@ -683,7 +743,7 @@ impl<'a> Lower<'a, '_> {
         }
         if spoken.trim().is_empty() { spoken = ""; }
         semantics.explicit_name = !spoken.is_empty() || !self.attribute(node, "label", scope).is_empty();
-        let pushed = match kind {
+        match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
                 if kind == Kind::Stack && node.field("axis").and_then(Json::str) == Some("overlay") {
                     if !matches!(style.width, Size::Points(_)) || !matches!(style.height, Size::Points(_)) {
@@ -704,21 +764,6 @@ impl<'a> Lower<'a, '_> {
                     out.style.clip = true;
                     out.scroll = self.state("scroll", path).and_then(Json::num).unwrap_or(0.0) as f32 * self.scale;
                 }
-                let children = node.field("children").map(Json::arr).unwrap_or(&[]);
-                self.nodes.push(scratch, out)?;
-                // A child that is an `if` or a `forEach` becomes any number of
-                // nodes, so the children are counted after they are read.
-                let first = self.nodes.len() as u32;
-                for (index, child) in children.iter().enumerate() {
-                    self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
-                }
-                let count = nodes_with_parent(self.nodes.as_slice(), first, at);
-                let Some(stack) = self.nodes.as_mut_slice().get_mut(at as usize) else {
-                    return Err(ReadError::NoKind { at });
-                };
-                stack.first_child = first;
-                stack.child_count = count;
-                Ok(())
             }
             Kind::Text => {
                 out.text = self.text(node, &mut out, scope, at, scratch)?;
@@ -731,7 +776,6 @@ impl<'a> Lower<'a, '_> {
                         out.focused |= out.caret.is_some();
                     }
                 }
-                self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Input => {
                 self.direct = false;
@@ -785,7 +829,6 @@ impl<'a> Lower<'a, '_> {
                     }
                 }
                 out.style.clip = true;
-                self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Button => {
                 // A button lays its content out in a row, as a flex button does,
@@ -812,8 +855,6 @@ impl<'a> Lower<'a, '_> {
                 if !disabled {
                     out.event = self.event(node, scope, at, scratch)?;
                 }
-                self.nodes.push(scratch, out)?;
-                self.button_content(node, scope, at, depth, scratch)
             }
             Kind::Image => {
                 self.direct = false;
@@ -840,7 +881,6 @@ impl<'a> Lower<'a, '_> {
                     out.src = self.value_text(from, scratch)?;
                 }
                 out.style.clip = out.style.fit == Fit::Cover;
-                self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Spacer => {
                 if let Some(size) = self.length(node.field("size"), at)? {
@@ -849,7 +889,6 @@ impl<'a> Lower<'a, '_> {
                 } else if out.style.flex_grow == 0.0 && out.style.width == Size::Auto {
                     out.style.flex_grow = 1.0;
                 }
-                self.nodes.push(scratch, out).map_err(ReadError::from)
             }
             Kind::Divider => {
                 out.axis = match node.field("axis").and_then(Json::str) {
@@ -859,18 +898,10 @@ impl<'a> Lower<'a, '_> {
                 if out.style.border_color == 0 {
                     out.style.border_color = theme::DIVIDER;
                 }
-                self.nodes.push(scratch, out).map_err(ReadError::from)
-            }
-        };
-        self.inherited = outer;
-        pushed?;
-        if let Some(entry) = self.nodes.as_mut_slice().get_mut(at as usize) {
-            if !spoken.is_empty() { entry.name = spoken; }
-            if semantics != Semantics::default() {
-                entry.semantics = scratch.filled(1, semantics)?.first();
             }
         }
-        Ok(())
+        self.nodes.push(scratch, out)?;
+        Ok(Some((semantics, spoken)))
     }
 
     fn semantic_value(&mut self, value: Json<'a>, scope: Option<&Scope<'a, '_>>) -> Json<'a> {
@@ -916,7 +947,9 @@ impl<'a> Lower<'a, '_> {
                     path,
                     style: Style {
                         font_size: style.font_size,
-                        font_weight: style.font_weight,
+                        font_weight: self.inherited.font_weight.unwrap_or(style.font_weight),
+                        axes: style.axes,
+                        letter_spacing: style.letter_spacing,
                         line_height: style.line_height,
                         line_clamp: style.line_clamp,
                         family: style.family,
@@ -1323,6 +1356,8 @@ impl<'a> Lower<'a, '_> {
                     family: named.family.unwrap_or(target.style.family),
                     font_weight: named.font_weight.unwrap_or(target.style.font_weight),
                     font_size: named.font_size.unwrap_or(target.style.font_size),
+                    axes: named.axes.inherit(target.style.axes),
+                    letter_spacing: named.letter_spacing.unwrap_or(target.style.letter_spacing),
                     color: named.color.unwrap_or(target.style.color),
                 };
                 if let Some(last) = runs.as_mut_slice().last_mut()
@@ -1615,8 +1650,27 @@ impl<'a> Lower<'a, '_> {
                     named.font_size = Some(style.font_size);
                 }
                 b"fontWeight" => {
-                    style.font_weight = weight(value);
+                    style.font_weight = value.num().filter(|&n| (1.0..=1000.0).contains(&n) && n == n as u16 as f64)
+                        .ok_or(ReadError::BadField { at, field: "fontWeight" })? as u16;
                     named.font_weight = Some(style.font_weight);
+                }
+                b"fontWidth" => named.axes.width = Some(font_axis(value, at, "fontWidth")?),
+                b"fontSlant" => named.axes.slant = Some(font_axis(value, at, "fontSlant")?),
+                b"fontOpticalSizing" => named.axes.optical_size = Some(font_axis(value, at, "fontOpticalSizing")?),
+                b"fontStyle" => named.axes.italic = Some(match value.str() {
+                    Some("normal") => 0,
+                    Some("italic") => 1 << 16,
+                    _ => return Err(ReadError::BadField { at, field: "fontStyle" }),
+                }),
+                // Native View IR spells the same choice as a boolean.
+                b"italic" => {
+                    let italic = value.bool().ok_or(ReadError::BadField { at, field: "italic" })?;
+                    named.axes.italic = Some(i32::from(italic) << 16);
+                }
+                b"letterSpacing" => {
+                    let pixels = value.num().map(|n| n as f32 * self.scale).filter(|n| n.is_finite())
+                        .ok_or(ReadError::BadField { at, field: "letterSpacing" })?;
+                    named.letter_spacing = Some(pixels);
                 }
                 // A family names which font a text is drawn with: the host's
                 // monospace font, or its sans font for a sans or a serif family.
@@ -2148,11 +2202,19 @@ fn truth(value: Json<'_>) -> bool {
     }
 }
 
-fn weight(value: Json<'_>) -> u16 {
-    match value {
-        Json::Num(number) if (100.0..=900.0).contains(&number) => number as u16,
-        _ => 400,
+fn font_axis(value: Json<'_>, at: u32, field: &'static str) -> Result<i32, ReadError> {
+    let bad = ReadError::BadField { at, field };
+    let n = value.num().ok_or(bad)? * 65536.0;
+    // Round to the nearest 16.16 coordinate before checking its range.
+    let fixed = (n + if n < 0.0 { -0.5 } else { 0.5 }) as i64;
+    if field == "fontSlant" {
+        if fixed <= -(90 << 16) || fixed >= 90 << 16 {
+            return Err(bad);
+        }
+    } else if fixed <= 0 {
+        return Err(bad);
     }
+    i32::try_from(fixed).map_err(|_| bad)
 }
 
 /// Joins pieces of text into one string in the arena.
@@ -2263,7 +2325,7 @@ mod tests {
         #[cfg(not(target_os = "none"))]
         {
             use crate::tree::Inline;
-            let base = Inline { end: 2, family: Family::Mono, font_weight: 600, font_size: 24., color: color::from_hex("#123456").unwrap(), link: None, focused: false };
+            let base = Inline { end: 2, family: Family::Mono, font_weight: 600, font_size: 24., axes: FontAxes::default(), letter_spacing: 0., color: color::from_hex("#123456").unwrap(), link: None, focused: false };
             assert_eq!(line.inline, &[
                 base,
                 Inline { end: 5, font_weight: 700, color: color::from_hex("#abcdef").unwrap(), ..base },
@@ -2787,6 +2849,50 @@ mod tests {
         assert_eq!((screen.node(3).unwrap().text, screen.node(4).unwrap().text), ("a", "b"), "and a loop may run over an item that way");
         let refused = read_view_ir(br#"{"version":7,"root":[{"kind":"text","content":"","bind":"actions.-1.label"}]}"#, Some(owned(context)), 1.0, &mut Scratch::new(arena(4096)));
         assert!(matches!(refused, Err(ReadError::UnsupportedExpression { .. })), "a step that is neither a name nor a position is still refused: {refused:?}");
+    }
+
+    #[test]
+    fn font_coordinates_inherit_independently_and_only_tracking_scales() {
+        let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
+            "style":{"fontWeight":537,"fontWidth":85.5,"fontStyle":"italic","letterSpacing":-0.5},
+            "children":[{"kind":"text","style":{"fontSlant":-9.25,"fontOpticalSizing":32},"parts":[
+                {"kind":"literal","value":"A"},
+                {"kind":"literal","value":"B","style":{"fontWeight":1,"fontStyle":"normal","letterSpacing":0.25}},
+                {"kind":"literal","value":"C","style":{"italic":false,"fontWeight":1000,"letterSpacing":0}}]},
+                {"kind":"button","label":"OK"}]}]}"#;
+        let screen = read(ir, "{}", 2.0);
+        assert!(screen.warnings.is_empty());
+        let line = screen.nodes.iter().find(|n| n.text == "ABC").unwrap();
+        let axes = FontAxes {
+            width: Some(171 << 15), slant: Some(-37 << 14),
+            optical_size: Some(32 << 16), italic: Some(1 << 16),
+        };
+        assert_eq!(line.style.axes, axes);
+        assert_eq!((line.style.font_weight, line.style.letter_spacing), (537, -1.0));
+        #[cfg(not(target_os = "none"))]
+        {
+            let [a, b, c] = line.inline else { panic!("expected three runs") };
+            assert_eq!((a.axes, a.font_weight, a.letter_spacing), (axes, 537, -1.0));
+            assert_eq!(b.axes, FontAxes { italic: Some(0), ..axes });
+            assert_eq!((b.font_weight, b.letter_spacing), (1, 0.5));
+            assert_eq!((c.axes, c.font_weight, c.letter_spacing), (b.axes, 1000, 0.0));
+        }
+        let label = screen.nodes.iter().find(|n| n.text == "OK").unwrap();
+        assert_eq!(label.style.axes, FontAxes { slant: None, optical_size: None, ..axes });
+        assert_eq!((label.style.font_weight, label.style.letter_spacing), (537, -1.0));
+    }
+
+    #[test]
+    fn invalid_font_coordinates_report_the_field() {
+        for (field, value) in [
+            ("fontWeight", "0"), ("fontWeight", "1001"), ("fontWeight", "537.5"),
+            ("fontWidth", "0"), ("fontWidth", "32768"), ("fontSlant", "-90"),
+            ("fontOpticalSizing", "-1"), ("fontStyle", "\"oblique\""), ("letterSpacing", "1e38"),
+        ] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"text","style":{{"{field}":{value}}}}}]}}"#);
+            let result = read_view_ir(owned(&ir), None, 4.0, &mut Scratch::new(arena(16384)));
+            assert_eq!(result.err(), Some(ReadError::BadField { at: 1, field }), "{ir}");
+        }
     }
 
     #[test]

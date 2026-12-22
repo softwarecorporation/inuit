@@ -11,7 +11,7 @@
 //! guest, so the same font gives the same masks everywhere. An [`Atlas`] can
 //! keep them for a host that has `alloc`.
 //!
-//! A variable font is set to the weight it is asked for. A font with CFF
+//! A variable font uses the requested weight and design axes. A font with CFF
 //! outlines and a font with TrueType outlines are drawn the same way.
 
 #![cfg_attr(not(test), no_std)]
@@ -34,7 +34,7 @@ pub fn starts_right(text: &str) -> bool {
 
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
-use inuit_core::tree::{Family, Style};
+use inuit_core::tree::{Family, FontAxes, Style};
 use ttf_parser::gpos::{PairAdjustment, PositioningSubtable, ValueRecord};
 use ttf_parser::opentype_layout::LayoutTable;
 use ttf_parser::GlyphId;
@@ -226,6 +226,9 @@ fn pair_adjustment<'a>(
 ///
 /// All sizes are in ems: multiply by the font size in device pixels.
 pub struct Face<'a> {
+    index: u32,
+    weight: u16,
+    axes: FontAxes,
     #[cfg(feature = "shaping")]
     font: shaping::Font<'a>,
     face: ttf_parser::Face<'a>,
@@ -242,9 +245,20 @@ pub struct Face<'a> {
 impl<'a> Face<'a> {
     /// Reads face number `index` of a font file.
     pub fn new(data: &'a [u8], index: u32, weight: u16) -> Result<Self, FontError> {
+        Self::with_axes(data, index, weight, FontAxes::default())
+    }
+
+    /// Sets supported design axes before reading metrics, outlines or shaping data.
+    pub fn with_axes(data: &'a [u8], index: u32, weight: u16, axes: FontAxes) -> Result<Self, FontError> {
         let mut face = ttf_parser::Face::parse(data, index).map_err(|_| FontError::BadFont)?;
         if face.is_variable() {
             let _ = face.set_variation(WEIGHT, f32::from(weight));
+            for (tag, value) in [(b"wdth", axes.width), (b"slnt", axes.slant),
+                                 (b"opsz", axes.optical_size), (b"ital", axes.italic)] {
+                if let Some(value) = value {
+                    let _ = face.set_variation(ttf_parser::Tag::from_bytes(tag), value as f32 / 65536.);
+                }
+            }
         }
         let per_unit = 1.0 / f32::from(face.units_per_em().max(1));
         let ascent = f32::from(face.ascender()) * per_unit;
@@ -252,8 +266,11 @@ impl<'a> Face<'a> {
         let line_gap = f32::from(face.line_gap()) * per_unit;
         let kerning = Kerning::new(&face);
         Ok(Self {
+            index,
+            weight,
+            axes,
             #[cfg(feature = "shaping")]
-            font: shaping::Font::new(data, index, weight)?,
+            font: shaping::Font::new(data, index, face.variation_coordinates())?,
             face,
             per_unit,
             ascent,
@@ -262,6 +279,18 @@ impl<'a> Face<'a> {
             kerning,
             remembered: Remembered::new(),
         })
+    }
+
+    /// A different instance of this face, or `None` when the caller can use this one.
+    pub fn varied(&self, weight: u16, axes: FontAxes) -> Option<Self> {
+        if !self.is_variable() || (weight == self.weight && axes == self.axes) { return None; }
+        Self::with_axes(self.face.raw_face().data, self.index, weight, axes).ok()
+    }
+
+    /// Lay out a single style with signed device pixels between clusters.
+    pub fn layout_spaced<'s>(&self, fallbacks: &[Face<'_>], text: &str, px: f32, letter_spacing: f32,
+                             max_width: f32, scratch: &mut Scratch<'s>) -> Result<TextLayout<'s>, Full> {
+        layout_lines(self, fallbacks, text, px, letter_spacing, max_width, None, 0, scratch)
     }
 
     /// The glyph for a character. Glyph 0 means the font has none.
@@ -474,6 +503,7 @@ struct Shaped {
     glyph: u16,
     fallback: u16,
     advance: f32,
+    spacing: f32,
     x: f32,
     line: u32,
     space: bool,
@@ -509,7 +539,7 @@ pub fn layout_with_fallbacks<'a>(
     max_width: f32,
     scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
-    layout_lines(face, fallbacks, text, px, max_width, None, 0, scratch)
+    layout_lines(face, fallbacks, text, px, 0., max_width, None, 0, scratch)
 }
 
 /// Measures a node with the resolved line height and visible line limit.
@@ -517,7 +547,7 @@ pub fn layout_styled<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, style: &Style,
     max_width: f32, scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
-    layout_lines(face, fallbacks, text, style.font_size, max_width, style.line_height, style.line_clamp, scratch)
+    layout_lines(face, fallbacks, text, style.font_size, style.letter_spacing, max_width, style.line_height, style.line_clamp, scratch)
 }
 
 /// Shapes `text` as [`layout_with_fallbacks`] does before it breaks lines, in
@@ -541,13 +571,14 @@ use shaping::layout_lines;
 use plain_lines as layout_lines;
 
 fn plain_run<'a>(
-    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, scratch: &mut Scratch<'a>,
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, scratch: &mut Scratch<'a>,
 ) -> Result<ScratchVec<'a, Shaped>, Full> {
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.len())?;
-    for ch in text.chars() {
+    let check_boundaries = spacing != 0. && !text.is_ascii();
+    for (start, ch) in text.char_indices() {
         let newline = ch == '\n';
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
@@ -582,7 +613,9 @@ fn plain_run<'a>(
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
-        shaped.push(scratch, Shaped { glyph, fallback, advance, space, soft, newline, ..Shaped::default() })?;
+        let end = start + ch.len_utf8();
+        let spacing = if check_boundaries && inuit_core::edit::grapheme_boundary(text, end) != end { 0. } else { spacing };
+        shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, soft, newline, ..Shaped::default() })?;
     }
     Ok(shaped)
 }
@@ -591,26 +624,31 @@ fn plain_run<'a>(
 /// including spaces and tabs that have no placed glyph.
 pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let px = style.font_size;
-    let mut shaped = plain_run(face, &[], text, px, scratch)?;
-    let broken = break_lines(face, &[], px, room, style.line_clamp, &mut shaped, false);
+    let styled = face.varied(style.font_weight, style.axes);
+    let face = styled.as_ref().unwrap_or(face);
+    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, scratch)?;
+    let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, false);
     let height = style.line_height.unwrap_or(face.line_height() * px);
     let mut cells = ScratchVec::with_capacity(scratch, broken.visible)?;
     let mut glyph_end = 0;
-    for ((start, ch), item) in text.char_indices().zip(&shaped.as_slice()[..broken.visible]) {
+    let visible = &shaped.as_slice()[..broken.visible];
+    for (i, ((start, ch), item)) in text.char_indices().zip(visible).enumerate() {
         if !item.space && !item.newline { glyph_end += 1; }
         let top = item.line as f32 * height;
+        let right = visible.get(i + 1).filter(|next| next.line == item.line)
+            .map_or(item.x + item.advance, |next| next.x);
         cells.push(scratch, Cell { start, end: start + ch.len_utf8(), top, bottom: top + height,
-            left: item.x, right: item.x + item.advance, level: 0, span: 0, glyph_end })?;
+            left: item.x, right, level: 0, span: 0, glyph_end })?;
     }
     Ok(cells.into_slice())
 }
 
 fn plain_lines<'a>(
-    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, max_width: f32,
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, max_width: f32,
     height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
-    let mut shaped = plain_run(face, fallbacks, text, px, scratch)?;
-    let Broken { widest, min_width, line, visible, suffix } = break_lines(face, fallbacks, px, max_width, clamp, &mut shaped, false);
+    let mut shaped = plain_run(face, fallbacks, text, px, spacing, scratch)?;
+    let Broken { widest, min_width, line, visible, suffix } = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut shaped, false);
     let natural = face.line_height() * px;
     let line_height = height.unwrap_or(natural);
     let ascent = face.ascent() * px + (line_height - natural) * 0.5;
@@ -639,23 +677,27 @@ struct Broken {
     suffix: Option<(u16, usize, f32, f32)>,
 }
 
-fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32, clamp: u32,
+fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, max_width: f32, clamp: u32,
                shaped: &mut ScratchVec<'_, Shaped>, clusters: bool) -> Broken {
 
     // The widest run the text cannot break inside, measured before any line
     // is broken: a word, or a piece of a word between two of its marks.
     let mut min_width = 0.0f32;
     let mut piece = 0.0f32;
+    let mut gap = 0.;
     for item in shaped.as_slice() {
         if item.newline || item.space {
             min_width = min_width.max(piece);
             piece = 0.0;
+            gap = 0.;
             continue;
         }
-        piece += item.advance;
+        piece += gap + item.advance;
+        gap = item.spacing;
         if item.soft {
             min_width = min_width.max(piece);
             piece = 0.0;
+            gap = 0.;
         }
     }
     let min_width = min_width.max(piece);
@@ -671,12 +713,12 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32,
     let mut ink_before_space = 0.0f32;
     let mut after_space = 0.0f32;
     // Where a long word may be cut: after its last mark, and the pen there.
-    let mut cut: Option<(usize, f32)> = None;
+    let mut cut: Option<(usize, f32, f32)> = None;
     let mut widest = 0.0f32;
     for index in 0..shaped.len() {
         let item = shaped.as_slice()[index];
         if item.newline {
-            shaped.as_mut_slice()[index].x = pen;
+            shaped.as_mut_slice()[index].x = if index == line_start { 0. } else { pen - shaped.as_slice()[index - 1].spacing };
             shaped.as_mut_slice()[index].line = line;
             widest = widest.max(ink);
             ink = 0.0;
@@ -704,16 +746,16 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32,
                 ink = pen;
                 line_start = word_start;
                 cut = None;
-            } else if let Some((at, width)) = cut.filter(|(at, _)| *at > line_start && *at < index) {
+            } else if let Some((at, width, origin)) = cut.filter(|(at, ..)| *at > line_start && *at < index) {
                 // The word is longer than a line, so it breaks after its last
                 // mark, which keeps a quoted identifier whole where that fits.
                 for moved in shaped.as_mut_slice()[at..index].iter_mut() {
                     moved.line += 1;
-                    moved.x -= width;
+                    moved.x -= origin;
                 }
                 widest = widest.max(width);
                 line += 1;
-                pen -= width;
+                pen -= origin;
                 ink = pen;
                 line_start = at;
                 word_start = at;
@@ -733,15 +775,18 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32,
         item.x = pen;
         item.line = line;
         pen += item.advance;
+        // The next cluster starts after the gap, but a line ending here has no trailing gap.
+        let end = pen;
+        pen += item.spacing;
         if item.space {
             word_start = index + 1;
             ink_before_space = ink;
             after_space = pen;
             cut = None;
         } else {
-            ink = pen;
+            ink = end;
             if item.soft {
-                cut = Some((index + 1, pen));
+                cut = Some((index + 1, end, pen));
             }
         }
     }
@@ -758,7 +803,7 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32,
         let ellipsis = face.glyph('…');
         let (mark, count) = if ellipsis == 0 { (face.glyph('.'), 3) } else { (ellipsis, 1) };
         let advance = face.advance(mark) * px;
-        let step = if count == 1 { advance } else { advance + face.kerning(mark, mark) * px };
+        let step = if count == 1 { advance } else { advance + face.kerning(mark, mark) * px + spacing };
         let width = advance + (count - 1) as f32 * step;
         let mut end = 0.0;
         // Fill the last line up to the marker, even if wrapping moved the
@@ -776,12 +821,12 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, max_width: f32,
                 } else {
                     fallbacks[usize::from(item.fallback - 1)].advance(item.glyph) * px
                 };
-                let next = x + advance;
+                let next = x + advance + item.spacing;
                 if next + width > max_width + FITS { break; }
                 visible = before.len() + i + 1;
                 end = next;
             }
-            x += item.advance;
+            x += item.advance + item.spacing;
         }
         if width <= max_width + FITS {
             suffix = Some((mark, count, end, step));
@@ -833,19 +878,21 @@ impl TextMeasurer for SingleFace<'_, '_> {
     fn plain_face(&self) -> Option<&Face<'_>> { Some(self.0) }
 
     fn measure_styled<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        plain_lines(self.0, &[], text, style.font_size, room, style.line_height, style.line_clamp, scratch)
+        let styled = self.0.varied(style.font_weight, style.axes);
+        plain_lines(styled.as_ref().unwrap_or(self.0), &[], text, style.font_size, style.letter_spacing, room, style.line_height, style.line_clamp, scratch)
     }
 
     fn measure<'a>(
         &mut self,
         text: &str,
         px: f32,
-        _weight: u16,
+        weight: u16,
         _family: Family,
         max_width: f32,
         scratch: &mut Scratch<'a>,
     ) -> Result<TextLayout<'a>, Full> {
-        plain_lines(self.0, &[], text, px, max_width, None, 0, scratch)
+        let styled = self.0.varied(weight, FontAxes::default());
+        plain_lines(styled.as_ref().unwrap_or(self.0), &[], text, px, 0., max_width, None, 0, scratch)
     }
 }
 
@@ -897,6 +944,11 @@ impl GlyphMask {
 
 /// Something that gives the mask of a glyph.
 pub trait MaskSource<'a> {
+    /// Sources with variable faces can select the same instance used for measurement.
+    fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, _axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.placed_mask(placed, px, weight, family, scratch)
+    }
+
     /// The mask of a glyph in a font of `px` device pixels per em, a weight
     /// and a family. Masks are kept in the arena for as long as it lives.
     fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full>;
@@ -964,7 +1016,7 @@ mod tests;
 pub struct ScratchMasks<'a, 'f> {
     face: &'f Face<'f>,
     pages: ScratchVec<'a, MaskPage<'a>>,
-    keys: ScratchVec<'a, ((u16, u16), GlyphMask)>,
+    keys: ScratchVec<'a, ((u16, u16, u16, FontAxes), GlyphMask)>,
 }
 
 impl<'a, 'f> ScratchMasks<'a, 'f> {
@@ -977,17 +1029,17 @@ impl<'a, 'f> ScratchMasks<'a, 'f> {
     pub fn pages(&self) -> &[MaskPage<'_>] {
         self.pages.as_slice()
     }
-}
 
-impl<'a, 'f> MaskSource<'a> for ScratchMasks<'a, 'f> {
-    fn mask(&mut self, glyph: u16, px: f32, _weight: u16, _family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+    fn instance_mask(&mut self, glyph: u16, px: f32, weight: u16, axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         // The size is kept to a sixteenth of a pixel, so a glyph drawn twice
         // gives one mask.
-        let key = (glyph, (px * 16.0 + 0.5) as u16);
+        let (weight, axes) = if self.face.is_variable() { (weight, axes) } else { (0, FontAxes::default()) };
+        let key = (glyph, (px * 16.0 + 0.5) as u16, weight, axes);
         if let Some((_, held)) = self.keys.as_slice().iter().find(|(held, _)| *held == key) {
             return Ok(*held);
         }
-        let outline = raster::outline(self.face, glyph, px, scratch)?;
+        let styled = self.face.varied(weight, axes);
+        let outline = raster::outline(styled.as_ref().unwrap_or(self.face), glyph, px, scratch)?;
         if outline.width == 0 || outline.height == 0 {
             return Ok(GlyphMask::EMPTY);
         }
@@ -1005,5 +1057,16 @@ impl<'a, 'f> MaskSource<'a> for ScratchMasks<'a, 'f> {
         };
         self.keys.push(scratch, (key, packed))?;
         Ok(packed)
+    }
+}
+
+impl<'a, 'f> MaskSource<'a> for ScratchMasks<'a, 'f> {
+    fn mask(&mut self, glyph: u16, px: f32, weight: u16, _family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        self.instance_mask(glyph, px, weight, FontAxes::default(), scratch)
+    }
+
+    fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, _family: Family, axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        if placed.fallback != 0 { return Ok(GlyphMask::EMPTY); }
+        self.instance_mask(placed.glyph, px, weight, axes, scratch)
     }
 }

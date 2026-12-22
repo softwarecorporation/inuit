@@ -16,7 +16,7 @@ pub use pointer::PressScript;
 
 use inuit_core::math::Rect;
 use inuit_core::scratch::{Full, Scratch};
-use inuit_core::tree::{Family, Kind, Role, Screen};
+use inuit_core::tree::{Family, FontAxes, Kind, Role, Screen, Style};
 use inuit_core::ReadError;
 use inuit_layout::{Layout, LayoutNode, Memo};
 use inuit_core::tree::Image as ScreenImage;
@@ -160,6 +160,8 @@ struct Shaping {
     px: f32,
     bucket: u16,
     family: Family,
+    axes: FontAxes,
+    spacing: f32,
     runs: inuit_text::shaping::Runs,
     lines: Vec<Lines>,
 }
@@ -229,17 +231,20 @@ impl Shapings {
     /// none for this text at this font size, weight and family. A shaping is
     /// right only while the fonts and the fallbacks stay what they were.
     /// Returns the runs uncached if they cannot fit even in an empty cache.
-    fn kept(&mut self, text: &str, px: f32, bucket: u16, family: Family, shape: impl FnOnce() -> inuit_text::shaping::Runs) -> Result<&mut Shaping, inuit_text::shaping::Runs> {
+    fn kept(&mut self, text: &str, style: &Style, shape: impl FnOnce() -> inuit_text::shaping::Runs) -> Result<&mut Shaping, inuit_text::shaping::Runs> {
+        let (px, bucket, family) = (style.font_size, style.font_weight, style.family);
+        let (axes, spacing) = (style.axes, style.letter_spacing);
         let slot = Self::slot(text, px, bucket, family);
         if self.slots.is_empty() {
             self.slots.resize_with(SHAPINGS, || None);
             self.bytes = retained_bytes(&self.slots);
         }
         let same = self.slots[slot].as_ref().is_some_and(|shaping| {
-            shaping.px.to_bits() == px.to_bits() && shaping.bucket == bucket && shaping.family == family && shaping.text == text
+            shaping.px.to_bits() == px.to_bits() && shaping.bucket == bucket && shaping.family == family
+                && shaping.axes == axes && shaping.spacing == spacing && shaping.text == text
         });
         if !same {
-            let made = Shaping { text: text.to_owned(), px, bucket, family, runs: shape(), lines: Vec::new() };
+            let made = Shaping { text: text.to_owned(), px, bucket, family, axes, spacing, runs: shape(), lines: Vec::new() };
             let bytes = made.bytes();
             if bytes + retained_bytes(&self.slots) > SHAPING_ROOM {
                 return Err(made.runs);
@@ -282,7 +287,7 @@ mod shaping_cache {
     #[test]
     fn room_hits_do_not_change_fifo_eviction() {
         let mut cache = Shapings::default();
-        let entry = cache.kept("a", 12., 400, Family::Sans, Runs::default).ok().unwrap();
+        let entry = cache.kept("a", &Style::plain_text(1.), Runs::default).ok().unwrap();
         for room in 1..=KEPT_ROOMS {
             entry.keep_lines(room as f32, None, 0, &EMPTY);
         }
@@ -297,7 +302,7 @@ mod shaping_cache {
     #[test]
     fn charges_spare_capacity_in_every_buffer() {
         let mut cache = Shapings::default();
-        let entry = cache.kept("a", 12., 400, Family::Sans, Runs::default).ok().unwrap();
+        let entry = cache.kept("a", &Style::plain_text(1.), Runs::default).ok().unwrap();
         entry.text.reserve(20);
         entry.runs.clusters.reserve(3);
         entry.runs.glyphs.reserve(5);
@@ -314,15 +319,15 @@ mod shaping_cache {
     #[test]
     fn oversized_runs_are_usable_but_never_cached() {
         let mut cache = Shapings::default();
-        assert!(cache.kept("a", 12., 400, Family::Sans, Runs::default).is_ok());
+        assert!(cache.kept("a", &Style::plain_text(1.), Runs::default).is_ok());
         cache.clear();
         let table = cache.slots.capacity() * size_of::<Option<Shaping>>();
         let count = (SHAPING_ROOM - table) / size_of::<Glyph>() + 1;
-        let runs = cache.kept("a", 12., 400, Family::Sans, || Runs { glyphs: Vec::with_capacity(count), clusters: Vec::new() });
+        let runs = cache.kept("a", &Style::plain_text(1.), || Runs { glyphs: Vec::with_capacity(count), clusters: Vec::new() });
         assert!(matches!(runs, Err(runs) if runs.glyphs.capacity() >= count));
         assert_eq!(cache.bytes, table);
         assert!(cache.slots.iter().all(Option::is_none));
-        let entry = cache.kept("a", 12., 400, Family::Sans, Runs::default).ok().unwrap();
+        let entry = cache.kept("a", &Style::plain_text(1.), Runs::default).ok().unwrap();
         let more = entry.keep_lines(20., None, 0, &EMPTY);
         let expected = table + entry.text.capacity() + entry.lines.capacity() * size_of::<Lines>();
         cache.grew(more);
@@ -341,7 +346,7 @@ struct Font<'f> {
     /// The faces of a font collection that stand upright, with whether each
     /// is bold.
     upright: Vec<(u32, bool)>,
-    faces: Vec<(u16, Face<'f>)>,
+    faces: Vec<((u16, FontAxes), Face<'f>)>,
 }
 
 impl<'f> Font<'f> {
@@ -363,8 +368,8 @@ impl<'f> Font<'f> {
     }
 
     /// The face for a weight, read the first time the weight is asked for.
-    fn face(&mut self, bucket: u16) -> &Face<'f> {
-        if let Some(position) = self.faces.iter().position(|(held, _)| *held == bucket) {
+    fn face(&mut self, bucket: u16, axes: FontAxes) -> &Face<'f> {
+        if let Some(position) = self.faces.iter().position(|(held, _)| *held == (bucket, axes)) {
             return &self.faces[position].1;
         }
         // A variable font gives each weight its own face. A collection of
@@ -372,8 +377,8 @@ impl<'f> Font<'f> {
         let bold = bucket >= inuit_text::BOLD_FROM;
         let index = self.upright.iter().find(|(_, is)| *is == bold).or(self.upright.first()).map_or(self.index, |(index, _)| *index);
         let fallback = Face::new(self.data, index, 400).expect("the font was readable when the host was made");
-        let face = Face::new(self.data, index, bucket).unwrap_or(fallback);
-        self.faces.push((bucket, face));
+        let face = Face::with_axes(self.data, index, bucket, axes).unwrap_or(fallback);
+        self.faces.push(((bucket, axes), face));
         let last = self.faces.len() - 1;
         &self.faces[last].1
     }
@@ -1113,12 +1118,12 @@ impl<'f> BorrowedHost<'f> {
         let mut runs = inuit_text::shaping::Runs::default();
         for (index, node) in screen.nodes.iter().enumerate() {
             if node.kind != Kind::Input || node.multiline || node.muted || node.text.is_empty() { continue; }
-            let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight);
+            let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight, node.style.axes);
             inuit_text::shaping::shape(face, fallbacks, node.text, node.style.font_size, &mut runs);
-            if !node.text.is_ascii() || runs.clusters.len() != node.text.len()
+            if !node.text.is_ascii() || runs.clusters.len() != node.text.len() || node.style.letter_spacing != 0.
                 || node.caret.is_some_and(|c| c.marked.is_some())
                 || inuit_scene::transformed(&screen, index) {
-                measurer.input_stops.push((index as u32, inuit_text::shaping::stops(node.text, &runs)));
+                measurer.input_stops.push((index as u32, inuit_text::shaping::stops_spaced(node.text, &runs, node.style.letter_spacing)));
             }
         }
         let layout = if let Some(cache) = cache.as_deref_mut() {
@@ -1314,7 +1319,7 @@ impl TextMeasurer for Measurer<'_, '_> {
     }
 
     fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        self.laid(text, style.family, style.font_weight, style.font_size, room, style.line_height, style.line_clamp, scratch)
+        self.laid(text, style, room, scratch)
     }
 
     fn measure<'a>(
@@ -1328,7 +1333,8 @@ impl TextMeasurer for Measurer<'_, '_> {
     ) -> Result<TextLayout<'a>, Full> {
         #[cfg(test)]
         MEASURED.with_borrow_mut(|calls| calls.push(text.to_owned()));
-        self.laid(text, family, weight, px, max_width, None, 0, scratch)
+        let style = Style { family, font_weight: weight, font_size: px, ..Style::plain_text(1.) };
+        self.laid(text, &style, max_width, scratch)
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
@@ -2337,13 +2343,13 @@ impl<'f> Measurer<'_, 'f> {
     /// now when the host has none for this text at this size and weight, and
     /// its lines for this room, which are copied when it has them and broken
     /// now when it has none.
-    fn laid<'a>(&mut self, text: &str, family: Family, weight: u16, px: f32, room: f32, height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.serif_bold.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
+    fn laid<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        let (px, height, clamp) = (style.font_size, style.line_height, style.line_clamp);
+        let (face, fallbacks, changed) = Self::faces(text, style.family, style.font_weight, style.axes, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.serif_bold.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
         if changed {
             self.shaped.clear();
         }
-        let bucket = weight.clamp(100, 900);
-        let kept = self.shaped.kept(text, px, bucket, family, || {
+        let kept = self.shaped.kept(text, style, || {
             #[cfg(test)]
             SHAPED.with_borrow_mut(|texts| texts.push(text.to_owned()));
             inuit_text::shape(face, fallbacks, text, px)
@@ -2354,7 +2360,7 @@ impl<'f> Measurer<'_, 'f> {
         #[cfg(test)]
         BROKEN.with_borrow_mut(|texts| texts.push(text.to_owned()));
         let runs = match &kept { Ok(shaping) => &shaping.runs, Err(runs) => runs };
-        let laid = inuit_text::shaping::layout_runs(face, fallbacks, text, px, room, height, clamp, runs, scratch)?;
+        let laid = inuit_text::shaping::layout_runs_spaced(face, fallbacks, text, px, style.letter_spacing, room, height, clamp, runs, scratch)?;
         if let Ok(shaping) = kept {
             let more = shaping.keep_lines(room, height, clamp, &laid);
             self.shaped.grew(more);
@@ -2364,8 +2370,8 @@ impl<'f> Measurer<'_, 'f> {
 }
 
 impl Fonts for Measurer<'_, '_> {
-    fn faces(&mut self, text: &str, family: Family, weight: u16) -> (&Face<'_>, &[Face<'_>]) {
-        let (face, fallbacks, changed) = Self::faces(text, family, weight, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.serif_bold.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
+    fn faces(&mut self, text: &str, family: Family, weight: u16, axes: FontAxes) -> (&Face<'_>, &[Face<'_>]) {
+        let (face, fallbacks, changed) = Self::faces(text, family, weight, axes, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.serif_bold.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
         // A fallback that was just added makes every shaping kept before it wrong.
         if changed {
             self.shaped.clear();
@@ -2382,6 +2388,7 @@ impl<'f> Measurer<'_, 'f> {
         text: &str,
         family: Family,
         weight: u16,
+        axes: FontAxes,
         sans: &'h mut Font<'f>,
         bold: Option<&'h mut Font<'f>>,
         mono: Option<&'h mut Font<'f>>,
@@ -2391,7 +2398,7 @@ impl<'f> Measurer<'_, 'f> {
         tried_emoji: &'h mut bool,
         owned: &'h mut Vec<FontBytes>,
     ) -> (&'h Face<'f>, &'h [Face<'f>], bool) {
-        let bucket = weight.clamp(100, 900);
+        let bucket = weight;
         let font = match (family, serif) {
             (Family::Serif, Some(font)) if bucket >= inuit_text::BOLD_FROM && !font.variable => {
                 serif_bold.unwrap_or(font)
@@ -2403,14 +2410,14 @@ impl<'f> Measurer<'_, 'f> {
             }
             _ => &mut *sans,
         };
-        let face = font.face(bucket);
+        let face = font.face(bucket, axes);
         // Check before line breaking so the first emoji already has the right
         // advance. A missing letter in another script need not load a 192 MB
         // collection: only the symbol ranges of Apple's cmap can supply ink.
         // True when a fallback was just added, which makes every shaping made before it wrong.
         let mut changed = false;
         if cfg!(target_os = "macos") && !*tried_emoji && !text.is_ascii() {
-            let fallbacks = atlas.fallback_faces(weight);
+            let fallbacks = atlas.fallback_faces_with_axes(weight, axes);
             if text.chars().any(|ch| {
                 matches!(ch, '©' | '®' | '\u{203c}'..='\u{3299}' | '\u{1f000}'..='\u{1faff}')
                     && face.glyph(ch) == 0 && fallbacks.iter().all(|f| f.glyph(ch) == 0)
@@ -2426,6 +2433,6 @@ impl<'f> Measurer<'_, 'f> {
                 }
             }
         }
-        (face, atlas.fallback_faces(weight), changed)
+        (face, atlas.fallback_faces_with_axes(weight, axes), changed)
     }
 }

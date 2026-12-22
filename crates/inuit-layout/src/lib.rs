@@ -780,7 +780,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     let inline = false;
                     let laid = if inline {
                         self.text.measure_inline(&node, room, scratch)?
-                    } else if style.line_height.is_some() || style.line_clamp != 0 {
+                    } else if style.line_height.is_some() || style.line_clamp != 0
+                        || style.axes != Default::default() || style.letter_spacing != 0. {
                         self.text.measure_styled(node.text, &style, room, scratch)?
                     } else {
                         self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?
@@ -906,12 +907,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let pen = if let Some(x) = laid.pen_before(text, at) {
             x
         } else {
-            let (px, weight, family) = (node.style.font_size, node.style.font_weight, node.style.family);
             let probed = scratch.alloc(at + 1, 1)?;
             probed[..at].copy_from_slice(text[..at].as_bytes());
             probed[at] = 1;
             let probed = core::str::from_utf8(probed).map_err(|_| Full { needed: at + 1 })?;
-            self.text.measure(probed, px, weight, family, f32::INFINITY, scratch)?.width
+            self.text.measure_styled(probed, &node.style, f32::INFINITY, scratch)?.width
         };
         if let Some(entry) = memo {
             entry.pens.rotate_right(1);
@@ -1116,8 +1116,15 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let (stack_main, stack_cross) = if row { (stack_w, stack_h) } else { (stack_h, stack_w) };
         let children = node.children();
         let count = children.len();
-        let plan = scratch.filled(count, Child { index: 0, main: 0.0, grow: 0.0 })?;
-        let sizes = scratch.filled(count, (0.0f32, 0.0f32))?;
+        // A wrapper is measured repeatedly. Keep its one child's temporary
+        // plan in this frame instead of leaving each pass in the arena.
+        let empty = Child { index: 0, main: 0.0, grow: 0.0 };
+        let mut single = ([empty], [(0.0, 0.0)], [0u32]);
+        let (plan, sizes, order) = if count == 1 {
+            (&mut single.0[..], &mut single.1[..], &mut single.2[..])
+        } else {
+            (scratch.filled(count, empty)?, scratch.filled(count, (0.0f32, 0.0f32))?, scratch.filled(count, 0u32)?)
+        };
         let shrink = !scrollable && !(row && style.wrap) && inner_main.is_some()
             && children.clone().any(|i| self.node(i).is_some_and(|n| n.style.flex_shrink > 0.0));
 
@@ -1126,7 +1133,6 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // child that grows, wherever each of them stands. What grows then
         // fills the room the others leave, as `flex-1` does beside a button
         // that names no size, instead of taking the room that button needs.
-        let order = scratch.filled(count, 0u32)?;
         let mut ordered = 0usize;
         for grows in [false, true] {
             for child_index in children.clone() {
