@@ -73,7 +73,8 @@ pub struct Edit {
     /// caret. Nothing changes at the end of the text.
     pub delete_forward: Deleting,
     /// Moves the caret to where `direction` says: 0 is one character back, 1 is
-    /// one character forward, 2 is the start of the text and 3 is its end.
+    /// one character forward, 2 is the start of the text, 3 is its end,
+    /// 4 is one word back and 5 is one word forward.
     /// When `extend` is not 0 the anchor stays and the selection grows or
     /// shrinks; otherwise nothing stays selected.
     pub move_caret: unsafe extern "C" fn(

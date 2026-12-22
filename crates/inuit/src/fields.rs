@@ -347,6 +347,23 @@ impl Fields {
             p.column = None;
         }
         let text = &focused.text;
+        if let Some(binding) = inuit_inaug::edit() {
+            let direction = match to {
+                Move::Backward => 4,
+                Move::Forward => 5,
+                Move::Start => 2,
+                Move::End => 3,
+            };
+            let selection = &mut focused.selection;
+            // SAFETY: the text stays live and the two output offsets are disjoint.
+            unsafe {
+                (binding.move_caret)(
+                    text.as_ptr(), text.len(), selection.caret, selection.anchor,
+                    direction, usize::from(extend), &mut selection.caret, &mut selection.anchor,
+                );
+            }
+            return focused.confirm();
+        }
         let mut field = Field { text, selection: focused.selection };
         let mut in_word = false;
         loop {

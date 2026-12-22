@@ -51,6 +51,13 @@ unsafe extern "C" fn inuit_grapheme_next(text: *const u8, len: usize, at: usize)
     cursor.next_boundary(text, 0).ok().flatten().unwrap_or(len)
 }
 
+// The caller lends one whole grapheme, which can contain several scalars.
+#[cfg(inauguration_edit)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_grapheme_word(text: *const u8, len: usize) -> usize {
+    usize::from(unsafe { valid_text(text, len) }.chars().any(|ch| ch.is_alphanumeric() || ch == '_'))
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn inuit_utf16_len(text: *const u8, len: usize) -> usize {
     unsafe { valid_text(text, len) }.encode_utf16().count()

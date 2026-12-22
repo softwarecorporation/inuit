@@ -25,6 +25,7 @@ extern c fn inuit_utf8_floor(text: Int, len: Int, at: Int) -> Int;
 extern c fn inuit_utf8_ceil(text: Int, len: Int, at: Int) -> Int;
 extern c fn inuit_grapheme_floor(text: Int, len: Int, at: Int) -> Int;
 extern c fn inuit_grapheme_next(text: Int, len: Int, at: Int) -> Int;
+extern c fn inuit_grapheme_word(text: Int, len: Int) -> Int;
 extern c fn memcpy(out: Int, text: Int, len: Int) -> Int;
 
 fn inuit-edit-boundary(text: Int, len: Int, at: Int) -> Int {
@@ -110,8 +111,30 @@ fn inuit-edit-delete-forward(text: Int, len: Int, caret: Int, anchor: Int, out: 
   return replace(text, len, from, to, text, 0, out, room, new-caret, new-anchor);
 }
 
-// Moves the caret to where `direction` says: 0 is one character back, 1 is one
-// character forward, 2 is the start of the text and 3 is its end.
+// Option-arrows skip separators, then stop before the first separator after
+// the word. Walk in logical order, even when the line is drawn right to left.
+fn word-edge(text: Int, len: Int, caret: Int, direction: Int) -> Int {
+  let at = inuit_grapheme_floor(text, len, caret);
+  let inside = 0;
+  let limit = len;
+  if direction == 4 { limit = 0; }
+  while at != limit {
+    let first = at;
+    let last = at;
+    if direction == 4 {
+      first = inuit_grapheme_floor(text, len, at - 1);
+    } else {
+      last = inuit_grapheme_next(text, len, at);
+    }
+    let word = inuit_grapheme_word(text + first, last - first);
+    if inside != 0 && word == 0 { break; }
+    inside = word;
+    if direction == 4 { at = first; } else { at = last; }
+  }
+  return at;
+}
+
+// 0 and 1 move by scalar, 2 and 3 to either end, 4 and 5 by word.
 //
 // With `extend` the anchor stays where it was, so the selection grows or
 // shrinks as the caret moves. Without it the anchor follows the caret and
@@ -124,6 +147,8 @@ fn inuit-edit-move-caret(text: Int, len: Int, caret: Int, anchor: Int, direction
     at = start-after(text, len, at);
   } else if direction == 2 {
     at = 0;
+  } else if direction == 4 || direction == 5 {
+    at = word-edge(text, len, at, direction);
   } else {
     at = len;
   }

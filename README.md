@@ -836,6 +836,7 @@ clears the selection so the next character goes at the start.
 
 In a replay, `{"key":"search","press":"alt+right"}` moves to the end of
 the next word. Add Shift (`alt+shift+right`) to select that range instead.
+[Inauguration](inaug/input/edit.in) walks whole graphemes for these moves.
 The [word movement test](crates/inuit/tests/typing.rs) covers both directions.
 
 Give a button or input a spoken name with `label="Search files"`. Without a

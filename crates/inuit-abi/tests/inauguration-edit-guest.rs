@@ -33,7 +33,8 @@ fn cases(kind: u32) -> Vec<u8> {
         "The quick 文 fox jumps 😀 over the lazy é dog.",
         "😀😀😀😀",
     ]);
-    for text in texts {
+    let words = ["alpha beta", ".._9,文!", "e\u{301}👩‍💻אב", "—\r\n…", "🇨🇦a_٢"];
+    for text in texts.chain(words.into_iter().filter(|_| kind == 3)) {
         let positions = (0..=text.len()).chain([text.len() + 1, text.len() + 5]);
         for caret in positions.clone() {
             for anchor in positions.clone() {
@@ -105,6 +106,32 @@ fn cases(kind: u32) -> Vec<u8> {
                                 record(op, extend, "", 0, Some(moved.selection), &[]);
                             }
                         }
+                        // Option-arrows start with a field selection on grapheme boundaries.
+                        if edit::grapheme_boundary(text, caret) != caret
+                            || edit::grapheme_boundary(text, anchor) != anchor
+                        {
+                            continue;
+                        }
+                        for (op, way) in [(4, Move::Backward), (5, Move::Forward)] {
+                            let edge = word_edge(field, way);
+                            for extend in [false, true] {
+                                let expected = Selection {
+                                    caret: edge,
+                                    anchor: if extend { anchor } else { edge },
+                                };
+                                if let Some(host) = inuit_inaug::edit() {
+                                    let mut got = Selection::at(usize::MAX);
+                                    let status = unsafe {
+                                        (host.move_caret)(
+                                            text.as_ptr(), text.len(), caret, anchor, op,
+                                            usize::from(extend), &mut got.caret, &mut got.anchor,
+                                        )
+                                    };
+                                    assert_eq!((status, got), (0, expected), "{field:?} {way:?} {extend}");
+                                }
+                                record(op, extend, "", 0, Some(expected), &[]);
+                            }
+                        }
                     }
                     4 => {
                         let all = edit::select_all(&field);
@@ -124,7 +151,25 @@ fn cases(kind: u32) -> Vec<u8> {
     bytes
 }
 
+fn word_edge(mut field: Field<'_>, way: Move) -> usize {
+    let mut inside = false;
+    loop {
+        let next = edit::move_grapheme(&field, way, false);
+        let (a, b) = (field.selection.caret, next.selection.caret);
+        let span = &field.text[a.min(b)..a.max(b)];
+        let word = span.chars().any(|ch| ch.is_alphanumeric() || ch == '_');
+        if a == b || (inside && !word) {
+            return a;
+        }
+        inside = word;
+        field = next;
+    }
+}
+
 #[test]
 fn guest_edits_match_rust() {
-    guest::compare("edit", (0..=5).map(cases));
+    // Compare the host even on machines without a guest runner.
+    let movement = cases(3);
+    let others = [0, 1, 2, 4, 5].into_iter().map(cases);
+    guest::compare("edit", std::iter::once(movement).chain(others));
 }

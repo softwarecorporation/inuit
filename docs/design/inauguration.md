@@ -90,7 +90,10 @@ integer.
 | `inuit-edit-select-all` | `caret`, `anchor`, `new-caret`, `new-anchor` | 0. |
 
 In `move_caret`, `direction` is 0 for one character back, 1 for one character
-forward, 2 for the start of the text and 3 for its end. When `extend` is not 0
+forward, 2 for the start of the text and 3 for its end. Replay uses 4 and 5
+internally for Option-left and Option-right. These moves skip separators
+and cross one run of graphemes containing a Unicode letter, number or `_`.
+The public `inuit_edit` request codes are unchanged. When `extend` is not 0
 the anchor stays and the selection grows or shrinks; otherwise nothing stays
 selected.
 
