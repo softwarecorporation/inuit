@@ -81,7 +81,7 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
                 let valid = match colour {
                     0 | 2 => {
                         data.len() == channels * 2
-                            && (sample == 2 || data.chunks_exact(2).all(|v| v[0] == 0))
+                            && (sample == 2 || data.as_chunks::<2>().0.iter().all(|v| v[0] == 0))
                     }
                     3 => !data.is_empty() && data.len() <= palette.len() / 3,
                     _ => false,
@@ -213,7 +213,9 @@ fn rgba(
             transparency == pixel
         } else {
             transparency
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|v| v[1])
                 .eq(pixel.iter().copied())
         };

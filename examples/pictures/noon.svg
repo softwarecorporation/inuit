@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="100%">
+      <stop stop-color="#2188bb"/>
+      <stop offset="0.65" stop-color="#bbf0da"/>
+      <stop offset="1" stop-color="#52c3ae"/>
+    </linearGradient>
+  </defs>
+  <circle cx="48" cy="48" r="45" fill="url(#sky)"/>
+  <circle cx="38" cy="29" r="12" fill="#fff7b3"/>
+  <g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity="0.8">
+    <path d="M54 26h19M62 22h6M16 33h15"/>
+  </g>
+  <path fill="#418c91" d="M3.1 51 23 37 45 49 72 33 92.9 51 90 62H6Z"/>
+  <path fill="#285974" d="M23 37v21L5 55l-2-4zm49-4v26L45 49z"/>
+  <path fill="#fff" d="m23 37 9 5-5-1-2 2-2-2-7 1zm49-4 9 8-8-3-3 4-3-3-8 2z"/>
+  <path fill="#206473" d="M3 49 29 60 70 60 93 49A45 45 0 0 1 3 49Z"/>
+  <path fill="#57c5bb" d="M18 61H79L53 78H40Z"/>
+  <path stroke="#d7f9df" d="M25 63.5h22m-18 3h13m-8 3h10m-7 3h4"/>
+  <g fill="#16394f">
+    <path d="M7 66 26 71 46 82 78 67 89 66A45 45 0 0 1 7 66Z"/>
+    <path transform="translate(18 53)" d="M0 0 4 19H-4ZM-6 7-3 18H-9Z"/>
+    <polygon points="75,51 79,72 71,72"/>
+  </g>
+</svg>

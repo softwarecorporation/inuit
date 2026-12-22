@@ -127,7 +127,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L179
 | <a id="D17"></a>D17 · Damage repaint (processor and retained Metal texture) | [P](../../crates/inuit-gpu/src/metal.rs#L242-L263) | [S](../research/rune.md?plain=1#L71) | [M](../research/masonry.md?plain=1#L70) | ? | ? | ? | ? | ? | ? |
 | <a id="D18"></a>D18 · Reuse painted tiles while scrolling | [M](../../crates/inuit-gpu/src/metal.rs#L266) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="D19"></a>D19 · Cull fully occluded draws (opaque covers, conservative at edges) | [P](../../crates/inuit-scene/tests/hidden.rs#L117-L123) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="D20"></a>D20 · SVG pictures | [M](../../crates/inuit-image/src/lib.rs#L42) | ? | [S](../research/masonry.md?plain=1#L81) | [P](../research/gpui.md?plain=1#L94) | ? | ? | ? | ? | ? |
+| <a id="D20"></a>D20 · SVG pictures (shapes, groups, transforms and gradients) | [P](../../crates/inuit-image/src/svg/mod.rs#L105) | ? | [S](../research/masonry.md?plain=1#L81) | [P](../research/gpui.md?plain=1#L94) | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -675,4 +675,4 @@ Items 1–6 address the [desktop, phone and guest milestones](architecture.md#th
 | 40. Embedded presentation [W8](#W8) | Show a clipped, scrolling fixture on a board with measured peak storage for pixels, pitch, masks and scratch. | [Board budget](../research/embedded-gpus.md?plain=1#L236) |
 | 41. GLES fallback [B4](#B4) | On a GLES-only board, present the parity fixture and fall back to the processor when required formats are absent. | [EGL and GLES](../research/embedded-gpus.md?plain=1#L117) |
 | 42. Direct3D alternative [B3](#B3) | If Windows needs a second accelerated backend, run the same scenes through DXGI and separate pacing from resource fences. | [Direct3D tradeoffs](../research/windows-graphics.md?plain=1#L86), [GPUI](../research/gpui.md?plain=1#L107) |
-| 43. SVG pictures [D20](#D20) | Rasterize a multicolor icon and a tintable mask at two scales. Check aspect ratio, alpha edges and reuse at the same scale. | [Masonry](../research/masonry.md?plain=1#L81), [GPUI](../research/gpui.md?plain=1#L94) |
+| 43. SVG pictures [D20](#D20) | [Compare the multicolour icon at two scales](../../crates/inuit-image/tests/svg.rs) with librsvg, including alpha edges. The host caches pages at the current scale. Tintable masks remain. | [Masonry](../research/masonry.md?plain=1#L81), [GPUI](../research/gpui.md?plain=1#L94) |

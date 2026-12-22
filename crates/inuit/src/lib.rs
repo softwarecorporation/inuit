@@ -113,6 +113,7 @@ pub struct BorrowedHost<'f> {
     tried_emoji: bool,
     /// Pictures read from files, each with the name it was asked for by.
     pictures: Vec<(String, inuit_image::Image)>,
+    picture_scale: f32,
     /// The folder a screen's picture names are read beside.
     folder: std::path::PathBuf,
     arena: Box<[u8]>,
@@ -670,6 +671,7 @@ impl<'f> BorrowedHost<'f> {
             bold: None,
             mono: None,
             pictures: Vec::new(),
+            picture_scale: 1.0,
             folder: std::path::PathBuf::from("."),
             arena: vec![0u8; room].into_boxed_slice(),
             owned: Vec::new(),
@@ -770,6 +772,10 @@ impl<'f> BorrowedHost<'f> {
         }
         let scratch = &mut Scratch::new(&mut *self.arena);
         let screen = read_view_ir(ir, Some(context), scale, scratch)?;
+        if self.picture_scale != scale {
+            self.pictures.clear();
+            self.picture_scale = scale;
+        }
         let mut measurer = Measurer {
             sans: &mut self.sans,
             bold: self.bold.as_mut(),
@@ -778,6 +784,7 @@ impl<'f> BorrowedHost<'f> {
             tried_emoji: &mut self.tried_emoji,
             owned: &mut self.owned,
             pictures: &mut self.pictures,
+            scale,
             held: screen.images,
             folder: &self.folder,
         };
@@ -865,13 +872,22 @@ fn picture<'p>(
     held: &'p [ScreenImage<'p>],
     folder: &std::path::Path,
     name: &str,
+    scale: f32,
 ) -> Option<(u32, u32)> {
     if let Some(held) = held.iter().find(|held| held.name == name) {
         return Some((held.width, held.height));
     }
     if read.iter().all(|(held, _)| held != name) {
         let bytes = read_picture(name, folder)?;
-        let decoded = inuit_image::decode(&bytes).ok()?;
+        let source = if name.starts_with("data:") { "embedded picture" } else { name };
+        let report = |element: &str| eprintln!("{source}: skipped SVG element <{element}>");
+        let decoded = if name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+            || name.starts_with("data:image/svg+xml;")
+        {
+            inuit_image::decode_svg(&bytes, scale, report)
+        } else {
+            inuit_image::decode_at_scale(&bytes, scale, report)
+        }.inspect_err(|error| eprintln!("{source}: {error:?}")).ok()?;
         read.push((name.to_string(), decoded));
     }
     let (_, decoded) = read.iter().find(|(held, _)| held == name)?;
@@ -934,6 +950,7 @@ struct Measurer<'h, 'f> {
     tried_emoji: &'h mut bool,
     owned: &'h mut Vec<FontBytes>,
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
+    scale: f32,
     held: &'h [ScreenImage<'h>],
     folder: &'h std::path::Path,
 }
@@ -965,7 +982,7 @@ impl TextMeasurer for Measurer<'_, '_> {
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
-        let (width, height) = picture(self.pictures, self.held, self.folder, name)?;
+        let (width, height) = picture(self.pictures, self.held, self.folder, name, self.scale)?;
         Some((width as f32, height as f32))
     }
 }

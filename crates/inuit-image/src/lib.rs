@@ -1,9 +1,9 @@
-//! Reads PNG and JPEG pictures, without an operating system.
+//! Reads PNG, JPEG and SVG pictures, without an operating system.
 //!
 //! A picture comes out as red, green, blue and alpha bytes for each pixel, a
 //! row at a time. PNG is read here, with a library only to unpack its
-//! compressed data. JPEG is read with `zune-jpeg`. Both need an allocator and
-//! nothing else.
+//! compressed data. JPEG is read with `zune-jpeg`. SVG is rasterized here
+//! using `libm` for portable geometry. All three use `alloc`.
 //!
 //! PNG accepts 8- and 16-bit samples in ordinary or Adam7 order. It keeps
 //! the high byte of each 16-bit sample after matching transparency.
@@ -14,6 +14,7 @@
 extern crate alloc;
 
 mod png;
+mod svg;
 
 use alloc::vec::Vec;
 
@@ -29,7 +30,7 @@ pub struct Image {
 /// Why a picture could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageError {
-    /// The bytes are neither a PNG nor a JPEG picture.
+    /// The bytes have no recognized picture signature.
     UnknownFormat,
     /// The picture is of a kind that is not read.
     NotSupported(&'static str),
@@ -37,24 +38,49 @@ pub enum ImageError {
     Damaged(&'static str),
 }
 
-/// Reads a picture from a PNG or a JPEG file.
+/// Reads a picture at its intrinsic size, ignoring unsupported SVG elements.
 pub fn decode(bytes: &[u8]) -> Result<Image, ImageError> {
+    decode_at_scale(bytes, 1., |_| {})
+}
+
+/// Rasterize a known SVG source, reporting non-XML input as damaged SVG.
+pub fn decode_svg(
+    bytes: &[u8],
+    scale: f32,
+    skipped: impl FnMut(&str),
+) -> Result<Image, ImageError> {
+    svg::decode(bytes, f64::from(scale), skipped)
+}
+
+/// Scale vector pictures only. `skipped` receives unsupported SVG element names.
+pub fn decode_at_scale(
+    bytes: &[u8],
+    scale: f32,
+    skipped: impl FnMut(&str),
+) -> Result<Image, ImageError> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
         return png::decode(&bytes[8..]);
     }
     if bytes.starts_with(&[0xff, 0xd8]) {
         return jpeg(bytes);
     }
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    if text.trim_ascii_start().starts_with(b"<") {
+        return decode_svg(bytes, scale, skipped);
+    }
     Err(ImageError::UnknownFormat)
 }
 
 /// Reads a JPEG file. Its samples come out as red, green and blue.
 fn jpeg(bytes: &[u8]) -> Result<Image, ImageError> {
-    let mut decoder = zune_jpeg::JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(bytes));
+    let mut decoder =
+        zune_jpeg::JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(bytes));
     let samples = decoder
         .decode()
         .map_err(|_| ImageError::Damaged("a JPEG that could not be read"))?;
-    let info = decoder.info().ok_or(ImageError::Damaged("a JPEG without a size"))?;
+    let info = decoder
+        .info()
+        .ok_or(ImageError::Damaged("a JPEG without a size"))?;
     let (width, height) = (info.width as u32, info.height as u32);
     let count = width as usize * height as usize;
     let mut pixels = Vec::with_capacity(count * 4);
@@ -65,11 +91,15 @@ fn jpeg(bytes: &[u8]) -> Result<Image, ImageError> {
             }
         }
         size if size == count * 3 => {
-            for pixel in samples.chunks_exact(3) {
+            for pixel in samples.as_chunks::<3>().0 {
                 pixels.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
             }
         }
         _ => return Err(ImageError::NotSupported("a JPEG with four components")),
     }
-    Ok(Image { width, height, pixels })
+    Ok(Image {
+        width,
+        height,
+        pixels,
+    })
 }

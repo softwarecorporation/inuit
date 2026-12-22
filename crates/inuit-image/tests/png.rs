@@ -8,8 +8,10 @@ fn compare(png: &[u8], reference: &[u8; 96 * 96 * 4]) {
     assert_eq!(image.pixels.len(), reference.len());
     for (i, (actual, expected)) in image
         .pixels
-        .chunks_exact(4)
-        .zip(reference.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(reference.as_chunks::<4>().0)
         .enumerate()
     {
         assert_eq!(actual, expected, "pixel ({}, {})", i % 96, i / 96);

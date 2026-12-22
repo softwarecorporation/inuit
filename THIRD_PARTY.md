@@ -49,7 +49,7 @@ whose licence is none of the four would be listed at the end.
 | `jni-sys-macros` | 0.4.1 | MIT OR Apache-2.0 | through jni-sys |
 | `libc` | 0.2.192 | MIT OR Apache-2.0 | through dispatch2 |
 | `libloading` | 0.8.9 | ISC | through jni |
-| `libm` | 0.2.16 | MIT | through core_maths |
+| `libm` | 0.2.16 | MIT | inuit-image |
 | `log` | 0.4.35 | MIT OR Apache-2.0 | through jni |
 | `memchr` | 2.8.4 | Unlicense OR MIT | through serde_json |
 | `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | inuit |
