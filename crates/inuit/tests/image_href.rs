@@ -36,6 +36,34 @@ fn retained_picture_tracks_dimensions_at_fixed_bounds() {
 }
 
 #[test]
+fn retained_files_can_repeat_and_change_order() {
+    let source = "hstack\n  image href={a} w-6 h-6\n  image href={b} w-6 h-6\n  image href={a} w-6 h-6";
+    let first = br#"{"a":"noon.svg","b":"sixteen.png"}"#;
+    let swapped = br#"{"a":"sixteen.png","b":"noon.svg"}"#;
+    let added = br#"{"a":"adam7.png","b":"sixteen.png"}"#;
+    let mut live = inuit::ScreenFrames::new(host(), source, first).unwrap();
+    let ir = lower_for_inuit(source).unwrap();
+    for scale in [1., 2., 1.] {
+        for (data, pages) in [
+            (first.as_slice(), [0, 1, 0]),
+            (swapped, [1, 0, 1]),
+            (added, [2, 1, 2]),
+            (first, [0, 1, 0]),
+        ] {
+            live.handle().set_data(data).unwrap();
+            let expected = software(&host().frame(ir.as_bytes(), data, 72., 24., scale).unwrap());
+            live.show(&[], 72., 24., scale, &mut |frame| {
+                let actual = frame.records.iter()
+                    .filter(|r| r.operation() == inuit_scene::op::IMAGE)
+                    .map(|r| r.extra).collect::<Vec<_>>();
+                assert_eq!(actual, pages);
+                assert!(software(frame) == expected);
+            }).unwrap();
+        }
+    }
+}
+
+#[test]
 fn changing_folder_reloads_the_same_relative_picture() {
     let ir = lower_for_inuit("image href=\"noon.svg\" w-[24px] h-[24px]").unwrap();
     let mut live = host();

@@ -1218,6 +1218,7 @@ impl<'f> BorrowedHost<'f> {
             tried_emoji: &mut self.tried_emoji,
             owned: &mut self.owned,
             pictures: &mut self.pictures,
+            next_picture: 0,
             scale,
             folder: &self.folder,
             shaped: &mut self.shaped,
@@ -1267,7 +1268,7 @@ impl<'f> BorrowedHost<'f> {
         });
         let records = inuit_scene::viewport_record_buffer_cached(&screen, &layout, scratch, &runs)?;
         let mut images = pages(screen.images, &self.pictures);
-        let mut pictures = Pictures { held: screen.images, read: &self.pictures };
+        let mut pictures = Pictures { held: screen.images, read: &self.pictures, next: 0 };
         let mut masks = masks::prepare(&mut self.atlas, &screen, &layout);
         let count = if let Some((_, memo, starts, pending)) = update {
             inuit_scene::build_viewport_cached(&screen, &layout, &mut masks, &mut pictures, scratch, records, &runs, starts,
@@ -1314,6 +1315,19 @@ impl<'f> BorrowedHost<'f> {
 struct Pictures<'p, 'a> {
     held: &'a [ScreenImage<'a>],
     read: &'p [(String, inuit_image::Image)],
+    next: usize,
+}
+
+// Layout and paint usually visit files in the order layout first decoded them.
+// Each pass checks its own hint by name, since pictures can move or repeat.
+fn picture_index(read: &[(String, inuit_image::Image)], next: &mut usize, name: &str) -> Option<usize> {
+    let index = if read.get(*next).is_some_and(|(held, _)| held == name) {
+        *next
+    } else {
+        read.iter().position(|(held, _)| held == name)?
+    };
+    *next = index + 1;
+    Some(index)
 }
 
 impl ImageSource for Pictures<'_, '_> {
@@ -1321,7 +1335,8 @@ impl ImageSource for Pictures<'_, '_> {
         if let Some((position, held)) = self.held.iter().enumerate().find(|(_, held)| held.name == name) {
             return Some((position as u32, held.width, held.height));
         }
-        let (position, (_, read)) = self.read.iter().enumerate().find(|(_, (held, _))| held == name)?;
+        let position = picture_index(self.read, &mut self.next, name)?;
+        let read = &self.read[position].1;
         Some((self.held.len() as u32 + position as u32, read.width, read.height))
     }
 }
@@ -1338,11 +1353,14 @@ fn pages<'a>(held: &'a [ScreenImage<'a>], read: &'a [(String, inuit_image::Image
 /// Layout resolves context pictures first. Cache decoded files and data addresses.
 fn picture(
     read: &mut Vec<(String, inuit_image::Image)>,
+    next: &mut usize,
     folder: &std::path::Path,
     name: &str,
     scale: f32,
 ) -> Option<(u32, u32)> {
-    if read.iter().all(|(held, _)| held != name) {
+    let position = if let Some(position) = picture_index(read, next, name) {
+        position
+    } else {
         let bytes = read_picture(name, folder)?;
         let source = if name.starts_with("data:") { "embedded picture" } else { name };
         let report = |element: &str| eprintln!("{source}: skipped SVG element <{element}>");
@@ -1354,8 +1372,10 @@ fn picture(
             inuit_image::decode_at_scale(&bytes, scale, report)
         }.inspect_err(|error| eprintln!("{source}: {error:?}")).ok()?;
         read.push((name.to_string(), decoded));
-    }
-    let (_, decoded) = read.iter().find(|(held, _)| held == name)?;
+        *next = read.len();
+        read.len() - 1
+    };
+    let decoded = &read[position].1;
     Some((decoded.width, decoded.height))
 }
 
@@ -1419,6 +1439,7 @@ struct Measurer<'h, 'f> {
     tried_emoji: &'h mut bool,
     owned: &'h mut Vec<FontBytes>,
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
+    next_picture: usize,
     scale: f32,
     folder: &'h std::path::Path,
     shaped: &'h mut Shapings,
@@ -1464,7 +1485,7 @@ impl TextMeasurer for Measurer<'_, '_> {
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
-        let (width, height) = picture(self.pictures, self.folder, name, self.scale)?;
+        let (width, height) = picture(self.pictures, &mut self.next_picture, self.folder, name, self.scale)?;
         Some((width as f32, height as f32))
     }
 }

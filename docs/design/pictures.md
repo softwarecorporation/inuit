@@ -55,6 +55,33 @@ The probe lent 512 records (32 KiB) to each path. Twelve bands copied
 the guest ABI nor a GPU window enables the cache. To reproduce, run
 `INUIT_INAUGURATION=required cargo test --locked --release -j 2 -p inuit --test scroll_pixels -- --ignored --nocapture`.
 
+## A label edit can reuse the order of decoded pictures
+
+The host keeps files and data addresses in first-decode order. Layout and
+paint each check the next page by name before searching from the beginning.
+This needs no second index. Reordered or repeated names can still require a
+linear search. Context pixels take precedence, and changing the folder or
+scale still clears decoded pages. The [retained file test](../../crates/inuit/tests/image_href.rs)
+compares reordered, repeated and newly added pictures with fresh frames.
+
+In a 32 × 32 grid of distinct 64 × 64 PNGs, changing one label took
+1,574,400 name comparisons per warm frame at `e1f5eee` and 17,951 with
+the hints. Neither version read or decoded a file again. Median CPU time
+from `set_data` to the `ScreenFrames::show` callback fell from 7.479 to
+2.765 ms, or 11.308 to 5.807 ms including software paint. Both allocated
+267,262 bytes per edit before paint. These are medians of five alternating
+Linux x86-64 release runs using the Rust fallback, 10 warmup frames then
+60 edits each, with Geist at 330 × 380, scale 1. Every frame matched fresh
+software pixels. Comparison counts came from separate instrumented runs.
+
+With Inauguration required on the Mac, the same five alternating runs took
+3.239 ms (3.195–3.404) before and 1.245 ms (1.236–1.261) after, or 4.479 ms
+(4.423–4.505) and 2.286 ms (2.268–2.339) through software paint. Both builds
+allocated 267,262 bytes per edit and held 56,006,753 live heap bytes after
+warmup. Each run compared both label states against fresh pixels and checked
+all page addresses. With only 32 pictures the paint ranges overlapped
+(86–92 µs and 84–88 µs). These timings exclude display and file decoding.
+
 ## What a frame costs before pictures
 
 The [probe](../../crates/inuit/examples/pictures.rs) used a previous companion
