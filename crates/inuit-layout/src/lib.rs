@@ -1136,13 +1136,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     ) -> Result<(f32, f32), Full> {
         let style = node.style;
         let padding = inset(&style);
-        // Text wraps at the room the stack has, even when the text is not
-        // stretched to fill it.
+        // Apply the box limits before subtracting padding, even when the
+        // stack offers more room than the text can take.
         let room = if node.kind == Kind::Input && !node.multiline {
             f32::INFINITY
         } else {
-            let limit = limit_width.unwrap_or(f32::INFINITY);
-            let limit = if node.multiline { clamp(limit, style.min_width, style.max_width) } else { limit };
+            let limit = clamp(limit_width.unwrap_or(f32::INFINITY), style.min_width, style.max_width);
             (limit - padding.horizontal()).max(0.0)
         };
         let align = match style.text_align { Align::Start | Align::Stretch => 0, Align::Center => 1, Align::End => 2 };
@@ -1221,6 +1220,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             entry.min_width = Some(laid.min_width);
         }
         let w = sized_through(style.width, width, limit_width, laid.width + padding.horizontal());
+        let w = clamp(w, style.min_width, style.max_width);
         let h = sized_through(style.height, height, limit_height, laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();
         let inner_h = if node.multiline { clamp(h, style.min_height, style.max_height) } else { h } - padding.vertical();

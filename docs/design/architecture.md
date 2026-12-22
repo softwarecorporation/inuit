@@ -978,8 +978,9 @@ it needs.
    is as wide as its label and its padding until the template asks for more.
    The border of a box lies inside its rectangle and takes room from it: what
    a box holds starts inside its border, and a box as large as its content is
-   larger by its border. Text wraps at the
-   width offered to it, wherever it lies, and breaks inside a word only when
+   larger by its border. Text applies its width limits before subtracting
+   padding. Wrapping, alignment and caret placement use that inner width,
+   including in grids and overlays. Text breaks inside a word only when
    the word is longer than a whole line. A row that is told to wrap continues
    on a second line when it has no room. Each child of such a row is measured
    against a whole line, so one that does not fit on its line moves whole to
