@@ -5,7 +5,7 @@ use crate::Input;
 use std::io::{self, Read, Write};
 
 #[cfg(target_os = "linux")]
-mod compose;
+mod keyboard;
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -339,7 +339,7 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
     out.flush()?;
     let server = setup(&mut input, screen)?;
     let close = server.open(&mut input, &mut out, host.size, &host.title)?;
-    let mut keyboard = compose::Keyboard::new(server.keys);
+    let mut keyboard = keyboard::Keyboard::new(server.keys);
     // Open requests the first map. Keep events behind each mapping change in
     // wire order, including focus loss and pointer input interleaved with keys.
     let mut waiting_for_map = true;

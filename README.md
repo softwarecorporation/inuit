@@ -123,8 +123,9 @@ font is available. Set `INUIT_TEST_FONT` to try another TrueType font.
 The command-line renderer still uses the processor
 for headless output. The [Linux host](docs/design/linux-display.md) uses
 `WAYLAND_DISPLAY` when set, otherwise local X11 (`DISPLAY`). It tries Vulkan
-first and falls back to software. X11 follows the server's basic and shifted
-text mappings and supports common dead keys. Wayland still assumes US keys.
+first and falls back to software. Wayland follows the compositor's XKB keymap
+and active layout. X11 uses the server's basic and shifted text mappings.
+Both support common dead keys and Compose pairs.
 Direct scanout is separate work.
 [Windows display](docs/design/windows-display.md) describes the Win32 host,
 its inline IME composition, Vulkan swapchain and software fallback. To open the companion on

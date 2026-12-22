@@ -3,6 +3,8 @@ mod wayland;
 mod x11;
 
 #[cfg(target_os = "linux")]
+mod compose;
+#[cfg(target_os = "linux")]
 mod host;
 #[cfg(target_os = "linux")]
 use host::{Host, readable};

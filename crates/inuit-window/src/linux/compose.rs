@@ -1,0 +1,114 @@
+use crate::{Input, Key};
+use unicode_normalization::char::compose;
+
+const MULTI_KEY: u32 = 0xff20;
+
+#[derive(Default)]
+pub(super) enum Pending {
+    #[default]
+    None,
+    Accent(char, char),
+    Compose,
+    First(char),
+}
+
+impl Pending {
+    pub(super) fn reset(&mut self) {
+        *self = Pending::None;
+    }
+
+    pub(super) fn key(&mut self, host: &mut super::Host, code: u32, pressed: bool, mods: u32, sym: u32) {
+        if !pressed && sym == MULTI_KEY {
+            return;
+        }
+        // Both protocols keep physical positions for capture and shortcuts.
+        let start = host.input.len();
+        host.key(code, pressed, mods);
+        if !pressed {
+            return;
+        }
+        if matches!(host.input.get(start), Some(Input::Key(Key::Command(_)))) || mods & (4 | 8 | 64) != 0 {
+            self.reset();
+            return;
+        }
+        if matches!(self, Pending::None)
+            && sym <= 0x7e
+            && matches!(host.input.get(start), Some(Input::Text(text)) if text.as_bytes() == [sym as u8])
+        {
+            return;
+        }
+        if let Some(text) = self.feed(sym) {
+            host.input.truncate(start);
+            if !text.is_empty() {
+                host.input.push(Input::Text(text));
+            }
+        } else if matches!(host.input.get(start), Some(Input::Text(_))) {
+            // A nonprinting symbol on a US letter position must not type that letter.
+            host.input.truncate(start);
+        }
+    }
+
+    // None leaves non-text events with the shared keyboard handler. An empty
+    // string consumes a prefix or cancellation without editing the field.
+    pub(super) fn feed(&mut self, sym: u32) -> Option<String> {
+        match sym {
+            MULTI_KEY => *self = Pending::Compose,
+            0xfe50..=0xfe5c => {
+                // X11 dead_grave through dead_ogonek, in keysym order.
+                let (mark, spacing) = [
+                    ('\u{300}', '`'),
+                    ('\u{301}', '´'),
+                    ('\u{302}', '^'),
+                    ('\u{303}', '~'),
+                    ('\u{304}', '¯'),
+                    ('\u{306}', '˘'),
+                    ('\u{307}', '˙'),
+                    ('\u{308}', '¨'),
+                    ('\u{30a}', '°'),
+                    ('\u{30b}', '˝'),
+                    ('\u{30c}', 'ˇ'),
+                    ('\u{327}', '¸'),
+                    ('\u{328}', '˛'),
+                ][(sym - 0xfe50) as usize];
+                if matches!(self, Pending::Accent(previous, _) if *previous == mark) {
+                    self.reset();
+                    return Some(spacing.into());
+                }
+                *self = Pending::Accent(mark, spacing);
+            }
+            0xff08 | 0xff1b if !matches!(self, Pending::None) => self.reset(),
+            0xffe1..=0xffee => return None, // Shift may precede the next letter.
+            _ => {
+                let pending = std::mem::take(self);
+                let ch = xkb::Keysym(sym).to_char().filter(|c| !c.is_control())?;
+                match pending {
+                    Pending::None => return Some(ch.into()),
+                    Pending::Accent(_, spacing) if ch == ' ' => return Some(spacing.into()),
+                    Pending::Accent(mark, _) => return Some(accented(ch, mark)),
+                    Pending::Compose => *self = Pending::First(ch),
+                    Pending::First(first) => {
+                        return Some(match (first, ch) {
+                            ('o', 'e') => "œ".into(),
+                            ('O', 'E') => "Œ".into(),
+                            ('a', 'e') => "æ".into(),
+                            ('A', 'E') => "Æ".into(),
+                            ('s', 's') => "ß".into(),
+                            ('\'', c) => accented(c, '\u{301}'),
+                            ('`', c) => accented(c, '\u{300}'),
+                            ('"', c) => accented(c, '\u{308}'),
+                            ('~', c) => accented(c, '\u{303}'),
+                            ('^', c) => accented(c, '\u{302}'),
+                            (',', c) => accented(c, '\u{327}'),
+                            _ => String::new(),
+                        });
+                    }
+                }
+            }
+        }
+        Some(String::new())
+    }
+}
+
+fn accented(base: char, mark: char) -> String {
+    compose(base, mark).map_or_else(|| format!("{base}{mark}"), String::from)
+}

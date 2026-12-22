@@ -1,9 +1,9 @@
-use super::{Event, Keyboard, Pacing, Pointer, message, string};
-use crate::linux::{Host, host::extent, readable};
-use std::collections::HashMap;
+use super::{Event, Keyboard, Pacing, Pointer, malformed, message, string};
+use crate::linux::{Host, compose::Pending, host::extent, readable};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::{fs::FileExt, net::UnixStream};
 use std::path::PathBuf;
@@ -14,9 +14,47 @@ const SYNC: u32 = 3;
 
 struct Connection {
     socket: UnixStream,
+    files: VecDeque<File>,
     globals: HashMap<String, (u32, u32)>,
     next: u32,
     recycled: Vec<u32>,
+}
+
+// Wayland sends descriptors in argument order, possibly alongside bytes of
+// earlier events. Collect them on every read, including partial headers.
+impl Read for Connection {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let mut iov = libc::iovec { iov_base: bytes.as_mut_ptr().cast(), iov_len: bytes.len() };
+        let mut control = [0usize; 40];
+        // SAFETY: both buffers live through recvmsg. The kernel fills the aligned
+        // control buffer; take ownership of every received fd even on truncation.
+        unsafe {
+            let mut msg: libc::msghdr = std::mem::zeroed();
+            msg.msg_iov = &mut iov;
+            msg.msg_iovlen = 1;
+            msg.msg_control = control.as_mut_ptr().cast();
+            msg.msg_controllen = size_of_val(&control);
+            let n = libc::recvmsg(self.socket.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC);
+            if n < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut header = libc::CMSG_FIRSTHDR(&msg);
+            while !header.is_null() {
+                if (*header).cmsg_level == libc::SOL_SOCKET && (*header).cmsg_type == libc::SCM_RIGHTS {
+                    let count = ((*header).cmsg_len - libc::CMSG_LEN(0) as usize) / size_of::<i32>();
+                    let fds = libc::CMSG_DATA(header).cast::<i32>();
+                    for i in 0..count {
+                        self.files.push_back(File::from_raw_fd(fds.add(i).read_unaligned()));
+                    }
+                }
+                header = libc::CMSG_NXTHDR(&msg, header);
+            }
+            if msg.msg_flags & libc::MSG_CTRUNC != 0 || self.files.len() > 32 {
+                return Err(malformed());
+            }
+            Ok(n as usize)
+        }
+    }
 }
 
 impl Connection {
@@ -26,11 +64,17 @@ impl Connection {
             let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| io::Error::other("missing XDG_RUNTIME_DIR"))?;
             path = PathBuf::from(dir).join(path);
         }
-        let mut c = Self { socket: UnixStream::connect(path)?, globals: HashMap::new(), next: 4, recycled: vec![] };
+        let mut c = Self {
+            socket: UnixStream::connect(path)?,
+            files: VecDeque::new(),
+            globals: HashMap::new(),
+            next: 4,
+            recycled: vec![],
+        };
         c.send(DISPLAY, 1, &[REGISTRY])?;
         c.send(DISPLAY, 0, &[SYNC])?;
         loop {
-            let e = Event::read(&mut c.socket)?;
+            let e = Event::read(&mut c)?;
             match (e.id, e.op) {
                 (REGISTRY, 0) => {
                     let (interface, name, version) = e.global()?;
@@ -74,6 +118,30 @@ impl Connection {
         words.extend_from_slice(args);
         self.send(parent, op, &words)?;
         Ok(id)
+    }
+}
+
+fn keymap(file: File, format: u32, size: u32) -> io::Result<Option<xkb::State>> {
+    if format != 1 {
+        return Ok(None);
+    }
+    if !(1..=4 * 1024 * 1024).contains(&size) {
+        return Err(malformed());
+    }
+    let mut bytes = vec![0; size as usize];
+    file.read_exact_at(&mut bytes, 0)?;
+    if bytes.pop() != Some(0) {
+        return Err(malformed());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| malformed())?;
+    let map = text.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid XKB keymap"))?;
+    Ok(Some(xkb::State::new(map)))
+}
+
+impl Keyboard {
+    fn symbol(&self, state: &mut xkb::State, code: u32) -> io::Result<u32> {
+        state.update_mask(self.mods, 0, 0, 0, 0, self.group);
+        Ok(state.key_one_sym(code.checked_add(8).ok_or_else(malformed)?).0)
     }
 }
 
@@ -149,6 +217,8 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
     let mut pace = Pacing::default();
     let mut pointer = Pointer::default();
     let mut keys = Keyboard::default();
+    let mut layout = None;
+    let mut compose = Pending::default();
     let (mut mouse, mut keyboard) = (0, 0);
     let mut pending = None;
     let mut configured = false;
@@ -183,8 +253,7 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
         if !readable(&c.socket)? {
             continue;
         }
-        // Linux discards ancillary fds on read: the US map needs no keymap file.
-        let e = Event::read(&mut c.socket)?;
+        let e = Event::read(&mut c)?;
         match (e.id, e.op) {
             (DISPLAY, 1) => c.recycled.push(e.arg(0)?),
             (id, 0) if id == wm => c.send(wm, 3, &[e.arg(0)?])?,
@@ -218,13 +287,44 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
                     host.input.push(input);
                 }
             }
+            (id, 0) if id == keyboard => {
+                let file = c.files.pop_front().ok_or_else(malformed)?;
+                layout = keymap(file, e.arg(0)?, e.arg(1)?)?;
+                compose.reset();
+            }
             (id, _) if id == keyboard => {
+                let group = keys.group;
                 if let Some((code, pressed, mods)) = keys.event(&e)? {
-                    host.key(code, pressed, mods);
+                    if let Some(state) = &mut layout {
+                        compose.key(&mut host, code, pressed, mods, keys.symbol(state, code)?);
+                    } else {
+                        host.key(code, pressed, mods);
+                    }
+                } else if e.op == 2 || group != keys.group {
+                    compose.reset();
                 }
             }
             (id, 0) => pace.done(id),
             _ => {}
         }
+    }
+}
+
+#[test]
+fn active_group_and_shift_select_the_symbol_on_the_same_key() {
+    let map = r#"xkb_keymap {
+        xkb_keycodes { <AD01> = 24; };
+        xkb_types { type "TWO_LEVEL" { modifiers = Shift; map[Shift] = Level2; }; };
+        xkb_compatibility { };
+        xkb_symbols { key <AD01> {
+            type = "TWO_LEVEL", symbols[Group1] = [ q, Q ], symbols[Group2] = [ a, A ]
+        }; };
+    };"#;
+    let mut state = xkb::State::new(map.parse().unwrap());
+    let mut keys = Keyboard::default();
+    for (group, shift, expected) in [(0, 0, 'q'), (1, 0, 'a'), (1, 1, 'A'), (0, 1, 'Q')] {
+        let event = Event::read(&mut &message(8, 4, &[1, 0, shift, 0, group])[..]).unwrap();
+        keys.event(&event).unwrap();
+        assert_eq!(keys.symbol(&mut state, 16).unwrap(), expected as u32);
     }
 }

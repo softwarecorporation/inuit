@@ -496,6 +496,7 @@ dependencies = [
  "inuit-soft",
  "inuit-text",
  "libc",
+ "nativelite-xkb",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -632,6 +633,12 @@ dependencies = [
  "termcolor",
  "thiserror",
 ]
+
+[[package]]
+name = "nativelite-xkb"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa8ef63b56b32945a509ab5782a7bf706b70aab78d630bcb720d989d6922c661"
 
 [[package]]
 name = "objc2"

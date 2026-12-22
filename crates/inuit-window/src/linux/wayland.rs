@@ -90,14 +90,18 @@ impl Event {
 #[derive(Default)]
 struct Keyboard {
     mods: u32,
+    group: u32,
 }
 
 impl Keyboard {
     fn event(&mut self, e: &Event) -> io::Result<Option<(u32, bool, u32)>> {
         match e.op {
-            2 => self.mods = 0,
+            2 => *self = Self::default(),
             3 => return Ok(Some((e.arg(2)?, e.arg(3)? != 0, self.mods))),
-            4 => self.mods = e.arg(1)? | e.arg(2)? | e.arg(3)?,
+            4 => {
+                self.mods = e.arg(1)? | e.arg(2)? | e.arg(3)?;
+                self.group = e.arg(4)?;
+            }
             _ => {}
         }
         Ok(None)

@@ -58,6 +58,7 @@ whose licence is none of the four would be listed at the end.
 | `memchr` | 2.8.4 | Unlicense OR MIT | through serde_json |
 | `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | inuit |
 | `naga` | 24.0.0 | MIT OR Apache-2.0 | inuit-gpu |
+| `nativelite-xkb` | 0.1.0 | MIT | inuit-window |
 | `objc2` | 0.6.5 | MIT | inuit-gpu |
 | `objc2-app-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-window |
 | `objc2-cloud-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | through objc2-ui-kit |

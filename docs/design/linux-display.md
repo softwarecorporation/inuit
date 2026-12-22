@@ -26,14 +26,19 @@ The Linux implementation selects
 Wayland when `WAYLAND_DISPLAY` is set, otherwise local `DISPLAY`. Each host
 decodes wire events into ordered `Input` batches. As on macOS a click is
 press then release, positions are device pixels and wheel motion is in points.
-The [keyboard](../../crates/inuit-window/src/linux/keys.rs) uses US evdev positions
-and conventional XKB modifier bits, including Shift, shortcuts and key capture.
-For text, [X11](../../crates/inuit-window/src/linux/x11/compose.rs) reads the
-first two columns of `GetKeyboardMapping` and refreshes them on `MappingNotify`.
-It accepts Latin-1, Euro and Unicode keysyms, thirteen dead accents and a small
-set of Compose pairs. Focus loss clears pending composition. The [Xvfb test](../../crates/inuit-window/tests/x11.rs)
+The [keyboard](../../crates/inuit-window/src/linux/keys.rs) keeps US evdev positions
+and conventional modifier bits for shortcuts and key capture. For text,
+[Wayland](../../crates/inuit-window/src/linux/wayland/desktop.rs) receives files
+in order with `recvmsg` and reads the compositor's `wl_keyboard.keymap` with
+`nativelite-xkb`, a Rust parser with no system library requirement. It looks up
+evdev code + 8 with the current modifier mask and layout group. Without an XKB
+map it falls back to US positions. [X11](../../crates/inuit-window/src/linux/x11/keyboard.rs)
+reads the first two columns of `GetKeyboardMapping` and refreshes them on `MappingNotify`.
+Both [compose](../../crates/inuit-window/src/linux/compose.rs) thirteen dead accents
+and a small set of Compose pairs. Focus loss and layout changes clear pending
+composition. The [Xvfb test](../../crates/inuit-window/tests/x11.rs)
 switches from US international to plain US and then French in one window.
-Other XKB groups and levels, system input methods, the Wayland keymap,
+Other X11 groups and levels, system input methods,
 clipboard, Wayland key repeat, reconnect and GPU memory export remain separate work.
 
 The host draws the borrowed records with [Vulkan](../../crates/inuit-gpu/src/vulkan.rs)
@@ -243,6 +248,8 @@ If negotiation or import fails, use the host copy.
   The test clicks the second action (`choose:1`) at the new scale,
   then sends Down and `a`. Sway gets its keyboard from a nested X11 output;
   the window and screen capture use only its headless Wayland output.
+  The test switches Sway to French, checks physical Ctrl+A, switches back to
+  US, then tests US international dead keys and Compose.
   The Vulkan run also checks the software reference within `inuit_gpu::TOLERANCE`
   and logs the median of nine render-through-readback calls after one warm-up.
   Mesa on CI need not use a physical GPU. Do not use that time as a hardware result.

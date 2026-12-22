@@ -4,7 +4,7 @@
 #![cfg(target_os = "linux")]
 
 use inuit::ScreenFrames;
-use inuit_window::{Frames, Input, Key, Options, show};
+use inuit_window::{Chord, Frames, Input, Key, Options, show};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -143,7 +143,7 @@ impl Frames for Probe {
             }
         }
         // Xvfb has no window manager to send WM_DELETE_WINDOW.
-        if input.iter().any(|event| matches!(event, Input::Text(_))) {
+        if input.contains(&Input::Key(Key::Up)) {
             return Err("end of companion script".into());
         }
         Ok(())
@@ -220,6 +220,38 @@ fn companion_pixels_and_input() {
     assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Key(Key::Down));
     assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Text("a".into()));
     eprintln!("press and release at ({x}, {y}) points, {action}, Down, text a");
+    if wayland {
+        let keyboard = |setting, value| {
+            run("swaymsg", &["input", "type:keyboard", setting, value]);
+        };
+        let text = |keys: &str, expected: &str| {
+            run("xdotool", &format!("key {keys}").split_whitespace().collect::<Vec<_>>());
+            assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Text(expected.into()));
+        };
+        keyboard("xkb_layout", "fr");
+        text("q", "a");
+        run("xdotool", &["key", "ctrl+a"]);
+        for key in [
+            Key::Modifier { modifier: "ctrl", pressed: true },
+            Key::Command(Chord::named("ctrl+a")),
+            Key::SelectAll,
+            Key::Modifier { modifier: "ctrl", pressed: false },
+        ] {
+            assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Key(key));
+        }
+        keyboard("xkb_layout", "us");
+        text("q", "q");
+        keyboard("xkb_variant", "intl");
+        keyboard("xkb_options", "compose:menu");
+        text("apostrophe e", "é");
+        text("Menu o e", "œ");
+        text("apostrophe Escape e", "e");
+        run("xdotool", &["key", "apostrophe"]);
+        keyboard("xkb_variant", "basic");
+        text("e", "e");
+    }
+    run("xdotool", &["key", "Up"]);
+    assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Key(Key::Up));
     let error = window.join().unwrap().unwrap_err();
     assert!(error.contains("end of companion script"), "{error}");
 }
