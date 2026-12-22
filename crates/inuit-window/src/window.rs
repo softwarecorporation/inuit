@@ -123,11 +123,17 @@ fn range_of(replacement: NSRange) -> Option<std::ops::Range<usize>> {
 }
 
 impl Editing {
+    // Match the field's scalar_offset for UTF-16 positions inside a pair.
+    fn boundary(text: &[u16], at: usize) -> usize {
+        let at = at.min(text.len());
+        if matches!(text.get(at), Some(0xdc00..=0xdfff)) { at - 1 } else { at }
+    }
+
     /// The field as the program reported it, with every position kept inside
     /// the text.
     fn reported(field: Field) -> Self {
         let text: Vec<u16> = field.text.encode_utf16().collect();
-        let inside = |at: usize| at.min(text.len());
+        let inside = |at| Self::boundary(&text, at);
         Self {
             caret: inside(field.caret),
             anchor: inside(field.anchor),
@@ -145,10 +151,8 @@ impl Editing {
     /// when it names one, and otherwise what is being composed, or else the
     /// selection. The system names none with `NSNotFound`.
     fn replaced(&self, replacement: NSRange) -> (usize, usize) {
-        let end = self.text.len();
-        if replacement.location != NOT_FOUND {
-            let end = replacement.location.saturating_add(replacement.length).min(end);
-            return (replacement.location.min(end), end);
+        if let Some(range) = range_of(replacement) {
+            return (Self::boundary(&self.text, range.start), Self::boundary(&self.text, range.end));
         }
         self.marked.unwrap_or((self.caret.min(self.anchor), self.caret.max(self.anchor)))
     }
@@ -164,7 +168,7 @@ impl Editing {
         self.text.splice(range.0..range.1, units);
         let (marked, caret, anchor) = match selected {
             Some(selected) => {
-                let within = |at: usize| range.0 + at.min(length);
+                let within = |at| range.0 + Self::boundary(&self.text[range.0..end], at);
                 (Some((range.0, end)), within(selected.location), within(selected.location.saturating_add(selected.length)))
             }
             None => (None, end, end),
@@ -394,14 +398,17 @@ define_class!(
         unsafe fn attributed_substring(&self, range: NSRange, actual: objc2_foundation::NSRangePointer) -> Option<Retained<NSAttributedString>> {
             let editing = &self.ivars().borrow().editing;
             // The system asks with NSNotFound when it has no range to propose.
-            let proposed = range.location != NOT_FOUND;
-            let end = range.location.saturating_add(range.length).min(editing.text.len());
-            let start = range.location.min(end);
-            if proposed && !actual.is_null() {
+            let mut end = range.location.saturating_add(range.length).min(editing.text.len());
+            let mut start = range.location.min(end);
+            if start < end {
+                start = Editing::boundary(&editing.text, start);
+                if Editing::boundary(&editing.text, end) < end { end += 1; }
+            }
+            if range.location != NOT_FOUND && !actual.is_null() {
                 // SAFETY: AppKit passes room for a range, or no pointer.
                 unsafe { *actual = NSRange::new(start, end - start) };
             }
-            (proposed && start < end).then(|| NSAttributedString::from_nsstring(&NSString::from_str(&String::from_utf16_lossy(&editing.text[start..end]))))
+            (start < end).then(|| NSAttributedString::from_nsstring(&NSString::from_str(&String::from_utf16_lossy(&editing.text[start..end]))))
         }
 
         #[unsafe(method_id(validAttributesForMarkedText))]

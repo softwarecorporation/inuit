@@ -248,6 +248,12 @@ pub(super) fn run() {
     assert_eq!((part, actual), (Some("cde".into()), NSRange::new(4, 3)), "a range past the end of the text stops there");
     assert_eq!(client.selectedRange(), NSRange::new(2, 3), "the selection is in UTF-16 units");
     assert_eq!(text(NSRange::new(0, 3)), Some("😀a".into()), "positions count UTF-16 units");
+    for proposed in [NSRange::new(0, 1), NSRange::new(1, 1)] {
+        let part = unsafe { client.attributedSubstringForProposedRange_actualRange(proposed, &mut actual) };
+        assert_eq!(part.unwrap().string().to_string(), "😀");
+        assert_eq!(actual, NSRange::new(0, 2));
+    }
+    assert_eq!(text(NSRange::new(1, 0)), None, "an empty query stays empty");
     assert_eq!(text(none), None, "no range is proposed");
     assert!(!client.hasMarkedText() && client.markedRange() == none, "nothing is composed");
 
@@ -297,4 +303,11 @@ pub(super) fn run() {
     assert!(window.draw(), "a resize draws");
     window.handle(&key(0, "c", NSEventModifierFlags(0)));
     assert_eq!((client.selectedRange(), text(NSRange::new(0, 3))), (NSRange::new(1, 0), Some("c".into())), "typed text replaces the selection");
+
+    *reported.borrow_mut() = Field { text: "😀a".into(), caret: 2, anchor: 2, marked: None };
+    window.resize((320.0, 100.0));
+    assert!(window.draw());
+    unsafe { client.insertText_replacementRange(&NSString::from_str("X"), NSRange::new(1, 1)) };
+    assert_eq!(text(NSRange::new(0, 3)), Some("Xa".into()), "the pre-frame echo agrees with the field");
+    assert_eq!(client.selectedRange(), NSRange::new(1, 0));
 }
