@@ -28,6 +28,29 @@ unsafe extern "C" fn inuit_utf8_ceil(text: *const u8, len: usize, at: usize) -> 
     unsafe { valid_text(text, len) }.ceil_char_boundary(at)
 }
 
+// The entry uses extended graphemes. The scalar editing primitives above
+// remain available for callers that operate on individual code points.
+#[cfg(inauguration_edit)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_grapheme_floor(text: *const u8, len: usize, at: usize) -> usize {
+    let text = unsafe { valid_text(text, len) };
+    let at = text.floor_char_boundary(at);
+    let mut cursor = unicode_segmentation::GraphemeCursor::new(at, len, true);
+    if cursor.is_boundary(text, 0) == Ok(true) {
+        at
+    } else {
+        cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
+    }
+}
+
+#[cfg(inauguration_edit)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_grapheme_next(text: *const u8, len: usize, at: usize) -> usize {
+    let text = unsafe { valid_text(text, len) };
+    let mut cursor = unicode_segmentation::GraphemeCursor::new(at, len, true);
+    cursor.next_boundary(text, 0).ok().flatten().unwrap_or(len)
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn inuit_utf16_len(text: *const u8, len: usize) -> usize {
     unsafe { valid_text(text, len) }.encode_utf16().count()

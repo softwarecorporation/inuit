@@ -191,6 +191,57 @@ fn visual_arrows_select_whole_graphemes_but_backspace_stays_logical() {
 }
 
 #[test]
+fn grapheme_selection_and_deletion_match_the_host() {
+    use inuit::{Fields, Host};
+    use inuit_core::edit::Move;
+    use inuit_window::{Input, Key};
+
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let screen = include_bytes!("../../../examples/dark-field/Search.v7.json");
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    let ltr = "e\u{301}👩‍👧!";
+    let rtl = "שׁ👩‍👧ב";
+    let movement = |to, extend| Key::Move { to, extend };
+    for (text, usage, key, caret, anchor, expected, end, base) in [
+        // Both ends snap to the start of the joined emoji.
+        (ltr, 76, Key::Delete, 7, 3, "e\u{301}!", 3, 3),
+        (ltr, 42, Key::Backspace, 3, 7, "👩‍👧!", 0, 0),
+        // Left advances in RTL, but Home and End still use logical byte order.
+        (rtl, 80, movement(Move::Backward, true), 4, 0, rtl, 15, 0),
+        (rtl, 79, movement(Move::Forward, true), 15, 17, rtl, 4, 17),
+        (rtl, 42, Key::Backspace, 15, 4, "שׁב", 4, 4),
+        (rtl, 76, Key::Delete, 4, 15, "שׁב", 4, 4),
+        (rtl, 74, movement(Move::Start, true), 15, 4, rtl, 0, 4),
+        (rtl, 77, movement(Move::End, true), 4, 15, rtl, 17, 15),
+        (rtl, 74, movement(Move::Start, false), 15, 4, rtl, 0, 0),
+        (rtl, 77, movement(Move::End, false), 4, 15, rtl, 17, 17),
+    ] {
+        let context = format!(r#"{{"query":"{text}"}}"#);
+        let frame = host.frame(screen, context.as_bytes(), 300., 80., 1.).unwrap();
+        let units = |byte: u32| text[..byte as usize].encode_utf16().count();
+        let mut fields = Fields::new();
+        fields.focus_key(&frame, "search").unwrap();
+        fields.apply(&Input::Select { caret: units(caret), anchor: units(anchor) }).unwrap();
+        let shift = matches!(key, Key::Move { extend: true, .. });
+        fields.apply(&Input::Key(key)).unwrap();
+        let field = fields.field().unwrap();
+        assert_eq!((field.text.as_str(), field.caret, field.anchor), (expected, units(end), units(base)));
+
+        let mut out = [0; 32];
+        let mut e = event(usage, None, if shift { 2 } else { 0 });
+        e.text = text.as_ptr();
+        e.text_len = text.len() as u32;
+        e.caret = caret;
+        e.anchor = anchor;
+        e.out = out.as_mut_ptr();
+        e.out_len = out.len() as u32;
+        let report = send(&e, OK);
+        assert_eq!((report.effect, report.caret, report.anchor), (2, end, base), "HID {usage}");
+        assert_eq!(&out[..report.needed as usize], field.text.as_bytes());
+    }
+}
+
+#[test]
 fn multiline_keys_use_rows_from_the_guest_screen() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"notes","multiline":true}]}"#;
     let data = br#"{"notes":"abc\nabc"}"#;

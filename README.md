@@ -696,6 +696,9 @@ Host fields use UTF-8 positions. Arrows follow visual grapheme order. Taps on
 shaped text keep a mark with its base and split a ligature's advance evenly
 between its letters. A selection draws a rectangle for each visual run on
 each line, leaving unselected letters between the runs untouched.
+On both host and guest, Backspace and Delete first snap selection ends to
+whole graphemes. A selection that collapses inside a joined emoji acts
+like a single caret.
 
 On hosts, [nested spans](examples/inline/paragraph.inui) can change weight,
 family, size and colour within one paragraph. The parts of a `text` node

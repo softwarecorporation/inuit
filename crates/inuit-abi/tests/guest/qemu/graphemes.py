@@ -15,8 +15,10 @@ with tempfile.TemporaryDirectory() as tmp:
 
     build("clang", "--target=x86_64-unknown-none", "-ffreestanding", "-fno-stack-protector", "-O2",
           "-c", here / "graphemes.c", "-o", "probe.o")
+    # Cargo can place each dependency in its own build directory instead of deps/.
+    paths = {release / "deps", *(lib.parent for lib in release.glob("build/*/*/out/*.rlib"))}
     build("rustc", "--edition=2024", "--target=x86_64-unknown-none", "--crate-type=staticlib", "-Cpanic=abort",
-          "-L", release / "deps", "--extern", f"inuit_abi={release}/libinuit_abi.rlib",
+          *(f"-Ldependency={path}" for path in sorted(paths)), "--extern", f"inuit_abi={release}/libinuit_abi.rlib",
           here.parents[3] / "inuit-payload/src/lib.rs", "-o", "guest.a")
     build(lld, "-flavor", "gnu", "--oformat=binary", "-T", here / "harness.ld", "--gc-sections",
           "-e", "boot", "probe.o", "guest.a", "-o", "harness.bin")

@@ -234,7 +234,9 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
     } else {
         match named {
             42 => edit::DELETE_BACKWARD,
+            74 => edit::MOVE_TO_START,
             76 => edit::DELETE_FORWARD,
+            77 => edit::MOVE_TO_END,
             80 => edit::MOVE_BACKWARD,
             79 => edit::MOVE_FORWARD,
             _ => 0,
@@ -261,11 +263,18 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
     } else {
         op
     };
+    // The host snaps a selection before handling a key. If both ends land
+    // on the same grapheme, Delete and Backspace act on a single caret.
+    let (caret, anchor) = if matches!(op, edit::DELETE_BACKWARD | edit::DELETE_FORWARD) && e.caret != e.anchor {
+        (super::grapheme_boundary(field, e.caret as usize) as u32, super::grapheme_boundary(field, e.anchor as usize) as u32)
+    } else {
+        (e.caret, e.anchor)
+    };
     let request = EditRequest {
         text: e.text,
         text_len: e.text_len,
-        caret: e.caret,
-        anchor: e.anchor,
+        caret,
+        anchor,
         op,
         inserted: commit.as_ptr(),
         inserted_len: commit.len() as u32,

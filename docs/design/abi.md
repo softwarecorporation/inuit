@@ -457,9 +457,14 @@ Only `commit_len` bytes at `buffer + commit_offset` can supply text. Send
 zero bytes for a dead key or during composition. An explicit commit can be
 several scalars. Alt and AltGr (right Alt, even with synthetic Ctrl) allow
 text. Other Ctrl chords and all Meta chords suppress it. Meta+A selects all,
-Meta+arrows move to an end, plain Left/Right move by a grapheme and Shift
-extends. `inuit_key` rejects offsets that are not UTF-8 scalar boundaries
+Meta+arrows move to an end. Home and End go to the logical start and end
+of the field, even in right-to-left text. Plain Left/Right move by a grapheme.
+Shift keeps the anchor. `inuit_key` rejects offsets that are not UTF-8 scalar boundaries
 before passing an edit to `inuit_edit`. Backspace and Delete stay logical.
+For those keys, `inuit_key` first rounds both ends down to grapheme
+boundaries, as a host field does. If they meet, the key deletes the
+adjacent grapheme. A direct `inuit_edit` call still uses the supplied
+offsets to decide whether the original selection was empty.
 For plain or Shift+Left/Right, the first strong bidi class sets the field
 direction: R or AL makes Left advance and Right retreat; L or no strong
 character gives the reverse. `op` reports the resulting logical operation.

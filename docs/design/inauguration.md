@@ -987,7 +987,11 @@ A guest edits a field through `inuit_edit`, which
 report as pointers and returns a code. It is written again in
 [`inaug/input/edit.in`](../../inaug/input/edit.in) as `inuit-edit-entry`, in the same file
 and the same library as the editing. The
-Rust entry stays and Inuit still uses it.
+Rust entry stays and Inuit still uses it. The Inauguration entry calls
+`unicode-segmentation` through [two borrowed UTF-8 operations](../../crates/inuit-inaug/utf8.rs).
+It moves by extended grapheme, then checks the new text after a splice:
+inserting a joiner can combine two emoji, and deleting a separator can
+turn two regional indicators into one flag.
 
 The entry gives what `inuit_edit` gives, in the same order. It refuses a null
 request or report. It reads the request through words of eight bytes, because
@@ -1005,7 +1009,7 @@ Two tests compare it with the Rust:
   [`inauguration-edit-entry.rs`](../../crates/inuit-abi/tests/inauguration-edit-entry.rs)
   calls both entries on the same request and demands the same returned code,
   the same 16 bytes of the report and the same bytes in the whole buffer. It
-  compares 65,196 cases with no difference: null pointers, two spans of 2 GiB
+  compares 68,268 cases with no difference: null pointers, two spans of 2 GiB
   that point far above the memory of the guest, texts that are not UTF-8, every
   operation and every `extend`, rooms around the room needed, and 20,000 drawn
   from a fixed seed. A span that long cannot be lent, so the case points the
@@ -1014,7 +1018,7 @@ Two tests compare it with the Rust:
 - In the build of the guest,
   [`inauguration-edit-entry-guest.rs`](../../crates/inuit-abi/tests/inauguration-edit-entry-guest.rs)
   compares the code the compiler writes for `x86_64-unknown-none` over the
-  same 65,196 cases, with no difference.
+  same 68,268 cases, with no difference.
 
 Both tests draw their cases and the answer of the Rust from one module,
 [`edit_entry.rs`](../../crates/inuit-abi/tests/common/edit_entry.rs), so they

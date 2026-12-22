@@ -414,6 +414,7 @@ dependencies = [
  "inuit",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

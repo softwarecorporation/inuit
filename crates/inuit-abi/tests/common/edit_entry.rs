@@ -130,6 +130,22 @@ pub fn for_each(initial: [u32; 4], mut check: impl FnMut(Case<'_>, Outcome)) -> 
         }
     }
 
+    // Exercise every byte, including positions inside a scalar or a grapheme.
+    // The joiner can join two emoji; deleting x can form a flag.
+    for text in ["e\u{301}👩‍👧!", "👩👧", "🇨x🇦", "👍🏽בִ"] {
+        let inserted = "\u{200d}".as_bytes();
+        let room = text.len() + inserted.len();
+        for caret in 0..=text.len() as u32 {
+            for anchor in [0, caret, 3, text.len() as u32] {
+                for op in edit::INSERT..=edit::SELECT_ALL {
+                    for extend in 0..=1 {
+                        compare(Case { text: text.as_bytes(), inserted, caret, anchor, op, extend, room, ..base });
+                    }
+                }
+            }
+        }
+    }
+
     let mut seed = 0x39a7_1d25_u32;
     let mut next = || {
         seed ^= seed << 13;

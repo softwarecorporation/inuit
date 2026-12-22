@@ -23,6 +23,8 @@
 extern c fn inuit_valid_utf8(text: Int, len: Int) -> Int;
 extern c fn inuit_utf8_floor(text: Int, len: Int, at: Int) -> Int;
 extern c fn inuit_utf8_ceil(text: Int, len: Int, at: Int) -> Int;
+extern c fn inuit_grapheme_floor(text: Int, len: Int, at: Int) -> Int;
+extern c fn inuit_grapheme_next(text: Int, len: Int, at: Int) -> Int;
 extern c fn memcpy(out: Int, text: Int, len: Int) -> Int;
 
 fn inuit-edit-boundary(text: Int, len: Int, at: Int) -> Int {
@@ -195,38 +197,52 @@ fn inuit-edit-entry(request: Int, report: Int) -> Int {
     report[0] = 1;
     return 1;
   }
-  let caret = (request[1] >> 32) & mask;
-  let anchor = request[2] & mask;
+  // Unlike the scalar primitives, the public entry edits extended graphemes.
+  let supplied-caret = (request[1] >> 32) & mask;
+  let supplied-anchor = request[2] & mask;
+  let caret = inuit_grapheme_floor(text, len, supplied-caret);
+  let anchor = inuit_grapheme_floor(text, len, supplied-anchor);
   if op >= 4 {
-    // Lend the two report words to the move before packing its result.
-    if op == 8 {
-      inuit-edit-select-all(text, len, caret, anchor, report, report + 8);
+    if op == 4 {
+      if caret > 0 { caret = inuit_grapheme_floor(text, len, caret - 1); }
+    } else if op == 5 {
+      caret = inuit_grapheme_next(text, len, caret);
+    } else if op == 6 {
+      caret = 0;
     } else {
-      inuit-edit-move-caret(text, len, caret, anchor, op - 4, extend, report, report + 8);
+      caret = len;
     }
-    report[1] = report[0] | (report[1] << 32);
+    if op == 8 { anchor = 0; } else if extend == 0 { anchor = caret; }
+    report[1] = caret | (anchor << 32);
     report[0] = len << 32;
     if len > 0 { memcpy(out, text, len); }
     return 0;
   }
 
-  // Only an originally empty selection deletes a neighbouring character.
-  let start = inuit-edit-boundary(text, len, caret);
-  let stop = inuit-edit-boundary(text, len, anchor);
+  let start = caret;
+  let stop = anchor;
   if start > stop {
     let swap = start;
     start = stop;
     stop = swap;
   }
-  if caret == anchor {
-    if op == 2 {
-      start = start-before(text, len, start);
+  // Only an originally empty selection deletes a neighbouring grapheme.
+  if supplied-caret == supplied-anchor {
+    if op == 2 && start > 0 {
+      start = inuit_grapheme_floor(text, len, start - 1);
     } else if op == 3 {
-      stop = start-after(text, len, stop);
+      stop = inuit_grapheme_next(text, len, stop);
     }
   }
   let after = splice(out, text, len, start, stop, inserted, extra);
-  report[0] = (after + len - stop) << 32;
-  report[1] = after | (after << 32);
+  let length = after + len - stop;
+  // A splice can join the two sides. Land after the join for a commit,
+  // before it for a deletion.
+  let boundary = inuit_grapheme_floor(out, length, after);
+  if op == 1 && boundary != after {
+    boundary = inuit_grapheme_next(out, length, boundary);
+  }
+  report[0] = length << 32;
+  report[1] = boundary | (boundary << 32);
   return 0;
 }

@@ -270,6 +270,18 @@ pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
     // Resolve extern calls before the harness moves .text. Use the same
     // core and compiler-builtins as the freestanding production payload.
     build(dir, &mut compile(port, "port.o"));
+    if port == "edit" {
+        // The standalone runtime needs the same no_std Unicode tables as the binding.
+        build(
+            dir,
+            Command::new(env!("CARGO"))
+                .args(["rustc", "--locked", "--release", "--target=x86_64-unknown-none", "-p", "unicode-segmentation"])
+                .arg("--manifest-path").arg(root.join("Cargo.toml"))
+                .arg("--target-dir").arg(dir)
+                .args(["--", "-Cembed-bitcode=yes", "-Crelocation-model=pic"]),
+        );
+        rustc.args(["--cfg", "inauguration_edit", "--extern", "unicode_segmentation=x86_64-unknown-none/release/libunicode_segmentation.rlib"]);
+    }
     build(
         dir,
         rustc
