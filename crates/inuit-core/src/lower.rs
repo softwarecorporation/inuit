@@ -116,26 +116,19 @@ pub fn read_with_fields<'a>(
 /// the children of a node as one run, and under each of them its own children.
 fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Result<&'a [Node<'a>], ReadError> {
     let Some(root) = source.first().copied() else { return Err(ReadError::NoRoot) };
-    // The children of every node, in the order they are read, as chains: for
-    // each node its first child, and for each node the one read after it that
-    // has the same parent. One pass over the nodes makes them, so a screen with
-    // many rows is not read in time that grows with the square of its rows.
+    // Prepending children in reverse keeps siblings in document order without
+    // storing a tail for every parent.
     let first = scratch.filled(source.len(), u32::MAX)?;
     let next = scratch.filled(source.len(), u32::MAX)?;
-    let last = scratch.filled(source.len(), u32::MAX)?;
-    for (index, node) in source.iter().enumerate().skip(1) {
+    for (index, node) in source.iter().enumerate().skip(1).rev() {
         let parent = node.parent as usize;
         // A child is read after its parent, and the root's own children have
         // the screen's role nowhere else.
         if node.role == Role::Screen || parent >= index {
             continue;
         }
-        if last[parent] == u32::MAX {
-            first[parent] = index as u32;
-        } else {
-            next[last[parent] as usize] = index as u32;
-        }
-        last[parent] = index as u32;
+        next[index] = first[parent];
+        first[parent] = index as u32;
     }
     let map = scratch.filled(source.len(), u32::MAX)?;
     let mut out: ScratchVec<'a, Node<'a>> = ScratchVec::with_capacity(scratch, source.len())?;
