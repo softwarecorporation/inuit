@@ -112,7 +112,9 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
             }
             other => return Err(EffectError::Unknown(other)),
         }
-        if !slot.rect.iter().all(|v| v.is_finite()) || effect.pictures != [0; 2] || effect.reserved != [0; 4] {
+        if !slot.rect.iter().all(|v| v.is_finite()) || effect.parameters[6..] != [0; 2]
+            || effect.pictures != [0; 2] || effect.reserved != [0; 4]
+        {
             return Err(EffectError::Invalid);
         }
     }
