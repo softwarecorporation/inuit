@@ -1,6 +1,7 @@
 //! One event, with the field and one-shot capture owned by the guest.
 use super::{EditReport, EditRequest, INVALID, NO_ROOM, OK, bytes, edit, run_edit};
 use core::fmt::{self, Write};
+use inuit_inaug::KeyRoute;
 
 /// The name of the key with a usage code of a keyboard, or `None` when the
 /// code names no key. It is for the tests that compare the names with the code
@@ -199,20 +200,27 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
     }
 
     let modified = mods & (CTRL | ALT | META) != 0;
-    let multiline = screen.is_some() && e.focused != 0 && !modified;
-    if multiline && matches!(named, 81 | 82) {
-        return vertical(e, screen.ok_or(INVALID)?, out);
-    }
-    let newline = multiline && matches!(named, 40 | 88);
-    if !newline && (modified || matches!(named, 40 | 41 | 43 | 79..=82 | 88)) {
-        // Plain arrows extend with Shift but keep their unmodified line.
-        out.key(
-            name,
-            physical,
-            if modified || named == 43 { mods } else { 0 },
-        )?;
-        out.effect = REPORT;
-    }
+    let route = inuit_inaug::key_route(named, mods, screen.is_some(), e.focused != 0)
+        .unwrap_or_else(|| {
+            let multiline = screen.is_some() && e.focused != 0 && !modified;
+            match named {
+                81 | 82 if multiline => KeyRoute::Vertical,
+                40 | 88 if multiline => KeyRoute::Newline,
+                _ if modified || named == 43 => KeyRoute::Report(mods),
+                40 | 41 | 79..=82 | 88 => KeyRoute::Report(0),
+                _ => KeyRoute::Edit,
+            }
+        });
+    let newline = match route {
+        KeyRoute::Vertical => return vertical(e, screen.ok_or(INVALID)?, out),
+        KeyRoute::Newline => true,
+        KeyRoute::Report(chord) => {
+            out.key(name, physical, chord)?;
+            out.effect = REPORT;
+            false
+        }
+        KeyRoute::Edit => false,
+    };
     // The keyboard, not the shortcut spelling, supplies printable text. Right
     // Alt can carry a synthetic Control bit on layouts that use AltGr.
     let shortcut = mods & META != 0 || (mods & CTRL != 0 && mods & 0x40 == 0);

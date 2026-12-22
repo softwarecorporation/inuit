@@ -13,6 +13,33 @@
 /// Lend `room` writable bytes at `out`.
 pub type Naming = unsafe extern "C" fn(code: usize, out: *mut u8, room: usize) -> usize;
 
+/// What to do after capture, before selecting the logical edit.
+pub enum KeyRoute {
+    Edit,
+    Vertical,
+    Newline,
+    Report(u32),
+}
+
+pub fn key_route(code: u32, modifiers: u32, screen: bool, focused: bool) -> Option<KeyRoute> {
+    #[cfg(inauguration_keys)]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-key-route"]
+            safe fn route(code: usize, modifiers: usize, screen: usize, focused: usize) -> usize;
+        }
+        return Some(match route(code as usize, modifiers as usize, screen as usize, focused as usize) {
+            0 => KeyRoute::Edit,
+            1 => KeyRoute::Vertical,
+            2 => KeyRoute::Newline,
+            chord => KeyRoute::Report((chord - 3) as u32),
+        });
+    }
+    #[cfg(not(inauguration_keys))]
+    let _ = (code, modifiers, screen, focused);
+    None
+}
+
 /// The logical edit before a right-to-left field reverses horizontal arrows.
 pub fn key_edit(code: u32, modifiers: u32, letter_a: bool, insert: bool) -> Option<u32> {
     #[cfg(inauguration_keys)]

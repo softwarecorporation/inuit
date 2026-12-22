@@ -19,6 +19,21 @@
 // name to `out` when `room` is at least its length, so a caller that lends ten
 // bytes always receives it. Nothing else is written and nothing is allocated.
 
+// After capture: 0 continues to editing, 1 moves between visual rows,
+// 2 inserts a newline, and 3 plus the chord modifiers reports before editing.
+fn inuit-key-route(code: Int, modifiers: Int, screen: Int, focused: Int) -> Int {
+  if (modifiers & 0xdd) != 0 { return 3 + modifiers; }
+  if screen != 0 && focused != 0 {
+    if code == 81 || code == 82 { return 1; }
+    if code == 40 || code == 88 { return 2; }
+  }
+  // Shift stays on Tab but only extends the selection on plain arrows.
+  if code == 43 { return 3 + modifiers; }
+  if code == 40 || code == 41 || code == 88 { return 3; }
+  if code >= 79 && code <= 82 { return 3; }
+  return 0;
+}
+
 // Right Alt can supply text even when a keyboard also reports Control.
 fn inuit-key-edit(code: Int, modifiers: Int, letter-a: Int, insert: Int) -> Int {
   let meta = modifiers & 0x88;
