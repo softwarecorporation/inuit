@@ -16,6 +16,7 @@ name = "inuit-abi"
 version = "0.1.0"
 dependencies = [
  "inuit-core",
+ "inuit-inaug",
  "inuit-layout",
  "inuit-scene",
  "inuit-soft",

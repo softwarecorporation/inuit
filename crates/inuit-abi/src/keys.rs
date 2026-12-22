@@ -217,13 +217,16 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
     // Alt can carry a synthetic Control bit on layouts that use AltGr.
     let shortcut = mods & META != 0 || (mods & CTRL != 0 && mods & 0x40 == 0);
     let printable = !commit.is_empty() && matches!(named, 0 | 4..=39 | 44..=56);
-    let op = if mods & META != 0 && matches!(named, 79..=82) {
+    let letter_a = name.eq_ignore_ascii_case("a");
+    let op = if let Some(op) = inuit_inaug::key_edit(named, mods, letter_a, printable || newline) {
+        op
+    } else if mods & META != 0 && matches!(named, 79..=82) {
         if matches!(named, 80 | 82) {
             edit::MOVE_TO_START
         } else {
             edit::MOVE_TO_END
         }
-    } else if mods & 0xff == mods & META && mods & META != 0 && name.eq_ignore_ascii_case("a") {
+    } else if mods & 0xff == mods & META && mods & META != 0 && letter_a {
         edit::SELECT_ALL
     } else if shortcut {
         0

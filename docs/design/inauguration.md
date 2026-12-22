@@ -460,12 +460,16 @@ two tables of names in [`keys.rs`](../../crates/inuit-abi/src/keys.rs), the
 first part of `inuit_key`, are written again in [`inaug/input/keys.in`](../../inaug/input/keys.in), bound by
 [`keys.rs`](../../crates/inuit-inaug/src/keys.rs) and compared with the Rust by
 [`inauguration-key-names.rs`](../../crates/inuit-abi/tests/inauguration-key-names.rs).
-The rest of `inuit_key` is still Rust.
+`inuit_key` uses `inuit-key-edit` to select the edit after capture and
+multiline commands. Rust validates the incoming buffers and maps horizontal
+movement to the field direction. The [dispatch comparison](../../crates/inuit-abi/tests/inauguration-key-edit.rs)
+checks every modifier combination with and without committed text.
 
 | Function in `inaug/input/keys.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-key-place` | `code`, `out`, `room` | The length of the name of the key with a usage code `code` of a keyboard, or 0 when it has none. |
 | `inuit-key-modifier` | `code`, `out`, `room` | The length of the name of the key with the usage code `code` when it modifies others, or 0. |
+| `inuit-key-edit` | `code`, `modifiers`, `letter-a`, `insert` | An `inuit_edit` operation, or 0 for a key that does not edit. |
 
 The Rust gives each name as text that lives as long as the program runs. A
 library of Inauguration cannot hold such text for the Mac, for the last reason

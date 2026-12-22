@@ -4,7 +4,8 @@
 // A program on a phone reports a key by its name, as in {"key":"cmd+a"}. These
 // are the two tables of the Rust that give the names: `place`, for a key with
 // a usage code of a keyboard, and `modifier`, for a key that modifies others.
-// The rest of `inuit_key` is still Rust.
+// The edit decision below uses the operations of inuit_edit. Rust validates
+// the event, handles capture and maps visual arrows to the field direction.
 //
 // Inauguration `0.9.322` cannot hold read-only data in a library for the Mac:
 // it refuses every global that has a value at the start, for the reason that
@@ -17,6 +18,29 @@
 // length of the name in bytes, or 0 when the code names no key. It writes the
 // name to `out` when `room` is at least its length, so a caller that lends ten
 // bytes always receives it. Nothing else is written and nothing is allocated.
+
+// Right Alt can supply text even when a keyboard also reports Control.
+fn inuit-key-edit(code: Int, modifiers: Int, letter-a: Int, insert: Int) -> Int {
+  let meta = modifiers & 0x88;
+  let control = modifiers & 0x11;
+  let alt = modifiers & 0x44;
+  if meta != 0 {
+    if code == 80 || code == 82 { return 6; }
+    if code == 79 || code == 81 { return 7; }
+    if (modifiers & 255) == meta && letter-a != 0 { return 8; }
+    return 0;
+  }
+  if control != 0 && (alt & 0x40) == 0 { return 0; }
+  if insert != 0 { return 1; }
+  if control != 0 || alt != 0 { return 0; }
+  if code == 42 { return 2; }
+  if code == 76 { return 3; }
+  if code == 80 { return 4; }
+  if code == 79 { return 5; }
+  if code == 74 { return 6; }
+  if code == 77 { return 7; }
+  return 0;
+}
 
 // How many bytes a word of a name holds: up to its highest byte that is not
 // zero.

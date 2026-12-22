@@ -547,8 +547,9 @@ Screens use `.inui`. The renderer uses `.in`, grouped by responsibility:
 | [Image](inaug/image/) | PNG row operations |
 | [Accessibility](inaug/accessibility/) | Screen-reader identity |
 
-For example, [editing](inaug/input/edit.in) decides which text to replace.
-It calls [Rust core](crates/inuit-inaug/utf8.rs) for character boundaries and
+For example, [keyboard dispatch](inaug/input/keys.in) chooses the guest edit
+and [editing](inaug/input/edit.in) decides which text to replace.
+It calls [Rust core and unicode-segmentation](crates/inuit-inaug/utf8.rs) for character boundaries and
 the native `memcpy` for each nonempty span. The [guest tests](crates/inuit-abi/tests/common/guest.rs)
 link these same operations without an OS. The rest of the migration is tracked
 in [Inuit in Inauguration](docs/design/inauguration.md).

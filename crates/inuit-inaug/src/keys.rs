@@ -1,4 +1,4 @@
-//! The binding of `inaug/input/keys.in`, the names of the keys. A name is written
+//! The binding of `inaug/input/keys.in`, key names and edit operations. A name is written
 //! into memory the caller lends, because a library cannot hold read-only data
 //! for the Mac.
 
@@ -12,6 +12,21 @@
 ///
 /// Lend `room` writable bytes at `out`.
 pub type Naming = unsafe extern "C" fn(code: usize, out: *mut u8, room: usize) -> usize;
+
+/// The logical edit before a right-to-left field reverses horizontal arrows.
+pub fn key_edit(code: u32, modifiers: u32, letter_a: bool, insert: bool) -> Option<u32> {
+    #[cfg(inauguration_keys)]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-key-edit"]
+            safe fn edit(code: usize, modifiers: usize, letter_a: usize, insert: usize) -> usize;
+        }
+        return Some(edit(code as usize, modifiers as usize, letter_a as usize, insert as usize) as u32);
+    }
+    #[cfg(not(inauguration_keys))]
+    let _ = (code, modifiers, letter_a, insert);
+    None
+}
 
 /// The functions of `inaug/input/keys.in`, each with the C calling convention.
 pub struct Keys {
