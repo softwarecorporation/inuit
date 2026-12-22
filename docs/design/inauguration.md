@@ -1614,7 +1614,12 @@ manifest of the payload says which files of `inaug/` it holds, and
 image, or when the image holds a function with a hyphen in its name and the
 build says it linked none. The rules of the payload hold with that code: no
 symbol from outside, no byte written at run, and no relocation that names a
-symbol, because the compiler writes none in these objects.
+symbol, because the compiler writes none in these objects. Built with the
+compiler `f771dbe2` and rustc 1.98.1, the payload with the code of all eighteen
+files is 1,271,720 bytes and holds 164 functions of them; built from the Rust
+alone with `INUIT_INAUGURATION=off` it is 1,123,520 bytes. Both have no symbol
+from outside and no byte written at run. The payload has not been run in a
+guest.
 
 **Continuous integration.** The workflow in `.github/workflows/ci.yml` installs
 the compiler before it builds, so that CI tests the path through Inauguration.
