@@ -152,6 +152,7 @@ typedef Word Soft(Word left, Word right);
 typedef Word Sized(Word kind, Word bits, Word fixed, Word fixed_bits, Word limit, Word limit_bits, Word content);
 typedef Word Count(Word count);
 typedef Word Sides(Word top, Word right, Word bottom, Word left);
+typedef Word Distance(Word px, Word py, const Word *rect, const Word *radii, Word *out);
 
 static const char *functions[] = {
     "inuit-edit-insert", "inuit-edit-delete-backward", "inuit-edit-delete-forward",
@@ -159,7 +160,7 @@ static const char *functions[] = {
     "inuit-json-string", "inuit-key-place", "inuit-binding-parse-step", "inuit-address-decimal",
     "inuit-mask-text", "inuit-list-open", "inuit-float-from-word", "inuit-math-clamp-bits",
     "inuit-scene-hidden", "inuit-decimal-read", "inuit-style-leading", "inuit-soft-add",
-    "inuit-layout-fixed", "inuit-scene-even"
+    "inuit-layout-fixed", "inuit-scene-even", "inuit-paint-distance"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -266,6 +267,12 @@ enum { LAYOUT = 19 };
 // check.
 enum { FIT = 20 };
 static const char *fit_functions[] = {"inuit-scene-even", "inuit-scene-ring-count", "inuit-scene-place"};
+
+// Kind 21 reads the distance of a point from the edge of a rounded rectangle,
+// or the coverage of a pixel at a distance, with one of two functions, which
+// the case names. Its case has a loop of its own too, and `functions` holds only
+// the first of its names, so that the kind passes the check.
+enum { PAINT = 21 };
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert.
@@ -1176,6 +1183,38 @@ static int fit_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Runs the cases of kind 21 and returns 1 when any of them differs. A case
+// gives the function asked, ten numbers as words and what the Rust gives. For a
+// distance the words are the point, the four words of the rectangle and the
+// four radii of its corners; for a coverage only the first is read, the
+// distance from the edge.
+static int paint_cases(Span object, Span cases, uint32_t count) {
+    Distance *distance = load(object, "inuit-paint-distance");
+    Word (*coverage)(Word, Word *) = load(object, "inuit-paint-coverage");
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word function, in[10], expected, got;
+        memcpy(&function, take(&cases, sizeof function), sizeof function);
+        memcpy(in, take(&cases, sizeof in), sizeof in);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        if (function > 1) fail("a case of kind 21 names a function that is above 1");
+        Word out = UINT64_MAX;
+        if (function == 0) {
+            distance(in[0], in[1], in + 2, in + 6, &out);
+        } else {
+            coverage(in[0], &out);
+        }
+        got = out;
+        if (got != expected && ++differed == 1) {
+            fprintf(stderr, "paint case %u (function %" PRIu64 "): got %" PRIx64 ", expected %" PRIx64 "\n",
+                    i + 1, function, got, expected);
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, PAINT, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -1198,6 +1237,7 @@ int main(int argc, char **argv) {
     if (kind == SOFT) return soft_cases(read_file(argv[1]), cases, count);
     if (kind == LAYOUT) return layout_cases(read_file(argv[1]), cases, count);
     if (kind == FIT) return fit_cases(read_file(argv[1]), cases, count);
+    if (kind == PAINT) return paint_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
