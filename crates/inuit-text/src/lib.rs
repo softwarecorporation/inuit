@@ -190,8 +190,10 @@ impl<'a> Kerning<'a> {
     }
 }
 
-fn positioning_language<'a>(gpos: &LayoutTable<'a>) -> Option<LanguageSystem<'a>> {
-    let script = SCRIPTS.iter().find_map(|tag| gpos.scripts.find(*tag)).or_else(|| gpos.scripts.get(0))?;
+fn positioning_language<'a>(gpos: &LayoutTable<'a>, hebrew: bool) -> Option<LanguageSystem<'a>> {
+    let preferred = hebrew.then_some(ttf_parser::Tag::from_bytes(b"hebr"));
+    let script = preferred.into_iter().chain(SCRIPTS).find_map(|tag| gpos.scripts.find(tag))
+        .or_else(|| gpos.scripts.get(0))?;
     script.default_language.or_else(|| script.languages.get(0))
 }
 
@@ -199,7 +201,7 @@ fn positioning_language<'a>(gpos: &LayoutTable<'a>) -> Option<LanguageSystem<'a>
 /// added together over its lookups. The result is None when the feature
 /// names no pair subtable, so that the `kern` table is read instead.
 fn gpos_adjustment(gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Option<i32> {
-    let langsys = positioning_language(gpos)?;
+    let langsys = positioning_language(gpos, false)?;
     let mut total = 0i32;
     let mut found = false;
     for feature_index in langsys.feature_indices {
@@ -345,10 +347,10 @@ impl<'a> Face<'a> {
         adjustment as f32 * self.per_unit
     }
 
-    fn mark_offset(&self, parent: u16, mark: u16, px: f32, stacked: bool) -> Option<(f32, f32)> {
+    fn mark_offset(&self, parent: u16, mark: u16, px: f32, stacked: bool, hebrew: bool) -> Option<(f32, f32)> {
         let gpos = self.kerning.gpos.as_ref()?;
         let tag = ttf_parser::Tag::from_bytes(if stacked { b"mkmk" } else { b"mark" });
-        for index in positioning_language(gpos)?.feature_indices {
+        for index in positioning_language(gpos, hebrew)?.feature_indices {
             let Some(feature) = gpos.features.get(index) else { continue };
             if feature.tag != tag { continue; }
             for index in feature.lookup_indices {
@@ -373,6 +375,57 @@ impl<'a> Face<'a> {
             }
         }
         None
+    }
+
+    /// Position a single Hebrew field cluster in visual order. Keep the plain
+    /// run in source order for inline colours, wrapping and hit testing.
+    #[doc(hidden)]
+    pub fn position_hebrew(&self, text: &str, cluster: &mut [Placed], px: f32) {
+        let Some((letter, marks)) = cluster.split_first_mut() else { return };
+        let letter = *letter;
+        if letter.glyph == 0 || marks.is_empty()
+            || marks.iter().any(|m| m.glyph == 0 || self.advance(m.glyph) != 0.) { return; }
+        let mut chars = text.chars();
+        if !matches!(chars.next(), Some('א'..='ת')) { return; }
+        let mut order = [0u8; 32];
+        let Some(order) = order.get_mut(..marks.len()) else { return };
+        for (slot, ch) in order.iter_mut().zip(chars) {
+            *slot = hebrew_order(ch);
+        }
+        // Stable insertion sort with a fixed scratch bound, as in host shaping.
+        for i in 1..marks.len() {
+            let (head, tail) = order.split_at(i);
+            let key = tail.first().expect("at most 32 marks");
+            let at = head.partition_point(|v| v <= key);
+            order.get_mut(at..=i).expect("mark order").rotate_right(1);
+            marks.get_mut(at..=i).expect("mark range").rotate_right(1);
+        }
+        // Meteg or a below accent separates patah/qamats from sheva/hiriq.
+        if let Some(i) = order.windows(3).position(|w| matches!(w, [20 | 21, 22 | 23, 25 | 220])) {
+            marks.swap(i + 1, i + 2);
+        }
+        let mut base = letter;
+        let mut previous: Option<Placed> = None;
+        for mark in marks {
+            mark.x = letter.x;
+            mark.baseline = letter.baseline;
+            for (parent, stacked) in [(previous, true), (Some(base), false)] {
+                if let Some(parent) = parent
+                    && let Some((dx, dy)) = self.mark_offset(parent.glyph, mark.glyph, px, stacked, true) {
+                    mark.x = parent.x + dx;
+                    mark.baseline = parent.baseline + dy;
+                    break;
+                }
+            }
+            // Some fonts classify the shin dot as a base for later marks.
+            if self.face.tables().gdef.and_then(|t| t.glyph_class(GlyphId(mark.glyph))) == Some(ttf_parser::gdef::GlyphClass::Base) {
+                base = *mark;
+                previous = None;
+            } else {
+                previous = Some(*mark);
+            }
+        }
+        cluster.reverse();
     }
 
     /// How far a glyph's ink starts from the pen, in ems.
@@ -439,6 +492,21 @@ impl<'a> Face<'a> {
     /// True when the font changed with `weight`, as a variable font does.
     pub fn is_variable(&self) -> bool {
         self.face.is_variable()
+    }
+}
+
+// Modified combining classes used by the host for Hebrew positioning.
+fn hebrew_order(ch: char) -> u8 {
+    match ch {
+        '\u{5c1}' => 10, '\u{5c2}' => 11, '\u{5bc}' => 12, '\u{5bf}' => 13,
+        '\u{5b9}' | '\u{5ba}' => 14,
+        '\u{5b1}'..='\u{5b3}' => 15 + (ch as u32 - 0x5b1) as u8,
+        '\u{5b5}'..='\u{5b8}' => 18 + (ch as u32 - 0x5b5) as u8,
+        '\u{5c7}' => 21, '\u{5b0}' => 22, '\u{5b4}' => 23,
+        '\u{5bb}' => 24, '\u{5bd}' => 25,
+        '\u{591}' | '\u{596}' | '\u{59b}' | '\u{5a2}'..='\u{5a7}' | '\u{5aa}' | '\u{5c5}' => 220,
+        '\u{59a}' | '\u{5ad}' => 222, '\u{5ae}' => 228,
+        _ => 230,
     }
 }
 
@@ -824,7 +892,7 @@ fn plain_lines<'a>(
             // A missing stack anchor still allows attachment to the original base.
             for (parent, stacked) in [(mark, true), (base, false)] {
                 let Some(parent) = parent else { continue };
-                if let Some((dx, dy)) = source.mark_offset(parent.glyph, item.glyph, px, stacked) {
+                if let Some((dx, dy)) = source.mark_offset(parent.glyph, item.glyph, px, stacked, false) {
                     placed.x = parent.x + dx;
                     placed.baseline = parent.baseline + dy;
                     break;

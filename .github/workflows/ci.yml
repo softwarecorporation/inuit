@@ -52,8 +52,10 @@ jobs:
         timeout-minutes: 40
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 nasm xvfb xauth xdotool imagemagick sway grim mesa-vulkan-drivers libvulkan1
+          sudo apt-get install -y qemu-system-x86 nasm xvfb xauth xdotool imagemagick sway grim mesa-vulkan-drivers libvulkan1 fonts-dejavu-core
       - run: cargo check --workspace --all-targets --all-features -j 2
+      - if: runner.os == 'Linux'
+        run: cargo test -j 2 -p inuit-abi --test rtl_marks -- --ignored
       - run: cargo test --workspace -j 2 -- --show-output
         env:
           INUIT_GUEST_REQUIRED: ${{ runner.os == 'Linux' && '1' || '0' }}

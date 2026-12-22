@@ -752,7 +752,9 @@ links [reuse cell storage for shaping](docs/design/guest-cache.md) when
 the paragraph has no line limit.
 Space uses the first paragraph's direction for alignment and arrow keys.
 Single-line Hebrew fields keep numbers in reading order and move the caret
-with the selected glyphs. Mixed scripts still use source order. Space places zero-advance
+with the selected glyphs. They use the font's [Hebrew anchors](crates/inuit-abi/tests/rtl_marks.rs)
+for vowel points and dots, but do not substitute alternate letters or ligatures.
+Mixed scripts still use source order. Space places zero-advance
 marks using the font's mark-to-base and adjacent mark-to-mark anchors.
 If a subset lacks the accent but has `é`, Space draws `e` plus a combining
 acute as `é`. [Selection and inline colours](crates/inuit-abi/tests/cache.rs)

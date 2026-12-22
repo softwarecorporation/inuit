@@ -65,8 +65,7 @@ pub(super) fn place<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<
         let end = rest.len();
         let (prefix, part) = rest.split_at(start);
         rest = prefix;
-        // Only spaces omit ink in this alphabet. Keep every mark at its
-        // measured offset from its base; digits stay in source order.
+        // Only spaces omit ink in this alphabet. Digits stay in source order.
         let count = if ch == ' ' { 0 } else { part.chars().count() };
         let (before, ink) = source.split_at(source.len() - count);
         source = before;
@@ -76,10 +75,15 @@ pub(super) fn place<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<
             let gap = if end < text.len() { style.letter_spacing } else { 0. };
             let left = x;
             let cluster = if number { ink.get(i..=i).expect("one glyph per digit") } else { ink };
-            if let Some(base) = cluster.first() {
+            if let Some((base, marks)) = cluster.split_first() {
                 if !number { x += gap; }
+                let first = glyphs.len();
                 for &glyph in cluster {
                     glyphs.push(scratch, Placed { x: x + (glyph.x - base.x), ..glyph })?;
+                }
+                if !marks.is_empty() {
+                    let placed = glyphs.as_mut_slice().get_mut(first..).expect("placed cluster");
+                    face.position_hebrew(part, placed, style.font_size);
                 }
                 // Use nominal advances rather than applying Latin pair
                 // kerning to a number embedded in the RTL script.

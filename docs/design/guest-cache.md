@@ -95,6 +95,16 @@ Borrowing the previous frame still took 544 bytes. The flat guest's full
 `inuit_render` needed 633,442 bytes instead of 899,682. Only layout fits
 the test's 512 KiB budget.
 
+The [visual field pass](../../crates/inuit-layout/src/rtl.rs) positions Hebrew
+marks on a copy of each cluster. The logical glyphs stay in source order so
+inline colours and caret offsets still refer to the original text. The pass
+orders up to 32 zero-advance marks, prefers the font's `hebr` positioning
+tables and checks whether a dot itself serves as a base. Missing glyphs and
+longer clusters keep their original offsets. Fonts that substitute the base
+letter or join it to a point can still differ from the host. Run
+`cargo test -p inuit-abi --test rtl_marks -- --ignored` with `INUIT_RTL_FONT`
+set to the path of DejaVu Sans to compare glyph IDs, positions and widths.
+
 Multiline fields keep those cells. Layout rounds the caret down to a
 grapheme boundary before scrolling. For a nonempty selection or marked range,
 the scene rounds the start down and the end up. This covers the same letters
