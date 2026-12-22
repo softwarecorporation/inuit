@@ -32,14 +32,6 @@ fn layout-above(left: Int, right: Int) -> Int {
   return soft-above(left, right);
 }
 
-// The bits of the number of 32 bits nearest to the whole number `word`, as `as
-// f32` gives it in the Rust for a number that is not below zero. The whole
-// number is a value with 24 digits or more at the unit 1, so `soft-make` rounds
-// it and gives its digits a leading one.
-fn layout-whole(word: Int) -> Int {
-  return soft-make(0, word, 0);
-}
-
 // Reads a size the caller may have fixed. Writes the 32 bits of a number of
 // points to `out[0]` and gives 1 when the size is one.
 fn inuit-layout-fixed(kind: Int, bits: Int, out: Int) -> Int {
@@ -148,7 +140,10 @@ fn inuit-layout-gaps(count: Int) -> Int {
     return 0;
   }
   // The count as a number of 32 bits, less one.
-  return (f32_from_bits(layout-whole(count)) - f32_from_bits(0x3f800000)).to_bits();
+  // The number of children is a whole number that is not below zero, which
+  // `soft-make` turns into the bits of the nearest number of 32 bits, as `as
+  // f32` does in the Rust.
+  return (f32_from_bits(soft-make(0, count, 0)) - f32_from_bits(0x3f800000)).to_bits();
 }
 
 // Gives the clip of a node that cuts off its content, as `clipped` does in the

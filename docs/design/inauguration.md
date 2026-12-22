@@ -2041,9 +2041,10 @@ were counted, the manifest said 73. With `inaug/edge.in` in it too, the payload
 holds nineteen files and 180 functions, and is 1,468,936 bytes with 1,702
 fixups. With `inaug/number.in`, `inaug/shrink.in` and `inaug/spring.in` in it
 too, built on `de57573` with the work of this step, it holds twenty-two files
-and 198 functions, and is 1,557,648 bytes with 1,728 fixups. The objects of
-those three files use no vector register, so the payload keeps its rules with
-them. The payload has not been run in a guest.
+and 198 functions, and is 1,557,648 bytes with 1,728 fixups. Two helpers that
+nothing needed were removed since, and it holds 197 functions in 1,557,376
+bytes. The objects of those three files use no vector register, so the payload
+keeps its rules with them. The payload has not been run in a guest.
 
 **What it costs.** The painter draws through the Rust on a processor with
 numbers of 32 bits, so its time does not change: the `paint` stage of the
