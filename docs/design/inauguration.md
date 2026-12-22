@@ -1641,10 +1641,12 @@ computed before. [The stack](abi.md#stack) has the measures.
 
 **Continuous integration.** The workflow in `.github/workflows/ci.yml` installs
 the compiler before it builds, so that CI tests the path through Inauguration.
-The release `v0.9.322` of Inauguration has a binary for Linux on x86_64 and
-for macOS on ARM64. A host of another kind, and Windows, which has no binary
-and whose target the compiler has no static library for, builds with the Rust
-and says so.
+No release of Inauguration has a compiler of the generation the files need, so
+Linux on x86_64 and macOS on ARM64 build the compiler from the revision
+`60f62d6d` of its repository and keep the binary between runs. A host of
+another kind, and Windows, which has no binary and whose target the compiler
+has no static library for, builds with the Rust and says so. When a release
+has such a compiler, the step can download it instead.
 
 **For a program that builds Inuit from its source**, as Rover does. A machine
 without the compiler builds Inuit as before, with the Rust. A machine that has

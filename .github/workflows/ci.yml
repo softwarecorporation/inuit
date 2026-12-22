@@ -14,11 +14,14 @@ permissions:
 # without a device. Linux also builds the guest crates without an OS, and the
 # payload.
 #
-# Each host installs Inauguration's compiler 0.9.322 before it builds, so that
-# CI draws through the code written in Inauguration where it can. The release
-# has a binary for Linux on x86_64 and for macOS on ARM64. Another host builds
-# with the Rust alone and says so here; Windows is one, because the release
-# has no binary for it and the compiler has no static library for its target.
+# Each host installs Inauguration's compiler before it builds, so that CI
+# draws through the code written in Inauguration where the compiler can be
+# had. The files of inaug/ need a compiler of the generation that has the
+# type `f32`, and no release has one yet: the release `v0.9.322` builds
+# nothing of them. So a host builds the compiler from the revision `60f62d6d`
+# of its repository and keeps the binary between runs. A host of another kind,
+# and Windows, whose target the compiler has no static library for, builds
+# with the Rust alone and says so here.
 jobs:
   test:
     strategy:
@@ -28,27 +31,29 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
-      - name: Install Inauguration's compiler 0.9.322
+      - name: Keep Inauguration's compiler between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/in
+          key: inauguration-60f62d6d-${{ runner.os }}-${{ runner.arch }}
+      - name: Install Inauguration's compiler 60f62d6d
         shell: bash
+        timeout-minutes: 40
+        continue-on-error: true
         run: |
           case "$(uname -s)-$(uname -m)" in
-            Linux-x86_64) asset=in-linux-x86_64 ;;
-            Darwin-arm64) asset=in-macos-aarch64 ;;
+            Linux-x86_64 | Darwin-arm64) ;;
             *)
-              echo "Inauguration has no release binary for $(uname -s)-$(uname -m). This job builds Inuit with the Rust."
+              echo "Inauguration has no compiler for $(uname -s)-$(uname -m). This job builds Inuit with the Rust."
               exit 0
               ;;
           esac
-          release=https://github.com/softwarecorporation/inauguration/releases/download/v0.9.322
-          mkdir -p "$HOME/.cargo/bin" "$RUNNER_TEMP/inauguration"
-          for file in "$asset.tar.gz" "$asset.tar.gz.sha256"; do
-            curl -fsSL "$release/$file" -o "$RUNNER_TEMP/inauguration/$file"
-          done
-          expected=$(cut -d ' ' -f 1 "$RUNNER_TEMP/inauguration/$asset.tar.gz.sha256")
-          echo "$expected  $RUNNER_TEMP/inauguration/$asset.tar.gz" | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/inauguration/$asset.tar.gz" -C "$RUNNER_TEMP/inauguration"
-          cp "$RUNNER_TEMP/inauguration/in" "$HOME/.cargo/bin/in"
-          echo "This job builds Inuit with $("$HOME/.cargo/bin/in" --version): the build of inuit-inaug links the code written in Inauguration."
+          if [ -x "$HOME/.cargo/bin/in" ]; then
+            echo "The compiler is kept from an earlier run."
+            exit 0
+          fi
+          cargo install --locked --git https://github.com/softwarecorporation/inauguration --rev 60f62d6d inauguration
+          echo "This job builds Inuit with $(in --version) from the revision 60f62d6d of Inauguration: the build of inuit-inaug links the code written in Inauguration."
       - run: cargo check --workspace --all-targets --all-features -j 2
       - run: cargo test --workspace -j 2 -- --show-output
       - if: runner.os == 'Linux'
