@@ -32,21 +32,17 @@ fn spring-round(value: Float) -> Int {
   }
   let power = spring-power(bits) - 1023;
   if power > 31 {
-    return 4294967295;
+    return 0xffffffff;
   }
-  let digits = (bits & 4503599627370495) | 4503599627370496;
+  let digits = (bits & 0xfffffffffffff) | (1 << 52);
   return digits >> (52 - power);
 }
 
-// The whole number `part`, which is below 2^52, as a number of 64 bits,
-// exactly. Its bits are laid under the leading one of one, which makes one and
-// `part` times 2^-52. Both are exact. One is taken away, which is exact too,
-// and the unit of 52 places of two multiplies what is left. `inaug/data/number.in`
-// makes the same conversion under its own name, since a library cannot share
-// a function with another library.
+// At 2^52 consecutive floats are one unit apart. Every part fits in 32 bits,
+// so adding it to the bits advances by exactly that many units.
 fn spring-part(part: Int) -> Float {
-  let under = f64_from_bits(0x3ff0000000000000 + part) - f64_from_bits(0x3ff0000000000000);
-  return under * f64_from_bits(0x4330000000000000);
+  let base = 4503599627370496.0;
+  return f64_from_bits(base.to_bits() + part) - base;
 }
 
 // The square root of a number of zero or more, as `sqrt` does in the Rust:

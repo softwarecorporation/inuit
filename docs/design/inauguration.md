@@ -2007,9 +2007,10 @@ which is what `as` does in the Rust.
 The language has no other way to make a number of a whole number. `f64_from_word`,
 `f64_from_int`, `to_f64` and `to_float` are unresolved symbols, `word as Float`
 is an unresolved identifier, and `word * 1.0` is refused. So the word is cut in
-halves of 32 bits. Each half is made a number exactly, by laying its bits under
-the leading one of one, and the upper half is multiplied by 2^32, which is
-exact too. The sum of the two is rounded once, to the nearest and, halfway
+halves of 32 bits. At 2^52 consecutive `Float` values differ by one. Placing
+each half in the low bits of that value and subtracting 2^52 recovers the
+half exactly. Multiplying the upper half by 2^32 is also exact. The sum of
+the two is rounded once, to the nearest and, halfway
 between two, to the one whose last bit is 0. A shift of a word of 64 bits moves
 its sign down, as it does in the Rust for a number with a sign, so the upper
 half is masked first. Without the mask, `2^63` became `-2^62`.
@@ -2109,8 +2110,8 @@ being one operation as it is in the Rust. Every number comes and goes as the
 
 `spring-round` rounds the exponent for decay and the quadrant for sine and
 cosine. Both fit the same unsigned 32-bit conversion: decay returns zero at
-708, so its largest rounded exponent is 1,021. `spring-part` converts the
-result back to `Float` exactly because it is below 2^52. The spring equations
+708, so its largest rounded exponent is 1,021. `spring-part` uses the same
+2^52 bias as the JSON reader to convert the result back to `Float`. The spring equations
 use decimal literals. The C boundary still passes each `Float` as integer bits.
 
 The first `inuit-spring-value` wrote the sine and the cosine into the fifth and

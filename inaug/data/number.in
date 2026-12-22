@@ -17,25 +17,19 @@
 // its own name. `inaug/data/float.in` makes it with whole numbers alone for a target
 // that has no instruction for a number of 64 bits.
 
-// The whole number `part`, which is below 2^52, as a number of 64 bits, exactly.
-// Its bits are laid under the leading one of one, which makes one and `part`
-// times 2^-52. Both are exact. One is taken away, which is exact too, and the
-// unit of 52 places of two multiplies what is left.
-fn number-part(part: Int) -> Float {
-  let under = f64_from_bits(0x3ff0000000000000 + part) - f64_from_bits(0x3ff0000000000000);
-  return under * f64_from_bits(0x4330000000000000);
-}
-
 // The bits of the number of 64 bits nearest to the whole number `word`, as `as`
 // does in the Rust when it makes a number of a whole number. The word is cut in
 // halves of 32 bits. Each half is made a number exactly, and the upper half is
 // multiplied by 2^32, which is exact. The sum of the two is rounded once, to
 // the nearest and, halfway between two, to the one whose last bit is 0. The
 // upper half is masked, since a shift moves the sign of a word down.
+// At 2^52 the spacing is one, so placing a half in the low bits adds
+// exactly that integer. Subtracting the bias recovers it without rounding.
 fn inuit-number-of-word(word: Int) -> Int {
-  let upper = (word >> 32) & 0xffffffff;
-  let high = number-part(upper) * f64_from_bits(0x41f0000000000000);
-  return (high + number-part(word & 0xffffffff)).to_bits();
+  let bias: Float = 4503599627370496.0;
+  let upper: Float = f64_from_bits(bias.to_bits() | ((word >> 32) & 0xffffffff)) - bias;
+  let lower: Float = f64_from_bits(bias.to_bits() | (word & 0xffffffff)) - bias;
+  return (upper * 4294967296.0 + lower).to_bits();
 }
 
 // Gives in `out[0]` the bits of the number that `mantissa` times ten to the
