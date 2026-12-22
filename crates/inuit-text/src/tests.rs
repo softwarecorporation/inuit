@@ -1,0 +1,223 @@
+use super::*;
+use inuit_core::scratch::Scratch;
+
+const FONT: &[u8] = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+
+fn font() -> Face<'static> {
+    Face::new(FONT, 0, 400).unwrap()
+}
+
+#[test]
+fn a_font_without_an_ellipsis_reserves_three_dots() {
+    let original = font();
+    let dot = original.glyph('.');
+    let mut bytes = FONT.to_vec();
+    let cmap = original.face.raw_face().table_records.into_iter()
+        .find(|r| r.tag == ttf_parser::Tag::from_bytes(b"cmap")).unwrap();
+    // A format 6 Unicode map with only the period from the original face.
+    let table = &mut bytes[cmap.offset as usize..];
+    for (out, value) in table.chunks_exact_mut(2).zip([0, 1, 3, 1, 0, 12, 6, 12, 0, 46, 1, dot]) {
+        out.copy_from_slice(&value.to_be_bytes());
+    }
+    let face = Face::new(&bytes, 0, 400).unwrap();
+    assert_eq!((face.glyph('…'), face.glyph('.')), (0, dot));
+    let mut buffer = [0; 4096];
+    let mut scratch = Scratch::new(&mut buffer);
+    let dots = layout(&face, "...", 16., f32::INFINITY, &mut scratch).unwrap();
+    let style = Style { line_clamp: 1, font_size: 16., ..Style::plain_text(1.) };
+    let cut = layout_styled(&face, &[], "\n.", &style, dots.width, &mut scratch).unwrap();
+    assert_eq!(cut.lines, 1);
+    assert_eq!(cut.glyphs, dots.glyphs);
+    assert!((cut.width - dots.width).abs() < 0.01);
+}
+
+#[test]
+fn metrics_come_from_the_font() {
+    let face = font();
+    assert!(face.glyph('A') > 0 && face.glyph('\u{1}') == 0);
+    let advance = face.advance(face.glyph('A'));
+    assert!((advance - 0.728).abs() < 0.001, "{advance}");
+    assert!((face.ascent() - 0.970).abs() < 0.001);
+    assert!((face.descent() + 0.250).abs() < 0.001);
+    assert!((face.line_height() - 1.220).abs() < 0.001);
+}
+
+#[test]
+fn text_keeps_to_its_width_and_breaks_inside_a_long_word() {
+    let face = font();
+    let mut buffer = [0u8; 8192];
+    let mut scratch = Scratch::new(&mut buffer);
+    let one = layout(&face, "aaa bbb", 20.0, f32::INFINITY, &mut scratch).unwrap();
+    assert_eq!((one.lines, one.glyphs.len()), (1, 6));
+    let two = layout(&face, "aaa bbb", 20.0, one.width - 1.0, &mut scratch).unwrap();
+    assert_eq!(two.lines, 2);
+    assert!(two.glyphs.iter().take(3).all(|g| g.baseline < 20.0));
+    assert!(two.glyphs.iter().skip(3).all(|g| g.baseline > 20.0));
+    let long = layout(&face, "aaaaaaaaaaaaaaaaaaaa", 20.0, 60.0, &mut scratch).unwrap();
+    assert!(long.width <= 60.0 + 14.0, "{}", long.width);
+    assert_eq!(long.lines, 4);
+}
+
+#[test]
+fn a_word_that_moves_to_the_next_line_leaves_the_width_of_the_line_it_left() {
+    let face = font();
+    let mut buffer = [0u8; 8192];
+    let mut scratch = Scratch::new(&mut buffer);
+    // Two words with two spaces between them. The last one is wider than
+    // the room left on the first line, so it moves to the second.
+    let whole = layout(&face, "aaaa  bb", 20.0, f32::INFINITY, &mut scratch).unwrap();
+    let wrapped = layout(&face, "aaaa  bb", 20.0, whole.width - 1.0, &mut scratch).unwrap();
+    let first = layout(&face, "aaaa", 20.0, f32::INFINITY, &mut scratch).unwrap();
+    assert_eq!(wrapped.lines, 2);
+    assert!((wrapped.width - first.width).abs() < 0.001, "{}", wrapped.width);
+}
+
+#[test]
+fn a_space_moves_the_pen_by_the_width_of_the_space_glyph() {
+    let face = font();
+    let mut buffer = [0u8; 8192];
+    let mut scratch = Scratch::new(&mut buffer);
+    // In Instrument Sans a space is 200 units of a thousand.
+    let space = layout(&face, "n n", 100.0, f32::INFINITY, &mut scratch).unwrap().width
+        - 2.0 * layout(&face, "n", 100.0, f32::INFINITY, &mut scratch).unwrap().width;
+    assert!((space - 20.0).abs() < 0.01, "a space moves {space}");
+}
+
+#[test]
+fn a_long_word_breaks_after_its_marks() {
+    let face = font();
+    let mut buffer = [0u8; 8192];
+    let mut scratch = Scratch::new(&mut buffer);
+    // The line is 700 wide. The text is broken after its second quote, so
+    // the identifier, with the quote that closes it, starts a line of its own.
+    let laid = layout(&face, "\"id\":\"abcdefghij\"", 100.0, 700.0, &mut scratch).unwrap();
+    let second: Vec<f32> = laid.glyphs.iter().filter(|g| g.baseline > 100.0).map(|g| g.x).collect();
+    assert_eq!(laid.lines, 2, "{:?}", laid.glyphs);
+    assert_eq!(second.first(), Some(&0.0));
+    assert_eq!(second.len(), 11, "{second:?}");
+}
+
+#[test]
+fn a_glyph_has_ink_inside_its_box_and_none_outside() {
+    let face = font();
+    let mut buffer = [0u8; 16 * 1024];
+    let mut scratch = Scratch::new(&mut buffer);
+    let outline = raster::outline(&face, face.glyph('A'), 40.0, &mut scratch).unwrap();
+    let mask = raster::rasterize(&outline, &mut scratch).unwrap();
+    assert!(mask.width > 20 && mask.height > 25, "{} by {}", mask.width, mask.height);
+    let ink: u32 = mask.pixels.iter().map(|p| u32::from(*p)).sum();
+    assert!(ink > 45_000 && ink < 80_000, "ink {ink}");
+    // The top-left pixel of an A is outside the glyph.
+    assert_eq!(mask.pixels[0], 0);
+}
+
+#[test]
+fn an_outline_reports_the_room_its_segments_needed() {
+    let face = font();
+    for held in [0, 4096] {
+        // The outline starts with room for 32 segments, which does not
+        // hold an O. Its 33rd segment needs a block of 64, after whatever
+        // the arena held before the outline.
+        let mut buffer = [0u8; 4096 + 512 + 600];
+        let mut scratch = Scratch::new(&mut buffer[..held + 512 + 600]);
+        scratch.alloc(held, 1).unwrap();
+        let error = raster::outline(&face, face.glyph('O'), 40.0, &mut scratch).unwrap_err();
+        assert_eq!(error.needed, held + (32 + 64) * core::mem::size_of::<raster::Segment>(), "{held} bytes were held before the outline");
+    }
+}
+
+#[test]
+#[cfg(feature = "atlas")]
+fn an_atlas_keeps_each_mask_once() {
+    let face = font();
+    let mut buffer = [0u8; 16 * 1024];
+    let mut scratch = Scratch::new(&mut buffer);
+    let mut atlas = atlas::Atlas::new(FONT, 0, 128);
+    let first = atlas.mask(face.glyph('A'), 20.0, 400, Family::Sans, &mut scratch).unwrap();
+    let again = atlas.mask(face.glyph('A'), 20.0, 400, Family::Sans, &mut scratch).unwrap();
+    assert_eq!(first, again);
+}
+
+#[test]
+fn a_remembered_pair_keeps_its_place_until_its_set_is_full() {
+    let remembered = Remembered::new();
+    // Five pairs whose numbers fall in one set, and one in another set.
+    let set = Remembered::set(1);
+    let keys: Vec<u32> = (1u32..).filter(|key| Remembered::set(*key) == set).take(WAYS + 1).collect();
+    let elsewhere = (1u32..).find(|key| Remembered::set(*key) != set).unwrap();
+    for (at, key) in keys.iter().enumerate() {
+        remembered.keep(*key, at as i32);
+    }
+    remembered.keep(elsewhere, 99);
+    // The set holds four pairs. The fifth took the place of the first.
+    assert_eq!(remembered.get(keys[0]), None);
+    for (at, key) in keys[1..].iter().enumerate() {
+        assert_eq!(remembered.get(*key), Some(at as i32 + 1));
+    }
+    // A pair in another set is left alone, and a pair never kept is not found.
+    assert_eq!(remembered.get(elsewhere), Some(99));
+    let absent = (1u32..).find(|key| !keys.contains(key) && *key != elsewhere).unwrap();
+    assert_eq!(remembered.get(absent), None);
+}
+
+#[test]
+fn a_face_can_be_read_from_several_threads() {
+    // A host may keep a face and lend it to another thread, as it could
+    // before a face remembered the pairs it had read.
+    fn shared<T: Sync>() {}
+    shared::<Face<'_>>();
+    fn moved<T: Send>() {}
+    moved::<Face<'_>>();
+}
+
+#[test]
+fn the_pen_before_a_glyph_is_where_that_glyph_starts() {
+    let face = font();
+    let mut buffer = [0u8; 8192];
+    let mut scratch = Scratch::new(&mut buffer);
+    let (a, v) = (layout(&face, "A", 100.0, f32::INFINITY, &mut scratch).unwrap().width, layout(&face, "AV", 100.0, f32::INFINITY, &mut scratch).unwrap());
+    // V is kerned towards A, so its glyph does not start one A after the left.
+    assert!(v.glyphs[1].x < a - 1.0, "V starts at {}, A alone is {a}", v.glyphs[1].x);
+    assert_eq!(v.pen_before("AV", 1), Some(v.glyphs[1].x));
+    assert_eq!(v.pen_before("AV", 0), Some(0.0));
+    assert_eq!(v.pen_before("AV", 2), None, "the end of the text has no glyph");
+    let spaced = layout(&face, "A V", 100.0, f32::INFINITY, &mut scratch).unwrap();
+    assert_eq!(spaced.pen_before("A V", 1), None, "a space has no glyph");
+    assert_eq!(spaced.pen_before("A V", 2), Some(spaced.glyphs[1].x), "the glyph after the space");
+}
+
+#[test]
+fn a_text_measured_again_at_its_own_width_keeps_its_line() {
+    let face = font();
+    let mut buffer = [0u8; 8192];
+    let mut scratch = Scratch::new(&mut buffer);
+    // The layout engine sizes a text to its width and measures it again at
+    // that width. With padding around the text, the room comes back a
+    // rounding step smaller than the text, and the last letter must not
+    // move to a new line for that.
+    let whole = layout(&face, "Open the box", 20.0, f32::INFINITY, &mut scratch).unwrap();
+    let a_step_smaller = f32::from_bits(whole.width.to_bits() - 1);
+    let again = layout(&face, "Open the box", 20.0, a_step_smaller, &mut scratch).unwrap();
+    assert_eq!(again.lines, 1, "{}", again.width);
+    // A line that is really too narrow still breaks, at its last space.
+    let narrow = layout(&face, "Open the box", 20.0, whole.width - 2.0, &mut scratch).unwrap();
+    assert_eq!(narrow.lines, 2);
+}
+
+#[test]
+fn the_widest_word_is_named_and_a_word_breaks_only_when_longer_than_a_line() {
+    let face = font();
+    let mut buffer = [0u8; 8192];
+    let mut scratch = Scratch::new(&mut buffer);
+    let text = layout(&face, "aaa bbbbb", 20.0, f32::INFINITY, &mut scratch).unwrap();
+    let word = layout(&face, "bbbbb", 20.0, f32::INFINITY, &mut scratch).unwrap();
+    assert!((text.min_width - word.width).abs() < 0.001, "{}", text.min_width);
+    // A word that fits in a line is kept whole, however little room is
+    // left for it beside the word before: it moves to the next line.
+    let moved = layout(&face, "aaa bbbbb", 20.0, text.min_width + 1.0, &mut scratch).unwrap();
+    assert_eq!(moved.lines, 2);
+    assert!((moved.width - text.min_width).abs() < 0.001, "{}", moved.width);
+    // A word longer than a line is broken, and is the one run not kept.
+    let broken = layout(&face, "aaaaaaaaaaaaaaaaaaaa", 20.0, 60.0, &mut scratch).unwrap();
+    assert!(broken.lines > 1 && broken.min_width > 60.0, "{} {}", broken.lines, broken.min_width);
+}
