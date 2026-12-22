@@ -258,19 +258,21 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
 
 // A single line already has every ink pen, including kerning and tracking.
 // Recover only the blanks missing from the glyph cache and the final advance.
-fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let style = &node.style;
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
     let px = style.font_size;
     let space = face.glyph(' ');
     let f = face.glyph('f');
-    let mut cells = ScratchVec::with_capacity(scratch, node.text.len())?;
+    let mixed = !node.text.is_ascii();
+    let count = if mixed { node.text.chars().count() } else { node.text.len() };
+    let mut cells = ScratchVec::with_capacity(scratch, count)?;
     let mut glyphs = laid.glyphs.iter().peekable();
-    let mut bytes = node.text.bytes().enumerate().peekable();
+    let mut chars = node.text.char_indices().peekable();
     let mut left = 0.;
-    while let Some((start, ch)) = bytes.next() {
-        let glyph = if matches!(ch, b' ' | b'\t') { space } else {
+    while let Some((start, ch)) = chars.next() {
+        let glyph = if matches!(ch, ' ' | '\t') { space } else {
             // A font can substitute f itself for a pair. Only GSUB replay
             // can recover the missing boundary in that case.
             let Some(ink) = glyphs.next() else {
@@ -278,15 +280,15 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout
             };
             ink.glyph
         };
-        let pair = ch == b'f' && glyph != f && bytes.next_if(|&(_, b)| matches!(b, b'f' | b'i' | b'l')).is_some();
-        let right = if bytes.peek().is_some_and(|&(_, b)| !matches!(b, b' ' | b'\t')) && let Some(next) = glyphs.peek() {
+        let pair = ch == 'f' && glyph != f && chars.next_if(|&(_, c)| matches!(c, 'f' | 'i' | 'l')).is_some();
+        let right = if chars.peek().is_some_and(|&(_, c)| !matches!(c, ' ' | '\t')) && let Some(next) = glyphs.peek() {
             next.x
         } else {
-            let mut advance = face.advance(glyph) * if ch == b'\t' { 4. } else { 1. } * px;
-            if bytes.peek().is_some() && glyph != 0 && space != 0 { advance += face.kerning(glyph, space) * px; }
-            left + advance + if bytes.peek().is_some() { style.letter_spacing } else { 0. }
+            let mut advance = face.advance(glyph) * if ch == '\t' { 4. } else { 1. } * px;
+            if chars.peek().is_some() && glyph != 0 && space != 0 { advance += face.kerning(glyph, space) * px; }
+            left + advance + if chars.peek().is_some() { style.letter_spacing } else { 0. }
         };
-        let cell = Cell { start, end: start + 1, top: 0., bottom: laid.height, left, right,
+        let cell = Cell { start, end: start + ch.len_utf8(), top: 0., bottom: laid.height, left, right,
             level: 0, span: 0, glyph_end: laid.glyphs.len() - glyphs.len() };
         if pair {
             let middle = left + (right - left) * 0.5;
@@ -297,6 +299,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout
         }
         left = right;
     }
+    if mixed { rtl::reorder(node, laid, cells.as_mut_slice(), scratch)?; }
     Ok(cells.into_slice())
 }
 
@@ -338,7 +341,7 @@ fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLa
 
 fn mixed_line(text: &str, cells: &[Cell]) -> bool {
     !text.is_ascii() && cells.first().zip(cells.last()).is_some_and(|(a, b)| {
-        a.top == b.top && a.level != b.level && rtl::mixed(text, a.level == 2).is_some()
+        a.top == b.top && cells.iter().any(|c| c.level != a.level) && rtl::mixed(text)
     })
 }
 
@@ -1098,10 +1101,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let rtl = (align != 1 || node.kind == Kind::Input) && inuit_text::starts_right(node.text);
         let single = node.kind == Kind::Input && !node.multiline && node.inline.is_empty()
             && !node.text.is_ascii() && self.text.plain_face().is_some();
-        let mixed = if single && style.line_clamp == 0 {
-            rtl::mixed(node.text, rtl)
-        } else { None };
-        let plain_rtl = single && (rtl || mixed.is_some());
+        let mixed = single && style.line_clamp == 0 && rtl::mixed(node.text);
+        let plain_rtl = single && (rtl || mixed);
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
             if !self.measuring {
@@ -1161,8 +1162,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     Some(saved) => saved.plain_cells,
                     None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
                 }
-            } else if let Some(run) = mixed {
-                run.place(face, node, &mut laid, scratch)?
+            } else if mixed {
+                field_ink(face, node, &mut laid, scratch)?
             } else if let Some(cell_count) = rtl::simple_cells(node.text, laid.glyphs.len()) {
                 rtl::place(face, node, &mut laid, cell_count, scratch)?
             } else { &[] }
@@ -1214,7 +1215,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     && !(non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) => visual,
                 Some(face) if pairs && !node.inline.is_empty() => inline_ink(face, node, &laid, scratch)?,
                 Some(face) if pairs && !node.multiline && style.line_clamp == 0
-                    && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~')) => field_ink(face, node, &laid, scratch)?,
+                    && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~')) => field_ink(face, node, &mut laid, scratch)?,
                 Some(face) => inuit_text::plain_cells(face, node.text, &style, room, scratch)?,
                 None => plain_field(self.text, &node, &laid, scratch)?,
             }

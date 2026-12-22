@@ -4,64 +4,51 @@
 use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, tree::Node};
 use inuit_text::{Cell, Face, Placed, TextLayout};
 
-// With one word of each script, the space takes the paragraph level.
-// Both orders put Latin on the left and Hebrew on the right.
-pub(super) struct Mixed<'a> {
-    latin: &'a str,
-    hebrew: &'a str,
-    rtl: bool,
-}
-
-pub(super) fn mixed(text: &str, rtl: bool) -> Option<Mixed<'_>> {
-    let (first, second) = text.split_once(' ')?;
-    let (latin, hebrew) = if rtl { (second, first) } else { (first, second) };
-    (!latin.is_empty() && !hebrew.is_empty() && latin.bytes().all(|b| b.is_ascii_alphabetic())
-        && hebrew.chars().all(|c| matches!(c, 'א'..='ת'))).then_some(Mixed { latin, hebrew, rtl })
-}
-
-impl Mixed<'_> {
-    pub(super) fn place<'a>(&self, face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-        let style = &node.style;
-        let styled = face.varied(style.font_weight, style.axes);
-        let face = styled.as_ref().unwrap_or(face);
-        let n = self.hebrew.chars().count();
-        let glyphs = scratch.put_slice_mut(laid.glyphs)?;
-        if self.rtl { glyphs.rotate_left(n); }
-        let (latin, hebrew) = glyphs.split_at_mut(glyphs.len() - n);
-        hebrew.reverse();
-        let origin = latin.first().map_or(0., |g| g.x);
-        for g in latin.iter_mut() { g.x -= origin; }
-        let mut cells = ScratchVec::with_capacity(scratch, self.latin.len() + 1 + n)?;
-        let offset = if self.rtl { self.hebrew.len() + 1 } else { 0 };
-        let mut x = 0.;
-        // The tracking gap belongs to the preceding cluster, even when
-        // its two caret cells divide a ligature at the end of the word.
-        let latin_text = if self.rtl { self.latin } else { node.text.split_at(self.latin.len() + 1).0 };
-        for &c in inuit_text::plain_cells(face, latin_text, style, f32::INFINITY, scratch)?.iter().take(self.latin.len()) {
-            x = c.right;
-            cells.push(scratch, Cell { start: offset + c.start, end: offset + c.end,
-                level: if self.rtl { 2 } else { 0 }, ..c })?;
-        }
-        let space = if self.rtl { self.hebrew.len() } else { self.latin.len() };
-        let right = x + face.advance(face.glyph(' ')) * style.font_size + style.letter_spacing;
-        cells.push(scratch, Cell { start: space, end: space + 1, left: x, right, level: self.rtl as u8,
-            top: 0., bottom: laid.height, glyph_end: latin.len(), span: 0 })?;
-        x = right;
-        let offset = if self.rtl { 0 } else { space + 1 };
-        for (i, ((at, ch), g)) in self.hebrew.char_indices().rev().zip(hebrew).enumerate() {
-            let start = offset + at;
-            let end = start + ch.len_utf8();
-            let left = x;
-            if end < node.text.len() { x += style.letter_spacing; }
-            g.x = x;
-            x += face.advance(g.glyph) * style.font_size;
-            cells.push(scratch, Cell { start, end, left, right: x, level: 1, top: 0., bottom: laid.height,
-                glyph_end: latin.len() + i + 1, span: 0 })?;
-        }
-        laid.glyphs = glyphs;
-        laid.width = x;
-        Ok(cells.into_slice())
+pub(super) fn mixed(text: &str) -> bool {
+    let (mut latin, mut hebrew) = (false, false);
+    for word in text.split(' ') {
+        if word.is_empty() { return false; }
+        if word.bytes().all(|b| b.is_ascii_alphabetic()) { latin = true; }
+        else if word.chars().all(|c| matches!(c, 'א'..='ת')) { hebrew = true; }
+        else { return false; }
     }
+    latin && hebrew
+}
+
+pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], scratch: &mut Scratch<'a>) -> Result<(), Full> {
+    let text = node.text.as_bytes();
+    let base = u8::from(!text[0].is_ascii());
+    for c in cells.iter_mut() {
+        // Spaces between words of the same script stay inside that run.
+        c.level = if text[c.start] == b' ' && text[c.start - 1].is_ascii() != text[c.end].is_ascii() { base }
+            else if !text[c.start].is_ascii() || (text[c.start] == b' ' && !text[c.end].is_ascii()) { 1 }
+            else { 2 * base };
+    }
+    for run in cells.chunk_by_mut(|a, b| a.level == b.level) {
+        if run[0].level != base { run.reverse(); }
+    }
+    if base == 1 { cells.reverse(); }
+
+    let mut ink = ScratchVec::with_capacity(scratch, laid.glyphs.len())?;
+    let mut previous = 0;
+    let mut x = 0.;
+    for c in cells {
+        let width = c.right - c.left;
+        // Both halves of a Latin ligature refer to the same source glyph.
+        if text[c.start] != b' ' && previous != c.glyph_end {
+            let mut glyph = laid.glyphs[c.glyph_end - 1];
+            glyph.x = x;
+            if c.level == 1 && c.end < text.len() { glyph.x += node.style.letter_spacing; }
+            ink.push(scratch, glyph)?;
+            previous = c.glyph_end;
+        }
+        c.glyph_end = ink.len();
+        c.left = x;
+        x += width;
+        c.right = x;
+    }
+    laid.glyphs = ink.into_slice();
+    Ok(())
 }
 
 // Hebrew needs no joining. Also allow an isolated RTL letter, but leave

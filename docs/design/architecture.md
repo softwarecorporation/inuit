@@ -1176,7 +1176,11 @@ with sorted keys and a new `id` for each change.
   unmarked Hebrew letters, ASCII letters and spaces with or without pairs.
   The guest moves the ink and focus underlines together, keeping span colours
   in source order. Wrapped and truncated mixed labels still lack this visual
-  ordering. Pair kerning prefers the Latin script before the default
+  ordering. For single-line fields with unmarked Hebrew and ASCII words
+  separated by single spaces, the guest reorders the existing caret cells
+  by run. A space between unlike scripts follows the paragraph direction.
+  Each cell keeps its source byte range for clicks and selections, including
+  the two halves of a Latin ligature. Pair kerning prefers the Latin script before the default
   script and stops at span boundaries. Guest snapshots keep each span end
   in four bytes so moving a boundary through `AV` reshapes the pair while
   changing focus alone reuses its positions. Letter spacing ends before the

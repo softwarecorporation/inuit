@@ -764,6 +764,8 @@ Space uses the first paragraph's direction for alignment and arrow keys.
 Single-line Hebrew fields keep numbers in reading order and move the caret
 with the selected glyphs. They use the font's [Hebrew anchors](crates/inuit-abi/tests/rtl_marks.rs)
 for vowel points and dots, but do not substitute alternate letters or ligatures.
+[Single-line fields](crates/inuit-abi/tests/field.rs) can also mix unmarked
+Hebrew words and ASCII words separated by a single space, as in `A א B`.
 Single-line inline labels can mix unmarked Hebrew letters, ASCII letters
 and spaces. Wrapped and truncated labels keep source order. Space places zero-advance
 marks using the font's mark-to-base and adjacent mark-to-mark anchors.
