@@ -306,6 +306,7 @@ dependencies = [
  "inuit-crepus",
  "inuit-gpu",
  "inuit-image",
+ "inuit-inaug",
  "inuit-layout",
  "inuit-scene",
  "inuit-soft",
