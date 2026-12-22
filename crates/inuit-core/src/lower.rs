@@ -1103,11 +1103,20 @@ impl<'a> Lower<'a, '_> {
             } else if let Some((left, right)) = term.split_once("!=") {
                 result &= operand(left)? != operand(right)?;
                 self.direct = false;
-            } else if let Some((left, right)) = term.split_once('>') {
+            } else if let Some(index) = term.find(['<', '>']) {
+                let (left, comparison) = term.split_at(index);
+                let width = if comparison.as_bytes().get(1) == Some(&b'=') { 2 } else { 1 };
+                let (operator, right) = comparison.split_at(width);
                 let (Json::Num(a), Json::Num(b)) = (operand(left)?, operand(right)?) else {
                     return Err(unsupported_expression(at, condition));
                 };
-                result &= a > b;
+                result &= match operator {
+                    "<" => a < b,
+                    "<=" => a <= b,
+                    ">" => a > b,
+                    ">=" => a >= b,
+                    _ => return Err(unsupported_expression(at, condition)),
+                };
             } else {
                 let name = term.strip_prefix('!').unwrap_or(term);
                 let truth = match operand(name)? {
@@ -2800,6 +2809,23 @@ mod tests {
     }
 
     #[test]
+    fn numeric_conditions_respect_endpoints() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"forEach","bind":"rows","itemName":"row","itemBody":[
+                {"kind":"if","condition":"row.count >= 2 && row.count <= limit","thenChildren":[
+                    {"kind":"text","bind":"row.name"}]},
+                {"kind":"if","condition":"2 < row.count && limit > row.count","thenChildren":[
+                    {"kind":"text","content":"inside"}]}
+            ]}
+        ]}"#;
+        let data = r#"{"limit":4,"rows":[{"count":1,"name":"low"},{"count":2,"name":"first"},
+            {"count":2.5,"name":"middle"},{"count":4,"name":"last"},{"count":5,"name":"high"}]}"#;
+        let screen = read(ir, data, 1.0);
+        let labels: Vec<_> = screen.nodes.iter().skip(1).map(|node| node.text).collect();
+        assert_eq!(labels, ["first", "middle", "inside", "last"]);
+    }
+
+    #[test]
     fn an_empty_list_is_distinct_from_a_missing_list() {
         let ir = r#"{"version":7,"root":[{"kind":"if","condition":"!waiting && data.rows.is_empty() && !data.check",
             "thenChildren":[{"kind":"text","content":"empty"}]}]}"#;
@@ -2811,7 +2837,8 @@ mod tests {
 
     #[test]
     fn refused_calls_keep_the_node_and_whole_condition() {
-        for condition in ["!line.unknown()", "line.is_empty(1)", "off && missing.bad()", "count.is_empty()"] {
+        for condition in ["!line.unknown()", "line.is_empty(1)", "off && missing.bad()", "count.is_empty()",
+                          "count <= missing", "count < 1 < 2", "count >=", "off && count <> 2"] {
             let ir = format!(r#"{{"version":7,"root":[{{"kind":"text"}},{{"kind":"if","condition":"{condition}"}}]}}"#);
             let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
             assert_eq!(result, Err(unsupported_expression(2, condition)));

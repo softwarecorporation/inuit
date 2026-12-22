@@ -33,7 +33,9 @@ Inuit is a hardware-accelerated renderer for every platform, driven by `.inui` f
   with Crepus before sending View IR. Call it again when the data changes.
   This reader accepts text and containers with static classes. It refuses
   controls, handlers, bindings and includes. The live reader keeps bindings
-  and does not evaluate `let` or `match`.
+  and evaluates numeric `<`, `<=`, `>` and `>=` comparisons in the current
+  row, for example `if {row.count >= 2 && row.count <= limit}`. It accepts
+  numeric paths and unsigned integer literals. It does not evaluate `let` or `match`.
 - **A renderer of its own.** Inuit draws the screen itself on every platform:
   Linux, macOS, Windows, iOS, Android and embedded devices. Metal and Vulkan
   do the drawing where they exist, through the lowest layer each system offers.
