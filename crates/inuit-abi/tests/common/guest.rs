@@ -160,13 +160,34 @@ fn harness(dir: &Path, guest: &Path) -> Result<Runtime, &'static str> {
         {
             return Err("no QEMU or x86_64 runtime");
         }
-        build(
-            dir,
-            Command::new(clang)
-                .args(["-arch", "x86_64", "-O1"])
-                .arg(guest.join("harness.c"))
-                .args(["-o", "harness"]),
-        );
+        // The system headers come from the SDK that xcrun names, whatever the
+        // shell of the machine points at.
+        let developer = env::var_os("DEVELOPER_DIR")
+            .unwrap_or_else(|| "/Applications/Xcode.app/Contents/Developer".into());
+        let mut command = Command::new(clang);
+        command.args(["-arch", "x86_64", "-O1"]);
+        if let Some(xcrun) = find("xcrun") {
+            let (status, path, _) = run(
+                dir,
+                Command::new(xcrun)
+                    .env("DEVELOPER_DIR", developer)
+                    .args(["--sdk", "macosx", "--show-sdk-path"]),
+            );
+            let path = path.trim();
+            if status.success() && Path::new(path).is_dir() {
+                command.arg("-isysroot").arg(path);
+            }
+        }
+        command.arg(guest.join("harness.c")).args(["-o", "harness"]);
+        let (status, out, err) = run(dir, &mut command);
+        if !status.success() {
+            // A Mac whose clang finds no system headers cannot run the
+            // harness through Rosetta.
+            if err.contains("file not found") {
+                return Err("clang finds no system headers for x86_64");
+            }
+            panic!("building the harness failed: {status}\n{out}{err}");
+        }
         Ok(Runtime::Arch)
     } else {
         Err("no qemu-system-x86_64 or macOS arch")
