@@ -405,7 +405,13 @@ and “f” in the focused panel. It warms both states, then times `set_data` an
 `ScreenFrames::frame` together, including field synchronization and excluding
 paint and presentation. The shortest time fell from **264 to 23 µs** on
 the companion and **48 to 17 µs** on the panel (`5c5061f` and `95f40c1` in the
-history). Reading the documents still costs time on every changed frame.
+history). Structural changes still read the documents again.
+
+**One changed label in 320 rows.** Rebinding a plain string in `.in` cut
+median frame submission from 1,501 to 737 µs on the Mac. Rune took 318 µs
+and GPUI 3,179 µs. The [matched runs](docs/benchmarks/renderers.md#one-label-in-320-rows)
+exclude screenshots, which added 82 MiB to Inuit's peak memory footprint.
+The [coverage matrix](docs/design/coverage.md) tracks behavior separately.
 
 **Scrolling still redraws the rows.** Moving a 320-row companion list by
 12 points replays all 328 records in software. The [picture cache design](docs/design/pictures.md)

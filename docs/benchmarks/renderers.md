@@ -351,3 +351,37 @@ time is read through the copy described above. Rune's program uses the builders
 of Rune and the copy that reads its command buffers. A fourth and a fifth
 program draw the boxes of the gradient, the shadow and the rounded clip, one
 with Inuit and one with Rune.
+
+## One label in 320 rows
+
+The direct binding change
+skips lowering the entire tree when one nonempty, unescaped text value changes.
+It updates the offsets of later strings and keeps unaffected controls. A change
+that could affect structure, an action or an explicit label takes the full path.
+The host still submits a frame. Rune remains faster at this particular edit.
+
+| Median per run, then median [range] of five runs | Inuit `ff52d50` | Inuit `aa36e41` | GPUI 0.2.2 | Rune |
+|---|---:|---:|---:|---:|
+| Unchanged submission, µs | 46 [45–49] | 46 [46–48] | 2,761 [2,448–4,104] | 242 [240–257] |
+| Edited submission, µs | 1,501 [1,484–1,515] | 737 [735–754] | 3,179 [2,655–3,699] | 318 [316–327] |
+| Edited process CPU, µs | 1,500 [1,484–1,514] | 737 [735–751] | 3,299 [2,686–3,804] | 319 [317–328] |
+| Edited GPU, µs | 127 [120–237] | 92 [82–237] | 318 [317–319] | 92 [92–430] |
+| Peak resident memory, MiB | 33.1 [32.8–33.3] | 31.5 [31.3–31.5] | 62.9 [62.8–63.1] | 44.9 [44.8–44.9] |
+| Peak footprint, MiB | 103.8 [103.5–104.0] | 102.3 [102.1–102.4] | 123.7 [123.5–123.8] | 104.4 [104.3–104.4] |
+
+On the M5 Pro, five rounds rotated the four release programs under load
+averages of 5.1 to 7.6. Both Inuit builds required Inauguration `60f62d6d`.
+Each run submitted 281 frames at 780 × 1688. Frames 21–140 kept the same
+data. Frames 161–280 alternated “Ridge map” and “Ridge map!” in row two.
+The drawing count changed by one on every edit. Submission excludes drawable
+wait and ends at commit, before the display shows the frame. Inuit receives
+the whole data document; the other programs mutate local state. The workloads
+and text rendering differ, and the GPU ranges overlap. These measurements
+do not establish overall renderer parity.
+
+`/usr/bin/time -l` reports peak footprint separately from resident memory.
+In five additional rounds on `ff52d50`, one host without screenshots used
+103.56 MiB [103.52–104.05]. Adding just the two extra draws, readbacks and
+PNG captures raised it to 185.20 MiB [185.11–185.55]. Keeping a second host
+instead raised it to 109.72 MiB [109.55–110.44]. The table uses one host
+without captures. Separate checks compared the original and edited PNGs.
