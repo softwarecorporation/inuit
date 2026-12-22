@@ -333,6 +333,13 @@ impl<'a> Face<'a> {
         !matches!(self.face.style(), ttf_parser::Style::Normal)
     }
 
+    /// A bitmap-only or SVG face need not have even one ordinary outline.
+    #[cfg(feature = "atlas")]
+    pub fn has_colour(&self) -> bool {
+        let t = self.face.tables();
+        t.colr.is_some() || t.svg.is_some() || t.cbdt.is_some() || t.sbix.is_some()
+    }
+
     /// True when the font's outlines can be read: a font has outlines that
     /// this crate does not read, and then every glyph would be empty.
     pub fn has_outlines(&self) -> bool {
