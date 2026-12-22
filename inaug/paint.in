@@ -1,0 +1,129 @@
+import "./fit.in";
+
+// How far a point is from the edge of a rounded rectangle, and how much of a
+// pixel a surface covers, written in Inauguration.
+//
+// These are `distance` and `coverage` of crates/inuit-soft/src/lib.rs, written
+// again in Inauguration so that Rust can call them through C and compare every
+// result. A length is a number of 32 bits, which comes and goes as its bits.
+// The arithmetic is that of `inaug/soft.in`, which this file imports through
+// `inaug/fit.in` and the files it imports, so everything here is a whole number
+// and a guest without a graphics processor can run it. The square root is
+// Inuit's own estimate of it, as in the Rust, and not the exact one. The library of this
+// file holds every file of `inaug/` that is written with whole numbers alone.
+// Nothing is allocated.
+
+// True when the first number is below the second, as `<` is in the Rust. A
+// number that is not a number is below nothing, and neither is a zero below a
+// zero.
+fn paint-below(left: Int, right: Int) -> Int {
+  if soft-is-nan(left) == 1 || soft-is-nan(right) == 1 {
+    return 0;
+  }
+  return soft-above(right, left);
+}
+
+// The number without its sign, as `abs` does in the Rust.
+fn paint-absolute(bits: Int) -> Int {
+  return bits & 0x7fffffff;
+}
+
+// How far the point at `px` and `py` is from the edge of a rounded rectangle,
+// as `distance` does in the Rust. The rectangle is at `rect` and its radii at
+// `radii`, four words each with the bits of the numbers: the corner and the
+// size of the rectangle, and the radius of the top left, the top right, the
+// bottom right and the bottom left corner. Writes the bits of the distance to
+// `out[0]`, which is negative inside the rectangle and positive outside it.
+// Returns 1.
+fn inuit-paint-distance(px: Int, py: Int, rect: Int, radii: Int, out: Int) -> Int {
+  let half-width = inuit-soft-times(rect[2], 0x3f000000);
+  let half-height = inuit-soft-times(rect[3], 0x3f000000);
+  let middle-x = inuit-soft-add(rect[0], half-width);
+  let middle-y = inuit-soft-add(rect[1], half-height);
+  // The radius of the corner the point is nearest to.
+  let radius = radii[2];
+  if paint-below(px, middle-x) == 1 {
+    if paint-below(py, middle-y) == 1 {
+      radius = radii[0];
+    } else {
+      radius = radii[3];
+    }
+  } else if paint-below(py, middle-y) == 1 {
+    radius = radii[1];
+  }
+  // A corner is rounded no more than half the rectangle allows, and not below
+  // zero.
+  let limited = inuit-soft-smaller(radius, half-width);
+  let limited = inuit-soft-smaller(limited, half-height);
+  let radius = inuit-soft-larger(limited, 0);
+  // How far the point lies outside the rectangle shrunk by that radius, along
+  // each axis.
+  let from-middle-x = inuit-soft-take(px, middle-x);
+  let from-middle-y = inuit-soft-take(py, middle-y);
+  let across = inuit-soft-take(paint-absolute(from-middle-x), inuit-soft-take(half-width, radius));
+  let down = inuit-soft-take(paint-absolute(from-middle-y), inuit-soft-take(half-height, radius));
+  let across-out = inuit-soft-larger(across, 0);
+  let down-out = inuit-soft-larger(down, 0);
+  let across-square = inuit-soft-times(across-out, across-out);
+  let down-square = inuit-soft-times(down-out, down-out);
+  let outside = paint-estimate(inuit-soft-add(across-square, down-square));
+  // Inside the shrunk rectangle the distance is the smaller of the two, and
+  // never above zero.
+  let inside = inuit-soft-smaller(inuit-soft-larger(across, down), 0);
+  let both = inuit-soft-add(outside, inside);
+  out[0] = inuit-soft-take(both, radius);
+  return 1;
+}
+
+// The square root of a number of zero or more, as Inuit's own `sqrt` gives it
+// in `inuit_core::math`: three steps of Newton's method after a first estimate
+// taken from the bits of the number. It is not the exact root, and `distance`
+// uses it, so the port uses it too. A number that is not above zero gives 0.
+fn paint-estimate(bits: Int) -> Int {
+  if paint-below(0, bits) == 1 {
+    let first = (bits >> 1) + 0x1fbd1df5;
+    let y = first;
+    let step = 0;
+    while step < 3 {
+      let quotient = inuit-soft-over(bits, y);
+      let sum = inuit-soft-add(y, quotient);
+      y = inuit-soft-times(sum, 0x3f000000);
+      step = step + 1;
+    }
+    return y;
+  }
+  return 0;
+}
+
+// The digits of a positive number below 256 as a whole number, as `as u32`
+// gives them in the Rust: what is below the unit is dropped.
+fn paint-whole(bits: Int) -> Int {
+  if soft-is-nan(bits) == 1 {
+    return 0;
+  }
+  let power = (bits >> 23) & 255;
+  if power < 127 {
+    return 0;
+  }
+  let digits = (bits & 8388607) | 8388608;
+  return digits >> (150 - power);
+}
+
+// How much of a pixel a surface covers, from 0 to 255, at the distance `d` from
+// its edge, as `coverage` does in the Rust. Writes the count to `out[0]`.
+// Returns 1.
+fn inuit-paint-coverage(d: Int, out: Int) -> Int {
+  let from-edge = inuit-soft-take(0x3f000000, d);
+  let scaled = inuit-soft-times(from-edge, 0x437f0000);
+  let value = inuit-soft-add(scaled, 0x3f000000);
+  let cover = 0;
+  if paint-below(value, 0) == 0 && value != 0 {
+    if value == 0x437f0000 || paint-below(0x437f0000, value) == 1 {
+      cover = 255;
+    } else {
+      cover = paint-whole(value);
+    }
+  }
+  out[0] = cover;
+  return 1;
+}

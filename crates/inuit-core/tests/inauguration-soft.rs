@@ -25,7 +25,7 @@ fn software_arithmetic_of_32_bits_in_inauguration_matches_rust() {
     // `inaug/style.in` imports `inaug/soft.in`, so this test links the library
     // that holds the class names too. Every function of it is named, as
     // `keep_whole_numbers` says.
-    assert_eq!(inuit_inaug::keep_whole_numbers(), 59, "the bindings must name every function the library holds");
+    assert_eq!(inuit_inaug::keep_whole_numbers(), 65, "the bindings must name every function the library holds");
 
     let readers: [Box<dyn Fn(usize, usize) -> usize>; 8] = [
         Box::new(|left, right| unsafe { (inaug.add)(left, right) }),
