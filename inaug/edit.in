@@ -286,16 +286,25 @@ fn inuit-edit-entry(request: Int, report: Int) -> Int {
   let mask = 4294967295;
   let text = request[0];
   let len = request[1] & mask;
-  if edit-utf8(text, len) == 0 {
-    report[0] = 1;
-    return 1;
-  }
   let op = (request[2] >> 32) & mask;
   let inserted = 0;
   let extra = 0;
   if op == 1 {
     inserted = request[3];
     extra = request[4] & mask;
+    // The text and the inserted text together must fit in what the report can
+    // say of the room needed. Two spans whose lengths together are above it
+    // are refused before either is read.
+    if len + extra > mask {
+      report[0] = 1;
+      return 1;
+    }
+  }
+  if edit-utf8(text, len) == 0 {
+    report[0] = 1;
+    return 1;
+  }
+  if op == 1 {
     if edit-utf8(inserted, extra) == 0 {
       report[0] = 1;
       return 1;

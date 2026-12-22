@@ -392,7 +392,9 @@ would: it puts text in place of a selection, removes a character, moves the care
 or selects everything. It takes the text, the caret and the anchor of the
 selection, and writes the new text into a buffer the caller owns, which is also
 the working memory of the edit. A buffer too small is reported with the room
-needed, as a full arena is. A guest keeps the state of its fields itself, edits
+needed, as a full arena is. A text and an inserted text whose lengths together
+are too long for that room to be named are refused as invalid, before either
+is read. A guest keeps the state of its fields itself, edits
 them with this function, and puts the state into the context before it calls
 `inuit_render` again. The request of `inuit_render` did not change.
 

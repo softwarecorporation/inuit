@@ -955,6 +955,9 @@ its fields that are not pointers have 32 bits. It checks that the text is UTF-8,
 and for an insert the text to insert. It reports when the room lent is too
 small, and only then whether the operation and `extend` are valid. It writes
 the new text to the buffer of the caller byte for byte and nothing after it.
+It refuses with `INVALID` a text and an inserted text whose lengths together
+are above what `needed` can name, before it reads either: two spans of 2 GiB
+once made the room needed wrap to zero.
 
 Two tests compare it with the Rust:
 
@@ -962,13 +965,16 @@ Two tests compare it with the Rust:
   [`inauguration-edit-entry.rs`](../../crates/inuit-abi/tests/inauguration-edit-entry.rs)
   calls both entries on the same request and demands the same returned code,
   the same 16 bytes of the report and the same bytes in the whole buffer. It
-  compares 65,195 cases with no difference: null pointers, texts that are not
-  UTF-8, every operation and every `extend`, rooms around the room needed, and
-  20,000 drawn from a fixed seed.
+  compares 65,196 cases with no difference: null pointers, two spans of 2 GiB
+  that point far above the memory of the guest, texts that are not UTF-8, every
+  operation and every `extend`, rooms around the room needed, and 20,000 drawn
+  from a fixed seed. A span that long cannot be lent, so the case points the
+  two spans at nothing that is mapped: an entry that read them before it
+  refused their lengths would die, and both died before they were repaired.
 - In the build of the guest,
   [`inauguration-edit-entry-guest.rs`](../../crates/inuit-abi/tests/inauguration-edit-entry-guest.rs)
   compares the code the compiler writes for `x86_64-unknown-none` over the
-  same 65,195 cases, with no difference.
+  same 65,196 cases, with no difference.
 
 Both tests draw their cases and the answer of the Rust from one module,
 [`edit_entry.rs`](../../crates/inuit-abi/tests/common/edit_entry.rs), so they

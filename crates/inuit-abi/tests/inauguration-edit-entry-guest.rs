@@ -12,8 +12,8 @@ fn cases() -> Vec<u8> {
     bytes.extend(0u32.to_le_bytes());
     // Kind 6 starts with two zero report words and compares exactly `room` bytes.
     let count = edit_entry::for_each([0; 4], |case, (code, report, out)| {
-        let edit_entry::Case { op, extend, caret, anchor, text, inserted, room, null } = case;
-        for n in [op, extend, caret, anchor, text.len() as u32, inserted.len() as u32, room as u32, null as u32] {
+        let edit_entry::Case { op, extend, caret, anchor, text, inserted, room, null, two_gigabytes } = case;
+        for n in [op, extend, caret, anchor, text.len() as u32, inserted.len() as u32, room as u32, null as u32 | if two_gigabytes { 32 } else { 0 }] {
             bytes.extend(n.to_le_bytes());
         }
         bytes.extend_from_slice(text);
