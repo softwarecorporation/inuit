@@ -2529,13 +2529,28 @@ Windows sets `INUIT_INAUGURATION=off` to exercise the Rust fallback.
 
 **Target word size.** The [build script](../../crates/inuit-inaug/build.rs)
 selects Rust on targets without 64-bit pointers, including Android ARMv7.
-`INUIT_INAUGURATION=required` rejects that fallback. In the
-[JSON reader](../../inaug/data/json.in), `out + 8` points to the second
-word of a two-word result on a 64-bit target but past the buffer on ARMv7.
-Before enabling a library on a narrower target, check its pointer offsets
-and array stride against Rust, and verify wide arithmetic independently.
-For example, [software multiplication](../../inaug/layout/soft.in) needs
-the full product of two 24-bit significands even with 32-bit pointers.
+`INUIT_INAUGURATION=required` rejects that fallback. The [JSON reader](../../inaug/data/json.in),
+[address formatter](../../inaug/data/address.in) and [password mask](../../inaug/input/mask.in)
+report short allocations as `[0, bytes_needed]`. They index the second word
+as `out[1]` because a byte offset of eight would skip both words on ARMv7.
+
+Before enabling ARMv7, check these contracts against Rust:
+
+1. Start with [reader identity](../../inaug/accessibility/reader.in). Place guards
+   on both sides of four-byte slots. Check empty input and verify that keys
+   `[0, UINT32_MAX, 2, 0]` produce `[0, 0, 1, 0]` without touching the guards.
+   Use native words for pointers, lengths, indices, run starts, arena fields
+   and `usize` or `isize` fields in edit reports.
+2. Check saturated allocation sizes at the target word limit. Replace the
+   fixed sign bit in [scratch](../../inaug/data/scratch.in), the mask's limit
+   for three bytes per bullet and the 64-bit shift mask in `address-half`.
+3. Give [hex colours](../../inaug/scene/color.in) an explicit `i64` accumulator
+   and return type, including alpha expansion for short forms. `#fff`, `#ffff`,
+   `#ffffff` and `#ffffffff` must all return 4294967295, distinct from invalid
+   input (`-1`). Preserve wide clock, float, number, path and spring arithmetic.
+   [Software multiplication](../../inaug/layout/soft.in) needs the full product
+   of two 24-bit significands. Check fixed record strides separately: 56 bytes
+   for `PathCommand` and 64 bytes for packed scene records.
 
 **Building Inuit from source.** A machine
 without the compiler builds Inuit as before, with the Rust. A machine that has

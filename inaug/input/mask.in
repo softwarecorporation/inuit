@@ -24,16 +24,16 @@
 // Takes `len` bytes from the arena for a text, as `Scratch::alloc` does in the
 // Rust for a block that needs no alignment. Returns the address of the block,
 // or 0 when the arena has not the room, with the size it needed through
-// `needed`. This file does not import `inaug/data/scratch.in`, because two libraries
+// `out[1]`. This file does not import `inaug/data/scratch.in`, because two libraries
 // cannot both hold the functions of one file.
-fn mask-room(arena: Int, len: Int, needed: Int) -> Int {
+fn mask-room(arena: Int, len: Int, out: Int) -> Int {
   let left = arena[1] - arena[2];
   if len <= left {
     let block = arena[2];
     arena[2] = block + len;
     return block;
   }
-  needed[0] = arena[2] - arena[0] + len;
+  out[1] = arena[2] - arena[0] + len;
   return 0;
 }
 
@@ -60,7 +60,7 @@ fn inuit-mask-text(arena: Int, text: Int, text-len: Int, out: Int) -> Int {
     return 3;
   }
   let count = units * 3;
-  let block = mask-room(arena, count, out + 8);
+  let block = mask-room(arena, count, out);
   if block == 0 {
     out[0] = 0;
     return 3;

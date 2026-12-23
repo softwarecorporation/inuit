@@ -73,6 +73,14 @@ fn json-grow(arena: Int, block: Int, count: Int, needed: Int) -> Int {
   return next;
 }
 
+// Scratch writes the required size to the first word only on failure.
+fn json-full(out: Int, after: Int, stop: Int) -> Int {
+  out[1] = out[0];
+  out[0] = 0;
+  after[0] = stop;
+  return 3;
+}
+
 fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out: Int) -> Int {
   if at >= len {
     after[0] = at;
@@ -130,11 +138,9 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
 
   // The Rust keeps the bytes of the string in a list that starts with room
   // for four bytes.
-  let block = inuit-scratch-alloc(arena, 4, 1, out + 8);
+  let block = inuit-scratch-alloc(arena, 4, 1, out);
   if block == 0 {
-    out[0] = 0;
-    after[0] = stop;
-    return 3;
+    return json-full(out, after, stop);
   }
   let room = 4;
   let count = 0;
@@ -143,11 +149,9 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
     let byte = json-byte-at(raw + pos);
     if byte != 92 {
       if count == room {
-        block = json-grow(arena, block, count, out + 8);
+        block = json-grow(arena, block, count, out);
         if block == 0 {
-          out[0] = 0;
-          after[0] = stop;
-          return 3;
+          return json-full(out, after, stop);
         }
         room = room + room;
       }
@@ -174,11 +178,9 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
       }
       if plain >= 0 {
         if count == room {
-          block = json-grow(arena, block, count, out + 8);
+          block = json-grow(arena, block, count, out);
           if block == 0 {
-            out[0] = 0;
-            after[0] = stop;
-            return 3;
+            return json-full(out, after, stop);
           }
           room = room + room;
         }
@@ -247,11 +249,9 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
             }
           }
           if count == room {
-            block = json-grow(arena, block, count, out + 8);
+            block = json-grow(arena, block, count, out);
             if block == 0 {
-              out[0] = 0;
-              after[0] = stop;
-              return 3;
+              return json-full(out, after, stop);
             }
             room = room + room;
           }

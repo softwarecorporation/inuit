@@ -41,16 +41,16 @@ fn address-digits(value: Int) -> Int {
 
 // Takes `len` bytes from the arena for a text, as `Scratch::alloc` does in the
 // Rust for a block that needs no alignment. Returns the address of the block,
-// or 0 when the arena has not the room, with the size it needed through
-// `needed`.
-fn address-room(arena: Int, len: Int, needed: Int) -> Int {
+// or 0 with the complete failure result in `out`.
+fn address-room(arena: Int, len: Int, out: Int) -> Int {
   let left = arena[1] - arena[2];
   if len <= left {
     let block = arena[2];
     arena[2] = block + len;
     return block;
   }
-  needed[0] = arena[2] - arena[0] + len;
+  out[0] = 0;
+  out[1] = arena[2] - arena[0] + len;
   return 0;
 }
 
@@ -64,10 +64,10 @@ fn address-copy(out: Int, text: Int, len: Int) -> Int {
 
 // Writes `value` as text to the arena, as `decimal` does in the Rust. The text
 // is the next block of the arena. Returns 0, or 3 when the arena has not the
-// room, with the size it needed through `needed`.
-fn address-number(arena: Int, value: Int, needed: Int) -> Int {
+// room, with the size it needed in `out[1]`.
+fn address-number(arena: Int, value: Int, out: Int) -> Int {
   let len = address-digits(value);
-  let block = address-room(arena, len, needed);
+  let block = address-room(arena, len, out);
   if block == 0 {
     return 3;
   }
@@ -88,9 +88,8 @@ fn address-number(arena: Int, value: Int, needed: Int) -> Int {
 // Takes a block of `len` bytes from the arena for a text and gives its address
 // and length through `out`. Returns 0, or 3 when the arena has not the room.
 fn address-take(arena: Int, len: Int, out: Int) -> Int {
-  let block = address-room(arena, len, out + 8);
+  let block = address-room(arena, len, out);
   if block == 0 {
-    out[0] = 0;
     return 3;
   }
   out[0] = block;
@@ -101,9 +100,8 @@ fn address-take(arena: Int, len: Int, out: Int) -> Int {
 // Writes `value` as text to the arena.
 fn inuit-address-decimal(arena: Int, value: Int, out: Int) -> Int {
   let before = arena[2];
-  let status = address-number(arena, value, out + 8);
+  let status = address-number(arena, value, out);
   if status != 0 {
-    out[0] = 0;
     return status;
   }
   out[0] = before;
@@ -200,9 +198,8 @@ fn address-inner(arena: Int, text: Int, text-len: Int, number: Int, number-len: 
 // brackets, as `rows[0].1` does.
 fn inuit-address-item(arena: Int, list: Int, list-len: Int, position: Int, out: Int) -> Int {
   let before = arena[2];
-  let status = address-number(arena, position, out + 8);
+  let status = address-number(arena, position, out);
   if status != 0 {
-    out[0] = 0;
     return status;
   }
   let number = before;
@@ -250,18 +247,16 @@ fn inuit-address-item(arena: Int, list: Int, list-len: Int, position: Int, out: 
 fn inuit-address-unnamed(arena: Int, index: Int, turned: Int, list: Int, list-len: Int, position: Int, alone: Int, out: Int) -> Int {
   if turned == 0 {
     let before = arena[2];
-    let status = address-number(arena, index, out + 8);
+    let status = address-number(arena, index, out);
     if status != 0 {
-      out[0] = 0;
       return status;
     }
     return address-hash(arena, before, arena[2] - before, out);
   }
 
   let before = arena[2];
-  let status = address-number(arena, position, out + 8);
+  let status = address-number(arena, position, out);
   if status != 0 {
-    out[0] = 0;
     return status;
   }
   let item = arena[2];
@@ -274,9 +269,8 @@ fn inuit-address-unnamed(arena: Int, index: Int, turned: Int, list: Int, list-le
   }
   let item-len = out[1];
   let before = arena[2];
-  let status = address-number(arena, index, out + 8);
+  let status = address-number(arena, index, out);
   if status != 0 {
-    out[0] = 0;
     return status;
   }
   return address-inner(arena, item, item-len, before, arena[2] - before, out);
