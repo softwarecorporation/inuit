@@ -128,7 +128,8 @@ first and falls back to software. Wayland follows the compositor's XKB keymap
 and active layout. X11 uses the server's basic and shifted text mappings.
 Both support common dead keys and Compose pairs.
 The [offline GLES check](docs/design/linux-display.md#offline-gles-check) runs
-the same compute shader on Mesa. It does not present a window.
+the same compute shader on Mesa and presents two frames in an X11 test window.
+The Linux host still uses Vulkan or software.
 Direct scanout is separate work.
 [Windows display](docs/design/windows-display.md) describes the Win32 host,
 its inline IME composition, Vulkan swapchain and software fallback. To open the companion on

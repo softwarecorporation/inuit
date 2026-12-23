@@ -60,13 +60,15 @@ jobs:
       - run: cargo test --workspace -j 2 -- --show-output
         env:
           INUIT_GUEST_REQUIRED: ${{ runner.os == 'Linux' && '1' || '0' }}
-      - name: Compare GLES readback and software fallback without Vulkan
+      - name: Compare GLES readback, software fallback and X11 presentation without Vulkan
         if: runner.os == 'Linux'
         timeout-minutes: 5
         env:
           VK_DRIVER_FILES: /nonexistent
           LP_NUM_THREADS: '2'
-        run: sh scripts/inuit-gles-test.sh
+        run: |
+          sh scripts/inuit-gles-test.sh
+          sh scripts/inuit-gles-test.sh window
       - name: Check Windows client pixels and input
         if: runner.os == 'Windows'
         timeout-minutes: 5

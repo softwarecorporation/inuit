@@ -69,7 +69,7 @@ fn prepare(request: Int, slot: Int) -> Int {
   return 0;
 }
 
-fn paint(request: Int, state: Int) -> Int {
+fn compute-frame(request: Int, state: Int) -> Int {
   let ssbo = 0x90d2;
   let needed = request[3];
   if needed <= 0 || needed > 33554432 { return 13; }
@@ -99,9 +99,15 @@ fn paint(request: Int, state: Int) -> Int {
       i = i + 1;
     }
   }
-  glMemoryBarrier(0x200);
-  error = glGetError() & 0xffffffff;
+  return glGetError() & 0xffffffff;
+}
+
+fn paint(request: Int, state: Int) -> Int {
+  let error = compute-frame(request, state);
   if error != 0 { return error; }
+  let ssbo = 0x90d2;
+  let bytes = request[7];
+  glMemoryBarrier(0x200);
   let mapped = glMapBufferRange(ssbo, request[6], bytes, 1);
   if mapped == 0 { return 9; }
   memcpy(request[2] + request[6], mapped, bytes);

@@ -35,8 +35,17 @@ With GLES 3.1 available, requesting 32 bits per channel instead makes
 `eglChooseConfig` succeed with zero matches. An EGL error fails that test.
 Both processes check that no compute pass ran, paint into fresh software
 buffers and compare all 7,384 bytes with the first process's readback.
-This tests format selection on Mesa. It does not present to a surface or
-establish which formats a physical board supports.
+
+Run `sh scripts/inuit-gles-test.sh window` to check presentation separately.
+This needs libX11, Xvfb, xauth and ImageMagick. [Inauguration](../../crates/inuit-gpu/tests/gles/window.in)
+opens a 390×844 window on a private 24-bit display. A fragment shader reads
+the compute buffer directly and flips the rows for display. The [test](../../crates/inuit-gpu/tests/gles/window.rs)
+captures the X11 root after each swap and checks every RGB pixel against
+software, with distinct marks in opposite corners. The second frame changes
+the companion text while keeping the window, context and programs. Set
+`INUIT_X11_CAPTURES` to an existing directory to save both raw RGB captures.
+CI runs both modes on Mesa's software driver. Neither checks physical GPU
+support or changes the Linux host's backend selection.
 
 ## Desktop entry point
 

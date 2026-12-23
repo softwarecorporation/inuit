@@ -7,6 +7,9 @@ use std::io::Write;
 
 #[path = "../parity.rs"]
 mod shared;
+#[cfg(inuit_gles_window)]
+#[path = "window.rs"]
+mod window;
 
 unsafe extern "C" {
     #[link_name = "gles-dispatch"]
@@ -31,15 +34,19 @@ fn missing_format() {
     scenes(32, NO_MATCHING_CONFIG);
 }
 
-fn scenes(bits: i32, expected_status: usize) {
-    let expect_refusal = expected_status != 0;
-    let mut pixels = std::fs::File::create_new(std::env::var_os("INUIT_GLES_PIXELS").unwrap()).unwrap();
-    let shader = CString::new(
+fn compute_shader() -> CString {
+    CString::new(
         include_str!("../../src/paint.comp")
             .replacen("#version 450", "#version 310 es\nprecision highp float;\nprecision highp int;", 1)
             .replacen("set = 0, ", "", 1),
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn scenes(bits: i32, expected_status: usize) {
+    let expect_refusal = expected_status != 0;
+    let mut pixels = std::fs::File::create_new(std::env::var_os("INUIT_GLES_PIXELS").unwrap()).unwrap();
+    let shader = compute_shader();
     let attrs = [0x3098i32, 3, 0x30fb, 1, 0x3038];
     // EGL_PBUFFER_BIT, EGL_OPENGL_ES3_BIT, then minimum R, G, B, A sizes.
     let format = [0x3033, 1, 0x3040, 0x40, 0x3024, bits, 0x3023, bits, 0x3022, bits, 0x3021, bits, 0x3038];

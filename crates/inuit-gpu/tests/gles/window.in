@@ -1,0 +1,103 @@
+// Appended to retained.in only for the private Xvfb probe.
+extern c fn XOpenDisplay(name: Int) -> Int;
+extern c fn XDefaultRootWindow(x: Int) -> Int;
+extern c fn XCreateWindow(x: Int, parent: Int, left: Int, top: Int, width: Int, height: Int, border: Int, depth: Int, kind: Int, visual: Int, mask: Int, attrs: Int) -> Int;
+extern c fn XMapWindow(x: Int, window: Int) -> Int;
+extern c fn XSync(x: Int, discard: Int) -> Int;
+extern c fn XDestroyWindow(x: Int, window: Int) -> Int;
+extern c fn XCloseDisplay(x: Int) -> Int;
+extern c fn eglCreateWindowSurface(display: Int, config: Int, window: Int, attrs: Int) -> Int;
+extern c fn eglDestroySurface(display: Int, surface: Int) -> Int;
+extern c fn eglSwapBuffers(display: Int, surface: Int) -> Int;
+extern c fn glGetIntegerv(name: Int, value: Int) -> void;
+extern c fn glDrawArrays(mode: Int, first: Int, count: Int) -> void;
+extern c fn glFinish() -> void;
+
+fn attach-stage(program: Int, kind: Int, source: Int, slot: Int) -> Int {
+  let shader = glCreateShader(kind) & 0xffffffff;
+  glShaderSource(shader, 1, source, 0);
+  glCompileShader(shader);
+  slot[0] = 0;
+  glGetShaderiv(shader, 0x8b81, slot);
+  if slot[0] != 1 { return 0; }
+  glAttachShader(program, shader);
+  return 1;
+}
+
+// First four words match compute-frame. Then X display, window, EGL surface,
+// compute and presentation programs, and one temporary output word.
+fn window-open(request: Int, state: Int) -> Int {
+  let x = XOpenDisplay(0);
+  if x == 0 { return 20; }
+  state[4] = x;
+  let display = eglGetPlatformDisplay(0x31d5, x, 0);
+  if display == 0 || (eglInitialize(display, 0, 0) & 1) != 1 { return 21; }
+  state[0] = display;
+  if (eglBindAPI(0x30a0) & 1) != 1 { return 22; }
+  let ok = eglChooseConfig(display, request[11], state + 72, 1, state + 16);
+  let config = state[9];
+  if (ok & 1) != 1 || state[2] != 1 || config == 0 { return 23; }
+  state[2] = 0;
+  // Inherit the 24-bit root visual. The pinned compiler misaligns the stack
+  // for the nine-argument XCreateSimpleWindow on x86_64.
+  let window = XCreateWindow(x, XDefaultRootWindow(x), 0, 0, request[14], request[15], 0, 0, 1, 0, 0, 0);
+  if window == 0 { return 24; }
+  state[5] = window;
+  XMapWindow(x, window);
+  XSync(x, 0);
+  let surface = eglCreateWindowSurface(display, config, window, 0);
+  if surface == 0 { return 25; }
+  state[6] = surface;
+  let context = eglCreateContext(display, config, 0, request[1]);
+  if context == 0 { return 26; }
+  state[1] = context;
+  if (eglMakeCurrent(display, surface, surface, context) & 1) != 1 { return 27; }
+  let status = prepare(request, state + 16);
+  if status != 0 { return status; }
+  glGetIntegerv(0x8b8d, state + 56);
+  let program = glCreateProgram() & 0xffffffff;
+  state[8] = program;
+  if attach-stage(program, 0x8b31, request + 96, state + 72) == 0 { return 28; }
+  if attach-stage(program, 0x8b30, request + 104, state + 72) == 0 { return 29; }
+  glLinkProgram(program);
+  glGetProgramiv(program, 0x8b82, state + 72);
+  if state[9] != 1 { return 30; }
+  return glGetError() & 0xffffffff;
+}
+
+fn window-close(state: Int) -> Int {
+  let ok = 1;
+  if state[0] != 0 {
+    ok = eglMakeCurrent(state[0], 0, 0, 0);
+    if state[1] != 0 { ok = ok & eglDestroyContext(state[0], state[1]); }
+    if state[6] != 0 { ok = ok & eglDestroySurface(state[0], state[6]); }
+    ok = ok & eglTerminate(state[0]);
+  }
+  if state[5] != 0 { XDestroyWindow(state[4], state[5]); }
+  if state[4] != 0 { XCloseDisplay(state[4]); }
+  let i = 0;
+  while i < 10 { state[i] = 0; i = i + 1; }
+  if (ok & 1) != 1 { return 31; }
+  return 0;
+}
+
+fn window-present(request: Int, state: Int) -> Int {
+  if request == 0 { return window-close(state); }
+  if state[0] == 0 {
+    let status = window-open(request, state);
+    if status != 0 { return status; }
+  }
+  glUseProgram(state[7]);
+  let result = compute-frame(request, state);
+  if result != 0 { return result; }
+  // The fragment shader reads the compute output directly, without mapping it.
+  glMemoryBarrier(0x2000);
+  glUseProgram(state[8]);
+  glDrawArrays(4, 0, 3);
+  let error = glGetError() & 0xffffffff;
+  if error != 0 { return error; }
+  if (eglSwapBuffers(state[0], state[6]) & 1) != 1 { return 32; }
+  glFinish();
+  XSync(state[4], 0);
+  return glGetError() & 0xffffffff;
+}
