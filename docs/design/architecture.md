@@ -1257,7 +1257,12 @@ with sorted keys and a new `id` for each change.
   renders `ffi` as `ff` followed by `i`. Instrument Sans joins all three
   letters despite having no `ff` pair. A span boundary or non-joiner prevents
   a substitution across it. Inline labels can mix unmarked Hebrew letters,
-  ASCII letters and spaces with or without ligatures.
+  ASCII letters and spaces with or without ligatures. They can also mix
+  unmarked Hebrew with ASCII digits and spaces. In `אב 12 34`, the space
+  between numbers follows the paragraph direction, so `34` appears to the
+  left of `12`. The [inline tests](../../crates/inuit-abi/tests/rtl_marks.rs)
+  split links even within a number and compare fresh and cached guest pixels
+  with the host. Mixing all three alphabets remains outside this path.
   For Hebrew-first labels in this set, the guest shapes each span once before
   wrapping, as the host does. At 51.5 px the Instrument Sans `fi` in `אב five`
   forces a second line. A span boundary between the letters keeps the text on

@@ -1341,7 +1341,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     && (!node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 Some(face) if (focused || non_ascii)
-                    && node.text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת'))
+                    && (node.text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת'))
+                        || (non_ascii && node.text.chars().all(|c| matches!(c, '0'..='9' | ' ' | 'א'..='ת'))))
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 _ if !pairs && !node.multiline && !focused
                     && !(non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) => visual,

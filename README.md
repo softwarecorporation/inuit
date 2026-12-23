@@ -787,8 +787,9 @@ with the selected glyphs. They use the font's [Hebrew anchors](crates/inuit-abi/
 for vowel points and dots, but do not substitute alternate letters or ligatures.
 [Single-line fields](crates/inuit-abi/tests/field.rs) can also mix unmarked
 Hebrew words and ASCII words separated by spaces, as in `A א B`.
-Inline labels can mix unmarked Hebrew letters, ASCII letters and spaces
-across lines. An ellipsis appears at the reading end of the last visible
+Inline labels can mix unmarked Hebrew with either ASCII letters or ASCII
+digits across lines. Spaces separate numbers, and each number reads left
+to right. An ellipsis appears at the reading end of the last visible
 line, outside the links. This also works for printable ASCII labels such
 as `Item-04` and `1.2.3` when the font supplies an ellipsis. Space places zero-advance
 marks using the font's mark-to-base and adjacent mark-to-mark anchors.

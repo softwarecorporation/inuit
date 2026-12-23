@@ -1,5 +1,5 @@
-//! Plain single-line fields only. Keep one visual cell per grapheme so the
-//! scene can paint a selection even when it cuts through a number.
+//! Direction for inline labels and plain single-line fields. Fields keep one
+//! visual cell per grapheme so a selection can cut through a number.
 
 use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, tree::Node};
 use inuit_text::{Cell, Face, Placed, TextLayout};
@@ -26,7 +26,9 @@ pub(super) fn directions(text: &str, base: bool) -> impl FnMut(usize) -> bool + 
         if bytes[at] != b' ' {
             right = !bytes[at].is_ascii();
         } else if right != base && at > 0 && bytes[at - 1] != b' ' {
-            right = bytes[at..].iter().find(|&&b| b != b' ').map_or(base, |b| !b.is_ascii());
+            // A gap separates two numbers, even when both read left to right.
+            right = bytes[at - 1].is_ascii_digit()
+                || bytes[at..].iter().find(|&&b| b != b' ').map_or(base, |b| !b.is_ascii());
         }
         right
     }
