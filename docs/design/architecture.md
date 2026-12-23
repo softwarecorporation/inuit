@@ -1366,6 +1366,10 @@ with sorted keys and a new `id` for each change.
   paints each line in visual order so overlapping masks blend in the same
   order as on the host. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.
+  When replaying [plain linked text](../../crates/inuit-text/src/lib.rs), the guest
+  gives the ellipsis its own cell outside the links. The last link keeps its
+  tracking gap but loses any kerning with the first hidden letter. A control
+  before the ellipsis adds no missing-glyph width.
   Single-line fields can mix unmarked Hebrew, ASCII letters and digits,
   Latin ligature characters (U+FB00 through U+FB06) and `, . + - − $ % # ₪ € £`.
   In both labels and fields, [Inauguration](../../inaug/layout/layout.in)

@@ -1022,12 +1022,12 @@ pub fn plain_inline_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans:
     let face = styled.as_ref().unwrap_or(face);
     // Clamping can hide nearly the entire paragraph. Reserve only visible cells.
     if style.line_clamp != 0 {
-        let pens = plain_pens(face, text, style, spans, room, scratch)?;
+        let (pens, marker) = plain_pens(face, text, style, spans, room, scratch)?;
         let mut visible = 0..pens.len();
         let count = plain_chars(face, text, spans, true)
             .take_while(|&(_, _, ch, _)| directional_control(ch) || visible.next().is_some())
             .map(|(start, end, _, ligature)| if ligature.is_some() { end - start } else { 1 }).sum();
-        return replay_cells(face, text, spans, style, pens, count, scratch);
+        return replay_cells(face, text, spans, style, pens, count, marker, scratch);
     }
 
     // The final cells can lend their storage to shaping. Only the two edges
@@ -1036,16 +1036,23 @@ pub fn plain_inline_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans:
     let count = text.chars().count();
     let storage = scratch.alloc(count.saturating_mul(size_of::<Cell>()), align_of::<Cell>())?;
     let mut pens = ScratchVec::with_capacity(scratch, count)?;
-    for pen in plain_pens(face, text, style, spans, room, &mut Scratch::new(storage))? {
+    for pen in plain_pens(face, text, style, spans, room, &mut Scratch::new(storage))?.0 {
         pens.push(scratch, pen)?;
     }
-    replay_cells(face, text, spans, style, pens.as_slice().iter().copied(), count, &mut Scratch::new(storage))
+    replay_cells(face, text, spans, style, pens.as_slice().iter().copied(), count, None, &mut Scratch::new(storage))
+}
+
+#[derive(Clone, Copy)]
+struct Marker {
+    left: f32,
+    width: f32,
+    glyphs: usize,
 }
 
 fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &Style,
-    mut pens: impl Iterator<Item = (f32, f32, u32)>, count: usize, scratch: &mut Scratch<'a>,
+    mut pens: impl Iterator<Item = (f32, f32, u32)>, count: usize, marker: Option<Marker>, scratch: &mut Scratch<'a>,
 ) -> Result<&'a [Cell], Full> {
-    let mut cells = ScratchVec::<Cell>::with_capacity(scratch, count)?;
+    let mut cells = ScratchVec::<Cell>::with_capacity(scratch, count + usize::from(marker.is_some()))?;
     let height = style.line_height.unwrap_or(face.line_height() * style.font_size);
     let mut span = 0;
     let mut glyph_end = 0;
@@ -1081,6 +1088,12 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
             cells.push(scratch, cell)?;
         }
     }
+    if let Some(Marker { left, width, glyphs }) = marker {
+        // The marker takes the paragraph colour and belongs to no link.
+        let top = (style.line_clamp - 1) as f32 * height;
+        cells.push(scratch, Cell { start: text.len(), end: text.len(), top, bottom: top + height,
+            left, right: left + width, level: 0, span: spans.len(), glyph_end: glyph_end + glyphs })?;
+    }
     inline_rows(face, style, spans, cells.as_mut_slice());
     Ok(cells.into_slice())
 }
@@ -1102,21 +1115,43 @@ pub fn inline_rows(face: &Face<'_>, style: &Style, spans: &[Inline<'_>], cells: 
 }
 
 fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>)
-    -> Result<impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a>, Full> {
+    -> Result<(impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a>, Option<Marker>), Full> {
     let px = style.font_size;
     let sizes = if spans.iter().any(|s| s.font_size != px) { scratch.filled(text.chars().count(), px)? } else { &mut [][..] };
-    let mut shaped = if spans.iter().any(|s| face.overrides(s)) {
-        varied_run(face, text, px, style.letter_spacing, spans, sizes, &mut [], true, scratch)?
+    let varied = spans.iter().any(|s| face.overrides(s));
+    let advances = if varied && style.line_clamp != 0 { scratch.filled(text.chars().count(), 0.)? } else { &mut [][..] };
+    let mut shaped = if varied {
+        varied_run(face, text, px, style.letter_spacing, spans, sizes, advances, true, scratch)?
     } else {
         plain_run(face, &[], text, px, style.letter_spacing, spans, sizes, &mut [], true, scratch, None)?
     };
     let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, !spans.is_empty());
     let visible = &shaped.into_slice()[..broken.visible];
-    Ok(visible.iter().enumerate().map(move |(i, item)| {
+    let marker = broken.suffix.filter(|_| !spans.is_empty()).map(|(glyph, count, _, step)| Marker {
+        left: marker_origin(face, px, visible, broken.line, sizes, advances),
+        width: face.advance(glyph) * px + (count - 1) as f32 * step,
+        glyphs: count,
+    });
+    let pens = visible.iter().enumerate().map(move |(i, item)| {
         let right = visible.get(i + 1).filter(|next| next.line == item.line)
-            .map_or(item.x + item.advance, |next| next.x);
+            .map_or_else(|| match marker {
+                Some(marker) if item.line == broken.line => marker.left,
+                _ => item.x + item.advance,
+            }, |next| next.x);
         (item.x, right, item.line)
-    }))
+    });
+    Ok((pens, marker))
+}
+
+// The last visible letter no longer kerns with the first hidden letter.
+// Keep its tracking gap on the link, up to the first pixel of the marker.
+fn marker_origin(face: &Face<'_>, px: f32, kept: &[Shaped], line: u32, sizes: &[f32], advances: &[f32]) -> f32 {
+    let Some(last) = kept.last().filter(|g| g.line == line) else { return 0. };
+    let i = kept.len() - 1;
+    let advance = advances.get(i).copied().unwrap_or_else(|| {
+        if last.advance == 0. { 0. } else { face.advance(last.glyph) * sizes.get(i).copied().unwrap_or(px) }
+    });
+    last.x + advance + last.spacing
 }
 
 fn plain_lines<'a>(
@@ -1236,12 +1271,8 @@ fn plain_spans<'a>(
         baseline = total - line_height + ascent;
     }
     if let Some((glyph, count, end, step)) = suffix {
-        // The host appends the marker outside the last shaped span. The last
-        // visible letter no longer kerns with the first hidden letter.
         let end = if !spans.is_empty() {
-            let end = kept.last().filter(|g| g.line == line)
-                .map_or(0., |last| last.x + advances.get(visible - 1).copied().unwrap_or_else(||
-                    face.advance(last.glyph) * sizes.get(visible - 1).copied().unwrap_or(px)) + last.spacing);
+            let end = marker_origin(face, px, kept, line, sizes, advances);
             let prior = if line == 0 { 0. } else { widest };
             widest = prior.max(end + face.advance(glyph) * px + (count - 1) as f32 * step);
             end
