@@ -8,12 +8,30 @@ pub(super) fn radius(records: &[DrawRecord]) -> u32 {
     records.iter().filter(|r| r.operation() == op::BEGIN).map(|r| r.extra).max().unwrap_or(0).min(64)
 }
 
-pub(super) fn bytes(radius: u32) -> usize {
-    if radius == 0 {
-        return 0;
-    }
+fn viewport(begin: &DrawRecord, screen: Region) -> Region {
+    bounds(&DrawRecord { clip: begin.rect, ..*begin }, screen)
+}
+
+pub(super) fn full_bytes(radius: u32) -> usize {
+    if radius == 0 { return 0; }
     let side = TILE + 2 * PASSES * radius as usize;
     4 * side * (side + 1)
+}
+
+pub(super) fn bytes(records: &[DrawRecord], radius: u32) -> usize {
+    if radius == 0 { return 0; }
+    let mut needed = 0;
+    for begin in records.iter().filter(|r| r.operation() == op::BEGIN) {
+        // A transform can map the local rectangle anywhere on screen.
+        if begin.color == 2 { return full_bytes(radius); }
+        if begin.extra == 0 { continue; }
+        let side = TILE + 2 * PASSES * begin.extra.min(64) as usize;
+        let (l, t, r, b) = viewport(begin, (0, 0, i32::MAX, i32::MAX));
+        if r > l && b > t {
+            needed = needed.max(inuit_inaug::blur_bytes(side, (r - l) as usize, (b - t) as usize));
+        }
+    }
+    needed
 }
 
 pub(super) fn expand((l, t, r, b): Region, radius: u32, limit: Region) -> Region {
@@ -41,7 +59,7 @@ pub(super) fn paint(
     let viewport = if map.is_some() {
         parent.screen
     } else {
-        bounds(&DrawRecord { clip: begin.rect, ..*begin }, parent.screen)
+        viewport(begin, parent.screen)
     };
     let scale = u64::from(inuit_inaug::blur_scale(begin.extra));
     for top in (area.1..area.3).step_by(TILE) {

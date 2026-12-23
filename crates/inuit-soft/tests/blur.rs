@@ -96,7 +96,7 @@ fn siblings_share_the_largest_tile_and_short_scratch_never_changes_output() {
     let records = [white, begin(1, 1.), white, DrawRecord::end(), begin(64, 1.), white, DrawRecord::end()];
     assert_eq!(scratch_bytes(&[begin(0, 0.5), white, DrawRecord::end()]), 0);
     let needed = scratch_bytes(&records);
-    assert_eq!(needed, 4 * 448 * 449);
+    assert_eq!(needed, 4 * (W * H + W));
     let mut scratch = vec![0; needed - 1];
     let mut pixels = vec![13; W * H * 4];
     let mut output = target(&mut pixels);
@@ -106,4 +106,34 @@ fn siblings_share_the_largest_tile_and_short_scratch_never_changes_output() {
     scratch.push(0);
     paint_with_scratch(&records, &PAGES, &mut output, &mut scratch).unwrap();
     assert!(output.pixels.iter().all(|&v| v == 255));
+}
+
+#[test]
+fn narrow_blur_keeps_a_column_and_rounds_out_the_viewport() {
+    let blur = DrawRecord { rect: [2.75, 1.25, 4.5, 79.], ..begin(8, 1.) };
+    let white = DrawRecord::fill(SCREEN, SCREEN, 0xffff_ffff);
+    let records = [begin(0, 0.5), blur, white, DrawRecord::end(), DrawRecord::end()];
+    let needed = scratch_bytes(&records);
+    assert_eq!(needed, 4 * (6 * 80 + 80));
+    let mut pixels = vec![0; W * H * 4];
+    paint_with_scratch(&records, &PAGES, &mut target(&mut pixels), &mut vec![0; needed]).unwrap();
+    assert!(pixels.iter().any(|&v| v != 0));
+    let mut full = vec![0; W * H * 4];
+    paint_with_scratch(&records, &PAGES, &mut target(&mut full), &mut vec![0; 4 * 448 * 449]).unwrap();
+    assert!(pixels == full);
+}
+
+#[test]
+fn inherited_scale_keeps_screen_space_for_the_filter() {
+    let scale = DrawRecord { color: 2, rect: [0.125, 0., 0., 0.125], ..begin(0, 1.) };
+    let local = [0., 0., 17., 11.];
+    let blur = DrawRecord { rect: local, ..begin(4, 1.) };
+    let white = DrawRecord::fill(local, SCREEN, 0xffff_ffff);
+    let records = [scale, blur, white, DrawRecord::end(), DrawRecord::end()];
+    let needed = scratch_bytes(&records);
+    assert_eq!(needed, 4 * 88 * 89);
+    let mut pixels = vec![0; W * H * 4];
+    paint_with_scratch(&records, &PAGES, &mut target(&mut pixels), &mut vec![0; needed]).unwrap();
+    let center = (H / 2 * W + W / 2) * 4;
+    assert_eq!(&pixels[center..center + 4], &[255; 4]);
 }

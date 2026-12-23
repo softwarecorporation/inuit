@@ -189,10 +189,12 @@ number on `UNSUPPORTED`, or the required scratch bytes on `NO_ROOM`. The last
 two cases change no pixels. `inuit_paint` supplies null and zero. For the new
 call lend a separate buffer, disjoint from the request, result and all other
 buffers. Null is valid only with length zero. An unfiltered scene needs no scratch. For
-the largest positive radius r lend 4 × (64 + 6r) × (65 + 6r) bytes, at most
-804,608. `inuit_render` and `inuit_render_cached` take these from their arena.
+the largest positive radius r, 4 × (64 + 6r) × (65 + 6r) bytes always
+suffice, at most 804,608. Without transforms, `NO_ROOM` can report a
+smaller requirement based on the largest [viewport-limited tile](architecture.md#bounded-effects).
+`inuit_render` and `inuit_render_cached` take these bytes from their arena.
 Both use spare arena bytes for wider opacity bands, as does a replay with
-extra scratch. The minimum loan stays the same. `inuit_paint` can still draw
+extra scratch. `inuit_paint` can still draw
 opacity at every supported depth with no loan.
 
 With eight groups around a 448 × 448 red box, the freestanding x86_64 release

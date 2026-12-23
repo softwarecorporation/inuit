@@ -44,6 +44,16 @@ fn inuit-color-blur-scale(radius: Int) -> Int {
   return (8388608 + width - 1) / width;
 }
 
+// Keep a halo on both sides of a tile, but never beyond the viewport.
+// The temporary line must fit either a row or a column.
+fn inuit-color-blur-bytes(side: Int, width: Int, height: Int) -> Int {
+  if width > side { width = side; }
+  if height > side { height = side; }
+  let line = width;
+  if height > line { line = height; }
+  return 4 * (width * height + line);
+}
+
 // Only lines within reach of a later pass can affect the output tile.
 // Return the two local edges of the half-open range, each below 449.
 fn inuit-color-blur-lines(first: Int, last: Int, length: Int, radius: Int, remaining: Int) -> Int {

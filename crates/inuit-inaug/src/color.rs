@@ -60,6 +60,20 @@ pub fn blur_scale(radius: u32) -> u32 {
     (1u64 << 23).div_ceil(2 * u64::from(radius) + 1) as u32
 }
 
+/// A blur tile (at most 448 square) and its longest filter line.
+pub fn blur_bytes(side: usize, width: usize, height: usize) -> usize {
+    #[cfg(inauguration_color)]
+    if color().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-color-blur-bytes"]
+            safe fn bytes(side: usize, width: usize, height: usize) -> usize;
+        }
+        return bytes(side, width, height);
+    }
+    let (w, h) = (width.min(side), height.min(side));
+    4 * (w * h + w.max(h))
+}
+
 /// Lines whose filtered pixels can still reach the output of a blur tile.
 pub fn blur_lines(
     first: i32,

@@ -228,7 +228,13 @@ scales one source colour and blends the whole span. A blurred
 tile needs its own source and a temporary row or column for in-place
 filtering. Both come from the working memory the caller lends, never the
 stack. For 64 × 64 output the maximum is 4 × (64 + 6r) × (65 + 6r)
-bytes, including the line. Reuse this storage across tiles and siblings.
+bytes, including the line. Without transforms, cap both dimensions at
+the group's outward-rounded viewport, before any inherited clip. For
+width w and height h the [Inauguration helper](../../inaug/scene/color.in)
+reserves 4 × (w × h + max(w, h)) bytes. The [133 × 85 radius-64
+test](../../crates/inuit-soft/tests/blur.rs) needs 45,752 bytes instead of
+804,608. A transform can magnify a local rectangle, so keep the full
+allowance in that case. Reuse this storage across tiles and siblings.
 If it does not fit, return `NO_ROOM` and the required byte count before
 painting. See the [stack watermarks](abi.md#isolated-groups) for eight groups.
 The scene arena pays 128 bytes per pair, not another 4 × width × height
@@ -258,7 +264,8 @@ uses 16 × 8 × 4 = 512 bytes per active group on the stack.
 
 The 320 × 240 card in `group_cost` measured these medians over 11 paints
 after three warmups, in release on the same Mac. Metal and software differed
-by at most one level per colour channel. Scratch excludes the target.
+by at most one level per colour channel. Scratch excludes the target and
+shows the original full allowance before viewport sizing.
 
 | Radius (device pixels) | Scratch bytes | Software µs | Metal GPU µs |
 | ---: | ---: | ---: | ---: |

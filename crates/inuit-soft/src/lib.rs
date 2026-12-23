@@ -160,7 +160,7 @@ pub fn paint_from(records: &[DrawRecord], pages: &impl PageSource, target: &mut 
 
 /// Bytes for the largest blur tile and one filter line, reused by sibling groups.
 pub fn scratch_bytes(records: &[DrawRecord]) -> usize {
-    blur::bytes(blur::radius(records))
+    blur::bytes(records, blur::radius(records))
 }
 
 /// Draw a scene, checking the caller's scratch before touching any output.
@@ -194,7 +194,7 @@ pub fn repaint_with_scratch(previous: Option<&[DrawRecord]>, records: &[DrawReco
         return Ok(0);
     }
     let radius = blur::radius(records);
-    let needed = blur::bytes(radius);
+    let needed = blur::bytes(records, radius);
     if scratch.len() < needed { return Err(Full { needed }); }
     let screen = (0, 0, target.width as i32, target.height as i32);
     let (records, effects) = split_effects(records);
@@ -294,7 +294,10 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                                 let area = blur::expand(area, radius, limit);
                                 if record.border > 0.0 && area.0 < area.2 && area.1 < area.3 {
                                     if record.extra == 0 {
-                                        let capacity = (scratch.len() - blur::bytes(radius)) / layers / 4;
+                                        // A transform inherited from this group or above
+                                        // can enlarge a child's local viewport.
+                                        let reserved = if map.is_some() { blur::full_bytes(radius) } else { blur::bytes(children, radius) };
+                                        let capacity = (scratch.len() - reserved) / layers / 4;
                                         paint_group(record, children, effects, pages, target, area, scratch, capacity);
                                     } else {
                                         blur::paint(record, children, effects, pages, target, area, scratch);
