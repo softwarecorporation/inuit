@@ -981,8 +981,11 @@ start of that memory, so no pointer crosses into the guest. The scene lasts
 until the working memory is used again. `inuit_paint` draws any list of
 records with the processor from descriptions of the same shape, without
 reading a screen, so a guest paints what its device cannot draw. For an
-untransformed glyph the software painter checks each mask row once, excludes
-stride padding and skips transparent samples before testing the clip. The screen
+untransformed glyph the software painter intersects the atlas columns once
+and reads only the available part of each row, excluding stride padding.
+When the rectangular clip contains both extreme pixel centres and there is
+no rounded parent, it skips per-pixel clip tests. Otherwise it tests only
+nontransparent samples. The screen
 under `examples/scene/` is the first fixture for both: a clipped rounded box,
 a line of text and a picture, with the pixels to expect and the working memory
 it needs.

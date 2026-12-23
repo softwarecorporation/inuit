@@ -329,7 +329,11 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                             _ => {}
                         }
                     }
-                    op::BLIT => paint_blit(record, effects, pages, clip, target),
+                    op::BLIT => {
+                        let Some(page) = pages.mask(record.extra) else { return };
+                        let stride = pages.mask_stride(record.extra).unwrap_or(page.width as usize);
+                        paint_blit(record, effects, page, stride, clip, target);
+                    }
                     op::IMAGE => paint_image(record, effects, pages, clip, target),
                     _ => {}
                 });
@@ -682,9 +686,7 @@ fn pixel<const N: usize>(pixels: &[u8], width: u32, height: u32, stride: usize, 
     pixels.get(at..)?.first_chunk().copied()
 }
 
-fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Surface<'_>) {
-    let Some(page) = pages.mask(record.extra) else { return };
-    let stride = pages.mask_stride(record.extra).unwrap_or(page.width as usize);
+fn paint_blit(record: &DrawRecord, table: &[DrawRecord], page: MaskPage<'_>, stride: usize, region: Region, target: &mut Surface<'_>) {
     if let Some(map) = target.map {
         let [left, top, w, h] = record.rect;
         let rect = Rect::new(left, top, w, h);
@@ -702,15 +704,23 @@ fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource
     let (x0, y0, x1, y1) = bounds(record, region);
     let dx = i64::from(record.detail[0] as i32) - i64::from(record.rect[0] as i32);
     let dy = i64::from(record.detail[1] as i32) - i64::from(record.rect[1] as i32);
+    // Intersect the signed atlas coordinates once. A short final row
+    // ends the zip early rather than exposing padding or another page.
+    let left = i64::from(x0).max(-dx);
+    let right = i64::from(x1).min(i64::from(page.width).min(1 << 31) - dx);
+    if left >= right || y0 >= y1 { return; }
+    let column = (left + dx) as usize;
+    // With no rounded parents, the two extreme centres cover the whole rectangle.
+    let contained = record.clip_index() == 0
+        && inside(record, table, left as f32 + 0.5, y0 as f32 + 0.5)
+        && inside(record, table, (right - 1) as f32 + 0.5, (y1 - 1) as f32 + 0.5);
     for py in y0..y1 {
         let Ok(y) = i32::try_from(dy + i64::from(py)) else { continue };
         if y < 0 || y as u32 >= page.height { continue; }
-        let Some(row) = (y as usize).checked_mul(stride).and_then(|at| page.pixels.get(at..)) else { continue };
-        let row = row.get(..page.width as usize).unwrap_or(row);
-        for px in x0..x1 {
-            let Ok(x) = i32::try_from(dx + i64::from(px)) else { continue };
-            let Some(&mask) = row.get(x as usize) else { continue };
-            if mask == 0 || !inside(record, table, px as f32 + 0.5, py as f32 + 0.5) {
+        let Some(at) = (y as usize).checked_mul(stride).and_then(|start| start.checked_add(column)) else { continue };
+        let Some(row) = page.pixels.get(at..) else { continue };
+        for (px, &mask) in (left as i32..right as i32).zip(row) {
+            if mask == 0 || (!contained && !inside(record, table, px as f32 + 0.5, py as f32 + 0.5)) {
                 continue;
             }
             // The mask says how much of the ink covers the pixel. `blend` applies
