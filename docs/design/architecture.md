@@ -210,6 +210,14 @@ radius rounds to nearest. Even at radius 64 the biased sum is at most
 [colour test](../../crates/inuit-core/tests/inauguration-color.rs) checks
 every possible sum for each radius against integer division.
 
+Inauguration also narrows the rows and columns after each pass. Horizontal
+passes need rows up to 3r, 2r and r beyond the output because the paired
+vertical pass still follows. Vertical passes need columns up to 2r, r and
+then zero beyond it. Filter each retained line at its full input length so
+the tile boundary never becomes a transparent edge. The [tile corner
+test](../../crates/inuit-soft/tests/blur.rs) compares a partial repair with
+six full-screen passes.
+
 The processor reserves any descendant blur's storage first, then divides
 spare bytes by the maximum open depth in the group. Above 128 pixels per
 layer it paints as many complete rows as fit, splitting a row only if it

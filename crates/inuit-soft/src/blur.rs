@@ -57,17 +57,25 @@ pub(super) fn paint(
             let mut tile = Surface { pixels, stride: width * 4, origin: Some((input.0, input.1)), screen: viewport, map };
             // Opacity children can borrow the line until filtering starts.
             paint_into(children, effects, pages, &mut tile, input, line);
-            let data = tile.pixels.as_chunks_mut::<4>().0;
-            let line = line.as_chunks_mut::<4>().0;
-            for _ in 0..PASSES {
-                for row in data.chunks_exact_mut(width) {
-                    filter(row, 1, begin.extra as usize, scale, line);
-                }
-                for x in 0..width {
-                    filter(data.split_at_mut(x).1, width, begin.extra as usize, scale, line);
-                }
-            }
+            passes(tile.pixels, line, input, output, begin.extra, scale);
             composite(begin, effects, parent, &tile, output);
+        }
+    }
+}
+
+fn passes(pixels: &mut [u8], scratch: &mut [u8], input: Region, output: Region, radius: u32, scale: u64) {
+    let data = pixels.as_chunks_mut::<4>().0;
+    let line = scratch.as_chunks_mut::<4>().0;
+    let width = (input.2 - input.0) as usize;
+    let height = (input.3 - input.1) as usize;
+    for left in (0..PASSES).rev() {
+        // Each horizontal pass still has its paired vertical pass ahead.
+        let rows = inuit_inaug::blur_lines(output.1 - input.1, output.3 - input.1, height, radius, left + 1);
+        for row in data.chunks_exact_mut(width).take(rows.end).skip(rows.start) {
+            filter(row, 1, radius as usize, scale, line);
+        }
+        for x in inuit_inaug::blur_lines(output.0 - input.0, output.2 - input.0, width, radius, left) {
+            filter(data.split_at_mut(x).1, width, radius as usize, scale, line);
         }
     }
 }

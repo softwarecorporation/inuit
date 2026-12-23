@@ -44,6 +44,17 @@ fn inuit-color-blur-scale(radius: Int) -> Int {
   return (8388608 + width - 1) / width;
 }
 
+// Only lines within reach of a later pass can affect the output tile.
+// Return the two local edges of the half-open range, each below 449.
+fn inuit-color-blur-lines(first: Int, last: Int, length: Int, radius: Int, remaining: Int) -> Int {
+  let reach = radius * remaining;
+  let start = first - reach;
+  let end = last + reach;
+  if start < 0 { start = 0; }
+  if end > length { end = length; }
+  return start | (end << 16);
+}
+
 // Reads one byte, and nothing beside it, so that a colour may end anywhere in
 // the memory its caller lends. The two libraries must name their readers
 // differently when linked together.

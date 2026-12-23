@@ -60,6 +60,33 @@ pub fn blur_scale(radius: u32) -> u32 {
     (1u64 << 23).div_ceil(2 * u64::from(radius) + 1) as u32
 }
 
+/// Lines whose filtered pixels can still reach the output of a blur tile.
+pub fn blur_lines(
+    first: i32,
+    last: i32,
+    length: usize,
+    radius: u32,
+    remaining: usize,
+) -> core::ops::Range<usize> {
+    #[cfg(inauguration_color)]
+    if color().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-color-blur-lines"]
+            safe fn lines(
+                first: i64,
+                last: i64,
+                length: usize,
+                radius: i64,
+                remaining: usize,
+            ) -> usize;
+        }
+        let range = lines(first.into(), last.into(), length, radius.into(), remaining);
+        return (range & 0xffff)..(range >> 16);
+    }
+    let reach = radius as i32 * remaining as i32;
+    (first - reach).max(0) as usize..((last + reach).max(0) as usize).min(length)
+}
+
 impl Color {
     /// Reads a colour written as `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or
     /// `transparent`, as `from_hex` does in the Rust. Gives `None` when the
