@@ -1080,6 +1080,12 @@ impl<'a> Lower<'a, '_> {
         for term in condition.split("&&").map(str::trim) {
             let mut operand = |name: &'a str| {
                 let name = name.trim();
+                match name {
+                    "true" => return Ok(Json::Bool(true)),
+                    "false" => return Ok(Json::Bool(false)),
+                    "null" | "Null" | "none" | "None" => return Ok(Json::Null),
+                    _ => {}
+                }
                 if matches!(name.as_bytes().first(), Some(b'-' | b'0'..=b'9')) {
                     return json::numeric_literal(name.as_bytes())
                         .map(Json::Num)

@@ -32,8 +32,11 @@ with the same name.
 
 Live templates can compare numeric paths with each other or with signed
 JSON numbers, as in `if {balance >= -0.25 && balance < 1.5e0}`.
-For display-only text
-and containers with static classes, `inuit_crepus::lower_snapshot(source, &data)`
+Conditions treat `true`, `false`, `null`, `Null`, `none` and `None` as
+Crepus literals even when the model has fields with those names.
+
+For display-only text and containers with static classes,
+`inuit_crepus::lower_snapshot(source, &data)`
 evaluates [scoped declarations and branches](../examples/template-expressions).
 Call it again when the data changes. It rejects controls, handlers, bindings,
 and includes.
