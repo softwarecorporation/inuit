@@ -68,7 +68,8 @@ fn negative_tracking_does_not_make_the_ellipsis_clickable() {
         {"kind":"expr","value":"a","link":"one","onClick":"/one"},
         {"kind":"expr","value":"b","link":"two","onClick":"/two"}]}]}"#;
     let mut bytes = vec![0; 64 * 1024];
-    let mut frame = host.frame(ir, br#"{"a":"AVATAR","b":"\u0001XYZ"}"#, 300., 100., 1.).unwrap();
+    // Force the control onto the clamped row regardless of the font's pair adjustments.
+    let mut frame = host.frame(ir, br#"{"a":"AV\nAR","b":"\u0001XYZ"}"#, 300., 100., 1.).unwrap();
     let node = frame.screen.find("route").unwrap() as usize;
     let check = |frame: &inuit::Frame<'_>| {
         let marker = frame.layout.nodes[node].text.unwrap().glyphs.last().unwrap();

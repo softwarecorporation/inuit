@@ -539,16 +539,26 @@ fn place<'a>(
             },
         )?;
     }
-    let (face, fallbacks) = fonts.faces(text, base.0, base.1, base.2);
-    let broken = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut items, true);
-    let marker = broken.suffix.map_or(0., |(glyph, count, _, step)| {
-        (count - 1) as f32 * step + face.advance(glyph) * px
-    });
+    let (face, _) = fonts.faces(text, base.0, base.1, base.2);
     let natural = face.line_height() * px;
     let requested = height;
     let height = height.unwrap_or(natural);
     let ascent = face.ascent() * px + (height - natural) * 0.5;
-    let mut glyphs = ScratchVec::with_capacity(scratch, runs.glyphs.len() + broken.suffix.map_or(0, |s| s.1))?;
+    let clamp = super::Marker::for_clamp(clamp, face, px, spacing);
+    let broken = break_lines(max_width, clamp, &mut items, &mut |i, item| {
+        let c = &runs.clusters[i];
+        if c.level.is_rtl() || c.glyphs.len() != 1 || !runs.clusters.get(i + 1).is_some_and(|next| next.unsafe_before) {
+            return item.advance;
+        }
+        let (family, weight, axes, size) = spans.get(span_at(c))
+            .map_or((base.0, base.1, base.2, px), |s| (s.family, s.weight, s.axes, s.px));
+        let (face, fallbacks) = fonts.faces(&text[c.bytes.clone()], family, weight, axes);
+        let glyph = runs.glyphs[c.glyphs.start];
+        let source = core::iter::once(face).chain(fallbacks).nth(usize::from(glyph.fallback));
+        source.map_or(item.advance, |font| font.advance(glyph.id) * size)
+    });
+    let marker = broken.suffix.map_or(0., |m| m.width);
+    let mut glyphs = ScratchVec::with_capacity(scratch, runs.glyphs.len() + broken.suffix.map_or(0, |s| s.glyphs))?;
     let mut first = 0;
     let mut widest = 0.0f32;
     let mut rtl_lines = Vec::new();
@@ -672,7 +682,7 @@ fn place<'a>(
             }
         }
         let mut width = x - trailing;
-        if let Some((glyph, count, _, step)) = suffix {
+        if let Some(super::Marker { glyph, glyphs: count, step, .. }) = suffix {
             let start = if rtl { -marker } else { x };
             if !rtl && !spans.is_empty() {
                 super::stop_links_at_marker(&mut cells[cell_start..], top, start);

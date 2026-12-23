@@ -1047,6 +1047,19 @@ struct Marker {
     left: f32,
     width: f32,
     glyphs: usize,
+    glyph: u16,
+    step: f32,
+}
+
+impl Marker {
+    fn for_clamp(clamp: u32, face: &Face<'_>, px: f32, spacing: f32) -> Option<(u32, Self)> {
+        let last_line = clamp.checked_sub(1)?;
+        let ellipsis = face.glyph('…');
+        let (glyph, glyphs) = if ellipsis == 0 { (face.glyph('.'), 3) } else { (ellipsis, 1) };
+        let advance = face.advance(glyph) * px;
+        let step = if glyphs == 1 { advance } else { advance + face.kerning(glyph, glyph) * px + spacing };
+        Some((last_line, Self { left: 0., width: advance + (glyphs - 1) as f32 * step, glyphs, glyph, step }))
+    }
 }
 
 fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &Style,
@@ -1088,7 +1101,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
             cells.push(scratch, cell)?;
         }
     }
-    if let Some(Marker { left, width, glyphs }) = marker {
+    if let Some(Marker { left, width, glyphs, .. }) = marker {
         // The marker takes the paragraph colour and belongs to no link.
         let top = (style.line_clamp - 1) as f32 * height;
         stop_links_at_marker(cells.as_mut_slice(), top, left);
@@ -1135,14 +1148,12 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
     } else {
         plain_run(face, &[], text, px, style.letter_spacing, spans, sizes, &mut [], true, scratch, None)?
     };
-    let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, !spans.is_empty());
+    let clamp = Marker::for_clamp(style.line_clamp, face, px, style.letter_spacing);
+    let broken = break_lines(room, clamp, &mut shaped,
+        &mut |i, item| unkerned(face, px, item, i, sizes, advances));
     let inline = !spans.is_empty();
     let visible = &shaped.into_slice()[..broken.visible];
-    let marker = broken.suffix.filter(|_| inline).map(|(glyph, count, _, step)| Marker {
-        left: marker_origin(face, px, visible, broken.line, sizes, advances),
-        width: face.advance(glyph) * px + (count - 1) as f32 * step,
-        glyphs: count,
-    });
+    let marker = broken.suffix.filter(|_| inline);
     let pens = visible.iter().enumerate().map(move |(i, item)| {
         let right = visible.get(i + 1).filter(|next| next.line == item.line)
             .map_or_else(|| match marker {
@@ -1154,13 +1165,6 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
         (item.x, right, item.line)
     });
     Ok((pens, marker))
-}
-
-// The last visible letter no longer kerns with the first hidden letter.
-// Keep its tracking gap on the link, up to the first pixel of the marker.
-fn marker_origin(face: &Face<'_>, px: f32, kept: &[Shaped], line: u32, sizes: &[f32], advances: &[f32]) -> f32 {
-    let Some(last) = kept.last().filter(|g| g.line == line) else { return 0. };
-    last.x + unkerned(face, px, last, kept.len() - 1, sizes, advances) + last.spacing
 }
 
 fn unkerned(face: &Face<'_>, px: f32, last: &Shaped, i: usize, sizes: &[f32], advances: &[f32]) -> f32 {
@@ -1201,23 +1205,26 @@ fn plain_spans<'a>(
     } else {
         varied_run(face, text, px, spacing, spans, sizes, advances, join_pairs, scratch)?
     };
-    let broken = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut shaped, !spans.is_empty());
+    let clamp = Marker::for_clamp(clamp, face, px, spacing);
+    let broken = break_lines(max_width, clamp, &mut shaped, &mut |i, item| {
+        if item.fallback == 0 { unkerned(face, px, item, i, sizes, advances) }
+        else { fallbacks[usize::from(item.fallback - 1)].advance(item.glyph) * px }
+    });
     let Broken { mut widest, min_width, line, visible, suffix } = broken;
     let natural = face.line_height() * px;
     let line_height = height.unwrap_or(natural);
     let ascent = face.ascent() * px + (line_height - natural) * 0.5;
-    let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.1))?;
+    let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.glyphs))?;
     let mut base: Option<Placed> = None;
     let mut mark: Option<Placed> = None;
     let mut run = None;
     let kept = &shaped.as_slice()[..visible];
     // A wrapped pair no longer kerns across the break. Measure the last
     // ink on each line without its old neighbour or any trailing spaces.
-    if line != 0 && !spans.is_empty() {
+    if line != 0 && !spans.is_empty() && suffix.is_none() {
         widest = 0.;
         let mut first = 0;
         for row in kept.chunk_by(|a, b| a.line == b.line) {
-            if suffix.is_some() && row[0].line == line { break; }
             if let Some(i) = row.iter().rposition(|g| !g.space && !g.newline) {
                 let last = row[i];
                 let advance = unkerned(face, px, &last, first + i, sizes, advances);
@@ -1284,15 +1291,9 @@ fn plain_spans<'a>(
         if !sizes.is_empty() { total += line_height; }
         baseline = total - line_height + ascent;
     }
-    if let Some((glyph, count, end, step)) = suffix {
-        let end = if !spans.is_empty() {
-            let end = marker_origin(face, px, kept, line, sizes, advances);
-            let prior = if line == 0 { 0. } else { widest };
-            widest = prior.max(end + face.advance(glyph) * px + (count - 1) as f32 * step);
-            end
-        } else { end };
-        for i in 0..count {
-            glyphs.push(scratch, Placed { glyph, fallback: 0, x: end + i as f32 * step, baseline })?;
+    if let Some(marker) = suffix {
+        for i in 0..marker.glyphs {
+            glyphs.push(scratch, Placed { glyph: marker.glyph, fallback: 0, x: marker.left + i as f32 * marker.step, baseline })?;
         }
     }
     Ok(TextLayout { width: widest, min_width, height: total, lines: line + 1, glyphs: glyphs.into_slice(),
@@ -1306,11 +1307,11 @@ struct Broken {
     min_width: f32,
     line: u32,
     visible: usize,
-    suffix: Option<(u16, usize, f32, f32)>,
+    suffix: Option<Marker>,
 }
 
-fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, max_width: f32, clamp: u32,
-               shaped: &mut ScratchVec<'_, Shaped>, clusters: bool) -> Broken {
+fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut ScratchVec<'_, Shaped>,
+               line_end: &mut dyn FnMut(usize, &Shaped) -> f32) -> Broken {
 
     // The widest run the text cannot break inside, measured before any line
     // is broken: a word, or a piece of a word between two of its marks.
@@ -1347,7 +1348,8 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, m
     // Where a long word may be cut: after its last mark, and the pen there.
     let mut cut: Option<(usize, f32, f32)> = None;
     let mut widest = 0.0f32;
-    for index in 0..shaped.len() {
+    let mut index = 0;
+    while index < shaped.len() {
         let item = shaped.as_slice()[index];
         if item.newline {
             shaped.as_mut_slice()[index].x = if index == line_start { 0. } else { pen - shaped.as_slice()[index - 1].spacing };
@@ -1359,6 +1361,7 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, m
             line_start = index + 1;
             word_start = index + 1;
             cut = None;
+            index += 1;
             continue;
         }
         // A line that exceeds its room by less than [`FITS`] still fits: the
@@ -1393,7 +1396,13 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, m
                 word_start = at;
                 cut = None;
             } else {
-                // The word is longer than a line, so it breaks here.
+                // Removing the next letter can undo negative kerning. Move
+                // the last letter too if it no longer fits by itself.
+                while let Some(last) = shaped.as_slice().get(index - 1) {
+                    ink = last.x + line_end(index - 1, last);
+                    if ink <= max_width + FITS || index == line_start + 1 { break; }
+                    index -= 1;
+                }
                 widest = widest.max(ink);
                 line += 1;
                 pen = 0.0;
@@ -1401,6 +1410,7 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, m
                 line_start = index;
                 word_start = index;
                 cut = None;
+                continue;
             }
         }
         let item = &mut shaped.as_mut_slice()[index];
@@ -1421,23 +1431,26 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, m
                 cut = Some((index + 1, ink, pen));
             }
         }
+        index += 1;
     }
     widest = widest.max(ink);
 
     let mut visible = shaped.len();
     let mut suffix = None;
-    if clamp > 0 && (line >= clamp || (line + 1 == clamp && ink > max_width + FITS)) {
-        line = clamp - 1;
+    if let Some((last_line, mut marker)) = clamp
+        && (line > last_line || (line == last_line && ink > max_width + FITS)) {
+        line = last_line;
         visible = shaped.as_slice().partition_point(|item| item.line < line);
         let (before, last) = shaped.as_mut_slice().split_at_mut(visible);
-        widest = before.iter().filter(|item| !item.space && !item.newline)
-            .map(|item| item.x + item.advance).fold(0.0, f32::max);
-        let ellipsis = face.glyph('…');
-        let (mark, count) = if ellipsis == 0 { (face.glyph('.'), 3) } else { (ellipsis, 1) };
-        let advance = face.advance(mark) * px;
-        let step = if count == 1 { advance } else { advance + face.kerning(mark, mark) * px + spacing };
-        let width = advance + (count - 1) as f32 * step;
-        let mut end = 0.0;
+        widest = 0.;
+        let mut first = 0;
+        for row in before.chunk_by(|a, b| a.line == b.line) {
+            if let Some((i, item)) = row.iter().enumerate().rfind(|(_, g)| !g.space && !g.newline) {
+                widest = widest.max(item.x + line_end(first + i, item));
+            }
+            first += row.len();
+        }
+        let width = marker.width;
         // Fill the last line up to the marker, even if wrapping moved the
         // next word whole. Replace the last kept glyph's old pair adjustment.
         let mut x = 0.0;
@@ -1446,23 +1459,25 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, m
             item.line = line;
             item.x = x;
             if !item.space {
-                let advance = if clusters {
-                    item.advance
-                } else if item.fallback == 0 {
-                    (face.advance(item.glyph) + face.kerning(item.glyph, mark)) * px
-                } else {
-                    fallbacks[usize::from(item.fallback - 1)].advance(item.glyph) * px
-                };
-                let next = x + advance + item.spacing;
+                let next = x + item.advance + item.spacing;
                 if next + width > max_width + FITS { break; }
                 visible = before.len() + i + 1;
-                end = next;
             }
             x += item.advance + item.spacing;
         }
         if width <= max_width + FITS {
-            suffix = Some((mark, count, end, step));
-            widest = widest.max(end + width);
+            while let Some(item) = last.get(..visible - before.len()).and_then(|row| row.last()) {
+                if !item.space {
+                    let end = item.x + line_end(visible - 1, item) + item.spacing;
+                    if end + width <= max_width + FITS {
+                        marker.left = end;
+                        break;
+                    }
+                }
+                visible -= 1;
+            }
+            suffix = Some(marker);
+            widest = widest.max(marker.left + width);
         }
     }
     Broken { widest, min_width, line, visible, suffix }

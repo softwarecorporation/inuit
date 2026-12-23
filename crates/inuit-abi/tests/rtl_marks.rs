@@ -71,6 +71,43 @@ fn control_bytes_do_not_draw_the_missing_glyph_between_links() {
 }
 
 #[test]
+fn wrapped_pairs_fit_without_their_next_letter() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+    let mut bytes = vec![0; 64 * 1024];
+    // The A fits alone. Neither AV nor A followed by the marker fits.
+    for (text, width, lines, expected) in [("AVA", 14, 2, "A…"), ("AV", 24, 1, "…"), ("Toa", 22, 1, "…")] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"text","content":text,
+            "style":{"width":width,"fontSize":18,"lineClamp":lines}}]}).to_string();
+        let frame = host.frame(ir.as_bytes(), b"{}", 300., 100., 1.).unwrap();
+        let guest = layout(&frame.screen, 300., 100., &mut SingleFace(&face), &mut Scratch::new(&mut bytes)).unwrap();
+        for laid in [&frame.layout, &guest] {
+            let label = laid.nodes[1].text.unwrap();
+            assert!(label.glyphs.iter().map(|g| g.glyph).eq(expected.chars().map(|c| face.glyph(c))));
+            let widest = expected.chars().map(|c| face.advance(face.glyph(c)) * 18.).fold(0., f32::max);
+            assert_eq!(label.width, widest);
+        }
+    }
+    for (tracking, split) in [(-1, 6), (2, 1)] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{
+            "width":40,"fontSize":18,"lineHeight":22,"letterSpacing":tracking,"lineClamp":2},"parts":[
+            {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+            {"kind":"expr","value":"b","link":"two","onClick":"/two"}]}]}).to_string();
+        let (a, b) = "AVATAR\nXYZ".split_at(split);
+        let data = serde_json::json!({"a":a,"b":b}).to_string();
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 300., 100., 1.).unwrap();
+        let guest = layout(&frame.screen, 300., 100., &mut SingleFace(&face), &mut Scratch::new(&mut bytes)).unwrap();
+        for laid in [&frame.layout, &guest] {
+            let label = laid.nodes[1].text.unwrap();
+            assert!(label.width <= 40.01, "{tracking}: {label:?}");
+            assert_eq!(label.lines, 2);
+            assert_eq!(label.glyphs.last().unwrap().glyph, face.glyph('…'));
+        }
+    }
+}
+
+#[test]
 fn focused_accents_keep_variable_advances_across_spaces() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let runs = Runs { weights: Some((700, 400)), widths: Some((75, 100)), ..Runs::default() };
