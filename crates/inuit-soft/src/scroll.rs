@@ -193,19 +193,24 @@ fn reusable_region(
 ) -> Option<Region> {
     let (mut l, mut t, mut r, mut b) = (0, 0, width, height);
     for (prev, clip) in old.iter().zip(clips) {
-        // A row's own corners travel with its pixels. Whole origins and
-        // dimensions up to 2^22 keep even half-pixel arc centres exact.
+        // A row's own corners travel with its pixels. Whole dimensions and
+        // half-pixel origins and radii keep the arc centres exact.
         if prev != clip {
-            let [x, y, w, h] = clip.rect;
-            if prev.extra != clip.extra
-                || prev.clip != clip.clip
-                || prev.rect[2..] != clip.rect[2..]
-                || delta(prev.rect[0], x, width) != dx
-                || delta(prev.rect[1], y, height) != dy
-                || ![w, h].iter().chain(&clip.clip).all(|&v| v <= 4194304. && v == v as i32 as f32)
-            {
+            if prev.extra != clip.extra || prev.clip != clip.clip || prev.rect[2..] != clip.rect[2..] {
                 return None;
             }
+            let moves = if let Some(plan) = inuit_inaug::scroll() {
+                plan.moving_clip(&prev.rect, &clip.rect, &clip.clip, dx, dy)
+            } else {
+                let whole = |x: f32| x.abs() <= 4194304. && x == x as i32 as f32;
+                let half = |x: f32| x.abs() <= 4194304. && x * 2. == (x * 2.) as i32 as f32;
+                let [x, y, w, h] = clip.rect;
+                whole(w) && whole(h) && clip.clip.into_iter().all(half)
+                    && [(prev.rect[0], x, dx), (prev.rect[1], y, dy)].into_iter().all(|(a, b, d)| {
+                        half(a) && half(b) && (b * 2.) as i32 - (a * 2.) as i32 == d * 2
+                    })
+            };
+            if !moves { return None; }
             continue;
         }
         // On a stationary axis keep the edges only if opposite corners match.

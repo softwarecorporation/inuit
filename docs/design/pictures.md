@@ -40,14 +40,18 @@ This leaves room to copy pixels even in a circle.
 
 A rounded clip that moves with a row can travel with the copied pixels,
 including the corners. Its parent index, dimensions and radii must stay the
-same, and both origins must move by the list's exact displacement. The cache
-only accepts whole-pixel geometry within 2^22 for moving clips, so the
-half-pixel sample positions remain exact. Other table changes force a fresh
+same, and both origins must move by the list's exact displacement.
+Inauguration checks the origins and radii in half pixels and the dimensions
+in whole pixels. Each stays within 2^22 device pixels, so even the sum of
+an origin and a dimension preserves half pixels. The midpoint and capped
+radius stay on that grid. Other table changes force a fresh
 paint. The caller includes the table in history.
 
 In the [rounded row test](../../crates/inuit-soft/tests/scroll.rs), moving
 24 clipped rows up 13 pixels under a fixed viewport copies 47,336 of 50,537
-pixels. The cache repaints the exposed strip and both curved ends.
+pixels. The same count holds with a 7.5-pixel origin and an 8.5-pixel
+corner. A quarter-pixel corner disables reuse. The cache repaints the
+exposed strip and both curved ends.
 
 In the [horizontal test](../../crates/inuit-soft/tests/scroll.rs), the child
 clip sets the left edge at column 19 and its parent sets the right edge at 81.

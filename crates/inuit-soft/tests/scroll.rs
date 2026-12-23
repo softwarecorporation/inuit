@@ -114,6 +114,12 @@ fn rounded_row_clips_move_inside_a_fixed_viewport() {
     assert_eq!(step([0., 0.], 9., 0, 0.).copied, 0);
     assert_eq!(step([0., -13.], 9., 0, 0.25).copied, 0);
     assert_eq!(step([0., 0.], 9., 0, 0.25).copied, 0);
+    step([0., 0.], 8.5, 1, 0.5);
+    for y in [-13., 0.] {
+        assert_eq!(step([0., y], 8.5, 1, 0.5).copied, 97 * (521 - 20 - 13));
+    }
+    step([0., 0.], 8.25, 1, 0.5);
+    assert_eq!(step([0., -13.], 8.25, 1, 0.5).copied, 0);
 }
 
 #[test]

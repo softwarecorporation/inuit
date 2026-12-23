@@ -166,7 +166,7 @@ static const char *functions[] = {
     "inuit-scene-offscreen", "inuit-path-mask", "inuit-path-read", "inuit-path-scale",
     "inuit-scene-rounded", "inuit-scene-clip-row",
     "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow",
-    "inuit-scene-scroll-interior"
+    "inuit-scene-scroll-interior", "inuit-scroll-clip"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -1760,15 +1760,21 @@ static int path_scale_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
-enum { SCROLL_DELTA = 32, SCROLL_AXIS, SCROLL_BAND };
+enum { SCROLL_DELTA = 32, SCROLL_AXIS, SCROLL_BAND, SCROLL_CLIP = 37 };
 static int scroll_cases(Span object, Span cases, uint32_t count, uint32_t kind) {
     void *fn = load(object, functions[kind]);
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
         Word args[5], expected, actual;
-        memcpy(args, take(&cases, sizeof args), sizeof args);
+        uint32_t geometry[12];
+        if (kind == SCROLL_CLIP) memcpy(geometry, take(&cases, sizeof geometry), sizeof geometry);
+        size_t size = kind == SCROLL_CLIP ? 2 * sizeof(Word) : sizeof args;
+        memcpy(args, take(&cases, size), size);
         memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
-        if (kind == SCROLL_DELTA) {
+        if (kind == SCROLL_CLIP) {
+            Word (*clip)(const uint32_t *, const uint32_t *, const uint32_t *, Word, Word) = fn;
+            actual = clip(geometry, geometry + 4, geometry + 8, args[0], args[1]);
+        } else if (kind == SCROLL_DELTA) {
             Word (*delta)(Word, Word, Word) = fn;
             actual = delta(args[0], args[1], args[2]);
         } else if (kind == SCROLL_AXIS) {
@@ -1794,7 +1800,7 @@ int main(int argc, char **argv) {
     memcpy(&kind, take(&cases, 4), 4);
     memcpy(&count, take(&cases, 4), 4);
     if (kind >= sizeof functions / sizeof *functions) fail("unknown kind");
-    if (kind >= SCROLL_DELTA && kind <= SCROLL_BAND) return scroll_cases(read_file(argv[1]), cases, count, kind);
+    if ((kind >= SCROLL_DELTA && kind <= SCROLL_BAND) || kind == SCROLL_CLIP) return scroll_cases(read_file(argv[1]), cases, count, kind);
     if (kind == JSON) return json_cases(read_file(argv[1]), cases, count);
     if (kind == KEYS) return key_cases(read_file(argv[1]), cases, count);
     if (kind == BINDING) return binding_cases(read_file(argv[1]), cases, count);

@@ -1,16 +1,44 @@
-// Absolute translations of the list in device pixels. Reject fractional
-// motion before converting: a rounded glyph origin alone cannot prove a hit.
-// The limit keeps both coordinates and their difference exact in f32.
+// Return units of a pixel or half pixel. The first value outside the
+// doubled range marks a coordinate that cannot move exactly.
+const OFF_GRID = 8388609;
+fn scroll-grid(value: f32, units: f32) -> Int {
+  if !(value.abs() <= 4194304.0) { return OFF_GRID; }
+  let scaled = value * units;
+  let n = scaled.to_i32();
+  let exact: f32 = n;
+  if scaled != exact { return OFF_GRID; }
+  return n;
+}
+
+// Absolute list translations must be whole even when their difference is.
 fn inuit-scroll-delta(old: Int, next: Int, extent: Int) -> Int {
-  let a = f32_from_bits(old);
-  let b = f32_from_bits(next);
-  if !(a.abs() <= 4194304.0 && b.abs() <= 4194304.0) { return extent; }
-  let first = a.to_i32();
-  let last = b.to_i32();
-  let start: f32 = first;
-  let end: f32 = last;
-  if start != a || end != b { return extent; }
+  let first = scroll-grid(f32_from_bits(old), 1.0);
+  let last = scroll-grid(f32_from_bits(next), 1.0);
+  if first == OFF_GRID || last == OFF_GRID { return extent; }
   return last - first;
+}
+
+// A moving clip may start on a half pixel. Whole dimensions keep its
+// midpoint and the capped corner radius on that same grid. The caller
+// already checked that dimensions and radii have not changed.
+fn inuit-scroll-clip(old: Int, next: Int, radii: Int, dx: Int, dy: Int) -> Int {
+  let offset = 0;
+  let shift = dx;
+  while offset < 8 {
+    let a = scroll-grid(f32_from_bits(load32(old + offset)), 2.0);
+    let b = scroll-grid(f32_from_bits(load32(next + offset)), 2.0);
+    let size = scroll-grid(f32_from_bits(load32(next + 8 + offset)), 1.0);
+    if a == OFF_GRID || b == OFF_GRID || size == OFF_GRID { return 0; }
+    if b - a != shift * 2 { return 0; }
+    shift = dy;
+    offset = offset + 4;
+  }
+  offset = 0;
+  while offset < 16 {
+    if scroll-grid(f32_from_bits(load32(radii + offset)), 2.0) == OFF_GRID { return 0; }
+    offset = offset + 4;
+  }
+  return 1;
 }
 
 // Compare in both directions: a sum can round away the old subpixel phase.

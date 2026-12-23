@@ -1,7 +1,7 @@
 #[path = "common/guest.rs"]
 mod guest;
 
-fn cases(kind: u32, rows: impl Iterator<Item = [i64; 6]>) -> Vec<u8> {
+fn cases<const N: usize>(kind: u32, rows: impl Iterator<Item = [i64; N]>) -> Vec<u8> {
     let mut bytes = b"INUITCG1".to_vec();
     bytes.extend(kind.to_le_bytes());
     bytes.extend(0u32.to_le_bytes());
@@ -119,8 +119,45 @@ fn scroll_plans_match_on_host_and_guest() {
             })
         }),
     );
+    let mut clips = Vec::new();
+    for x in [-4194304f32, -12.5, 0., 0.25, 4194303.5, 4194304.] {
+        for [dx, dy] in [[-7, 13], [0, -1], [1, 0]] {
+            for w in [79., 79.5, 4194304., 4194305.] {
+                for radius in [3., 8.5, 8.25, 4194305.] {
+                    let old = [x, -9.5, w, 31.];
+                    let next = [x + dx as f32, -9.5 + dy as f32, w, 31.];
+                    let radii = [2., 4.5, 1., radius];
+                    let valid = x != 0.25
+                        && next[0].abs() <= 4194304.
+                        && matches!(w, 79. | 4194304.)
+                        && matches!(radius, 3. | 8.5);
+                    for (shift, expected) in [(dy, valid), (dy + 1, false)] {
+                        if let Some(plan) = host {
+                            assert_eq!(plan.moving_clip(&old, &next, &radii, dx, shift), expected);
+                        }
+                        let mut row = [0i64; 9];
+                        for (pair, word) in [old, next, radii]
+                            .iter()
+                            .flat_map(|v| v.chunks_exact(2))
+                            .zip(&mut row)
+                        {
+                            *word = bits(pair[0]) | (bits(pair[1]) << 32);
+                        }
+                        row[6..].copy_from_slice(&[dx.into(), shift.into(), expected.into()]);
+                        clips.push(row);
+                    }
+                }
+            }
+        }
+    }
     guest::compare(
         "scroll",
-        [deltas, cases(33, axes.into_iter()), bands].into_iter(),
+        [
+            deltas,
+            cases(33, axes.into_iter()),
+            bands,
+            cases(37, clips.into_iter()),
+        ]
+        .into_iter(),
     );
 }
