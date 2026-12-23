@@ -25,11 +25,17 @@ fn scroll_plans_match_on_host_and_guest() {
         -4194304.,
         -128.,
         -0.5,
+        -f32::from_bits(1),
         -0.,
         0.,
+        f32::MIN_POSITIVE,
+        1f32.next_down(),
         1.,
+        1f32.next_up(),
         127.25,
+        4194304f32.next_down(),
         4194304.,
+        4194304f32.next_up(),
         4194305.,
         f32::INFINITY,
         f32::NAN,
@@ -120,14 +126,25 @@ fn scroll_plans_match_on_host_and_guest() {
         }),
     );
     let mut clips = Vec::new();
-    for x in [-4194304f32, -12.5, 0., 0.25, 4194303.5, 4194304.] {
+    for x in [
+        -4194304f32,
+        -12.5,
+        -0.,
+        0.,
+        0.25,
+        0.5f32.next_down(),
+        0.5,
+        0.5f32.next_up(),
+        4194303.5,
+        4194304.,
+    ] {
         for [dx, dy] in [[-7, 13], [0, -1], [1, 0]] {
             for w in [79., 79.5, 4194304., 4194305.] {
                 for radius in [3., 8.5, 8.25, 4194305.] {
                     let old = [x, -9.5, w, 31.];
                     let next = [x + dx as f32, -9.5 + dy as f32, w, 31.];
                     let radii = [2., 4.5, 1., radius];
-                    let valid = x != 0.25
+                    let valid = (x * 2.).fract() == 0.
                         && next[0].abs() <= 4194304.
                         && matches!(w, 79. | 4194304.)
                         && matches!(radius, 3. | 8.5);
