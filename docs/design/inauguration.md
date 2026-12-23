@@ -704,8 +704,9 @@ through `inuit_utf16_len` and reserves the exact output length. It writes
 one bullet and uses `memcpy` to repeat a completed prefix into disjoint space.
 The Rust fallback writes each bullet separately. Neither consumes scratch on
 failure. `a😀文` needs 12 bytes instead of 28. A position in the text lies
-among the bullets at three bytes for each unit
-before it. A position that does not start a character inside the text, or that
+among the bullets at three bytes for each unit before it. A collapsed
+selection counts the prefix once for both ends. The start and end of the
+text are already UTF-8 boundaries. A position that does not start a character inside the text, or that
 lies beyond the text, takes the whole text.
 
 **How it is checked.** The test compares 443,261 cases and finds no difference:

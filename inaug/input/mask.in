@@ -44,8 +44,9 @@ extern c fn memcpy(out: Int, text: Int, len: Int) -> Int;
 // unit before it. A position that does not start a character inside the text,
 // or that lies beyond the text, takes the whole text.
 fn mask-place(text: Int, len: Int, at: Int) -> Int {
+  if at == 0 { return 0; }
   let end = at;
-  if inuit_utf8_floor(text, len, at) != at { end = len; }
+  if at != len && inuit_utf8_floor(text, len, at) != at { end = len; }
   return inuit_utf16_len(text, end) * 3;
 }
 
@@ -97,8 +98,10 @@ fn inuit-mask-text(arena: Int, text: Int, text-len: Int, out: Int) -> Int {
 // method is composing is placed too, into `out[2]` and `out[3]`; otherwise
 // those two words are not written. Returns 0.
 fn inuit-mask-caret(text: Int, text-len: Int, caret: Int, anchor: Int, marked: Int, start: Int, end: Int, out: Int) -> Int {
-  out[0] = mask-place(text, text-len, caret);
-  out[1] = mask-place(text, text-len, anchor);
+  let position = mask-place(text, text-len, caret);
+  out[0] = position;
+  if caret != anchor { position = mask-place(text, text-len, anchor); }
+  out[1] = position;
   if marked != 0 {
     out[2] = mask-place(text, text-len, start);
     out[3] = mask-place(text, text-len, end);
