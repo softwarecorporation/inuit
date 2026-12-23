@@ -11,9 +11,13 @@
 //! afterwards and the shortage that is left must be the same to the bit, a NaN
 //! being the same as any NaN since the Rust does not say which one an operation
 //! makes. Without the library the test prints one line and passes.
+//! Capped growth uses the same library and shared host/guest cases in `common/grow.rs`.
 
 #[path = "common/shrink.rs"]
 mod shrink;
+
+#[path = "common/grow.rs"]
+mod grow;
 
 use shrink::Child;
 
@@ -47,4 +51,23 @@ fn shrinking_children_in_inauguration_match_rust() {
         assert!(shrink::same_children(&given, &expected), "the children afterwards: given {given:?}, expected {expected:?}: {case:?}");
     });
     println!("{cases} calls of the shrinking of children compared: every size and factor afterwards and the shortage that is left are the same as the Rust gives.");
+}
+
+#[test]
+fn growing_children_in_inauguration_match_rust() {
+    let Some(inaug) = inuit_inaug::shrink() else {
+        println!("inauguration: shrink.in is not linked, so capped growth was not compared.");
+        return;
+    };
+    let cases = grow::for_each(|case| {
+        let mut lent: Vec<[usize; 3]> = case.children.iter()
+            .map(|child| child.map(|v| v.to_bits() as usize)).collect();
+        let left = inaug.grow_of(&mut lent, case.left).expect("valid child triples");
+        let (expected, expected_left) = grow::answer(&case);
+        assert_eq!(left.to_bits(), expected_left.to_bits(), "unused room: {case:?}");
+        for (at, (given, expected)) in lent.iter().zip(expected).enumerate() {
+            assert_eq!(*given, expected.map(|v| v.to_bits() as usize), "child {at}: {case:?}");
+        }
+    });
+    println!("{cases} capped growth calls compared: every triple and the unused room match Rust.");
 }

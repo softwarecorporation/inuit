@@ -2099,6 +2099,21 @@ used 2,976 bytes of layout scratch instead of 3,360 on the Mac. The nested
 row used 2,368 instead of 2,656. Larger stacks still borrow arena space and
 fall back to Rust if the triples do not fit.
 
+### Small capped stacks share spare room in Inauguration
+
+`inuit-layout-grow` takes the same triples with a maximum instead of a
+minimum. It divides spare room by grow factor alone, freezes children that
+reach their caps and recalculates the shares. The [host](../../crates/inuit-layout/tests/inauguration-shrink.rs)
+and [guest](../../crates/inuit-abi/tests/inauguration-shrink-guest.rs) compare
+all three words and the unused room against Rust for the same 2,652 cases.
+These include subnormal factors, several rounds of freezing and a negative
+rounding remainder.
+
+The renderer uses the local array for capped growth through eight children.
+Larger growing stacks stay in Rust so they need no new arena space. The
+[boundary test](../../crates/inuit-layout/tests/shrink.rs) compares eight
+and nine children with exact fits. Uncapped growth keeps its single Rust pass.
+
 ### The arithmetic of the springs moved
 
 `sqrt`, `decay` and `sin_cos` of

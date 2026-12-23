@@ -10,11 +10,15 @@
 //! forty of those drawn from the seed is read, and every other case. Without
 //! the compiler `in`, without `clang` or without an x86_64 runtime the test
 //! prints one line and passes.
+//! The same guest build also compares capped growth using `common/grow.rs`.
 
 /// The cases of the Mac test `inauguration-shrink.rs` in `inuit-layout`. A
 /// guest test reads the same cases, so the two cannot drift apart.
 #[path = "../../inuit-layout/tests/common/shrink.rs"]
 mod shrink;
+
+#[path = "../../inuit-layout/tests/common/grow.rs"]
+mod grow;
 
 #[path = "common/guest.rs"]
 mod guest;
@@ -49,7 +53,32 @@ fn cases() -> Vec<u8> {
     bytes
 }
 
+/// Kind 35 has the shrink record format, with maxima and unused room instead.
+fn grow_cases() -> Vec<u8> {
+    let mut bytes = b"INUITCG1".to_vec();
+    bytes.extend(35u32.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    let count = grow::for_each(|case| {
+        let (expected, left) = grow::answer(&case);
+        bytes.extend((case.children.len() as u64).to_le_bytes());
+        bytes.extend(u64::from(case.left.to_bits()).to_le_bytes());
+        for child in &case.children {
+            for value in child {
+                bytes.extend(u64::from(value.to_bits()).to_le_bytes());
+            }
+        }
+        bytes.extend(u64::from(left.to_bits()).to_le_bytes());
+        for child in &expected {
+            for value in child {
+                bytes.extend(u64::from(value.to_bits()).to_le_bytes());
+            }
+        }
+    });
+    bytes[12..16].copy_from_slice(&(count as u32).to_le_bytes());
+    bytes
+}
+
 #[test]
-fn guest_shrinking_children_match_rust() {
-    guest::compare("shrink", std::iter::once_with(cases));
+fn guest_shrinking_and_growing_children_match_rust() {
+    guest::compare("shrink", std::iter::once_with(cases).chain(std::iter::once_with(grow_cases)));
 }

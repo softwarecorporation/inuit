@@ -776,15 +776,13 @@ fn shrink_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut deficit: f
     }
 }
 
-/// Lend the children to `inaug/layout/shrink.in` when linked. Only large
-/// stacks need arena space for the triples; if it runs out, use Rust.
-fn shrink_children_through(scratch: &mut Scratch<'_>, plan: &mut [Child], limits: &mut [(f32, f32)], deficit: f32) -> f32 {
-    let Some(inaug) = inuit_inaug::shrink() else {
-        return shrink_children(plan, limits, deficit);
-    };
+/// Positive room grows a capped stack; negative room shrinks it. Only
+/// shrinking already budgets arena space for more than eight triples.
+fn distribute(scratch: &mut Scratch<'_>, plan: &mut [Child], limits: &mut [(f32, f32)], room: f32) -> Option<f32> {
+    let inaug = inuit_inaug::shrink()?;
     let triple = |at: usize| {
-        let (least, factor) = limits[at];
-        [plan[at].main, least, factor].map(|v| v.to_bits() as usize)
+        let (limit, factor) = limits[at];
+        [plan[at].main, limit, factor].map(|v| v.to_bits() as usize)
     };
     let mut local = [[0usize; 3]; 8];
     let words = if let Some(words) = local.get_mut(..plan.len()) {
@@ -792,20 +790,20 @@ fn shrink_children_through(scratch: &mut Scratch<'_>, plan: &mut [Child], limits
             *word = triple(at);
         }
         words
-    } else if let Ok(words) = scratch.init_with(plan.len(), triple) {
-        words
+    } else if room < 0.0 {
+        scratch.init_with(plan.len(), triple).ok()?
     } else {
-        return shrink_children(plan, limits, deficit);
+        return None;
     };
-    let Some(left) = inaug.shrink_of(words, deficit) else {
-        return shrink_children(plan, limits, deficit);
+    let left = if room > 0.0 {
+        inaug.grow_of(words, room)?
+    } else {
+        inaug.shrink_of(words, -room)?
     };
-    for (at, (child, (_, factor))) in plan.iter_mut().zip(limits.iter_mut()).enumerate() {
-        let [main, _, shrunk] = words[at];
+    for (child, &[main, _, _]) in plan.iter_mut().zip(words.iter()) {
         child.main = f32::from_bits(main as u32);
-        *factor = f32::from_bits(shrunk as u32);
     }
-    left
+    Some(left)
 }
 
 struct Placer<'p, 'a, T: TextMeasurer> {
@@ -1759,7 +1757,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     let max = if row { n.style.max_width } else { n.style.max_height };
                     *slot = (max.max(child.main), n.style.flex_grow.max(0.0));
                 }
-                grow_children(plan, sizes, left);
+                if distribute(scratch, plan, sizes, left).is_none() {
+                    grow_children(plan, sizes, left);
+                }
             } else if left > 0.0 && growing > 0.0 {
                 let fraction = f64::from(left) / growing;
                 for child in plan.iter_mut() {
@@ -1796,7 +1796,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         *slot = (min, s.flex_shrink);
                     }
                 }
-                let deficit = shrink_children_through(scratch, plan, sizes, -left);
+                let deficit = distribute(scratch, plan, sizes, left)
+                    .unwrap_or_else(|| shrink_children(plan, sizes, -left));
                 continues = row && deficit > 0.01 && plan.iter().any(|item| self.node(item.index).is_some_and(|n| n.kind == Kind::Text));
             }
         }

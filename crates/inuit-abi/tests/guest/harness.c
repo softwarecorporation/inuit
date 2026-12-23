@@ -165,7 +165,7 @@ static const char *functions[] = {
     "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink", "inuit-spring-sqrt",
     "inuit-scene-offscreen", "inuit-path-mask", "inuit-path-read", "inuit-path-scale",
     "inuit-scene-rounded", "inuit-scene-clip-row",
-    "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band"
+    "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -290,6 +290,10 @@ enum { NUMBER = 23 };
 // its minimum and its factor. The file then gives the shortage the Rust says is
 // left and the three words of every child afterwards.
 enum { SHRINK = 24 };
+
+// Kind 35 uses the same records for growth: maximum instead of minimum,
+// available room instead of shortage, and unused room in the result.
+enum { GROW = 35 };
 
 // Kind 25 is the arithmetic of the springs, including construction. A case
 // gives seven numbers and two words of result. The words lent hold the largest
@@ -1442,15 +1446,15 @@ static int same_double(Word first, Word second) {
     return first == second || (is_not_number(first) && is_not_number(second));
 }
 
-// Runs the cases of kind 24 and returns 1 when any of them differs.
-static int shrink_cases(Span object, Span cases, uint32_t count) {
-    Word (*shrink)(Word *, Word, Word, Word *) = load(object, functions[SHRINK]);
+// Runs the shrink/grow triples and returns 1 when any of them differs.
+static int shrink_cases(Span object, Span cases, uint32_t count, uint32_t kind) {
+    Word (*resize)(Word *, Word, Word, Word *) = load(object, functions[kind]);
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
         Word children, deficit;
         memcpy(&children, take(&cases, sizeof children), sizeof children);
         memcpy(&deficit, take(&cases, sizeof deficit), sizeof deficit);
-        if (children > 4096) fail("a case of kind 24 names too many children");
+        if (children > 4096) fail("a resize case names too many children");
         Word *lent = malloc(children ? children * 3 * sizeof(Word) : sizeof(Word));
         if (!lent) fail("cannot allocate the words of the children");
         memcpy(lent, take(&cases, children * 3 * sizeof(Word)), children * 3 * sizeof(Word));
@@ -1459,14 +1463,17 @@ static int shrink_cases(Span object, Span cases, uint32_t count) {
         Word *expected = malloc(children ? children * 3 * sizeof(Word) : sizeof(Word));
         if (!expected) fail("cannot allocate the words of the children");
         memcpy(expected, take(&cases, children * 3 * sizeof(Word)), children * 3 * sizeof(Word));
-        Word code = shrink(lent, children, deficit, &out);
+        Word code = resize(lent, children, deficit, &out);
         int same = code == 1 && same_number(out, expected_left);
         Word word = 0;
-        for (; same && word < children * 3; ++word) same = same_number(lent[word], expected[word]);
+        if (same) {
+            while (word < children * 3 && same_number(lent[word], expected[word])) ++word;
+            same = word == children * 3;
+        }
         if (!same && ++differed <= 4) {
-            fprintf(stderr, "inuit-layout-shrink case %u: got code %" PRIu64 " and %" PRIx64 " left, expected %" PRIx64 "; in: %" PRIu64 " children, shortage %" PRIx64,
-                    i + 1, code, out, expected_left, children, deficit);
-            // The shortage is the same, so a word of a child differs. The message names the first.
+            fprintf(stderr, "%s case %u: got code %" PRIu64 " and %" PRIx64 " left, expected %" PRIx64 "; in: %" PRIu64 " children, room/shortage %" PRIx64,
+                    functions[kind], i + 1, code, out, expected_left, children, deficit);
+            // The room/shortage is the same, so name the first child word that differs.
             if (code == 1 && same_number(out, expected_left)) {
                 fprintf(stderr, "; word %" PRIu64 " of %" PRIu64 ": got %" PRIx64 ", expected %" PRIx64, word, children * 3, lent[word], expected[word]);
             }
@@ -1476,7 +1483,7 @@ static int shrink_cases(Span object, Span cases, uint32_t count) {
         free(expected);
     }
     if (cases.size) fail("trailing case data");
-    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SHRINK, differed);
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, kind, differed);
     return differed ? 1 : 0;
 }
 
@@ -1738,7 +1745,7 @@ int main(int argc, char **argv) {
     if (kind == PAINT) return paint_cases(read_file(argv[1]), cases, count);
     if (kind == EDGE) return edge_cases(read_file(argv[1]), cases, count);
     if (kind == NUMBER) return number_cases(read_file(argv[1]), cases, count);
-    if (kind == SHRINK) return shrink_cases(read_file(argv[1]), cases, count);
+    if (kind == SHRINK || kind == GROW) return shrink_cases(read_file(argv[1]), cases, count, kind);
     if (kind == SPRING) return spring_cases(read_file(argv[1]), cases, count);
     if (kind == VIEWPORT) return viewport_cases(read_file(argv[1]), cases, count);
     if (kind == ROUNDED) return rounded_cases(read_file(argv[1]), cases, count);

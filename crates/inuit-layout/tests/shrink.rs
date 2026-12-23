@@ -38,6 +38,21 @@ fn shrinking_a_small_row_uses_no_more_scratch_than_an_exact_fit() {
 }
 
 #[test]
+fn capped_growth_needs_no_extra_scratch_on_either_side_of_eight_children() {
+    for count in [8, 9] {
+        let mut children = vec![r#"{"kind":"spacer","style":{"width":10,"flexGrow":1}}"#; count];
+        children[0] = r#"{"kind":"spacer","style":{"width":10,"maxWidth":15,"flexGrow":1}}"#;
+        let children = children.join(",");
+        let gaps = 8 * (count - 1);
+        let (_, fit) = measured("row", &children, (10 * count + gaps) as f32);
+        let (rects, grown) = measured("row", &children, (15 + 20 * (count - 1) + gaps) as f32);
+        assert_eq!(rects[0].w, 15.0);
+        assert!(rects[1..].iter().all(|r| r.w == 20.0));
+        assert_eq!(grown, fit, "{count} children");
+    }
+}
+
+#[test]
 fn flex_one_grows_and_shrinks_beside_a_fixed_child() {
     let children = r#"{"kind":"stack","axis":"column","style":{"width":80,"flexGrow":1,"flexShrink":1}},
                       {"kind":"stack","axis":"column","style":{"width":40,"flexShrink":0}}"#;
