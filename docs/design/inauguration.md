@@ -2601,8 +2601,10 @@ Before enabling ARMv7, check these contracts against Rust:
    extension. Doubling `0x80000000` now leaves a low limb of zero and a
    carry of one. `decimal-bits` recognizes bit 31 before searching the
    remaining range, so it cannot loop on a negative word. These helpers
-   passed in isolation on Cortex-A9. The full reader still needs wide
-   products, division, rounding and exponent handling on ARMv7.
+   passed in isolation on Cortex-A9. Rounding reads only the low limb
+   after the shift. On ARMv7 the remaining wide operations are the product
+   in `decimal-step`, the dividend in `decimal-divide` and the exponent
+   and place calculation in `inuit-decimal-read`.
 
 **Building Inuit from source.** A machine
 without the compiler builds Inuit as before, with the Rust. A machine that has
