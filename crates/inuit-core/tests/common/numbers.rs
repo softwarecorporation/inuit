@@ -73,7 +73,9 @@ pub const MANTISSAS: [u64; 29] = [
 ];
 
 /// The scales at their edges and around the turn of a sign.
-const SCALES: [i32; 16] = [i32::MIN, -1_000_000, -400, -399, -46, -23, -1, 0, 1, 7, 22, 45, 199, 300, 400, i32::MAX];
+const SCALES: [i32; 21] = [
+    i32::MIN, -1_000_000, -400, -399, -344, -343, -342, -46, -23, -1, 0, 1, 7, 22, 45, 199, 300, 308, 309, 400, i32::MAX,
+];
 
 /// Gives whole numbers to `visit` and says how many it gave: the small ones,
 /// every power of two with its neighbours, every number that lies halfway

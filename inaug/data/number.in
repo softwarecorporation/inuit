@@ -27,6 +27,9 @@
 // exactly that integer. Subtracting the bias recovers it without rounding.
 fn inuit-number-of-word(word: Int) -> Int {
   let bias: Float = 4503599627370496.0;
+  if (word >> 52) == 0 {
+    return (f64_from_bits(bias.to_bits() | word) - bias).to_bits();
+  }
   let upper: Float = f64_from_bits(bias.to_bits() | ((word >> 32) & 0xffffffff)) - bias;
   let lower: Float = f64_from_bits(bias.to_bits() | (word & 0xffffffff)) - bias;
   return (upper * 4294967296.0 + lower).to_bits();
@@ -37,32 +40,29 @@ fn inuit-number-of-word(word: Int) -> Int {
 // makes it in the reader of JSON. Returns 1, or 0 when the number is too large
 // for its exponent, which the reader does not keep: then nothing is written.
 fn inuit-number-make(mantissa: Int, scale: Int, negative: Int, out: Int) -> Int {
-  let value = f64_from_bits(inuit-number-of-word(mantissa));
-  let times = scale;
-  if times < -400 || times > 400 {
-    times = 400;
-  } else if times < 0 {
-    times = 0 - times;
+  let sign = 0;
+  if negative != 0 { sign = 1 << 63; }
+  // Even the largest unsigned word divided by ten 344 times rounds to zero.
+  if mantissa == 0 || scale < -343 {
+    out[0] = sign;
+    return 1;
   }
-  // Ten, as the bits of a number of 64 bits.
-  let ten = f64_from_bits(0x4024000000000000);
-  let i = 0;
-  while i < times {
-    if scale > 0 {
-      value = value * ten;
-    } else {
-      value = value / ten;
-    }
-    i = i + 1;
+  if scale > 308 { return 0; }
+  let value = f64_from_bits(inuit-number-of-word(mantissa));
+  let remaining = scale;
+  while remaining > 0 {
+    value = value * 10.0;
+    remaining = remaining - 1;
+  }
+  while remaining < 0 {
+    value = value / 10.0;
+    remaining = remaining + 1;
   }
   let bits = value.to_bits();
   // An infinity or a NaN has every bit of its exponent set.
   if (bits & 0x7ff0000000000000) == 0x7ff0000000000000 {
     return 0;
   }
-  if negative != 0 {
-    bits = bits ^ (1 << 63);
-  }
-  out[0] = bits;
+  out[0] = bits | sign;
   return 1;
 }

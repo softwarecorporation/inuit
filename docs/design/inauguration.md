@@ -2288,17 +2288,20 @@ Rust gives on a processor that computes with such numbers as this one does.
 bits of the number to a word the caller lends. It returns 1, or 0 when the
 number is too large for its exponent, which the reader does not keep.
 The binding accepts a 64-bit signed scale even though the JSON reader uses
-32 bits. It caps the step count at 400 before taking the magnitude, since
-negating the minimum signed scale would overflow and skip every division.
+32 bits. Zero retains its sign at every scale. Below −343 even the largest
+unsigned word rounds to zero. Above 308 even one overflows. Inside those
+bounds the reader steps toward zero without negating the scale, so the
+minimum signed scale cannot overflow.
 `inuit-number-of-word` gives the bits of the number nearest to a whole number,
 which is what `as` does in the Rust.
 
 The language has no other way to make a number of a whole number. `f64_from_word`,
 `f64_from_int`, `to_f64` and `to_float` are unresolved symbols, `word as Float`
-is an unresolved identifier, and `word * 1.0` is refused. So the word is cut in
-halves of 32 bits. At 2^52 consecutive `Float` values differ by one. Placing
-each half in the low bits of that value and subtracting 2^52 recovers the
-half exactly. Multiplying the upper half by 2^32 is also exact. The sum of
+is an unresolved identifier, and `word * 1.0` is refused. At 2^52 consecutive
+`Float` values differ by one. For a word below 2^52, placing it in the low
+bits of that value and subtracting 2^52 recovers the word exactly. Larger
+words take the same path in two 32-bit halves. Multiplying the upper half
+by 2^32 is also exact. The sum of
 the two is rounded once, to the nearest and, halfway
 between two, to the one whose last bit is 0. A shift of a word of 64 bits moves
 its sign down, as it does in the Rust for a number with a sign, so the upper
@@ -2329,7 +2332,7 @@ halfway between two numbers of 64 bits near the powers of two from 2^53, with
 its neighbours, and a million patterns of bits, a quarter of them with few bits
 set around the place where the rounding decides. Whether a number can be kept
 and every bit of it, and every bit of every number made of a whole number, are
-the same as the Rust gives: 401,736 numbers on this Mac.
+the same as the Rust gives: 402,026 numbers on this Mac.
 
 In the code of the guest the compiler computes a number of 64 bits in software,
 and the object it writes for `x86_64-unknown-none` uses no vector register and
@@ -2338,7 +2341,7 @@ no symbol from outside.
 runs the same cases of `inuit-number-make` there, one case in forty of those
 drawn from the seed and every other case. Both tests also call the raw
 binding at the minimum scale and check the bits of positive and negative
-zero, bringing the guest total to 11,738 cases.
+zero, bringing the guest total to 12,028 cases.
 
 When the build has linked the library, the reader of JSON makes its numbers
 through `inuit-number-make`.
