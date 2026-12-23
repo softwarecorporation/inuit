@@ -42,8 +42,13 @@ opens a 390×844 window on a private 24-bit display. A fragment shader reads
 the compute buffer directly and flips the rows for display. The [test](../../crates/inuit-gpu/tests/gles/window.rs)
 captures the X11 root after each swap and checks every RGB pixel against
 software, with distinct marks in opposite corners. The second frame changes
-the companion text while keeping the window, context and programs. Set
-`INUIT_X11_CAPTURES` to an existing directory to save both raw RGB captures.
+the companion text while keeping the window, context and programs.
+
+A second run grows a 331×613 window to 390×844 and shrinks it back. After
+each resize, Inauguration waits for X11 and sets the GL viewport before the
+first draw. The test captures the window itself on the first swap and after
+the text edit at each size, keeping the same EGL surface throughout. Set
+`INUIT_X11_CAPTURES` to an existing directory to save the raw RGB captures.
 CI runs both modes on Mesa's software driver. Neither checks physical GPU
 support or changes the Linux host's backend selection.
 

@@ -3,6 +3,8 @@ extern c fn XOpenDisplay(name: Int) -> Int;
 extern c fn XDefaultRootWindow(x: Int) -> Int;
 extern c fn XCreateWindow(x: Int, parent: Int, left: Int, top: Int, width: Int, height: Int, border: Int, depth: Int, kind: Int, visual: Int, mask: Int, attrs: Int) -> Int;
 extern c fn XMapWindow(x: Int, window: Int) -> Int;
+extern c fn XResizeWindow(x: Int, window: Int, width: Int, height: Int) -> Int;
+extern c fn glViewport(left: Int, bottom: Int, width: Int, height: Int) -> void;
 extern c fn XSync(x: Int, discard: Int) -> Int;
 extern c fn XDestroyWindow(x: Int, window: Int) -> Int;
 extern c fn XCloseDisplay(x: Int) -> Int;
@@ -68,10 +70,15 @@ fn window-open(request: Int, state: Int) -> Int {
 fn window-close(state: Int) -> Int {
   let ok = 1;
   if state[0] != 0 {
-    ok = eglMakeCurrent(state[0], 0, 0, 0);
-    if state[1] != 0 { ok = ok & eglDestroyContext(state[0], state[1]); }
-    if state[6] != 0 { ok = ok & eglDestroySurface(state[0], state[6]); }
-    ok = ok & eglTerminate(state[0]);
+    // The pinned x86-64 compiler leaves one extra word on the stack for
+    // `ok & eglDestroyContext(...)`. Combine the results after the calls.
+    let clear = eglMakeCurrent(state[0], 0, 0, 0);
+    let context = 1;
+    let surface = 1;
+    if state[1] != 0 { context = eglDestroyContext(state[0], state[1]); }
+    if state[6] != 0 { surface = eglDestroySurface(state[0], state[6]); }
+    let stop = eglTerminate(state[0]);
+    ok = clear & context & surface & stop;
   }
   if state[5] != 0 { XDestroyWindow(state[4], state[5]); }
   if state[4] != 0 { XCloseDisplay(state[4]); }
@@ -86,6 +93,11 @@ fn window-present(request: Int, state: Int) -> Int {
   if state[0] == 0 {
     let status = window-open(request, state);
     if status != 0 { return status; }
+  }
+  if request[16] != 0 {
+    XResizeWindow(state[4], state[5], request[14], request[15]);
+    XSync(state[4], 0);
+    glViewport(0, 0, request[14], request[15]);
   }
   glUseProgram(state[7]);
   let result = compute-frame(request, state);

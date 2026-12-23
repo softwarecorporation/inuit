@@ -28,6 +28,15 @@ void main() {
 
 #[test]
 fn present_twice() {
+    check_frames("frame", &[(390, 844)]);
+}
+
+#[test]
+fn present_resize() {
+    check_frames("resize", &[(331, 613), (390, 844), (331, 613)]);
+}
+
+fn check_frames(prefix: &str, sizes: &[(usize, usize)]) {
     let shader = compute_shader();
     let attrs = [0x3098i32, 3, 0x30fb, 1, 0x3038];
     let format = [
@@ -49,14 +58,22 @@ fn present_twice() {
         "Request sent.",
     );
     let mut previous = Vec::new();
-    for (index, context) in [first, &second].into_iter().enumerate() {
+    for index in 0..2 * sizes.len() {
+        let (width, height) = sizes[index / 2];
+        let stable = index % 2 == 1;
+        let context = if stable { &second } else { first };
+        let (w, h) = (width as f32, height as f32);
         let frame = host
-            .frame(ir.as_bytes(), context.as_bytes(), 390., 844., 1.)
+            .frame(ir.as_bytes(), context.as_bytes(), w, h, 1.)
             .unwrap();
         let mut records = frame.records.to_vec();
-        let screen = [0., 0., 390., 844.];
+        let screen = [0., 0., w, h];
         records.push(DrawRecord::fill([0., 0., 31., 7.], screen, 0xe53924ff));
-        records.push(DrawRecord::fill([381., 821., 9., 23.], screen, 0x246bcfff));
+        records.push(DrawRecord::fill(
+            [w - 9., h - 23., 9., 23.],
+            screen,
+            0x246bcfff,
+        ));
         let source = Source {
             records: &records,
             masks: &frame.pages,
@@ -64,31 +81,32 @@ fn present_twice() {
             marks: &frame.marks,
         };
         let output = Output {
-            width: 390,
-            height: 844,
+            width: width as u32,
+            height: height as u32,
             transform: vk::SurfaceTransformFlagsKHR::IDENTITY,
         };
         let mut packed = pack(&source, output, 32 << 20).unwrap();
         let offset = packed.words.len();
         // prepare() can borrow this space for a shader diagnostic on failure.
-        packed.words.resize(offset + 390 * 844, 0xa5a5a5a5);
+        packed.words.resize(offset + width * height, 0xa5a5a5a5);
         let request = [
             shader.as_ptr() as usize,
             attrs.as_ptr() as usize,
             packed.words.as_mut_ptr() as usize,
             packed.bytes as usize,
-            390usize.div_ceil(8),
-            844usize.div_ceil(8),
+            width.div_ceil(8),
+            height.div_ceil(8),
             offset * 4,
-            390 * 844 * 4,
+            width * height * 4,
             packed.passes.as_ptr() as usize,
             packed.passes.len(),
             0,
             format.as_ptr() as usize,
             VERTEX.as_ptr() as usize,
             FRAGMENT.as_ptr() as usize,
-            390,
-            844,
+            width,
+            height,
+            usize::from(index > 0 && !stable),
         ];
         let before = state;
         // SAFETY: the request and all its borrowed data live until the swap completes.
@@ -100,12 +118,14 @@ fn present_twice() {
         }
         assert_eq!(state[3] - before[3], packed.passes.len().max(1));
         assert!(packed.words[offset..].iter().all(|&v| v == 0xa5a5a5a5));
-        if index == 1 {
+        if index > 0 {
             assert_eq!(state[..2], before[..2]);
             assert_eq!(state[4..9], before[4..9]);
         }
+        let xid = format!("{:#x}", state[5]);
+        let target = if sizes.len() == 1 { "root" } else { &xid };
         let capture = Command::new("import")
-            .args(["-window", "root", "-depth", "8", "rgb:-"])
+            .args(["-window", target, "-depth", "8", "rgb:-"])
             .output()
             .unwrap();
         assert!(
@@ -114,33 +134,33 @@ fn present_twice() {
             String::from_utf8_lossy(&capture.stderr)
         );
         let rgb = capture.stdout;
-        assert_eq!(rgb.len(), 390 * 844 * 3);
+        assert_eq!(rgb.len(), width * height * 3);
         if let Ok(dir) = std::env::var("INUIT_X11_CAPTURES") {
-            std::fs::write(format!("{dir}/frame-{index}.rgb"), &rgb).unwrap();
+            std::fs::write(format!("{dir}/{prefix}-{index}.rgb"), &rgb).unwrap();
         }
         let software = inuit::software(&frame);
         let mut changed = 0;
         for (i, p) in rgb.chunks_exact(3).enumerate() {
-            let (x, y) = (i % 390, i / 390);
+            let (x, y) = (i % width, i / width);
             let expected = if x < 31 && y < 7 {
                 [229, 57, 36]
-            } else if x >= 381 && y >= 821 {
+            } else if x >= width - 9 && y >= height - 23 {
                 [36, 107, 207]
             } else {
                 [software[4 * i + 2], software[4 * i + 1], software[4 * i]]
             };
             assert_eq!(p, expected, "frame {index}, ({x},{y})");
-            if index == 1 && p != &previous[i * 3..i * 3 + 3] {
+            if stable && p != &previous[i * 3..i * 3 + 3] {
                 changed += 1;
             }
         }
         eprintln!(
-            "frame {index}: XID {:#x}, dispatch total {}, {} X11 pixels matched, {changed} changed",
+            "{prefix} {index}: {width}x{height}, XID {:#x}, dispatch total {}, {} X11 pixels matched, {changed} changed",
             state[5],
             state[3],
             rgb.len() / 3
         );
-        if index == 1 {
+        if stable {
             assert!(changed > 0);
         }
         previous = rgb;

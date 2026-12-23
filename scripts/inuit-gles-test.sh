@@ -28,9 +28,11 @@ unset DISPLAY WAYLAND_DISPLAY
 export LIBGL_ALWAYS_SOFTWARE=1
 if [ "$mode" = window ]; then
     export VK_DRIVER_FILES=/nonexistent MESA_GLES_VERSION_OVERRIDE=3.1
-    name=vulkan::gles::window::present_twice
-    "$work/parity" --list | grep -Fx "$name: test"
-    xvfb-run -a -s '-screen 0 390x844x24 -nolisten tcp' "$work/parity" --exact "$name" --nocapture
+    for test in present_twice present_resize; do
+        name=vulkan::gles::window::$test
+        "$work/parity" --list | grep -Fx "$name: test"
+        xvfb-run -a -s '-screen 0 390x844x24 -nolisten tcp' "$work/parity" --exact "$name" --nocapture
+    done
     exit 0
 fi
 # Mesa reads the version override at startup. Compare this run's actual GPU
