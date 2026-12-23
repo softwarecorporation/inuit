@@ -1384,6 +1384,11 @@ with sorted keys and a new `id` for each change.
   keep their full width when the last row contains only the marker.
   After a break at a space or punctuation, layout measures the moved word
   from the new row's origin so it can break again if necessary.
+  Clamped text still measures the widest unbroken piece of the whole input.
+  It stops wrapping at the last visible row and reserves placed glyphs only
+  for visible clusters and the marker. Styled text reuses the paragraph's
+  direction levels. Cached runs recover those levels only when a visible
+  line needs shaping again.
   Single-line fields can mix unmarked Hebrew, ASCII letters and digits,
   Latin ligature characters (U+FB00 through U+FB06) and `, . + - − $ % # ₪ € £`.
   In both labels and fields, [Inauguration](../../inaug/layout/layout.in)

@@ -458,8 +458,7 @@ pub fn inline<'a>(
         style.line_clamp,
         scratch,
         &runs,
-        &spans,
-        true,
+        Some((&spans, bidi)),
     )
 }
 
@@ -503,14 +502,14 @@ pub fn layout_runs_spaced<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32,
     max_width: f32, height: Option<f32>, clamp: u32, runs: &Runs, scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
-    place(&mut (face, fallbacks), Default::default(), text, px, spacing, max_width, height, clamp, scratch, runs, &[], false)
+    place(&mut (face, fallbacks), Default::default(), text, px, spacing, max_width, height, clamp, scratch, runs, None)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place<'a>(
+fn place<'a, 't>(
     fonts: &mut impl Fonts,
     base: (super::Family, u16, FontAxes),
-    text: &str,
+    text: &'t str,
     px: f32,
     spacing: f32,
     max_width: f32,
@@ -518,9 +517,13 @@ fn place<'a>(
     clamp: u32,
     scratch: &mut Scratch<'a>,
     runs: &Runs,
-    spans: &[Span],
-    track: bool,
+    inline: Option<(&[Span], BidiInfo<'t>)>,
 ) -> Result<TextLayout<'a>, Full> {
+    let track = inline.is_some();
+    let (spans, mut bidi) = match inline {
+        Some((spans, levels)) => (spans, Some(levels)),
+        None => (&[][..], None),
+    };
     let span_at = |c: &Cluster| spans.partition_point(|s| s.end <= c.bytes.start);
     let tracking = |c: &Cluster| spans.get(span_at(c)).map_or(spacing, |s| s.spacing);
     let mut cells = Vec::<super::Cell>::new();
@@ -558,17 +561,16 @@ fn place<'a>(
         source.map_or(item.advance, |font| font.advance(glyph.id) * size)
     });
     let marker = broken.suffix.map_or(0., |m| m.width);
-    let mut glyphs = ScratchVec::with_capacity(scratch, runs.glyphs.len() + broken.suffix.map_or(0, |s| s.glyphs))?;
+    let capacity = if broken.visible == runs.clusters.len() {
+        runs.glyphs.len()
+    } else {
+        runs.clusters[..broken.visible].iter().map(|c| c.glyphs.len()).sum()
+    };
+    let mut glyphs = ScratchVec::with_capacity(scratch, capacity + broken.suffix.map_or(0, |s| s.glyphs))?;
     let mut first = 0;
     let mut widest = 0.0f32;
     let mut rtl_lines = Vec::new();
     let mut reshaped = Runs::default();
-    // Only a line broken inside a joining pair, or a line of styled spans that
-    // runs right to left, is shaped again. That needs the levels of the
-    // paragraph, which are made once for all its lines.
-    let again = runs.clusters.iter().any(|c| c.unsafe_before)
-        || (!spans.is_empty() && broken.line > 0 && runs.clusters.iter().any(|c| c.level.is_rtl()));
-    let bidi = again.then(|| BidiInfo::new(text, None));
     let mut top = 0.;
     for line in 0..=broken.line {
         let rest = &items.as_slice()[first..broken.visible];
@@ -584,6 +586,7 @@ fn place<'a>(
         {
             reshaped.glyphs.clear();
             reshaped.clusters.clear();
+            let levels = bidi.get_or_insert_with(|| BidiInfo::new(text, None));
             let bounds = head.bytes.start..tail.bytes.end;
             for group in clusters.chunk_by(|a, b| span_at(a) == span_at(b)) {
                 let range = group[0].bytes.start..group[group.len() - 1].bytes.end;
@@ -594,7 +597,7 @@ fn place<'a>(
                 shape_range(
                     face,
                     fallbacks,
-                    bidi.as_ref().expect("a line shaped again needs the levels of the paragraph"),
+                    levels,
                     size,
                     range,
                     head.base,

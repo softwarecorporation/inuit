@@ -9,6 +9,19 @@ use serde_json::Value;
 
 const GEIST: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 
+#[test]
+fn clamped_text_fits_without_placing_the_hidden_paragraph() {
+    let face = Face::new(GEIST, 0, 400).unwrap();
+    let text = format!("One\nTwo\n{}", "W".repeat(1024));
+    let runs = inuit_text::shape(&face, &[], &text, 18.);
+    let mut arena = [0; 28 * 1024];
+    let label = inuit_text::shaping::layout_runs(&face, &[], &text, 18., 120., None, 2, &runs,
+        &mut Scratch::new(&mut arena)).unwrap();
+    assert_eq!(label.lines, 2);
+    assert!(label.glyphs.iter().map(|g| g.glyph).eq("OneTwo…".chars().map(|ch| face.glyph(ch))));
+    assert!(label.min_width > 1024. * 10.);
+}
+
 fn read(path: &str) -> Option<Vec<u8>> {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")

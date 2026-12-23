@@ -1347,10 +1347,12 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
     // A long word can break after its last punctuation mark.
     let mut cut = None;
     let mut widest = 0.0f32;
+    let last_line = clamp.map_or(u32::MAX, |(last, _)| last);
     let mut index = 0;
     while index < shaped.len() {
         let item = shaped.as_slice()[index];
         if item.newline {
+            if line == last_line { break; }
             shaped.as_mut_slice()[index].x = if index == line_start { 0. } else { pen - shaped.as_slice()[index - 1].spacing };
             shaped.as_mut_slice()[index].line = line;
             widest = widest.max(ink);
@@ -1367,6 +1369,7 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         // room is often the text's own width come back through the layout
         // engine, a rounding step smaller.
         if item.advance > 0. && pen + item.advance > max_width + FITS && index > line_start {
+            if line == last_line { break; }
             if word_start > line_start {
                 // The word moves to the next line whole, and the space before
                 // it stays behind on the line above.
@@ -1418,10 +1421,9 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
 
     let mut visible = shaped.len();
     let mut suffix = None;
-    if let Some((last_line, mut marker)) = clamp
-        && (line > last_line || (line == last_line && ink > max_width + FITS)) {
-        line = last_line;
-        visible = shaped.as_slice().partition_point(|item| item.line < line);
+    if let Some((_, mut marker)) = clamp
+        && line == last_line && (index < shaped.len() || ink > max_width + FITS) {
+        visible = line_start;
         let (before, last) = shaped.as_mut_slice().split_at_mut(visible);
         widest = 0.;
         let mut first = 0;
