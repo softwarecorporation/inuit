@@ -147,6 +147,13 @@ pub fn for_each(every: usize, mut visit: impl FnMut(Case)) -> usize {
         });
         given += 1;
     }
+    // In f32 the room equals the deficit. Widening before subtraction
+    // would leave the child above its minimum with a nonzero factor.
+    visit(Case {
+        children: vec![Child { main: 1.0, least: 0.1, factor: 1.0 }],
+        deficit: 0.9,
+    });
+    given += 1;
     // Lists of up to three identical children, with four shortages.
     let sizes = [0.0f32, 10.0, 100.0, 0.5];
     let minima = [0.0f32, 5.0, 200.0];

@@ -2224,20 +2224,27 @@ place, writes the shortage that is left to a word and returns 1. A typed
 `f32` local rounds each share before subtraction. This order preserves the
 Rust result even when the product would overflow a 32-bit float.
 
+When checking a minimum, the loop reuses the size and factor it already
+read. It multiplies those two widened values before applying the fraction.
+It subtracts the minimum from the size in `f32` first, then widens that
+difference for the comparison. For a child of size 1 with a minimum of
+0.1, the `f32` difference equals a shortage of 0.9. Widening before the
+subtraction would leave the child just above its minimum.
+
 [`crates/inuit-layout/tests/inauguration-shrink.rs`](../../crates/inuit-layout/tests/inauguration-shrink.rs)
 calls it through C on the same children and the same shortage as the Rust,
 over the cases of
 [`common/shrink.rs`](../../crates/inuit-layout/tests/common/shrink.rs): lists
-of up to three identical children, three asymmetric cases and 240,000 patterns
+of up to three identical children, the rounding case above, three asymmetric cases and 240,000 patterns
 of bits from a fixed seed. The asymmetric cases force successive children to
 reach their minima, exhaust the available space or leave five points unfilled.
 Every size, every factor and the shortage that is left are the same as the
-Rust gives, a NaN being the same as any NaN: 240,579 cases.
+Rust gives, a NaN being the same as any NaN: 240,580 cases.
 
 In the code of the guest, where the compiler computes a number of 64 bits in
 software,
 [`inauguration-shrink-guest.rs`](../../crates/inuit-abi/tests/inauguration-shrink-guest.rs)
-compares 6,579 cases the same way and finds none that differs.
+compares 6,580 cases the same way and finds none that differs.
 
 For up to eight children, `inuit-layout` lends the library a local array of
 triples (192 bytes on a 64-bit target). The arena no longer retains a copy
