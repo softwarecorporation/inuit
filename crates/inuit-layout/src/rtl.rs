@@ -5,7 +5,6 @@ use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, 
 use inuit_text::{Cell, Face, Placed, TextLayout};
 
 pub(super) fn mixed(text: &str) -> bool {
-    if text.starts_with(' ') || text.ends_with(' ') { return false; }
     let (mut latin, mut hebrew) = (false, false);
     for ch in text.chars() {
         match ch {
@@ -33,9 +32,15 @@ pub(super) fn directions(text: &str, base: bool) -> impl FnMut(usize) -> bool + 
     }
 }
 
-pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], scratch: &mut Scratch<'a>) -> Result<(), Full> {
+// Trailing spaces are selectable to the left of an RTL line's origin.
+fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
+    let trailing = node.text.len() - node.text.trim_end_matches(' ').len();
+    -(trailing as f32 * (space + node.style.letter_spacing))
+}
+
+pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], space: f32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
     let text = node.text.as_bytes();
-    let base = u8::from(!text[0].is_ascii());
+    let base = u8::from(inuit_text::starts_right(node.text));
     let mut right = directions(node.text, base == 1);
     for c in cells.iter_mut() {
         c.level = if right(c.start) { 1 } else { 2 * base };
@@ -47,7 +52,7 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
 
     let mut ink = ScratchVec::with_capacity(scratch, laid.glyphs.len())?;
     let mut previous = 0;
-    let mut x = 0.;
+    let mut x = if base == 1 { rtl_origin(node, space) } else { 0. };
     for c in cells {
         let width = c.right - c.left;
         // Both halves of a Latin ligature refer to the same source glyph.
@@ -117,9 +122,7 @@ pub(super) fn place<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<
     let face = styled.as_ref().unwrap_or(face);
     let space = face.advance(face.glyph(' ')) * style.font_size;
     let mut glyphs = ScratchVec::with_capacity(scratch, laid.glyphs.len())?;
-    // Trailing spaces are selectable to the left of the line origin.
-    let trailing = text.len() - text.trim_end_matches(' ').len();
-    let mut x = -(trailing as f32 * (space + style.letter_spacing));
+    let mut x = rtl_origin(node, space);
     let mut source = laid.glyphs;
     let mut rest = text;
     let mut word = 0.;

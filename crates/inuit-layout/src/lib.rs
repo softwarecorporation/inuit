@@ -370,7 +370,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         }
         left = right;
     }
-    if mixed { rtl::reorder(node, laid, cells.as_mut_slice(), scratch)?; }
+    if mixed { rtl::reorder(node, laid, cells.as_mut_slice(), face.advance(space) * px, scratch)?; }
     Ok(cells.into_slice())
 }
 

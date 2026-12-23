@@ -1269,8 +1269,8 @@ with sorted keys and a new `id` for each change.
   For single-line fields mixing unmarked Hebrew and ASCII letters, the guest
   reorders the caret cells by run, even when the scripts touch. A field with
   a mixed-script word and missing glyphs keeps the plain measurements in
-  source order. A space between unlike
-  scripts follows the paragraph direction.
+  source order. Spaces at either end or between unlike scripts follow the
+  paragraph direction. Trailing spaces stay selectable outside the ink width.
   Each cell keeps its source byte range for clicks and selections, including
   equal halves or thirds of a Latin ligature. Pair kerning prefers the Latin script before the default
   script and stops at span boundaries. Guest snapshots keep each span end
