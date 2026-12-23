@@ -200,6 +200,19 @@ fn inuit-layout-inline-row(top: Int, size: Int, height: Int, ascent: Int, minimu
   return 1;
 }
 
+// A printable ASCII row has one pen per nonblank byte unless shaping
+// joined letters. Compare the count with the measured row before reuse.
+fn inuit-layout-ink-count(text: Int, len: Int) -> Int {
+  let at = 0;
+  let count = 0;
+  while at < len {
+    let ch = load8(text + at);
+    if ch != 32 && ch != 9 { count = count + 1; }
+    at = at + 1;
+  }
+  return count;
+}
+
 // UAX #9 W4 and W5. A positive length joins the number, a negative
 // length stays neutral. Count UTF-8 bytes so span offsets stay comparable.
 fn inuit-layout-number-run(text: Int, len: Int, at: Int) -> Int {

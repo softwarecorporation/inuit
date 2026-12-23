@@ -173,6 +173,15 @@ fn cases() -> Vec<u8> {
             }
         }
     }
+    for (text, ink) in [("", 0_u64), (" \t ", 0), ("$12", 3), ("fi", 2), (" a\tb ", 2), ("Read more", 8)] {
+        assert_eq!(inuit_inaug::ink_count_of(text.as_bytes()), ink as usize);
+        for word in [23, 1, text.len() as u64] { bytes.extend(word.to_le_bytes()); }
+        bytes.extend(text.as_bytes());
+        bytes.resize(bytes.len().next_multiple_of(8), b'!');
+        bytes.extend(1_u64.to_le_bytes());
+        bytes.extend(ink.to_le_bytes());
+        count += 1;
+    }
     for (text, at, run) in [
         ("", 0, 0_i64), ("$", 1, 0), ("$", usize::MAX, 0), ("$", 0, -1),
         ("+3", 0, -1), ("1-", 1, -1), ("1+2", 1, 1), ("4-5", 1, 1),

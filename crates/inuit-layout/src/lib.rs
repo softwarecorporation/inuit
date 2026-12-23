@@ -167,6 +167,28 @@ fn triple_at<'a>(face: &'a inuit_text::Face<'_>, node: &'a Node<'_>) -> impl FnM
 // Keep source order for colours, but give each directional piece of a link
 // its own visual interval. Spaces between unlike runs follow the paragraph.
 fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let ascii = node.text.is_ascii();
+    // Each internal edge is the next span's first pen. A leading blank
+    // has no pen and trailing blanks are absent from the measured width.
+    let text = node.text.as_bytes();
+    if ascii && laid.lines == 1 && node.style.line_clamp == 0
+        && !node.text.ends_with([' ', '\t'])
+        && node.inline.iter().all(|run| run.letter_spacing >= 0. && !matches!(text.get(run.end), Some(b' ' | b'\t')))
+        && inuit_inaug::ink_count_of(text) == laid.glyphs.len() {
+        let mut cells = ScratchVec::with_capacity(scratch, node.inline.len())?;
+        let (mut start, mut glyph_end, mut left) = (0, 0, 0.);
+        for (span, run) in node.inline.iter().enumerate() {
+            let end = run.end;
+            glyph_end = if end == text.len() { laid.glyphs.len() } else {
+                glyph_end + inuit_inaug::ink_count_of(&text[start..end])
+            };
+            let right = laid.glyphs.get(glyph_end).map_or(laid.width, |g| g.x);
+            cells.push(scratch, Cell { start, end, top: 0., bottom: laid.height, left, right, level: 0, span, glyph_end })?;
+            start = end;
+            left = right;
+        }
+        return Ok(cells.into_slice());
+    }
     let styled = face.varied(node.style.font_weight, node.style.axes);
     let face = styled.as_ref().unwrap_or(face);
     let rtl = inuit_text::starts_right(node.text);
@@ -189,7 +211,6 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // Arena growth retains every previous buffer. Count runs before wrapping
     // and allow a split at each line break. Clamped text may hide most runs.
     let breaks = laid.lines.saturating_sub(1) as usize;
-    let ascii = node.text.is_ascii();
     let capacity = if node.style.line_clamp == 0 && !ascii {
         let mut levels = rtl::Levels::new(node.text, rtl);
         let mut span = 0;

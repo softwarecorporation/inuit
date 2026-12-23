@@ -141,6 +141,8 @@ unsafe extern "C" {
     safe fn hebrew_class(ch: usize) -> usize;
     #[link_name = "inuit-layout-number-run"]
     fn number_run(text: *const u8, len: usize, at: usize) -> isize;
+    #[link_name = "inuit-layout-ink-count"]
+    fn ink_count(text: *const u8, len: usize) -> usize;
     #[link_name = "inuit-layout-mark-origin"]
     fn mark_origin(x: usize, baseline: usize, parent_x: usize, parent_y: usize, mark_x: usize, mark_y: usize, scale: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-font-axis"]
@@ -281,6 +283,16 @@ pub fn justify_of(room: f32, used: f32, gap: f32, count: usize, mode: u8) -> Opt
 #[cfg(not(inauguration_layout))]
 pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)> {
     None
+}
+
+/// Number of nonblank bytes in a printable ASCII run, including tabs as blanks.
+pub fn ink_count_of(text: &[u8]) -> usize {
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        // SAFETY: the helper reads only the supplied byte range.
+        return unsafe { ink_count(text.as_ptr(), text.len()) };
+    }
+    text.iter().filter(|&&b| !matches!(b, b' ' | b'\t')).count()
 }
 
 /// Length of the punctuation run and whether it joins adjacent digits.

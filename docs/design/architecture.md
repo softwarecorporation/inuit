@@ -806,6 +806,10 @@ hidden line can widen the reported bounds of a shorter visible line.
 The plain layout builds cells for links before focus so the first tap and
 the reader both find the link without waiting for an underline.
 ASCII links without a truncation marker reuse the measured glyph positions.
+On one unclamped line with nonnegative tracking, Inauguration counts the
+bytes other than spaces and tabs. If each has a glyph, the next span's first
+glyph gives the tap boundary. A span starting on a blank, a trailing blank
+or a ligature sends the row through ordinary placement instead.
 Mixed directions and truncation still need a copy to reposition the ink.
 Row identity uses the same groups of inline spans, borrowing their labels
 and actions without building paths or measuring bounds a second time.
