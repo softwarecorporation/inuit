@@ -87,6 +87,11 @@ with explicit keys. As in JSX, use `className`, supported style objects and
 named `onClick` actions. Call `render` again on the parsed component when the
 program changes props. The resulting IR is a snapshot, not a React runtime.
 
+The reader converts numeric keys to decimal IDs before checking sibling
+uniqueness. It preserves integer JSON values exactly. Floating-point values
+must be whole numbers between −9,007,199,254,740,991 and 9,007,199,254,740,991
+inclusive. Both signs of zero give `0`. String keys keep their spelling.
+
 TSX adds annotations on an identifier or destructured props and on the return
 type, plus `interface` and `type` declarations. Types are names, dotted names,
 object shapes with comma or semicolon separators and optional fields, and `[]`

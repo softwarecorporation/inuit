@@ -231,6 +231,13 @@ impl ReactScreen<'_> {
             };
             let id = match key {
                 Value::String(s) => s,
+                Value::Number(n) if n.is_f64() => {
+                    let value = n.as_f64().ok_or_else(|| fail("invalid numeric key"))?;
+                    if value.fract() != 0.0 || value.abs() > 9_007_199_254_740_991.0 {
+                        return Err(fail(&format!("expected a safe integer key, got {n}")));
+                    }
+                    (value as i64).to_string()
+                }
                 Value::Number(n) => n.to_string(),
                 _ => return Err(fail("key must be a string or number")),
             };

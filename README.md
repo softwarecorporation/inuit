@@ -282,7 +282,8 @@ Use Crepus text tags, `div`, `view`, `group`, `section`, `list`, `scroll`,
 `rows.map(row => <Row key={row.id} … />)` follows array order. The row
 parameter hides a same-named component parameter only inside the map. Each key names
 one host root and must be unique among siblings. Use letters, digits, `_` or
-`-` for IDs, keys and actions.
+`-` for IDs, keys and actions. Numeric keys `1`, `1.0` and `1e0` all name
+the same row as `"1"`. The string `"01"` names a different row.
 
 This subset excludes imports, hooks, classes as components, arbitrary calls,
 inline event functions, arithmetic, string escapes, entities and general CSS.

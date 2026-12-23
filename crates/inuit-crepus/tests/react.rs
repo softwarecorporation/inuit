@@ -103,3 +103,41 @@ fn duplicate_keys_are_not_positions() {
     .unwrap_err();
     assert!(err.to_string().contains("duplicate sibling key a"));
 }
+
+#[test]
+fn numeric_keys_follow_the_row_across_json_spellings() {
+    let screen = ReactScreen::parse(ROWS).unwrap();
+    let render = |ids: &str| {
+        let ids: Vec<Value> = serde_json::from_str(ids).unwrap();
+        let rows: Vec<_> = ids
+            .into_iter()
+            .map(|id| json!({"id":id,"name":"Sam"}))
+            .collect();
+        screen.render(&json!({"rows":rows,"shown":false,"onPick":"pick"}))
+    };
+    for (ids, expected) in [
+        (
+            r#"[1,0,1000,"01",9007199254740993]"#,
+            ["1", "0", "1000", "01", "9007199254740993"],
+        ),
+        (
+            r#"[1e3,"01",1.0,-0.0,9007199254740993]"#,
+            ["1000", "01", "1", "0", "9007199254740993"],
+        ),
+    ] {
+        let ir: Value = serde_json::from_str(&render(ids).unwrap()).unwrap();
+        let rows = ir["root"][0]["children"].as_array().unwrap();
+        assert!(rows.iter().map(|row| &row["style"]["id"]).eq(expected));
+    }
+    for ids in ["[1,1.0]", r#"["0",-0.0]"#] {
+        assert!(
+            render(ids)
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate sibling key")
+        );
+    }
+    for ids in ["[1.5]", "[1e-7]", "[9007199254740992.0]"] {
+        assert!(render(ids).is_err(), "{ids}");
+    }
+}
