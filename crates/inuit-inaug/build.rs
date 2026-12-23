@@ -12,7 +12,7 @@
 //! each entry names its file, so a new binding needs no change to any other
 //! file.
 //!
-//! Nothing is built and the Rust of every part is called in four cases: when
+//! Rust handles every part when the target lacks 64-bit words, when
 //! `INUIT_INAUGURATION` is `off`, when the compiler is not found, when it has
 //! no static library for the target, and when it is not of the generation the
 //! files need. A file is left out on its own when the compiler cannot build it,
@@ -71,10 +71,12 @@ fn main() {
     for name in ["INUIT_INAUGURATION", "PATH", "HOME", "USERPROFILE"] {
         println!("cargo::rerun-if-env-changed={name}");
     }
-    // When Inauguration is off the compiler is not looked for at all.
     let mode = env::var("INUIT_INAUGURATION").unwrap_or_default();
     let off = mode == "off";
-    let compiler = if off { None } else { compiler() };
+    // json.in addresses the second usize at out + 8. A compiler that emits
+    // 32-bit objects cannot make that offset safe for a two-word buffer.
+    let wide = env::var("CARGO_CFG_TARGET_POINTER_WIDTH").as_deref() == Ok("64");
+    let compiler = if off || !wide { None } else { compiler() };
     for path in watched(compiler.as_deref(), &candidates()) {
         println!("cargo::rerun-if-changed={}", path.display());
     }
@@ -106,6 +108,8 @@ fn main() {
     };
     if off {
         built.rust = Some("INUIT_INAUGURATION is off".to_owned());
+    } else if !wide {
+        built.rust = Some("Inuit's Inauguration bindings require 64-bit target words".to_owned());
     } else if let Some(compiler) = compiler {
         built.compiler = Some((compiler.clone(), version(&compiler)));
         build(

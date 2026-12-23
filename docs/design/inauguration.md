@@ -2472,6 +2472,16 @@ Both jobs set `INUIT_INAUGURATION=required` so a missing compiler, a skipped
 library or an unlinked source fails the build, including the Linux guest build.
 Windows sets `INUIT_INAUGURATION=off` to exercise the Rust fallback.
 
+**Target word size.** The [build script](../../crates/inuit-inaug/build.rs)
+selects Rust on targets without 64-bit pointers, including Android ARMv7.
+`INUIT_INAUGURATION=required` rejects that fallback. In the
+[JSON reader](../../inaug/data/json.in), `out + 8` points to the second
+word of a two-word result on a 64-bit target but past the buffer on ARMv7.
+Before enabling a library on a narrower target, check its pointer offsets
+and array stride against Rust, and verify wide arithmetic independently.
+For example, [software multiplication](../../inaug/layout/soft.in) needs
+the full product of two 24-bit significands even with 32-bit pointers.
+
 **Building Inuit from source.** A machine
 without the compiler builds Inuit as before, with the Rust. A machine that has
 the compiler builds the code of `inaug/` for its target and draws through it
