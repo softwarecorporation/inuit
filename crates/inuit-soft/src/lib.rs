@@ -334,7 +334,11 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                         let stride = pages.mask_stride(record.extra).unwrap_or(page.width as usize);
                         paint_blit(record, effects, page, stride, clip, target);
                     }
-                    op::IMAGE => paint_image(record, effects, pages, clip, target),
+                    op::IMAGE => {
+                        let Some(image) = pages.picture(record.extra) else { return };
+                        let stride = pages.picture_stride(record.extra).unwrap_or((image.width as usize).saturating_mul(4));
+                        paint_image(record, effects, image, stride, clip, target);
+                    }
                     _ => {}
                 });
             }
@@ -732,9 +736,7 @@ fn paint_blit(record: &DrawRecord, table: &[DrawRecord], page: MaskPage<'_>, str
 
 /// Copies a picture into a rectangle. The nearest pixel of the picture is
 /// taken for each pixel of the screen.
-fn paint_image(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource, region: Region, target: &mut Surface<'_>) {
-    let Some(image) = pages.picture(record.extra) else { return };
-    let stride = pages.picture_stride(record.extra).unwrap_or((image.width as usize).saturating_mul(4));
+fn paint_image(record: &DrawRecord, table: &[DrawRecord], image: RgbaPage<'_>, stride: usize, region: Region, target: &mut Surface<'_>) {
     let [left, top, width, height] = record.rect;
     let [from_x, from_y, source_width, source_height] = record.detail;
     if width <= 0.0 || height <= 0.0 || source_width <= 0.0 || source_height <= 0.0 {
@@ -751,7 +753,7 @@ fn paint_image(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSourc
             }
             let x = from_x + (cx - left) / width * source_width;
             let y = from_y + (cy - top) / height * source_height;
-            let [red, green, blue, alpha] = pixel(image.pixels, image.width, image.height, stride, x as i32, y as i32).unwrap_or([0; 4]);
+            let Some([red, green, blue, alpha]) = pixel(image.pixels, image.width, image.height, stride, x as i32, y as i32) else { continue };
             if alpha == 0 {
                 continue;
             }

@@ -980,8 +980,10 @@ its stride and its place in the working memory. Every offset counts from the
 start of that memory, so no pointer crosses into the guest. The scene lasts
 until the working memory is used again. `inuit_paint` draws any list of
 records with the processor from descriptions of the same shape, without
-reading a screen, so a guest paints what its device cannot draw. For an
-untransformed glyph the software painter intersects the atlas columns once
+reading a screen, so a guest paints what its device cannot draw. The scene
+reader resolves each page and its stride before drawing. Cached, exported
+and direct scenes share one picture painter and one glyph painter.
+For an untransformed glyph the software painter intersects the atlas columns once
 and reads only the available part of each row, excluding stride padding.
 When the rectangular clip contains both extreme pixel centres and there is
 no rounded parent, it skips per-pixel clip tests. Otherwise it tests only
