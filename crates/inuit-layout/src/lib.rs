@@ -166,16 +166,15 @@ fn triple_at<'a>(face: &'a inuit_text::Face<'_>, node: &'a Node<'_>) -> impl FnM
 
 // Keep source order for colours, but give each directional piece of a link
 // its own visual interval. Spaces between unlike runs follow the paragraph.
-fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-    let ascii = node.text.is_ascii();
+fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, room: f32, ascii_ink: Option<usize>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let ascii = ascii_ink.is_some();
     // A split needs ink on at least one side. The measured width omits
     // trailing blanks, so those still need ordinary placement.
     let text = node.text.as_bytes();
     let blank = |at| matches!(text.get(at), Some(b' ' | b'\t'));
-    if ascii && laid.lines == 1 && node.style.line_clamp == 0
+    if ascii_ink == Some(laid.glyphs.len()) && laid.lines == 1 && node.style.line_clamp == 0
         && !node.text.ends_with([' ', '\t'])
-        && node.inline.iter().all(|run| run.letter_spacing >= 0. && (!blank(run.end) || !blank(run.end - 1)))
-        && inuit_inaug::ink_count_of(text) == laid.glyphs.len() {
+        && node.inline.iter().all(|run| run.letter_spacing >= 0. && (!blank(run.end) || !blank(run.end - 1))) {
         let mut cells = ScratchVec::with_capacity(scratch, node.inline.len())?;
         let (mut start, mut glyph_end, mut left) = (0, 0, 0.);
         for (span, run) in node.inline.iter().enumerate() {
@@ -1444,14 +1443,15 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     || held.marked.is_some_and(|(a, b)| at_mark(a) || at_mark(b))
             });
             match self.text.plain_face() {
-                Some(face) if (clamped || linked) && !non_ascii && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~'))
+                Some(face) if (clamped || linked) && !non_ascii
+                    && let Some(ink) = inuit_inaug::printable_ink_of(node.text.as_bytes())
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
-                    => mixed_ink(face, node, &mut laid, room, scratch)?,
+                    => mixed_ink(face, node, &mut laid, room, Some(ink), scratch)?,
                 Some(face) if non_ascii && (linked || clamped || node.text.chars().any(|c| matches!(c, 'א'..='ת')))
                     && node.text.chars().all(|c| c.is_ascii_alphanumeric()
                     || matches!(c, ' ' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
-                    => mixed_ink(face, node, &mut laid, room, scratch)?,
+                    => mixed_ink(face, node, &mut laid, room, None, scratch)?,
                 _ if !pairs && !node.multiline && !linked && !split_accent && !accents() => visual,
                 Some(face) if linked || accents() => inuit_text::plain_inline_cells(face, node.text, &style, node.inline, room, scratch)?,
                 Some(face) if !node.inline.is_empty() && pairs

@@ -173,14 +173,23 @@ fn cases() -> Vec<u8> {
             }
         }
     }
-    for (text, ink) in [("", 0_u64), (" \t ", 0), ("$12", 3), ("fi", 2), (" a\tb ", 2), ("Read more", 8)] {
-        assert_eq!(inuit_inaug::ink_count_of(text.as_bytes()), ink as usize);
+    let mut check_ink = |text: &[u8], ink: u64, printable: Option<usize>| {
+        assert_eq!(inuit_inaug::ink_count_of(text), ink as usize);
+        assert_eq!(inuit_inaug::printable_ink_of(text), printable);
         for word in [23, 1, text.len() as u64] { bytes.extend(word.to_le_bytes()); }
-        bytes.extend(text.as_bytes());
+        bytes.extend(text);
         bytes.resize(bytes.len().next_multiple_of(8), b'!');
         bytes.extend(1_u64.to_le_bytes());
-        bytes.extend(ink.to_le_bytes());
+        bytes.extend(printable.map_or(u64::MAX, |n| n as u64).to_le_bytes());
         count += 1;
+    };
+    for (text, ink) in [("", 0), (" \t ", 0), ("$12", 3), ("fi", 2), (" a\tb ", 2), ("Read more", 8)] {
+        check_ink(text.as_bytes(), ink, Some(ink as usize));
+    }
+    for byte in 0..=u8::MAX {
+        let ink = if matches!(byte, b' ' | b'\t') { 2 } else { 3 };
+        let printable = (byte.is_ascii_graphic() || ink == 2).then_some(ink as usize);
+        check_ink(&[b'A', byte, b'B'], ink, printable);
     }
     for (text, at, run) in [
         ("", 0, 0_i64), ("$", 1, 0), ("$", usize::MAX, 0), ("$", 0, -1),

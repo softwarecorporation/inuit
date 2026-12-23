@@ -142,7 +142,7 @@ unsafe extern "C" {
     #[link_name = "inuit-layout-number-run"]
     fn number_run(text: *const u8, len: usize, at: usize) -> isize;
     #[link_name = "inuit-layout-ink-count"]
-    fn ink_count(text: *const u8, len: usize) -> usize;
+    fn printable_ink(text: *const u8, len: usize) -> isize;
     #[link_name = "inuit-layout-mark-origin"]
     fn mark_origin(x: usize, baseline: usize, parent_x: usize, parent_y: usize, mark_x: usize, mark_y: usize, scale: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-font-axis"]
@@ -285,14 +285,23 @@ pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)>
     None
 }
 
-/// Number of nonblank bytes in a printable ASCII run, including tabs as blanks.
-pub fn ink_count_of(text: &[u8]) -> usize {
+/// Count the pens in a printable ASCII row, or reject it for ordinary layout.
+pub fn printable_ink_of(text: &[u8]) -> Option<usize> {
     #[cfg(inauguration_layout)]
     if layout().is_some() {
         // SAFETY: the helper reads only the supplied byte range.
-        return unsafe { ink_count(text.as_ptr(), text.len()) };
+        return usize::try_from(unsafe { printable_ink(text.as_ptr(), text.len()) }).ok();
     }
-    text.iter().filter(|&&b| !matches!(b, b' ' | b'\t')).count()
+    text.iter().try_fold(0, |count, byte| match byte {
+        b'!'..=b'~' => Some(count + 1),
+        b' ' | b'\t' => Some(count),
+        _ => None,
+    })
+}
+
+/// Number of nonblank bytes in a printable ASCII run, including tabs as blanks.
+pub fn ink_count_of(text: &[u8]) -> usize {
+    printable_ink_of(text).unwrap_or_else(|| text.iter().filter(|&&b| !matches!(b, b' ' | b'\t')).count())
 }
 
 /// Length of the punctuation run and whether it joins adjacent digits.

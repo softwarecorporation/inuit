@@ -734,6 +734,8 @@ struct Shaped {
     x: f32,
     line: u32,
     space: bool,
+    /// A control keeps a source position but never paints the font's .notdef.
+    control: bool,
     /// A line may end after this character when a word is too long for a line.
     soft: bool,
     /// A line always ends after this character.
@@ -914,7 +916,7 @@ fn directional_control(ch: char) -> bool {
 
 /// Whether a scalar after plain composition takes a slot in the placed glyphs.
 pub fn plain_ink(ch: char) -> bool {
-    !matches!(ch, ' ' | '\t' | '\n') && !directional_control(ch)
+    ch != ' ' && !ch.is_control() && !directional_control(ch)
 }
 
 // Only a variable single-face paragraph with overrides needs another reader.
@@ -1003,7 +1005,7 @@ fn plain_run<'a>(
         // word, so a line may break there.
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
         let spacing = if boundary { runs.peek().map_or(spacing, |s| s.letter_spacing) } else { 0. };
-        shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, soft, newline, ..Shaped::default() })?;
+        shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, control, soft, newline, ..Shaped::default() })?;
     }
     Ok(shaped)
 }
@@ -1196,7 +1198,7 @@ fn plain_spans<'a>(
             base = None;
             mark = None;
         }
-        if item.space || item.newline { continue; }
+        if item.space || item.newline || item.control { continue; }
         run = Some((item.line, item.fallback));
         let mut placed = Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline };
         // Move only the ink after wrapping. Cells keep their insertion points.

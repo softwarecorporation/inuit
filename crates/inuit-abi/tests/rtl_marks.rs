@@ -56,6 +56,13 @@ fn check_runs(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<
 }
 
 #[test]
+fn control_bytes_do_not_draw_the_missing_glyph_between_links() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    check_font(font.to_vec(), &["A\u{1}B", "A\u{7f}B", "A\u{85}B", "A\tB", "A\u{378}B"],
+        18, 22, 0, None, Runs::default());
+}
+
+#[test]
 fn focused_accents_keep_variable_advances_across_spaces() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let runs = Runs { weights: Some((700, 400)), widths: Some((75, 100)), ..Runs::default() };

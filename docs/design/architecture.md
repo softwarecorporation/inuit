@@ -807,9 +807,11 @@ label and its ancestors before combining the visible cells. Otherwise a
 hidden line can widen the reported bounds of a shorter visible line.
 The plain layout builds cells for links before focus so the first tap and
 the reader both find the link without waiting for an underline.
-ASCII links without a truncation marker reuse the measured glyph positions.
-On one unclamped line with nonnegative tracking, Inauguration counts the
-bytes other than spaces and tabs. If each has a glyph, the next span's first
+Inauguration checks a link row for printable ASCII and counts its visible
+bytes in one pass. Spaces and tabs count as blanks. Other controls and
+non-ASCII bytes rule out this shortcut, as the [guest cases](../../crates/inuit-abi/tests/inauguration-layout-guest.rs)
+check for all 256 byte values. On one unclamped line with nonnegative
+tracking and one glyph per visible byte, the next span's first
 glyph gives the tap boundary. When that span starts with a space or tab,
 the previous glyph's advance and tracking give the boundary instead. A split
 between blanks, a trailing blank or a ligature still needs ordinary placement.
@@ -1096,6 +1098,10 @@ it needs.
    preceding zero-advance mark's placed origin, then `mark` anchors from the
    original base. Without either pair the mark stays at the pen. Only the ink
    moves. A space, a missing glyph or a change of line or face ends the stack.
+   Control characters keep their source positions without drawing a glyph.
+   Tabs still advance and newlines still break the line. A character absent
+   from the font still draws its missing-glyph box, as the [inline comparison](../../crates/inuit-abi/tests/rtl_marks.rs)
+   checks with U+0378 beside controls from both Unicode control ranges.
    For Hebrew fields, [Inauguration](../../inaug/layout/layout.in) supplies
    the modified combining classes before attachment. The field orders equal
    classes stably. [Host and guest checks](../../crates/inuit-abi/tests/inauguration-layout-guest.rs)
