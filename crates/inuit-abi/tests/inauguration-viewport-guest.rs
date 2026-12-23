@@ -64,8 +64,9 @@ fn scroll_interiors() -> Vec<u8> {
             let edges = [l.max(n), t.max(n), r.min(600 - n), b.min(600 - n)];
             let hit = edges[0] < edges[2] && edges[1] < edges[3];
             if let Some(native) = inuit_inaug::viewport() {
+                let shift = [-128 * (motion & 1), -128 * (motion & 2)];
                 assert_eq!(
-                    native.scroll_interior(rect, radii, [motion & 1, motion & 2], bounds),
+                    native.scroll_interior(rect, radii, shift, bounds),
                     hit.then_some(edges)
                 );
             }

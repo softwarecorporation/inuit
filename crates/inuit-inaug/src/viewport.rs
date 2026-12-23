@@ -2,7 +2,8 @@
 //! an exact intersection instead of expanding the box for focus and shadow.
 
 pub struct Viewport {
-    scroll_interior: unsafe extern "C" fn(*const usize, *const usize, usize, *mut isize) -> usize,
+    scroll_interior:
+        unsafe extern "C" fn(*const f32, *const f32, isize, isize, *mut isize) -> usize,
     clip_row: unsafe extern "C" fn(*const usize, *const usize, usize, *mut usize) -> usize,
     rounded: unsafe extern "C" fn(*const usize, *const usize, usize, usize) -> usize,
     offscreen: unsafe extern "C" fn(*const usize, *const usize, *const usize) -> usize,
@@ -15,9 +16,10 @@ pub fn viewport() -> Option<&'static Viewport> {
     unsafe extern "C" {
         #[link_name = "inuit-scene-scroll-interior"]
         fn scroll_interior(
-            rect: *const usize,
-            radii: *const usize,
-            motion: usize,
+            rect: *const f32,
+            radii: *const f32,
+            dx: isize,
+            dy: isize,
             edges: *mut isize,
         ) -> usize;
         #[link_name = "inuit-scene-clip-row"]
@@ -71,14 +73,14 @@ impl Viewport {
         [dx, dy]: [i32; 2],
         bounds: [i32; 4],
     ) -> Option<[i32; 4]> {
-        let motion = usize::from(dx != 0) | (usize::from(dy != 0) << 1);
         let mut edges = bounds.map(|n| n as isize);
-        // SAFETY: each input lends four words and edges lends four writable words.
+        // SAFETY: each input lends four f32s and edges lends four writable words.
         let hit = unsafe {
             (self.scroll_interior)(
-                rect.map(bits).as_ptr(),
-                radii.map(bits).as_ptr(),
-                motion,
+                rect.as_ptr(),
+                radii.as_ptr(),
+                dx as isize,
+                dy as isize,
                 edges.as_mut_ptr(),
             )
         };

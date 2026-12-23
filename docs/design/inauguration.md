@@ -1799,12 +1799,20 @@ Guest cases 30 and 31 compare points and spans with Rust. The
 pixels with point sampling through nested clips without extra paint storage.
 
 For [scroll reuse](pictures.md), `inuit-scene-scroll-interior` narrows four
-caller-owned edges once per clip. The two motion bits identify the moving
-axes. A zero result means the intersection is empty. The painter applies
+caller-owned edges once per clip. It reads the rectangle and corner radii
+as four `f32` values each and tests the signed displacements for nonzero
+motion on each axis. A zero result means the intersection is empty. The painter applies
 the actual displacement only after intersecting all parents. [Guest case
 36](../../crates/inuit-abi/tests/inauguration-viewport-guest.rs) checks six
 hand-calculated interiors against 129 starting rectangles each, including
 negative edges and radii larger than half the shorter side.
+
+On Linux x86-64, passing the original arrays and signed motion instead of
+widening eight values and packing two flags cut median time per call from
+168 to 129 ns over 12 alternating release pairs against `aa58f26`. Each
+process ran 120 passes over 26,880 intersections on one CPU. Timings for
+80 diagonal frames overlapped. The guest code section shrank by 432 bytes
+without changing the padded image size or the fixup table size.
 
 ### A picture in its box and the rings of a border moved
 

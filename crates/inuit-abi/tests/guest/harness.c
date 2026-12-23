@@ -1598,7 +1598,7 @@ static int rounded_cases(Span object, Span cases, uint32_t count) {
 
 enum { CLIP_ROW = 31, SCROLL_INTERIOR = 36 };
 static int clip_cases(Span object, Span cases, uint32_t count, uint32_t kind) {
-    Word (*clip)(const Word *, const Word *, Word, Word *) = load(object, functions[kind]);
+    void *entry = load(object, functions[kind]);
     size_t n = kind == CLIP_ROW ? 2 : 4;
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
@@ -1609,7 +1609,20 @@ static int clip_cases(Span object, Span cases, uint32_t count, uint32_t kind) {
         memcpy(&arg, take(&cases, sizeof arg), sizeof arg);
         memcpy(span + 1, take(&cases, n * sizeof(Word)), n * sizeof(Word));
         memcpy(expected, take(&cases, (n + 1) * sizeof(Word)), (n + 1) * sizeof(Word));
-        Word hit = clip(rect, radii, arg, span + 1);
+        Word hit;
+        if (kind == SCROLL_INTERIOR) {
+            // Keep kind 36's word fixtures independent of the packed native inputs.
+            Word (*interior)(const uint32_t *, const uint32_t *, int64_t, int64_t, Word *) = entry;
+            uint32_t box[4], corners[4];
+            for (size_t j = 0; j < 4; ++j) {
+                box[j] = (uint32_t)rect[j];
+                corners[j] = (uint32_t)radii[j];
+            }
+            hit = interior(box, corners, (arg & 1) ? -128 : 0, (arg & 2) ? -256 : 0, span + 1);
+        } else {
+            Word (*clip)(const Word *, const Word *, Word, Word *) = entry;
+            hit = clip(rect, radii, arg, span + 1);
+        }
         if (span[0] != UINT64_MAX || span[n + 1] != UINT64_MAX) fail("clip overrun");
         if (hit != expected[0] || memcmp(span + 1, expected + 1, n * sizeof(Word))) ++differed;
     }

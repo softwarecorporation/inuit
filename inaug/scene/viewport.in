@@ -3,21 +3,21 @@ import "./edge.in";
 struct ClipPoint { f32 x; f32 y }
 struct ClipBox { f32 x; f32 y; f32 width; f32 height }
 
-// Narrow the caller's four device edges in place. Motion bits 1 and 2
-// select horizontal and vertical scrolling. Unequal corners also constrain
+// Narrow the caller's four device edges in place. The rectangle and radii
+// each borrow four consecutive f32s. Unequal corners also constrain
 // the stationary axis. Inset both axes by 30% to stay inside the arcs.
-fn inuit-scene-scroll-interior(rect: Int, radii: Int, motion: Int, edges: Int) -> Int {
-  let x = edge-number(rect[0]);
-  let y = edge-number(rect[1]);
-  let width = edge-number(rect[2]);
-  let height = edge-number(rect[3]);
+fn inuit-scene-scroll-interior(rect: Int, radii: Int, dx: Int, dy: Int, edges: Int) -> Int {
+  let x = f32_from_bits(load32(rect));
+  let y = f32_from_bits(load32(rect + 4));
+  let width = f32_from_bits(load32(rect + 8));
+  let height = f32_from_bits(load32(rect + 12));
   let limit = width.min(height) * 0.5;
-  let tl = edge-number(radii[0]);
-  let tr = edge-number(radii[1]);
-  let br = edge-number(radii[2]);
-  let bl = edge-number(radii[3]);
-  let rows = (motion & 2) != 0 || tl != tr || bl != br;
-  let columns = (motion & 1) != 0 || tl != bl || tr != br;
+  let tl = f32_from_bits(load32(radii));
+  let tr = f32_from_bits(load32(radii + 4));
+  let br = f32_from_bits(load32(radii + 8));
+  let bl = f32_from_bits(load32(radii + 12));
+  let rows = dy != 0 || tl != tr || bl != br;
+  let columns = dx != 0 || tl != bl || tr != br;
   let factor: f32 = 1.0;
   if rows && columns { factor = 0.3; }
   if rows {
