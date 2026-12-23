@@ -23,37 +23,18 @@
 //
 // Every argument and every result is a 64-bit integer.
 
-// The quotient of a number of 64 bits without a sign divided by ten. A word
-// with a sign cannot divide the half of these numbers that have their top bit
-// set, so the number is split into two halves of 32 bits, which it can.
-fn address-div-ten(value: Int) -> Int {
-  let low = value & 4294967295;
-  let high = (value >> 32) & 4294967295;
-  let rest = (high % 10) * 4294967296 + low;
-  return (high / 10) * 4294967296 + rest / 10;
-}
-
-// What remains of a number of 64 bits without a sign after ten is taken out of
-// it as often as it can be.
-fn address-mod-ten(value: Int) -> Int {
-  let low = value & 4294967295;
-  let high = (value >> 32) & 4294967295;
-  let rest = (high % 10) * 4294967296 + low;
-  return rest % 10;
+// Halving the unsigned word puts even the largest index in signed range.
+fn address-half(value: Int) -> Int {
+  return (value >> 1) & 0x7fffffffffffffff;
 }
 
 // How many digits a number has when it is written. Zero has one.
 fn address-digits(value: Int) -> Int {
   let count = 1;
   let left = value;
-  let more = 1;
-  while more == 1 {
-    left = address-div-ten(left);
-    if left == 0 {
-      more = 0;
-    } else {
-      count = count + 1;
-    }
+  while left < 0 || left >= 10 {
+    left = address-half(left) / 5;
+    count = count + 1;
   }
   return count;
 }
@@ -95,9 +76,11 @@ fn address-number(arena: Int, value: Int, needed: Int) -> Int {
   let left = value;
   while at > 0 {
     at = at - 1;
-    let digit = address-mod-ten(left);
+    let half = address-half(left);
+    let next = half / 5;
+    let digit = (half - next * 5) * 2 + (left & 1);
     store8(block + at, 48 + digit);
-    left = address-div-ten(left);
+    left = next;
   }
   return 0;
 }

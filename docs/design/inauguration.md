@@ -624,9 +624,10 @@ The file takes bytes from the arena with a function of its own and does not
 import `inaug/data/scratch.in`. Two libraries cannot both hold the functions of one
 file: the tests link them into one program, and when this file imported the
 arena the linker found each of its functions twice, once in the library of the
-strings of JSON and once here. A number of 64 bits without a sign is also
-divided by ten in two halves of 32 bits, because a word with a sign cannot
-divide the half of them that has its top bit set.
+strings of JSON and once here. To divide an unsigned index by ten, the writer
+shifts it right one bit and clears the sign bit. The result fits a signed
+word. Dividing it by five gives the quotient. Twice the remainder plus the
+original low bit gives the decimal digit.
 
 **How it is checked.** The test compares 334,656 cases and finds no difference:
 
