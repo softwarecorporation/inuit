@@ -72,6 +72,8 @@ Before hit testing, `inuit-handler-bind` replaces each borrowed event span
 with a numeric binding and export offset. The caller can release the event
 text at that point. It keeps the rows and declaration table unchanged until
 dispatch. A ticket must match the program, frame generation and binding ID.
+Generations stop at `isize::MAX`. Dispatch locates the literal four native
+words into its binding row, so the offset follows the caller's pointer width.
 A wrong ID leaves the correct ticket usable. Dispatch consumes that ticket
 before `invoke-native1` or `invoke-native2`, even if the callback fails.
 

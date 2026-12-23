@@ -251,6 +251,8 @@ fn newer_frames_retire_old_calls_and_foreign_tickets_do_not_consume_local_ones()
     a.state[1] = isize::MAX as usize - 1;
     let last = tap(&mut a);
     assert_eq!(a.show(None, |_| panic!("generation wrapped")), Err(-4));
+    assert_eq!(a.state[1], isize::MAX as usize);
+    assert_eq!(a.show(None, |_| panic!("generation recycled")), Err(-4));
     assert_eq!(a.call(&last), -4);
 }
 

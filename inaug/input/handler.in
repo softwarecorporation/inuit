@@ -31,11 +31,12 @@ fn handler-find(rows: Int, count: Int, stride: Int, name: Int, len: Int) -> Int 
 // Begin before layout, including on failed frames. Never recycle a generation.
 fn inuit-handler-begin(state: Int) -> Int {
   state[2] = 0;
-  if state[0] <= 0 || state[1] == 0x7fffffffffffffff {
+  let next = state[1] + 1;
+  if state[0] <= 0 || next <= 0 {
     state[2] = -1;
     return -4;
   }
-  state[1] = state[1] + 1;
+  state[1] = next;
   return 0;
 }
 
@@ -97,6 +98,8 @@ fn inuit-handler-dispatch(state: Int, table: Int, ticket: Int, model: Int) -> In
   let exports = table[2];
   let target = exports[slot + 3];
   if exports[slot + 2] == 0 { return invoke-native1(target, model); }
-  let argument = table[0] + (row + 4) * 8;
+  let word = 8;
+  if (1 << 31) < 0 { word = 4; }
+  let argument = table[0] + (row + 4) * word;
   return invoke-native2(target, model, argument);
 }
