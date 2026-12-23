@@ -3,6 +3,7 @@
 extern c fn eglGetPlatformDisplay(platform: Int, native: Int, attrs: Int) -> Int;
 extern c fn eglInitialize(display: Int, major: Int, minor: Int) -> Int;
 extern c fn eglBindAPI(api: Int) -> Int;
+extern c fn eglChooseConfig(display: Int, attrs: Int, configs: Int, size: Int, count: Int) -> Int;
 extern c fn eglCreateContext(display: Int, config: Int, share: Int, attrs: Int) -> Int;
 extern c fn eglGetError() -> Int;
 extern c fn eglMakeCurrent(display: Int, draw: Int, read: Int, context: Int) -> Int;
@@ -119,7 +120,18 @@ fn open-session(request: Int, state: Int) -> Int {
     eglTerminate(display);
     return 3;
   }
-  let context = eglCreateContext(display, 0, 0, request[1]);
+  // Borrow the empty context and capacity words until EGL picks a format.
+  let ok = eglChooseConfig(display, request[11], state + 8, 1, state + 16) & 0xffffffff;
+  let config = state[1];
+  let count = state[2];
+  state[1] = 0;
+  state[2] = 0;
+  if ok != 1 || count != 1 || config == 0 {
+    if (eglTerminate(display) & 1) != 1 { return 14; }
+    if ok == 1 && count == 0 { return 15; }
+    return 16;
+  }
+  let context = eglCreateContext(display, config, 0, request[1]);
   if context == 0 {
     let error = eglGetError() & 0xffffffff;
     if (eglTerminate(display) & 1) != 1 { return 14; }

@@ -15,15 +15,24 @@ unsafe extern "C" {
 
 #[test]
 fn retained_parity() {
-    scenes(false);
+    scenes(8, 0);
 }
 
 #[test]
 fn refused_context() {
-    scenes(true);
+    const EGL_BAD_MATCH: usize = 0x3009;
+    scenes(8, EGL_BAD_MATCH);
 }
 
-fn scenes(expect_refusal: bool) {
+#[test]
+fn missing_format() {
+    // Mesa has no pbuffer config with 32 bits per colour component.
+    const NO_MATCHING_CONFIG: usize = 15;
+    scenes(32, NO_MATCHING_CONFIG);
+}
+
+fn scenes(bits: i32, expected_status: usize) {
+    let expect_refusal = expected_status != 0;
     let mut pixels = std::fs::File::create_new(std::env::var_os("INUIT_GLES_PIXELS").unwrap()).unwrap();
     let shader = CString::new(
         include_str!("../../src/paint.comp")
@@ -32,6 +41,8 @@ fn scenes(expect_refusal: bool) {
     )
     .unwrap();
     let attrs = [0x3098i32, 3, 0x30fb, 1, 0x3038];
+    // EGL_PBUFFER_BIT, EGL_OPENGL_ES3_BIT, then minimum R, G, B, A sizes.
+    let format = [0x3033, 1, 0x3040, 0x40, 0x3024, bits, 0x3023, bits, 0x3022, bits, 0x3021, bits, 0x3038];
     let mut state = [0usize; 4]; // display, context, allocated bytes, dispatch count
     let mut render = |source: &Source<'_>, width: u32, height: u32, retry: bool| {
         let bytes = (width * height * 4) as usize;
@@ -53,6 +64,7 @@ fn scenes(expect_refusal: bool) {
             frame.passes.as_ptr() as usize,
             frame.passes.len(),
             0,
+            format.as_ptr() as usize,
         ];
         // SAFETY: shader, attributes, input/output and passes stay live and unmoved
         // through both synchronous calls. The same thread owns the four state words.
@@ -66,14 +78,12 @@ fn scenes(expect_refusal: bool) {
         }
         let before = state;
         let status = unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) };
+        assert_eq!(status, expected_status, "{width}x{height}");
         if expect_refusal {
-            const EGL_BAD_MATCH: usize = 0x3009;
-            assert_eq!(status, EGL_BAD_MATCH);
             assert_eq!(state, [0; 4]);
             assert!(frame.words[start..].iter().all(|&word| word == 0xa5a5a5a5));
             return None;
         }
-        assert_eq!(status, 0, "{width}x{height}");
         assert_eq!(state[3] - before[3], frame.passes.len().max(1));
         assert!(state.iter().all(|&word| word != 0));
         if before[0] != 0 {
@@ -142,7 +152,7 @@ fn scenes(expect_refusal: bool) {
             eprintln!("{width}x{height}: exact match");
         } else {
             pixels.write_all(&software).unwrap();
-            eprintln!("{width}x{height}: EGL_BAD_MATCH, 0 dispatches, software");
+            eprintln!("{width}x{height}: refusal {expected_status:#x}, 0 dispatches, software");
         }
     }
     if !expect_refusal {

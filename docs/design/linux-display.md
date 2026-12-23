@@ -28,11 +28,15 @@ including the companion at 2×, clipped pictures and layered effects. Those
 comparisons use the shared RGB tolerance, unlike the six byte-exact frames.
 Buffer sizes are allocation requests, not measured GPU memory.
 
-A second process limits Mesa to GLES 3.0. Only `EGL_BAD_MATCH` from the 3.1
-context request qualifies for this test. It checks that no compute pass ran,
-then paints into fresh software buffers and compares all 7,384 bytes with
-the first process's readback. This exercises the test harness on Mesa, not a
-desktop backend. Board presentation and missing formats remain untested.
+Two processes check fallback separately. With at least eight bits per RGBA
+channel, Mesa offers an EGL configuration for an offscreen surface. Limiting
+Mesa to GLES 3.0 then causes the 3.1 context request to return `EGL_BAD_MATCH`.
+With GLES 3.1 available, requesting 32 bits per channel instead makes
+`eglChooseConfig` succeed with zero matches. An EGL error fails that test.
+Both processes check that no compute pass ran, paint into fresh software
+buffers and compare all 7,384 bytes with the first process's readback.
+This tests format selection on Mesa. It does not present to a surface or
+establish which formats a physical board supports.
 
 ## Desktop entry point
 

@@ -605,9 +605,9 @@ for the guest comparisons on either host. Windows tests the Rust fallback.
 Linux also builds `inuit-abi` and `inuit-soft` for `x86_64-unknown-none`
 and the payload. Its [offline GLES check](docs/design/linux-display.md#offline-gles-check)
 draws the Metal and Vulkan parity scenes on Mesa with Vulkan disabled. It
-also compares six readbacks with software output after context refusal.
-The AppKit and Metal tests need
-a Mac with a Metal device. Use `-- --show-output` to see skip messages.
+also compares six readbacks with software output when Mesa lacks a matching
+format or refuses the context. The AppKit and Metal tests need a Mac with a
+Metal device. Use `-- --show-output` to see skip messages.
 
 The Inauguration implementation covers the editing of a field, the
 colours, the working memory, the list that grows in it, the strings and the

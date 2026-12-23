@@ -16,12 +16,14 @@ cargo rustc --offline --locked -j2 -p inuit-gpu --features vulkan --profile test
 unset DISPLAY WAYLAND_DISPLAY
 export LIBGL_ALWAYS_SOFTWARE=1
 # Mesa reads the version override at startup. Compare this run's actual GPU
-# readbacks with fresh software frames in a separate, context-refused process.
+# readbacks with fresh software frames after each kind of refusal.
 run() {
     test_name=vulkan::gles::$2
     "$work/parity" --list | grep -Fx "$test_name: test"
-    MESA_GLES_VERSION_OVERRIDE=$1 INUIT_GLES_PIXELS="$work/$1" "$work/parity" --exact "$test_name" --nocapture
+    MESA_GLES_VERSION_OVERRIDE=$1 INUIT_GLES_PIXELS="$work/$2" "$work/parity" --exact "$test_name" --nocapture
 }
 run 3.1 retained_parity
 run 3.0 refused_context
-cmp "$work/3.1" "$work/3.0"
+run 3.1 missing_format
+cmp "$work/retained_parity" "$work/refused_context"
+cmp "$work/retained_parity" "$work/missing_format"
