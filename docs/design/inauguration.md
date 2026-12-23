@@ -1090,8 +1090,9 @@ boundary for both ends. Moving to an endpoint or selecting all skips the
 old caret, and only an extending move needs the old anchor.
 
 The entry gives what `inuit_edit` gives, in the same order. It refuses a null
-request or report. It reads pairs of 32-bit fields together and the final
-output capacity alone, without reading tail padding. It checks that the text is UTF-8,
+request or report. It reads unsigned 32-bit request fields individually,
+without reading tail padding, and writes the report in two little-endian
+pairs. It checks that the text is UTF-8,
 and for an insert the text to insert. It reports when the room lent is too
 small, and only then whether the operation and `extend` are valid. It writes
 the new text to the buffer of the caller byte for byte and nothing after it.

@@ -797,3 +797,13 @@ batches of 50,000 identical requests, passing pointers through `black_box`.
 Discard the first pair and take the median of the next twelve. Compare the
 report and output after each batch. The direct binding alone reduced
 select-all from 45.3 to 22.6 ns, still slower than the old public path.
+
+Reading individual request fields instead of unpacking pairs reduced the
+x86_64 guest's code by 432 bytes relative to `4aaec4b`. The relocated
+manifest test used 1,424 instead of 1,536 stack bytes including the harness.
+The flat image stayed at 1,097,728 bytes. All 68,268 edits matched Rust.
+On the M5 Pro, twelve alternating release pairs using the procedure above
+gave overlapping ranges: backspace took 70.65 [68.85–73.59] versus 68.55
+[65.54–71.26] ns and select-all took 20.66 [19.59–22.22] versus 19.87
+[19.39–21.08] ns. The smaller entry saves guest memory; these timings
+do not establish a general movement speedup.

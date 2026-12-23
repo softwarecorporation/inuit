@@ -176,59 +176,45 @@ fn inuit-private-edit-splice(out: Int, text: Int, len: Int, start: Int, stop: In
   return after;
 }
 
-// EditRequest and EditReport are little-endian pairs of 32-bit fields
-// between whole pointers. Mask both halves to keep the offsets unsigned.
+// The 64-bit C request mixes pointers and unsigned 32-bit fields. Read
+// the offsets only for operations that use them.
 fn inuit-edit-entry(request: Int, report: Int) -> Int {
-  if request == 0 || report == 0 {
-    return 1;
-  }
-  report[0] = 0;
+  if request == 0 { return 1; }
+  if report == 0 { return 1; }
+  report[0] = 1;
   report[1] = 0;
-  let mask = 4294967295;
   let text = request[0];
-  let len = request[1] & mask;
-  let op = (request[2] >> 32) & mask;
+  let len = load32(request + 8);
+  let op = load32(request + 20);
   let inserted = 0;
   let extra = 0;
   if op == 1 {
     inserted = request[3];
-    extra = request[4] & mask;
+    extra = load32(request + 32);
     // The text and the inserted text together must fit in what the report can
     // say of the room needed. Two spans whose lengths together are above it
     // are refused before either is read.
-    if len + extra > mask {
-      report[0] = 1;
-      return 1;
-    }
+    if len + extra > 4294967295 { return 1; }
   }
-  if inuit_valid_utf8(text, len) == 0 {
-    report[0] = 1;
-    return 1;
-  }
+  if inuit_valid_utf8(text, len) == 0 { return 1; }
   if op == 1 {
-    if inuit_valid_utf8(inserted, extra) == 0 {
-      report[0] = 1;
-      return 1;
-    }
+    if inuit_valid_utf8(inserted, extra) == 0 { return 1; }
   }
   let out = request[5];
   let needed = len + extra;
-  if (load32(request + 48) & mask) < needed || out == 0 {
+  if load32(request + 48) < needed || out == 0 {
     report[0] = (needed << 32) | 4;
     return 4;
   }
-  let extend = (request[4] >> 32) & mask;
-  if extend > 1 || op < 1 || op > 8 {
-    report[0] = 1;
-    return 1;
-  }
+  let extend = load32(request + 36);
+  if extend > 1 { return 1; }
+  if op < 1 { return 1; }
+  if op > 8 { return 1; }
   // Unlike the scalar primitives, the public entry edits extended graphemes.
-  let supplied-caret = (request[1] >> 32) & mask;
-  let supplied-anchor = request[2] & mask;
   if op >= 4 {
     let caret = len;
     if op <= 5 {
-      caret = inuit_grapheme_floor(text, len, supplied-caret);
+      caret = inuit_grapheme_floor(text, len, load32(request + 12));
       if op == 5 {
         caret = inuit_grapheme_next(text, len, caret);
       } else if caret > 0 {
@@ -239,7 +225,7 @@ fn inuit-edit-entry(request: Int, report: Int) -> Int {
     }
     let anchor = caret;
     if op == 8 { anchor = 0; } else if extend != 0 {
-      anchor = inuit_grapheme_floor(text, len, supplied-anchor);
+      anchor = inuit_grapheme_floor(text, len, load32(request + 16));
     }
     report[1] = caret | (anchor << 32);
     report[0] = len << 32;
@@ -247,6 +233,8 @@ fn inuit-edit-entry(request: Int, report: Int) -> Int {
     return 0;
   }
 
+  let supplied-caret = load32(request + 12);
+  let supplied-anchor = load32(request + 16);
   let start = inuit_grapheme_floor(text, len, supplied-caret);
   let stop = start;
   if supplied-anchor != supplied-caret {

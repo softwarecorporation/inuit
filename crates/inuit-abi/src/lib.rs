@@ -215,7 +215,7 @@ pub unsafe extern "C" fn inuit_edit(request: *const EditRequest, report: *mut Ed
     #[cfg(all(target_pointer_width = "64", target_endian = "little"))]
     if let Some(edit) = inuit_inaug::edit() {
         // SAFETY: the binding accepts the same C buffers, including null
-        // requests and reports. Its packed field pairs require this ABI.
+        // requests and reports. Its pointer offsets and packed report require this ABI.
         return unsafe { (edit.entry)(request.cast(), report.cast()) };
     }
     // SAFETY: the caller promises that both pointers are valid, as the
