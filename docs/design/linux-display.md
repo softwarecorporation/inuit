@@ -20,8 +20,13 @@ the context, uploads, compute passes and readback. Six frames compare 1,846
 pixels against software, including a changed mask and picture, a blur, and a
 retry after an invalid upload. The buffer grows from 1,156 to 6,220 bytes
 and stays that size for smaller frames until reset. These are allocation
-requests, not measured GPU memory. This checks Mesa software rendering only.
-Board presentation and fallback when formats are missing remain untested.
+requests, not measured GPU memory.
+
+A second process limits Mesa to GLES 3.0. Only `EGL_BAD_MATCH` from the 3.1
+context request qualifies for this test. It checks that no compute pass ran,
+then paints into fresh software buffers and compares all 7,384 bytes with
+the first process's readback. This exercises the test harness on Mesa, not a
+desktop backend. Board presentation and missing formats remain untested.
 
 ## Desktop entry point
 

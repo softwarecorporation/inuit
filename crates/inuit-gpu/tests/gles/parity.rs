@@ -3,6 +3,7 @@ use super::{Output, Source, pack, vk};
 use inuit_scene::{DrawRecord, op};
 use inuit_text::{MaskPage, RgbaPage};
 use std::ffi::CString;
+use std::io::Write;
 
 unsafe extern "C" {
     #[link_name = "gles-dispatch"]
@@ -11,6 +12,16 @@ unsafe extern "C" {
 
 #[test]
 fn retained_parity() {
+    scenes(false);
+}
+
+#[test]
+fn refused_context() {
+    scenes(true);
+}
+
+fn scenes(expect_refusal: bool) {
+    let mut pixels = std::fs::File::create_new(std::env::var_os("INUIT_GLES_PIXELS").unwrap()).unwrap();
     let shader = CString::new(
         include_str!("../../src/paint.comp")
             .replacen("#version 450", "#version 310 es\nprecision highp float;\nprecision highp int;", 1)
@@ -18,8 +29,7 @@ fn retained_parity() {
     )
     .unwrap();
     let attrs = [0x3098i32, 3, 0x30fb, 1, 0x3038];
-    let mut state = [0usize; 3]; // display, context, allocated bytes
-    let mut previous = Vec::<u8>::new();
+    let mut state = [0usize; 4]; // display, context, allocated bytes, dispatch count
     // Change pages at the same size, grow for a blur, shrink, fail and retry.
     for (index, width) in [17u32, 17, 37, 17, 37, 17].into_iter().enumerate() {
         let height = 13;
@@ -47,27 +57,12 @@ fn retained_parity() {
             masks: &[MaskPage { width: 5, height: 1, pixels: &[255, 120, tint, 211, 255] }],
             pictures: &[RgbaPage { width: 2, height: 1, pixels: &[tint, 100, 200, 255, 0, 250, 127, 119] }],
         };
-        let mut expected = vec![0; (width * height * 4) as usize];
-        let mut scratch = vec![0; inuit_soft::scratch_bytes(&records)];
-        inuit_soft::paint_with_scratch(
-            &records,
-            &(source.masks, source.pictures),
-            &mut inuit_soft::Target { width, height, stride: width as usize * 4, pixels: &mut expected },
-            &mut scratch,
-        )
-        .unwrap();
-        if index == 1 {
-            // The first picture texel and middle mask sample must both change.
-            for pixel in [17 + 1, 10 * 17 + 6] {
-                let bytes = pixel * 4..pixel * 4 + 4;
-                assert_ne!(previous[bytes.clone()], expected[bytes]);
-            }
-        }
+        let bytes = (width * height * 4) as usize;
         let output = Output { width, height, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
         let mut frame = pack(&source, output, 32 << 20).unwrap();
         assert_eq!(!frame.passes.is_empty(), width == 37);
         let start = frame.words.len();
-        frame.words.resize(start + expected.len() / 4, 0xa5a5a5a5);
+        frame.words.resize(start + bytes / 4, 0xa5a5a5a5);
         let mut request = [
             shader.as_ptr() as usize,
             attrs.as_ptr() as usize,
@@ -76,38 +71,71 @@ fn retained_parity() {
             width.div_ceil(8) as usize,
             height.div_ceil(8) as usize,
             start * 4,
-            expected.len(),
+            bytes,
             frame.passes.as_ptr() as usize,
             frame.passes.len(),
             0,
         ];
         // SAFETY: shader, attributes, input/output and passes stay live and unmoved
-        // through both synchronous calls. The same thread owns the three state words.
-        if index == 4 {
+        // through both synchronous calls. The same thread owns the four state words.
+        if !expect_refusal && index == 4 {
+            let dispatched = state[3];
             request[10] = usize::MAX; // negative glBufferSubData offset
             assert_eq!(unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) }, 0x501);
-            assert_eq!(state, [0; 3]);
+            assert_eq!(state, [0, 0, 0, dispatched]);
             assert!(frame.words[start..].iter().all(|&word| word == 0xa5a5a5a5));
             request[10] = 0;
         }
         let before = state;
-        assert_eq!(unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) }, 0, "frame {index}");
+        let status = unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) };
+        const EGL_BAD_MATCH: usize = 0x3009;
+        assert_eq!(status, if expect_refusal { EGL_BAD_MATCH } else { 0 }, "frame {index}");
+
+        // On refusal this is the destination, not an oracle painted before the attempt.
+        let mut software = vec![0x5a; bytes];
+        let mut scratch = vec![0; inuit_soft::scratch_bytes(&records)];
+        inuit_soft::paint_with_scratch(
+            &records,
+            &(source.masks, source.pictures),
+            &mut inuit_soft::Target { width, height, stride: width as usize * 4, pixels: &mut software },
+            &mut scratch,
+        )
+        .unwrap();
+        // The opaque fill reaches every pixel. Even after three radius-one blur
+        // passes, (4,4) samples only the first opaque picture texel.
+        assert!(software.chunks_exact(4).all(|p| p[3] == 255));
+        assert_eq!(&software[bytes - 4..], &[96, 64, 40, 255]);
+        let at = (4 * width as usize + 4) * 4;
+        assert_eq!(&software[at..at + 4], &[200, 100, tint, 255]);
+        if index < 2 {
+            // The middle mask sample covers 0/255 then 43/255 of the fill.
+            let mask = (10 * 17 + 6) * 4;
+            assert_eq!(software[mask..mask + 4], [[96, 64, 40, 255], [91, 88, 76, 255]][index]);
+        }
+        if status == EGL_BAD_MATCH {
+            assert_eq!(state, [0; 4]);
+            assert!(frame.words[start..].iter().all(|&word| word == 0xa5a5a5a5));
+            pixels.write_all(&software).unwrap();
+            eprintln!("{width}x{height}: EGL_BAD_MATCH, 0 dispatches, software");
+            continue;
+        }
+        assert_eq!(state[3] - before[3], frame.passes.len().max(1));
         assert!(state.iter().all(|&word| word != 0));
         if before[0] != 0 {
             assert_eq!(state[..2], before[..2]);
         }
         assert_eq!(state[2], before[2].max(frame.bytes as usize));
-        let actual = frame.words[start..].iter().flat_map(|word| word.to_le_bytes());
-        let differences = actual.zip(&expected).filter(|(a, b)| a != *b).count();
+        let actual: Vec<_> = frame.words[start..].iter().flat_map(|word| word.to_le_bytes()).collect();
+        let differences = actual.iter().zip(&software).filter(|(a, b)| a != b).count();
         assert_eq!(differences, 0, "frame {index} differing bytes");
+        pixels.write_all(&actual).unwrap();
         eprintln!(
             "{width}x{height}: {} dispatches, {} bytes retained, exact match",
             frame.passes.len().max(1),
             state[2]
         );
-        previous = expected;
     }
     // SAFETY: a null request releases the session on the owning thread.
     assert_eq!(unsafe { dispatch(std::ptr::null(), state.as_mut_ptr()) }, 0);
-    assert_eq!(state, [0; 3]);
+    assert_eq!(state[..3], [0; 3]);
 }

@@ -4,6 +4,7 @@ extern c fn eglGetPlatformDisplay(platform: Int, native: Int, attrs: Int) -> Int
 extern c fn eglInitialize(display: Int, major: Int, minor: Int) -> Int;
 extern c fn eglBindAPI(api: Int) -> Int;
 extern c fn eglCreateContext(display: Int, config: Int, share: Int, attrs: Int) -> Int;
+extern c fn eglGetError() -> Int;
 extern c fn eglMakeCurrent(display: Int, draw: Int, read: Int, context: Int) -> Int;
 extern c fn eglDestroyContext(display: Int, context: Int) -> Int;
 extern c fn eglTerminate(display: Int) -> Int;
@@ -86,11 +87,13 @@ fn paint(request: Int, state: Int) -> Int {
   let passes = request[9];
   if passes == 0 {
     glDispatchCompute(request[4], request[5], 1);
+    state[3] = state[3] + 1;
   } else {
     let i = 0;
     while i < passes {
       glBufferSubData(ssbo, request[6] + bytes, 48, request[8] + 48 * i);
       glDispatchCompute(request[4], request[5], 1);
+      state[3] = state[3] + 1;
       glMemoryBarrier(0x2200);
       i = i + 1;
     }
@@ -106,8 +109,8 @@ fn paint(request: Int, state: Int) -> Int {
   return 0;
 }
 
-// The caller lends three zeroed words on one thread. The current context
-// owns the program and indexed buffer binding until reset or shutdown.
+// Display, context and capacity reset together. The fourth word counts
+// dispatches across the whole run, including any failed frames.
 fn open-session(request: Int, state: Int) -> Int {
   let display = eglGetPlatformDisplay(0x31dd, 0, 0);
   if display == 0 { return 1; }
@@ -118,7 +121,9 @@ fn open-session(request: Int, state: Int) -> Int {
   }
   let context = eglCreateContext(display, 0, 0, request[1]);
   if context == 0 {
-    eglTerminate(display);
+    let error = eglGetError() & 0xffffffff;
+    if (eglTerminate(display) & 1) != 1 { return 14; }
+    if error == 0x3009 { return error; }
     return 4;
   }
   state[0] = display;
