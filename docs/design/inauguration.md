@@ -312,6 +312,17 @@ Linux CI installs QEMU and NASM before the workspace tests and sets
 `INUIT_GUEST_REQUIRED=1` so a skipped comparison fails the job. The image and tools are
 for these tests alone. Neither a program nor the payload links the shim.
 
+To check custom drawing on x86-64 Linux with the same tools, run
+`bash crates/inuit-abi/tests/guest/d14/run.sh` from the repository root.
+The [waveform producer](../../crates/inuit-abi/tests/guest/d14/trace.in)
+writes 25 path commands in one call. The [test](../../crates/inuit-abi/tests/guest/d14/probe.rs)
+uses a path image in an existing layout. It saves the draw records and mask,
+overwrites the scratch space, then replays the scene. A short buffer must
+leave the previous frame intact. Linux and QEMU must agree byte for byte on
+the scratch count, records, mask and pixels for each of two distinct frames.
+This checks drawing and replay only. It adds no custom element type, input
+handler or accessibility interface.
+
 The [scroll comparison](../../crates/inuit-abi/tests/inauguration-scroll-guest.rs)
 checks the host and guest against the same independent results: 144 translations,
 672 rectangle and mask placements, and 271,440 boundaries in both directions.

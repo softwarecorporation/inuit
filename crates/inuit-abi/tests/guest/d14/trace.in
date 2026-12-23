@@ -1,0 +1,12 @@
+// The caller lends one zeroed seven-word path command per signed sample.
+fn trace-path(samples: Int, count: Int, width: Int, height: Int, path: Int) -> Int {
+  if count < 2 { return 0; }
+  let mid = height * 2;
+  for i in 0..count {
+    let slot = i * 7;
+    if i > 0 { path[slot] = 1; }
+    path[slot + 1] = i * width * 4 / (count - 1);
+    path[slot + 2] = mid - samples[i] * (mid - 8) / 100;
+  }
+  return count;
+}
