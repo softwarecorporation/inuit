@@ -948,7 +948,7 @@ fn plain_run<'a>(
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
-    let check_boundaries = (!sizes.is_empty() || reader.is_some() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.)) && !text.is_ascii();
+    let check_boundaries = !text.is_ascii() && (!sizes.is_empty() || reader.is_some() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.));
     let mut join = true;
     let mut runs = spans.iter().peekable();
     let mut boundary = true;
@@ -962,7 +962,10 @@ fn plain_run<'a>(
                 axes = span.axes;
             }
         }
-        boundary = !check_boundaries || inuit_core::edit::grapheme_boundary(text, end) == end;
+        // Inside an untracked span only a change of style needs a cluster boundary.
+        let tracking = runs.peek().map_or(spacing, |s| s.letter_spacing);
+        boundary = !check_boundaries || (tracking == 0. && runs.peek().is_none_or(|s| end < s.end))
+            || inuit_core::edit::grapheme_boundary(text, end) == end;
         if directional_control(ch) {
             // An RTL mark splits the host's Latin shaping run without adding ink.
             if !spans.is_empty() && ch == '\u{200f}' { join = false; }
@@ -1016,7 +1019,7 @@ fn plain_run<'a>(
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
-        let spacing = if boundary { runs.peek().map_or(spacing, |s| s.letter_spacing) } else { 0. };
+        let spacing = if boundary { tracking } else { 0. };
         shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, soft, newline, ..Shaped::default() })?;
     }
     Ok(shaped)

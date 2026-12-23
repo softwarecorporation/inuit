@@ -90,9 +90,11 @@ cached baselines locate each wrapped word. A comma or period between digits
 stays inside the number. Placement replays spaces and four-space tabs because
 they have no glyphs, then orders the ink and underlines within each row.
 [Combining accents](../../crates/inuit-abi/tests/rtl_marks.rs#L54) belong
-to the base letter's span even if a link ends between them. The guest reads
-variable anchor offsets for both the base and mark. Focus replay measures
-spaces using the same font coordinates as the label, so a condensed space
+to the base letter's span even if a link ends between them. With no extra
+letter spacing, the guest checks for a style change at span boundaries
+and defers it until the grapheme ends. It reads variable anchor offsets for
+both the base and mark. Focus replay measures spaces using the same font
+coordinates as the label, so a condensed space
 does not extend the underline into its neighbour. It keeps those coordinates
 across line breaks. A right-to-left mark separates Latin kerning pairs
 without drawing ink. When a font supplies glyph classes but lacks a lower
