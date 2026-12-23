@@ -1393,10 +1393,11 @@ impl<'a> Lower<'a, '_> {
     ) -> Result<&'a str, ReadError> {
         let parts = node.field("labelParts").or_else(|| node.field("parts")).map(Json::arr).unwrap_or(&[]);
         if parts.is_empty() {
-            return Ok(scratch.put_str(node.field("label").and_then(Json::str).unwrap_or(""))?);
+            return Ok(node.field("label").and_then(Json::str).unwrap_or(""));
         }
         self.direct = false;
-        let mut out = ScratchVec::<u8>::new(scratch)?;
+        let mut out = ScratchVec::with_capacity(scratch, 0)?;
+        let mut single = "";
         let mut inline = match target {
             Some(target) if parts.iter().any(|part| part.field("style").is_some() || part.field("link").is_some()) => {
                 Some((target, ScratchVec::<crate::tree::Inline>::with_capacity(scratch, parts.len())?))
@@ -1413,7 +1414,13 @@ impl<'a> Lower<'a, '_> {
                 }
                 _ => return Err(ReadError::BadField { at, field: "labelParts" }),
             };
-            push(&mut out, text, scratch)?;
+            let end = if parts.len() == 1 {
+                single = text;
+                text.len()
+            } else {
+                push(&mut out, text, scratch)?;
+                out.len()
+            };
             if let Some((target, runs)) = &mut inline && !text.is_empty() {
                 let source = part.field("style").unwrap_or(Json::Null);
                 let (_, named) = self.style(source, [None; 3], scope, at, Kind::Text, scratch)?;
@@ -1423,14 +1430,14 @@ impl<'a> Lower<'a, '_> {
                         && previous.key == key && previous.event == event {
                         Some(previous)
                     } else {
-                        let path = concat(scratch, &[target.path, "/", key])?;
+                        let path = concat_through(scratch, &[target.path, "/", key])?;
                         let label = self.attribute(*part, "ariaLabel", scope).trim();
                         let label = (!label.is_empty()).then_some(label);
                         scratch.put_slice(&[crate::tree::Link { key, path, event, label }])?.first()
                     }
                 } else { None };
                 let run = crate::tree::Inline {
-                    end: out.len(),
+                    end,
                     link,
                     focused: !target.disabled && link.is_some_and(|l| self.state("focus", l.path).is_some()),
                     family: named.family.unwrap_or(target.style.family),
@@ -1452,6 +1459,7 @@ impl<'a> Lower<'a, '_> {
         if let Some((target, runs)) = inline {
             target.inline = runs.into_slice();
         }
+        if parts.len() == 1 { return Ok(single); }
         Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
     }
 
@@ -2300,10 +2308,7 @@ pub fn concat<'a>(scratch: &mut Scratch<'a>, parts: &[&str]) -> Result<&'a str, 
 /// Copies text onto a list of bytes.
 #[inline(never)]
 fn push<'a>(out: &mut ScratchVec<'a, u8>, text: &str, scratch: &mut Scratch<'a>) -> Result<(), Full> {
-    for byte in text.bytes() {
-        out.push(scratch, byte)?;
-    }
-    Ok(())
+    out.append_bytes(scratch, text.as_bytes())
 }
 
 /// Receives formatted text into the arena.
@@ -2374,6 +2379,23 @@ mod tests {
         assert_eq!(default.nodes[2].text, "3");
         assert!(!default.nodes[2].semantics.unwrap().invalid);
         assert_eq!(default.nodes[5].name, "Go");
+    }
+
+    #[test]
+    fn links_keep_their_byte_boundaries_for_borrowed_and_joined_labels() {
+        for count in [1, 2, 9] {
+            let mut parts = vec![r#"{"kind":"expr","value":"prefix"}"#; count - 1];
+            parts.push(r#"{"kind":"literal","value":"猫","link":"more","onClick":"open:{id}"}"#);
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"text","style":{{"id":"line"}},"parts":[{}]}}]}}"#, parts.join(","));
+            let line = read(&ir, r#"{"prefix":"é","id":5}"#, 1.).nodes[1];
+            let prefix = "é".repeat(count - 1);
+            assert_eq!(line.text, format!("{prefix}猫"));
+            let last = line.inline.last().unwrap();
+            assert_eq!(last.end, prefix.len() + 3);
+            let link = last.link.unwrap();
+            assert_eq!((link.path, link.event), ("screen/line/more", "open:5"));
+            if count > 1 { assert_eq!(line.inline[0].end, prefix.len()); }
+        }
     }
 
     #[test]

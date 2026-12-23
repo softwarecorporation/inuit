@@ -44,6 +44,11 @@ text, such as `open:{item.id}`, [Inauguration](../../inaug/data/address.in)
 joins the prefix, value and suffix in one allocation. Multiple substitutions
 share a growing buffer. Braces inside the value stay literal in all cases.
 
+The reader borrows a literal button label or the text of a single resolved
+part. For longer labels and actions, it appends each part in one copy and
+skips intermediate buffer sizes. Inline ranges count UTF-8 bytes after
+substitution, including when the only part is a link.
+
 A component places its caller's children at `slot` or `<slot />`. They keep
 the caller's file and bindings even when another component forwards them or
 uses the same loop variable. With no supplied children, the slot's own

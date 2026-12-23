@@ -275,9 +275,37 @@ impl<'a, T: Copy> ScratchVec<'a, T> {
     }
 }
 
+impl<'a> ScratchVec<'a, u8> {
+    pub(crate) fn append_bytes(&mut self, scratch: &mut Scratch<'a>, bytes: &[u8]) -> Result<(), Full> {
+        let end = self.len.checked_add(bytes.len()).ok_or(Full { needed: usize::MAX })?;
+        if end > self.items.len() {
+            let capacity = end.max(4).checked_next_power_of_two().ok_or(Full { needed: usize::MAX })?;
+            let next = scratch.reserve(capacity)?;
+            next[..self.len].copy_from_slice(&self.items[..self.len]);
+            self.items = next;
+        }
+        self.items[self.len..end].write_copy_of_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appending_text_skips_intermediate_blocks_and_keeps_the_prefix_on_failure() {
+        let mut buffer = [0xff; 36];
+        let mut scratch = Scratch::new(&mut buffer);
+        let mut bytes = ScratchVec::with_capacity(&mut scratch, 0).unwrap();
+        bytes.append_bytes(&mut scratch, b"a").unwrap();
+        bytes.append_bytes(&mut scratch, b"bcd").unwrap();
+        bytes.append_bytes(&mut scratch, b"efghijklmnopqrstuvwxyz").unwrap();
+        assert_eq!(scratch.remaining(), 0);
+        assert_eq!(bytes.append_bytes(&mut scratch, b"1234567"), Err(Full { needed: 100 }));
+        assert_eq!(bytes.into_slice(), b"abcdefghijklmnopqrstuvwxyz");
+    }
 
     #[test]
     fn zero_capacity_grows_and_exposes_only_written_references() {
