@@ -1214,12 +1214,12 @@ with sorted keys and a new `id` for each change.
 - **A window without menus reads Command-A and Command-V itself.** AppKit finds
   those two in the Edit menu, which a window of Inuit has not, so the view takes
   them as select-all and paste after reporting their shortcut lines.
-- **Simple text layout** joins `ff`, `fi` and `fl` when the font's default Latin
-  or fallback script enables the pair through its `liga` substitution table.
-  Pairs match from the left, so Geist renders `ffi` as `ff` followed by `i`.
-  A span boundary or non-joiner keeps the letters separate. The caret can
-  still stop halfway through the pair. Inline labels can mix
-  unmarked Hebrew letters, ASCII letters and spaces with or without pairs.
+- **Simple text layout** joins `ff`, `fi`, `fl`, `ffi` and `ffl` in the order
+  the font's default Latin or fallback script lists them in `liga`. Geist
+  renders `ffi` as `ff` followed by `i`. Instrument Sans joins all three
+  letters despite having no `ff` pair. A span boundary or non-joiner prevents
+  a substitution across it. Inline labels can mix unmarked Hebrew letters,
+  ASCII letters and spaces with or without ligatures.
   For Hebrew-first labels in this set, the guest shapes each span once before
   wrapping, as the host does. At 51.5 px the Instrument Sans `fi` in `אב five`
   forces a second line. A span boundary between the letters keeps the text on
@@ -1232,7 +1232,7 @@ with sorted keys and a new `id` for each change.
   Hebrew and ASCII words separated by spaces, the guest reorders the caret cells
   by run. A space between unlike scripts follows the paragraph direction.
   Each cell keeps its source byte range for clicks and selections, including
-  the two halves of a Latin ligature. Pair kerning prefers the Latin script before the default
+  equal halves or thirds of a Latin ligature. Pair kerning prefers the Latin script before the default
   script and stops at span boundaries. Guest snapshots keep each span end
   in four bytes so moving a boundary through `AV` reshapes the pair while
   changing focus alone reuses its positions. Letter spacing ends before the

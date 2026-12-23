@@ -721,13 +721,14 @@ fn latin_pair(base: char, mark: char) -> Option<char> {
 }
 
 // A presentation form in the cmap alone does not enable a ligature.
-fn latin_ligature(face: &Face<'_>, second: char) -> Option<u16> {
+fn latin_ligature(face: &Face<'_>, second: char, third: Option<char>) -> Option<(u16, usize)> {
     use ttf_parser::gsub::SubstitutionSubtable;
     let table = face.face.tables().gsub.as_ref()?;
     let script = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn"))
         .or_else(|| table.scripts.find(ttf_parser::Tag::from_bytes(b"DFLT")))?;
     let first = GlyphId(face.glyph('f'));
     let next = GlyphId(face.glyph(second));
+    let last = third.map(|ch| GlyphId(face.glyph(ch))).filter(|id| id.0 != 0);
     if first.0 == 0 || next.0 == 0 { return None; }
     for index in script.default_language?.feature_indices {
         let feature = table.features.get(index)?;
@@ -737,9 +738,13 @@ fn latin_ligature(face: &Face<'_>, second: char) -> Option<u16> {
             for at in 0..subtables.len() {
                 let Some(SubstitutionSubtable::Ligature(sub)) = subtables.get(at) else { continue };
                 let Some(index) = sub.coverage.get(first) else { continue };
-                for pair in sub.ligature_sets.get(index)? {
-                    if pair.components.len() == 1 && pair.components.get(0) == Some(next) {
-                        return Some(pair.glyph.0);
+                // The table orders competing substitutions, including ff before or after ffi.
+                for rule in sub.ligature_sets.get(index)? {
+                    if rule.components.get(0) != Some(next) { continue; }
+                    match rule.components.len() {
+                        1 => return Some((rule.glyph.0, 2)),
+                        2 if last.is_some() && rule.components.get(1) == last => return Some((rule.glyph.0, 3)),
+                        _ => {}
                     }
                 }
             }
@@ -752,17 +757,25 @@ fn latin_ligature(face: &Face<'_>, second: char) -> Option<u16> {
 // marks still go through GPOS, including mark-to-mark attachment.
 fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bool) -> impl Iterator<Item = (usize, usize, char, Option<u16>)> {
     let mut chars = text.char_indices();
-    let (mut ff, mut fi, mut fl) = (None, None, None);
+    let (mut ff, mut fi, mut fl, mut ffi, mut ffl) = (None, None, None, None, None);
     core::iter::from_fn(move || {
         let (start, mut ch) = chars.next()?;
         if join_pairs && ch == 'f' && let Some(next @ ('f' | 'i' | 'l')) = chars.as_str().chars().next()
             && spans.binary_search_by_key(&(start + 1), |span| span.end).is_err()
             && !chars.as_str().chars().nth(1).is_some_and(|c| matches!(c, '\u{300}'..='\u{36f}'))
-            && let Some(glyph) = *match next { 'f' => &mut ff, 'i' => &mut fi, _ => &mut fl }
-                .get_or_insert_with(|| latin_ligature(face, next))
         {
-            chars.next();
-            return Some((start, chars.offset(), ch, Some(glyph)));
+            let third = if next == 'f' && let Some(last @ ('i' | 'l')) = chars.as_str().chars().nth(1)
+                && spans.binary_search_by_key(&(start + 2), |span| span.end).is_err()
+                && !chars.as_str().chars().nth(2).is_some_and(|c| matches!(c, '\u{300}'..='\u{36f}'))
+            { Some(last) } else { None };
+            let cached = match (next, third) {
+                ('f', Some('i')) => &mut ffi, ('f', Some('l')) => &mut ffl,
+                ('f', _) => &mut ff, ('i', _) => &mut fi, _ => &mut fl,
+            };
+            if let Some((glyph, len)) = *cached.get_or_insert_with(|| latin_ligature(face, next, third)) {
+                chars.nth(len - 2);
+                return Some((start, chars.offset(), ch, Some(glyph)));
+            }
         }
         if ch.is_ascii_alphabetic() && let Some(mark) = chars.as_str().chars().next()
             && let Some(pair) = latin_pair(ch, mark)
@@ -856,7 +869,7 @@ pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, sc
         let mut visible = 0..pens.len();
         let count = plain_chars(face, text, &[], true)
             .take_while(|&(_, _, ch, _)| directional_control(ch) || visible.next().is_some())
-            .map(|(_, _, _, pair)| 1 + usize::from(pair.is_some())).sum();
+            .map(|(start, end, _, ligature)| if ligature.is_some() { end - start } else { 1 }).sum();
         return replay_cells(face, text, height, pens, count, scratch);
     }
 
@@ -891,10 +904,11 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
         let top = line as f32 * height;
         let cell = Cell { start, end, top, bottom: top + height, left, right, level: 0, span: 0, glyph_end };
         if pair.is_some() {
-            // The host divides the cluster, including its tracking gap, between both letters.
-            let middle = left + (right - left) * 0.5;
-            cells.push(scratch, Cell { end: start + 1, right: middle, ..cell })?;
-            cells.push(scratch, Cell { start: start + 1, left: middle, ..cell })?;
+            // The host divides the cluster, including its tracking gap, among its letters.
+            let edge = |i| left + (right - left) * (i - start) as f32 / (end - start) as f32;
+            for at in start..end {
+                cells.push(scratch, Cell { start: at, end: at + 1, left: edge(at), right: edge(at + 1), ..cell })?;
+            }
         } else {
             cells.push(scratch, cell)?;
         }

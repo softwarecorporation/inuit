@@ -11,7 +11,7 @@ fn font() -> Face<'static> {
 fn mixed_inline_wraps_shaped_pairs_with_one_run_of_scratch() {
     let face = font();
     let text = "אב five";
-    let fi = latin_ligature(&face, 'i').unwrap();
+    let (fi, _) = latin_ligature(&face, 'i', None).unwrap();
     // At 51.5 px only a span boundary inside fi lets the letters fit on one line.
     for (room, end, lines, slots, glyph) in [(200., 7, 1, 6, fi), (51.5, 7, 2, 6, fi), (51.5, 6, 1, 7, face.glyph('f'))] {
         let first = Inline { end, family: Family::Sans, font_size: 16., font_weight: 400,
@@ -28,6 +28,20 @@ fn mixed_inline_wraps_shaped_pairs_with_one_run_of_scratch() {
         let mut short = vec![0; peak - 1];
         let error = plain_spans(&face, &[], text, 16., 0., room, None, 0, &spans, &mut Scratch::new(&mut short)).unwrap_err();
         assert_eq!(error.needed, peak);
+    }
+}
+
+#[test]
+fn clamped_triples_reserve_three_stops_per_glyph() {
+    let face = font();
+    let mut style = Style::plain_text(1.);
+    style.line_clamp = 1;
+    for text in ["ffi", "ffl"] {
+        let mut bytes = vec![0; 3 * (size_of::<Shaped>() + size_of::<Cell>())];
+        let cells = plain_cells(&face, text, &style, 200., &mut Scratch::new(&mut bytes)).unwrap();
+        assert_eq!(cells.len(), 3);
+        assert!(cells.iter().enumerate().all(|(i, c)| (c.start, c.end, c.glyph_end) == (i, i + 1, 1)));
+        assert_eq!(plain_chars(&face, &format!("{text}\u{301}"), &[], true).next().unwrap().1, 1);
     }
 }
 

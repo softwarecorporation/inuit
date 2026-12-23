@@ -148,6 +148,22 @@ fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>
     Some(x.max(0.))
 }
 
+// Cached glyphs carry no source length. At an ambiguous ffi/ffl, compare
+// against the font's ff substitution once. Not every ligature is in cmap.
+fn triple_at<'a>(face: &'a inuit_text::Face<'_>, node: &'a Node<'_>) -> impl FnMut(usize, u16) -> Result<bool, Full> + 'a {
+    let mut ff = None;
+    move |start, glyph| {
+        if !matches!(node.text.get(start..start + 3), Some("ffi" | "ffl")) { return Ok(false); }
+        if ff.is_none() {
+            let mut buf = [0; 128];
+            let run = inuit_text::SingleFace(face).measure("ff", node.style.font_size, node.style.font_weight,
+                node.style.family, f32::INFINITY, &mut Scratch::new(&mut buf))?;
+            ff = run.glyphs.first().map(|g| g.glyph);
+        }
+        Ok(ff != Some(glyph))
+    }
+}
+
 // Keep source order for colours, but give each directional piece of a link
 // its own visual interval. Spaces between unlike runs follow the paragraph.
 fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
@@ -179,6 +195,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let last_ink = if laid.lines == node.style.line_clamp { node.text.trim_end_matches(' ').len() } else { 0 };
     let mut chars = node.text.char_indices().peekable();
     let (mut span, mut index, mut left) = (0, 0, 0.);
+    let mut triple = triple_at(face, node);
     let mut right_to_left = rtl::directions(node.text, rtl);
     while let Some((start, ch)) = chars.next() {
         while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
@@ -205,7 +222,10 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             let Some(glyph) = glyphs.get_mut(index) else { break };
             glyph.x = left;
             index += 1;
-            if ch == 'f' && glyph.glyph != f { chars.next(); }
+            if ch == 'f' && glyph.glyph != f {
+                chars.next();
+                if triple(start, glyph.glyph)? { chars.next(); }
+            }
             glyph.glyph
         };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
@@ -270,6 +290,7 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
     let px = node.style.font_size;
     let ascent = face.ascent() * px + (height - face.line_height() * px) * 0.5;
     let mut chars = node.text.char_indices().filter(|&(_, ch)| inuit_text::plain_ink(ch)).peekable();
+    let mut triple = triple_at(face, node);
     let mut span = 0;
     for (index, glyph) in laid.glyphs.iter().enumerate() {
         let Some((mut start, ch)) = chars.next() else { break };
@@ -282,6 +303,10 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
             && glyph.glyph != face.glyph(ch) {
             chars.next();
             end += next.len_utf8();
+            if ch == 'f' && triple(start, glyph.glyph)? {
+                chars.next();
+                end += 1;
+            }
         }
         let top = glyph.baseline - ascent;
         while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
@@ -313,6 +338,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut cells = ScratchVec::with_capacity(scratch, count)?;
     let mut glyphs = laid.glyphs.iter().peekable();
     let mut chars = node.text.char_indices().peekable();
+    let mut triple = triple_at(face, node);
     let mut left = 0.;
     while let Some((start, ch)) = chars.next() {
         let glyph = if matches!(ch, ' ' | '\t') { space } else {
@@ -324,6 +350,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             ink.glyph
         };
         let pair = ch == 'f' && glyph != f && chars.next_if(|&(_, c)| matches!(c, 'f' | 'i' | 'l')).is_some();
+        let letters = if pair && triple(start, glyph)? { chars.next(); 3 } else if pair { 2 } else { 1 };
         let right = if chars.peek().is_some_and(|&(_, c)| !matches!(c, ' ' | '\t')) && let Some(next) = glyphs.peek() {
             next.x
         } else {
@@ -334,9 +361,10 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let cell = Cell { start, end: start + ch.len_utf8(), top: 0., bottom: laid.height, left, right,
             level: 0, span: 0, glyph_end: laid.glyphs.len() - glyphs.len() };
         if pair {
-            let middle = left + (right - left) * 0.5;
-            cells.push(scratch, Cell { right: middle, ..cell })?;
-            cells.push(scratch, Cell { start: start + 1, end: start + 2, left: middle, ..cell })?;
+            let edge = |i| left + (right - left) * i as f32 / letters as f32;
+            for i in 0..letters {
+                cells.push(scratch, Cell { start: start + i, end: start + i + 1, left: edge(i), right: edge(i + 1), ..cell })?;
+            }
         } else {
             cells.push(scratch, cell)?;
         }

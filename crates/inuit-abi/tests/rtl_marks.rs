@@ -126,7 +126,7 @@ fn mixed_field_clicks_match_shaped_stops() {
     let data = std::fs::read(path).unwrap();
     let face = Face::new(&data, 0, 400).unwrap();
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":20,"letterSpacing":1.5}}]}"#;
-    for text in ["אב fi", "fi אב", "AV אבג", "א fly", "A א B", "אב AV גד", "fi אב גד fly", "אב fi AV גד",
+    for text in ["אב ffi", "ffl אב", "אב office", "אב fi", "fi אב", "AV אבג", "א fly", "A א B", "אב AV גד", "fi אב גד fly", "אב fi AV גד",
         "אב  fi   AV גד", "fi  אב   גד fly"] {
         let values = serde_json::json!({"s":text}).to_string();
         let mut bytes = vec![0; 64 * 1024];

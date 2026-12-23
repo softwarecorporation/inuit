@@ -36,15 +36,17 @@ fn growing_the_cache_never_loses_a_frame_at_a_partition_boundary() {
 #[test]
 fn guest_ligatures_match_shaped_ink_across_edits() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
-    check_ligatures(font, true);
+    // Geist joins ff, Instrument joins ffi and ffl but has no ff pair.
+    check_ligatures(font, [3, 2, 2, 5, 1]);
+    check_ligatures(include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf"), [3, 1, 1, 4, 2]);
     // Leave the presentation forms in cmap, but hide the substitution table.
     let mut control = font.to_vec();
     let gsub = control[12..].chunks_exact_mut(16).find(|entry| &entry[..4] == b"GSUB").unwrap();
     gsub[..4].copy_from_slice(b"NONE");
-    check_ligatures(&control, false);
+    check_ligatures(&control, [4, 3, 3, 6, 2]);
 }
 
-fn check_ligatures(font: &[u8], enabled: bool) {
+fn check_ligatures(font: &[u8], counts: [usize; 5]) {
     let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
     let mut scratch = vec![0; 1 << 20];
     let mut bytes = vec![0; font.len() + 256 * 1024];
@@ -69,7 +71,7 @@ fn check_ligatures(font: &[u8], enabled: bool) {
         assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
         for (mode, pixels) in [("fresh", &direct), ("cached", &retained)] {
             let diff = pixels.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(a, b)| a != b).count();
-            assert_eq!(diff, 0, "{mode} GSUB={enabled} {ir} {data}");
+            assert_eq!(diff, 0, "{mode} {counts:?} {ir} {data}");
         }
     };
     for (left, right) in [(3.5, 11.), (11., 3.5)] {
@@ -91,6 +93,18 @@ fn check_ligatures(font: &[u8], enabled: bool) {
         r#"{"a":"f","b":"i\u200cfi"}"#, r#"{"a":"f\u200cif","b":"ive"}"#] {
         compare(inline, data);
     }
+    for spacing in [0, 2] {
+        let links = serde_json::json!({"version":7,"root":[{"kind":"text",
+            "style":{"width":51.5,"fontSize":16,"lineHeight":20,"letterSpacing":spacing},"parts":[
+            {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+            {"kind":"expr","value":"b","link":"two","onClick":"/two","style":{"foregroundColor":"#ff0000"}}]}]}).to_string();
+        for text in ["אב ffi", "אב ffl"] {
+            for at in [5, 6, 7, 5] {
+                let (a, b) = text.split_at(at);
+                compare(&links, &serde_json::json!({"a":a,"b":b}).to_string());
+            }
+        }
+    }
     let clamped = inline.replace(r#""parts":"#, r#""style":{"width":50,"lineClamp":1},"parts":"#);
     for data in [r#"{"a":"f","b":"ive five five"}"#, r#"{"a":"fi","b":"ve five five"}"#] {
         compare(&clamped, data);
@@ -107,14 +121,14 @@ fn check_ligatures(font: &[u8], enabled: bool) {
             compare(field, &serde_json::json!({"s":s,"inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string());
         }
     }
-    for s in ["five", "ffi", "office", "ff"] {
+    for (s, count) in ["five", "ffi", "ffl", "office", "ff"].into_iter().zip(counts) {
         let mem = &mut inuit_core::scratch::Scratch::new(&mut scratch);
         let data = serde_json::json!({"s":s}).to_string();
         let screen = inuit_core::read_view_ir(field.as_bytes(), Some(data.as_bytes()), 1., mem).unwrap();
         let laid = inuit_layout::layout(&screen, 300., 100., &mut inuit_text::SingleFace(&face), mem).unwrap();
         let text = laid.nodes[1].text.unwrap();
         let runs = inuit_text::shape(&face, &[], s, 24.);
-        assert_eq!(text.glyphs.len(), s.len() - usize::from(enabled));
+        assert_eq!(text.glyphs.len(), count, "{s}");
         assert!(text.glyphs.iter().map(|g| g.glyph).eq(runs.glyphs.iter().map(|g| g.id)), "{s}");
         let cells = laid.nodes[1].cells();
         for stop in inuit_text::shaping::stops_spaced(s, &runs, 2.) {
