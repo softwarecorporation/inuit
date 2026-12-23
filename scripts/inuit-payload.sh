@@ -43,7 +43,10 @@ sysroot=$(rustc --print sysroot)
 host=$(rustc -vV | sed -n 's/^host: //p')
 lld="$sysroot/lib/rustlib/$host/bin/rust-lld"
 # One image with every symbol resolved: nothing may be left to the loader.
+# Keep all Inauguration definitions for the manifest check, but don't root
+# unused Rust sections just because this intermediate image is a shared object.
 "$lld" -flavor gnu -shared -o "$out/inuit-render.so" -z text --no-undefined \
+  --gc-sections --version-script=scripts/inuit-payload.map \
   -Bsymbolic --build-id=none --whole-archive "$archive" --no-whole-archive
 python3 scripts/inuit_payload.py "$out/inuit-render.so" \
   "$out/inuit-render-x86_64.bin" "$out/inuit-render-x86_64.json" "$(rustc --version)" \

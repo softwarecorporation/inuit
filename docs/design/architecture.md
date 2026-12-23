@@ -634,6 +634,24 @@ manifest gives the offset of `inuit_edit`. The manifest also names the files
 of `inaug/` in the payload and counts the functions their objects define,
 which the script checks against the image.
 
+The [linker map](../../scripts/inuit-payload.map) makes Rust's mangled names
+local to the intermediate ELF image. Otherwise the shared linker exports
+unused Rust functions and keeps their code and data alive. `--gc-sections`
+can then discard unreachable sections. The nine guest entries and the
+Inauguration definitions keep their names and the same manifest checks.
+Always take offsets and fixups from the matching build.
+
+Linking the same `3f15d2e` release archive on the Mac with Rust 1.98.1 and
+Inauguration required gave these sizes in bytes. The measurements include
+all 225 Inauguration functions. They measure the guest files, not process RSS.
+
+| Link options | Flat image | Fixup table |
+| --- | ---: | ---: |
+| Original | 1,840,176 | 30,400 |
+| Discard unreachable sections only | 1,653,808 | 29,920 |
+| Local Rust names only | 1,711,216 | 30,400 |
+| Both | 1,077,248 | 12,864 |
+
 ## The rules of the core
 
 A guest that draws the same surface again and again can keep what a later
