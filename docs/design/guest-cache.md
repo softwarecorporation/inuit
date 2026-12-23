@@ -106,6 +106,13 @@ each cell with a full replay, including tabs, spaces and disabled substitutions.
 Skipping the temporary pen array saves 12 bytes per character. The field still
 keeps the cells for hit testing when it has no focus.
 
+In single-line fields, a change between Hebrew and ASCII letters starts a
+directional run even without a space. The [field replay](../../crates/inuit-abi/tests/field.rs)
+checks the caret and selection at each boundary, including ligatures next
+to Hebrew. The [hit test](../../crates/inuit-abi/tests/rtl_marks.rs) compares
+the visual stops with the shaped host. This path still excludes punctuation,
+numbers and leading or trailing spaces.
+
 The [visual field pass](../../crates/inuit-layout/src/rtl.rs) positions Hebrew
 marks on a copy of each cluster. The logical glyphs stay in source order so
 inline colours and caret offsets still refer to the original text. The pass

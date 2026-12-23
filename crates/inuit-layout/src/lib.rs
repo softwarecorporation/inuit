@@ -1269,7 +1269,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
                 }
             } else if mixed {
-                field_ink(face, node, &mut laid, scratch)?
+                // A blank separates runs even when a glyph is missing. Within
+                // a word, keep the plain fallback's source order in that case.
+                if laid.glyphs.iter().any(|g| g.glyph == 0) && node.text.split(' ').any(rtl::mixed) {
+                    &[]
+                } else {
+                    field_ink(face, node, &mut laid, scratch)?
+                }
             } else if let Some(cell_count) = rtl::simple_cells(node.text, laid.glyphs.len()) {
                 rtl::place(face, node, &mut laid, cell_count, scratch)?
             } else { &[] }

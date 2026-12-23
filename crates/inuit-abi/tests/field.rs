@@ -18,7 +18,7 @@ fn composed_launcher_ink_matches_the_shaped_host() {
 fn mixed_fields_match_the_host_at_run_boundaries() {
     let mut cases = Vec::new();
     for s in ["אב fi", "fi אב", "א fly", "AV אבג", "A א B", "אב AV גד", "fi אב גד fly", "אב fi AV גד",
-        "אב  fi   AV גד", "fi  אב   גד fly"] {
+        "אב  fi   AV גד", "fi  אב   גד fly", "אבfi", "AVאב", "AאבB", "אבffiגד", "אAVב fly"] {
         for caret in s.char_indices().map(|(i, _)| i).chain([s.len()]) {
             for anchor in [0, caret, s.len()] { cases.push((s, caret, anchor)); }
         }

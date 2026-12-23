@@ -103,7 +103,7 @@ fn repeated_rtl_probes_fit_one_visual_line() {
 }
 
 #[test]
-fn mixed_scripts_keep_the_plain_measurements_in_source_order() {
+fn missing_glyphs_keep_mixed_words_in_source_order_but_not_separate_runs() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s"}]}"#;
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let mut bytes = vec![0; 64 * 1024];
@@ -114,6 +114,13 @@ fn mixed_scripts_keep_the_plain_measurements_in_source_order() {
     assert!(field.cells().is_empty());
     let ink = field.text.unwrap().glyphs;
     assert_eq!((ink[1].glyph, ink[2].glyph), (face.glyph('a'), face.glyph('b')));
+
+    let data = r#"{"s":"א ab"}"#;
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 96., 32., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    assert_eq!(field.cells().len(), 4);
+    let ink = field.text.unwrap().glyphs;
+    assert_eq!((ink[0].glyph, ink[1].glyph), (face.glyph('a'), face.glyph('b')));
 }
 
 #[test]

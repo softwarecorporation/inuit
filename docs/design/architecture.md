@@ -1055,8 +1055,8 @@ it needs.
    time so the guest needs neither the allocator nor a second Unicode library.
    The same pass records changes of direction class for alignment and arrow
    keys. Both use the first strong character outside directional isolates,
-   stopping at the first paragraph break. The plain renderer still draws
-   glyphs in source order. This sets the paragraph edge only.
+   stopping at the first paragraph break. This sets the paragraph edge.
+   Fields and inline labels can also reorder runs as described below.
    `leading-4` sets a 16-point line,
    `leading-[19px]` sets 19 points and `leading-tight` uses 1.25 times the
    inherited or explicit font size. Without units or a class, `lineHeight`
@@ -1266,9 +1266,11 @@ with sorted keys and a new `id` for each change.
   The guest moves the ink and focus underlines together, keeping span colours
   in source order. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.
-  For single-line fields with unmarked
-  Hebrew and ASCII words separated by spaces, the guest reorders the caret cells
-  by run. A space between unlike scripts follows the paragraph direction.
+  For single-line fields mixing unmarked Hebrew and ASCII letters, the guest
+  reorders the caret cells by run, even when the scripts touch. A field with
+  a mixed-script word and missing glyphs keeps the plain measurements in
+  source order. A space between unlike
+  scripts follows the paragraph direction.
   Each cell keeps its source byte range for clicks and selections, including
   equal halves or thirds of a Latin ligature. Pair kerning prefers the Latin script before the default
   script and stops at span boundaries. Guest snapshots keep each span end

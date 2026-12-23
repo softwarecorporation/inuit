@@ -7,11 +7,13 @@ use inuit_text::{Cell, Face, Placed, TextLayout};
 pub(super) fn mixed(text: &str) -> bool {
     if text.starts_with(' ') || text.ends_with(' ') { return false; }
     let (mut latin, mut hebrew) = (false, false);
-    for word in text.split(' ') {
-        if word.is_empty() { continue; }
-        if word.bytes().all(|b| b.is_ascii_alphabetic()) { latin = true; }
-        else if word.chars().all(|c| matches!(c, 'א'..='ת')) { hebrew = true; }
-        else { return false; }
+    for ch in text.chars() {
+        match ch {
+            ' ' => (),
+            'a'..='z' | 'A'..='Z' => latin = true,
+            'א'..='ת' => hebrew = true,
+            _ => return false,
+        }
     }
     latin && hebrew
 }
