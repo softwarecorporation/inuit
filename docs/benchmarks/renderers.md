@@ -646,6 +646,30 @@ Median edit submission was 4,115 µs (3,198–6,426) centred and 3,710 µs
 and 123.70 MiB (123.50–123.92). The ranges overlap. Use start alignment
 for future comparisons and keep the earlier timings labelled as centred.
 
+### A wider font exposed a missing spacer in the GPUI trace
+
+With Geist Mono, the GPUI label touched the tag where Inuit wrapped the
+label. The companion row has a growing spacer with a 12-point gap on each
+side. `justify_between()` alone reserves neither gap. In the top-aligned
+GPUI trace, use `gap(px(12.))`, put `div().flex_grow()` between the two
+children, allow the label to wrap with `min_w(px(0.)).whitespace_normal()`
+and keep the tag at `flex_shrink_0()`. Both Geist Sans captures stayed
+byte-identical to the top-aligned control. The wider face changed the
+comparison enough to reverse the result of the coverage experiment.
+
+| Geist Mono pixels with a channel difference over 32 | Original | Edited |
+|---|---:|---:|
+| Space between, linear coverage | 81,378 | 81,438 |
+| Space between, square-root probe | 82,049 | 82,110 |
+| Explicit spacer, linear coverage | 26,592 | 26,652 |
+| Explicit spacer, square-root probe | 23,127 | 23,188 |
+
+Repeat the 2× capture with `examples/fonts/GeistMono[wght].ttf` in Inuit
+and static instances at 400, 500 and 600 in GPUI. Compare the maximum
+absolute RGB channel difference per pixel at 780 × 1,688. Restoring the
+label reproduced the original Inuit buffer for both coverage variants.
+These captures measure agreement with GPUI, not readability or speed.
+
 ## Glyph scans retained only the mask bytes for 282 outlines
 
 On the M5 Pro, `rasterize` used 119,492 arena bytes instead of 265,263 at
