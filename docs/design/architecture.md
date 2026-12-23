@@ -1117,8 +1117,11 @@ it needs.
    A CBDT bitmap must fit its CBLC record. Equal offsets mean no bitmap.
    The atlas keeps the shaped advance and positions the picture
    relative to the baseline. When the host assembles a frame it gives
-   each distinct colour glyph in use a picture page after the screen's own
-   pictures. Both painters draw it as an ordinary image without tinting it.
+   each distinct colour glyph and text opacity a picture page after the
+   screen's own pictures. Opaque text borrows the atlas page. For partial
+   opacity, Inauguration scales the alpha bytes in a frame-local copy.
+   Repeated glyphs at the same opacity share that copy even if their text
+   colours differ. Both painters draw the image without tinting it.
    `inuit-text` borrows the faces. A placed glyph carries its fallback number
    (zero for the main face) into the atlas key, since two faces can assign the
    same number to different glyphs. The single-font guest keeps zero and its

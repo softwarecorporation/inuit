@@ -1293,15 +1293,25 @@ impl<'f> BorrowedHost<'f> {
             use inuit_scene::op;
             let mut used = std::collections::BTreeMap::new();
             for draw in records.iter_mut().filter(|r| r.operation() == op::BLIT) {
-                let Some(image) = self.atlas.picture(draw.extra) else { continue };
+                let Some(mut image) = self.atlas.picture(draw.extra) else { continue };
+                let opacity = inuit_core::color::alpha(draw.color);
+                let page = used.entry((draw.extra, opacity));
                 draw.op = (draw.clip_index() << 8) | op::IMAGE;
                 draw.color = 0;
                 draw.detail = [0., 0., image.width as f32, image.height as f32];
-                draw.extra = *used.entry(draw.extra).or_insert_with(|| {
-                    let page = images.len() as u32;
-                    images.push(image);
-                    page
-                });
+                draw.extra = match page {
+                    std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        if opacity != 255 {
+                            let pixels = scratch.put_slice_mut(image.pixels)?;
+                            inuit_inaug::fade_rgba(pixels, opacity);
+                            image.pixels = pixels;
+                        }
+                        let index = images.len() as u32;
+                        images.push(image);
+                        *entry.insert(index)
+                    }
+                };
             }
         }
         let pages = self

@@ -8,6 +8,17 @@ fn inuit-color-alpha(color: Int) -> Int {
   return color & 255;
 }
 
+// Apply text opacity to straight RGBA without tinting a colour glyph.
+fn inuit-color-fade(pixels: Int, count: Int, opacity: Int) -> Int {
+  let i = 0;
+  while i < count {
+    let alpha = pixels + i * 4 + 3;
+    store8(alpha, (load8(alpha) * opacity + 127) / 255);
+    i = i + 1;
+  }
+  return count;
+}
+
 // Reads one byte, and nothing beside it, so that a colour may end anywhere in
 // the memory its caller lends. The two libraries must name their readers
 // differently when linked together.

@@ -346,6 +346,7 @@ by [`inauguration-color.rs`](../../crates/inuit-core/tests/inauguration-color.rs
 | --- | --- | --- |
 | `inuit-color-rgba` | `red`, `green`, `blue`, `alpha`, each from 0 to 255 | The colour `0xRRGGBBAA`. |
 | `inuit-color-alpha` | `color` | Its alpha channel, from 0 to 255. |
+| `inuit-color-fade` | writable straight RGBA pixels, pixel count, text opacity from 0 to 255 | Pixel count. Multiplies each alpha by opacity and divides by 255, rounding to the nearest byte. RGB stays unchanged. |
 | `inuit-color-from-hex` | `text`, `len` | The colour the text names, or `-1` when it names none. |
 
 `from_hex` reads `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` and `transparent` as

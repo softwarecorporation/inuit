@@ -5,6 +5,22 @@ use inuit_inaug::Color;
 
 const BYTES: &[u8; 15] = b"#079afAFgz/: \x80\xff";
 
+#[test]
+fn glyph_opacity_rounds_each_alpha_and_preserves_rgb() {
+    for opacity in 0..=255u8 {
+        let mut bytes = [0xa5; 1027];
+        for (alpha, pixel) in bytes[1..].chunks_exact_mut(4).enumerate() {
+            pixel[3] = alpha as u8;
+        }
+        inuit_inaug::fade_rgba(&mut bytes[1..], opacity);
+        for (alpha, pixel) in bytes[1..].chunks_exact(4).enumerate() {
+            let expected = (alpha as f64 * f64::from(opacity) / 255.).round() as u8;
+            assert_eq!(pixel, [0xa5, 0xa5, 0xa5, expected]);
+        }
+        assert_eq!((bytes[0], &bytes[1025..]), (0xa5, &[0xa5; 2][..]));
+    }
+}
+
 fn compare_alpha(inaug: &Color, color: u32) {
     let found = unsafe { (inaug.alpha)(color.into()) };
     assert_eq!(found, i64::from(alpha(color)), "alpha of {color:#010x}");

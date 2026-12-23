@@ -15,6 +15,23 @@ pub struct Color {
     pub from_hex: unsafe extern "C" fn(text: *const u8, len: usize) -> i64,
 }
 
+/// Apply opacity in place to the complete straight RGBA pixels of a glyph.
+pub fn fade_rgba(pixels: &mut [u8], opacity: u8) {
+    #[cfg(inauguration_color)]
+    if color().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-color-fade"]
+            fn fade(pixels: *mut u8, count: usize, opacity: usize) -> usize;
+        }
+        // SAFETY: each complete pixel lends its fourth byte for the call.
+        unsafe { fade(pixels.as_mut_ptr(), pixels.len() / 4, opacity.into()) };
+        return;
+    }
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel[3] = ((u16::from(pixel[3]) * u16::from(opacity) + 127) / 255) as u8;
+    }
+}
+
 impl Color {
     /// Reads a colour written as `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or
     /// `transparent`, as `from_hex` does in the Rust. Gives `None` when the
