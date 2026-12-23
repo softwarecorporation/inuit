@@ -39,11 +39,10 @@ fn inuit-number-of-word(word: Int) -> Int {
 fn inuit-number-make(mantissa: Int, scale: Int, negative: Int, out: Int) -> Int {
   let value = f64_from_bits(inuit-number-of-word(mantissa));
   let times = scale;
-  if times < 0 {
-    times = 0 - times;
-  }
-  if times > 400 {
+  if times < -400 || times > 400 {
     times = 400;
+  } else if times < 0 {
+    times = 0 - times;
   }
   // Ten, as the bits of a number of 64 bits.
   let ten = f64_from_bits(0x4024000000000000);

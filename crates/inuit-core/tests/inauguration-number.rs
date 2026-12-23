@@ -22,9 +22,15 @@ fn numbers_of_json_in_inauguration_match_rust() {
         );
         return;
     };
+    for (mantissa, scale, negative, expected) in numbers::UNDERFLOW {
+        let mut out = u64::MAX;
+        // SAFETY: out is one writable word.
+        let kept = unsafe { (inaug.make)(mantissa, scale, usize::from(negative), &mut out) };
+        assert_eq!((kept, out), (1, expected));
+    }
     let cases = numbers::for_each(1, |case| {
         let (kept, bits) = numbers::answer(case);
-        assert_eq!(inaug.make_of(case.mantissa, case.scale, case.negative), kept.then(|| f64::from_bits(bits)), "{case:?}");
+        assert_eq!(inaug.make_of(case.mantissa, case.scale, case.negative).map(f64::to_bits), kept.then_some(bits), "{case:?}");
     });
     println!("{cases} numbers of JSON compared: whether each can be kept and every bit of it are the same as the Rust gives.");
     let words = numbers::for_each_word(1, |word| {

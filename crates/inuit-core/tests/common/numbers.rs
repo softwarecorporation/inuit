@@ -18,6 +18,13 @@ pub struct Case {
     pub negative: bool,
 }
 
+/// The raw binding accepts wider scales than the JSON reader. Even the
+/// largest mantissa underflows to signed zero at the minimum scale.
+pub const UNDERFLOW: [(u64, i64, bool, u64); 2] = [
+    (1, i64::MIN, false, 0.0f64.to_bits()),
+    (u64::MAX, i64::MIN, true, (-0.0f64).to_bits()),
+];
+
 /// What the Rust gives for one call: whether the number can be kept, and the
 /// bits of the number when it can.
 pub fn answer(case: Case) -> (bool, u64) {

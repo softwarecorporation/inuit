@@ -37,6 +37,12 @@ fn cases() -> Vec<u8> {
         bytes.extend(bits.to_le_bytes());
         count += 1;
     });
+    for (mantissa, scale, negative, bits) in numbers::UNDERFLOW {
+        for word in [mantissa, scale as u64, u64::from(negative), 1, bits] {
+            bytes.extend(word.to_le_bytes());
+        }
+        count += 1;
+    }
     bytes[12..16].copy_from_slice(&count.to_le_bytes());
     bytes
 }

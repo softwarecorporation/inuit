@@ -870,6 +870,12 @@ what remains is followed for 64 bits, which is enough to round the quotient to
 53 bits. A result smaller than the smallest number with a leading one is
 rounded to the step of the subnormal numbers.
 
+To locate the leading bit, `float-top` handles the sign bit and small words
+directly, then halves the search range at each step. With the lean x86_64
+guest compiler at `f65ca486`, converting `u64::MAX` took 268 instructions
+instead of 2,153. Multiplying 1.0 by ten took 470 instead of 1,982. The
+object's code grew by 619 bytes. These are instruction counts, not timings.
+
 **How it is checked.** The Rust's own arithmetic is the measure: each function
 is called on the same bits and every bit of each result must be the same. The
 test compares 10,382,045 calls and finds no difference:
@@ -2225,6 +2231,9 @@ Rust gives on a processor that computes with such numbers as this one does.
 `inuit-number-make` takes the mantissa, the scale and a sign, and writes the
 bits of the number to a word the caller lends. It returns 1, or 0 when the
 number is too large for its exponent, which the reader does not keep.
+The binding accepts a 64-bit signed scale even though the JSON reader uses
+32 bits. It caps the step count at 400 before taking the magnitude, since
+negating the minimum signed scale would overflow and skip every division.
 `inuit-number-of-word` gives the bits of the number nearest to a whole number,
 which is what `as` does in the Rust.
 
@@ -2271,7 +2280,9 @@ and the object it writes for `x86_64-unknown-none` uses no vector register and
 no symbol from outside.
 [`inauguration-number-guest.rs`](../../crates/inuit-abi/tests/inauguration-number-guest.rs)
 runs the same cases of `inuit-number-make` there, one case in forty of those
-drawn from the seed and every other case: 11,736 cases, and none differs.
+drawn from the seed and every other case. Both tests also call the raw
+binding at the minimum scale and check the bits of positive and negative
+zero, bringing the guest total to 11,738 cases.
 
 When the build has linked the library, the reader of JSON makes its numbers
 through `inuit-number-make`.
