@@ -280,6 +280,23 @@ impl Seed {
 pub fn for_each(every: usize, mut visit: impl FnMut(&Case)) -> usize {
     let mut seed = Seed(0x517c_c1b7_2722_0a95);
     let mut cases = 0;
+    // A clipped group on either side of the last cover must prevent all
+    // compaction, even when the first two draws alone would collapse.
+    let fill = DrawRecord::fill(SCREEN, SCREEN, 0x1234_56ff);
+    let group = DrawRecord { op: inuit_scene::op::BEGIN | (1 << 8), color: 1, border: 0.5, ..fill };
+    let glyph = DrawRecord { op: inuit_scene::op::BLIT, ..fill };
+    for records in [
+        vec![fill, group, fill, DrawRecord::end(), glyph],
+        vec![fill, fill, group, glyph, DrawRecord::end()],
+    ] {
+        let case = Case { records, starts: vec![0, 1, 2] };
+        let kept = answer(&case);
+        assert_eq!(kept.count, case.records.len());
+        assert_eq!(kept.records, case.records);
+        assert_eq!(kept.starts, case.starts);
+        visit(&case);
+        cases += 1;
+    }
     for long in [false, true] {
         let drawn = if long { 12_000 } else { 150_000 };
         for seen in 0..drawn {

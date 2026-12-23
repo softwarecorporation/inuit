@@ -1189,6 +1189,17 @@ matched all 460,800 pixels, including a 52-pixel move of the trailing text.
 Scratch stayed unchanged. The flat guest grew from 1,840,008 to 1,840,344
 bytes with Inauguration alone and to 1,840,712 bytes with both changes.
 
+The group check stays separate. A trial against `218d866` looked for the
+first possible cover during that check. On Linux, 8,192 glyphs took 72.74 →
+42.81 µs in Inauguration, but a clipped group late in the list took 36.82 →
+43.28 µs (ranges 36.63–37.49 and 42.75–45.25, nine interleaved rounds on
+one core). The flat guest grew by 528 bytes. On Mac, copying and compacting
+4,096 glyphs fell from 6.98 to 5.39 µs in Rust. Including software paint of
+the masks on a 640 × 1,024 background gave overlapping thread CPU times:
+1.144 → 1.141 ms across ten alternating pairs of 30 frames. The
+[shared cases](../../crates/inuit-scene/tests/common/hidden.rs) check that
+a clipped group on either side of a cover leaves every draw and run intact.
+
 ```sh
 cargo test -p inuit-scene --test inauguration-hidden -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-hidden-guest -j 2 -- --nocapture
