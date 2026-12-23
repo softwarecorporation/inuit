@@ -58,6 +58,22 @@ fn ink_of(face: &Face<'_>, ch: char, px: f32) -> (u32, u32, u32) {
 }
 
 #[test]
+fn overlapping_glyph_contours_keep_their_nonzero_fill() {
+    use raster::{Outline, Segment};
+    let square = [
+        Segment { x0: 1., y0: 0., x1: 1., y1: 1. },
+        Segment { x0: 1., y0: 1., x1: 2., y1: 1. },
+        Segment { x0: 2., y0: 1., x1: 2., y1: 0. },
+        Segment { x0: 2., y0: 0., x1: 1., y1: 0. },
+    ];
+    let segments = square.repeat(256);
+    let outline = Outline { segments: &segments, left: 0, top: 0, width: 3, height: 1 };
+    let mut buffer = [0; 8192];
+    let mask = raster::rasterize(&outline, &mut Scratch::new(&mut buffer)).unwrap();
+    assert_eq!(mask.pixels, [0, 255, 0]);
+}
+
+#[test]
 fn pinyin_space_uses_the_first_face_that_maps_it_without_drawing_a_box() {
     let Ok(bytes) = std::fs::read("/System/Library/Fonts/Helvetica.ttc") else {
         eprintln!("Skipping Pinyin space: Helvetica is not installed");

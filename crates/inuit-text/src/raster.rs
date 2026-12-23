@@ -131,13 +131,14 @@ pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result
                     at -= 1;
                 }
             }
-            let mut winding = 0i8;
+            // The winding can reach the number of segments in the slice.
+            let mut winding = 0isize;
             let mut enter = 0.0f32;
             for index in 0..found {
                 if winding == 0 {
                     enter = crossings[index];
                 }
-                winding += directions[index];
+                winding += isize::from(directions[index]);
                 if winding == 0 {
                     let from = enter - outline.left as f32;
                     let to = crossings[index] - outline.left as f32;
