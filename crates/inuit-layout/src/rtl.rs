@@ -8,7 +8,7 @@ pub(super) fn mixed(text: &str) -> bool {
     let (mut latin, mut hebrew) = (false, false);
     for ch in text.chars() {
         match ch {
-            ' ' => (),
+            ' ' | '0'..='9' => (),
             'a'..='z' | 'A'..='Z' => latin = true,
             'א'..='ת' => hebrew = true,
             _ => return false,
@@ -53,28 +53,38 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
     for c in cells.iter_mut() {
         c.level = level(c.start);
     }
-    for run in cells.chunk_by_mut(|a, b| a.level == b.level) {
-        if run[0].level != base { run.reverse(); }
+    // Reverse nested level-2 runs first so the enclosing RTL reversal
+    // restores the reading order of digits and Latin ligatures.
+    for group in cells.chunk_by_mut(|a, b| (a.level == 0) == (b.level == 0)) {
+        if group[0].level == 0 { continue; }
+        for run in group.chunk_by_mut(|a, b| a.level == b.level) {
+            if run[0].level == 2 { run.reverse(); }
+        }
+        group.reverse();
     }
-    if base == 1 { cells.reverse(); }
 
     let mut ink = ScratchVec::with_capacity(scratch, laid.glyphs.len())?;
-    let mut previous = 0;
     let mut x = if base == 1 { rtl_origin(node, space) } else { 0. };
-    for c in cells {
+    // Divide a ligature at its visual origin. Moving already rounded thirds
+    // separately can put a midpoint click on the wrong side of a stop.
+    for cluster in cells.chunk_by_mut(|a, b| a.glyph_end == b.glyph_end && text[a.start] != b' ' && text[b.start] != b' ') {
+        let c = cluster[0];
+        let count = cluster.len();
         let width = c.right - c.left;
-        // Both halves of a Latin ligature refer to the same source glyph.
-        if text[c.start] != b' ' && previous != c.glyph_end {
+        if text[c.start] != b' ' {
             let mut glyph = laid.glyphs[c.glyph_end - 1];
             glyph.x = x;
             if c.level == 1 && c.end < text.len() { glyph.x += node.style.letter_spacing; }
             ink.push(scratch, glyph)?;
-            previous = c.glyph_end;
         }
-        c.glyph_end = ink.len();
-        c.left = x;
-        x += width;
-        c.right = x;
+        let mut left = x;
+        for (i, cell) in cluster.iter_mut().enumerate() {
+            cell.glyph_end = ink.len();
+            cell.left = left;
+            left = if i + 1 == count { x + width } else { x + width * (i + 1) as f32 / count as f32 };
+            cell.right = left;
+        }
+        x = left;
     }
     laid.glyphs = ink.into_slice();
     Ok(())
@@ -187,21 +197,28 @@ pub(super) fn place<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<
 // stops follow the embedded direction, as in the host's visual_bytes.
 pub(super) fn stops(cells: &[Cell]) -> impl Iterator<Item = (&Cell, f32)> {
     let ltr = cells.first().is_some_and(|c| c.level == 0);
-    cells.chunk_by(|a, b| a.level == b.level).flat_map(move |run| {
-        run.iter().enumerate().map(move |(i, c)| {
-            let x = match c.level {
-                2 if i == 0 => run.last().map_or(c.right, |last| last.right),
-                1 if ltr && i + 1 == run.len() => run.first().map_or(c.left, |first| first.left),
-                1 => c.right,
-                _ => c.left,
-            };
-            (c, x)
+    cells.chunk_by(|a, b| (a.level == 0) == (b.level == 0)).flat_map(move |group| {
+        let last = group[group.len() - 1].start;
+        group.chunk_by(|a, b| a.level == b.level).flat_map(move |run| {
+            run.iter().enumerate().map(move |(i, c)| {
+                let x = match c.level {
+                    2 if i == 0 => run[run.len() - 1].right,
+                    1 if ltr && c.start == last => group[0].left,
+                    1 => c.right,
+                    _ => c.left,
+                };
+                (c, x)
+            })
         })
     })
 }
 
 pub(super) fn pen(cells: &[Cell], byte: usize) -> f32 {
     if let Some((_, x)) = stops(cells).find(|(c, _)| c.start <= byte && byte < c.end) { return x; }
+    end_pen(cells)
+}
+
+pub(super) fn end_pen(cells: &[Cell]) -> f32 {
     let ltr = cells.first().is_some_and(|c| c.level == 0);
     if ltr { cells.last().map_or(0., |c| c.right) } else { cells.first().map_or(0., |c| c.left) }
 }

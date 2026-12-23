@@ -381,7 +381,9 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         if pair {
             let edge = |i| left + (right - left) * i as f32 / letters as f32;
             for i in 0..letters {
-                cells.push(scratch, Cell { start: start + i, end: start + i + 1, left: edge(i), right: edge(i + 1), ..cell })?;
+                let mut part = Cell { start: start + i, end: start + i + 1, ..cell };
+                if !mixed { (part.left, part.right) = (edge(i), edge(i + 1)); }
+                cells.push(scratch, part)?;
             }
         } else {
             cells.push(scratch, cell)?;
@@ -430,7 +432,8 @@ fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLa
 
 fn mixed_line(text: &str, cells: &[Cell]) -> bool {
     !text.is_ascii() && cells.first().zip(cells.last()).is_some_and(|(a, b)| {
-        a.top == b.top && cells.iter().any(|c| c.level != a.level) && rtl::mixed(text)
+        a.top == b.top && cells.iter().any(|c| c.level != a.level)
+            && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | 'א'..='ת'))
     })
 }
 
@@ -448,11 +451,12 @@ pub fn field_position(text: &str, cells: &[Cell], line: f32, byte: usize) -> (f3
 
 /// Pick a row first, then the nearest insertion point on that row.
 pub fn field_hit(text: &str, cells: &[Cell], line: f32, x: f32, top: f32) -> usize {
-    let (end, bottom) = field_position(text, cells, line, text.len());
     if mixed_line(text, cells) {
-        return rtl::stops(cells).map(|(c, pen)| (c.start, pen)).chain([(text.len(), end)])
-            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map_or(0, |p| p.0);
+        return rtl::stops(cells).map(|(c, pen)| (c.start, pen)).chain([(text.len(), rtl::end_pen(cells))])
+            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()).then_with(|| a.0.cmp(&b.0)))
+            .map_or(0, |p| p.0);
     }
+    let (end, bottom) = field_position(text, cells, line, text.len());
     cells.iter().map(|c| (c.start, if c.level % 2 == 0 { c.left } else { c.right }, c.top))
         .chain([(text.len(), end, bottom)])
         .min_by(|a, b| (a.2 - top).abs().total_cmp(&(b.2 - top).abs())

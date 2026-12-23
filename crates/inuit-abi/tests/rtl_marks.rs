@@ -129,20 +129,40 @@ fn mixed_field_clicks_match_shaped_stops() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let data = std::fs::read(path).unwrap();
     let face = Face::new(&data, 0, 400).unwrap();
-    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":20,"letterSpacing":1.5}}]}"#;
+    for spacing in [1.5, 2.] {
+        compare_clicks(&face, spacing);
+    }
+}
+
+fn compare_clicks(face: &Face<'_>, spacing: f32) {
+    let ir = serde_json::json!({"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":20,"letterSpacing":spacing}}]}).to_string();
     for text in ["אב ffi", "ffl אב", "אב office", "אב fi", "fi אב", "AV אבג", "א fly", "A א B", "אב AV גד", "fi אב גד fly", "אב fi AV גד",
         "אב  fi   AV גד", "fi  אב   גד fly", "אבfi", "AVאב", "AאבB", "אבffiגד", "אAVב fly",
-        "אבfi ", " אבfi", "  אב ffi  ", "fiאב  ", " fi אב "] {
+        "אבfi ", " אבfi", "  אב ffi  ", "fiאב  ", " fi אב ",
+        "A אב 12 גד B", "אב 123 Space", "Aאב12", "אב1A2גד3B", "12 אב fi", "fi 1 אב 23 ",
+        "אב 12", "12 אב", "אב12גד", "אב 12 34", "א1 ffiA", "א1ffiA", "אב 12 office"] {
         let values = serde_json::json!({"s":text}).to_string();
         let mut bytes = vec![0; 64 * 1024];
         let mem = &mut Scratch::new(&mut bytes);
-        let screen = read_view_ir(ir, Some(values.as_bytes()), 1., mem).unwrap();
-        let field = layout(&screen, 256., 40., &mut SingleFace(&face), mem).unwrap().nodes[1];
-        let runs = inuit_text::shape(&face, &[], text, 20.);
-        for stop in inuit_text::shaping::stops_spaced(text, &runs, 1.5) {
+        let screen = read_view_ir(ir.as_bytes(), Some(values.as_bytes()), 1., mem).unwrap();
+        let field = layout(&screen, 256., 40., &mut SingleFace(face), mem).unwrap().nodes[1];
+        let runs = inuit_text::shape(face, &[], text, 20.);
+        let mut stops = inuit_text::shaping::stops_spaced(text, &runs, spacing);
+        for stop in &stops {
             let (x, _) = inuit_layout::field_position(text, field.cells(), 40., stop.byte);
             assert!((x - stop.x).abs() < 0.001, "{text}: {stop:?} vs {x}");
             assert_eq!(inuit_layout::field_hit(text, field.cells(), 40., stop.x, 0.), stop.byte);
+        }
+        stops.sort_by(|a, b| a.x.total_cmp(&b.x));
+        for pair in stops.windows(2) {
+            let [a, b] = pair else { unreachable!() };
+            let x = (a.x + b.x) * 0.5;
+            let expected = match (x - a.x).total_cmp(&(b.x - x)) {
+                std::cmp::Ordering::Less => a.byte,
+                std::cmp::Ordering::Greater => b.byte,
+                std::cmp::Ordering::Equal => a.byte.min(b.byte),
+            };
+            assert_eq!(inuit_layout::field_hit(text, field.cells(), 40., x, 0.), expected, "{text} at {x}");
         }
     }
 }

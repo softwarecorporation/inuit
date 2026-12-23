@@ -1278,9 +1278,15 @@ with sorted keys and a new `id` for each change.
   paints each line in visual order so overlapping masks blend in the same
   order as on the host. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.
-  For single-line fields mixing unmarked Hebrew and ASCII letters, the guest
-  reorders the caret cells by run, even when the scripts touch. A field with
-  a mixed-script word and missing glyphs keeps the plain measurements in
+  For single-line fields mixing unmarked Hebrew, ASCII letters and digits,
+  the guest reorders caret cells even when the scripts touch. In `Aאב12`,
+  the number moves with the Hebrew group but still reads `12`. The outer
+  caret follows the paragraph and the inner stops follow the number. A click
+  exactly between two stops picks the earlier source byte, as on the host.
+  The [field tests](../../crates/inuit-abi/tests/field.rs) compare selection
+  pixels and the [stop tests](../../crates/inuit-abi/tests/rtl_marks.rs)
+  check clicks against the shaped text. A field with a mixed-script word
+  and missing glyphs keeps the plain measurements in
   source order. Spaces at either end or between unlike scripts follow the
   paragraph direction. Trailing spaces stay selectable outside the ink width.
   Each cell keeps its source byte range for clicks and selections, including
