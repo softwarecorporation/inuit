@@ -22,11 +22,17 @@ scroll now repaints 97 pixels instead of 24,832. Cutting the clip through
 a button and its mask repaints the affected band too. A changed mask revision
 still repaints the entire target.
 
-For vertical motion under fixed rounded clips, the cache intersects the
-straight rows of every clip, including parents. It copies a row only if both
-source and destination fit there. It repaints the curved ends and skips
-copying if the top and bottom radii differ on either side. Changing the clip
-table repaints the whole target. The caller includes the table in history.
+Under fixed rounded clips, the cache intersects the straight rows for vertical
+motion or the straight columns for horizontal motion, including every parent.
+Both source and destination must fit. The cache repaints the curved ends.
+It skips copying for diagonal motion or when the two radii along the motion
+axis differ on either side. Changing the clip table repaints the whole target.
+The caller includes the table in history.
+
+In the [horizontal test](../../crates/inuit-soft/tests/scroll.rs), the child
+clip sets the left edge at column 19 and its parent sets the right edge at 81.
+A five-pixel move in either direction copies 57 columns and repaints 40.
+The test compares every byte, including row padding, with a fresh render.
 
 The [nested viewport test](../../crates/inuit-soft/tests/scroll.rs) uses
 two rounded clips on the 97 × 521 list. Alternating 0 and 4 points at 1.25×

@@ -120,6 +120,34 @@ fn nested_rounded_viewports_do_not_leave_stale_scroll_bands() {
 }
 
 #[test]
+fn horizontal_scroll_reuses_only_straight_columns_of_nested_clips() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut history = list([0., 0.]);
+    history.extend([history[0]; 2]);
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let mask = std::array::from_fn::<_, 64, _>(|i| i as u8 * 4);
+    let mut step = |offset, right| {
+        let mut records = list(offset);
+        for draw in &mut records[1..] {
+            draw.op |= 2 << 8;
+        }
+        records.push(DrawRecord::rounded_clip([3.25, 4., 90., 510.], [8., 8., 12., 12.], 0));
+        records.push(DrawRecord::rounded_clip([12.5, 6., 80., 507.], [6., right, 4., 4.], 1));
+        check(&mut cache, &records, offset, &mask, 1)
+    };
+    step([0., 0.], 6.);
+    // The child limits the left edge to 19, the parent the right to 81.
+    for x in [-5., 0.] {
+        let work = step([x, 0.], 6.);
+        assert_eq!(work.copied, 57 * H as u64);
+        assert_eq!(work.repainted, 40 * H as u64);
+    }
+    assert_eq!(step([-1., -1.], 6.).copied, 0);
+    step([0., 0.], 5.);
+    assert_eq!(step([3., 0.], 5.).copied, 0);
+}
+
+#[test]
 fn fixed_viewport_edges_in_row_gaps_allow_reuse() {
     let mut pixels = vec![0x55; STRIDE * H];
     let mut history = list([0., 0.]);

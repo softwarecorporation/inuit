@@ -95,9 +95,9 @@ impl<'a> ScrollCache<'a> {
             && dx.abs() < w
             && dy.abs() < h
             && (dx != 0 || dy != 0)
-            && let Some(rows) = reusable_rows(clips, dx, dy, h)
+            && let Some(region) = reusable_region(clips, dx, dy, w, h)
         {
-            scroll(before, (items, clips), pages, &mut self.target, [dx, dy], rows, translation[1] as i32)
+            scroll(before, (items, clips), pages, &mut self.target, [dx, dy], region, translation[1] as i32)
         } else {
             let repainted = repaint_with_scratch(old, records, pages, &mut self.target, scratch)?;
             ScrollWork { repainted, ..Default::default() }
@@ -183,25 +183,31 @@ fn matches_band(old: &[DrawRecord], new: &[DrawRecord], dest: Region, dx: i32, d
     before.next().is_none()
 }
 
-// Between the corner arcs each clip accepts the same columns on every row.
+// Between matching corner arcs the clip is constant along the motion axis.
 // Keep both the source and destination in that interval for every parent.
-fn reusable_rows(clips: &[DrawRecord], dx: i32, dy: i32, height: i32) -> Option<(i32, i32)> {
-    let (mut top, mut bottom) = (0, height);
+fn reusable_region(clips: &[DrawRecord], dx: i32, dy: i32, width: i32, height: i32) -> Option<Region> {
+    let (mut l, mut t, mut r, mut b) = (0, 0, width, height);
     for clip in clips {
-        let [left, right, br, bl] = clip.clip;
-        if dx != 0 || left != bl || right != br {
+        let [tl, tr, br, bl] = clip.clip;
+        let [x, y, w, h] = clip.rect;
+        let limit = w.min(h) * 0.5;
+        if dx == 0 && tl == bl && tr == br {
+            let radius = tl.max(tr).min(limit);
+            t = t.max(ceil(y + radius) as i32);
+            b = b.min(floor(y + h - radius) as i32);
+        } else if dy == 0 && tl == tr && bl == br {
+            let radius = tl.max(bl).min(limit);
+            l = l.max(ceil(x + radius) as i32);
+            r = r.min(floor(x + w - radius) as i32);
+        } else {
             return None;
         }
-        let [_, y, w, h] = clip.rect;
-        let radius = left.max(right).min(w.min(h) * 0.5);
-        top = top.max(ceil(y + radius) as i32);
-        bottom = bottom.min(floor(y + h - radius) as i32);
     }
-    if top >= bottom {
+    if l >= r || t >= b {
         return None;
     }
-    let rows = (top + dy.max(0), bottom + dy.min(0));
-    (rows.0 < rows.1).then_some(rows)
+    let (l, t, r, b) = (l + dx.max(0), t + dy.max(0), r + dx.min(0), b + dy.min(0));
+    (l < r && t < b).then_some((l, t, r, b))
 }
 
 fn scroll(
@@ -210,11 +216,10 @@ fn scroll(
     pages: &impl PageSource,
     target: &mut Target<'_>,
     [dx, dy]: [i32; 2],
-    (t, b): (i32, i32),
+    (l, t, r, b): Region,
     offset: i32,
 ) -> ScrollWork {
     let (w, h) = (target.width as i32, target.height as i32);
-    let (l, r) = (dx.max(0), w + dx.min(0));
     let reverse = dy > 0;
     let (mut cursor, limit) = if reverse { (b, t) } else { (t, b) };
     let mut work = ScrollWork::default();
