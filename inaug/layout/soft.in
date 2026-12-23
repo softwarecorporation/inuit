@@ -32,6 +32,11 @@
 // How many bits `value` takes: 0 for the value 0.
 fn soft-width(value: Int) -> Int {
   let bits = 0;
+  // A product of two 24-bit significands can occupy 48 bits.
+  if value >= (1 << 32) { value = value >> 32; bits = 32; }
+  if value >= (1 << 16) { value = value >> 16; bits = bits + 16; }
+  if value >= 256 { value = value >> 8; bits = bits + 8; }
+  if value >= 16 { value = value >> 4; bits = bits + 4; }
   while value != 0 {
     value = value >> 1;
     bits = bits + 1;

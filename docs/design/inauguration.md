@@ -1466,7 +1466,10 @@ Each rounds to the nearest value and, halfway between two, to the one whose last
 bit is 0, as IEEE 754 says. A sum keeps three bits more than it needs and one bit
 for what lies below them, which is enough to round it once. A product of two
 numbers of 24 digits takes 48 digits at most, which a whole number of 64 bits
-holds, so it is rounded once from all its digits. For a quotient the digits of
+holds, so it is rounded once from all its digits. To find the leading bit,
+`soft-width` skips groups of 32, 16, 8 and 4 bits before counting the last
+four bits one at a time. Only the copy used to count bits changes.
+For a quotient the digits of
 both numbers are moved up to a leading one, the first is multiplied by 2^24,
 and by two when it is the smaller, and divided by the second: the quotient has
 25 digits, the last is exactly the half of what is kept, and what remains says
