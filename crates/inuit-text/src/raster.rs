@@ -173,19 +173,16 @@ pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result
                     directions = dirs;
                 }
                 let run = (y - segment.y0) / (segment.y1 - segment.y0);
-                crossings[found] = segment.x0 + run * (segment.x1 - segment.x0);
-                directions[found] = if downward { 1 } else { -1 };
-                found += 1;
-            }
-            // The crossings are put in order of x by moving each one left
-            // until the one before it is no larger.
-            for index in 1..found {
-                let mut at = index;
-                while at > 0 && crossings[at] < crossings[at - 1] {
-                    crossings.swap(at, at - 1);
-                    directions.swap(at, at - 1);
+                let x = segment.x0 + run * (segment.x1 - segment.x0);
+                let mut at = found;
+                while at > 0 && x < crossings[at - 1] {
+                    crossings[at] = crossings[at - 1];
+                    directions[at] = directions[at - 1];
                     at -= 1;
                 }
+                crossings[at] = x;
+                directions[at] = if downward { 1 } else { -1 };
+                found += 1;
             }
             // The winding can reach the number of segments in the slice.
             let mut winding = 0isize;
@@ -198,13 +195,15 @@ pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result
                 if winding == 0 {
                     let from = enter - outline.left as f32;
                     let to = crossings[index] - outline.left as f32;
-                    let first = floor(from).max(0.0) as usize;
-                    let last = (ceil(to) as usize).min(outline.width as usize);
-                    for x in first..last {
+                    // Unsigned truncation clips the left edge to zero. At an
+                    // integral right edge the last pixel has zero overlap.
+                    let first = from as u32;
+                    let last = (to as u32).min(outline.width - 1);
+                    for x in first..=last {
                         let left = (x as f32).max(from);
                         let right = (x as f32 + 1.0).min(to);
                         if right > left {
-                            coverage[x] += (right - left) / SCANS as f32;
+                            coverage[x as usize] += (right - left) / SCANS as f32;
                         }
                     }
                 }

@@ -1114,6 +1114,10 @@ it needs.
    selects segments that can reach any of the four samples once per row.
    It keeps up to 16 segments in 256 more local bytes. If more qualify,
    each sample scans the original slice starting at the first candidate.
+   Each crossing enters the scan in x order with its winding direction.
+   Unsigned truncation clips the starting column to zero. An exact right
+   edge contributes nothing to the next column. The [mask tests](../../crates/inuit-text/tests/fonts.rs)
+   cover fractional gaps and outlines that cross both sides of the mask.
    A nonempty mask saturates its top
    bearing when negating the lowest signed 32-bit coordinate.
    Wider rows borrow coverage from scratch. A seventeenth crossing moves

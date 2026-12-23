@@ -74,6 +74,37 @@ fn overlapping_glyph_contours_keep_their_nonzero_fill() {
 }
 
 #[test]
+fn glyph_scans_clip_fractional_spans_and_preserve_holes() {
+    use raster::{Outline, Segment};
+    // The outside edges cross the mask bounds. The two gaps leave 3/4,
+    // 1/2 and 1/4 of their boundary pixels covered.
+    let segments = [
+        (-0.25, false),
+        (2.75, true),
+        (-2.5, true),
+        (0., true),
+        (1.5, false),
+        (3.25, false),
+    ]
+    .map(|(x, up)| Segment {
+        x0: x,
+        x1: x,
+        y0: if up { 1. } else { 0. },
+        y1: if up { 0. } else { 1. },
+    });
+    let outline = Outline {
+        segments: &segments,
+        left: -2,
+        top: 0,
+        width: 5,
+        height: 1,
+    };
+    let mut buffer = [0; 5];
+    let mask = raster::rasterize(&outline, &mut Scratch::new(&mut buffer)).unwrap();
+    assert_eq!(mask.pixels, [255, 191, 255, 128, 64]);
+}
+
+#[test]
 fn glyph_row_keeps_edges_touching_its_first_and_last_samples() {
     use raster::{Outline, Segment};
     let mut segments = vec![Segment { x0: 0., y0: 2., x1: 1., y1: 3. }; 17];
