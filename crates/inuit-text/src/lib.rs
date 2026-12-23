@@ -970,7 +970,20 @@ fn plain_spans<'a>(
     let mut base: Option<Placed> = None;
     let mut mark: Option<Placed> = None;
     let mut run = None;
-    for item in shaped.as_slice().iter().take(visible) {
+    let kept = &shaped.as_slice()[..visible];
+    // A wrapped pair no longer kerns across the break. Measure the last
+    // ink on each line without its old neighbour or any trailing spaces.
+    if line != 0 && !spans.is_empty() {
+        widest = 0.;
+        for row in kept.chunk_by(|a, b| a.line == b.line) {
+            if suffix.is_some() && row[0].line == line { break; }
+            if let Some(last) = row.iter().rfind(|g| !g.space && !g.newline) {
+                let advance = if last.advance == 0. { 0. } else { face.advance(last.glyph) * px };
+                widest = widest.max(last.x + advance);
+            }
+        }
+    }
+    for item in kept {
         if run != Some((item.line, item.fallback)) || item.space || item.newline || item.glyph == 0 {
             base = None;
             mark = None;
@@ -1001,11 +1014,10 @@ fn plain_spans<'a>(
     if let Some((glyph, count, end, step)) = suffix {
         // The host appends the marker outside the last shaped span. The last
         // visible letter no longer kerns with the first hidden letter.
-        let kept = shaped.as_slice().iter().take(visible);
-        let end = if !spans.is_empty() && let Some(last) = kept.clone().next_back().filter(|g| g.line == line) {
-            let end = last.x + face.advance(last.glyph) * px + last.spacing;
-            let prior = kept.filter(|g| g.line < line && !g.space && !g.newline)
-                .map(|g| g.x + g.advance).fold(0., f32::max);
+        let end = if !spans.is_empty() {
+            let end = kept.last().filter(|g| g.line == line)
+                .map_or(0., |last| last.x + face.advance(last.glyph) * px + last.spacing);
+            let prior = if line == 0 { 0. } else { widest };
             widest = prior.max(end + face.advance(glyph) * px + (count - 1) as f32 * step);
             end
         } else { end };

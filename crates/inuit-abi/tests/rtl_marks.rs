@@ -22,6 +22,7 @@ fn mixed_inline_labels_keep_span_colours_in_both_directions() {
 #[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn inline_tracking_follows_the_previous_cluster_across_focus_and_wraps() {
+    check_inline_labels(&["e\u{301}abc", "A\u{301}B!"], 18, 22, 0, None, Some((3, -1)));
     for clamp in [None, Some((56, 1)), Some((36, 0))] {
         check_inline_labels(&["ABCD", "אבגד", "אב 12", "A B C", "1234", "fi five"], 18, 22, 0, clamp, Some((3, -1)));
     }
@@ -72,6 +73,13 @@ fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp
             let data = data.to_string();
             let frame = host.frame(ir, data.as_bytes(), 300., 100., 1.).unwrap();
             assert_eq!(frame.screen.nodes[1].inline.iter().any(|s| s.focused), !key.is_empty());
+            if gaps.is_some() && step == 0 {
+                let face = Face::new(&font, 0, 400).unwrap();
+                let guest = layout(&frame.screen, 300., 100., &mut SingleFace(&face), &mut Scratch::new(&mut scratch)).unwrap();
+                let actual = guest.nodes[1].text.unwrap().width;
+                let wanted = frame.layout.nodes[1].text.unwrap().width;
+                assert!((actual - wanted).abs() < 0.001, "{data} {clamp:?}: {actual} vs {wanted}");
+            }
             let expected = inuit::software(&frame);
             if let Some(marker) = &marker { assert!(&expected == marker, "marker only: {data}"); }
             let mut req = RenderRequest {

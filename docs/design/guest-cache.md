@@ -77,8 +77,10 @@ keeps the cached glyphs and masks. For links mixing Hebrew and Latin letters,
 cached baselines locate each wrapped word. A comma or period between digits
 stays inside the number. Placement replays spaces and four-space tabs because
 they have no glyphs, then orders the ink and underlines within each row.
-Inline runs with combining diacritics
-also rebuild cells: one glyph can cover both a letter and its accent.
+When every character has ink, focused links with combining accents follow
+the placed glyphs: a letter and its accent can share one glyph even across
+a span boundary. A wrapped line ends at the last glyph's own advance,
+without the kerning adjustment for its former neighbour on the next line.
 
 For fields and focused links, `plain_cells` counts Unicode scalars rather
 than UTF-8 bytes. Without a line limit it borrows the output buffer for

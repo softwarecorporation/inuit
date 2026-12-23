@@ -1376,6 +1376,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let focused = node.inline.iter().any(|run| run.focused);
             let non_ascii = !node.inline.is_empty() && !node.text.is_ascii();
             let clamped = !node.inline.is_empty() && style.line_clamp != 0;
+            let accents = || non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'));
             // An offset between a base and its accent needs the full cell:
             // the caret snaps back, but a selection covers the whole glyph.
             let split_accent = single && visual.is_empty() && node.caret.is_some_and(|held| {
@@ -1392,9 +1393,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     || matches!(c, ' ' | ',' | '.' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
-                _ if !pairs && !node.multiline && !focused && !split_accent
-                    && !(non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) => visual,
-                Some(face) if pairs && !node.inline.is_empty() => inline_ink(face, node, &laid, scratch)?,
+                _ if !pairs && !node.multiline && !focused && !split_accent && !accents() => visual,
+                Some(face) if !node.inline.is_empty() && (pairs || (focused && accents() && node.text.chars().all(inuit_text::plain_ink)))
+                    => inline_ink(face, node, &laid, scratch)?,
                 Some(face) if pairs && !node.multiline && style.line_clamp == 0
                     && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~')) => field_ink(face, node, &mut laid, scratch)?,
                 Some(face) => inuit_text::plain_cells(face, node.text, &style, room, scratch)?,
