@@ -2224,9 +2224,10 @@ place, writes the shortage that is left to a word and returns 1. A typed
 `f32` local rounds each share before subtraction. This order preserves the
 Rust result even when the product would overflow a 32-bit float.
 
-When checking a minimum, the loop reuses the size and factor it already
-read. It multiplies those two widened values before applying the fraction.
-It subtracts the minimum from the size in `f32` first, then widens that
+Each pass reads the size and factor directly from the triple. The final
+pass reuses the original `f32` size for subtraction. Both the minimum check
+and the final pass multiply the widened values before applying the fraction.
+The minimum check subtracts the minimum in `f32` first, then widens that
 difference for the comparison. For a child of size 1 with a minimum of
 0.1, the `f32` difference equals a shortage of 0.9. Widening before the
 subtraction would leave the child just above its minimum.
