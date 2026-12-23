@@ -47,7 +47,12 @@ the companion text while keeping the window, context and programs.
 A second run grows a 331×613 window to 390×844 and shrinks it back. After
 each resize, Inauguration waits for X11 and sets the GL viewport before the
 first draw. The test captures the window itself on the first swap and after
-the text edit at each size, keeping the same EGL surface throughout. Set
+the text edit at each size, keeping the same EGL surface throughout.
+
+A third run unbinds and destroys the surface after the first swap. It checks
+for `EGL_BAD_SURFACE` before creating a replacement, since Mesa may reuse
+the handle. The next frame uses the same X11 window, context and programs.
+This tests surface replacement, not loss of the context or device. Set
 `INUIT_X11_CAPTURES` to an existing directory to save the raw RGB captures.
 CI runs both modes on Mesa's software driver. Neither checks physical GPU
 support or changes the Linux host's backend selection.

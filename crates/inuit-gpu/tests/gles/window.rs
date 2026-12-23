@@ -5,6 +5,8 @@ use std::process::Command;
 unsafe extern "C" {
     #[link_name = "window-present"]
     fn present(request: *const usize, state: *mut usize) -> usize;
+    #[link_name = "window-drop-surface"]
+    fn drop_surface(state: *mut usize) -> usize;
 }
 
 // One triangle covers the entire window. The packed output starts just past
@@ -28,15 +30,20 @@ void main() {
 
 #[test]
 fn present_twice() {
-    check_frames("frame", &[(390, 844)]);
+    check_frames("frame", &[(390, 844)], false);
 }
 
 #[test]
 fn present_resize() {
-    check_frames("resize", &[(331, 613), (390, 844), (331, 613)]);
+    check_frames("resize", &[(331, 613), (390, 844), (331, 613)], false);
 }
 
-fn check_frames(prefix: &str, sizes: &[(usize, usize)]) {
+#[test]
+fn replace_surface() {
+    check_frames("replace", &[(390, 844)], true);
+}
+
+fn check_frames(prefix: &str, sizes: &[(usize, usize)], replace: bool) {
     let shader = compute_shader();
     let attrs = [0x3098i32, 3, 0x30fb, 1, 0x3038];
     let format = [
@@ -109,6 +116,11 @@ fn check_frames(prefix: &str, sizes: &[(usize, usize)]) {
             usize::from(index > 0 && !stable),
         ];
         let before = state;
+        if replace && index == 1 {
+            // SAFETY: the first frame opened this session on the same thread.
+            assert_eq!(unsafe { drop_surface(state.as_mut_ptr()) }, 0x300d); // EGL_BAD_SURFACE
+            assert_eq!(state[6], 0);
+        }
         // SAFETY: the request and all its borrowed data live until the swap completes.
         let status = unsafe { present(request.as_ptr(), state.as_mut_ptr()) };
         if status != 0 {
@@ -120,7 +132,12 @@ fn check_frames(prefix: &str, sizes: &[(usize, usize)]) {
         assert!(packed.words[offset..].iter().all(|&v| v == 0xa5a5a5a5));
         if index > 0 {
             assert_eq!(state[..2], before[..2]);
-            assert_eq!(state[4..9], before[4..9]);
+            assert_eq!(state[4..6], before[4..6]);
+            assert_eq!(state[7..], before[7..]);
+            assert_ne!(state[6], 0);
+            if !replace {
+                assert_eq!(state[6], before[6]);
+            }
         }
         let xid = format!("{:#x}", state[5]);
         let target = if sizes.len() == 1 { "root" } else { &xid };

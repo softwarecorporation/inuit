@@ -27,7 +27,15 @@ fn attach-stage(program: Int, kind: Int, source: Int, slot: Int) -> Int {
 }
 
 // First four words match compute-frame. Then X display, window, EGL surface,
-// compute and presentation programs, and one temporary output word.
+// compute and presentation programs, and the config after shader setup.
+fn window-bind-surface(state: Int) -> Int {
+  let surface = eglCreateWindowSurface(state[0], state[9], state[5], 0);
+  if surface == 0 { return 25; }
+  state[6] = surface;
+  if (eglMakeCurrent(state[0], surface, surface, state[1]) & 1) != 1 { return 27; }
+  return 0;
+}
+
 fn window-open(request: Int, state: Int) -> Int {
   let x = XOpenDisplay(0);
   if x == 0 { return 20; }
@@ -47,13 +55,11 @@ fn window-open(request: Int, state: Int) -> Int {
   state[5] = window;
   XMapWindow(x, window);
   XSync(x, 0);
-  let surface = eglCreateWindowSurface(display, config, window, 0);
-  if surface == 0 { return 25; }
-  state[6] = surface;
   let context = eglCreateContext(display, config, 0, request[1]);
   if context == 0 { return 26; }
   state[1] = context;
-  if (eglMakeCurrent(display, surface, surface, context) & 1) != 1 { return 27; }
+  let bound = window-bind-surface(state);
+  if bound != 0 { return bound; }
   let status = prepare(request, state + 16);
   if status != 0 { return status; }
   glGetIntegerv(0x8b8d, state + 56);
@@ -64,7 +70,20 @@ fn window-open(request: Int, state: Int) -> Int {
   glLinkProgram(program);
   glGetProgramiv(program, 0x8b82, state + 72);
   if state[9] != 1 { return 30; }
+  state[9] = config;
   return glGetError() & 0xffffffff;
+}
+
+// Unbind first so destruction is immediate. Probe the invalid surface before
+// creating another one: EGL can reuse the same handle. The context survives.
+fn window-drop-surface(state: Int) -> Int {
+  let display = state[0];
+  let surface = state[6];
+  if (eglMakeCurrent(display, 0, 0, 0) & 1) != 1 { return 33; }
+  if (eglDestroySurface(display, surface) & 1) != 1 { return 34; }
+  state[6] = 0;
+  if (eglSwapBuffers(display, surface) & 1) != 0 { return 35; }
+  return eglGetError() & 0xffffffff;
 }
 
 fn window-close(state: Int) -> Int {
@@ -93,6 +112,9 @@ fn window-present(request: Int, state: Int) -> Int {
   if state[0] == 0 {
     let status = window-open(request, state);
     if status != 0 { return status; }
+  } else if state[6] == 0 {
+    let bound = window-bind-surface(state);
+    if bound != 0 { return bound; }
   }
   if request[16] != 0 {
     XResizeWindow(state[4], state[5], request[14], request[15]);
