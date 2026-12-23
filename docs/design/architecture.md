@@ -1278,8 +1278,10 @@ with sorted keys and a new `id` for each change.
   paints each line in visual order so overlapping masks blend in the same
   order as on the host. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.
-  For single-line fields mixing unmarked Hebrew, ASCII letters and digits,
-  the guest reorders caret cells even when the scripts touch. In `Aאב12`,
+  Single-line fields can mix unmarked Hebrew, ASCII letters and digits,
+  and Latin ligature characters (U+FB00 through U+FB06). A pasted `ﬃ`
+  occupies one cell. Typing `ffi` gives three cells even when the font
+  draws one glyph. The guest reorders cells even when scripts touch. In `Aאב12`,
   the number moves with the Hebrew group but still reads `12`. The outer
   caret follows the paragraph and the inner stops follow the number. A click
   exactly between two stops picks the earlier source byte, as on the host.

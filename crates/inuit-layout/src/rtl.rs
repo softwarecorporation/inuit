@@ -9,7 +9,7 @@ pub(super) fn mixed(text: &str) -> bool {
     for ch in text.chars() {
         match ch {
             ' ' | '0'..='9' => (),
-            'a'..='z' | 'A'..='Z' => latin = true,
+            'a'..='z' | 'A'..='Z' | '\u{fb00}'..='\u{fb06}' => latin = true,
             'א'..='ת' => hebrew = true,
             _ => return false,
         }
@@ -22,6 +22,8 @@ pub(super) fn mixed(text: &str) -> bool {
 // right-facing context, not as a change of the last strong letter.
 pub(super) fn levels(text: &str, base: bool) -> impl FnMut(usize) -> u8 + '_ {
     let bytes = text.as_bytes();
+    // Only Hebrew letters start with this byte in the accepted alphabet.
+    let hebrew = |byte: u8| byte == "א".as_bytes()[0];
     let mut strong = base;
     let mut right = base;
     move |at| {
@@ -29,10 +31,10 @@ pub(super) fn levels(text: &str, base: bool) -> impl FnMut(usize) -> u8 + '_ {
         if byte == b' ' {
             if right != base && at > 0 && bytes[at - 1] != b' ' {
                 let next = bytes[at..].iter().find(|&&b| b != b' ');
-                right = next.map_or(base, |b| if b.is_ascii_digit() { strong } else { !b.is_ascii() });
+                right = next.map_or(base, |b| if b.is_ascii_digit() { strong } else { hebrew(*b) });
             }
         } else {
-            if !byte.is_ascii_digit() { strong = !byte.is_ascii(); }
+            if !byte.is_ascii_digit() { strong = hebrew(byte); }
             right = strong;
             if right && byte.is_ascii_digit() { return 2; }
         }

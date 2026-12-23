@@ -20,7 +20,8 @@ fn mixed_fields_match_the_host_at_run_boundaries() {
     for s in ["אב fi", "fi אב", "א fly", "AV אבג", "A א B", "אב AV גד", "fi אב גד fly", "אב fi AV גד",
         "אב  fi   AV גד", "fi  אב   גד fly", "אבfi", "AVאב", "AאבB", "אבffiגד", "אAVב fly",
         "אבfi ", " אבfi", "  אב ffi  ", "fiאב  ", " fi אב ",
-        "A אב 12 גד B", "אב 123 Space", "Aאב12", "אב1A2גד3B", "12 אב fi", "fi 1 אב 23 "] {
+        "A אב 12 גד B", "אב 123 Space", "Aאב12", "אב1A2גד3B", "12 אב fi", "fi 1 אב 23 ",
+        "א1oﬃ", "ﬀ אב 1", "אב ﬂ 12", "ﬃאבﬄ", "A אב ﬃ"] {
         for caret in s.char_indices().map(|(i, _)| i).chain([s.len()]) {
             for anchor in [0, caret, s.len()] { cases.push((s, caret, anchor)); }
         }

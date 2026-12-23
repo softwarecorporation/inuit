@@ -433,7 +433,7 @@ fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLa
 fn mixed_line(text: &str, cells: &[Cell]) -> bool {
     !text.is_ascii() && cells.first().zip(cells.last()).is_some_and(|(a, b)| {
         a.top == b.top && cells.iter().any(|c| c.level != a.level)
-            && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | 'א'..='ת'))
+            && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | 'א'..='ת' | '\u{fb00}'..='\u{fb06}'))
     })
 }
 
