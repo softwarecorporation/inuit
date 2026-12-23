@@ -242,8 +242,8 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         bytes.put_str(node.text).map_err(&mut overflow)?;
         bytes.put_slice(glyphs).map_err(&mut overflow)?;
         if !node.inline.is_empty() {
-            let ends = bytes.filled(node.inline.len(), 0u32).map_err(&mut overflow)?;
-            for (end, span) in ends.iter_mut().zip(node.inline) { *end = span.end as u32; }
+            let runs = bytes.filled(node.inline.len(), (0u32, 0f32)).map_err(&mut overflow)?;
+            for (run, span) in runs.iter_mut().zip(node.inline) { *run = (span.end as u32, span.letter_spacing); }
         }
         // A bound string starts after its opening quote, never at byte zero.
         let binding = if !node.text.is_empty() && context.as_ptr_range().contains(&node.text.as_ptr()) {
@@ -327,11 +327,12 @@ fn restore<'a, 'b: 'a>(
         prior[i].write(LayoutNode { text: was.layout.text.map(|t| TextLayout { glyphs, ..t }), ..was.layout });
         // Moving a boundary can split a kerned pair or a ligature, even
         // when the concatenated text is identical. Focus alone cannot.
-        let ends = if was.spans == 0 { &[][..] } else {
-            // SAFETY: each committed glyph slice is followed by its span ends.
-            unsafe { bytes.retain::<u32>(was.spans as usize)? }
+        // Empty bindings can swap which style owns the same byte range.
+        let runs = if was.spans == 0 { &[][..] } else {
+            // SAFETY: each committed glyph slice is followed by its run metrics.
+            unsafe { bytes.retain::<(u32, f32)>(was.spans as usize)? }
         };
-        let reshape = ends.iter().copied().ne(node.inline.iter().map(|s| s.end as u32));
+        let reshape = runs.iter().copied().ne(node.inline.iter().map(|s| (s.end as u32, s.letter_spacing)));
         if !reshape && node.kind != Kind::Image && node.text.as_bytes() == text
             && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
                 && inputs(node) == (Node { caret: node.caret, ..was.input })))

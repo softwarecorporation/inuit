@@ -526,6 +526,17 @@ fn changing_a_binding_moves_later_offsets_without_damaging_later_rows() {
 }
 
 #[test]
+fn unchanged_text_can_move_between_runs_with_different_tracking() {
+    let ir = br#"{"version":7,"root":[{"kind":"text","style":{"fontSize":10},"parts":[
+        {"kind":"expr","value":"a","style":{"letterSpacing":3}},{"kind":"expr","value":"b"}]}]}"#;
+    let spaced = br#"{"a":"ABC","b":""}"#;
+    let plain = br#"{"a":"","b":"ABC"}"#;
+    let areas = check_rows(ir, &[spaced, plain, spaced, spaced], false);
+    assert!(areas[1] > 0 && areas[2] > 0);
+    assert_eq!(areas[3], 0);
+}
+
+#[test]
 fn wrapped_mixed_direction_text_keeps_guest_metrics_across_edits() {
     let inline = br##"{"version":7,"root":[{"kind":"text","style":{"fontSize":10},"parts":[
         {"kind":"expr","value":"a"},{"kind":"expr","value":"b","style":{"foregroundColor":"#ff0000"}}]}]}"##;

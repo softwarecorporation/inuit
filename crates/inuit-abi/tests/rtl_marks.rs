@@ -11,15 +11,23 @@ fn mixed_inline_labels_keep_span_colours_in_both_directions() {
         "אב 1 five", "A אב 12 גד", "אב A 12 גד"];
     for spacing in [0, 2] {
         for clamp in [None, Some((30, 0)), Some((30, 1)), Some((18, 2)), Some((12, 1))] {
-            check_inline_labels(&labels, 12, 14, spacing, clamp);
+            check_inline_labels(&labels, 12, 14, spacing, clamp, None);
         }
     }
-    check_inline_labels(&["Space 123 אבג English דהו 45", "אבג 123 Space דהו 45 English"], 15, 20, 0, Some((112, 0)));
-    check_inline_labels(&["אב1A", "אבA", "א1fi"], 15, 20, 0, Some((112, 0)));
-    check_inline_labels(&["אב1A2גד3B"], 15, 20, 0, Some((40, 0)));
+    check_inline_labels(&["Space 123 אבג English דהו 45", "אבג 123 Space דהו 45 English"], 15, 20, 0, Some((112, 0)), None);
+    check_inline_labels(&["אב1A", "אבA", "א1fi"], 15, 20, 0, Some((112, 0)), None);
+    check_inline_labels(&["אב1A2גד3B"], 15, 20, 0, Some((40, 0)), None);
 }
 
-fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<(u32, u32)>) {
+#[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn inline_tracking_follows_the_previous_cluster_across_focus_and_wraps() {
+    for clamp in [None, Some((56, 1)), Some((36, 0))] {
+        check_inline_labels(&["ABCD", "אבגד", "אב 12", "A B C", "1234", "fi five"], 18, 22, 0, clamp, Some((3, -1)));
+    }
+}
+
+fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<(u32, u32)>, gaps: Option<(i8, i8)>) {
     use inuit_abi::{OK, RenderCache, RenderReport, RenderRequest, inuit_render, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let font = std::fs::read(path).unwrap();
@@ -30,9 +38,15 @@ fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp
         style["lineHeight"] = height.into();
         if lines > 0 { style["lineClamp"] = lines.into(); }
     }
-    let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":style,"parts":[
+    let mut ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":style,"parts":[
         {"kind":"expr","value":"a","link":"one","onClick":"/one"},
-        {"kind":"expr","value":"b","link":"two","onClick":"/two","style":{"foregroundColor":"#ff0000"}}]}]}).to_string();
+        {"kind":"expr","value":"b","link":"two","onClick":"/two","style":{"foregroundColor":"#ff0000"}}]}]});
+    if let Some((a, b)) = gaps {
+        let parts = &mut ir["root"][0]["parts"];
+        parts[0]["style"]["letterSpacing"] = a.into();
+        parts[1]["style"]["letterSpacing"] = b.into();
+    }
+    let ir = ir.to_string();
     let ir = ir.as_bytes();
     let mut scratch = vec![0; 1 << 20];
     let mut bytes = vec![0; font.len() + 256 * 1024];
@@ -67,11 +81,11 @@ fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp
             let mut report = RenderReport::default();
             // SAFETY: buffers are disjoint; only the retained pixels and cache survive edits.
             assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
-            assert!(direct == expected, "fresh clamp={clamp:?} spacing={spacing} {data}");
+            assert!(direct == expected, "fresh clamp={clamp:?} spacing={spacing} gaps={gaps:?} {data}");
             scratch.fill(0xa5);
             req.pixels = retained.as_mut_ptr();
             assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
-            assert!(retained == expected, "cached clamp={clamp:?} spacing={spacing} {data}");
+            assert!(retained == expected, "cached clamp={clamp:?} spacing={spacing} gaps={gaps:?} {data}");
             if step != 0 { assert_eq!(cache.measured, 0, "focus or replay: {data}"); }
         }
     }

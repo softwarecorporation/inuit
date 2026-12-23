@@ -816,11 +816,15 @@ fn plain_run<'a>(
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
-    let check_boundaries = spacing != 0. && !text.is_ascii();
+    let check_boundaries = (spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.)) && !text.is_ascii();
     let mut join = true;
-    let mut boundaries = spans.iter().map(|span| span.end).peekable();
+    let mut runs = spans.iter().peekable();
+    let mut boundary = true;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
-        while boundaries.next_if(|&at| at <= start).is_some() { join = false; }
+        if boundary {
+            while runs.next_if(|s| s.end <= start).is_some() { join = false; }
+        }
+        boundary = !check_boundaries || inuit_core::edit::grapheme_boundary(text, end) == end;
         if directional_control(ch) { continue; }
         let newline = ch == '\n';
         let tab = ch == '\t';
@@ -861,7 +865,7 @@ fn plain_run<'a>(
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
-        let spacing = if check_boundaries && inuit_core::edit::grapheme_boundary(text, end) != end { 0. } else { spacing };
+        let spacing = if boundary { runs.peek().map_or(spacing, |s| s.letter_spacing) } else { 0. };
         shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, soft, newline, ..Shaped::default() })?;
     }
     Ok(shaped)

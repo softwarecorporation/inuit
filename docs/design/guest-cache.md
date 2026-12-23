@@ -64,10 +64,12 @@ Moving the boundary between two bindings
 can change a glyph's colour without changing the paragraph or its layout.
 Without cells, the scene skips spaces, tabs, newlines and directional controls
 when matching glyphs to the original byte offsets of the runs.
-The cache keeps positioned glyphs and one four-byte end offset per span,
-never a reference to a run in scratch. A changed boundary can split a
-kerned pair or a ligature, so the cache measures that paragraph again.
-See the [boundary test](../../crates/inuit-abi/tests/cache.rs#L7).
+The cache keeps positioned glyphs and eight bytes per span: the end offset
+and letter spacing. It keeps no reference to a run in scratch. A changed
+boundary can split a kerned pair or a ligature. Even with identical ends,
+[empty bindings can move text between styles](../../crates/inuit-abi/tests/cache.rs#L529).
+Either change remeasures the paragraph. The gap belongs to the preceding
+cluster and drops out at a line break. The ellipsis uses the parent style.
 When an inline link has focus, placement rebuilds its paragraph's cells in
 scratch using the original wrapping width. The scene underlines each line
 of the focused run. [Moving or clearing focus](../../crates/inuit-abi/tests/cache.rs#L182)

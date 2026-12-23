@@ -171,7 +171,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let face = styled.as_ref().unwrap_or(face);
     let rtl = inuit_text::starts_right(node.text);
     let px = node.style.font_size;
-    let spacing = node.style.letter_spacing;
+    let mut gap = 0.;
     let space = face.glyph(' ');
     let f = face.glyph('f');
     let height = laid.height / laid.lines.max(1) as f32;
@@ -224,7 +224,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         if index == visible && (suffix != 0 || start < last_ink)
             && (ch != ' ' || wrap || top + height * 1.5 > laid.height) { break; }
         if wrap {
-            if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= spacing; }
+            if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= gap; }
             top += height;
             left = 0.;
         }
@@ -245,10 +245,13 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
         let mut advance = face.advance(id) * px;
         if id != 0 && (suffix == 0 || index < visible) && node.inline.get(span).is_some_and(|s| end < s.end) {
-            let next = if matches!(chars.peek(), Some((_, ' '))) { space } else { glyphs.get(index).map_or(0, |g| g.glyph) };
+            let next = if matches!(chars.peek(), Some((_, ' '))) { space } else {
+                glyphs.get(index).filter(|g| g.baseline < top + ascent + height * 0.5).map_or(0, |g| g.glyph)
+            };
             if next != 0 { advance += face.kerning(id, next) * px; }
         }
-        let right = left + advance + if end < node.text.len() { spacing } else { 0. };
+        gap = if end < node.text.len() { node.inline[span].letter_spacing } else { 0. };
+        let right = left + advance + gap;
         let mut level = level_at(start);
         if ch == ' ' && below(top) { level = u8::from(rtl); }
         if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level && last.top == top {
@@ -262,7 +265,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     }
     let empty_last = node.style.line_clamp != 0 && laid.height - height > top + height * 0.5;
     if empty_last {
-        if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= spacing; }
+        if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= gap; }
         top = laid.height - height;
         left = 0.;
     }
@@ -271,7 +274,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         // mirrored. A zero-length interval keeps it outside every link.
         let mark = glyphs[visible].glyph;
         let advance = face.advance(mark) * px;
-        let step = if suffix == 1 { advance } else { advance + face.kerning(mark, mark) * px + spacing };
+        let step = if suffix == 1 { advance } else { advance + face.kerning(mark, mark) * px + node.style.letter_spacing };
         for (i, g) in glyphs[visible..].iter_mut().enumerate() { g.x = left + i as f32 * step; }
         let end = node.text.len();
         cells.push(scratch, Cell { start: end, end, top, bottom: laid.height, left,
@@ -1379,7 +1382,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     || held.marked.is_some_and(|(a, b)| at_mark(a) || at_mark(b))
             });
             match self.text.plain_face() {
-                Some(face) if clamped && !non_ascii && node.text.bytes().all(|b| matches!(b, b' '..=b'~'))
+                Some(face) if (clamped || focused) && !non_ascii && node.text.bytes().all(|b| matches!(b, b' '..=b'~'))
                     && (!node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 Some(face) if (focused || non_ascii)
