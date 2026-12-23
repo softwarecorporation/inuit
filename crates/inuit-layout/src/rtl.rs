@@ -24,13 +24,19 @@ pub(super) fn levels(text: &str, base: bool) -> impl FnMut(usize) -> u8 + '_ {
     let bytes = text.as_bytes();
     // Only Hebrew letters start with this byte in the accepted alphabet.
     let hebrew = |byte: u8| byte == "א".as_bytes()[0];
+    let neutral = |b| matches!(b, b' ' | b',' | b'.');
     let mut strong = base;
     let mut right = base;
     move |at| {
         let byte = bytes[at];
-        if byte == b' ' {
-            if right != base && at > 0 && bytes[at - 1] != b' ' {
-                let next = bytes[at..].iter().find(|&&b| b != b' ');
+        // A single separator between digits belongs to the number (UAX #9 W4).
+        if matches!(byte, b',' | b'.') && at > 0 && bytes[at - 1].is_ascii_digit()
+            && bytes.get(at + 1).is_some_and(u8::is_ascii_digit) {
+            return if strong { 2 } else { 2 * u8::from(base) };
+        }
+        if neutral(byte) {
+            if right != base && at > 0 && !neutral(bytes[at - 1]) {
+                let next = bytes[at..].iter().find(|&&b| !neutral(b));
                 right = next.map_or(base, |b| if b.is_ascii_digit() { strong } else { hebrew(*b) });
             }
         } else {

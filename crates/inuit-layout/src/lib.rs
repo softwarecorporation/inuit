@@ -206,7 +206,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let visible = glyphs.len() - suffix;
     // If even the marker did not fit, distinguish hidden ink from ordinary
     // trailing spaces on a line which reached the limit without truncation.
-    let last_ink = if laid.lines == node.style.line_clamp { node.text.trim_end_matches(' ').len() } else { 0 };
+    let last_ink = if laid.lines == node.style.line_clamp { node.text.trim_end_matches([' ', '\t']).len() } else { 0 };
     let mut chars = node.text.char_indices().peekable();
     let (mut span, mut index, mut left) = (0, 0, 0.);
     let mut triple = triple_at(face, node);
@@ -217,12 +217,14 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         // can overflow onto a line of their own.
         let next_baseline = glyphs.get(index).map(|g| g.baseline);
         let below = |top: f32| laid.lines > 1 && next_baseline.is_some_and(|y| y > top + ascent + height * 0.5);
-        let wrap = if ch == ' ' {
-            laid.lines > 1 && left > 0. && left + face.advance(space) * px > room + 0.01
+        let blank = matches!(ch, ' ' | '\t');
+        let scale = if ch == '\t' { 4. * px } else { px };
+        let wrap = if blank {
+            laid.lines > 1 && left > 0. && left + face.advance(space) * scale > room + 0.01
         } else { below(top) };
         // A marker-only final row can follow a visible trailing space.
         if index == visible && (suffix != 0 || start < last_ink)
-            && (ch != ' ' || wrap || top + height * 1.5 > laid.height) { break; }
+            && (!blank || wrap || top + height * 1.5 > laid.height) { break; }
         if wrap {
             if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= gap; }
             top += height;
@@ -230,7 +232,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         }
         // Snapshot glyphs already have visual positions. Rebuild the logical
         // pen from IDs so changing focus never mirrors the same run twice.
-        let id = if ch == ' ' {
+        let id = if blank {
             space
         } else {
             let Some(glyph) = glyphs.get_mut(index) else { break };
@@ -243,9 +245,9 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             glyph.glyph
         };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
-        let mut advance = face.advance(id) * px;
+        let mut advance = face.advance(id) * scale;
         if id != 0 && (suffix == 0 || index < visible) && node.inline.get(span).is_some_and(|s| end < s.end) {
-            let next = if matches!(chars.peek(), Some((_, ' '))) { space } else {
+            let next = if matches!(chars.peek(), Some((_, ' ' | '\t'))) { space } else {
                 glyphs.get(index).filter(|g| g.baseline < top + ascent + height * 0.5).map_or(0, |g| g.glyph)
             };
             if next != 0 { advance += face.kerning(id, next) * px; }
@@ -253,7 +255,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         gap = if end < node.text.len() { node.inline[span].letter_spacing } else { 0. };
         let right = left + advance + gap;
         let mut level = level_at(start);
-        if ch == ' ' && below(top) { level = u8::from(rtl); }
+        if blank && below(top) { level = u8::from(rtl); }
         if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level && last.top == top {
             last.end = end;
             last.right = right;
@@ -1382,11 +1384,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     || held.marked.is_some_and(|(a, b)| at_mark(a) || at_mark(b))
             });
             match self.text.plain_face() {
-                Some(face) if (clamped || focused) && !non_ascii && node.text.bytes().all(|b| matches!(b, b' '..=b'~'))
-                    && (!node.text.contains('.') || face.glyph('…') != 0)
+                Some(face) if (clamped || focused) && !non_ascii && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~'))
+                    && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
-                Some(face) if (focused || non_ascii)
-                    && node.text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת') || (non_ascii && c.is_ascii_digit()))
+                Some(face) if non_ascii && (focused || clamped || node.text.chars().any(|c| matches!(c, 'א'..='ת')))
+                    && node.text.chars().all(|c| c.is_ascii_alphanumeric()
+                    || matches!(c, ' ' | ',' | '.' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
+                    && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 _ if !pairs && !node.multiline && !focused && !split_accent
                     && !(non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) => visual,

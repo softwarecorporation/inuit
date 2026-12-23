@@ -72,9 +72,10 @@ Either change remeasures the paragraph. The gap belongs to the preceding
 cluster and drops out at a line break. The ellipsis uses the parent style.
 When an inline link has focus, placement rebuilds its paragraph's cells in
 scratch using the original wrapping width. The scene underlines each line
-of the focused run. [Moving or clearing focus](../../crates/inuit-abi/tests/cache.rs#L182)
-keeps the cached glyphs and masks. For links mixing Hebrew and ASCII letters,
-cached baselines locate each wrapped word. Placement replays spaces because
+of the focused run. [Moving or clearing focus](../../crates/inuit-abi/tests/cache.rs#L239)
+keeps the cached glyphs and masks. For links mixing Hebrew and Latin letters,
+cached baselines locate each wrapped word. A comma or period between digits
+stays inside the number. Placement replays spaces and four-space tabs because
 they have no glyphs, then orders the ink and underlines within each row.
 Inline runs with combining diacritics
 also rebuild cells: one glyph can cover both a letter and its accent.

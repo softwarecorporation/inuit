@@ -25,6 +25,9 @@ fn inline_tracking_follows_the_previous_cluster_across_focus_and_wraps() {
     for clamp in [None, Some((56, 1)), Some((36, 0))] {
         check_inline_labels(&["ABCD", "אבגד", "אב 12", "A B C", "1234", "fi five"], 18, 22, 0, clamp, Some((3, -1)));
     }
+    for clamp in [None, Some((58, 1))] {
+        check_inline_labels(&["Été café", "A\tBC D", "אב, 12.3"], 18, 22, 0, clamp, Some((3, -1)));
+    }
 }
 
 fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<(u32, u32)>, gaps: Option<(i8, i8)>) {
