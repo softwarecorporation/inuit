@@ -308,6 +308,8 @@ composition. AppKit removes the provisional text from both the immediate echo
 and the next frame. A repeated clear without a replacement range leaves a new
 selection alone. The field clips the caret and selection before projecting them
 through ancestor transforms, so the candidate window follows the visible bar.
+The view converts the caret to screen coordinates when AppKit asks, because
+[moving a window](../../crates/inuit-window/tests/window/appkit.rs) need not draw a frame.
 The candidate rectangle reports the caret's UTF-16 position
 as a zero-length range. Without a caret, the view reports its screen bounds
 and no character range. An input method is told the text, the selection and the

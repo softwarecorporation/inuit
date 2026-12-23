@@ -235,6 +235,17 @@ pub(super) fn run() {
     assert!((rect.origin.x - expected.origin.x).abs() < 0.01 && (rect.origin.y - expected.origin.y).abs() < 0.01 && (rect.size.width - expected.size.width).abs() < 0.01 && (rect.size.height - expected.size.height).abs() < 0.01, "caret {rect:?}, expected {expected:?}");
     println!("ok: the caret's rect reaches the input method in screen coordinates");
 
+    let origin = ns_window.frame().origin;
+    ns_window.setFrameOrigin(NSPoint { x: origin.x + 23., y: origin.y - 11. });
+    let moved = ns_window.frame().origin;
+    assert_ne!(moved, origin);
+    let after = unsafe { client.firstRectForCharacterRange_actualRange(none, std::ptr::null_mut()) };
+    assert_eq!(after.size, rect.size);
+    assert!((after.origin.x - rect.origin.x - (moved.x - origin.x)).abs() < 0.01);
+    assert!((after.origin.y - rect.origin.y - (moved.y - origin.y)).abs() < 0.01);
+    assert_eq!(asked.borrow().len(), 1, "moving the window needs no new frame");
+    println!("ok: the candidate rectangle follows a window move without redrawing");
+
     // An input method is told what the program reported of its field at the
     // last frame: its selection and its text, counted in UTF-16 units.
     let asked = Rc::new(RefCell::new(Vec::new()));

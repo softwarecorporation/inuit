@@ -89,8 +89,7 @@ pub struct Shared {
     capture: Option<Rc<std::cell::Cell<bool>>>,
     /// What came in through the view since the last frame.
     input: Vec<Input>,
-    /// Where the caret was at the last frame, in the coordinates of the
-    /// screen as AppKit measures them: from the bottom left, with y going up.
+    /// The caret in view points. The window can move between frames.
     caret: Option<NSRect>,
     /// What the system's text input is told about the field that has the
     /// focus: the text the program reported at the last frame, with what the
@@ -408,9 +407,9 @@ define_class!(
                 // SAFETY: AppKit passes room for one range or a null pointer.
                 unsafe { *actual = NSRange::new(at, 0) };
             }
-            if let Some(rect) = shared.caret { return rect; }
+            let caret = shared.caret;
             drop(shared);
-            let rect = self.convertRect_toView(self.bounds(), None);
+            let rect = self.convertRect_toView(caret.unwrap_or_else(|| self.bounds()), None);
             self.window().map_or(rect, |window| window.convertRectToScreen(rect))
         }
 
@@ -1229,11 +1228,9 @@ fn draw(state: &Rc<RefCell<App>>, predicted: f64) -> bool {
     if !submitted { return false; }
     app.view.set_pointing_hand(app.frames.pointing_hand());
     app.view.publish_controls(app.frames.accessibility());
-    // The caret is told to the view in the coordinates of the screen, where
-    // an input method places its candidates.
-    app.shared.borrow_mut().caret = app.frames.caret_rect().map(|(x, y, w, h)| {
-        let rect = NSRect { origin: NSPoint { x: (x / scale) as f64, y: (height - (y + h) / scale) as f64 }, size: NSSize { width: (w / scale) as f64, height: (h / scale) as f64 } };
-        window.convertRectToScreen(app.view.convertRect_toView(rect, None))
+    app.shared.borrow_mut().caret = app.frames.caret_rect().map(|(x, y, w, h)| NSRect {
+        origin: NSPoint { x: (x / scale) as f64, y: (height - (y + h) / scale) as f64 },
+        size: NSSize { width: (w / scale) as f64, height: (h / scale) as f64 },
     });
     true
 }
