@@ -1257,23 +1257,26 @@ with sorted keys and a new `id` for each change.
   renders `ffi` as `ff` followed by `i`. Instrument Sans joins all three
   letters despite having no `ff` pair. A span boundary or non-joiner prevents
   a substitution across it. Inline labels can mix unmarked Hebrew letters,
-  ASCII letters and spaces with or without ligatures. They can also mix
-  unmarked Hebrew with ASCII digits and spaces. In `אב 12 34`, the space
+  ASCII letters, digits and spaces with or without ligatures. A number after
+  Hebrew reads left to right inside the right-to-left group. A number after
+  Latin stays with the Latin run. The guest resolves these groups across link
+  boundaries and places them separately on each line. In `אב 12 34`, the space
   between numbers follows the paragraph direction, so `34` appears to the
   left of `12`. The [inline tests](../../crates/inuit-abi/tests/rtl_marks.rs)
   split links even within a number and compare fresh and cached guest pixels
-  with the host. A label with Hebrew, ASCII letters and digits together
-  remains outside this path. For one unclamped line, the guest counts
-  changes of link or direction before reserving cells. The alternating
-  link test fits 2,049 visual intervals in a 256 KiB arena. Wrapped and
-  clamped labels still allocate as they encounter visible intervals.
+  with the host. For unclamped text the guest counts changes of link or
+  direction and allows a split per line break before reserving cells. The
+  alternating link test fits 2,049 visual intervals in a 256 KiB arena.
+  Clamped labels allocate as they encounter visible intervals.
   For Hebrew-first labels in this set, the guest shapes each span once before
   wrapping, as the host does. At 51.5 px the Instrument Sans `fi` in `אב five`
   forces a second line. A span boundary between the letters keeps the text on
   one line. The [scratch test](../../crates/inuit-text/src/tests.rs) covers
   both cases and a buffer one byte short.
-  The guest moves the ink and focus underlines together, keeping span colours
-  in source order. Each wrapped line uses the paragraph direction. The ellipsis
+  The guest moves the ink and focus underlines together. Cached glyphs keep
+  their source order and span colours. The [scene](../../crates/inuit-scene/src/lib.rs)
+  paints each line in visual order so overlapping masks blend in the same
+  order as on the host. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.
   For single-line fields mixing unmarked Hebrew and ASCII letters, the guest
   reorders the caret cells by run, even when the scripts touch. A field with

@@ -17,20 +17,26 @@ pub(super) fn mixed(text: &str) -> bool {
     latin && hebrew
 }
 
-// Only the first space needs to look ahead. A gap between unlike scripts
-// follows the paragraph; a gap within a run keeps that run's direction.
-pub(super) fn directions(text: &str, base: bool) -> impl FnMut(usize) -> bool + '_ {
+// For Hebrew, Latin and decimal digits, a number after Hebrew belongs to
+// the RTL run but reads left to right (level 2). Spaces see that number as
+// right-facing context, not as a change of the last strong letter.
+pub(super) fn levels(text: &str, base: bool) -> impl FnMut(usize) -> u8 + '_ {
     let bytes = text.as_bytes();
+    let mut strong = base;
     let mut right = base;
     move |at| {
-        if bytes[at] != b' ' {
-            right = !bytes[at].is_ascii();
-        } else if right != base && at > 0 && bytes[at - 1] != b' ' {
-            // A gap separates two numbers, even when both read left to right.
-            right = bytes[at - 1].is_ascii_digit()
-                || bytes[at..].iter().find(|&&b| b != b' ').map_or(base, |b| !b.is_ascii());
+        let byte = bytes[at];
+        if byte == b' ' {
+            if right != base && at > 0 && bytes[at - 1] != b' ' {
+                let next = bytes[at..].iter().find(|&&b| b != b' ');
+                right = next.map_or(base, |b| if b.is_ascii_digit() { strong } else { !b.is_ascii() });
+            }
+        } else {
+            if !byte.is_ascii_digit() { strong = !byte.is_ascii(); }
+            right = strong;
+            if right && byte.is_ascii_digit() { return 2; }
         }
-        right
+        if right { 1 } else { 2 * u8::from(base) }
     }
 }
 
@@ -43,9 +49,9 @@ fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
 pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], space: f32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
     let text = node.text.as_bytes();
     let base = u8::from(inuit_text::starts_right(node.text));
-    let mut right = directions(node.text, base == 1);
+    let mut level = levels(node.text, base == 1);
     for c in cells.iter_mut() {
-        c.level = if right(c.start) { 1 } else { 2 * base };
+        c.level = level(c.start);
     }
     for run in cells.chunk_by_mut(|a, b| a.level == b.level) {
         if run[0].level != base { run.reverse(); }

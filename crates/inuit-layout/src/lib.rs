@@ -186,19 +186,20 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             suffix = count;
         }
     }
-    // A link can change direction at every letter. Arena growth retains
-    // every previous buffer, so count runs when the whole line is visible.
-    let capacity = if laid.lines == 1 && node.style.line_clamp == 0 && !node.text.is_ascii() {
-        let mut direction = rtl::directions(node.text, rtl);
+    // Arena growth retains every previous buffer. Count runs before wrapping
+    // and allow a split at each line break. Clamped text may hide most runs.
+    let breaks = laid.lines.saturating_sub(1) as usize;
+    let capacity = if node.style.line_clamp == 0 && !node.text.is_ascii() {
+        let mut direction = rtl::levels(node.text, rtl);
         let mut span = 0;
         let mut previous = None;
         node.text.char_indices().filter(|&(at, _)| {
             while node.inline.get(span).is_some_and(|s| s.end <= at) { span += 1; }
             let run = (span, direction(at));
             previous.replace(run) != Some(run)
-        }).count()
+        }).count() + breaks
     } else {
-        node.inline.len() + laid.lines.saturating_sub(1) as usize + usize::from(suffix != 0)
+        node.inline.len() + breaks + usize::from(suffix != 0)
     };
     let mut cells = ScratchVec::<Cell>::with_capacity(scratch, capacity)?;
     let glyphs = scratch.put_slice_mut(laid.glyphs)?;
@@ -209,7 +210,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut chars = node.text.char_indices().peekable();
     let (mut span, mut index, mut left) = (0, 0, 0.);
     let mut triple = triple_at(face, node);
-    let mut right_to_left = rtl::directions(node.text, rtl);
+    let mut level_at = rtl::levels(node.text, rtl);
     while let Some((start, ch)) = chars.next() {
         while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
         // Cached baselines keep the word breaks. Spaces have no ink and
@@ -248,7 +249,8 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             if next != 0 { advance += face.kerning(id, next) * px; }
         }
         let right = left + advance + if end < node.text.len() { spacing } else { 0. };
-        let level = u8::from(if ch == ' ' && below(top) { rtl } else { right_to_left(start) });
+        let mut level = level_at(start);
+        if ch == ' ' && below(top) { level = u8::from(rtl); }
         if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level && last.top == top {
             last.end = end;
             last.right = right;
@@ -276,18 +278,21 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             right: left + (suffix - 1) as f32 * step + advance, level: u8::from(rtl), span: node.inline.len(), glyph_end: glyphs.len() })?;
     }
     let mut ink = glyphs.iter_mut().enumerate().peekable();
-    for run in cells.as_mut_slice().chunk_by_mut(|a, b| a.top == b.top && a.level == b.level) {
-        let Some((first, last)) = run.first().zip(run.last()) else { continue };
-        if empty_last && first.start == node.text.len() { break; }
-        let reverse = first.level == 1;
-        let edge = if rtl { laid.width } else { first.left + last.right };
-        let shift = if rtl { laid.width - last.right - first.left } else { 0. };
-        for cell in run {
-            while let Some((_, glyph)) = ink.next_if(|(i, _)| *i < cell.glyph_end) {
-                glyph.x = if reverse { edge - (glyph.x + face.advance(glyph.glyph) * px) } else { glyph.x + shift };
+    // Mirror each RTL interval as a unit, then keep its level-2 numbers
+    // and Latin runs in reading order, even across a link boundary.
+    for group in cells.as_mut_slice().chunk_by_mut(|a, b| a.top == b.top && (a.level == 0) == (b.level == 0)) {
+        if empty_last && group[0].start == node.text.len() { break; }
+        let edge = if rtl { laid.width } else { group[0].left + group[group.len() - 1].right };
+        for run in group.chunk_by_mut(|a, b| a.level == b.level) {
+            let reverse = run[0].level == 1;
+            let shift = if run[0].level == 2 { edge - run[run.len() - 1].right - run[0].left } else { 0. };
+            for cell in run {
+                while let Some((_, glyph)) = ink.next_if(|(i, _)| *i < cell.glyph_end) {
+                    glyph.x = if reverse { edge - (glyph.x + face.advance(glyph.glyph) * px) } else { glyph.x + shift };
+                }
+                (cell.left, cell.right) = if reverse { (edge - cell.right, edge - cell.left) }
+                    else { (cell.left + shift, cell.right + shift) };
             }
-            (cell.left, cell.right) = if reverse { (edge - cell.right, edge - cell.left) }
-                else { (cell.left + shift, cell.right + shift) };
         }
     }
     laid.glyphs = glyphs;
@@ -1361,8 +1366,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     && (!node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 Some(face) if (focused || non_ascii)
-                    && (node.text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת'))
-                        || (non_ascii && node.text.chars().all(|c| matches!(c, '0'..='9' | ' ' | 'א'..='ת'))))
+                    && node.text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת') || (non_ascii && c.is_ascii_digit()))
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 _ if !pairs && !node.multiline && !focused
                     && !(non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) => visual,

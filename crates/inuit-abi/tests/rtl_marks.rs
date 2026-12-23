@@ -5,24 +5,29 @@ use inuit_text::{Face, SingleFace, layout_styled};
 #[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn mixed_inline_labels_keep_span_colours_in_both_directions() {
+    let labels = ["AV אב", "אב AV", "A א B", "אבגד", "אב גד", "אבגד אבגד", "fi אב five", "א five", "אב five", "אב fly",
+        "אב five  גד", "fi אב  five", "five", "Plain text", "AVA", "1234567", "Item-04", "1.2.3", "A, B, C",
+        "אב 12", "12 אב", "אב12גד", "אב 12 34", "אב 12  34", " 12 אב ", "A 1 אב", "אב 1 A", "A אב 1", "אב A 1",
+        "אב 1 five", "A אב 12 גד", "אב A 12 גד"];
     for spacing in [0, 2] {
-        check_inline_labels(spacing, None);
-        check_inline_labels(spacing, Some((30, 0)));
-        check_inline_labels(spacing, Some((30, 1)));
-        check_inline_labels(spacing, Some((18, 2)));
-        check_inline_labels(spacing, Some((12, 1)));
+        for clamp in [None, Some((30, 0)), Some((30, 1)), Some((18, 2)), Some((12, 1))] {
+            check_inline_labels(&labels, 12, 14, spacing, clamp);
+        }
     }
+    check_inline_labels(&["Space 123 אבג English דהו 45", "אבג 123 Space דהו 45 English"], 15, 20, 0, Some((112, 0)));
+    check_inline_labels(&["אב1A", "אבA", "א1fi"], 15, 20, 0, Some((112, 0)));
+    check_inline_labels(&["אב1A2גד3B"], 15, 20, 0, Some((40, 0)));
 }
 
-fn check_inline_labels(spacing: u8, clamp: Option<(u32, u32)>) {
+fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<(u32, u32)>) {
     use inuit_abi::{OK, RenderCache, RenderReport, RenderRequest, inuit_render, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let font = std::fs::read(path).unwrap();
     let mut host = inuit::Host::new(font.clone(), 0).unwrap();
-    let mut style = serde_json::json!({"id":"route","fontSize":12,"letterSpacing":spacing});
+    let mut style = serde_json::json!({"id":"route","fontSize":size,"letterSpacing":spacing});
     if let Some((width, lines)) = clamp {
         style["width"] = width.into();
-        style["lineHeight"] = 14.into();
+        style["lineHeight"] = height.into();
         if lines > 0 { style["lineClamp"] = lines.into(); }
     }
     let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":style,"parts":[
@@ -41,9 +46,7 @@ fn check_inline_labels(spacing: u8, clamp: Option<(u32, u32)>) {
         Some(inuit::software(&host.frame(label.as_bytes(), b"{}", 300., 100., 1.).unwrap()))
     } else { None };
     let focus = ["", "one", "two", "", ""];
-    for text in ["AV אב", "אב AV", "A א B", "אבגד", "אב גד", "אבגד אבגד", "fi אב five", "א five", "אב five", "אב fly",
-        "אב five  גד", "fi אב  five", "five", "Plain text", "AVA", "1234567", "Item-04", "1.2.3", "A, B, C",
-        "אב 12", "12 אב", "אב12גד", "אב 12 34", "אב 12  34", " 12 אב "] {
+    for text in labels {
         for (at, step) in text.char_indices().skip(1).flat_map(|(at, _)| (0..focus.len()).map(move |step| (at, step))) {
             let key = focus[step];
             let (a, b) = text.split_at(at);

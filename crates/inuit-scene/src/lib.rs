@@ -417,6 +417,24 @@ fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool
     })
 }
 
+// Plain glyphs stay in source order for cache replay. Paint each RTL group
+// in visual order so overlapping masks blend like the shaped host. Embedded
+// numbers and Latin runs move as units, including across colour boundaries.
+fn visual_glyphs(cells: &[inuit_text::Cell]) -> impl Iterator<Item = usize> + '_ {
+    let mut end = 0;
+    cells.chunk_by(|a, b| a.top == b.top && (a.level == 0) == (b.level == 0)).flat_map(move |group| {
+        let start = end;
+        end = group[group.len() - 1].glyph_end;
+        let mut remaining = group.len();
+        group.chunk_by(|a, b| a.level == b.level).rev().flat_map(move |run| {
+            remaining -= run.len();
+            let left = if remaining == 0 { start } else { group[remaining - 1].glyph_end };
+            let right = run[run.len() - 1].glyph_end;
+            (left..right).map(move |i| if run[0].level == 1 { left + (right - i - 1) } else { i })
+        })
+    })
+}
+
 fn link_lines(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32) -> impl Iterator<Item = DrawRecord> {
     let (x, y) = laid.text_origin;
     let cells = if node.inline.iter().any(|s| s.focused) { laid.cells() } else { &[] };
@@ -936,22 +954,14 @@ fn emit<'a, const VIEWPORT: bool>(
             // Without composition or cells, match each placed glyph to its source byte.
             let mut plain = node.text.char_indices().filter(|&(_, ch)| inuit_text::plain_ink(ch));
             let mut spans = node.inline.iter().peekable();
-            let mut reversed = 0..0;
+            let mut visual = visual_glyphs(laid.plain_cells);
             for (index, mut glyph) in text.glyphs.iter().enumerate() {
                 while cells.peek().is_some_and(|c| c.glyph_end <= index) { cells.next(); }
                 let (size, weight, family, axes, ink) = if laid.plain_cells.is_empty() && let Some(s) = cells.peek().and_then(|c| node.inline.get(c.span)) {
                     (s.font_size, s.font_weight, s.family, s.axes, s.color)
                 } else {
                     let mut ink = style.color;
-                    // Guest glyphs stay in source order for replay. Paint RTL runs
-                    // left to right like the host where coloured masks overlap.
-                    if !laid.plain_cells.is_empty() && let Some(first) = cells.peek().filter(|c| c.level == 1) {
-                        if index >= reversed.end {
-                            let top = first.top;
-                            let end = cells.clone().take_while(|c| c.level == 1 && c.top == top).last().unwrap().glyph_end;
-                            reversed = index..end;
-                        }
-                        let source = reversed.start + (reversed.end - index - 1);
+                    if !node.inline.is_empty() && let Some(source) = visual.next() && source != index {
                         glyph = &text.glyphs[source];
                         let cell = laid.plain_cells.partition_point(|c| c.glyph_end <= source);
                         if let Some(s) = node.inline.get(laid.plain_cells[cell].span) { ink = s.color; }

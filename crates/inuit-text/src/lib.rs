@@ -942,7 +942,7 @@ fn plain_spans<'a>(
 ) -> Result<TextLayout<'a>, Full> {
     let rtl_inline = !spans.is_empty() && starts_right(text);
     let rtl_pairs = rtl_inline && (text.contains("ff") || text.contains("fi") || text.contains("fl"))
-        && text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת'));
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | 'א'..='ת'));
     // The host shapes each span before wrapping, even when separate letters
     // would fit on one line and the ligature needs another.
     let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, !rtl_inline || rtl_pairs, scratch)?;
