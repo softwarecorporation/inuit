@@ -1,6 +1,5 @@
-//! The binding of `inaug/data/json.in`, the strings of the reader for JSON. The
-//! library also holds the functions of `inaug/data/scratch.in`, which that file
-//! imports, and the binding of the arena gives them.
+//! The JSON string reader shares one library with [`crate::list`] and
+//! [`crate::arena`].
 
 /// Reads one string of JSON from the byte at `at` of the `len` bytes at
 /// `source`, into an arena that [`crate::arena`] gives.

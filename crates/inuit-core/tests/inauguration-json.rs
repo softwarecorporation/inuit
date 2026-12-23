@@ -36,7 +36,7 @@ fn strings_of_json_in_inauguration_match_rust() {
         return;
     };
     let Some(scratch) = inuit_inaug::arena() else {
-        panic!("inaug/data/json.in imports inaug/data/scratch.in, so its library gives the arena.");
+        panic!("The JSON library must also provide the scratch arena.");
     };
 
     let pattern = u64::from(FILL) * 0x0101_0101_0101_0101;

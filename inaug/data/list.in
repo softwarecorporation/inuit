@@ -1,3 +1,5 @@
+import "./scratch.in";
+
 // The list that grows in an arena, written in Inauguration.
 //
 // This is `ScratchVec` of crates/inuit-core/src/scratch.rs, written again in
@@ -12,11 +14,6 @@
 // - `list[3]` is the size of one item in bytes;
 // - `list[4]` is the alignment of one item.
 //
-// The arena is the three words that `inaug/data/scratch.in` describes. This file
-// takes bytes from the arena with a function of its own and does not import that
-// file: two libraries cannot both hold the functions of one file, because the
-// tests link them into one program.
-//
 // Each function returns 0 when it has done its work. It returns 3 when the
 // arena has not the room, with the size it needed through `needed`, as `Full`
 // gives it in the Rust. A size that does not fit a word needs the largest size
@@ -24,44 +21,6 @@
 // the same bytes as it does after the Rust.
 //
 // Every argument and every result is a 64-bit integer.
-
-// Takes `len` bytes aligned to `align` from the arena, as `Scratch::alloc` does
-// in the Rust. An `align` that is not a power of two, zero included, is refused
-// with the largest size there is written through `needed`. Returns the address
-// of the block, or 0 when the arena has not the room.
-fn list-room(arena: Int, len: Int, align: Int, needed: Int) -> Int {
-  if align == 0 {
-    needed[0] = 0 - 1;
-    return 0;
-  }
-  if (align & (align - 1)) != 0 {
-    needed[0] = 0 - 1;
-    return 0;
-  }
-  let next = arena[2];
-  let skip = (0 - next) & (align - 1);
-  // Check the space before adding the length to the address. A Rust
-  // length with its top bit set cannot fit in any slice.
-  let room = arena[1] - next;
-  if len >= 0 {
-    if len <= room - skip {
-      let start = next + skip;
-      arena[2] = start + len;
-      return start;
-    }
-  }
-  // Used and skip each fit in 63 bits, so only the last addition can
-  // wrap. Flip the top bit to compare unsigned sizes as signed Ints.
-  let offset = next - arena[0] + skip;
-  let total = offset + len;
-  let high = 1 << 63;
-  if (total ^ high) < (offset ^ high) {
-    needed[0] = 0 - 1;
-  } else {
-    needed[0] = total;
-  }
-  return 0;
-}
 
 // True when `count` times `size` does not fit in a word of 64 bits without a
 // sign. Both are split into halves of 32 bits, which a word with a sign can
@@ -105,7 +64,7 @@ fn inuit-list-open(arena: Int, list: Int, count: Int, size: Int, align: Int, nee
     needed[0] = 0 - 1;
     return 3;
   }
-  let block = list-room(arena, count * size, align, needed);
+  let block = inuit-scratch-alloc(arena, count * size, align, needed);
   if block == 0 {
     return 3;
   }
@@ -136,7 +95,7 @@ fn inuit-list-push(arena: Int, list: Int, value: Int, needed: Int) -> Int {
       return 3;
     }
     let bytes = double * size;
-    let next = list-room(arena, bytes, list[4], needed);
+    let next = inuit-scratch-alloc(arena, bytes, list[4], needed);
     if next == 0 {
       return 3;
     }

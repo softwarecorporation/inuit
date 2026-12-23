@@ -445,8 +445,8 @@ It uses the harness under
 [The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
 reads a case of this piece in its kind 7: the document, the bytes of the
 arena before the call, the blocks to take first, and what the Rust gave. The
-guest's object holds the functions of the arena too, because `json.in` imports
-`scratch.in`, and the harness sets the arena up with them. One case in sixteen
+guest's object includes the arena through `json.in` → `list.in` → `scratch.in`.
+The harness uses those functions to set up the arena. One case in sixteen
 is read, which keeps the file of cases small: 81,231 cases, with no difference
 in the code, in the place of the string, in the byte the result names, in the
 bytes handed out or in any byte of the arena.
@@ -763,6 +763,12 @@ Each returns 3 when the arena has not the room, with the size it needed through
 the largest size there is. A list that was not opened has nothing written to its
 words, and a push that failed leaves the list as it was.
 
+Escaped JSON strings and typed lists share `inuit-scratch-alloc` in one
+library. Each caller copies its own bytes after allocation succeeds. In a
+QEMU comparison against `7cdeddd`, moving the copy into a shared growth
+function increased the stack touched by a growing list push from 640 to
+848 bytes. Sharing only the allocator avoids that extra call.
+
 When the block is full, the list takes a block twice the size from the arena,
 one item for an empty list, and copies its items into it. The old block stays
 used. So the arena holds the same bytes as after the Rust, and the block of the
@@ -812,7 +818,7 @@ It uses the harness under
 reads a case of this piece in its kind 12: the step, the item pushed, the arena
 and what must hold afterwards. The harness sets the three words of the arena up
 itself over a block aligned to 64 bytes. All 48,425 steps run with no
-difference. The object has no data and no relocation.
+difference.
 
 ```sh
 cargo test -p inuit-core --test inauguration-list -j 2 -- --nocapture

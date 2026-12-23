@@ -1,8 +1,8 @@
 //! Compare the freestanding x86_64 object of `inaug/data/json.in` with the Rust
 //! over the cases that the Mac test reads too.
 //!
-//! `inaug/data/json.in` imports `inaug/data/scratch.in`, so the compiler writes the
-//! functions of both files into one library. The harness sets up an arena with
+//! The JSON library includes list growth and scratch allocation through
+//! `json.in` → `list.in` → `scratch.in`. The harness sets up an arena with
 //! `inuit-scratch-start` and `inuit-scratch-alloc`, takes in it the blocks the
 //! Rust took before the string, and calls `inuit-json-string` with the same
 //! document, at the same byte and over the same bytes of arena. What it

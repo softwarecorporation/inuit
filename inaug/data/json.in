@@ -1,4 +1,4 @@
-import "./scratch.in";
+import "./list.in";
 extern c fn inuit_valid_utf8(text: Int, len: Int) -> Int;
 extern c fn memcpy(out: Int, text: Int, len: Int) -> Int;
 
@@ -6,9 +6,7 @@ extern c fn memcpy(out: Int, text: Int, len: Int) -> Int;
 //
 // This is `Reader::string` and `hex4` of crates/inuit-core/src/json.rs, written
 // again in Inauguration so that Rust can call them through C and compare every
-// result. A string with escapes is written to an arena, so this file imports
-// inaug/data/scratch.in: the compiler puts the functions of both files into one
-// library.
+// result. Escaped strings grow as byte lists in the caller's arena.
 //
 // A string is read from the byte at `at` of the source. A string with no escape
 // is borrowed from the source. A string with an escape is written to the arena
