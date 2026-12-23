@@ -1,56 +1,55 @@
-// The caller lends each child's main size, minimum and shrink factor as f32 bits.
-// Widen both operands before multiplying so large finite weights stay finite.
-fn shrink-wide(value: f32) -> Float {
-  let wide: Float = value;
-  return wide;
-}
+// Widen weights and totals, but round each change in size to f32.
 
 // Growth uses the factor alone. Freeze capped children before giving the
 // others their final shares, so a small weight survives a large sibling.
 fn inuit-layout-grow(children: Int, count: Int, spare-bits: Int, out: Int) -> Int {
   let spare = f32_from_bits(spare-bits);
   let zero = f64_from_bits(0);
-  while spare > 0.0 {
-    let total = zero;
-    let i = 0;
-    while i < count {
-      let factor = children[i * 3 + 2];
-      total = total + shrink-wide(f32_from_bits(factor));
-      i = i + 1;
-    }
-    if total == zero {
-      out[0] = spare.to_bits();
-      return 1;
-    }
-    let fraction = shrink-wide(spare) / total;
+  let end = count * 3;
+  let total = zero;
+  let at = 2;
+  while at < end {
+    let bits = children[at];
+    let factor: Float = f32_from_bits(bits);
+    total = total + factor;
+    at = at + 3;
+  }
+  while spare > 0.0 && total != zero {
+    let remaining: Float = spare;
+    let fraction = remaining / total;
     let frozen = 0;
-    i = 0;
-    while i < count {
-      let at = i * 3;
+    total = zero;
+    at = 0;
+    while at < end {
       let factor-bits = children[at + 2];
-      let factor = f32_from_bits(factor-bits);
-      if factor > 0.0 {
+      let factor: Float = f32_from_bits(factor-bits);
+      if factor > zero {
         let main = children[at];
         let cap = children[at + 1];
         let room = f32_from_bits(cap) - f32_from_bits(main);
-        if fraction * shrink-wide(factor) >= shrink-wide(room) {
+        let available: Float = room;
+        if fraction * factor >= available {
           spare = spare - room;
           children[at] = cap;
           children[at + 2] = 0;
+          factor = zero;
           frozen = 1;
         }
       }
-      i = i + 1;
+      // Sum survivors in source order. Subtracting a large frozen weight
+      // from the old total can erase the small weights that remain.
+      total = total + factor;
+      at = at + 3;
     }
     if frozen == 0 {
-      i = 0;
-      while i < count {
-        let at = i * 3;
+      at = 0;
+      while at < end {
         let main = children[at];
-        let factor = children[at + 2];
-        let extra: f32 = fraction * shrink-wide(f32_from_bits(factor));
+        let bits = children[at + 2];
+        let factor: Float = f32_from_bits(bits);
+        let extra: f32 = fraction * factor;
         children[at] = (f32_from_bits(main) + extra).to_bits();
-        i = i + 1;
+        at = at + 3;
       }
       spare = 0.0;
     }
@@ -81,7 +80,8 @@ fn inuit-layout-shrink(children: Int, count: Int, deficit-bits: Int, out: Int) -
       out[0] = deficit.to_bits();
       done = 1;
     } else {
-      let fraction = shrink-wide(deficit) / total;
+      let remaining: Float = deficit;
+      let fraction = remaining / total;
       let frozen = 0;
       let i = 0;
       while i < count {

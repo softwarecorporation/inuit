@@ -2258,9 +2258,13 @@ fall back to Rust if the triples do not fit.
 
 `inuit-layout-grow` takes the same triples with a maximum instead of a
 minimum. It divides spare room by grow factor alone, freezes children that
-reach their caps and recalculates the shares. The [host](../../crates/inuit-layout/tests/inauguration-shrink.rs)
+reach their caps and recalculates the shares. During each freeze pass it
+sums the remaining factors in child order for the next round. This saves
+a separate scan and keeps small factors that would disappear if the
+renderer subtracted a large factor from the rounded total.
+The [host](../../crates/inuit-layout/tests/inauguration-shrink.rs)
 and [guest](../../crates/inuit-abi/tests/inauguration-shrink-guest.rs) compare
-all three words and the unused room against Rust for the same 2,652 cases.
+all three words and the unused room against Rust for the same 2,653 cases.
 These include subnormal factors, several rounds of freezing and a negative
 rounding remainder.
 

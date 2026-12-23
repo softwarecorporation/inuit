@@ -47,6 +47,9 @@ pub fn for_each(mut visit: impl FnMut(Case)) -> usize {
     for left in [32.0, 105.0, 110.0] {
         give(vec![[100.0, 105.0, 1.0], [12.0, 12.0, 0.0], [60.0, 80.0, 2.0], [80.0, 160.0, 0.5]], left);
     }
+    // Subtracting the capped factor from the rounded total would lose both
+    // siblings. They must still split the remaining 12 points as 3 and 9.
+    give(vec![[0., 20., 1.], [0., 4., f32::MAX], [0., 20., 3.]], 16.);
     // Every child freezes, but f32 subtraction leaves a negative remainder.
     give(vec![[0.0, 0.1, 0.1], [0.0, 0.3, 0.3], [0.0, 0.2, 0.2]], 0.6);
     let factors = [0.0, f32::from_bits(1), f32::MIN_POSITIVE, 1.0, f32::MAX];
