@@ -327,10 +327,14 @@ fn decimal-small(number: Int) -> Int {
   if number == 0 {
     return 0;
   }
-  // How many bits the number takes, and its 23 bits below the leading one.
-  let bits = 0;
+  // Skip whole nibbles, then locate the leading one in the last nibble.
+  let bits = 1;
   let top = number;
-  while top != 0 {
+  while top >= 16 {
+    top = top >> 4;
+    bits = bits + 4;
+  }
+  while top >= 2 {
     top = top >> 1;
     bits = bits + 1;
   }

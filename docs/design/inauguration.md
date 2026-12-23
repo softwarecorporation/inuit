@@ -1264,21 +1264,18 @@ Rust by
 It builds with the compiler installed on this Mac and a guest can run it. The
 class names stay in the Rust until they move.
 
-**A decimal with few digits is read in numbers of 32 bits.** `decimal-quick`
-reads an optional sign, digits with at most one point and at least one digit,
-and nothing else, when the digits name a whole number below 2^24 and at most
-ten of them follow the point. The value is that whole number divided by a power
-of ten up to 10^10, and each of the two is exact in a number of 32 bits. So the
-one division rounds it to the nearest as the Rust does, and halfway to the one
-whose last bit is 0. Any other text, as one with an exponent or with `inf`,
-gives -1 from the quick reader and goes the whole road below, which is written
-with whole numbers alone and rounds a number of many digits exactly. On this
-Mac the quick reader takes 14 ns for `3`, where the whole road takes from 160
-to 230 ns. In the code of the guest, under Rosetta, it takes 39 ns where the
-whole road takes 450 ns. The comparison found one fault in the first writing of
-the quick reader: it let the whole number grow to 16777218, which a number of 32
-bits does not hold exactly, and `16777218` came back as 16777216. The number
-must now stay below 2^24.
+**Short decimals need at most one rounding step.** `decimal-quick` accepts an
+optional sign, at least one digit and at most one decimal point. It leaves
+exponents, special values, more than ten fractional digits and a combined
+integer of 2^24 or more to the full reader. Above 2^24, `f32` skips some
+integers: it can represent 16,777,218 exactly but not 16,777,217.
+
+For `-1.25`, the reader constructs the `f32` bits of 125, divides by 100 and
+sets the sign bit. Both operands are exact, even for a divisor of 10^10. Only
+the division can round, with ties going to the even significand. Applying the
+sign last preserves negative zero. `decimal-small` skips four bits at a time
+to find the leading one. This avoids a software integer-to-float conversion
+in the freestanding guest.
 
 `inuit-decimal-read` takes a text as a pointer and a length and `room` words of
 eight bytes at `work`. It gives the 32 bits of the number, or -1 when the Rust
