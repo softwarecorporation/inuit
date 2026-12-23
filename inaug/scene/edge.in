@@ -23,44 +23,6 @@ import "./math.in";
 // rectangle, and the radius of the top left, the top right, the bottom right
 // and the bottom left corner. Nothing is allocated and nothing is written.
 
-// True when the number is not a number.
-fn edge-is-nan(value: f32) -> Int {
-  if (value.to_bits() & 2147483647) > 2139095040 {
-    return 1;
-  }
-  return 0;
-}
-
-// The larger of two numbers, as `max` gives it in the Rust: the other one
-// when the first is not a number. For two equal numbers the Rust does not say
-// which of the two it gives.
-fn edge-larger(first: f32, second: f32) -> f32 {
-  if edge-is-nan(first) == 1 {
-    return second;
-  }
-  if edge-is-nan(second) == 1 {
-    return first;
-  }
-  if first > second {
-    return first;
-  }
-  return second;
-}
-
-// The smaller of two numbers, as `min` gives it in the Rust.
-fn edge-smaller(first: f32, second: f32) -> f32 {
-  if edge-is-nan(first) == 1 {
-    return second;
-  }
-  if edge-is-nan(second) == 1 {
-    return first;
-  }
-  if first > second {
-    return second;
-  }
-  return first;
-}
-
 // The number whose 32 bits are the low half of a word of 64 bits, as a
 // rectangle and the radii of its corners come: one number in each word.
 fn edge-number(word: Int) -> f32 {
@@ -98,21 +60,17 @@ fn inuit-edge-distance(px: f32, py: f32, rect: Int, radii: Int) -> f32 {
   }
   // A corner is rounded no more than half the rectangle allows, and not below
   // zero.
-  let limited = edge-smaller(radius, half-width);
-  let limited = edge-smaller(limited, half-height);
-  let radius = edge-larger(limited, 0.0);
+  let radius = radius.min(half-width).min(half-height).max(0.0);
   // How far the point lies outside the rectangle shrunk by that radius, along
   // each axis.
   let from-middle-x = px - middle-x;
   let from-middle-y = py - middle-y;
   let across = edge-absolute(from-middle-x) - (half-width - radius);
   let down = edge-absolute(from-middle-y) - (half-height - radius);
-  let across-out = edge-larger(across, 0.0);
-  let down-out = edge-larger(down, 0.0);
+  let across-out = across.max(0.0);
+  let down-out = down.max(0.0);
   let outside = inuit-math-sqrt(across-out * across-out + down-out * down-out);
-  // Inside the shrunk rectangle the distance is the smaller of the two, and
-  // never above zero.
-  let inside = edge-smaller(edge-larger(across, down), 0.0);
+  let inside = across.max(down).min(0.0);
   return outside + inside - radius;
 }
 

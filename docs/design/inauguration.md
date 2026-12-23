@@ -1701,8 +1701,8 @@ cover reordered, replaced and nested rows.
 
 ### Viewport visibility
 
-[`viewport.in`](../../inaug/scene/viewport.in) imports `edge.in` for its float helpers
-and, through it, `math.in` for rectangle intersection. The scene uses the same
+[`viewport.in`](../../inaug/scene/viewport.in) imports `edge.in` to read each
+packed `f32` and, through it, `math.in` for rectangle intersection. The scene uses the same
 tests when reserving records and when drawing. `inuit-scene-offscreen` expands
 the viewport for focus, overhang and shadow. `inuit-scene-visible` intersects
 an exact clip or a box expanded for its effects. `inuit-scene-outside` checks
@@ -1890,17 +1890,31 @@ Rust, built for x86_64 and run under Rosetta, gives `0xffc00000`, which is
 also what the code of the guest gives. So the harness accepts a NaN where the
 Rust gives one, and every other word must be the same.
 
-**What the compiler does with a number of 32 bits.** The results are right,
-and each costs much more than it should. In the library for this Mac,
-`inuit-edge-distance` is 1,819 instructions, and 18 of them compute with
-numbers: 7 differences, 4 products, 4 sums and 3 comparisons. Every number is
-kept as the 64 bits of a larger number in a register of whole numbers. Each
-sum, difference and product is made in that larger number and rounded to 32
-bits again, with two conversions. Every value is written to the stack and read
-back between two lines of the file, and a constant such as 0.5 is rebuilt with
-four instructions each time it is used.
+**Typed bounds.** The edge and viewport now use `f32.min` and `f32.max`
+instead of testing NaN bits and branching in two comparison helpers. In the
+M5 Pro viewport object, `otool -tvV` showed 9 direct calls in the distance
+function instead of 16. `size` reported 65,292 bytes of text instead of
+69,100. The flat x86_64 guest grew from 1,837,784 to 1,840,312 bytes. The
+rounded clip, Geist and winding fixtures kept the same scratch and stack
+use and matched all 230,400 pixels on the host, flat image and QEMU.
 
-**What it costs.** In a release build on this Mac, while it was shared with
+Against `7b06d97`, median CPU time for `inuit::software` with `Way::Numbers`
+fell from 5.295 ms (4.931–5.456) to 3.592 ms (3.287–3.899). This is the
+optional typed painter, not a speedup for the default Rust painter. Build
+in release with `in 0.9.322` and `rust-way`, prepare the 253-record companion
+frame once using Geist Regular at 390 × 844 points and 2×, then alternate
+which binary runs first for eight pairs. Each process takes the median of
+20 paints after three warmups, checking every buffer against `Way::Rust`
+outside the timer. The Mac was shared with other builds.
+
+**Earlier compiler measurements.** Before the typed bounds change, the Mac
+library used 1,819 instructions for `inuit-edge-distance`. Only 18 performed
+arithmetic or comparisons: 7 differences, 4 products, 4 sums and 3 comparisons.
+The compiler widened each operand, rounded the result back to 32 bits and
+spilled values to the stack between lines. It rebuilt constants such as 0.5
+with four instructions per use.
+
+**Earlier frame costs.** In a release build on this Mac, while it was shared with
 other work, the software path of the previous companion fixture, 780 by 1688
 pixels with 253 records, took 769 µs at its shortest and 1,441 µs at its median
 through the Rust over 40 frames. Through Inauguration in whole numbers it took
@@ -2771,9 +2785,8 @@ In the order in which each blocks the work:
    Rust gives, but the compiler at `60f62d6d` keeps every number as 64 bits in
    a register of whole numbers, computes each operation in a larger number and
    rounds it back, and passes every value through the stack between two lines.
-   So `inuit-edge-distance` is 1,819 instructions for 18 operations on
-   numbers, one distance costs about 350 ns where the Rust takes 1.3 ns, and a
-   frame painted through it takes seven times longer than through the Rust.
+   The original distance function took about 350 ns against 1.3 ns in Rust.
+   Typed bounds reduced the work, but did not eliminate the conversions.
    Until a number of 32 bits stays in a register of floats between two
    operations, the painter of a desktop draws through the Rust, as [The edge of
    a rounded rectangle in numbers of 32 bits](#the-edge-of-a-rounded-rectangle-in-numbers-of-32-bits)
