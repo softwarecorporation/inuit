@@ -10,19 +10,10 @@
 //! hidden draw, so every record is compared.
 //!
 //! The cases are those of `inauguration-hidden.rs` in `inuit-scene`, which
-//! calls the library on this Mac: lists shaped like a screen, where a later
+//! calls the host library: lists shaped like a screen, where a later
 //! record often hides an earlier one, and lists with numbers from anywhere.
-//! One case in four of those drawn from the seed is read. Without the compiler
-//! `in`, without `clang` or without an x86_64 runtime the test prints one line
-//! and passes.
-//!
-//! The file needs a compiler that has the type `f32`, which the release
-//! `0.9.322` of Inauguration has not. When the compiler the test finds cannot read a number
-//! of that type, the test prints one line and passes. Any other failure of the
-//! compile fails the test.
-//!
-//! The object uses the vector registers, which Space's guest has none of. So
-//! this shows what the compiler writes, and not something a guest can run today.
+//! The guest harness runs one in four cases, linking the same freestanding
+//! memory routines as the payload. Set `INUIT_GUEST_REQUIRED=1` to reject skips.
 
 /// The cases of the Mac test `inauguration-hidden.rs` in `inuit-scene`. A guest
 /// test reads the same cases, so the two cannot drift apart.

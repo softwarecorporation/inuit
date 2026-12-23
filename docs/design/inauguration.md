@@ -1081,15 +1081,11 @@ Rust by
 [`inauguration-hidden.rs`](../../crates/inuit-scene/tests/inauguration-hidden.rs).
 The Rust stays where it is and Inuit still uses it.
 
-This is the first piece outside `inuit-core` and `inuit-abi`, and the first that
-works on a structure of the Rust. A record is 64 bytes, as
-[`DrawRecord`](../../crates/inuit-scene/src/lib.rs) says: sixteen words of 32
-bits and no pointer. The function reads and writes one word at a time, so it
-needs to know only where each word lies in a record, and not how the Rust lays
-out its types. It compares numbers of 32 bits, so it needs the compiler that has
-the type `f32`, and it passes on this Mac alone, as [the arithmetic of
-rectangles](#the-arithmetic-of-rectangles-and-of-rounding-moved-too-on-a-newer-compiler)
-does.
+A [`DrawRecord`](../../crates/inuit-scene/src/lib.rs) is 64 bytes: sixteen
+32-bit words and no pointers. Inauguration reads fields at four-byte alignment.
+It calls `memcpy` only when the destination is at least one whole record before
+the source. Records already in place need no copy, even when their hidden bit
+must be cleared.
 
 `inuit-scene-hidden` takes `count` records at `records` and `runs` words of eight
 bytes at `starts`. Each word is the place where a run of records begins: the
@@ -1114,7 +1110,7 @@ some of them empty.
 
 The test compares 162,000 lists with 752,277 records. How many records are
 left, every word of every record and every start are the same as the Rust gives.
-In 35,804 of the lists a draw was hidden. Without the library the test prints
+In 35,700 of the lists a draw was hidden. Without the library the test prints
 one line and passes.
 
 The comparison found no fault in the port, and two in its own first test. The
@@ -1135,9 +1131,14 @@ run with no difference. With the clip of a cover left out of the port, 2,806 of
 them differ. When the compiler the test finds cannot read the type `f32`, it
 prints one line and passes.
 
-This object uses the vector registers, which Space's guest has none of. So this
-comparison shows what the compiler writes, and not something a guest can run
-today.
+The guest harness resolves `memcpy` from the freestanding runtime. The default
+renderer still uses Rust. On the Mac, copying 513 records and their run starts
+and removing the first draw took 32.88 µs (32.19–34.99) with the word loop,
+28.82 µs (26.18–29.79) with `memcpy`, and 2.18 µs (2.02–2.34) with Rust in the
+second build. These are medians and ranges of nine alternating runs of 5,000
+calls, not frame times. The fixture uses 512 translucent rectangles spaced
+eight pixels apart and one opaque cover. Moving the cover past the last draw
+left the no-removal ranges overlapping.
 
 ```sh
 cargo test -p inuit-scene --test inauguration-hidden -j 2 -- --nocapture

@@ -105,15 +105,7 @@ fn hidden-solid(record: Int) -> Int {
   return 0;
 }
 
-// Copies a record of sixteen words from `from` to `to`.
-fn hidden-copy(to: Int, from: Int) -> Int {
-  let word = 0;
-  while word < 64 {
-    store32(to + word, load32(from + word));
-    word = word + 4;
-  }
-  return 0;
-}
+extern c fn memcpy(to: Int, from: Int, len: Int) -> Int;
 
 // Takes out of the `count` records at `records` the ones that a later record
 // hides, and rewrites the `runs` words at `starts` to the records that are
@@ -190,8 +182,10 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
         let at = records + 64 * i;
         let op = hidden-op(at);
         if op != lost-glyph {
-          hidden-copy(records + 64 * kept, at);
-          store32(records + 64 * kept, op & 2147483647);
+          // A moved record goes at least one whole slot to the left.
+          let dest = records + 64 * kept;
+          if kept != i { memcpy(dest, at, 64); }
+          if (op & mark) != 0 { store32(dest, op & 2147483647); }
           kept = kept + 1;
         }
         i = i + 1;

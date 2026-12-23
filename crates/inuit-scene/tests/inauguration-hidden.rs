@@ -2,9 +2,7 @@
 //! Rust does it and as Inauguration does it.
 //!
 //! `inaug/scene/hidden.in` holds `compact` of `inuit_scene` written in Inauguration.
-//! That file needs a compiler that has the type `f32`; the release `0.9.322`
-//! of Inauguration builds nothing of `inaug/`. When a compiler with the type has built its library for
-//! this machine, the library is linked here and is called through C on the
+//! When the host library is linked, this test calls it through C on the
 //! same records as the Rust function, over the cases of `common/hidden.rs`:
 //! lists of up to forty records whose rectangles lie on a grid, where one often
 //! hides another, and lists with the numbers at the edges of what a solid
@@ -12,8 +10,7 @@
 //! and every start must be the same. Without the library the test prints one
 //! line and passes.
 //!
-//! This runs on this Mac alone. The object the compiler writes for the guest
-//! uses vector registers, which Space's guest has none of.
+//! `inauguration-hidden-guest.rs` checks the freestanding object separately.
 
 #[path = "common/hidden.rs"]
 mod hidden;
@@ -60,7 +57,7 @@ fn first_different(left: &[DrawRecord], right: &[DrawRecord]) -> Option<String> 
 #[test]
 fn hidden_draws_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::hidden() else {
-        println!("inauguration: the library of inaug/scene/hidden.in is not linked into this test, so nothing was compared. It needs a compiler of the generation that has the type f32; the release 0.9.322 builds nothing of inaug/.");
+        println!("inauguration: the library of inaug/scene/hidden.in is not linked into this test, so nothing was compared.");
         return;
     };
     let mut drawn = 0;
