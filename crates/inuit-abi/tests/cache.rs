@@ -630,19 +630,33 @@ fn changing_the_first_glyph_in_a_size_bucket_updates_later_masks() {
 #[test]
 fn inline_weight_edits_remeasure_and_reuse_each_variable_mask() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
     let mut scratch = vec![0; 1 << 20];
     let mut bytes = vec![0; font.len() + 64 * 1024];
     let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
     let mut pixels = vec![0; 240 * 64 * 4];
     let mut fresh = vec![0; pixels.len()];
     let mut report = RenderReport::default();
-    // Colour keeps the boundary fixed even when both runs have the same weight.
-    for (weight, color, masks, measure) in [
-        (400, "#ff0000", 1, true), (700, "#ff0000", 1, true), (700, "#0000ff", 0, false),
-        (400, "#0000ff", 0, true), (700, "#0000ff", 0, true),
+    // Colour keeps the boundary fixed even when both runs have the same weight and width.
+    for (weight, width, color, masks, measure) in [
+        (400, None, "#ff0000", 1, true),
+        (700, None, "#ff0000", 1, true),
+        (700, None, "#0000ff", 0, false),
+        (400, None, "#0000ff", 0, true),
+        (700, None, "#0000ff", 0, true),
+        (700, Some(75), "#0000ff", 1, true),
+        (700, None, "#0000ff", 0, true),
+        (700, Some(75), "#0000ff", 0, true),
+        (400, Some(75), "#0000ff", 1, true),
+        (400, Some(75), "#ff0000", 0, false),
+        (400, None, "#ff0000", 0, true),
+        (400, Some(100), "#ff0000", 0, false),
+        (400, Some(75), "#ff0000", 0, true),
     ] {
-        let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{"fontSize":32},"parts":[
-            {"kind":"literal","value":"AAAA","style":{"fontWeight":weight,"foregroundColor":color}},
+        let mut style = serde_json::json!({"fontWeight":weight,"foregroundColor":color});
+        if let Some(width) = width { style["fontWidth"] = width.into(); }
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{"fontSize":32,"fontWidth":100},"parts":[
+            {"kind":"literal","value":"AAAA","style":style},
             {"kind":"literal","value":"A"}]}]}).to_string();
         let mut req = RenderRequest {
             view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: core::ptr::null(), context_len: 0,
@@ -653,11 +667,13 @@ fn inline_weight_edits_remeasure_and_reuse_each_variable_mask() {
         // SAFETY: disjoint buffers stay live; only scratch is discarded between calls.
         scratch.fill(0xa5);
         assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
-        assert_eq!((cache.rasterized, cache.measured > 0), (masks, measure), "{weight} {color}");
+        assert_eq!((cache.rasterized, cache.measured > 0), (masks, measure), "{ir}");
         req.pixels = fresh.as_mut_ptr();
         fresh.fill(0);
         scratch.fill(0x5a);
         assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
-        assert!(pixels == fresh, "stale inline weight: {weight} {color}");
+        assert!(pixels == fresh, "stale inline pixels: {ir}");
+        let frame = host.frame(ir.as_bytes(), b"{}", 240., 64., 1.).unwrap();
+        assert!(fresh == inuit::software(&frame), "guest and shaped host differ: {ir}");
     }
 }

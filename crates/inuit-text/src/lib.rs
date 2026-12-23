@@ -406,9 +406,10 @@ impl<'a> Face<'a> {
     // Keep the parser copy off the stack of ordinary labels. Only the
     // coordinates change; the parent's remembered pairs must stay untouched.
     #[inline(never)]
-    fn weighted_metric(&self, weight: u16, glyph: u16, next: Option<u16>) -> f32 {
+    fn varied_metric(&self, span: &Inline<'_>, glyph: u16, next: Option<u16>) -> f32 {
         let mut face = self.face.clone();
-        let _ = face.set_variation(WEIGHT, f32::from(weight));
+        if span.font_weight != self.weight { let _ = face.set_variation(WEIGHT, f32::from(span.font_weight)); }
+        if span.axes != self.axes { Self::set_axes(&mut face, self.axes, span.axes); }
         let units = match next {
             Some(right) => self.kerning.adjustment(&face, GlyphId(glyph), GlyphId(right)),
             None => i32::from(face.glyph_hor_advance(GlyphId(glyph)).unwrap_or_default()),
@@ -416,16 +417,20 @@ impl<'a> Face<'a> {
         units as f32 * self.per_unit
     }
 
-    #[doc(hidden)]
-    pub fn inline_advance(&self, weight: u16, glyph: u16) -> f32 {
-        if weight == self.weight || !self.is_variable() { return self.advance(glyph); }
-        self.weighted_metric(weight, glyph, None)
+    fn overrides(&self, span: &Inline<'_>) -> bool {
+        (span.font_weight != self.weight || span.axes != self.axes) && self.is_variable()
     }
 
     #[doc(hidden)]
-    pub fn inline_kerning(&self, weight: u16, left: u16, right: u16) -> f32 {
-        if weight == self.weight || !self.is_variable() { return self.kerning(left, right); }
-        self.weighted_metric(weight, left, Some(right))
+    pub fn inline_advance(&self, span: Option<&Inline<'_>>, glyph: u16) -> f32 {
+        let Some(s) = span.filter(|s| self.overrides(s)) else { return self.advance(glyph) };
+        self.varied_metric(s, glyph, None)
+    }
+
+    #[doc(hidden)]
+    pub fn inline_kerning(&self, span: Option<&Inline<'_>>, left: u16, right: u16) -> f32 {
+        let Some(s) = span.filter(|s| self.overrides(s)) else { return self.kerning(left, right) };
+        self.varied_metric(s, left, Some(right))
     }
 
     /// How far a glyph moves from where the advance of the glyph before it
@@ -944,20 +949,20 @@ fn plain_run<'a>(
         // it stands for must leave the pen at the end of its base.
         static MARKS: &[u32] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
         let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1;
-        let weight = if advances.is_empty() { source.weight } else { runs.peek().map_or(source.weight, |s| s.font_weight) };
+        let span = if advances.is_empty() { None } else { runs.peek().copied() };
         let advance = if newline || control || missing_mark {
             0.0
         } else if tab {
-            source.inline_advance(weight, space_glyph) * 4.0 * px
+            source.inline_advance(span, space_glyph) * 4.0 * px
         } else {
-            source.inline_advance(weight, glyph) * px
+            source.inline_advance(span, glyph) * px
         };
         if let Some(slot) = advances.get_mut(shaped.len()) { *slot = advance; }
         // A pair adjustment names two glyphs in the same face.
         if join && let Some(before) = shaped.as_mut_slice().last_mut()
             && before.fallback == fallback && before.glyph != 0 && glyph != 0
         {
-            let kerning = source.inline_kerning(weight, before.glyph, glyph) * px;
+            let kerning = source.inline_kerning(span, before.glyph, glyph) * px;
             before.advance += kerning;
         }
         join = true;
@@ -1066,7 +1071,7 @@ fn plain_spans<'a>(
     } else { &mut [][..] };
     // A wrap or ellipsis drops the last pair adjustment. Keep the original
     // advances only when the parent face cannot reproduce them.
-    let advances = if !spans.is_empty() && face.is_variable() && spans.iter().any(|s| s.font_weight != face.weight) {
+    let advances = if spans.iter().any(|s| face.overrides(s)) {
         scratch.filled(text.chars().count(), 0.)?
     } else { &mut [][..] };
     let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, sizes, advances, !rtl_inline || rtl_pairs, scratch)?;

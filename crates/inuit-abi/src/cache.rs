@@ -3,7 +3,7 @@ use super::*;
 use core::mem::{MaybeUninit, size_of};
 use core::num::NonZeroU32;
 use inuit_core::scratch::ScratchVec;
-use inuit_core::tree::{Family, Inline, Kind, Node, Screen};
+use inuit_core::tree::{Family, FontAxes, Inline, Kind, Node, Screen};
 use inuit_layout::{LayoutNode, Memo, layout_cached};
 use inuit_scene::{build_cached, op};
 use inuit_text::{GlyphMask, MaskSource, Placed, TextLayout, TextMeasurer, raster};
@@ -242,15 +242,20 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         let glyphs = layout.text.map_or(&[][..], |t| t.glyphs);
         bytes.put_str(node.text).map_err(&mut overflow)?;
         bytes.put_slice(glyphs).map_err(&mut overflow)?;
-        // The saved node already holds the inherited weight. Only a variable
-        // face with overrides needs a separate weight per span.
+        // The saved node holds inherited values. Store each variable-face
+        // table only when a span overrides that part of the instance.
         let has_weights = variable && node.inline.iter().any(|s| s.font_weight != node.style.font_weight);
+        let has_axes = variable && node.inline.iter().any(|s| s.axes != node.style.axes);
         if !node.inline.is_empty() {
             let runs = bytes.filled(node.inline.len(), RunMetrics::default()).map_err(&mut overflow)?;
             for (run, span) in runs.iter_mut().zip(node.inline) { *run = run_metrics(span); }
             if has_weights {
                 let saved = bytes.filled(node.inline.len(), 0u16).map_err(&mut overflow)?;
                 for (weight, span) in saved.iter_mut().zip(node.inline) { *weight = span.font_weight; }
+            }
+            if has_axes {
+                let saved = bytes.filled(node.inline.len(), [0; 4]).map_err(&mut overflow)?;
+                for (axes, span) in saved.iter_mut().zip(node.inline) { *axes = axis_coordinates(span.axes); }
             }
         }
         // A bound string starts after its opening quote, never at byte zero.
@@ -270,6 +275,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
             nodes[i].write(Saved {
                 spans: node.inline.len() as u32,
                 has_weights,
+                has_axes,
                 layout_classes,
                 input: inputs(node), len: node.text.len() as u32, glyphs: glyphs.len() as u32, binding, end,
                 layout: LayoutNode { plain_cells: &[], text: layout.text.map(|t| TextLayout {
@@ -321,6 +327,10 @@ fn run_metrics(span: &Inline<'_>) -> RunMetrics {
     (span.end as u32, span.letter_spacing, span.font_size)
 }
 
+fn axis_coordinates(axes: FontAxes) -> [i32; 4] {
+    [axes.width, axes.slant, axes.optical_size, axes.italic].map(|v| v.unwrap_or(i32::MIN))
+}
+
 // A changed child invalidates each ancestor's measurements. Siblings can
 // still take their old placement if the parent offers the same room there.
 fn restore<'a, 'b: 'a>(
@@ -352,9 +362,14 @@ fn restore<'a, 'b: 'a>(
             // SAFETY: the snapshot stores one weight per span after the metrics.
             unsafe { bytes.retain::<u16>(was.spans as usize)? }
         } else { &[][..] };
+        let axes = if was.has_axes {
+            // SAFETY: one coordinate array per saved span follows the optional weights.
+            unsafe { bytes.retain::<[i32; 4]>(was.spans as usize)? }
+        } else { &[][..] };
         let reshape = runs.iter().copied().ne(node.inline.iter().map(run_metrics))
             || variable && node.inline.iter().enumerate().any(|(i, span)| {
                 span.font_weight != weights.get(i).copied().unwrap_or(was.input.style.font_weight)
+                    || axis_coordinates(span.axes) != axes.get(i).copied().unwrap_or_else(|| axis_coordinates(was.input.style.axes))
             });
         if !reshape && node.kind != Kind::Image && node.text.as_bytes() == text
             && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
@@ -437,6 +452,7 @@ struct Saved {
     input: Node<'static>,
     spans: u32,
     has_weights: bool,
+    has_axes: bool,
     layout_classes: bool,
     layout: LayoutNode<'static>,
     // These offsets and counts are bounded by the u32-sized ABI buffers.
@@ -702,16 +718,16 @@ impl<'a> MaskSource<'a> for Text<'_, '_, 'a> {
         self.glyph_mask(glyph, px, weight, Default::default(), scratch)
     }
 
-    fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, _: Family, axes: inuit_core::tree::FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+    fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, _: Family, axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         self.glyph_mask(placed.glyph, px, weight, axes, scratch)
     }
 }
 
 impl Text<'_, '_, '_> {
-    fn glyph_mask(&mut self, glyph: u16, px: f32, weight: u16, axes: inuit_core::tree::FontAxes, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
+    fn glyph_mask(&mut self, glyph: u16, px: f32, weight: u16, axes: FontAxes, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
         // Match ScratchMasks: a static face has only one instance.
         let (weight, axes) = if self.face.is_variable() { (weight, axes) } else { (0, Default::default()) };
-        let coordinates = [axes.width, axes.slant, axes.optical_size, axes.italic].map(|v| v.unwrap_or(i32::MIN));
+        let coordinates = axis_coordinates(axes);
         let store = &mut self.store;
         let id = u32::from(glyph) + 1;
         // ScratchMasks shares the first size in a sixteenth-pixel bucket

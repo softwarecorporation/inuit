@@ -214,7 +214,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut baseline = None;
     while let Some((start, ch)) = chars.next() {
         while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
-        let weight = node.inline[span].font_weight;
+        let run = &node.inline[span];
         // Cached baselines keep the word breaks. Spaces have no ink and
         // can overflow onto a line of their own.
         let next_baseline = glyphs.get(index).map(|g| g.baseline);
@@ -223,10 +223,10 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             None => left > 0. && y > top + ascent + height * 0.5,
         });
         let blank = matches!(ch, ' ' | '\t');
-        let px = node.inline[span].font_size;
+        let px = run.font_size;
         let scale = if ch == '\t' { 4. * px } else { px };
         let wrap = if blank {
-            laid.lines > 1 && left > 0. && left + face.inline_advance(weight, space) * scale > room + 0.01
+            laid.lines > 1 && left > 0. && left + face.inline_advance(Some(run), space) * scale > room + 0.01
         } else { below };
         // A marker-only final row can follow a visible trailing space.
         if index == visible && (suffix != 0 || start < last_ink)
@@ -253,14 +253,14 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             glyph.glyph
         };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
-        let mut advance = face.inline_advance(weight, id) * scale;
-        if id != 0 && (suffix == 0 || index < visible) && node.inline.get(span).is_some_and(|s| end < s.end) {
+        let mut advance = face.inline_advance(Some(run), id) * scale;
+        if id != 0 && (suffix == 0 || index < visible) && end < run.end {
             let next = if matches!(chars.peek(), Some((_, ' ' | '\t'))) { space } else {
                 glyphs.get(index).filter(|g| baseline == Some(g.baseline)).map_or(0, |g| g.glyph)
             };
-            if next != 0 { advance += face.inline_kerning(weight, id, next) * px; }
+            if next != 0 { advance += face.inline_kerning(Some(run), id, next) * px; }
         }
-        gap = if end < node.text.len() { node.inline[span].letter_spacing } else { 0. };
+        gap = if end < node.text.len() { run.letter_spacing } else { 0. };
         let right = left + advance + gap;
         let mut level = level_at(start);
         if blank && below && !wrap { level = u8::from(rtl); }
@@ -300,10 +300,10 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             let reverse = run[0].level == 1;
             let shift = if run[0].level == 2 { edge - run[run.len() - 1].right - run[0].left } else { 0. };
             for cell in run {
-                let px = node.inline.get(cell.span).map_or(px, |s| s.font_size);
-                let weight = node.inline.get(cell.span).map_or(node.style.font_weight, |s| s.font_weight);
+                let style = node.inline.get(cell.span);
+                let px = style.map_or(px, |s| s.font_size);
                 while let Some((_, glyph)) = ink.next_if(|(i, _)| *i < cell.glyph_end) {
-                    glyph.x = if reverse { edge - (glyph.x + face.inline_advance(weight, glyph.glyph) * px) } else { glyph.x + shift };
+                    glyph.x = if reverse { edge - (glyph.x + face.inline_advance(style, glyph.glyph) * px) } else { glyph.x + shift };
                 }
                 (cell.left, cell.right) = if reverse { (edge - cell.right, edge - cell.left) }
                     else { (cell.left + shift, cell.right + shift) };
@@ -364,8 +364,7 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
         let px = node.inline.get(span).map_or(px, |s| s.font_size);
         let right = laid.glyphs.get(index + 1).filter(|g| g.baseline == glyph.baseline && chars.peek().is_some_and(|&(at, _)| at == end))
             .map_or_else(|| {
-                let weight = node.inline.get(span).map_or(node.style.font_weight, |s| s.font_weight);
-                glyph.x + face.inline_advance(weight, glyph.glyph) * px
+                glyph.x + face.inline_advance(node.inline.get(span), glyph.glyph) * px
             }, |g| g.x);
         if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.top == top {
             last.end = end;

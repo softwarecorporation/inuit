@@ -1348,11 +1348,12 @@ with sorted keys and a new `id` for each change.
   supplies the glyph and advance before line breaking. Otherwise the main font
   supplies them, including glyph zero when no face has the character. The
   baseline and line height stay with the main font. Only neighbours in the
-  same face kern. For a variable font the guest applies each span's weight
-  to advances, pair kerning and outlines. Both explicit pairs and class pairs
-  read their GPOS deltas from the GDEF variation store. A weight override
+  same face kern. For a variable font the guest applies each span's weight,
+  width, slant, optical size and italic coordinates to advances, pair kerning
+  and outlines. Explicit pairs and class pairs read their GPOS deltas from
+  the GDEF variation store. Overriding one or more coordinates
   costs four scratch bytes per source scalar for the unkerned advance at
-  a wrap or ellipsis. [Instrument Sans tests](../../crates/inuit-abi/tests/rtl_marks.rs#L55)
+  a wrap or ellipsis. [Instrument Sans tests](../../crates/inuit-abi/tests/rtl_marks.rs#L63)
   compare the resulting widths and pixels with the shaped host. The variable form
   of the macOS system font has outlines that the font reader does not open, so
   the host takes the next font with readable outlines. A host that brings no

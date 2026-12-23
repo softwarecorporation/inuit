@@ -995,10 +995,11 @@ fn emit<'a, const VIEWPORT: bool>(
             for (glyph, span) in glyph_spans(node, laid, text) {
                 let ink = span.map_or(style.color, |s| s.color);
                 if alpha(ink) == 0 && !node.muted { continue; }
-                let (size, weight, family, axes) = if !text.cells().is_empty() && let Some(s) = span {
-                    (s.font_size, s.font_weight, s.family, s.axes)
+                let (size, weight, family, axes) = if let Some(s) = span {
+                    let family = if text.cells().is_empty() { style.family } else { s.family };
+                    (s.font_size, s.font_weight, family, s.axes)
                 } else {
-                    (span.map_or(style.font_size, |s| s.font_size), span.map_or(style.font_weight, |s| s.font_weight), style.family, style.axes)
+                    (style.font_size, style.font_weight, style.family, style.axes)
                 };
                 let mask = if VIEWPORT {
                     let instance = (size, weight, family, axes);
