@@ -1371,7 +1371,9 @@ with sorted keys and a new `id` for each change.
   tracking gap but loses any kerning with the first hidden letter. A control
   before the ellipsis adds no missing-glyph width. On earlier lines the focus
   underline and tap area stop at the unkerned edge of the last letter, even
-  when its former neighbour starts the next line.
+  when its former neighbour starts the next line. If negative tracking pulls
+  the ellipsis over an earlier link, both renderers clip the link's tap area
+  and underline at the start of the ellipsis.
   Single-line fields can mix unmarked Hebrew, ASCII letters and digits,
   Latin ligature characters (U+FB00 through U+FB06) and `, . + - − $ % # ₪ € £`.
   In both labels and fields, [Inauguration](../../inaug/layout/layout.in)

@@ -674,6 +674,9 @@ fn place<'a>(
         let mut width = x - trailing;
         if let Some((glyph, count, _, step)) = suffix {
             let start = if rtl { -marker } else { x };
+            if !rtl && !spans.is_empty() {
+                super::stop_links_at_marker(&mut cells[cell_start..], top, start);
+            }
             width += marker;
             for i in 0..count {
                 glyphs.push(

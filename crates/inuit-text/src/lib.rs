@@ -1091,11 +1091,21 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
     if let Some(Marker { left, width, glyphs }) = marker {
         // The marker takes the paragraph colour and belongs to no link.
         let top = (style.line_clamp - 1) as f32 * height;
+        stop_links_at_marker(cells.as_mut_slice(), top, left);
         cells.push(scratch, Cell { start: text.len(), end: text.len(), top, bottom: top + height,
             left, right: left + width, level: 0, span: spans.len(), glyph_end: glyph_end + glyphs })?;
     }
     inline_rows(face, style, spans, cells.as_mut_slice());
     Ok(cells.into_slice())
+}
+
+// Negative tracking on zero-width controls can pull the marker back over
+// earlier links. Clip the hit and focus bounds without moving the ink.
+fn stop_links_at_marker(cells: &mut [Cell], top: f32, left: f32) {
+    for cell in cells.iter_mut().rev().take_while(|cell| cell.top == top) {
+        cell.left = cell.left.min(left);
+        cell.right = cell.right.min(left);
+    }
 }
 
 #[doc(hidden)]

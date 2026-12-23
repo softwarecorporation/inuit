@@ -59,6 +59,30 @@ fn fractional_tracking_has_one_shared_tap_edge() {
 }
 
 #[test]
+fn negative_tracking_does_not_make_the_ellipsis_clickable() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = inuit_text::Face::new(font, 0, 400).unwrap();
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"text","style":{"id":"route","fontSize":18,
+        "width":40,"lineHeight":22,"lineClamp":2,"letterSpacing":-1},"parts":[
+        {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+        {"kind":"expr","value":"b","link":"two","onClick":"/two"}]}]}"#;
+    let mut bytes = vec![0; 64 * 1024];
+    let mut frame = host.frame(ir, br#"{"a":"AVATAR","b":"\u0001XYZ"}"#, 300., 100., 1.).unwrap();
+    let node = frame.screen.find("route").unwrap() as usize;
+    let check = |frame: &inuit::Frame<'_>| {
+        let marker = frame.layout.nodes[node].text.unwrap().glyphs.last().unwrap();
+        assert_eq!(marker.glyph, face.glyph('…'));
+        assert_eq!(tap_line(frame, marker.x.next_down(), 33., Value::Null)["event"], "/one");
+        assert_eq!(tap_line(frame, marker.x, 33., Value::Null)["hit"], false);
+    };
+    check(&frame);
+    frame.layout = inuit_layout::layout(&frame.screen, 300., 100., &mut inuit_text::SingleFace(&face),
+        &mut inuit_core::scratch::Scratch::new(&mut bytes)).unwrap();
+    check(&frame);
+}
+
+#[test]
 fn only_visible_link_cells_contribute_to_reader_bounds() {
     let mut host = Host::new(FONT.to_vec(), 0).unwrap();
     // Show only the narrow line, either by clipping the label or by scrolling past the wide line.
