@@ -1106,7 +1106,7 @@ Two tests compare it with the Rust:
   [`inauguration-edit-entry.rs`](../../crates/inuit-abi/tests/inauguration-edit-entry.rs)
   calls both entries on the same request and demands the same returned code,
   the same 16 bytes of the report and the same bytes in the whole buffer. It
-  compares 68,268 cases with no difference: null pointers, two spans of 2 GiB
+  compares 69,036 cases with no difference: null pointers, two spans of 2 GiB
   that point far above the memory of the guest, texts that are not UTF-8, every
   operation and every `extend`, rooms around the room needed, and 20,000 drawn
   from a fixed seed. A span that long cannot be lent, so the case points the
@@ -1115,7 +1115,7 @@ Two tests compare it with the Rust:
 - In the build of the guest,
   [`inauguration-edit-entry-guest.rs`](../../crates/inuit-abi/tests/inauguration-edit-entry-guest.rs)
   compares the code the compiler writes for `x86_64-unknown-none` over the
-  same 68,268 cases, with no difference.
+  same 69,036 cases, with no difference.
 
 Both tests draw their cases and the answer of the Rust from one module,
 [`edit_entry.rs`](../../crates/inuit-abi/tests/common/edit_entry.rs), so they
@@ -1133,11 +1133,12 @@ C does. This Mac runs the harness through Rosetta, so the bytes that run are the
 bytes the guest runs. The same harness compares the editing itself in the code
 of the guest with the Rust over 229,591 cases, in
 [`inauguration-edit-guest.rs`](../../crates/inuit-abi/tests/inauguration-edit-guest.rs).
-On x86-64 QEMU the relocated flat payload also passed all 68,268 cases
-through its manifest entry. The payload stayed at 1,097,728 bytes. The
-stack watermark including the harness fell from 1,744 to 1,536 bytes.
-Calling the native function directly instead raised that separate harness
-watermark from 1,536 to 1,568 bytes. The [Mac timings](../benchmarks/renderers.md#calling-the-field-editor-through-the-public-abi)
+On x86-64 QEMU the relocated flat payload also passed all 69,036 cases
+through its manifest entry, including positions within CRLF and after a
+Unicode prepend character. The payload stayed at 1,097,728 bytes. With
+individual request loads, the stack watermark including the harness was
+1,424 bytes through the manifest and 1,456 bytes for a direct call.
+The [Mac timings](../benchmarks/renderers.md#calling-the-field-editor-through-the-public-abi)
 separate edits from movement. These checks do not exercise Space's compositor.
 
 **The name in the manifest.** The guest knows the entry as `inuit_edit`, and

@@ -136,7 +136,7 @@ pub fn for_each(initial: [u32; 4], mut check: impl FnMut(Case<'_>, Outcome)) -> 
 
     // Exercise every byte, including positions inside a scalar or a grapheme.
     // The joiner can join two emoji; deleting x can form a flag.
-    for text in ["e\u{301}👩‍👧!", "👩👧", "🇨x🇦", "👍🏽בִ"] {
+    for text in ["e\u{301}👩‍👧!", "👩👧", "🇨x🇦", "👍🏽בִ", "a\r\nb", "\u{600}ab\u{301}"] {
         let inserted = "\u{200d}".as_bytes();
         let room = text.len() + inserted.len();
         for caret in 0..=text.len() as u32 {

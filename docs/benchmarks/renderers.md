@@ -807,3 +807,29 @@ gave overlapping ranges: backspace took 70.65 [68.85–73.59] versus 68.55
 [65.54–71.26] ns and select-all took 20.66 [19.59–22.22] versus 19.87
 [19.39–21.08] ns. The smaller entry saves guest memory; these timings
 do not establish a general movement speedup.
+
+### An ASCII shortcut slowed Unicode edits
+
+We kept the library path. In twelve balanced Linux x86_64 release rounds,
+checking adjacent bytes in Inauguration before calling the library slowed
+CJK edits by 7–13% and joined emoji insertion by 10%. The extra call frame
+raised the guest manifest harness watermark from 1,424 to 1,600 bytes.
+All 69,036 cases agreed with Rust on both paths.
+
+Using `Find edited items and more now` with the same offsets and twelve
+alternating M5 Pro release pairs, the experiment resolved breaks between
+ASCII bytes without building a Unicode cursor. Times include the public
+call, UTF-8 validation and copying the result, in ns per call.
+
+| Operation | `3969f2c` | Native ASCII boundaries |
+|---|---:|---:|
+| Replace | 40.97 [39.61–42.26] | 26.79 [25.89–30.38] |
+| Backspace | 39.63 [38.72–41.64] | 25.93 [25.41–26.42] |
+| Right | 29.09 [28.44–32.60] | 18.61 [17.93–18.89] |
+| Shift-left | 35.05 [34.58–35.80] | 20.86 [20.24–21.22] |
+| Select all | 14.75 [14.39–14.97] | 15.02 [14.59–15.32] |
+
+Select-all skips both boundaries. On the original mixed text, Right still
+needs the library at the emoji and rose from 59.90 [57.29–64.57] to
+62.79 [60.47–76.55] ns. The ranges overlap. Neither experiment measures
+frame latency.
