@@ -87,6 +87,13 @@ with explicit keys. As in JSX, use `className`, supported style objects and
 named `onClick` actions. Call `render` again on the parsed component when the
 program changes props. The resulting IR is a snapshot, not a React runtime.
 
+Children and `value`, `min`, `max` and `step` accept JSON number literals
+and numeric props. Floating-point values use JavaScript display text: `3.0`
+becomes `3`, `-0.0` becomes `0` and `1e-6` becomes `0.000001`. Nonzero
+magnitudes below `1e-6` or at least `1e21` use exponent notation. Integer
+JSON values and strings keep their exact digits. See the
+[JSX and TSX controls](../../crates/inuit-crepus/tests/web_hosts.rs).
+
 The reader converts numeric keys to decimal IDs before checking sibling
 uniqueness. It preserves integer JSON values exactly. Floating-point values
 must be whole numbers between −9,007,199,254,740,991 and 9,007,199,254,740,991

@@ -33,6 +33,45 @@ fn ordinary_field_attributes_match_crepus_in_all_readers() {
 }
 
 #[test]
+fn numeric_children_and_fields_use_the_same_display_text() {
+    let body = r#"<div><span>{p.n}</span><input value={p.n} min={p.low} max={p.high} step={p.step}/></div>"#;
+    for (n, expected) in [
+        (json!(3.0), "3"),
+        (json!(-0.0), "0"),
+        (json!(1e-7), "1e-7"),
+        (json!(-1.23456789e-6), "-0.00000123456789"),
+        (json!(1000000000000000.25), "1000000000000000.2"),
+        (json!(1.0000000000000001e18), "1000000000000000100"),
+        (json!(1e20), "100000000000000000000"),
+        (json!(1e21), "1e+21"),
+        (json!(9007199254740993_u64), "9007199254740993"),
+        (json!("03.00"), "03.00"),
+    ] {
+        let props = json!({"n":n, "low":-0.0, "high":120.0, "step":1e-6});
+        let template = format!(
+            r#"<div><span>{expected}</span><input value="{expected}" min="0" max="120" step="0.000001"/></div>"#
+        );
+        assert_eq!(snapshots(body, &props), lower_for_inuit(&template).unwrap());
+    }
+}
+
+#[test]
+fn numeric_literals_allow_exponents_but_not_expressions() {
+    assert_eq!(
+        snapshots(
+            "<div><span>{-2.5e+1}</span><input step={1E-6}/></div>",
+            &json!({})
+        ),
+        lower_for_inuit(r#"<div><span>-25</span><input step="0.000001"/></div>"#).unwrap()
+    );
+    for expr in ["1e", "1e999", "01", "3+2", "3 - 2", "1.toString()"] {
+        let source = format!("export default function N() {{ return <span>{{{expr}}}</span>; }}");
+        assert!(lower_react(&source, &json!({})).is_err(), "{expr}");
+        assert!(lower_tsx(&source, &json!({})).is_err(), "{expr}");
+    }
+}
+
+#[test]
 fn semantic_containers_and_links_match_native_elements() {
     let markup = r#"<main><header><nav><a href="/news">News</a></nav></header><article><p>Read<br/>the <a href="/archive" aria-label="Past issues"><strong>archive</strong></a>.</p></article><aside>Notes</aside><footer>End</footer></main>"#;
     let expected = lower_for_inuit(markup).unwrap();

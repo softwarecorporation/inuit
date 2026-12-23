@@ -158,16 +158,8 @@ impl<'a> Reader<'a> {
         if self.rest.starts_with(['\'', '"']) {
             return Ok(Expr::Literal(self.quoted()?));
         }
-        let digits = self.rest.strip_prefix('-').unwrap_or(self.rest);
-        if digits.starts_with(|c: char| c.is_ascii_digit()) {
-            let end = self.rest.len() - digits.len()
-                + digits
-                    .find(|c: char| !c.is_ascii_digit() && c != '.')
-                    .unwrap_or(digits.len());
-            let n =
-                serde_json::from_str(&self.rest[..end]).map_err(|_| self.unexpected("number"))?;
-            self.rest = &self.rest[end..];
-            return Ok(Expr::Literal(n));
+        if let Some(n) = self.number()? {
+            return Ok(Expr::Literal(Value::Number(n)));
         }
         let path = self.path()?;
         self.space();
@@ -182,8 +174,28 @@ impl<'a> Reader<'a> {
         })
     }
 
+    fn number(&mut self) -> Result<Option<serde_json::Number>> {
+        if !self
+            .rest
+            .starts_with(|c: char| c == '-' || c.is_ascii_digit())
+        {
+            return Ok(None);
+        }
+        let mut values = serde_json::Deserializer::from_str(self.rest).into_iter();
+        let n = values
+            .next()
+            .and_then(|v| v.ok())
+            .ok_or_else(|| self.unexpected("number"))?;
+        self.rest = &self.rest[values.byte_offset()..];
+        Ok(Some(n))
+    }
+
     fn child(&mut self, depth: usize) -> Result<Child<'a>> {
         self.space();
+        if let Some(n) = self.number()? {
+            self.need("}")?;
+            return Ok(Child::Text(number_text(&n)));
+        }
         let at = self.pos();
         let path = self.path()?;
         let child = if let Some(list) = path.strip_suffix(".map").filter(|_| self.eat("(")) {

@@ -168,7 +168,7 @@ impl ReactScreen<'_> {
                 }
                 Child::Binding(at, path) => match scope.get(*at, path)? {
                     Value::String(s) => children.push(text(s.clone())),
-                    Value::Number(n) => children.push(text(n.to_string())),
+                    Value::Number(n) => children.push(text(number_text(n))),
                     Value::Bool(_) | Value::Null => (),
                     _ => return Err(error(self.source, *at, format!("non-scalar child {path}"))),
                 },
@@ -254,6 +254,37 @@ fn text(s: String) -> Node {
     Node::Text(vec![TextPart::Literal(s)])
 }
 
+fn number_text(n: &serde_json::Number) -> String {
+    let mut s = n.to_string();
+    if !n.is_f64() {
+        return s;
+    }
+    // Keep the JSON formatter's shortest, ties-to-even digits. JavaScript
+    // switches to exponent notation only below 1e-6 and at 1e21.
+    if s == "-0.0" {
+        return "0".into();
+    }
+    if s.ends_with(".0") {
+        s.truncate(s.len() - 2);
+    } else if let Some((mantissa, exponent)) = s.split_once('e')
+        && let Ok(exp @ -6..=20) = exponent.parse::<i32>()
+    {
+        let sign = usize::from(s.starts_with('-'));
+        s.truncate(mantissa.len());
+        s.retain(|c| c != '.');
+        if exp < 0 {
+            s.insert_str(sign, &"0.00000"[..1 + (-exp) as usize]);
+        } else {
+            let point = sign + 1 + exp as usize;
+            s.extend(std::iter::repeat_n('0', point.saturating_sub(s.len())));
+            if point < s.len() {
+                s.insert(point, '.');
+            }
+        }
+    }
+    s
+}
+
 fn valid_id(s: &str) -> bool {
     !s.is_empty()
         && s.chars()
@@ -288,7 +319,7 @@ fn literal(tag: &str, name: &str, value: Value) -> std::result::Result<String, S
     }
     let mut text = match value {
         Value::String(s) => s,
-        Value::Number(n) if matches!(name, "value" | "min" | "max" | "step") => n.to_string(),
+        Value::Number(n) if matches!(name, "value" | "min" | "max" | "step") => number_text(&n),
         _ => return Err(invalid()),
     };
     if matches!(tag, "image" | "img") && matches!(name, "href" | "src") {
