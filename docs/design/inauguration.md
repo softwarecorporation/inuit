@@ -676,11 +676,14 @@ in groups of four and emits pairs from the right. For each pair from 0 to
 One suffix writer then supplies the punctuation for `rows[1]`, `rows[1].2`,
 `#0` and `rows[1].#0`.
 
-Labels and actions reuse this writer when a nonnegative integer fits a
-native word and is at most 2⁵³. The reader checks that conversion preserves
-the original bits, so `-0` still prints as `-0`. Larger values keep the
-floating-point formatter because its shortest decimal can differ from the
-exact integer. `12345` now needs five arena bytes instead of twelve.
+Labels and actions reuse this writer when the integer magnitude fits an
+unsigned native word and is at most 2⁵³. For negative values the reader
+stages up to 16 digits on the stack, then joins the minus and digits in one
+arena allocation. `-0` needs two bytes and `-12345` needs six. A short
+arena keeps its original position and reports the full length including
+the sign. Larger values keep the floating-point formatter because its
+shortest decimal can differ from the exact integer. See
+[`a_number_that_does_not_fit_reports_the_room_it_needed`](../../crates/inuit-core/src/lower.rs).
 
 **How it is checked.** The test compares 334,656 cases and finds no difference:
 

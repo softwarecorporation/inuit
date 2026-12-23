@@ -1471,13 +1471,17 @@ impl<'a> Lower<'a, '_> {
             Json::Bool(false) => Ok("false"),
             Json::Num(number) => {
                 // Above 2^53 the shortest decimal can differ from the exact
-                // integer. Comparing bits also preserves the sign of -0.
-                let integer = number as usize;
-                if number <= 9_007_199_254_740_992.0 && number.to_bits() == (integer as f64).to_bits() {
-                    return Ok(match inuit_inaug::address() {
-                        Some(inaug) => crate::through::decimal(inaug, scratch, integer)?,
-                        None => decimal(scratch, integer)?,
-                    });
+                // integer. Test the sign separately so -0 retains its minus.
+                let magnitude = number.abs();
+                let integer = magnitude as usize;
+                if magnitude <= 9_007_199_254_740_992.0 && magnitude == integer as f64 {
+                    if number.is_sign_negative() {
+                        // Stage at most 16 digits so the sign and magnitude fit or fail together.
+                        let mut bytes = [0; 16];
+                        let digits = decimal_through(&mut Scratch::new(&mut bytes), integer)?;
+                        return Ok(concat_through(scratch, &["-", digits])?);
+                    }
+                    return Ok(decimal_through(scratch, integer)?);
                 }
                 let mut out = ScratchVec::<u8>::new(scratch)?;
                 let mut sink = Sink { out: &mut out, scratch, full: None };
@@ -2127,6 +2131,13 @@ pub fn caret_in_hidden(caret: Caret, text: &str) -> Caret {
     }
 }
 
+fn decimal_through<'a>(scratch: &mut Scratch<'a>, integer: usize) -> Result<&'a str, Full> {
+    match inuit_inaug::address() {
+        Some(inaug) => crate::through::decimal(inaug, scratch, integer),
+        None => decimal(scratch, integer),
+    }
+}
+
 /// Joins pieces of text in the arena, through Inauguration when the build has
 /// linked `inaug/data/address.in` and through the Rust otherwise, which also joins
 /// them when there are more than eight pieces.
@@ -2662,16 +2673,22 @@ mod tests {
             live: false,
             direct: true,
         };
-        for number in [0., -0., -5., 12.5, 4294967295., 4294967296., 9007199254740992., 1.2345678901234568e18] {
+        for number in [0., -5., 12.5, -12.5, 4294967295., -4294967296., 4294967296.,
+                       -9007199254740992., 9007199254740992., -1.2345678901234568e18, 1.2345678901234568e18] {
             let mut scratch = Scratch::new(arena(128));
             assert_eq!(lower.value_text(Json::Num(number), &mut scratch).unwrap(), number.to_string());
         }
-        let mut scratch = Scratch::new(arena(4));
-        let text = lower.value_text(Json::Num(12345.0), &mut scratch);
-        assert_eq!(text, Err(ReadError::Scratch(Full { needed: 5 })));
-        assert_eq!(scratch.used(), 0);
-        let mut scratch = Scratch::new(arena(5));
-        assert_eq!(lower.value_text(Json::Num(12345.0), &mut scratch), Ok("12345"));
+        for number in [12345.0_f64, -0.0, -1.0, -12.0, -1234.0, -12345.0, -4294967295.0] {
+            let expected = number.to_string();
+            let needed = expected.len();
+            let mut scratch = Scratch::new(arena(needed - 1));
+            let text = lower.value_text(Json::Num(number), &mut scratch);
+            assert_eq!(text, Err(ReadError::Scratch(Full { needed })), "{number}");
+            assert_eq!(scratch.used(), 0);
+            let mut scratch = Scratch::new(arena(needed));
+            assert_eq!(lower.value_text(Json::Num(number), &mut scratch), Ok(expected.as_str()));
+            assert_eq!(scratch.used(), needed);
+        }
     }
 
     #[test]
