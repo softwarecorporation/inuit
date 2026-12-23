@@ -1,6 +1,6 @@
 //! Rasterize cold outlines in parallel; scene traversal still owns packing.
 
-use inuit_core::{math::Rect, scratch::Scratch, tree::Screen};
+use inuit_core::{color::alpha, math::Rect, scratch::Scratch, tree::Screen};
 use inuit_layout::Layout;
 use inuit_text::{Atlas, atlas::{Prepared, RasterJob}};
 use std::thread;
@@ -10,18 +10,40 @@ const MIN_COLD: usize = 32;
 pub(super) fn prepare<'a, 'f>(atlas: &'a mut Atlas<'f>, screen: &Screen<'_>, layout: &Layout<'_>) -> Prepared<'a, 'f> {
     if !atlas.pages().is_empty() { return atlas.prepare(); }
     let mut masks = atlas.prepare();
+    collect(&mut masks, screen, layout);
+    masks.run(MIN_COLD, parallel);
+    masks
+}
+
+fn collect(masks: &mut Prepared<'_, '_>, screen: &Screen<'_>, layout: &Layout<'_>) {
     let view = Rect::new(0., 0., layout.width, layout.height);
     // Transformed layers have their own viewport. Let the scene handle them.
-    if screen.nodes.iter().any(|node| node.style.transformed()) { return masks; }
-    for (node, laid) in screen.nodes.iter().zip(layout.nodes) {
+    if screen.nodes.iter().any(|node| node.style.transformed()) { return; }
+    let mut hidden = None;
+    for (index, leaving) in inuit_layout::paint_order(screen.nodes, !layout.paint_indices.is_empty()) {
+        if leaving {
+            if hidden == Some(index) { hidden = None; }
+            continue;
+        }
+        if hidden.is_some() { continue; }
+        let node = &screen.nodes[index];
+        if node.style.opacity == 0. {
+            hidden = Some(index);
+            continue;
+        }
+        let laid = &layout.nodes[index];
         let Some(text) = laid.text else { continue };
+        let style = &node.style;
+        if node.muted {
+            if node.placeholder_color.is_some_and(|color| alpha(color) == 0) { continue; }
+        } else if node.inline.is_empty() && alpha(style.color) == 0 { continue; }
         let Some(visible) = view.intersect(laid.clip.unwrap_or(view)) else { continue };
         if visible.intersect(laid.rect).is_none() { continue; }
         let mut cells = text.cells.iter().peekable();
         for (index, glyph) in text.glyphs.iter().enumerate() {
             while cells.peek().is_some_and(|cell| cell.glyph_end <= index) { cells.next(); }
-            let style = &node.style;
             let (px, weight, family, axes) = match cells.peek().and_then(|cell| node.inline.get(cell.span)) {
+                Some(span) if !node.muted && alpha(span.color) == 0 => continue,
                 Some(span) => (span.font_size, span.font_weight, span.family, span.axes),
                 None => (style.font_size, style.font_weight, style.family, style.axes),
             };
@@ -32,8 +54,6 @@ pub(super) fn prepare<'a, 'f>(atlas: &'a mut Atlas<'f>, screen: &Screen<'_>, lay
             }
         }
     }
-    masks.run(MIN_COLD, parallel);
-    masks
 }
 
 fn parallel(jobs: &mut [RasterJob<'_, '_>]) {
@@ -54,6 +74,28 @@ fn rasterize(jobs: &mut [RasterJob<'_, '_>]) {
     for job in jobs {
         let _ = job.rasterize(&mut Scratch::new(&mut buffer));
     }
+}
+
+#[test]
+fn cold_jobs_skip_hidden_ink_but_keep_visible_overrides() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut host = crate::Host::new(font.to_vec(), 0).unwrap();
+    let ir = br##"{"version":7,"root":[
+        {"kind":"text","content":"ABC","style":{"foregroundColor":"transparent"}},
+        {"kind":"stack","axis":"column","style":{"opacity":0},"children":[{"kind":"text","content":"DEF"}]},
+        {"kind":"text","style":{"foregroundColor":"transparent"},"parts":[
+            {"kind":"literal","value":"G","style":{}},
+            {"kind":"literal","value":"H","style":{"foregroundColor":"#ff000001"}}]},
+        {"kind":"input","bind":"q","placeholder":"I","placeholderColor":"#00ff00","style":{"foregroundColor":"transparent"}},
+        {"kind":"input","bind":"r","placeholder":"J","placeholderColor":"transparent"}
+    ]}"##;
+    let frame = host.frame(ir, b"{}", 240., 240., 1.).unwrap();
+    let mut atlas = Atlas::new(font, 0, 64);
+    let mut masks = atlas.prepare();
+    collect(&mut masks, &frame.screen, &frame.layout);
+    let mut count = 0;
+    masks.run(1, |jobs| count = jobs.len());
+    assert_eq!(count, 2, "only the visible span and placeholder need masks");
 }
 
 #[test]

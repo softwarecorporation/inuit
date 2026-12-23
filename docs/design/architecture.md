@@ -26,7 +26,9 @@ With an empty shaping cache the host can split a batch of at least 16
 distinct labels with the same face across the caller and one worker. A
 known width also lets them break lines independently. Layout checks the
 actual width before taking those lines. With an empty atlas, batches of at
-least 32 eligible outlines can rasterize in parallel. Only the scene packs
+least 32 eligible outlines can rasterize in parallel. The host skips
+transparent text, spans and placeholders and the descendants of groups
+with zero opacity before scheduling that work. Only the scene packs
 masks, in draw order. The guest uses its own serial mask source and keeps
 complete runs. See `parallel.rs`, `masks.rs` and `replay.rs` in `crates/inuit/src`,
 the fractional scroll test in `inuit-layout` and `inuit-scene/tests/viewport.rs`.
