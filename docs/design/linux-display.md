@@ -52,10 +52,16 @@ the text edit at each size, keeping the same EGL surface throughout.
 A third run unbinds and destroys the surface after the first swap. It checks
 for `EGL_BAD_SURFACE` before creating a replacement, since Mesa may reuse
 the handle. The next frame uses the same X11 window, context and programs.
-This tests surface replacement, not loss of the context or device. Set
-`INUIT_X11_CAPTURES` to an existing directory to save the raw RGB captures.
-CI runs both modes on Mesa's software driver. Neither checks physical GPU
-support or changes the Linux host's backend selection.
+
+A fourth run keeps the window and surface but destroys the context. Binding
+the old context must fail with `EGL_BAD_CONTEXT` before Inauguration creates
+an unshared replacement. It clears the old buffer capacity, rebuilds both
+programs and draws the edit. A third frame undoes the edit using the new
+context. All three captures match software, including the corner markers.
+
+Set `INUIT_X11_CAPTURES` to an existing directory to save the raw RGB captures.
+CI uses Mesa's software driver. Deliberate destruction does not test driver
+or device loss. The Linux host still selects Vulkan or software.
 
 ## Desktop entry point
 

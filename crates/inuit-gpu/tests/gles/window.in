@@ -29,9 +29,11 @@ fn attach-stage(program: Int, kind: Int, source: Int, slot: Int) -> Int {
 // First four words match compute-frame. Then X display, window, EGL surface,
 // compute and presentation programs, and the config after shader setup.
 fn window-bind-surface(state: Int) -> Int {
-  let surface = eglCreateWindowSurface(state[0], state[9], state[5], 0);
-  if surface == 0 { return 25; }
-  state[6] = surface;
+  if state[6] == 0 {
+    state[6] = eglCreateWindowSurface(state[0], state[9], state[5], 0);
+    if state[6] == 0 { return 25; }
+  }
+  let surface = state[6];
   if (eglMakeCurrent(state[0], surface, surface, state[1]) & 1) != 1 { return 27; }
   return 0;
 }
@@ -55,7 +57,12 @@ fn window-open(request: Int, state: Int) -> Int {
   state[5] = window;
   XMapWindow(x, window);
   XSync(x, 0);
-  let context = eglCreateContext(display, config, 0, request[1]);
+  return window-create-context(request, state);
+}
+
+fn window-create-context(request: Int, state: Int) -> Int {
+  let config = state[9];
+  let context = eglCreateContext(state[0], config, 0, request[1]);
   if context == 0 { return 26; }
   state[1] = context;
   let bound = window-bind-surface(state);
@@ -86,6 +93,21 @@ fn window-drop-surface(state: Int) -> Int {
   return eglGetError() & 0xffffffff;
 }
 
+// Deliberate destruction, not driver loss. Test the dead handle before EGL
+// can recycle it. Only the programs and buffer capacity belong to that context.
+fn window-drop-context(state: Int) -> Int {
+  let display = state[0];
+  let context = state[1];
+  if (eglMakeCurrent(display, 0, 0, 0) & 1) != 1 { return 36; }
+  if (eglDestroyContext(display, context) & 1) != 1 { return 37; }
+  state[1] = 0;
+  state[2] = 0;
+  state[7] = 0;
+  state[8] = 0;
+  if (eglMakeCurrent(display, state[6], state[6], context) & 1) != 0 { return 38; }
+  return eglGetError() & 0xffffffff;
+}
+
 fn window-close(state: Int) -> Int {
   let ok = 1;
   if state[0] != 0 {
@@ -112,6 +134,9 @@ fn window-present(request: Int, state: Int) -> Int {
   if state[0] == 0 {
     let status = window-open(request, state);
     if status != 0 { return status; }
+  } else if state[1] == 0 {
+    let recreated = window-create-context(request, state);
+    if recreated != 0 { return recreated; }
   } else if state[6] == 0 {
     let bound = window-bind-surface(state);
     if bound != 0 { return bound; }

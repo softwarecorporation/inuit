@@ -7,6 +7,8 @@ unsafe extern "C" {
     fn present(request: *const usize, state: *mut usize) -> usize;
     #[link_name = "window-drop-surface"]
     fn drop_surface(state: *mut usize) -> usize;
+    #[link_name = "window-drop-context"]
+    fn drop_context(state: *mut usize) -> usize;
 }
 
 // One triangle covers the entire window. The packed output starts just past
@@ -30,20 +32,36 @@ void main() {
 
 #[test]
 fn present_twice() {
-    check_frames("frame", &[(390, 844)], false);
+    check_frames("frame", &[(390, 844)], Replacement::None);
 }
 
 #[test]
 fn present_resize() {
-    check_frames("resize", &[(331, 613), (390, 844), (331, 613)], false);
+    check_frames(
+        "resize",
+        &[(331, 613), (390, 844), (331, 613)],
+        Replacement::None,
+    );
 }
 
 #[test]
 fn replace_surface() {
-    check_frames("replace", &[(390, 844)], true);
+    check_frames("replace", &[(390, 844)], Replacement::Surface);
 }
 
-fn check_frames(prefix: &str, sizes: &[(usize, usize)], replace: bool) {
+#[test]
+fn replace_context() {
+    check_frames("context", &[(390, 844)], Replacement::Context);
+}
+
+#[derive(PartialEq)]
+enum Replacement {
+    None,
+    Surface,
+    Context,
+}
+
+fn check_frames(prefix: &str, sizes: &[(usize, usize)], replace: Replacement) {
     let shader = compute_shader();
     let attrs = [0x3098i32, 3, 0x30fb, 1, 0x3038];
     let format = [
@@ -65,10 +83,20 @@ fn check_frames(prefix: &str, sizes: &[(usize, usize)], replace: bool) {
         "Request sent.",
     );
     let mut previous = Vec::new();
-    for index in 0..2 * sizes.len() {
-        let (width, height) = sizes[index / 2];
-        let stable = index % 2 == 1;
-        let context = if stable { &second } else { first };
+    // Undo the edit on the warm replacement context to catch a stale swap.
+    let per_size = if replace == Replacement::Context {
+        3
+    } else {
+        2
+    };
+    for index in 0..per_size * sizes.len() {
+        let (width, height) = sizes[index / per_size];
+        let stable = index % per_size != 0;
+        let context = if index % per_size == 1 {
+            &second
+        } else {
+            first
+        };
         let (w, h) = (width as f32, height as f32);
         let frame = host
             .frame(ir.as_bytes(), context.as_bytes(), w, h, 1.)
@@ -116,7 +144,14 @@ fn check_frames(prefix: &str, sizes: &[(usize, usize)], replace: bool) {
             usize::from(index > 0 && !stable),
         ];
         let before = state;
-        if replace && index == 1 {
+        let recreate = replace == Replacement::Context && index == 1;
+        if recreate {
+            // SAFETY: the first frame opened this session on the same thread.
+            assert_eq!(unsafe { drop_context(state.as_mut_ptr()) }, 0x3006); // EGL_BAD_CONTEXT
+            assert_eq!(state[1..3], [0, 0]);
+            assert_eq!(state[7..9], [0, 0]);
+            eprintln!("destroyed context rejected with EGL_BAD_CONTEXT before replacement");
+        } else if replace == Replacement::Surface && index == 1 {
             // SAFETY: the first frame opened this session on the same thread.
             assert_eq!(unsafe { drop_surface(state.as_mut_ptr()) }, 0x300d); // EGL_BAD_SURFACE
             assert_eq!(state[6], 0);
@@ -130,12 +165,25 @@ fn check_frames(prefix: &str, sizes: &[(usize, usize)], replace: bool) {
         }
         assert_eq!(state[3] - before[3], packed.passes.len().max(1));
         assert!(packed.words[offset..].iter().all(|&v| v == 0xa5a5a5a5));
+        assert!(state[1] != 0 && state[7] != 0 && state[8] != 0);
+        assert_eq!(
+            state[2],
+            if recreate {
+                request[3]
+            } else {
+                before[2].max(request[3])
+            }
+        );
         if index > 0 {
-            assert_eq!(state[..2], before[..2]);
+            assert_eq!(state[0], before[0]);
             assert_eq!(state[4..6], before[4..6]);
-            assert_eq!(state[7..], before[7..]);
+            assert_eq!(state[9], before[9]);
+            if !recreate {
+                assert_eq!(state[1], before[1]);
+                assert_eq!(state[7..9], before[7..9]);
+            }
             assert_ne!(state[6], 0);
-            if !replace {
+            if replace != Replacement::Surface {
                 assert_eq!(state[6], before[6]);
             }
         }
