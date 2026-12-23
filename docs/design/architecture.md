@@ -201,6 +201,15 @@ reach (3r per side) and gather the same halo again for its inputs. A full redraw
 safe conservative repair. Backdrop blur is separate: it would read the
 parent rather than the group's transparent source.
 
+[Inauguration](../../inaug/scene/color.in) computes a fixed-point reciprocal
+once per blurred group. The [software filter](../../crates/inuit-soft/src/blur.rs)
+keeps four 16-bit sums and averages two channels per multiply. Adding the
+radius rounds to nearest. Even at radius 64 the biased sum is at most
+32,959, so rounding the reciprocal up at 23 fractional bits adds less than
+1/129 to the quotient. That cannot change the integer result. The
+[colour test](../../crates/inuit-core/tests/inauguration-color.rs) checks
+every possible sum for each radius against integer division.
+
 The processor reserves any descendant blur's storage first, then divides
 spare bytes by the maximum open depth in the group. Above 128 pixels per
 layer it paints as many complete rows as fit, splitting a row only if it

@@ -36,6 +36,14 @@ fn inuit-color-fade(pixels: Int, count: Int, opacity: Int) -> Int {
   return count;
 }
 
+// Fixed-point scale for a box average. The largest biased sum is
+// 255 * 129 + 64. Rounding the reciprocal up adds less than 32960 / 2^23,
+// below the smallest gap to the next integer (1/129).
+fn inuit-color-blur-scale(radius: Int) -> Int {
+  let width = radius * 2 + 1;
+  return (8388608 + width - 1) / width;
+}
+
 // Reads one byte, and nothing beside it, so that a colour may end anywhere in
 // the memory its caller lends. The two libraries must name their readers
 // differently when linked together.

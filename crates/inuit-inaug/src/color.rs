@@ -47,6 +47,19 @@ pub fn fade_rgba(pixels: &mut [u8], opacity: u8) {
     }
 }
 
+/// Exact multiplier for the 23-bit fixed-point box average (radius 0–64).
+pub fn blur_scale(radius: u32) -> u32 {
+    #[cfg(inauguration_color)]
+    if color().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-color-blur-scale"]
+            safe fn scale(radius: i64) -> i64;
+        }
+        return scale(radius.into()) as u32;
+    }
+    (1u64 << 23).div_ceil(2 * u64::from(radius) + 1) as u32
+}
+
 impl Color {
     /// Reads a colour written as `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or
     /// `transparent`, as `from_hex` does in the Rust. Gives `None` when the

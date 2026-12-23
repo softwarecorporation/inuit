@@ -43,6 +43,7 @@ pub(super) fn paint(
     } else {
         bounds(&DrawRecord { clip: begin.rect, ..*begin }, parent.screen)
     };
+    let scale = u64::from(inuit_inaug::blur_scale(begin.extra));
     for top in (area.1..area.3).step_by(TILE) {
         for left in (area.0..area.2).step_by(TILE) {
             let right = left.saturating_add(TILE as i32).min(area.2);
@@ -60,10 +61,10 @@ pub(super) fn paint(
             let line = line.as_chunks_mut::<4>().0;
             for _ in 0..PASSES {
                 for row in data.chunks_exact_mut(width) {
-                    filter(row, 1, begin.extra as usize, line);
+                    filter(row, 1, begin.extra as usize, scale, line);
                 }
                 for x in 0..width {
-                    filter(data.split_at_mut(x).1, width, begin.extra as usize, line);
+                    filter(data.split_at_mut(x).1, width, begin.extra as usize, scale, line);
                 }
             }
             composite(begin, effects, parent, &tile, output);
@@ -73,29 +74,31 @@ pub(super) fn paint(
 
 // Copy just the current row or column before overwriting it. Keep the full
 // divisor at both edges: outside the viewport stays transparent at every pass.
-fn filter(data: &mut [[u8; 4]], step: usize, radius: usize, line: &mut [[u8; 4]]) {
+fn filter(data: &mut [[u8; 4]], step: usize, radius: usize, scale: u64, line: &mut [[u8; 4]]) {
     let line = line.split_at_mut(data.len().div_ceil(step)).0;
     for (dst, src) in line.iter_mut().zip(data.iter().step_by(step)) {
         *dst = *src;
     }
-    let mut sum = [radius as u32; 4]; // half the odd divisor, for nearest rounding
+    // Spread BGRA into four 16-bit lanes in B,R,G,A order. Each biased sum
+    // fits even when all 129 samples are opaque white.
+    let spread = |pixel: &[u8; 4]| {
+        let p = u64::from(u32::from_le_bytes(*pixel));
+        (p | (p << 24)) & 0x00ff_00ff_00ff_00ff
+    };
+    let mut sum = radius as u64 * 0x0001_0001_0001_0001;
     for pixel in line.iter().take(radius) {
-        for (s, &v) in sum.iter_mut().zip(pixel) {
-            *s += u32::from(v);
-        }
+        sum += spread(pixel);
     }
-    let divisor = (2 * radius + 1) as u32;
+    // One product fits in 31 bits, so we can average two channels at once.
+    let average = |pair: u64| (((pair & 0x0000_ffff_0000_ffff) * scale) >> 23) & 0x0000_00ff_0000_00ff;
     for (i, dst) in data.iter_mut().step_by(step).enumerate() {
         if let Some(pixel) = line.get(i + radius) {
-            for (s, &v) in sum.iter_mut().zip(pixel) {
-                *s += u32::from(v);
-            }
+            sum += spread(pixel);
         }
-        *dst = sum.map(|v| (v / divisor) as u8);
+        let channels = average(sum) | (average(sum >> 16) << 16);
+        *dst = ((channels | (channels >> 24)) as u32).to_le_bytes();
         if let Some(pixel) = i.checked_sub(radius).and_then(|j| line.get(j)) {
-            for (s, &v) in sum.iter_mut().zip(pixel) {
-                *s -= u32::from(v);
-            }
+            sum -= spread(pixel);
         }
     }
 }

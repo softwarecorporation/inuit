@@ -147,6 +147,18 @@ fn random_texts(check: &mut impl FnMut(&[u8])) {
 }
 
 #[test]
+fn blur_scale_rounds_every_possible_channel_sum() {
+    for radius in 0..=64 {
+        let scale = inuit_inaug::blur_scale(radius);
+        let width = 2 * radius + 1;
+        for sum in 0..=255 * width {
+            let biased = sum + radius;
+            assert_eq!((biased * scale) >> 23, biased / width, "radius {radius}, sum {sum}");
+        }
+    }
+}
+
+#[test]
 fn colours_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::color() else {
         println!("inauguration: the library of inaug/scene/color.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");

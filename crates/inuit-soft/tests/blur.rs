@@ -21,7 +21,7 @@ fn repair_at_a_tile_corner_reads_clean_pixels_outside_the_damage() {
     let frame = |color| {
         [
             begin(2, 1.),
-            DrawRecord::fill(SCREEN, SCREEN, 0xff00_00ff),
+            DrawRecord::fill(SCREEN, SCREEN, 0xff49_1fff),
             DrawRecord::fill([63., 63., 3., 3.], SCREEN, color),
             DrawRecord::end(),
         ]
@@ -38,27 +38,29 @@ fn repair_at_a_tile_corner_reads_clean_pixels_outside_the_damage() {
     paint_with_scratch(&new, &PAGES, &mut target(&mut fresh), &mut scratch).unwrap();
     assert!(pixels == fresh);
 
-    // Independent whole-frame reference for red, including transparent edges.
-    let mut red = vec![255u32; W * H];
+    // Average each channel independently, including transparent edges.
+    let mut bgr = vec![[31u32, 73, 255]; W * H];
     for y in 63..66 {
-        red[y * W + 63..y * W + 66].fill(0);
+        bgr[y * W + 63..y * W + 66].fill([255, 0, 0]);
     }
     for _ in 0..3 {
         for horizontal in [true, false] {
-            let source = red.clone();
-            for (i, value) in red.iter_mut().enumerate() {
+            let source = bgr.clone();
+            for (i, value) in bgr.iter_mut().enumerate() {
                 let (x, y) = (i % W, i / W);
-                let sum: u32 = if horizontal {
-                    (x.saturating_sub(2)..=(x + 2).min(W - 1)).map(|j| source[y * W + j]).sum()
-                } else {
-                    (y.saturating_sub(2)..=(y + 2).min(H - 1)).map(|j| source[j * W + x]).sum()
-                };
-                *value = (sum + 2) / 5;
+                for (c, channel) in value.iter_mut().enumerate() {
+                    let sum: u32 = if horizontal {
+                        (x.saturating_sub(2)..=(x + 2).min(W - 1)).map(|j| source[y * W + j][c]).sum()
+                    } else {
+                        (y.saturating_sub(2)..=(y + 2).min(H - 1)).map(|j| source[j * W + x][c]).sum()
+                    };
+                    *channel = (sum + 2) / 5;
+                }
             }
         }
     }
-    for (i, expected) in red.into_iter().enumerate() {
-        assert_eq!(pixels[4 * i + 2], expected as u8, "at {}, {}", i % W, i / W);
+    for (i, expected) in bgr.into_iter().enumerate() {
+        assert_eq!(pixels[4 * i..4 * i + 3], expected.map(|v| v as u8), "at {}, {}", i % W, i / W);
     }
 }
 
