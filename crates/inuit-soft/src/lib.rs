@@ -704,14 +704,13 @@ fn paint_blit(record: &DrawRecord, table: &[DrawRecord], pages: &impl PageSource
     let dy = i64::from(record.detail[1] as i32) - i64::from(record.rect[1] as i32);
     for py in y0..y1 {
         let Ok(y) = i32::try_from(dy + i64::from(py)) else { continue };
+        if y < 0 || y as u32 >= page.height { continue; }
+        let Some(row) = (y as usize).checked_mul(stride).and_then(|at| page.pixels.get(at..)) else { continue };
+        let row = row.get(..page.width as usize).unwrap_or(row);
         for px in x0..x1 {
-            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
-            if !inside(record, table, cx, cy) {
-                continue;
-            }
             let Ok(x) = i32::try_from(dx + i64::from(px)) else { continue };
-            let [mask] = pixel(page.pixels, page.width, page.height, stride, x, y).unwrap_or([0]);
-            if mask == 0 {
+            let Some(&mask) = row.get(x as usize) else { continue };
+            if mask == 0 || !inside(record, table, px as f32 + 0.5, py as f32 + 0.5) {
                 continue;
             }
             // The mask says how much of the ink covers the pixel. `blend` applies

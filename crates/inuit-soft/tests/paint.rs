@@ -146,6 +146,28 @@ fn disjoint_parent_and_child_clips_leave_no_opaque_span() {
 }
 
 #[test]
+fn a_mask_row_skips_padding_and_keeps_the_available_prefix() {
+    struct Pages;
+    impl inuit_soft::PageSource for Pages {
+        fn mask(&self, _: u32) -> Option<MaskPage<'_>> {
+            Some(MaskPage { width: 2, height: 2, pixels: &[255, 0, 255, 128] })
+        }
+        fn mask_stride(&self, _: u32) -> Option<usize> { Some(3) }
+        fn picture(&self, _: u32) -> Option<inuit_text::RgbaPage<'_>> { None }
+    }
+    let glyph = DrawRecord {
+        op: op::BLIT, detail: [-1., 0., 4., 2.],
+        ..DrawRecord::fill([0., 0., 4., 2.], [0., 0., 4., 2.], 0xffff_ffff)
+    };
+    let mut pixels = [0; 32];
+    inuit_soft::paint_from(&[glyph], &Pages, &mut Target { pixels: &mut pixels, stride: 16, width: 4, height: 2 });
+    assert_eq!(pixels.as_chunks::<4>().0, &[
+        [0; 4], [255; 4], [0; 4], [0; 4],
+        [0; 4], [128, 128, 128, 255], [0; 4], [0; 4],
+    ]);
+}
+
+#[test]
 fn translucent_ink_is_put_over_a_pixel_once() {
     // The ink of a placeholder has half the transparency of its colour. A mask
     // that covers a pixel whole gives half of the ink, and a mask that covers
