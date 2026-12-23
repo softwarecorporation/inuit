@@ -616,6 +616,36 @@ face and 3,018 µs (2,858–3,080) with three. Peak footprint was 123.32 MiB
 These paired runs isolate font registration and do not replace the
 three-engine timing rounds.
 
+### Top-aligning the tags removed a reference mismatch
+
+The GPUI trace centred the 14-point tag beside its 17-point label. Inuit's
+[companion](../../examples/companion/CompanionScreen.inui) uses `hstack`
+without an alignment class, which [defaults to start](../../crates/inuit-crepus/src/inuit.rs).
+Switching only the GPUI row from `items_center()` to `items_start()` with
+the three static faces changed 13,849 pixels, all in the tag columns
+(x = 529–707). The centred control reproduced the previous baseline exactly.
+
+| Pixels with a channel difference over 32 | GPUI centred | GPUI start | Rune |
+|---|---:|---:|---:|
+| Original Inuit frame | 31,802 | 26,323 | 29,664 |
+| Edited label | 31,859 | 26,380 | 29,735 |
+| Original frame, square-root coverage probe | 29,543 | 23,609 | 23,498 |
+
+The last row is a separate Metal experiment. Before drawing, replace each
+glyph mask byte `a` with `round(255 * sqrt(a / 255))` and invalidate the
+page marks. Leave the positions, colours and fills alone. The “Ridge map”
+ink sum rose from 323,723 to 357,911. Moving all glyphs up or down one
+device pixel instead made the Rune count worse (34,648 or 43,935). The
+restored frame matched the original for each variant. One light screen
+cannot establish a better default for other fonts or backgrounds. Inuit
+still uses the original coverage.
+
+Six alternating GPUI pairs without capture passed all 3,372 frame checks.
+Median edit submission was 4,115 µs (3,198–6,426) centred and 3,710 µs
+(2,977–5,398) top-aligned. Peak footprint was 124.02 MiB (123.63–124.91)
+and 123.70 MiB (123.50–123.92). The ranges overlap. Use start alignment
+for future comparisons and keep the earlier timings labelled as centred.
+
 ## Glyph scans retained only the mask bytes for 282 outlines
 
 On the M5 Pro, `rasterize` used 119,492 arena bytes instead of 265,263 at
