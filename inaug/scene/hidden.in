@@ -55,23 +55,6 @@ fn hidden-number(word: Int) -> f32 {
   return f32_from_bits(load32(word));
 }
 
-// True when the rectangle at `outer` holds the rectangle at `inner` whole. A
-// rectangle is four words: its corner and its size.
-fn hidden-holds(outer: Int, inner: Int) -> Int {
-  let x = hidden-number(outer);
-  let y = hidden-number(outer + 4);
-  let w = hidden-number(outer + 8);
-  let h = hidden-number(outer + 12);
-  let a = hidden-number(inner);
-  let b = hidden-number(inner + 4);
-  let width = hidden-number(inner + 8);
-  let height = hidden-number(inner + 12);
-  if x <= a && y <= b && x + w >= a + width && y + h >= b + height {
-    return 1;
-  }
-  return 0;
-}
-
 // True when a record hides everything under it: a rectangle of a colour that is
 // not transparent, with no border and no rounded corner, whose edges lie on
 // whole pixels not far from the origin. The edges may then blend with a record
@@ -133,13 +116,29 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
     let top = hidden-number(cover + 12);
     // A fill that starts below every earlier top edge cannot hold a draw.
     if top <= lowest && hidden-solid(cover) == 1 {
+      // Keep the clip comparisons separate: a NaN edge must reject the cover.
+      let left = hidden-number(cover + 8);
+      let right = left + hidden-number(cover + 16);
+      let bottom = top + hidden-number(cover + 20);
+      let clip-x = hidden-number(cover + 24);
+      let clip-y = hidden-number(cover + 28);
+      let clip-right = clip-x + hidden-number(cover + 32);
+      let clip-bottom = clip-y + hidden-number(cover + 36);
       let j = 0;
       while j < i {
         let draw = records + 64 * j;
-        let op = hidden-op(draw);
-        if (op == 1 || op == 2 || op == 3 || op == 4) && hidden-holds(cover + 8, draw + 8) == 1 && hidden-holds(cover + 24, draw + 8) == 1 {
-          store32(draw, op | mark);
-          changed = 1;
+        let op = load32(draw);
+        if op >= 1 && op <= 4 {
+          let x = f32_from_bits(load32(draw + 8));
+          let y = f32_from_bits(load32(draw + 12));
+          let end-x = x + f32_from_bits(load32(draw + 16));
+          let end-y = y + f32_from_bits(load32(draw + 20));
+          if left <= x && top <= y && right >= end-x && bottom >= end-y {
+            if clip-x <= x && clip-y <= y && clip-right >= end-x && clip-bottom >= end-y {
+              store32(draw, op | mark);
+              changed = 1;
+            }
+          }
         }
         j = j + 1;
       }

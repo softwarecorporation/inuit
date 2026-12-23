@@ -1140,6 +1140,18 @@ calls, not frame times. The fixture uses 512 translucent rectangles spaced
 eight pixels apart and one opaque cover. Moving the cover past the last draw
 left the no-removal ranges overlapping.
 
+The next version reads the cover and its clip once, then reads each earlier
+rectangle once. It tests the two sets of edges separately so an unordered
+clip coordinate cannot hide a draw. With the same 513 records, the first
+removal took 48.16 µs before and 23.25 µs after (47.40–53.97 and 22.50–23.86).
+A cover past the last draw took 39.28 and 14.22 µs. Rust still took just
+4.71 and 2.36 µs in the second build. These are Mac thread CPU times from
+`CLOCK_THREAD_CPUTIME_ID`, ten alternating pairs of 1,000 calls after 100
+warmups, including the input copies. Wall times overlapped under load. The
+Mac object gained 480 bytes of code and uses no additional arena storage.
+On Linux the flat guest grew by 64 bytes, from 1,839,960 to 1,840,024.
+Both versions matched the same 162,000 host lists and 40,500 QEMU cases.
+
 ```sh
 cargo test -p inuit-scene --test inauguration-hidden -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-hidden-guest -j 2 -- --nocapture
