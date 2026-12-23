@@ -49,12 +49,11 @@ fn inuit-scratch-alloc(arena: Int, len: Int, align: Int, needed: Int) -> Int {
       return start;
     }
   }
-  // Used and skip each fit in 63 bits, so only the last addition can
-  // wrap. Flip the top bit to compare unsigned sizes as signed Ints.
+  // Used and skip each fit in a signed word. Only the final sum can wrap.
   let offset = next - arena[0] + skip;
   let total = offset + len;
-  let high = 1 << 63;
-  if (total ^ high) < (offset ^ high) {
+  // Two high bits carry out. With just one, a clear result bit means carry.
+  if (offset & len) < 0 || (total >= 0 && (offset < 0 || len < 0)) {
     needed[0] = 0 - 1;
   } else {
     needed[0] = total;

@@ -373,11 +373,13 @@ When the arena lacks the room, it writes through `needed` the bytes handed out,
 the bytes skipped for the alignment and `len`, with each addition stopping at
 the largest number a word can hold.
 
-The test compares 212,406 cases and finds no difference: blocks of 0 to 64
-bytes, every length from 0 to 6 and the two largest lengths a word can hold,
-every alignment in 0, 1, 2, 3, 4, 8, 16 and 32, every order of marks, and
-100,000 operations from a fixed seed. Without the library the test prints one
-line and passes.
+The test saves the native function table, then forces `Scratch` to use Rust
+so the comparison cannot call the same allocator twice. Its 212,430 checks
+include zero to 64 bytes of storage, invalid alignments, every order of
+marks and 100,000 operations from a fixed seed. After allocating three
+bytes, it also tests lengths around the sign bit and the largest unsigned
+word. Crossing the sign bit still gives an exact size. Only a carry out of
+the word saturates it. Without the library the test prints one line and passes.
 
 ### The strings of the JSON reader moved the same way
 
@@ -2557,9 +2559,10 @@ Before enabling ARMv7, check these contracts against Rust:
    `[0, UINT32_MAX, 2, 0]` produce `[0, 0, 1, 0]` without touching the guards.
    Use native words for pointers, lengths, indices, run starts, arena fields
    and `usize` or `isize` fields in edit reports.
-2. Check saturated allocation sizes at the target word limit. Replace the
-   fixed sign bit in [scratch](../../inaug/data/scratch.in), the mask's limit
-   for three bytes per bullet and the 64-bit shift mask in `address-half`.
+2. Check saturated allocation sizes at the target word limit. [Scratch](../../inaug/data/scratch.in)
+   detects carry without a fixed shift. The list capacity check still uses
+   32-bit halves, and the mask's three-byte bullet limit and `address-half`
+   still assume a 64-bit word.
 3. Give [hex colours](../../inaug/scene/color.in) an explicit `i64` accumulator
    and return type, including alpha expansion for short forms. `#fff`, `#ffff`,
    `#ffffff` and `#ffffffff` must all return 4294967295, distinct from invalid

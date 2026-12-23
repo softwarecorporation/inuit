@@ -2,7 +2,7 @@
 //! and no slice returned by Rust survives the operation that requested it.
 
 use inuit_core::scratch::{Mark, Scratch};
-use inuit_inaug::Arena;
+use inuit_inaug::{Arena, Way};
 
 const ALIGNMENTS: [usize; 8] = [0, 1, 2, 3, 4, 8, 16, 32];
 
@@ -74,6 +74,9 @@ fn scratch_in_inauguration_matches_rust() {
         println!("inauguration: the library of inaug/data/scratch.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");
         return;
     };
+    // Keep the direct function table, but route Scratch through its Rust implementation.
+    inuit_inaug::choose(Way::Rust);
+    assert!(inuit_inaug::arena().is_none());
     let mut block = [0u8; 64];
     let mut cases = 0;
     for size in 0..=64 {
@@ -87,6 +90,17 @@ fn scratch_in_inauguration_matches_rust() {
                 }
             }
         }
+    }
+
+    // Crossing the sign bit is valid. Only a carry out of the word saturates.
+    let high = 1usize << (usize::BITS - 1);
+    for align in [1, 16, high] {
+        let mut pair = Pair::new(inaug, &mut block);
+        pair.alloc(3, 1);
+        for len in [high - 4, high - 3, high, usize::MAX - 4, usize::MAX - 3, usize::MAX - 2] {
+            pair.alloc(len, align);
+        }
+        cases += pair.cases;
     }
 
     // Mark is opaque. Get offsets never marked in the tested arena from a
@@ -129,5 +143,6 @@ fn scratch_in_inauguration_matches_rust() {
         }
     }
     cases += pair.cases;
+    inuit_inaug::choose(Way::Built);
     println!("{cases} cases of the scratch arena compared.");
 }
