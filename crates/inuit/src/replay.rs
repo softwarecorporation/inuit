@@ -12,7 +12,8 @@ pub(super) struct Replay {
     strings: String,
     names: Vec<[Range<usize>; 6]>,
     classes: Vec<Range<usize>>,
-    spans: Vec<Range<usize>>,
+    inline: Vec<inuit_core::tree::Inline<'static>>,
+    ends: Vec<(usize, usize)>,
     layout: Vec<LayoutNode<'static>>,
     glyphs: Vec<inuit_text::Placed>,
     cells: Vec<inuit_text::Cell>,
@@ -30,7 +31,8 @@ impl Replay {
         let screen = &frame.screen;
         if ir.len().saturating_add(context.len()) > 256 * 1024 || !frame.images.is_empty()
             || !frame.secure_fields.is_empty() || !screen.warnings.is_empty() || !frame.layout.warnings.is_empty()
-            || screen.nodes.iter().any(|n| matches!(n.kind, Kind::Input | Kind::Image) || !n.inline.is_empty() || n.semantics.is_some())
+            || screen.nodes.iter().any(|n| matches!(n.kind, Kind::Input | Kind::Image) || n.semantics.is_some()
+                || n.inline.iter().any(|span| span.link.is_some()))
             || frame.layout.nodes.iter().any(|n| !n.plain_cells.is_empty()) {
             return None;
         }
@@ -44,13 +46,14 @@ impl Replay {
         let mut nodes = Vec::with_capacity(count);
         let mut names = Vec::with_capacity(count);
         let mut classes = Vec::new();
-        let mut spans = Vec::with_capacity(count);
+        let mut inline = Vec::new();
+        let mut ends = Vec::with_capacity(count);
         for n in screen.nodes {
             nodes.push(Node { focused: n.focused, pressed: n.pressed, ..inputs(*n) });
             names.push([n.text, n.name, n.bind, n.event, n.key, n.path].map(&mut store));
-            let first = classes.len();
             for c in n.classes { classes.push(store(c.str()?)); }
-            spans.push(first..classes.len());
+            inline.extend(paint_runs(*n));
+            ends.push((classes.len(), inline.len()));
         }
         let mut glyphs = Vec::new();
         let mut cells = Vec::new();
@@ -66,15 +69,20 @@ impl Replay {
             LayoutNode { text, plain_cells: &[], ..*n }
         }).collect();
         Some(Self { ir: ir.to_vec(), context: context.to_vec(), viewport, nodes, strings, names, classes,
-            spans, layout, glyphs, cells, runs, order: frame.layout.paint_indices.to_vec(), records: frame.records.to_vec() })
+            inline, ends, layout, glyphs, cells, runs, order: frame.layout.paint_indices.to_vec(), records: frame.records.to_vec() })
     }
 
     pub(super) fn frame<'a>(&'a self, arena: &'a mut [u8], atlas: &'a Atlas<'_>) -> Result<Frame<'a>, FrameError> {
         let scratch = &mut Scratch::new(arena);
         let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&self.strings[self.classes[i].clone()]))?;
+        let mut start = (0, 0);
         let nodes = scratch.init_with(self.nodes.len(), |i| {
             let [text, name, bind, event, key, path] = self.names[i].each_ref().map(|range| &self.strings[range.clone()]);
-            Node { text, name, bind, event, key, path, classes: &classes[self.spans[i].clone()], ..self.nodes[i] }
+            let end = self.ends[i];
+            let classes = &classes[start.0..end.0];
+            let inline = &self.inline[start.1..end.1];
+            start = end;
+            Node { text, name, bind, event, key, path, classes, inline, ..self.nodes[i] }
         })?;
         let mut runs = self.runs.iter();
         let laid = scratch.init_with(self.layout.len(), |i| {
@@ -128,6 +136,37 @@ mod tests {
         assert_eq!(frame.layout, expected.layout);
         assert_eq!(frame.records, expected.records);
         assert_eq!(frame.marks, expected.marks);
+    }
+
+    #[test]
+    fn styled_labels_replay_owned_runs_but_links_keep_their_actions() {
+        let ir = br##"{"version":7,"root":[
+            {"kind":"text","style":{"classes":["font-bold"]},"parts":[
+                {"kind":"expr","value":"a","style":{"foregroundColor":"transparent"}},
+                {"kind":"expr","value":"b","style":{"foregroundColor":"#aa4411"}}]},
+            {"kind":"text","content":"Next"},
+            {"kind":"text","parts":[{"kind":"literal","value":"End","style":{"fontSize":20}}]}]}"##;
+        let data = br#"{"a":"A","b":"BC"}"#;
+        let mut cold = host();
+        let expected = cold.frame(ir, data, 200., 100., 1.).unwrap();
+        let mut warm = host();
+        warm.frame(&ir.to_vec(), &data.to_vec(), 200., 100., 1.).unwrap();
+        let records = warm.replay.as_ref().unwrap().records.as_ptr();
+        let frame = warm.frame(ir, data, 200., 100., 1.).unwrap();
+        assert_eq!(frame.records.as_ptr(), records);
+        assert_eq!(frame.screen, expected.screen);
+        assert_eq!(frame.layout, expected.layout);
+        assert_eq!(software(&frame), software(&expected));
+        let moved = warm.frame(ir, br#"{"a":"AB","b":"C"}"#, 200., 100., 1.).unwrap();
+        assert_eq!(moved.screen.nodes[1].inline[0].end, 2);
+        assert_ne!(software(&moved), software(&expected));
+
+        let link = br#"{"version":7,"root":[{"kind":"text","parts":[{"kind":"literal","value":"Go","link":"go","onClick":"/go"}]}]}"#;
+        for _ in 0..2 {
+            let frame = warm.frame(link, data, 200., 100., 1.).unwrap();
+            assert!(frame.screen.nodes[1].inline[0].link.is_some());
+            assert!(warm.replay.is_none());
+        }
     }
 
     #[test]

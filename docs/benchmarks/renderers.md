@@ -732,3 +732,32 @@ RGBA pictures. All pages borrow the same warm 1 MiB buffer with byte `i % 251`
 at index `i`. Check the wrapping sum of the packed words outside the timer:
 3,642,988,415, 79,075,585 and 2,273,811,883 respectively. The shared input
 favours cache reuse. The mask padding test checks each final word separately.
+
+## Replaying styled text
+
+An identical headless frame with 64 two-colour labels now reuses the last
+scene. On the M5 Pro, the median including software paint fell from 1,947
+to 1,095 µs. The host retained 512,008 more bytes. This is a tradeoff for
+repeated `Host::frame` calls, not a change to live windows or the guest.
+
+| Label | Before, µs | Replay, µs | Additional live bytes |
+| --- | ---: | ---: | ---: |
+| Two visible spans | 1,947 [1,876–2,347] | 1,095 [1,050–1,104] | 512,008 |
+| First span transparent | 1,425 [1,398–1,537] | 647 [641–682] | 409,608 |
+| Plain text | 1,082 [1,057–1,262] | 1,076 [1,053–1,119] | 0 |
+| First span a link | 1,963 [1,895–2,069] | 1,903 [1,866–2,095] | 0 |
+
+Compare `ae9783d` with replay enabled. Alternate order for ten release
+pairs, with 20 warmups and 100 timed frames per label and build. The table
+gives the median and range of run medians. Count live Rust allocation bytes
+after dropping the final frame and pixels, relative to the newly constructed
+host. This excludes allocator overhead and does not measure peak footprint.
+
+Use Geist Regular, 620 × 1600 at 1×, context `{}`, and 64 root text nodes
+with literal parts `abcdefghijklmnopqrstuvwxy` in `#445566ff` and
+`ABCDEFGHIJKLMNOPQRSTUVWXYZ` in `#334455ff`. Change the first alpha to zero,
+join the literals into plain content, or give the first part `link: one`
+and `onClick: /one` for the other cases. Each frame produced 3,265 records
+or 1,665 with hidden ink. Each pair's final BGRA buffers matched. Alternating
+`{}` and `{ }` forced misses: over eight pairs the two-colour median including
+software paint was 1,909 µs before and 1,908 µs after, with overlapping ranges.
