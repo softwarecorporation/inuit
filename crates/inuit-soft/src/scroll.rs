@@ -183,24 +183,21 @@ fn matches_band(old: &[DrawRecord], new: &[DrawRecord], dest: Region, dx: i32, d
     before.next().is_none()
 }
 
-// Between matching corner arcs the clip is constant along the motion axis.
-// Keep both the source and destination in that interval for every parent.
+// Keep both samples between the arcs on each moving axis. On a stationary
+// axis we can keep the edges too, but only if opposite corners match.
 fn reusable_region(clips: &[DrawRecord], dx: i32, dy: i32, width: i32, height: i32) -> Option<Region> {
     let (mut l, mut t, mut r, mut b) = (0, 0, width, height);
     for clip in clips {
         let [tl, tr, br, bl] = clip.clip;
         let [x, y, w, h] = clip.rect;
         let limit = w.min(h) * 0.5;
-        if dx == 0 && tl == bl && tr == br {
-            let radius = tl.max(tr).min(limit);
-            t = t.max(ceil(y + radius) as i32);
-            b = b.min(floor(y + h - radius) as i32);
-        } else if dy == 0 && tl == tr && bl == br {
-            let radius = tl.max(bl).min(limit);
-            l = l.max(ceil(x + radius) as i32);
-            r = r.min(floor(x + w - radius) as i32);
-        } else {
-            return None;
+        if dy != 0 || tl != tr || bl != br {
+            t = t.max(ceil(y + tl.max(tr).min(limit)) as i32);
+            b = b.min(floor(y + h - bl.max(br).min(limit)) as i32);
+        }
+        if dx != 0 || tl != bl || tr != br {
+            l = l.max(ceil(x + tl.max(bl).min(limit)) as i32);
+            r = r.min(floor(x + w - tr.max(br).min(limit)) as i32);
         }
     }
     if l >= r || t >= b {

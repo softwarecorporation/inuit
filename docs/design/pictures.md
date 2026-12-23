@@ -25,13 +25,15 @@ still repaints the entire target.
 Under fixed rounded clips, the cache intersects the straight rows for vertical
 motion or the straight columns for horizontal motion, including every parent.
 Both source and destination must fit. The cache repaints the curved ends.
-It skips copying for diagonal motion or when the two radii along the motion
-axis differ on either side. Changing the clip table repaints the whole target.
+For diagonal motion the cache intersects both straight spans. It also uses
+both spans for any parent whose opposite corners differ along the motion
+axis. Changing the clip table repaints the whole target.
 The caller includes the table in history.
 
 In the [horizontal test](../../crates/inuit-soft/tests/scroll.rs), the child
 clip sets the left edge at column 19 and its parent sets the right edge at 81.
 A five-pixel move in either direction copies 57 columns and repaints 40.
+Moving one pixel along both axes copies 61 columns across 489 rows.
 The test compares every byte, including row padding, with a fresh render.
 
 The [nested viewport test](../../crates/inuit-soft/tests/scroll.rs) uses
