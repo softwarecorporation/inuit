@@ -46,9 +46,23 @@ fn guest_inline_sizes_share_the_host_baseline() {
 }
 
 fn check_runs(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<(u32, u32)>, gaps: Option<(i8, i8)>, sizes: Option<(u8, u8)>) {
-    use inuit_abi::{OK, RenderCache, RenderReport, RenderRequest, inuit_render, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let font = std::fs::read(path).unwrap();
+    check_font(font, labels, size, height, spacing, clamp, gaps, sizes, None);
+}
+
+#[test]
+fn guest_inline_weights_follow_the_host_across_focus_and_wraps() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    for weights in [(400, 700), (700, 400), (700, 700), (500, 550)] {
+        for clamp in [None, Some((54, 0)), Some((54, 1))] {
+            check_font(font.to_vec(), &["AB", "ABCDE", "A B C", "five"], 24, 32, 0, clamp, None, None, Some(weights));
+        }
+    }
+}
+
+fn check_font(font: Vec<u8>, labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<(u32, u32)>, gaps: Option<(i8, i8)>, sizes: Option<(u8, u8)>, weights: Option<(u16, u16)>) {
+    use inuit_abi::{OK, RenderCache, RenderReport, RenderRequest, inuit_render, inuit_render_cached};
     let mut host = inuit::Host::new(font.clone(), 0).unwrap();
     let mut style = serde_json::json!({"id":"route","fontSize":size,"letterSpacing":spacing});
     if let Some((width, lines)) = clamp {
@@ -68,6 +82,11 @@ fn check_runs(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<
         let parts = &mut ir["root"][0]["parts"];
         parts[0]["style"]["fontSize"] = a.into();
         parts[1]["style"]["fontSize"] = b.into();
+    }
+    if let Some((a, b)) = weights {
+        let parts = &mut ir["root"][0]["parts"];
+        parts[0]["style"]["fontWeight"] = a.into();
+        parts[1]["style"]["fontWeight"] = b.into();
     }
     let ir = ir.to_string();
     let ir = ir.as_bytes();
@@ -92,7 +111,7 @@ fn check_runs(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<
             let data = data.to_string();
             let frame = host.frame(ir, data.as_bytes(), 300., 100., 1.).unwrap();
             assert_eq!(frame.screen.nodes[1].inline.iter().any(|s| s.focused), !key.is_empty());
-            if (gaps.is_some() || sizes.is_some()) && step == 0 {
+            if (gaps.is_some() || sizes.is_some() || weights.is_some()) && step == 0 {
                 let face = Face::new(&font, 0, 400).unwrap();
                 let guest = layout(&frame.screen, 300., 100., &mut SingleFace(&face), &mut Scratch::new(&mut scratch)).unwrap();
                 let actual = guest.nodes[1].text.unwrap();

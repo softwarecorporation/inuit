@@ -153,8 +153,7 @@ impl Remembered {
 /// that the `kern` feature names for the default language of the first of
 /// [`SCRIPTS`] that the font has, or of its first script. The `kern` table is
 /// read only when `GPOS` names no pair subtable, as a font with both tables
-/// keeps the same pairs in each. The kerning is read as the font holds it at
-/// its default position: it does not change with the weight of a variable font.
+/// keeps the same pairs in each. Variable pairs use this face's coordinates.
 #[derive(Clone, Copy)]
 struct Kerning<'a> {
     /// The `kern` table.
@@ -172,8 +171,8 @@ impl<'a> Kerning<'a> {
 
     /// How far the pen moves after `left` before `right` is drawn, beyond
     /// the advance of `left`. A positive value moves the glyphs apart.
-    fn adjustment(&self, left: GlyphId, right: GlyphId) -> i32 {
-        if let Some(gpos) = self.gpos && let Some(total) = gpos_adjustment(&gpos, left, right) {
+    fn adjustment(&self, face: &ttf_parser::Face<'_>, left: GlyphId, right: GlyphId) -> i32 {
+        if let Some(gpos) = self.gpos && let Some(total) = gpos_adjustment(face, &gpos, left, right) {
             return total;
         }
         let mut total = 0i32;
@@ -200,7 +199,7 @@ fn positioning_language<'a>(gpos: &LayoutTable<'a>, hebrew: bool) -> Option<Lang
 /// The pair adjustments that the `kern` feature of `GPOS` holds for a pair,
 /// added together over its lookups. The result is None when the feature
 /// names no pair subtable, so that the `kern` table is read instead.
-fn gpos_adjustment(gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Option<i32> {
+fn gpos_adjustment(face: &ttf_parser::Face<'_>, gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Option<i32> {
     let langsys = positioning_language(gpos, false)?;
     let mut total = 0i32;
     let mut found = false;
@@ -220,6 +219,19 @@ fn gpos_adjustment(gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Opt
                 // second glyph.
                 if let Some((first, _)) = pair_adjustment(&pair, left, right) {
                     total += i32::from(first.x_advance);
+                    if face.has_non_default_variation_coordinates() && let Some(gdef) = face.tables().gdef
+                        && let Some((outer, inner)) = (match pair {
+                            PairAdjustment::Format1 { coverage, .. } => lookup.subtables.get::<PairBytes>(at)
+                                .and_then(|raw| raw.variation(coverage.get(left)?, right)),
+                            PairAdjustment::Format2 { .. } => match first.x_advance_device {
+                                Some(ttf_parser::gpos::Device::Variation(v)) => Some((v.outer_index, v.inner_index)),
+                                _ => None,
+                            },
+                        })
+                        && let Some(delta) = gdef.glyph_variation_delta(outer, inner, face.variation_coordinates())
+                    {
+                        total += inuit_core::math::round(delta) as i32;
+                    }
                     // An explicit pair can override a later class in the
                     // same lookup, even when its adjustment is zero.
                     break;
@@ -228,6 +240,55 @@ fn gpos_adjustment(gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Opt
         }
     }
     found.then_some(total)
+}
+
+// Format 1 device offsets start at the PairSet, including its count. The
+// PairSet reader in ttf-parser 0.25.1 retains only the records, so offsets
+// to variation indices beyond them cannot resolve through ValueRecord.
+struct PairBytes<'a>(&'a [u8]);
+
+impl<'a> ttf_parser::opentype_layout::LookupSubtable<'a> for PairBytes<'a> {
+    fn parse(data: &'a [u8], kind: u16) -> Option<Self> {
+        let data = match kind {
+            2 => data,
+            9 if data.get(..4)? == [0, 1, 0, 2] => data.get(u32::from_be_bytes(data.get(4..8)?.try_into().ok()?) as usize..)?,
+            _ => return None,
+        };
+        (data.get(..2)? == [0, 1]).then_some(Self(data))
+    }
+}
+
+impl PairBytes<'_> {
+    fn variation(&self, index: u16, right: GlyphId) -> Option<(u16, u16)> {
+        fn word(bytes: &[u8], at: usize) -> Option<u16> {
+            Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+        }
+        let first = word(self.0, 4)?;
+        if first & 0x40 == 0 || index >= word(self.0, 8)? { return None; }
+        let second = word(self.0, 6)?;
+        let stride = 2 * (1 + first.count_ones() + second.count_ones()) as usize;
+        let set = self.0.get(usize::from(word(self.0, 10 + 2 * usize::from(index))?)..)?;
+        let count = usize::from(word(set, 0)?);
+        let records = set.get(2..2 + count * stride)?;
+        let mut low = 0;
+        let mut high = count;
+        while low < high {
+            let mid = (low + high) / 2;
+            let at = mid * stride;
+            match word(records, at)?.cmp(&right.0) {
+                core::cmp::Ordering::Less => low = mid + 1,
+                core::cmp::Ordering::Greater => high = mid,
+                core::cmp::Ordering::Equal => {
+                    let offset = word(records, at + 2 + 2 * (first & 0x3f).count_ones() as usize)?;
+                    if offset == 0 { return None; }
+                    let device = set.get(usize::from(offset)..)?;
+                    if word(device, 4)? != 0x8000 { return None; }
+                    return Some((word(device, 0)?, word(device, 2)?));
+                }
+            }
+        }
+        None
+    }
 }
 
 /// The value records that a pair adjustment subtable holds for two glyphs.
@@ -331,6 +392,31 @@ impl<'a> Face<'a> {
         self.face.glyph_hor_advance(GlyphId(glyph)).map_or(0.0, |advance| f32::from(advance) * self.per_unit)
     }
 
+    // Keep the parser copy off the stack of ordinary labels. Only the
+    // coordinates change; the parent's remembered pairs must stay untouched.
+    #[inline(never)]
+    fn weighted_metric(&self, weight: u16, glyph: u16, next: Option<u16>) -> f32 {
+        let mut face = self.face.clone();
+        let _ = face.set_variation(WEIGHT, f32::from(weight));
+        let units = match next {
+            Some(right) => self.kerning.adjustment(&face, GlyphId(glyph), GlyphId(right)),
+            None => i32::from(face.glyph_hor_advance(GlyphId(glyph)).unwrap_or_default()),
+        };
+        units as f32 * self.per_unit
+    }
+
+    #[doc(hidden)]
+    pub fn inline_advance(&self, weight: u16, glyph: u16) -> f32 {
+        if weight == self.weight || !self.is_variable() { return self.advance(glyph); }
+        self.weighted_metric(weight, glyph, None)
+    }
+
+    #[doc(hidden)]
+    pub fn inline_kerning(&self, weight: u16, left: u16, right: u16) -> f32 {
+        if weight == self.weight || !self.is_variable() { return self.kerning(left, right); }
+        self.weighted_metric(weight, left, Some(right))
+    }
+
     /// How far a glyph moves from where the advance of the glyph before it
     /// ends, in ems. A positive value moves the glyphs apart and a negative
     /// one brings them closer, as the kerning of `To` does.
@@ -339,7 +425,7 @@ impl<'a> Face<'a> {
         let adjustment = match self.remembered.get(key) {
             Some(adjustment) => adjustment,
             None => {
-                let adjustment = self.kerning.adjustment(GlyphId(left), GlyphId(right));
+                let adjustment = self.kerning.adjustment(&self.face, GlyphId(left), GlyphId(right));
                 self.remembered.keep(key, adjustment);
                 adjustment
             }
@@ -810,13 +896,13 @@ pub fn plain_ink(ch: char) -> bool {
 }
 
 fn plain_run<'a>(
-    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], sizes: &mut [f32], join_pairs: bool, scratch: &mut Scratch<'a>,
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], sizes: &mut [f32], advances: &mut [f32], join_pairs: bool, scratch: &mut Scratch<'a>,
 ) -> Result<ScratchVec<'a, Shaped>, Full> {
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
-    let check_boundaries = (!sizes.is_empty() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.)) && !text.is_ascii();
+    let check_boundaries = (!sizes.is_empty() || !advances.is_empty() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.)) && !text.is_ascii();
     let mut join = true;
     let mut runs = spans.iter().peekable();
     let mut boundary = true;
@@ -852,18 +938,20 @@ fn plain_run<'a>(
         // it stands for must leave the pen at the end of its base.
         static MARKS: &[u32] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
         let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1;
+        let weight = if advances.is_empty() { source.weight } else { runs.peek().map_or(source.weight, |s| s.font_weight) };
         let advance = if newline || control || missing_mark {
             0.0
         } else if tab {
-            face.advance(space_glyph) * 4.0 * px
+            source.inline_advance(weight, space_glyph) * 4.0 * px
         } else {
-            source.advance(glyph) * px
+            source.inline_advance(weight, glyph) * px
         };
+        if let Some(slot) = advances.get_mut(shaped.len()) { *slot = advance; }
         // A pair adjustment names two glyphs in the same face.
         if join && let Some(before) = shaped.as_mut_slice().last_mut()
             && before.fallback == fallback && before.glyph != 0 && glyph != 0
         {
-            let kerning = source.kerning(before.glyph, glyph) * px;
+            let kerning = source.inline_kerning(weight, before.glyph, glyph) * px;
             before.advance += kerning;
         }
         join = true;
@@ -939,7 +1027,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
 fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>)
     -> Result<impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a>, Full> {
     let px = style.font_size;
-    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, &[], &mut [], true, scratch)?;
+    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, &[], &mut [], &mut [], true, scratch)?;
     let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, false);
     let visible = &shaped.into_slice()[..broken.visible];
     Ok(visible.iter().enumerate().map(move |(i, item)| {
@@ -970,7 +1058,12 @@ fn plain_spans<'a>(
     let sizes = if spans.iter().any(|s| s.font_size != px) {
         scratch.filled(text.chars().count(), px)?
     } else { &mut [][..] };
-    let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, sizes, !rtl_inline || rtl_pairs, scratch)?;
+    // A wrap or ellipsis drops the last pair adjustment. Keep the original
+    // advances only when the parent face cannot reproduce them.
+    let advances = if !spans.is_empty() && face.is_variable() && spans.iter().any(|s| s.font_weight != face.weight) {
+        scratch.filled(text.chars().count(), 0.)?
+    } else { &mut [][..] };
+    let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, sizes, advances, !rtl_inline || rtl_pairs, scratch)?;
     let broken = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut shaped, !spans.is_empty());
     let Broken { mut widest, min_width, line, visible, suffix } = broken;
     let natural = face.line_height() * px;
@@ -991,7 +1084,7 @@ fn plain_spans<'a>(
             if let Some(i) = row.iter().rposition(|g| !g.space && !g.newline) {
                 let last = row[i];
                 let size = sizes.get(first + i).copied().unwrap_or(px);
-                let advance = if last.advance == 0. { 0. } else { face.advance(last.glyph) * size };
+                let advance = advances.get(first + i).copied().unwrap_or_else(|| if last.advance == 0. { 0. } else { face.advance(last.glyph) * size });
                 widest = widest.max(last.x + advance);
             }
             first += row.len();
@@ -1049,7 +1142,8 @@ fn plain_spans<'a>(
         // visible letter no longer kerns with the first hidden letter.
         let end = if !spans.is_empty() {
             let end = kept.last().filter(|g| g.line == line)
-                .map_or(0., |last| last.x + face.advance(last.glyph) * sizes.get(visible - 1).copied().unwrap_or(px) + last.spacing);
+                .map_or(0., |last| last.x + advances.get(visible - 1).copied().unwrap_or_else(||
+                    face.advance(last.glyph) * sizes.get(visible - 1).copied().unwrap_or(px)) + last.spacing);
             let prior = if line == 0 { 0. } else { widest };
             widest = prior.max(end + face.advance(glyph) * px + (count - 1) as f32 * step);
             end

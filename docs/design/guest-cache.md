@@ -65,7 +65,10 @@ can change a glyph's colour without changing the paragraph or its layout.
 Without cells, the scene skips spaces, tabs, newlines and directional controls
 when matching glyphs to the original byte offsets of the runs.
 The cache keeps positioned glyphs and twelve bytes per span: the end offset,
-letter spacing and font size. It keeps no reference to a run in scratch. A changed
+letter spacing and font size. A variable-font paragraph with a weight override
+also keeps two bytes per span for weight, before alignment. [Weight changes](../../crates/inuit-abi/tests/cache.rs#L631)
+remeasure the paragraph. A colour change reuses both positions and masks.
+The cache keeps no reference to a run in scratch. A changed
 boundary can split a kerned pair or a ligature. Even with identical ends,
 [empty bindings can move text between styles](../../crates/inuit-abi/tests/cache.rs#L529).
 Either change remeasures the paragraph. The gap belongs to the preceding

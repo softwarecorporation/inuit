@@ -998,7 +998,7 @@ fn emit<'a, const VIEWPORT: bool>(
                 let (size, weight, family, axes) = if !text.cells().is_empty() && let Some(s) = span {
                     (s.font_size, s.font_weight, s.family, s.axes)
                 } else {
-                    (span.map_or(style.font_size, |s| s.font_size), style.font_weight, style.family, style.axes)
+                    (span.map_or(style.font_size, |s| s.font_size), span.map_or(style.font_weight, |s| s.font_weight), style.family, style.axes)
                 };
                 let mask = if VIEWPORT {
                     let instance = (size, weight, family, axes);

@@ -1348,8 +1348,12 @@ with sorted keys and a new `id` for each change.
   supplies the glyph and advance before line breaking. Otherwise the main font
   supplies them, including glyph zero when no face has the character. The
   baseline and line height stay with the main font. Only neighbours in the
-  same face kern. Kerning uses the font's default position, so the
-  kerning of a variable font does not change with its weight. The variable form
+  same face kern. For a variable font the guest applies each span's weight
+  to advances, pair kerning and outlines. Both explicit pairs and class pairs
+  read their GPOS deltas from the GDEF variation store. A weight override
+  costs four scratch bytes per source scalar for the unkerned advance at
+  a wrap or ellipsis. [Instrument Sans tests](../../crates/inuit-abi/tests/rtl_marks.rs#L55)
+  compare the resulting widths and pixels with the shaped host. The variable form
   of the macOS system font has outlines that the font reader does not open, so
   the host takes the next font with readable outlines. A host that brings no
   serif font draws a serif family with its sans font.

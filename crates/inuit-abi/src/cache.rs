@@ -190,7 +190,8 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     let memo = unsafe { memo.assume_init_mut() };
     // SAFETY: a nonzero target commits all nodes and their payload together.
     let last = if reuse { unsafe { nodes.assume_init_ref() } } else { &[] };
-    let prior = restore(&screen, text_only, last, payload, memo, scratch).map_err(|e| no_room(e, report))?;
+    let variable = face.is_variable();
+    let prior = restore(&screen, text_only, variable, last, payload, memo, scratch).map_err(|e| no_room(e, report))?;
     let shared = if text_only {
         header.shared != 0
     } else {
@@ -241,9 +242,16 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         let glyphs = layout.text.map_or(&[][..], |t| t.glyphs);
         bytes.put_str(node.text).map_err(&mut overflow)?;
         bytes.put_slice(glyphs).map_err(&mut overflow)?;
+        // The saved node already holds the inherited weight. Only a variable
+        // face with overrides needs a separate weight per span.
+        let has_weights = variable && node.inline.iter().any(|s| s.font_weight != node.style.font_weight);
         if !node.inline.is_empty() {
             let runs = bytes.filled(node.inline.len(), RunMetrics::default()).map_err(&mut overflow)?;
             for (run, span) in runs.iter_mut().zip(node.inline) { *run = run_metrics(span); }
+            if has_weights {
+                let saved = bytes.filled(node.inline.len(), 0u16).map_err(&mut overflow)?;
+                for (weight, span) in saved.iter_mut().zip(node.inline) { *weight = span.font_weight; }
+            }
         }
         // A bound string starts after its opening quote, never at byte zero.
         let binding = if !node.text.is_empty() && context.as_ptr_range().contains(&node.text.as_ptr()) {
@@ -261,6 +269,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         } else {
             nodes[i].write(Saved {
                 spans: node.inline.len() as u32,
+                has_weights,
                 layout_classes,
                 input: inputs(node), len: node.text.len() as u32, glyphs: glyphs.len() as u32, binding, end,
                 layout: LayoutNode { plain_cells: &[], text: layout.text.map(|t| TextLayout {
@@ -317,6 +326,7 @@ fn run_metrics(span: &Inline<'_>) -> RunMetrics {
 fn restore<'a, 'b: 'a>(
     screen: &Screen<'_>,
     text_only: bool,
+    variable: bool,
     last: &[Saved],
     payload: &'a mut [u8],
     memo: &mut [Memo],
@@ -338,7 +348,14 @@ fn restore<'a, 'b: 'a>(
             // SAFETY: each committed glyph slice is followed by its run metrics.
             unsafe { bytes.retain::<RunMetrics>(was.spans as usize)? }
         };
-        let reshape = runs.iter().copied().ne(node.inline.iter().map(run_metrics));
+        let weights = if was.has_weights {
+            // SAFETY: the snapshot stores one weight per span after the metrics.
+            unsafe { bytes.retain::<u16>(was.spans as usize)? }
+        } else { &[][..] };
+        let reshape = runs.iter().copied().ne(node.inline.iter().map(run_metrics))
+            || variable && node.inline.iter().enumerate().any(|(i, span)| {
+                span.font_weight != weights.get(i).copied().unwrap_or(was.input.style.font_weight)
+            });
         if !reshape && node.kind != Kind::Image && node.text.as_bytes() == text
             && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
                 && inputs(node) == (Node { caret: node.caret, ..was.input })))
@@ -419,6 +436,7 @@ impl<'a> Snapshot<'a> {
 struct Saved {
     input: Node<'static>,
     spans: u32,
+    has_weights: bool,
     layout_classes: bool,
     layout: LayoutNode<'static>,
     // These offsets and counts are bounded by the u32-sized ABI buffers.
@@ -691,6 +709,8 @@ impl<'a> MaskSource<'a> for Text<'_, '_, 'a> {
 
 impl Text<'_, '_, '_> {
     fn glyph_mask(&mut self, glyph: u16, px: f32, weight: u16, axes: inuit_core::tree::FontAxes, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
+        // Match ScratchMasks: a static face has only one instance.
+        let (weight, axes) = if self.face.is_variable() { (weight, axes) } else { (0, Default::default()) };
         let coordinates = [axes.width, axes.slant, axes.optical_size, axes.italic].map(|v| v.unwrap_or(i32::MIN));
         let store = &mut self.store;
         let id = u32::from(glyph) + 1;
