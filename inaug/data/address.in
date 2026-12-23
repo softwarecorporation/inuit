@@ -28,13 +28,15 @@
 // or 0 with the complete failure result in `out`.
 fn address-room(arena: Int, len: Int, out: Int) -> Int {
   let left = arena[1] - arena[2];
-  if len <= left {
+  if len >= 0 && len <= left {
     let block = arena[2];
     arena[2] = block + len;
     return block;
   }
   out[0] = 0;
-  out[1] = arena[2] - arena[0] + len;
+  let needed = arena[2] - arena[0] + len;
+  if len < 0 && needed >= 0 { needed = 0 - 1; }
+  out[1] = needed;
   return 0;
 }
 
@@ -109,26 +111,33 @@ fn inuit-address-decimal(arena: Int, value: Int, out: Int) -> Int {
 // bytes.
 fn inuit-address-concat(arena: Int, parts: Int, count: Int, out: Int) -> Int {
   let total = 0;
-  let at = 0;
-  while at < count {
-    let piece = at * 2;
-    total = total + parts[piece + 1];
-    at = at + 1;
+  let words = count + count;
+  let at = 1;
+  while at < words {
+    // Each source fits a signed word. Once the total no longer does,
+    // finish counting only to report the size, saturating on carry.
+    total = total + parts[at];
+    at = at + 2;
+    if total < 0 {
+      while at < words {
+        total = total + parts[at];
+        if total >= 0 { total = 0 - 1; }
+        at = at + 2;
+      }
+    }
   }
   let status = address-take(arena, total, out);
   if status != 0 {
     return status;
   }
-  let block = out[0];
-  let to = block;
+  let to = out[0];
   let at = 0;
-  while at < count {
-    let piece = at * 2;
-    let text = parts[piece];
-    let len = parts[piece + 1];
+  while at < words {
+    let text = parts[at];
+    let len = parts[at + 1];
     address-copy(to, text, len);
     to = to + len;
-    at = at + 1;
+    at = at + 2;
   }
   return 0;
 }

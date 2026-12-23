@@ -19,6 +19,29 @@ mod addresses;
 
 use addresses::{Call, FILL};
 
+#[test]
+fn oversized_joins_preserve_the_arena_and_saturate_the_required_size() {
+    let Some(inaug) = inuit_inaug::address() else { return };
+    let max = isize::MAX as usize;
+    for (lengths, expected) in [
+        ([max, 1, 0], max + 4),
+        ([max, max, 0], usize::MAX),
+        ([max, max, 8], usize::MAX),
+    ] {
+        let mut block = [FILL; 16];
+        let base = block.as_mut_ptr() as usize;
+        let mut arena = [base, base + block.len(), base + 3];
+        let mut out = [1, 0];
+        let pairs = [0, lengths[0], 0, lengths[1], 0, lengths[2]];
+        // SAFETY: the three descriptors are readable. No join fits the
+        // remaining 13 bytes, so the call must not read any source bytes.
+        let code = unsafe { (inaug.concat)(arena.as_mut_ptr(), pairs.as_ptr(), 3, out.as_mut_ptr()) };
+        assert_eq!((code, out), (3, [0, expected]));
+        assert_eq!(arena, [base, base + block.len(), base + 3]);
+        assert_eq!(block, [FILL; 16]);
+    }
+}
+
 fn bytes(words: &mut [u64]) -> &mut [u8] {
     // SAFETY: a word is bytes and every byte count is allowed here.
     unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast(), words.len() * 8) }

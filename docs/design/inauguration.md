@@ -656,6 +656,11 @@ returns 3, with 0 in `out[0]` and the size the arena needed in `out[1]`. The
 arena then holds the same bytes as it holds after the Rust, on every path: what
 the Rust wrote before it found the arena too small is written too.
 
+`inuit-address-concat` checks the combined length before reading the source
+bytes. A join larger than `isize::MAX` cannot fit the arena. If the required
+size including earlier allocations exceeds one unsigned word, both readers
+report `usize::MAX` and leave the arena unchanged.
+
 The file takes bytes from the arena with a function of its own and does not
 import `inaug/data/scratch.in`. Two libraries cannot both hold the functions of one
 file: the tests link them into one program, and when this file imported the

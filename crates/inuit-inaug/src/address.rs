@@ -18,8 +18,9 @@ pub type Decimal = unsafe extern "C" fn(arena: *mut usize, value: usize, out: *m
 ///
 /// # Safety
 ///
-/// Lend an arena, two writable words at `out`, and for each piece its address
-/// and `2 * count` readable words at `parts`.
+/// Lend an arena, two writable words at `out` and `2 * count` readable words
+/// at `parts`. Each length must fit `isize`. The source bytes need only be
+/// readable if the complete join fits the remaining arena.
 pub type Concat = unsafe extern "C" fn(
     arena: *mut usize,
     parts: *const usize,

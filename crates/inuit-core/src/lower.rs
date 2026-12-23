@@ -2295,7 +2295,7 @@ fn font_axis(value: Json<'_>, at: u32, field: &'static str) -> Result<i32, ReadE
 
 /// Joins pieces of text into one string in the arena.
 pub fn concat<'a>(scratch: &mut Scratch<'a>, parts: &[&str]) -> Result<&'a str, Full> {
-    let len: usize = parts.iter().map(|part| part.len()).sum();
+    let len = parts.iter().fold(0usize, |len, part| len.saturating_add(part.len()));
     let out = scratch.alloc(len, 1)?;
     let mut at = 0;
     for part in parts {
