@@ -3,10 +3,15 @@
 ## Software can reuse visible bands
 
 The opt-in [ScrollCache](../../crates/inuit-soft/src/scroll.rs) moves pixels
-inside a retained target. One opaque list of rectangles and masks qualifies.
+inside a retained target. One opaque list of rectangles, masks and pictures qualifies.
 Pass the clamped translation in device pixels and change the revision when
-the font, scale, page contents or list identity changes. Replace the cache on
+the font, scale, mask contents or list identity changes. Replace the cache on
 resize. The caller owns both the target and the previous draw records.
+
+Picture bytes can change under the same page number. A stationary picture
+therefore damages its bounds even when the records match. During a scroll,
+the cache repaints bands that contain a picture in either frame. The other
+bands can move without copying or comparing the picture bytes.
 
 [Inauguration](../../inaug/scene/scroll.in) reads the exponent and significand
 of each translation. It rejects any nonzero bits below a whole pixel before

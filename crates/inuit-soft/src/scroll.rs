@@ -55,6 +55,7 @@ impl<'a> ScrollCache<'a> {
     /// `translation` is the absolute, clamped displacement of content in device
     /// pixels (scrolling down moves ink up). Change `revision` or invalidate on
     /// screen/list, scale, font, mask contents, stride or atlas generation changes.
+    /// Pictures always damage their bands, even at the same revision.
     /// Stable addresses do not imply stable pages. Scratch has the same contract
     /// as `repaint_with_scratch`. A failed frame cannot become a copy source.
     pub fn repaint(
@@ -65,7 +66,19 @@ impl<'a> ScrollCache<'a> {
         revision: u64,
         scratch: &mut [u8],
     ) -> Result<ScrollWork, Full> {
-        let previous = self.previous.take();
+        let previous = self.previous.take().filter(|p| p.revision == revision);
+        let old = previous.as_ref().map(|p| &self.history[..p.count]);
+        // Saved records already passed eligibility. Only picture bytes can
+        // change without changing a record or the mask revision.
+        if old == Some(records) {
+            let repainted = if records.iter().any(|r| r.operation() == op::IMAGE) {
+                repaint_with_scratch(old, records, pages, &mut self.target, scratch)?
+            } else {
+                0
+            };
+            self.previous = Some(Frame { count: records.len(), translation, revision });
+            return Ok(ScrollWork { repainted, ..Default::default() });
+        }
         let (w, h) = (self.target.width as i32, self.target.height as i32);
         let screen = [0., 0., w as f32, h as f32];
         let (items, clips) = split_effects(records);
@@ -74,18 +87,13 @@ impl<'a> ScrollCache<'a> {
                 .first()
                 .is_some_and(|base| base.color & 255 == 255 && *base == DrawRecord::fill(screen, screen, base.color))
             && items.iter().all(|r| {
-                matches!(r.operation(), op::RECT | op::BLIT)
+                matches!(r.operation(), op::RECT | op::BLIT | op::IMAGE)
                     && r.clip_index() as usize <= clips.len()
                     && r.rect.iter().chain(&r.clip).chain(&r.detail).all(|v| v.abs() <= 4194304.)
                     && r.border.is_finite()
             })
             && (clips.is_empty() || (clips.iter().all(|c| c.op == op::CLIP_DATA) && validate_effects(records).is_ok()));
-        let previous = previous.filter(|p| eligible && p.revision == revision);
-        let old = previous.as_ref().and_then(|p| self.history.get(..p.count));
-        if old == Some(records) {
-            self.previous = Some(Frame { count: records.len(), translation, revision });
-            return Ok(ScrollWork::default());
-        }
+        let old = old.filter(|_| eligible);
         let motion = previous.map(|frame| {
             (delta(frame.translation[0], translation[0], w), delta(frame.translation[1], translation[1], h))
         });
@@ -165,7 +173,8 @@ fn matches_band(old: &[DrawRecord], new: &[DrawRecord], dest: Region, dx: i32, d
         let Some((prev, old_area, old_clip)) = before.next() else { return false };
         let [x, y, w, h] = prev.rect;
         let mask = prev.operation() == op::BLIT;
-        if area != old_area
+        if next.operation() == op::IMAGE
+            || area != old_area
             || clip != old_clip
             || prev.op != next.op
             || prev.color != next.color

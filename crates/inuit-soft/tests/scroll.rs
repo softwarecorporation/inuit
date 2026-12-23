@@ -50,6 +50,40 @@ fn check(
 }
 
 #[test]
+fn changing_picture_bytes_repaint_only_the_bands_the_picture_touches() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut history = list([0., 0.]);
+    history.push(history[0]);
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let mut step = |dy: f32, green: u8, show: bool| {
+        let offset = [0., dy];
+        let mut records = list(offset);
+        if show {
+            records.push(DrawRecord {
+                op: op::IMAGE,
+                detail: [0., 0., 1., 1.],
+                border: 6.,
+                ..DrawRecord::fill([8., 110. + dy, 48., 48.], SCREEN, 0)
+            });
+        }
+        let masks = [MaskPage { width: 8, height: 8, pixels: &[127; 64] }];
+        let images = [RgbaPage { width: 1, height: 1, pixels: &[42, green, 128, 192] }];
+        let pages: (&[MaskPage], &[RgbaPage]) = (&masks, &images);
+        let work = cache.repaint(&records, &pages, offset, 1, &mut []).unwrap();
+        let mut fresh = vec![0x55; STRIDE * H];
+        repaint_with_scratch(None, &records, &pages, &mut target(&mut fresh), &mut []).unwrap();
+        assert!(cache.pixels() == fresh, "{dy} {green} {work:?}");
+        work
+    };
+    step(0., 0, true);
+    assert_eq!(step(0., 255, true).repainted, 48 * 48);
+    // The picture crosses the seam at content row 128. Only rows 256..521 can move.
+    for (dy, green, show) in [(-9., 65, true), (0., 32, false), (-9., 120, true)] {
+        assert_eq!(step(dy, green, show).copied, (521 - 256) * 97);
+    }
+}
+
+#[test]
 fn diagonal_scroll_reversal_and_fractional_motion() {
     let mut pixels = vec![0x55; STRIDE * H];
     let mut history = list([0., 0.]);
