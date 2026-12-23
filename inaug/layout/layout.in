@@ -200,6 +200,27 @@ fn inuit-layout-inline-row(top: Int, size: Int, height: Int, ascent: Int, minimu
   return 1;
 }
 
+// UAX #9 W4 and W5. A positive length joins the number, a negative
+// length stays neutral. The caller starts at ASCII number punctuation.
+fn inuit-layout-number-run(text: Int, len: Int, at: Int) -> Int {
+  if at < 0 || at >= len { return 0; }
+  let left = 0;
+  if at > 0 { left = decimal-digit(text + at - 1); }
+  let end = at;
+  while end < len {
+    let ch = load8(text + end);
+    // #, $ and % are consecutive in ASCII.
+    if ch < 35 || ch > 37 { break; }
+    end = end + 1;
+  }
+  if end == at {
+    if left == 1 && at + 1 < len && decimal-digit(text + at + 1) == 1 { return 1; }
+    return -1;
+  }
+  if left == 1 || (end < len && decimal-digit(text + end) == 1) { return end - at; }
+  return at - end;
+}
+
 // Hebrew field marks use the host shaper's modified combining classes.
 // Put the shin and sin dots before vowels. Keep equal classes in input order.
 fn inuit-layout-hebrew-class(ch: Int) -> Int {

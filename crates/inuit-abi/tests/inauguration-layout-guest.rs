@@ -173,6 +173,22 @@ fn cases() -> Vec<u8> {
             }
         }
     }
+    for (text, at, run) in [
+        ("", 0, 0_i64), ("$", 1, 0), ("$", usize::MAX, 0), ("$", 0, -1),
+        ("+3", 0, -1), ("1-", 1, -1), ("1+2", 1, 1), ("4-5", 1, 1),
+        ("1,234", 1, 1), ("12.3", 2, 1), ("1..2", 1, -1), ("1..2", 2, -1),
+        ("#42", 0, 1), ("$%#12", 0, 3), ("א$%# 1", 2, -3), ("1%%", 1, 2),
+        ("2$$4", 1, 2), ("2 $$$$$$$$$א", 2, -9), ("$$$$$$$$$1", 0, 9),
+    ] {
+        let actual = inuit_inaug::number_run_of(text.as_bytes(), at);
+        assert_eq!(actual, (run.unsigned_abs() as usize, run > 0), "{text} at {at}");
+        for word in [22, 2, text.len() as u64, at as u64] { bytes.extend(word.to_le_bytes()); }
+        bytes.extend(text.as_bytes());
+        bytes.resize(bytes.len().next_multiple_of(8), b'0');
+        bytes.extend(1_u64.to_le_bytes());
+        bytes.extend(run.to_le_bytes());
+        count += 1;
+    }
     // Unicode combining classes with HarfRust's Hebrew reordering, by code point.
     let classes: [u8; 56] = [
         230, 220, 230, 230, 230, 230, 220, 230, 230, 230, 222, 220, 230, 230, 230, 230,

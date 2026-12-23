@@ -1128,6 +1128,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*inline_row)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-inline-row");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
     Word (*hebrew_class)(Word) = load(object, "inuit-layout-hebrew-class");
+    Word (*number_run)(const uint8_t *, Word, Word) = load(object, "inuit-layout-number-run");
     Word (*mark_origin)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-mark-origin");
     Word (*justify)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-justify");
     Word (*cross)(Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-cross");
@@ -1144,7 +1145,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 21 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 22 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 22 && words != 2) fail("expected number text length and position");
         if (helper == 21 && words != 1) fail("expected one Hebrew mark");
         if (helper == 20 && words != 7) fail("expected seven mark origin arguments");
         if (helper == 19 && words != 2) fail("expected two font axis arguments");
@@ -1156,7 +1158,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word in[9] = {0};
         Word classes[2 * (9 - 2)];
         memcpy(in, take(&cases, words * sizeof(Word)), words * sizeof(Word));
-        if (helper == 9) {
+        if (helper == 9 || helper == 22) {
             size_t block = ((size_t)in[0] + 7) & ~(size_t)7;
             in[8] = (Word)(uintptr_t)take(&cases, block);
         } else if (helper == 10) {
@@ -1259,6 +1261,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         case 21:
             if (results != 1) fail("expected one Hebrew combining class");
             got[0] = hebrew_class(in[0]);
+            break;
+        case 22:
+            if (results != 1) fail("expected one signed number run length");
+            got[0] = number_run((const uint8_t *)(uintptr_t)in[8], in[0], in[1]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

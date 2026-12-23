@@ -1338,9 +1338,12 @@ with sorted keys and a new `id` for each change.
   takes the parent colour and no underline, even when it is all that fits.
   Single-line fields can mix unmarked Hebrew, ASCII letters and digits,
   Latin ligature characters (U+FB00 through U+FB06) and the ASCII punctuation
-  `, . + - $ % #`. In labels and fields a single comma, period, plus or hyphen between digits stays
-  inside the number. A run of `$`, `%` or `#` joins the number if it touches a
-  digit. A space breaks that connection. See [UAX #9, W4 and W5](https://www.unicode.org/reports/tr9/#W4).
+  `, . + - $ % #`. In both labels and fields, [Inauguration](../../inaug/layout/layout.in)
+  keeps a single comma, period, plus or hyphen between digits inside the number.
+  A run of `$`, `%` or `#` joins the number if it touches a digit. A space
+  breaks that connection. The [direction walker](../../crates/inuit-layout/src/rtl.rs)
+  asks once per run, even when a link splits the symbols. See
+  [UAX #9, W4 and W5](https://www.unicode.org/reports/tr9/#W4).
   A pasted `ﬃ` occupies one cell. Typing `ffi` gives three cells even when the font
   draws one glyph. The guest reorders cells even when scripts touch. In `Aאב12`,
   the number moves with the Hebrew group but still reads `12`. The outer

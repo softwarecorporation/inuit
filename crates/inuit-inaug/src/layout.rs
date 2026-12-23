@@ -139,6 +139,8 @@ unsafe extern "C" {
     fn inline_row(top: usize, size: usize, height: usize, ascent: usize, minimum: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-hebrew-class"]
     safe fn hebrew_class(ch: usize) -> usize;
+    #[link_name = "inuit-layout-number-run"]
+    fn number_run(text: *const u8, len: usize, at: usize) -> isize;
     #[link_name = "inuit-layout-mark-origin"]
     fn mark_origin(x: usize, baseline: usize, parent_x: usize, parent_y: usize, mark_x: usize, mark_y: usize, scale: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-font-axis"]
@@ -279,6 +281,22 @@ pub fn justify_of(room: f32, used: f32, gap: f32, count: usize, mode: u8) -> Opt
 #[cfg(not(inauguration_layout))]
 pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)> {
     None
+}
+
+/// Length of the punctuation run and whether it joins adjacent digits.
+pub fn number_run_of(text: &[u8], at: usize) -> (usize, bool) {
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        // SAFETY: the helper bounds every byte read by the borrowed slice length.
+        let run = unsafe { number_run(text.as_ptr(), text.len(), at) };
+        return (run.unsigned_abs(), run > 0);
+    }
+    if at >= text.len() { return (0, false); }
+    let left = at > 0 && text[at - 1].is_ascii_digit();
+    let symbols = text[at..].iter().take_while(|&&b| matches!(b, b'#' | b'$' | b'%')).count();
+    let len = symbols.max(1);
+    let right = text.get(at + len).is_some_and(u8::is_ascii_digit);
+    (len, if symbols == 0 { left && right } else { left || right })
 }
 
 /// Modified combining class used when ordering Hebrew field marks.

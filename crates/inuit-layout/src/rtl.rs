@@ -7,7 +7,7 @@ use inuit_text::{Cell, Face, Placed, TextLayout};
 #[derive(PartialEq, Eq)]
 pub(super) enum FieldRun { Simple, Mixed, Unsupported }
 
-// Layout and hit testing must agree on the alphabet handled by levels().
+// Layout and hit testing must agree on the alphabet handled by Levels.
 pub(super) fn field_run(text: &str) -> FieldRun {
     let (mut latin_or_separator, mut hebrew) = (false, false);
     for ch in text.chars() {
@@ -25,43 +25,52 @@ pub(super) fn field_run(text: &str) -> FieldRun {
 // For Hebrew, Latin and decimal digits, a number after Hebrew belongs to
 // the RTL run but reads left to right (level 2). Spaces see that number as
 // right-facing context, not as a change of the last strong letter.
-pub(super) fn levels(text: &str, base: bool) -> impl FnMut(usize) -> u8 + '_ {
-    let bytes = text.as_bytes();
-    // Only Hebrew letters start with this byte in the accepted alphabet.
-    let hebrew = |byte: u8| byte == "א".as_bytes()[0];
-    let separator = |b| matches!(b, b',' | b'.' | b'+' | b'-');
-    let terminator = |b| matches!(b, b'$' | b'%' | b'#');
-    let neutral = move |b| b == b' ' || separator(b) || terminator(b);
-    let mut strong = base;
-    let mut right = base;
-    let mut in_neutrals = false;
-    let mut numeric_symbols = false;
-    move |at| {
+pub(super) struct Levels<'a> {
+    bytes: &'a [u8],
+    base: bool,
+    strong: bool,
+    right: bool,
+    in_neutrals: bool,
+    symbols_end: usize,
+    numeric_symbols: bool,
+}
+
+impl<'a> Levels<'a> {
+    pub(super) fn new(text: &'a str, base: bool) -> Self {
+        Self { bytes: text.as_bytes(), base, strong: base, right: base,
+            in_neutrals: false, symbols_end: 0, numeric_symbols: false }
+    }
+
+    // Share one direction walker between both label passes and field replay.
+    #[inline(never)]
+    pub(super) fn at(&mut self, at: usize) -> u8 {
+        let bytes = self.bytes;
+        // Only Hebrew letters start with this byte in the accepted alphabet.
+        let hebrew = |byte: u8| byte == "א".as_bytes()[0];
+        let punctuation = |b| matches!(b, b',' | b'.' | b'+' | b'-' | b'$' | b'%' | b'#');
+        let neutral = |b| b == b' ' || punctuation(b);
         let byte = bytes[at];
-        // A single separator between digits belongs to the number (UAX #9 W4).
-        let number = if separator(byte) {
-            at > 0 && bytes[at - 1].is_ascii_digit() && bytes.get(at + 1).is_some_and(u8::is_ascii_digit)
-        } else if terminator(byte) {
-            // W5 applies to the whole contiguous symbol run. Scan it once.
-            if at == 0 || !terminator(bytes[at - 1]) {
-                numeric_symbols = (at > 0 && bytes[at - 1].is_ascii_digit())
-                    || bytes[at..].iter().find(|&&b| !terminator(b)).is_some_and(u8::is_ascii_digit);
+        let number = if punctuation(byte) {
+            if at >= self.symbols_end {
+                let (len, joins) = inuit_inaug::number_run_of(bytes, at);
+                self.symbols_end = at + len;
+                self.numeric_symbols = joins;
             }
-            numeric_symbols
+            self.numeric_symbols
         } else { byte.is_ascii_digit() };
         if !number && neutral(byte) {
-            if right != base && !in_neutrals {
+            if self.right != self.base && !self.in_neutrals {
                 let next = bytes[at..].iter().find(|&&b| !neutral(b));
-                right = next.map_or(base, |b| if b.is_ascii_digit() { strong } else { hebrew(*b) });
+                self.right = next.map_or(self.base, |b| if b.is_ascii_digit() { self.strong } else { hebrew(*b) });
             }
-            in_neutrals = true;
+            self.in_neutrals = true;
         } else {
-            in_neutrals = false;
-            if !number { strong = hebrew(byte); }
-            right = strong;
-            if right && number { return 2; }
+            self.in_neutrals = false;
+            if !number { self.strong = hebrew(byte); }
+            self.right = self.strong;
+            if self.right && number { return 2; }
         }
-        if right { 1 } else { 2 * u8::from(base) }
+        if self.right { 1 } else { 2 * u8::from(self.base) }
     }
 }
 
@@ -74,9 +83,9 @@ fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
 pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], space: f32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
     let text = node.text.as_bytes();
     let base = u8::from(inuit_text::starts_right(node.text));
-    let mut level = levels(node.text, base == 1);
+    let mut levels = Levels::new(node.text, base == 1);
     for c in cells.iter_mut() {
-        c.level = level(c.start);
+        c.level = levels.at(c.start);
     }
     // Reverse nested level-2 runs first so the enclosing RTL reversal
     // restores the reading order of digits and Latin ligatures.
