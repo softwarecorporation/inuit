@@ -417,9 +417,11 @@ byte, so the arena holds the same bytes when it returns. That holds when the
 string turns out to be malformed after some bytes were written, and when the
 arena runs out of room.
 
-**How it is checked.** The Rust reads a string inside `json::parse`, which keeps
-its reader to itself. So every document brings that reader to one string and
-ends there: the string on its own, inside an array, inside two arrays, or as
+**How it is checked.** The host saves the linked function table before the
+case generator selects Rust. Otherwise `json::parse` would call the same
+native string reader on both sides. The address and password tests also
+select Rust for the reference allocator. Each JSON document brings the reader
+to one string and ends there: the string on its own, inside an array, inside two arrays, or as
 the one key of an object. The blocks the reader took before it reached the
 string are taken in the arena of the Inauguration first. When `parse` returns,
 the arena holds what the reading of the string left, and its error is the error
@@ -634,10 +636,13 @@ The file takes bytes from the arena with a function of its own and does not
 import `inaug/data/scratch.in`. Two libraries cannot both hold the functions of one
 file: the tests link them into one program, and when this file imported the
 arena the linker found each of its functions twice, once in the library of the
-strings of JSON and once here. To divide an unsigned index by ten, the writer
-shifts it right one bit and clears the sign bit. The result fits a signed
-word. Dividing it by five gives the quotient. Twice the remainder plus the
-original low bit gives the decimal digit.
+strings of JSON and once here.
+
+Only the first division can start with an index above `isize::MAX`. In that
+case the writer shifts right once, clears the sign bit and divides by five.
+Subtracting ten times the quotient from the index gives the last digit.
+The quotient fits in a signed word, so the remaining digits use ordinary
+division by ten.
 
 **How it is checked.** The test compares 334,656 cases and finds no difference:
 
@@ -2565,7 +2570,10 @@ Before enabling ARMv7, check these contracts against Rust:
 2. Check saturated allocation sizes at the target word limit. [Scratch](../../inaug/data/scratch.in)
    detects carry without a fixed shift. [List capacity](../../inaug/data/list.in)
    uses 16-bit halves on 32-bit targets and 32-bit halves on 64-bit targets.
-   The mask's three-byte bullet limit and `address-half` still assume a 64-bit word.
+   Address formatting handles the unsigned high bit on the first division
+   only. All remaining digits fit in a signed word. The
+   password mask refuses a slice longer than `isize::MAX` but reports the
+   exact required bytes, including the used prefix, up to `usize::MAX`.
 3. Give [hex colours](../../inaug/scene/color.in) an explicit `i64` accumulator
    and return type, including alpha expansion for short forms. `#fff`, `#ffff`,
    `#ffffff` and `#ffffffff` must all return 4294967295, distinct from invalid

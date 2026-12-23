@@ -143,6 +143,9 @@ fn closed(source: &[u8], at: usize) -> Option<usize> {
 
 /// Calls `visit` with every case and says how many there were.
 pub fn for_each(mut visit: impl FnMut(&Case<'_>)) -> usize {
+    // json::parse otherwise calls the same linked reader as the host test.
+    inuit_inaug::choose(inuit_inaug::Way::Rust);
+    assert!(inuit_inaug::json().is_none());
     // The arena of the Rust holds the largest block taken before a string,
     // and then room for any string.
     let most = FORMS.iter().map(|form| form.parts().3.total()).max().unwrap_or(0);
@@ -328,6 +331,7 @@ pub fn for_each(mut visit: impl FnMut(&Case<'_>)) -> usize {
         }
     });
 
+    inuit_inaug::choose(inuit_inaug::Way::Built);
     reader.cases
 }
 

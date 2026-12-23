@@ -123,6 +123,8 @@ fn answer(call: &Call, before: usize, room: usize) -> Case {
 
 /// Calls `visit` with every case and says how many there were.
 pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
+    inuit_inaug::choose(inuit_inaug::Way::Rust);
+    assert!(inuit_inaug::arena().is_none());
     let mut cases = 0;
     // Each call is read once with room to spare, which tells how much room its
     // text needs, and then with one byte too little, exactly enough and two
@@ -222,6 +224,7 @@ pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
             }
         }
     }
+    inuit_inaug::choose(inuit_inaug::Way::Built);
     cases
 }
 

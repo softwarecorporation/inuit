@@ -21,23 +21,7 @@
 // written, nothing is allocated, and the arena holds the same bytes as it does
 // after the Rust.
 //
-// Every argument and every result is a 64-bit integer.
-
-// Halving the unsigned word puts even the largest index in signed range.
-fn address-half(value: Int) -> Int {
-  return (value >> 1) & 0x7fffffffffffffff;
-}
-
-// How many digits a number has when it is written. Zero has one.
-fn address-digits(value: Int) -> Int {
-  let count = 1;
-  let left = value;
-  while left < 0 || left >= 10 {
-    left = address-half(left) / 5;
-    count = count + 1;
-  }
-  return count;
-}
+// Every argument and result occupies one native word.
 
 // Takes `len` bytes from the arena for a text, as `Scratch::alloc` does in the
 // Rust for a block that needs no alignment. Returns the address of the block,
@@ -66,20 +50,31 @@ fn address-copy(out: Int, text: Int, len: Int) -> Int {
 // is the next block of the arena. Returns 0, or 3 when the arena has not the
 // room, with the size it needed in `out[1]`.
 fn address-number(arena: Int, value: Int, out: Int) -> Int {
-  let len = address-digits(value);
+  // Only the first division can have an unsigned dividend above isize::MAX.
+  let rest = value / 10;
+  if value < 0 {
+    let bits = 63;
+    if (1 << 31) < 0 { bits = 31; }
+    rest = ((value >> 1) & ((1 << bits) - 1)) / 5;
+  }
+  let len = 1;
+  let left = rest;
+  while left > 0 {
+    left = left / 10;
+    len = len + 1;
+  }
   let block = address-room(arena, len, out);
   if block == 0 {
     return 3;
   }
   // The last digit is written first.
-  let at = len;
-  let left = value;
+  let at = len - 1;
+  store8(block + at, 48 + (value - rest * 10));
+  left = rest;
   while at > 0 {
     at = at - 1;
-    let half = address-half(left);
-    let next = half / 5;
-    let digit = (half - next * 5) * 2 + (left & 1);
-    store8(block + at, 48 + digit);
+    let next = left / 10;
+    store8(block + at, 48 + (left - next * 10));
     left = next;
   }
   return 0;

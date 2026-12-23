@@ -174,6 +174,8 @@ fn random_texts(mut give: impl FnMut(&str)) {
 
 /// Calls `visit` with every case and says how many there were.
 pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
+    inuit_inaug::choose(inuit_inaug::Way::Rust);
+    assert!(inuit_inaug::arena().is_none());
     let mut cases = 0;
 
     // Retain the old growing buffer's boundaries as well as the exact fit.
@@ -249,5 +251,6 @@ pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
             }
         }
     });
+    inuit_inaug::choose(inuit_inaug::Way::Built);
     cases
 }

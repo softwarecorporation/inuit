@@ -12,8 +12,7 @@
 // the bullets at three bytes for each unit before it.
 //
 // Each function takes the text as a pointer and a length in bytes, and the text
-// must be UTF-8. Every argument and every result is a 64-bit integer. Nothing is
-// allocated.
+// must be UTF-8. Every argument and result occupies one native word.
 //
 // `inuit-mask-text` writes the bullets to an arena, the three words that
 // `inaug/data/scratch.in` describes, and takes two words at `out`. It returns 0 with
@@ -54,9 +53,18 @@ fn mask-place(text: Int, len: Int, at: Int) -> Int {
 // each unit of `text`.
 fn inuit-mask-text(arena: Int, text: Int, text-len: Int, out: Int) -> Int {
   let units = inuit_utf16_len(text, text-len);
-  if units > 0x2aaaaaaaaaaaaaaa {
+  let bits = 63;
+  if (1 << 31) < 0 { bits = 31; }
+  let limit = ((1 << bits) - 1) / 3;
+  if units > limit {
+    // No slice can hold this many bytes. Keep the exact unsigned shortfall
+    // unless the product or the sum with the used prefix overflows.
     out[0] = 0;
     out[1] = -1;
+    if units <= limit * 2 + 1 {
+      let needed = arena[2] - arena[0] + units * 3;
+      if needed < 0 { out[1] = needed; }
+    }
     return 3;
   }
   let count = units * 3;
