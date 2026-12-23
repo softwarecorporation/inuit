@@ -510,6 +510,8 @@ fn the_pen_before_a_glyph_is_where_that_glyph_starts() {
     let spaced = layout(&face, "A V", 100.0, f32::INFINITY, &mut scratch).unwrap();
     assert_eq!(spaced.pen_before("A V", 1), None, "a space has no glyph");
     assert_eq!(spaced.pen_before("A V", 2), Some(spaced.glyphs[1].x), "the glyph after the space");
+    let mixed = layout(&face, "אab", 16., f32::INFINITY, &mut scratch).unwrap();
+    assert_eq!(mixed.pen_before("אab", 2), Some(mixed.glyphs[1].x));
 }
 
 #[test]

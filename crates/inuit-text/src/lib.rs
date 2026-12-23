@@ -593,13 +593,13 @@ impl<'a> TextLayout<'a> {
     /// before whitespace or a directional control, and at the end of the text. `at`
     /// must be the first byte of a character.
     pub fn pen_before(&self, text: &str, at: usize) -> Option<f32> {
-        #[cfg(feature = "shaping")]
-        if !text.is_ascii() || self.glyphs.len() != text.bytes().filter(|c| !matches!(c, b' ' | b'\t' | b'\n')).count() {
-            return None;
-        }
-        // Composed accents and ligatures both break the one-to-one mapping.
-        #[cfg(not(feature = "shaping"))]
-        if (!text.is_ascii() || text.contains("ff") || text.contains("fi") || text.contains("fl"))
+        // A host with shaping enabled also replays plain guest layouts.
+        // Shaped runs carry their own cells and can reorder glyphs.
+        if !self.cells().is_empty() {
+            if !text.is_ascii() || self.glyphs.len() != text.bytes().filter(|c| !matches!(c, b' ' | b'\t' | b'\n')).count() {
+                return None;
+            }
+        } else if (!text.is_ascii() || text.contains("ff") || text.contains("fi") || text.contains("fl"))
             && self.glyphs.len() != text.chars().filter(|&c| plain_ink(c)).count() {
             return None;
         }

@@ -115,6 +115,11 @@ to set the paragraph direction. In a right-to-left field, each trailing blank
 extends the selection left of the origin by its advance plus letter spacing.
 This mixed path still excludes punctuation and numbers.
 
+When a mixed word falls back to source order, the host replay uses the
+same [plain glyph positions](../../crates/inuit-text/src/lib.rs) as the guest.
+The layout's cells distinguish shaped text from a plain replay. Enabling
+shaping in the host build alone must not move a selection boundary.
+
 The [visual field pass](../../crates/inuit-layout/src/rtl.rs) positions Hebrew
 marks on a copy of each cluster. The logical glyphs stay in source order so
 inline colours and caret offsets still refer to the original text. The pass
