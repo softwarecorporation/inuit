@@ -256,6 +256,8 @@ pub(super) fn run() {
     assert_eq!(text(NSRange::new(1, 0)), None, "an empty query stays empty");
     assert_eq!(text(none), None, "no range is proposed");
     assert!(!client.hasMarkedText() && client.markedRange() == none, "nothing is composed");
+    unsafe { client.setMarkedText_selectedRange_replacementRange(&NSString::from_str(""), NSRange::new(0, 0), none) };
+    assert_eq!(client.selectedRange(), NSRange::new(2, 3), "a redundant clear preserves the selection");
 
     // A composition is reflected at once, before any frame: over the
     // selection, then over what was composed, and over a range the system
@@ -310,4 +312,25 @@ pub(super) fn run() {
     unsafe { client.insertText_replacementRange(&NSString::from_str("X"), NSRange::new(1, 1)) };
     assert_eq!(text(NSRange::new(0, 3)), Some("Xa".into()), "the pre-frame echo agrees with the field");
     assert_eq!(client.selectedRange(), NSRange::new(1, 0));
+
+    let (font, index) = inuit::system_font().unwrap();
+    let host = inuit::Host::new(font, index).unwrap();
+    let screen = inuit::ScreenFrames::new(host, "input #q bind=q w-60 h-12\n", "{\"q\":\"😀a\"}".as_bytes()).unwrap();
+    let window = Window::open(Options { size: (240., 48.), title: "Inuit composition test".into() }, Box::new(screen)).unwrap();
+    assert!(window.draw());
+    let client = window.text_input();
+    unsafe { client.setMarkedText_selectedRange_replacementRange(&NSString::from_str("你"), NSRange::new(1, 0), none) };
+    assert!(window.draw());
+    assert_eq!(client.markedRange(), NSRange::new(3, 1));
+    unsafe { client.setMarkedText_selectedRange_replacementRange(&NSString::from_str(""), NSRange::new(0, 0), none) };
+    for after_draw in [false, true] {
+        if after_draw { assert!(window.draw()); }
+        assert!(!client.hasMarkedText());
+        assert_eq!(client.markedRange(), none);
+        assert_eq!(client.selectedRange(), NSRange::new(3, 0));
+        let text = unsafe { client.attributedSubstringForProposedRange_actualRange(NSRange::new(0, 4), &mut actual) };
+        assert_eq!(text.unwrap().string().to_string(), "😀a");
+    }
+    unsafe { client.firstRectForCharacterRange_actualRange(NSRange::new(0, 3), &mut actual) };
+    assert_eq!(actual, NSRange::new(3, 0), "the returned rectangle represents the caret");
 }

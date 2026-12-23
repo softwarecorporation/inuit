@@ -92,9 +92,6 @@ pub struct Shared {
     /// Where the caret was at the last frame, in the coordinates of the
     /// screen as AppKit measures them: from the bottom left, with y going up.
     caret: Option<NSRect>,
-    /// An input method is composing text in the view: it was given marked
-    /// text and no confirmed text since.
-    composing: bool,
     /// What the system's text input is told about the field that has the
     /// focus: the text the program reported at the last frame, with what the
     /// system's text input changed since.
@@ -313,26 +310,13 @@ define_class!(
         #[unsafe(method(insertText:replacementRange:))]
         unsafe fn insert_text(&self, string: &AnyObject, replacement: NSRange) {
             if let Some(text) = text_of(string) {
-                self.ivars().borrow_mut().composing = false;
                 // The system's text input hands over a control character for
                 // a key that is not text where the key bindings of the program
                 // turn no command on it, as an arrow key in a panel of another
                 // program. Such a character is never text.
                 let text: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t')).collect();
                 if !text.is_empty() {
-                    // The text goes where the system says, or in place of the
-                    // selection, which the program keeps. What the system is
-                    // told of the field changes at once.
-                    let mut shared = self.ivars().borrow_mut();
-                    let range = shared.editing.replaced(replacement);
-                    shared.editing.replace(&text, range, None);
-                    drop(shared);
-                    // A range the system names goes to the program as well.
-                    let input = match range_of(replacement) {
-                        Some(range) => Input::Replace { range, text },
-                        None => Input::Text(text),
-                    };
-                    self.push(input);
+                    self.commit_text(text, replacement);
                 }
             }
         }
@@ -347,13 +331,14 @@ define_class!(
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
         unsafe fn set_marked(&self, string: &AnyObject, selected: NSRange, replacement: NSRange) {
             if let Some(text) = text_of(string) {
-                // An input method clears what it composed with empty marked
-                // text, which is no composition. The composition goes where
-                // the system says, or in place of what was being composed, or
-                // else of the selection. What the system is told of the field
-                // changes at once.
+                // A second clear after the mark is gone must not delete a new selection.
+                if text.is_empty() {
+                    if replacement.location != NOT_FOUND || self.hasMarkedText() {
+                        self.commit_text(text, replacement);
+                    }
+                    return;
+                }
                 let mut shared = self.ivars().borrow_mut();
-                shared.composing = !text.is_empty();
                 let range = shared.editing.replaced(replacement);
                 shared.editing.replace(&text, range, Some(selected));
                 drop(shared);
@@ -369,10 +354,7 @@ define_class!(
 
         #[unsafe(method(unmarkText))]
         fn unmark_text(&self) {
-            let mut shared = self.ivars().borrow_mut();
-            shared.composing = false;
-            shared.editing.marked = None;
-            drop(shared);
+            self.ivars().borrow_mut().editing.marked = None;
             self.push(Input::Unmarked);
         }
 
@@ -417,13 +399,19 @@ define_class!(
         }
 
         #[unsafe(method(firstRectForCharacterRange:actualRange:))]
-        unsafe fn first_rect(&self, _range: NSRange, _actual: objc2_foundation::NSRangePointer) -> NSRect {
+        unsafe fn first_rect(&self, _range: NSRange, actual: objc2_foundation::NSRangePointer) -> NSRect {
             // The candidates of an input method appear beside the caret. Where
             // the program has said nothing, they appear over the view itself.
-            self.ivars().borrow().caret.unwrap_or_else(|| {
-                let bounds = self.bounds();
-                self.convertRect_toView(bounds, None)
-            })
+            let shared = self.ivars().borrow();
+            if !actual.is_null() {
+                let at = if shared.caret.is_some() { shared.editing.caret } else { NOT_FOUND };
+                // SAFETY: AppKit passes room for one range or a null pointer.
+                unsafe { *actual = NSRange::new(at, 0) };
+            }
+            if let Some(rect) = shared.caret { return rect; }
+            drop(shared);
+            let rect = self.convertRect_toView(self.bounds(), None);
+            self.window().map_or(rect, |window| window.convertRectToScreen(rect))
         }
 
         #[unsafe(method(characterIndexForPoint:))]
@@ -601,6 +589,16 @@ impl InputView {
         ((point.x * scale) as f32, ((self.bounds().size.height - point.y) * scale) as f32)
     }
 
+    fn commit_text(&self, text: String, replacement: NSRange) {
+        let mut shared = self.ivars().borrow_mut();
+        let range = shared.editing.replaced(replacement);
+        shared.editing.replace(&text, range, None);
+        shared.input.push(match range_of(replacement) {
+            Some(range) => Input::Replace { range, text },
+            None => Input::Text(text),
+        });
+    }
+
     /// Puts one thing a person did on the list the next frame is given.
     fn push(&self, input: Input) {
         self.ivars().borrow_mut().input.push(input);
@@ -667,7 +665,7 @@ impl InputView {
             }
             return;
         }
-        if !self.ivars().borrow().composing {
+        if !self.hasMarkedText() {
             if let Some(key) = plain_key(event) {
                 self.push(Input::Key(key));
                 return;
