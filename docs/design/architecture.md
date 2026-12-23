@@ -409,8 +409,11 @@ at the same line width. Moving the caret keeps the field's measurements.
 
 A layout that has no memo between frames, as `Host::frame` has, keeps two
 things for the length of one pass. Each node keeps the last four sizes
-measured for it under different pairs of constraints, and the last four
-layouts of its text made for different rooms. A stack asks for a child under
+measured for it under different pairs of constraints. Wrapping text keeps
+up to four layouts for different widths. Single-line inputs always measure
+at infinite width, so later probes reuse the layout on the node. On a 64-bit
+Mac, [128 mixed fields](../../crates/inuit-layout/tests/audit_space_wrap.rs)
+used 189,728 bytes of layout scratch instead of 218,400. A stack asks for a child under
 one pair of constraints and then under another, and asks for a text at its own
 width and again at the room the stack has. With one entry each, the stacks
 around a row of the companion screen measured its text 24 times in a frame;

@@ -1245,7 +1245,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let padding = inset(&style);
         // Apply the box limits before subtracting padding, even when the
         // stack offers more room than the text can take.
-        let room = if node.kind == Kind::Input && !node.multiline {
+        let single_line = node.kind == Kind::Input && !node.multiline;
+        let room = if single_line {
             f32::INFINITY
         } else {
             let limit = clamp(limit_width.unwrap_or(f32::INFINITY), style.min_width, style.max_width);
@@ -1253,7 +1254,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         };
         let align = match style.text_align { Align::Start | Align::Stretch => 0, Align::Center => 1, Align::End => 2 };
         let rtl = (align != 1 || node.kind == Kind::Input) && inuit_text::starts_right(node.text);
-        let single = node.kind == Kind::Input && !node.multiline && node.inline.is_empty()
+        let single = single_line && node.inline.is_empty()
             && !node.text.is_ascii() && self.text.plain_face().is_some();
         let mixed = single && style.line_clamp == 0 && rtl::mixed(node.text);
         let plain_rtl = single && (rtl || mixed);
@@ -1273,7 +1274,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let kept = slot.as_ref().and_then(|rooms| rooms.iter().flatten().find_map(|(kept, laid)| (*kept == room).then_some(*laid)));
         // Single-line inputs always measure at infinite room. The first probe
         // already left visual glyphs, their word width and stops on the node.
-        let placed = self.nodes.get(index as usize).filter(|n| plain_rtl && !n.plain_cells.is_empty())
+        let placed = self.nodes.get(index as usize).filter(|_| single_line)
             .and_then(|n| n.text.map(|text| (text, n.plain_cells)));
         let mut laid = match (placed, old) {
             (Some((text, _)), _) => text,
@@ -1296,12 +1297,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     } else {
                         self.text.measure(node.text, style.font_size, style.font_weight, style.family, room, scratch)?
                     };
-                    let rooms = match slot {
-                        Some(rooms) => rooms,
-                        None => slot.insert(scratch.filled(ROOMS, None)?),
-                    };
-                    rooms.rotate_right(1);
-                    rooms[0] = Some((room, laid));
+                    if !single_line {
+                        let rooms = match slot {
+                            Some(rooms) => rooms,
+                            None => slot.insert(scratch.filled(ROOMS, None)?),
+                        };
+                        rooms.rotate_right(1);
+                        rooms[0] = Some((room, laid));
+                    }
                     laid
                 }
             },

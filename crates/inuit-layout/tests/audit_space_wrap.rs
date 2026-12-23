@@ -88,6 +88,19 @@ fn rtl_numbers_marks_and_trailing_spaces_survive_caret_reuse() {
 }
 
 #[test]
+fn single_line_fields_fit_a_shared_layout_budget() {
+    let rows = [r#"{"kind":"input","bind":"s"}"#; 128].join(",");
+    let ir = format!(r#"{{"version":7,"root":[{rows}]}}"#);
+    let data = r#"{"s":"A אב 12 גד B"}"#;
+    let mut input = vec![0; 1024 * 1024];
+    let screen = read_view_ir(ir.as_bytes(), Some(data.as_bytes()), 1., &mut Scratch::new(&mut input)).unwrap();
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut bytes = vec![0; 192 * 1024];
+    let placed = layout(&screen, 96., 8192., &mut SingleFace(&face), &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(placed.nodes.iter().filter(|n| n.cells().len() == 12).count(), 128);
+}
+
+#[test]
 fn repeated_rtl_probes_fit_one_visual_line() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s",
         "style":{"padding":0,"fontSize":16}}]}"#;
