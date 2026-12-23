@@ -562,10 +562,12 @@ for a position on its own, it writes the position through `position`. When the
 step is not an address it writes nothing. `inuit-binding-is-path` leaves
 whitespace at either end of the text out, as `trim` does in the Rust, and says
 yes only when every step is an address. The file names the 25 characters that are
-whitespace in Unicode, and a position must fit a word of 64 bits, as `usize` does.
+whitespace in Unicode. A position must fit the target's `usize`. Before each
+digit the reader checks whether the prefix exceeds `usize::MAX / 10`. At
+that limit the final digit can be at most five on both 32- and 64-bit targets.
 
 **How it is checked.** Both functions take any text, so the test draws every
-text it can from small alphabets. It compares 374,140 cases and finds no
+text it can from small alphabets. It compares 374,196 cases and finds no
 difference:
 
 - every text of up to five pieces from ten, and of up to four pieces from
@@ -577,7 +579,7 @@ difference:
 - every character that the Rust treats as whitespace, which the test asks the
   Rust for, on its own, around a name and a path, inside a step and inside
   brackets;
-- every position around the largest word of 64 bits, alone and in the thirteen
+- positions around the 32- and 64-bit limits, alone and in the thirteen
   other places a step can hold one;
 - names and paths from one byte to a thousand, and a path of a thousand steps;
 - 150,000 texts from a fixed seed.
@@ -596,7 +598,7 @@ compiler writes them for `x86_64-unknown-none`, in
 It uses the harness under
 [The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
 reads a case of this piece in its kind 9: the text, the kind of its step, the
-length of its name, its position and whether it is a plain path. All 374,140
+length of its name, its position and whether it is a plain path. All 374,196
 cases run with no difference. The object has no data and no relocation, so the
 harness loads it as it loads the others.
 

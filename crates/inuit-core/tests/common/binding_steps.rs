@@ -120,8 +120,7 @@ pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
         }
     }
 
-    // Every position around the largest word of 64 bits, alone and in the
-    // places a step can hold it.
+    // A 64-bit parser must not truncate positions to a 32-bit word.
     let mut numbers = vec![
         "0".to_owned(),
         "1".to_owned(),
@@ -131,6 +130,10 @@ pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
         "007".to_owned(),
         "10".to_owned(),
         "123456789".to_owned(),
+        "2147483648".to_owned(),
+        "4294967295".to_owned(),
+        "4294967296".to_owned(),
+        "0004294967297".to_owned(),
         "9999999999999999999".to_owned(),
         "18446744073709551614".to_owned(),
         "18446744073709551615".to_owned(),

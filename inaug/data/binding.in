@@ -10,7 +10,7 @@
 //
 // Each span is a pointer and a byte count. Path readers require UTF-8. The
 // guest compares document bytes before checking the replacement's encoding.
-// Every argument and result is a 64-bit integer. Nothing is allocated.
+// Every argument and result occupies one native word. Nothing is allocated.
 //
 // `inuit-binding-parse-step` writes through the two words the caller lends and
 // nothing when the step is not an address.
@@ -55,12 +55,17 @@ fn binding-name(text: Int, len: Int) -> Int {
 }
 
 // True when the `len` bytes at `text` are a position: digits only, and not too
-// large for a word. A word of 64 bits holds at most 18446744073709551615, so
-// with that many digits still to come a last digit above 5 does not fit.
+// large for an unsigned word. Both word sizes have a maximum ending in 5.
 // The position is written through `position` unless no word is lent there.
 fn binding-number(text: Int, len: Int, position: Int) -> Int {
   if len == 0 {
     return 0;
+  }
+  // The unsigned maximum divided by ten is 0x19999999 or 0x1999999999999999.
+  let limit = 0x19999999;
+  if (1 << 31) > 0 {
+    limit = (limit << 16) | 0x9999;
+    limit = (limit << 16) | 0x9999;
   }
   let value = 0;
   let at = 0;
@@ -69,17 +74,9 @@ fn binding-number(text: Int, len: Int, position: Int) -> Int {
     if digit < 0 || digit > 9 {
       return 0;
     }
-    // The comparison is of numbers without a sign. After twenty digits the
-    // value has its top bit set, which a word with a sign reads as less than
-    // nothing, so the top bit is flipped on both sides.
-    let high = 1 << 63;
-    if (value ^ high) > (1844674407370955161 ^ high) {
+    // A set sign bit is valid on the last digit only.
+    if value < 0 || value > limit || (value == limit && digit > 5) {
       return 0;
-    }
-    if value == 1844674407370955161 {
-      if digit > 5 {
-        return 0;
-      }
     }
     value = value * 10 + digit;
     at = at + 1;
