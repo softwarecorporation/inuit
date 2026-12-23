@@ -595,16 +595,16 @@ pub fn viewport_record_buffer_cached<'a>(
 fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32, has_box: bool, has_ink: bool) -> Option<usize> {
     let total = if has_box {
         let sides = node.style.borders();
-        let border = ring_count_through(sides) > 0 && node.style.border_color & 0xff != 0;
+        let rings = if alpha(node.style.border_color) == 0 { 0 } else { ring_count_through(sides) };
         // A box draws its fill and, over it, a ring for a border that is
         // translucent or that has a width of its own on a side. A border that
         // is as wide and opaque on every side is drawn with the fill, as one.
-        let filled = node.style.background.is_some() || node.style.gradient.is_some();
-        let merged = filled && border && even_through(sides) && node.style.border_color & 0xff == 255;
+        let filled = node.style.background.is_some_and(|color| alpha(color) != 0) || node.style.gradient.is_some();
+        let merged = filled && rings > 0 && even_through(sides) && alpha(node.style.border_color) == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
             + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
-            + usize::from(border) * ring_count_through(sides);
+            + rings;
         total.checked_add(box_records + usize::from(node.focus_ring) + usize::from(node.kind == Kind::Image))?
     } else { total };
     if !has_ink { return Some(total); }

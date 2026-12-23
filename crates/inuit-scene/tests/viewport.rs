@@ -44,6 +44,29 @@ fn placed(glyph: u16, x: f32, baseline: f32) -> Placed {
 }
 
 #[test]
+fn transparent_fills_need_no_slots_but_their_borders_do() {
+    let ir = br##"{"version":7,"root":[
+        {"kind":"stack","axis":"row","style":{"height":8,"backgroundColor":"#12345600"}},
+        {"kind":"stack","axis":"row","style":{"height":8,"backgroundColor":"transparent","borderWidth":1,"borderColor":"#ff0000ff"}},
+        {"kind":"stack","axis":"row","style":{"height":8,"backgroundColor":"transparent","borderWidth":1,"borderColor":"#ff000080"}},
+        {"kind":"stack","axis":"row","style":{"height":8,"backgroundColor":"#12345601"}}
+    ]}"##;
+    let mut bytes = vec![0; 65536];
+    let mut scratch = Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let laid = layout(&screen, 64., 32., &mut SingleFace(&face), &mut scratch).unwrap();
+    for viewport in [false, true] {
+        let reserve = if viewport { record_buffer } else { inuit_scene::record_buffer };
+        let out = reserve(&screen, &laid, &mut scratch).unwrap();
+        assert_eq!(out.len(), 4);
+        let draw = if viewport { build } else { inuit_scene::build };
+        assert_eq!(draw(&screen, &laid, &mut Masks::default(), &mut NoPictures, &mut scratch, out).unwrap(), 4);
+        assert_eq!((out[1].extra, out[2].extra, out[3].color), (0xff0000ff, 0xff000080, 0x12345601));
+    }
+}
+
+#[test]
 fn default_builders_keep_the_full_run_and_its_scratch_requirement() {
     let glyphs = vec![placed(1, 8., 900.); 10_000];
     let mut bytes = vec![0; 1024 * 1024];

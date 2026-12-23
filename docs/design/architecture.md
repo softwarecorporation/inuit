@@ -829,8 +829,9 @@ way.
 
 ### Draws hidden by a solid fill
 
-The scene writes no record for a transparent fill without a border. A field
-with that fill still draws its outline, text and caret.
+The scene neither reserves nor writes a separate record for a fully
+transparent solid fill. A field with that fill still draws its outline,
+text and caret. A gradient still needs its own effect record.
 
 A node that lies outside the screen writes no record: the list of 320 rows
 of the companion screen keeps only the rows that reach the viewport, and the
