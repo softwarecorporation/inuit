@@ -650,6 +650,12 @@ manifest gives the offset of `inuit_edit`. The manifest also names the files
 of `inaug/` in the payload and counts the functions their objects define,
 which the script checks against the image.
 
+The payload script disables the Rust compiler wrapper for this build.
+On a warm Mac build, sccache returned a static library with the previous
+`edit.o` even though `inuit-inaug` contained the new object. A symbol check
+caught the missing `edit-grapheme-floor` but cannot detect changed code
+under an unchanged name. Cargo still reuses its own up-to-date outputs.
+
 The [linker map](../../scripts/inuit-payload.map) makes Rust's mangled names
 local to the intermediate ELF image. Otherwise the shared linker exports
 unused Rust functions and keeps their code and data alive. `--gc-sections`

@@ -32,7 +32,9 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 # rustc still go to the standard error, where they are read.
 messages=$(mktemp)
 trap 'rm -f "$messages"' EXIT
-cargo build --locked --release --target "$target" --manifest-path crates/inuit-payload/Cargo.toml \
+# A compiler cache can reuse a staticlib when only a transitive native
+# object changed. Keep Cargo's own freshness checks for this build.
+RUSTC_WRAPPER='' cargo build --locked --release --target "$target" --manifest-path crates/inuit-payload/Cargo.toml \
   --message-format=json-render-diagnostics > "$messages"
 # The folder of the build script of inuit-inaug, where the build wrote its
 # report and its libraries. Cargo names it in a message, also when the build
