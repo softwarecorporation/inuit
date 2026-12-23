@@ -8,6 +8,24 @@ const INDENT: &str = include_str!("../../../examples/inline/links.inui");
 const MARKUP: &str = include_str!("../../../examples/inline/links-html.inui");
 
 #[test]
+fn plain_links_answer_before_focus() {
+    let face = inuit_text::Face::new(FONT, 0, 400).unwrap();
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{"id":"route",
+        "width":128,"fontSize":16,"lineHeight":20},"parts":[
+        {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+        {"kind":"expr","value":"b","link":"two","onClick":"/two"}]}]}).to_string();
+    let mut bytes = vec![0; 64 * 1024];
+    let mut frame = host.frame(ir.as_bytes(), br#"{"a":"$","b":"12"}"#, 128., 32., 1.).unwrap();
+    let edge = face.advance(face.glyph('$')) * 16.;
+    frame.layout = inuit_layout::layout(&frame.screen, 128., 32., &mut inuit_text::SingleFace(&face),
+        &mut inuit_core::scratch::Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(tap_line(&frame, edge / 2., 10., Value::Null)["event"], "/one");
+    assert_eq!(tap_line(&frame, edge, 10., Value::Null)["event"], "/two");
+    assert_eq!(tap_line(&frame, 120., 10., Value::Null)["hit"], false);
+}
+
+#[test]
 fn only_visible_link_cells_contribute_to_reader_bounds() {
     let mut host = Host::new(FONT.to_vec(), 0).unwrap();
     // Show only the narrow line, either by clipping the label or by scrolling past the wide line.

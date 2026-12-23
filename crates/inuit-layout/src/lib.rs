@@ -1398,7 +1398,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let pairs = !self.measuring && (node.kind == Kind::Input || !node.inline.is_empty()) && visual.is_empty()
             && self.text.plain_face().is_some() && (node.text.contains("ff") || node.text.contains("fi") || node.text.contains("fl"));
         let plain_cells = if !self.measuring && laid.cells().is_empty() && !node.text.is_empty() {
-            let focused = node.inline.iter().any(|run| run.focused);
+            let linked = node.inline.iter().any(|run| run.link.is_some());
             let non_ascii = !node.inline.is_empty() && !node.text.is_ascii();
             let clamped = !node.inline.is_empty() && style.line_clamp != 0;
             let accents = || non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'));
@@ -1410,16 +1410,16 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     || held.marked.is_some_and(|(a, b)| at_mark(a) || at_mark(b))
             });
             match self.text.plain_face() {
-                Some(face) if (clamped || focused) && !non_ascii && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~'))
+                Some(face) if (clamped || linked) && !non_ascii && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~'))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
-                Some(face) if non_ascii && (focused || clamped || node.text.chars().any(|c| matches!(c, 'א'..='ת')))
+                Some(face) if non_ascii && (linked || clamped || node.text.chars().any(|c| matches!(c, 'א'..='ת')))
                     && node.text.chars().all(|c| c.is_ascii_alphanumeric()
                     || matches!(c, ' ' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
-                _ if !pairs && !node.multiline && !focused && !split_accent && !accents() => visual,
-                Some(face) if focused || accents() => inuit_text::plain_inline_cells(face, node.text, &style, node.inline, room, scratch)?,
+                _ if !pairs && !node.multiline && !linked && !split_accent && !accents() => visual,
+                Some(face) if linked || accents() => inuit_text::plain_inline_cells(face, node.text, &style, node.inline, room, scratch)?,
                 Some(face) if !node.inline.is_empty() && pairs
                     => inline_ink(face, node, &laid, scratch)?,
                 Some(face) if pairs && !node.multiline && style.line_clamp == 0
