@@ -63,6 +63,16 @@ fn inuit-paint-distance(px: Int, py: Int, rect: Int, radii: Int, out: Int) -> In
   let down = inuit-soft-take(paint-absolute(from-middle-y), inuit-soft-take(half-height, radius));
   let across-out = inuit-soft-larger(across, 0);
   let down-out = inuit-soft-larger(down, 0);
+  // As in edge.in, use the signed offset inside or along a straight side.
+  // Accept negative nonzero distances through -infinity, and positive
+  // distances whose squares are normal (2^-63 <= side < 2^64).
+  if across-out == 0 || down-out == 0 {
+    let side = inuit-soft-larger(across, down);
+    if (side > 0x80000000 && side <= 0xff800000) || (side >= 0x20000000 && side < 0x5f800000) {
+      out[0] = inuit-soft-take(side, radius);
+      return 1;
+    }
+  }
   let across-square = inuit-soft-times(across-out, across-out);
   let down-square = inuit-soft-times(down-out, down-out);
   let outside = inuit-soft-root(inuit-soft-add(across-square, down-square));

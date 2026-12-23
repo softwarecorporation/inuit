@@ -1928,6 +1928,20 @@ All 16 pairs used less CPU time. In ten separate alternating pairs,
 measures the guest arithmetic on the Mac, not the default Mac painter or
 display time.
 
+The integer painter also skips the square root on straight edges under
+the same bounds as the typed painter below. In 16 alternating Mac release
+pairs, the median paired reduction in companion CPU paint time was 12.6%
+(7.694 to 6.795 ms, ranges 6.992–8.093 and 5.870–6.957). Each process
+timed 20 paints after three warmups and checked all bytes against Rust.
+Median retired instructions per process fell from 3.225 to 2.898 billion.
+Peak RSS ranges overlapped (23.40–23.53 and 23.33–23.49 MB).
+
+On Linux `25b661e` with the typed shortcut, adding the integer shortcut
+kept the flat guest at 1,081,344 bytes but added 512 bytes before padding.
+QEMU matched Rust on 1,337,120 pixels across the companion, a shadow and
+64 bordered circles. Paint scratch stayed at zero. Peak stack use rose
+from 4,352 to 4,432 bytes. Flipping one reference byte failed the check.
+
 **A rounding step can change the border.** The integer port uses
 `inuit-soft-root` in `inaug/layout/soft.in`. The Rust reference uses
 `libm::sqrtf`, with hardware instructions where available. For the
