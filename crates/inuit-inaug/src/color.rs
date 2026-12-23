@@ -15,6 +15,21 @@ pub struct Color {
     pub from_hex: unsafe extern "C" fn(text: *const u8, len: usize) -> i64,
 }
 
+/// Derive a selection highlight or default placeholder from the field's text colour.
+pub fn field_ink(ink: u32, selection: bool) -> u32 {
+    #[cfg(inauguration_color)]
+    if color().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-color-field"]
+            fn field(ink: i64, selection: i64) -> i64;
+        }
+        // SAFETY: both inputs are scalars and the result fits in one RGBA word.
+        return unsafe { field(ink.into(), selection.into()) } as u32;
+    }
+    let divisor = if selection { 4 } else { 2 };
+    (ink & 0xffff_ff00) | ((ink & 255) / divisor).max(1)
+}
+
 /// Apply opacity in place to the complete straight RGBA pixels of a glyph.
 pub fn fade_rgba(pixels: &mut [u8], opacity: u8) {
     #[cfg(all(inauguration_color, target_endian = "little"))]

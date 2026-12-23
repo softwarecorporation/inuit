@@ -951,7 +951,7 @@ fn emit<'a, const VIEWPORT: bool>(
         let caret = laid.caret;
         if let Some(caret) = caret {
             let (from, to) = (round(caret.anchor_x.min(caret.x)), round(caret.anchor_x.max(caret.x)));
-            let selection = (style.color & 0xffff_ff00) | u32::from(alpha(style.color) / 4).max(1);
+            let selection = inuit_inaug::field_ink(style.color, true);
             if !laid.cells().is_empty() {
                 for rect in selections(node, laid, false) { push(DrawRecord::fill(rect, clip, selection))?; }
             } else if to > from {
@@ -960,6 +960,7 @@ fn emit<'a, const VIEWPORT: bool>(
         }
         if let Some(text) = laid.text.filter(|_| has_glyph_ink(node)) {
             for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
+            let placeholder = node.muted.then(|| node.placeholder_color.unwrap_or_else(|| inuit_inaug::field_ink(style.color, false)));
             let mut cells = (if node.inline.is_empty() { &[] } else { laid.cells() }).iter().peekable();
             // Without composition or cells, match each placed glyph to its source byte.
             let mut plain = node.text.char_indices().filter(|&(_, ch)| inuit_text::plain_ink(ch));
@@ -1010,14 +1011,9 @@ fn emit<'a, const VIEWPORT: bool>(
                 if VIEWPORT && outside(y, mask.height as f32, 0., ink_view.y, ink_view.h) { continue; }
                 let x = (round(laid.text_origin.0 + glyph.x) as i32).saturating_add(mask.left) as f32;
                 if VIEWPORT && outside(x, mask.width as f32, 0., ink_view.x, ink_view.w) { continue; }
-                let color = match node.placeholder_color {
-                    Some(color) if node.muted => color,
-                    _ if node.muted => (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1),
-                    _ => ink,
-                };
                 push(DrawRecord {
                     op: op::BLIT,
-                    color,
+                    color: placeholder.unwrap_or(ink),
                     rect: [x, y, mask.width as f32, mask.height as f32],
                     clip,
                     detail: [mask.x as f32, mask.y as f32, mask.width as f32, mask.height as f32],

@@ -8,6 +8,13 @@ fn inuit-color-alpha(color: Int) -> Int {
   return color & 255;
 }
 
+// Default field ink keeps the text hue, even at the minimum alpha.
+fn inuit-color-field(color: Int, selection: Int) -> Int {
+  let opacity = (color & 255) >> (1 + selection);
+  if opacity == 0 { opacity = 1; }
+  return (color & 0xffffff00) | opacity;
+}
+
 // Apply text opacity to straight RGBA without tinting a colour glyph.
 fn inuit-color-fade(pixels: Int, count: Int, opacity: Int) -> Int {
   let i = 0;

@@ -6,6 +6,17 @@ use inuit_inaug::Color;
 const BYTES: &[u8; 15] = b"#079afAFgz/: \x80\xff";
 
 #[test]
+fn field_ink_keeps_rgb_and_a_minimum_alpha() {
+    for a in 0..=255u8 {
+        for [r, g, b] in [[0, 0, 0], [255, 255, 255], [a, 71, !a]] {
+            let ink = rgba(r, g, b, a);
+            assert_eq!(inuit_inaug::field_ink(ink, false), rgba(r, g, b, (a / 2).max(1)));
+            assert_eq!(inuit_inaug::field_ink(ink, true), rgba(r, g, b, (a / 4).max(1)));
+        }
+    }
+}
+
+#[test]
 fn glyph_opacity_rounds_each_alpha_and_preserves_rgb() {
     for opacity in 0..=255u8 {
         // Each alpha appears in both halves of a pair, followed by one odd pixel.

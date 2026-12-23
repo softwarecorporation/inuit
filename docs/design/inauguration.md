@@ -346,6 +346,7 @@ by [`inauguration-color.rs`](../../crates/inuit-core/tests/inauguration-color.rs
 | --- | --- | --- |
 | `inuit-color-rgba` | `red`, `green`, `blue`, `alpha`, each from 0 to 255 | The colour `0xRRGGBBAA`. |
 | `inuit-color-alpha` | `color` | Its alpha channel, from 0 to 255. |
+| `inuit-color-field` | text colour, selection flag | Keeps RGB and floors alpha to half for a default placeholder or a quarter for a selection, with a minimum of one. The scene resolves the placeholder once per run. An explicit placeholder colour bypasses this rule. |
 | `inuit-color-fade` | writable straight RGBA pixels, pixel count, text opacity from 0 to 255 | Pixel count. Multiplies each alpha by opacity and divides by 255, rounding to the nearest byte. RGB stays unchanged. |
 | `inuit-color-from-hex` | `text`, `len` | The colour the text names, or `-1` when it names none. |
 
