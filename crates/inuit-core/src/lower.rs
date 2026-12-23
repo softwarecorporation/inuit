@@ -1470,6 +1470,15 @@ impl<'a> Lower<'a, '_> {
             Json::Bool(true) => Ok("true"),
             Json::Bool(false) => Ok("false"),
             Json::Num(number) => {
+                // Above 2^53 the shortest decimal can differ from the exact
+                // integer. Comparing bits also preserves the sign of -0.
+                let integer = number as usize;
+                if number <= 9_007_199_254_740_992.0 && number.to_bits() == (integer as f64).to_bits() {
+                    return Ok(match inuit_inaug::address() {
+                        Some(inaug) => crate::through::decimal(inaug, scratch, integer)?,
+                        None => decimal(scratch, integer)?,
+                    });
+                }
                 let mut out = ScratchVec::<u8>::new(scratch)?;
                 let mut sink = Sink { out: &mut out, scratch, full: None };
                 // The write fails only when the arena has no room left, and the
@@ -2653,11 +2662,16 @@ mod tests {
             live: false,
             direct: true,
         };
-        // The text of the number starts with room for four bytes. Its fifth
-        // needs a block of eight, after the four already taken.
+        for number in [0., -0., -5., 12.5, 4294967295., 4294967296., 9007199254740992., 1.2345678901234568e18] {
+            let mut scratch = Scratch::new(arena(128));
+            assert_eq!(lower.value_text(Json::Num(number), &mut scratch).unwrap(), number.to_string());
+        }
         let mut scratch = Scratch::new(arena(4));
         let text = lower.value_text(Json::Num(12345.0), &mut scratch);
-        assert_eq!(text, Err(ReadError::Scratch(Full { needed: 12 })));
+        assert_eq!(text, Err(ReadError::Scratch(Full { needed: 5 })));
+        assert_eq!(scratch.used(), 0);
+        let mut scratch = Scratch::new(arena(5));
+        assert_eq!(lower.value_text(Json::Num(12345.0), &mut scratch), Ok("12345"));
     }
 
     #[test]

@@ -24,6 +24,12 @@ fn written<'a>(scratch: &Scratch<'a>, code: usize, words: [usize; 2]) -> Result<
     }
 }
 
+pub(crate) fn decimal<'a>(inaug: &'static Address, scratch: &mut Scratch<'a>, value: usize) -> Result<&'a str, Full> {
+    // SAFETY: lend supplies the arena and both writable result words.
+    let (code, words) = scratch.lend(|arena, out| unsafe { (inaug.decimal)(arena, value, out) });
+    written(scratch, code, words)
+}
+
 /// How many pieces of text the code of Inauguration is lent at once.
 const PIECES: usize = 8;
 

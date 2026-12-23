@@ -670,8 +670,17 @@ strings of JSON and once here.
 Only the first division can start with an index above `isize::MAX`. In that
 case the writer shifts right once, clears the sign bit and divides by five.
 Subtracting ten times the quotient from the index gives the last digit.
-The quotient fits in a signed word, so the remaining digits use ordinary
-division by ten.
+The quotient fits in a signed word. The writer counts the remaining digits
+in groups of four and emits pairs from the right. For each pair from 0 to
+99, multiplying by 205 and shifting right 11 places gives its tens digit.
+One suffix writer then supplies the punctuation for `rows[1]`, `rows[1].2`,
+`#0` and `rows[1].#0`.
+
+Labels and actions reuse this writer when a nonnegative integer fits a
+native word and is at most 2⁵³. The reader checks that conversion preserves
+the original bits, so `-0` still prints as `-0`. Larger values keep the
+floating-point formatter because its shortest decimal can differ from the
+exact integer. `12345` now needs five arena bytes instead of twelve.
 
 **How it is checked.** The test compares 334,656 cases and finds no difference:
 

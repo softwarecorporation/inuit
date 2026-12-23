@@ -61,10 +61,16 @@ fn address-number(arena: Int, value: Int, out: Int) -> Int {
   }
   let len = 1;
   let left = rest;
-  while left > 0 {
-    left = left / 10;
-    len = len + 1;
+  while left >= 10000 {
+    left = left / 10000;
+    len = len + 4;
   }
+  if left >= 100 {
+    left = left / 100;
+    len = len + 2;
+  }
+  if left >= 10 { len = len + 1; }
+  if left > 0 { len = len + 1; }
   let block = address-room(arena, len, out);
   if block == 0 {
     return 3;
@@ -73,12 +79,17 @@ fn address-number(arena: Int, value: Int, out: Int) -> Int {
   let at = len - 1;
   store8(block + at, 48 + (value - rest * 10));
   left = rest;
-  while at > 0 {
-    at = at - 1;
-    let next = left / 10;
-    store8(block + at, 48 + (left - next * 10));
+  while at >= 2 {
+    at = at - 2;
+    let next = left / 100;
+    let pair = left - next * 100;
+    // For 0..99, 205/2048 exceeds 1/10 by less than 0.01 per pair.
+    let tens = (pair * 205) >> 11;
+    store8(block + at, 48 + tens);
+    store8(block + at + 1, 48 + (pair - tens * 10));
     left = next;
   }
+  if at == 1 { store8(block, 48 + left); }
   return 0;
 }
 
@@ -142,57 +153,24 @@ fn inuit-address-concat(arena: Int, parts: Int, count: Int, out: Int) -> Int {
   return 0;
 }
 
-// Writes `text`, an opening bracket, `number` and a closing bracket to the
-// arena.
-fn address-bracket(arena: Int, text: Int, text-len: Int, number: Int, number-len: Int, out: Int) -> Int {
-  let status = address-take(arena, text-len + number-len + 2, out);
-  if status != 0 {
-    return status;
-  }
+// The number is the last allocation. Append it as [n], .n, #n or .#n.
+// The separator is the ASCII byte for '[' (91), '.' (46) or '#' (35).
+fn address-suffix(arena: Int, text: Int, text-len: Int, number: Int, separator: Int, out: Int) -> Int {
+  let digits = arena[2] - number;
+  let extra = 1;
+  if separator == 91 || (separator == 35 && text-len > 0) { extra = 2; }
+  let status = address-take(arena, text-len + digits + extra, out);
+  if status != 0 { return status; }
   let block = out[0];
   address-copy(block, text, text-len);
-  store8(block + text-len, 91);
-  address-copy(block + text-len + 1, number, number-len);
-  store8(block + text-len + number-len + 1, 93);
-  return 0;
-}
-
-// Writes `text`, a dot and `number` to the arena.
-fn address-dot(arena: Int, text: Int, text-len: Int, number: Int, number-len: Int, out: Int) -> Int {
-  let status = address-take(arena, text-len + number-len + 1, out);
-  if status != 0 {
-    return status;
+  let at = block + text-len;
+  if separator == 35 && text-len > 0 {
+    store8(at, 46);
+    at = at + 1;
   }
-  let block = out[0];
-  address-copy(block, text, text-len);
-  store8(block + text-len, 46);
-  address-copy(block + text-len + 1, number, number-len);
-  return 0;
-}
-
-// Writes a hash and `number` to the arena.
-fn address-hash(arena: Int, number: Int, number-len: Int, out: Int) -> Int {
-  let status = address-take(arena, number-len + 1, out);
-  if status != 0 {
-    return status;
-  }
-  let block = out[0];
-  store8(block, 35);
-  address-copy(block + 1, number, number-len);
-  return 0;
-}
-
-// Writes `text`, a dot, a hash and `number` to the arena.
-fn address-inner(arena: Int, text: Int, text-len: Int, number: Int, number-len: Int, out: Int) -> Int {
-  let status = address-take(arena, text-len + number-len + 2, out);
-  if status != 0 {
-    return status;
-  }
-  let block = out[0];
-  address-copy(block, text, text-len);
-  store8(block + text-len, 46);
-  store8(block + text-len + 1, 35);
-  address-copy(block + text-len + 2, number, number-len);
+  store8(at, separator);
+  address-copy(at + 1, number, digits);
+  if separator == 91 { store8(at + 1 + digits, 93); }
   return 0;
 }
 
@@ -206,39 +184,23 @@ fn inuit-address-item(arena: Int, list: Int, list-len: Int, position: Int, out: 
   if status != 0 {
     return status;
   }
-  let number = before;
-  let number-len = arena[2] - before;
-
-  // The last step of the list starts after its last dot.
-  let last = list-len;
-  let seeking = 1;
-  while seeking == 1 {
-    if last == 0 {
-      seeking = 0;
-    } else if load8(list + last - 1) == 46 {
-      seeking = 0;
-    } else {
-      last = last - 1;
-    }
-  }
   // The position goes in brackets unless the last step holds brackets or is
   // made of digits only, which an empty step counts as.
-  let bracket = 0;
-  let other = 0;
-  let at = last;
-  while at < list-len {
+  let separator = 46;
+  let at = list-len;
+  while at > 0 {
+    at = at - 1;
     let byte = load8(list + at);
-    if byte == 91 {
-      bracket = 1;
+    if byte == 46 {
+      at = 0;
+    } else if byte == 91 {
+      separator = 46;
+      at = 0;
     } else if byte < 48 || byte > 57 {
-      other = 1;
+      separator = 91;
     }
-    at = at + 1;
   }
-  if bracket == 0 && other == 1 {
-    return address-bracket(arena, list, list-len, number, number-len, out);
-  }
-  return address-dot(arena, list, list-len, number, number-len, out);
+  return address-suffix(arena, list, list-len, before, separator, out);
 }
 
 // The name a node takes when it has one of its own nowhere: as `unnamed` gives
@@ -255,7 +217,7 @@ fn inuit-address-unnamed(arena: Int, index: Int, turned: Int, list: Int, list-le
     if status != 0 {
       return status;
     }
-    return address-hash(arena, before, arena[2] - before, out);
+    return address-suffix(arena, 0, 0, before, 35, out);
   }
 
   let before = arena[2];
@@ -264,7 +226,7 @@ fn inuit-address-unnamed(arena: Int, index: Int, turned: Int, list: Int, list-le
     return status;
   }
   let item = arena[2];
-  let status = address-bracket(arena, list, list-len, before, item - before, out);
+  let status = address-suffix(arena, list, list-len, before, 91, out);
   if status != 0 {
     return status;
   }
@@ -277,5 +239,5 @@ fn inuit-address-unnamed(arena: Int, index: Int, turned: Int, list: Int, list-le
   if status != 0 {
     return status;
   }
-  return address-inner(arena, item, item-len, before, arena[2] - before, out);
+  return address-suffix(arena, item, item-len, before, 35, out);
 }
