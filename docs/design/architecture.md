@@ -734,6 +734,9 @@ processor. The core keeps five rules for it.
 
 Each text and inline run inherits weight, width, slant, optical size, italic
 and tracking independently. Only tracking scales with the display.
+Buttons resolve the surrounding font size, family, weight and colour before
+computing relative line height. A View IR `label` or `labelParts` therefore
+uses the same type as a text child, while keeping native label centring.
 [Inauguration](../../inaug/layout/layout.in#L215) rounds width, optical size
 and slant to signed 16.16 before checking limits. Width and optical size
 must stay positive. Slant must stay strictly between −90° and 90°.

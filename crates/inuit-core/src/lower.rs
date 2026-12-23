@@ -700,7 +700,7 @@ impl<'a> Lower<'a, '_> {
         let outer = self.inherited;
         style.axes = named.axes.inherit(outer.axes);
         style.letter_spacing = named.letter_spacing.or(outer.letter_spacing).unwrap_or(0.0);
-        if matches!(kind, Kind::Text | Kind::Input) {
+        if matches!(kind, Kind::Text | Kind::Input | Kind::Button) {
             style.font_size = named.font_size.or(outer.font_size).unwrap_or(style.font_size);
             style.font_weight = named.font_weight.or(outer.font_weight).unwrap_or(style.font_weight);
             if let Some(family) = named.family.or(outer.family) {
@@ -1013,7 +1013,7 @@ impl<'a> Lower<'a, '_> {
                     path,
                     style: Style {
                         font_size: style.font_size,
-                        font_weight: self.inherited.font_weight.unwrap_or(style.font_weight),
+                        font_weight: style.font_weight,
                         axes: style.axes,
                         letter_spacing: style.letter_spacing,
                         line_height: style.line_height,
@@ -3049,6 +3049,21 @@ mod tests {
             let ir = format!(r#"{{"version":7,"root":[{{"kind":"text","style":{{"{field}":{value}}}}}]}}"#);
             let result = read_view_ir(owned(&ir), None, 4.0, &mut Scratch::new(arena(16384)));
             assert_eq!(result.err(), Some(ReadError::BadField { at: 1, field }), "{ir}");
+        }
+    }
+
+    #[test]
+    fn native_button_labels_inherit_the_same_type_as_text_children() {
+        let ir = r##"{"version":7,"root":[{"kind":"stack","axis":"column",
+            "style":{"fontSize":20,"lineHeight":1.5,"fontFamily":"mono","foregroundColor":"#106544"},
+            "children":[{"kind":"button","label":"Open"},
+                {"kind":"button","labelParts":[{"kind":"expr","value":"title"}],"style":{"foregroundColor":"transparent"}},
+                {"kind":"button","children":[{"kind":"text","content":"Child"}]}]}]}"##;
+        let screen = read(ir, r#"{"title":"Save"}"#, 2.);
+        for label in ["Open", "Save", "Child"] {
+            let style = screen.nodes.iter().find(|node| node.text == label).unwrap().style;
+            assert_eq!((style.font_size, style.line_height, style.family), (40., Some(60.), Family::Mono), "{label}");
+            assert_eq!(style.color, if label == "Save" { 0 } else { 0x106544ff });
         }
     }
 
