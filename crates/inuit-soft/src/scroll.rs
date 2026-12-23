@@ -67,7 +67,7 @@ impl<'a> ScrollCache<'a> {
         scratch: &mut [u8],
     ) -> Result<ScrollWork, Full> {
         let previous = self.previous.take().filter(|p| p.revision == revision);
-        let old = previous.as_ref().map(|p| &self.history[..p.count]);
+        let old = previous.as_ref().and_then(|p| self.history.get(..p.count));
         // Saved records already passed eligibility. Only picture bytes can
         // change without changing a record or the mask revision.
         if old == Some(records) {
