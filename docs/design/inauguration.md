@@ -1725,6 +1725,12 @@ the same pair of column bounds, with the right bound excluded. An empty
 span skips the row. If rounding makes an edge ambiguous, the painter keeps
 the span so far and tests the remaining parents per pixel.
 
+`column-centre` converts the column directly to `f32` and adds half a pixel.
+The binding falls back to point sampling when the exclusive end exceeds
+2²³. Below that limit every odd integer `2 * column + 1` fits exactly in
+the 24-bit significand. All 8,388,608 Mac results matched half that integer
+bit for bit, including the last centre at 8,388,607.5.
+
 Guest cases 30 and 31 compare points and spans with Rust. The
 [paint test](../../crates/inuit-soft/tests/paint.rs) compares the resulting
 pixels with point sampling through nested clips without extra paint storage.

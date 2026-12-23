@@ -31,10 +31,10 @@ fn inuit-scene-rounded(rect: Int, radii: Int, px: Int, py: Int) -> Int {
   return 0;
 }
 
-// At 2^23 adjacent f32 values are one unit apart. The caller only lends
-// columns below 2^23, where every half-pixel centre is representable.
+// The caller keeps columns below 2^23 so half-pixel centres stay exact.
 fn column-centre(column: Int) -> f32 {
-  return (f32_from_bits(0x4b000000 + column) - 8388608.0) + 0.5;
+  let x: f32 = column;
+  return x + 0.5;
 }
 
 // Search each half towards the centre. Keep the sum of squares in the same
