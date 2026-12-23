@@ -168,12 +168,13 @@ fn triple_at<'a>(face: &'a inuit_text::Face<'_>, node: &'a Node<'_>) -> impl FnM
 // its own visual interval. Spaces between unlike runs follow the paragraph.
 fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let ascii = node.text.is_ascii();
-    // Each internal edge is the next span's first pen. A leading blank
-    // has no pen and trailing blanks are absent from the measured width.
+    // A split needs ink on at least one side. The measured width omits
+    // trailing blanks, so those still need ordinary placement.
     let text = node.text.as_bytes();
+    let blank = |at| matches!(text.get(at), Some(b' ' | b'\t'));
     if ascii && laid.lines == 1 && node.style.line_clamp == 0
         && !node.text.ends_with([' ', '\t'])
-        && node.inline.iter().all(|run| run.letter_spacing >= 0. && !matches!(text.get(run.end), Some(b' ' | b'\t')))
+        && node.inline.iter().all(|run| run.letter_spacing >= 0. && (!blank(run.end) || !blank(run.end - 1)))
         && inuit_inaug::ink_count_of(text) == laid.glyphs.len() {
         let mut cells = ScratchVec::with_capacity(scratch, node.inline.len())?;
         let (mut start, mut glyph_end, mut left) = (0, 0, 0.);
@@ -182,7 +183,12 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             glyph_end = if end == text.len() { laid.glyphs.len() } else {
                 glyph_end + inuit_inaug::ink_count_of(&text[start..end])
             };
-            let right = laid.glyphs.get(glyph_end).map_or(laid.width, |g| g.x);
+            let right = if blank(end) {
+                // Pair kerning stops at the span boundary. Tracking belongs
+                // to the preceding letter, even when the next span is a tab.
+                let last = laid.glyphs[glyph_end - 1];
+                last.x + face.inline_advance(Some(run), last.glyph) * run.font_size + run.letter_spacing
+            } else { laid.glyphs.get(glyph_end).map_or(laid.width, |g| g.x) };
             cells.push(scratch, Cell { start, end, top: 0., bottom: laid.height, left, right, level: 0, span, glyph_end })?;
             start = end;
             left = right;
@@ -285,7 +291,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             if next != 0 { advance += face.inline_kerning(Some(run), id, next) * px; }
         }
         gap = if end < node.text.len() { run.letter_spacing } else { 0. };
-        let right = left + advance + gap;
+        let right = if blank { left + (advance + gap) } else { left + advance + gap };
         let mut level = if ascii { 0 } else { levels.at(start) };
         if blank && below && !wrap { level = u8::from(rtl); }
         if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level && last.top == top {

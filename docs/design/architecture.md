@@ -808,8 +808,12 @@ the reader both find the link without waiting for an underline.
 ASCII links without a truncation marker reuse the measured glyph positions.
 On one unclamped line with nonnegative tracking, Inauguration counts the
 bytes other than spaces and tabs. If each has a glyph, the next span's first
-glyph gives the tap boundary. A span starting on a blank, a trailing blank
-or a ligature sends the row through ordinary placement instead.
+glyph gives the tap boundary. When that span starts with a space or tab,
+the previous glyph's advance and tracking give the boundary instead. A split
+between blanks, a trailing blank or a ligature still needs ordinary placement.
+The host and guest add a blank's advance and tracking together before
+moving the pen. Adjacent links share the resulting edge: the exact edge
+belongs to the next link, as the [tap tests](../../crates/inuit/tests/links.rs) check.
 Mixed directions and truncation still need a copy to reposition the ink.
 Row identity uses the same groups of inline spans, borrowing their labels
 and actions without building paths or measuring bounds a second time.

@@ -16,7 +16,8 @@ fn plain_links_answer_before_focus() {
         {"kind":"expr","value":"a","link":"one","onClick":"/one"},
         {"kind":"expr","value":"b","link":"two","onClick":"/two"}]}]}).to_string();
     let mut bytes = vec![0; 64 * 1024];
-    for (a, b) in [("$", "12"), ("Go to ", "home"), ("Go", " home"), ("fi", "rst"), ("A\t", "B")] {
+    for (a, b) in [("$", "12"), ("Go to ", "home"), ("Go", " home"), ("fi", "rst"),
+        ("A\t", "B"), ("A", "\tB"), ("Go ", " home"), ("A", "\t\tB")] {
         let data = serde_json::json!({"a":a,"b":b}).to_string();
         let mut frame = host.frame(ir.as_bytes(), data.as_bytes(), 128., 32., 1.).unwrap();
         let cells = frame.layout.nodes[frame.screen.find("route").unwrap() as usize].cells();
@@ -26,6 +27,34 @@ fn plain_links_answer_before_focus() {
         assert_eq!(tap_line(&frame, edge - 0.25, 10., Value::Null)["event"], "/one", "{data}");
         assert_eq!(tap_line(&frame, edge, 10., Value::Null)["event"], "/two", "{data}");
         assert_eq!(tap_line(&frame, 120., 10., Value::Null)["hit"], false);
+    }
+}
+
+#[test]
+fn fractional_tracking_has_one_shared_tap_edge() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = inuit_text::Face::new(font, 0, 400).unwrap();
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    let mut bytes = vec![0; 64 * 1024];
+    for (size, gap, a, b) in [(16, 1.5, "A ", "B"), (13, 1.5, "Go", " home"), (12, 2.3, "abc", "def")] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{"id":"route","fontSize":size},"parts":[
+            {"kind":"expr","value":"a","link":"one","onClick":"/one","style":{"letterSpacing":gap}},
+            {"kind":"expr","value":"b","link":"two","onClick":"/two","style":{"letterSpacing":0.25}}]}]}).to_string();
+        let data = serde_json::json!({"a":a,"b":b}).to_string();
+        let mut frame = host.frame(ir.as_bytes(), data.as_bytes(), 300., 100., 1.).unwrap();
+        let node = frame.screen.find("route").unwrap() as usize;
+        let cells = frame.layout.nodes[node].cells();
+        let edge = cells.iter().find(|c| c.span == 1).unwrap().left;
+        let end = cells.last().unwrap().right;
+        let check = |frame: &inuit::Frame<'_>| {
+            assert_eq!(tap_line(frame, edge.next_down(), 8., Value::Null)["event"], "/one", "{data}");
+            assert_eq!(tap_line(frame, edge, 8., Value::Null)["event"], "/two", "{data}");
+            assert_eq!(tap_line(frame, end, 8., Value::Null)["hit"], false, "{data}");
+        };
+        check(&frame);
+        frame.layout = inuit_layout::layout(&frame.screen, 300., 100., &mut inuit_text::SingleFace(&face),
+            &mut inuit_core::scratch::Scratch::new(&mut bytes)).unwrap();
+        check(&frame);
     }
 }
 

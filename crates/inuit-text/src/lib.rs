@@ -1359,19 +1359,19 @@ fn break_lines(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32, spacing: f32, m
         let item = &mut shaped.as_mut_slice()[index];
         item.x = pen;
         item.line = line;
-        pen += item.advance;
-        // The next cluster starts after the gap, but a line ending here has no trailing gap.
-        let end = pen;
-        pen += item.spacing;
         if item.space {
+            // The shaper advances blanks in one step. Rounding twice can
+            // assign an exact link boundary to the preceding span.
+            pen += item.advance + item.spacing;
             word_start = index + 1;
             ink_before_space = ink;
             after_space = pen;
             cut = None;
         } else {
-            ink = end;
+            ink = pen + item.advance;
+            pen = ink + item.spacing;
             if item.soft {
-                cut = Some((index + 1, end, pen));
+                cut = Some((index + 1, ink, pen));
             }
         }
     }

@@ -665,6 +665,11 @@ fn place<'a>(
                 x += g.advance;
             }
             if !c.level.is_rtl() { x += gap; }
+            // Use the actual next pen for the shared edge. Adding the gap
+            // before the glyph advance can overlap the next link by one ULP.
+            if !spans.is_empty() && let Some(last) = cells.last_mut() {
+                last.right = x;
+            }
         }
         let mut width = x - trailing;
         if let Some((glyph, count, _, step)) = suffix {
