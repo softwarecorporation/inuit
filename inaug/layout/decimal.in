@@ -157,11 +157,13 @@ fn decimal-raise(big: Int, bits: Int, room: Int) -> Int {
   big[0] = grown;
   if part != 0 {
     let carry = 0;
-    let i = 1;
+    let mask = (1 << part) - 1;
+    // The low limbs just filled with zero cannot contribute a carry.
+    let i = limbs + 1;
     while i <= grown {
       let limb = big[i];
       big[i] = ((limb << part) & 4294967295) | carry;
-      carry = limb >> (32 - part);
+      carry = (limb >> (32 - part)) & mask;
       i = i + 1;
     }
     if carry != 0 {
@@ -197,12 +199,14 @@ fn decimal-bits(big: Int) -> Int {
     count = count - 1;
   }
   let top = big[count];
-  let bits = 0;
-  while top != 0 {
-    top = top >> 1;
-    bits = bits + 1;
-  }
-  return bits + (count - 1) * 32;
+  if top == 0 { return 0; }
+  if (top >> 31) != 0 { return count * 32; }
+  let bits = (count - 1) * 32 + 1;
+  if top >= 65536 { top = top >> 16; bits = bits + 16; }
+  if top >= 256 { top = top >> 8; bits = bits + 8; }
+  if top >= 16 { top = top >> 4; bits = bits + 4; }
+  if top >= 4 { top = top >> 2; bits = bits + 2; }
+  return bits + (top >> 1);
 }
 
 // Divides the number by two to the power of `bits` and drops what does not
@@ -234,15 +238,16 @@ fn decimal-drop(big: Int, bits: Int) -> Int {
     // The bits that each limb loses go into the limb below it, except those
     // of the lowest limb, which are lost.
     let under = (1 << part) - 1;
+    let mask = 0x7fffffff >> (part - 1);
     if (big[1] & under) != 0 {
       lost = 1;
     }
     let i = 1;
     while i < left {
-      big[i] = (big[i] >> part) | ((big[i + 1] & under) << (32 - part));
+      big[i] = ((big[i] >> part) & mask) | ((big[i + 1] & under) << (32 - part));
       i = i + 1;
     }
-    big[left] = big[left] >> part;
+    big[left] = (big[left] >> part) & mask;
   }
   big[0] = left;
   return lost;
