@@ -2092,9 +2092,12 @@ software,
 [`inauguration-shrink-guest.rs`](../../crates/inuit-abi/tests/inauguration-shrink-guest.rs)
 compares 6,579 cases the same way and finds none that differs.
 
-When the build has linked the library, `inuit-layout` writes the three words of
-every child into its arena and calls the function. When the arena has no room
-for them, the Rust shrinks the children.
+For up to eight children, `inuit-layout` lends the library a local array of
+triples (192 bytes on a 64-bit target). The arena no longer retains a copy
+after each pass. The [eight-child row](../../crates/inuit-layout/tests/shrink.rs)
+used 2,976 bytes of layout scratch instead of 3,360 on the Mac. The nested
+row used 2,368 instead of 2,656. Larger stacks still borrow arena space and
+fall back to Rust if the triples do not fit.
 
 ### The arithmetic of the springs moved
 

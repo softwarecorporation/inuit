@@ -776,19 +776,25 @@ fn shrink_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut deficit: f
     }
 }
 
-/// Freezes children at their minima and divides the remaining shortage again,
-/// through Inauguration when the build has linked `inaug/layout/shrink.in` and the
-/// arena has room for the words of the children, and through the Rust otherwise.
-/// The Rust function above stays as it is, as the measure of the part written
-/// in Inauguration.
+/// Lend the children to `inaug/layout/shrink.in` when linked. Only large
+/// stacks need arena space for the triples; if it runs out, use Rust.
 fn shrink_children_through(scratch: &mut Scratch<'_>, plan: &mut [Child], limits: &mut [(f32, f32)], deficit: f32) -> f32 {
     let Some(inaug) = inuit_inaug::shrink() else {
         return shrink_children(plan, limits, deficit);
     };
-    let Ok(words) = scratch.init_with(plan.len(), |at| {
+    let triple = |at: usize| {
         let (least, factor) = limits[at];
         [plan[at].main, least, factor].map(|v| v.to_bits() as usize)
-    }) else {
+    };
+    let mut local = [[0usize; 3]; 8];
+    let words = if let Some(words) = local.get_mut(..plan.len()) {
+        for (at, word) in words.iter_mut().enumerate() {
+            *word = triple(at);
+        }
+        words
+    } else if let Ok(words) = scratch.init_with(plan.len(), triple) {
+        words
+    } else {
         return shrink_children(plan, limits, deficit);
     };
     let Some(left) = inaug.shrink_of(words, deficit) else {

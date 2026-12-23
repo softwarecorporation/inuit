@@ -3,6 +3,10 @@ use inuit_layout::layout;
 use inuit_text::{Face, SingleFace};
 
 fn sizes(axis: &str, children: &str, room: f32) -> Vec<Rect> {
+    measured(axis, children, room).0
+}
+
+fn measured(axis: &str, children: &str, room: f32) -> (Vec<Rect>, usize) {
     let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"{axis}","spacing":8,"children":[{children}]}}]}}"#);
     let mut memory = vec![0; 256 * 1024];
     let mut scratch = Scratch::new(&mut memory);
@@ -10,9 +14,27 @@ fn sizes(axis: &str, children: &str, room: f32) -> Vec<Rect> {
     assert!(screen.warnings.is_empty(), "{:?}", screen.warnings);
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let face = Face::new(font, 0, 400).unwrap();
+    let start = scratch.used();
     let laid = layout(&screen, room, room, &mut SingleFace(&face), &mut scratch).unwrap();
     assert!(laid.warnings.is_empty(), "{:?}", laid.warnings);
-    laid.nodes[2..].iter().map(|n| n.rect).collect()
+    let used = scratch.used() - start;
+    (laid.nodes[2..].iter().map(|n| n.rect).collect(), used)
+}
+
+#[test]
+fn shrinking_a_small_row_uses_no_more_scratch_than_an_exact_fit() {
+    let child = r#"{"kind":"stack","axis":"column","style":{"width":40,"flexShrink":1}}"#;
+    for count in [1, 2, 4, 8, 9] {
+        let children = vec![child; count].join(",");
+        let gaps = 8 * (count - 1);
+        let (rects, shrunk) = measured("row", &children, (30 * count + gaps) as f32);
+        assert_eq!(rects.len(), count);
+        assert!(rects.iter().all(|r| r.w == 30.0));
+        if count <= 8 {
+            let (_, fit) = measured("row", &children, (40 * count + gaps) as f32);
+            assert_eq!(shrunk, fit, "{count} children");
+        }
+    }
 }
 
 #[test]
