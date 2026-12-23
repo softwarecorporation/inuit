@@ -61,6 +61,8 @@ fn control_bytes_do_not_draw_the_missing_glyph_between_links() {
     check_font(font.to_vec(), &["A\u{1}B", "A\u{7f}B", "A\u{85}B", "A\tB", "A\u{378}B"],
         18, 22, 0, None, Runs::default());
     for spacing in [0, 2] {
+        check_font(font.to_vec(), &["AVATAR\nXYZ", "AVATAR\u{1}XYZ"],
+            18, 22, spacing, Some((40, 2)), Runs::default());
         for width in [18, 36, 50] {
             check_font(font.to_vec(), &["AB\r\nCD", "AB\nCD", "AV\nXYZ", "A\u{1}BCD", "AB\u{1}CD", "A\u{85}BCD", "AB\u{378}CD"],
                 18, 22, spacing, Some((width, 1)), Runs::default());

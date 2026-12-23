@@ -1032,7 +1032,7 @@ pub fn plain_inline_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans:
 
     // The final cells can lend their storage to shaping. Only the two edges
     // and row of each scalar need to survive until we overwrite that storage.
-    const { assert!(size_of::<Cell>() >= size_of::<Shaped>() + size_of::<f32>() && align_of::<Cell>() >= align_of::<Shaped>()); }
+    const { assert!(size_of::<Cell>() >= size_of::<Shaped>() + 2 * size_of::<f32>() && align_of::<Cell>() >= align_of::<Shaped>()); }
     let count = text.chars().count();
     let storage = scratch.alloc(count.saturating_mul(size_of::<Cell>()), align_of::<Cell>())?;
     let mut pens = ScratchVec::with_capacity(scratch, count)?;
@@ -1114,20 +1114,21 @@ pub fn inline_rows(face: &Face<'_>, style: &Style, spans: &[Inline<'_>], cells: 
     }
 }
 
-fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>)
-    -> Result<(impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a>, Option<Marker>), Full> {
+fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>)
+    -> Result<(impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a, 'f>, Option<Marker>), Full> {
     let px = style.font_size;
     let sizes = if spans.iter().any(|s| s.font_size != px) { scratch.filled(text.chars().count(), px)? } else { &mut [][..] };
     let varied = spans.iter().any(|s| face.overrides(s));
-    let advances = if varied && style.line_clamp != 0 { scratch.filled(text.chars().count(), 0.)? } else { &mut [][..] };
+    let advances = if varied { scratch.filled(text.chars().count(), 0.)? } else { &mut [][..] };
     let mut shaped = if varied {
         varied_run(face, text, px, style.letter_spacing, spans, sizes, advances, true, scratch)?
     } else {
         plain_run(face, &[], text, px, style.letter_spacing, spans, sizes, &mut [], true, scratch, None)?
     };
     let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, !spans.is_empty());
+    let inline = !spans.is_empty();
     let visible = &shaped.into_slice()[..broken.visible];
-    let marker = broken.suffix.filter(|_| !spans.is_empty()).map(|(glyph, count, _, step)| Marker {
+    let marker = broken.suffix.filter(|_| inline).map(|(glyph, count, _, step)| Marker {
         left: marker_origin(face, px, visible, broken.line, sizes, advances),
         width: face.advance(glyph) * px + (count - 1) as f32 * step,
         glyphs: count,
@@ -1136,6 +1137,8 @@ fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_
         let right = visible.get(i + 1).filter(|next| next.line == item.line)
             .map_or_else(|| match marker {
                 Some(marker) if item.line == broken.line => marker.left,
+                _ if inline && item.line < broken.line && !item.space && !item.newline =>
+                    item.x + unkerned(face, px, item, i, sizes, advances),
                 _ => item.x + item.advance,
             }, |next| next.x);
         (item.x, right, item.line)
@@ -1147,11 +1150,13 @@ fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_
 // Keep its tracking gap on the link, up to the first pixel of the marker.
 fn marker_origin(face: &Face<'_>, px: f32, kept: &[Shaped], line: u32, sizes: &[f32], advances: &[f32]) -> f32 {
     let Some(last) = kept.last().filter(|g| g.line == line) else { return 0. };
-    let i = kept.len() - 1;
-    let advance = advances.get(i).copied().unwrap_or_else(|| {
+    last.x + unkerned(face, px, last, kept.len() - 1, sizes, advances) + last.spacing
+}
+
+fn unkerned(face: &Face<'_>, px: f32, last: &Shaped, i: usize, sizes: &[f32], advances: &[f32]) -> f32 {
+    advances.get(i).copied().unwrap_or_else(|| {
         if last.advance == 0. { 0. } else { face.advance(last.glyph) * sizes.get(i).copied().unwrap_or(px) }
-    });
-    last.x + advance + last.spacing
+    })
 }
 
 fn plain_lines<'a>(
@@ -1205,8 +1210,7 @@ fn plain_spans<'a>(
             if suffix.is_some() && row[0].line == line { break; }
             if let Some(i) = row.iter().rposition(|g| !g.space && !g.newline) {
                 let last = row[i];
-                let size = sizes.get(first + i).copied().unwrap_or(px);
-                let advance = advances.get(first + i).copied().unwrap_or_else(|| if last.advance == 0. { 0. } else { face.advance(last.glyph) * size });
+                let advance = unkerned(face, px, &last, first + i, sizes, advances);
                 widest = widest.max(last.x + advance);
             }
             first += row.len();
