@@ -241,6 +241,7 @@ name = "inuit-core"
 version = "0.1.0"
 dependencies = [
  "inuit-inaug",
+ "libm",
  "unicode-segmentation",
 ]
 
@@ -308,6 +309,7 @@ dependencies = [
  "harfrust",
  "inuit-core",
  "inuit-image",
+ "inuit-inaug",
  "miniz_oxide",
  "ttf-parser",
  "unicode-bidi",

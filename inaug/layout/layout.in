@@ -187,6 +187,19 @@ fn inuit-layout-justify(room: Int, used: Int, gap: Int, count: Int, mode: Int, o
   return 1;
 }
 
+// The largest span sets the minimum row height. Split extra leading
+// evenly above and below its ink, even on a replay of a focused link.
+fn inuit-layout-inline-row(top: Int, size: Int, height: Int, ascent: Int, minimum: Int, out: Int) -> Int {
+  let y = f32_from_bits(top);
+  let em = f32_from_bits(size);
+  let natural = f32_from_bits(height) * em;
+  let row = f32_from_bits(minimum).max(natural);
+  let baseline = y + f32_from_bits(ascent) * em + (row - natural) * 0.5;
+  out[0] = baseline.to_bits();
+  out[1] = (y + row).to_bits();
+  return 1;
+}
+
 // Logical start and end reverse in a right-to-left paragraph. A multiline
 // field keeps its first row at the top even when its lines are centred.
 fn inuit-layout-text-origin(horizontal: Int, vertical: Int, align: Int, rtl: Int, multiline: Int, out: Int) -> Int {

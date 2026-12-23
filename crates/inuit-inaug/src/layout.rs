@@ -135,6 +135,8 @@ unsafe extern "C" {
     fn justify(room: usize, used: usize, gap: usize, count: usize, mode: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-align"]
     safe fn align_child(width: usize, height: usize, axis: usize, room: usize, near: usize, far: usize, mode: usize) -> usize;
+    #[link_name = "inuit-layout-inline-row"]
+    fn inline_row(top: usize, size: usize, height: usize, ascent: usize, minimum: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-text-origin"]
     fn text_origin(horizontal: usize, vertical: usize, align: usize, rtl: usize, multiline: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-caret-shift"]
@@ -271,6 +273,21 @@ pub fn justify_of(room: f32, used: f32, gap: f32, count: usize, mode: u8) -> Opt
 #[cfg(not(inauguration_layout))]
 pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)> {
     None
+}
+
+/// Baseline and bottom of a mixed-size row, in device pixels.
+pub fn inline_row_of(top: f32, size: f32, height: f32, ascent: f32, minimum: f32) -> (f32, f32) {
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        let mut out = [0; 2];
+        let [y, em, h, a, m] = [top, size, height, ascent, minimum].map(|v| v.to_bits() as usize);
+        // SAFETY: the binding writes only the two lent words.
+        unsafe { inline_row(y, em, h, a, m, out.as_mut_ptr()) };
+        return (f32::from_bits(out[0] as u32), f32::from_bits(out[1] as u32));
+    }
+    let natural = height * size;
+    let row = minimum.max(natural);
+    (top + ascent * size + (row - natural) * 0.5, top + row)
 }
 
 /// Free space on each axis, with 0 for start/stretch, 1 for centre and 2 for end.

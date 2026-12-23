@@ -155,6 +155,24 @@ fn cases() -> Vec<u8> {
             count += 1;
         });
     }
+    for top in [0_f32, 33.416, 1024.125] {
+        for size in [10_f32, 18.25, 36.] {
+            for (height, ascent) in [(1.25_f32, 0.875_f32), (1.1640625, 0.92822266)] {
+                let natural = height * size;
+                for minimum in [0_f32, 22., natural, 60.] {
+                    let row = minimum.max(natural);
+                    let expected = [top + ascent * size + (row - natural) * 0.5, top + row].map(f32::to_bits);
+                    let (baseline, bottom) = inuit_inaug::inline_row_of(top, size, height, ascent, minimum);
+                    assert_eq!([baseline, bottom].map(f32::to_bits), expected);
+                    let args = [top, size, height, ascent, minimum].map(f32::to_bits);
+                    for word in [18, 5].into_iter().chain(args).chain([2]).chain(expected) {
+                        bytes.extend(u64::from(word).to_le_bytes());
+                    }
+                    count += 1;
+                }
+            }
+        }
+    }
     bytes[12..16].copy_from_slice(&count.to_le_bytes());
     bytes
 }

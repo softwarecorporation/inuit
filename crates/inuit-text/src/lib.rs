@@ -1009,10 +1009,7 @@ fn plain_spans<'a>(
                 if i == 0 { total = 0.; }
                 while row_end < visible && kept[row_end].line == item.line { row_end += 1; }
                 let em = sizes[i..row_end].iter().copied().fold(0., f32::max);
-                let natural = face.line_height() * em;
-                let row = height.unwrap_or(0.).max(natural);
-                baseline = total + face.ascent() * em + (row - natural) * 0.5;
-                total += row;
+                (baseline, total) = inuit_inaug::inline_row_of(total, em, face.line_height(), face.ascent(), height.unwrap_or(0.));
             }
             sizes[i]
         };

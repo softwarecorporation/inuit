@@ -321,7 +321,7 @@ fn inline_rows(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'
     for row in cells.chunk_by_mut(|a, b| a.top == b.top) {
         let em = row.iter().filter_map(|c| node.inline.get(c.span)).map(|s| s.font_size).reduce(f32::max)
             .unwrap_or(node.style.font_size);
-        let bottom = top + node.style.line_height.unwrap_or(0.).max(face.line_height() * em);
+        let (_, bottom) = inuit_inaug::inline_row_of(top, em, face.line_height(), face.ascent(), node.style.line_height.unwrap_or(0.));
         for cell in row {
             cell.top = top;
             cell.bottom = bottom;

@@ -70,6 +70,10 @@ boundary can split a kerned pair or a ligature. Even with identical ends,
 [empty bindings can move text between styles](../../crates/inuit-abi/tests/cache.rs#L529).
 Either change remeasures the paragraph. The gap belongs to the preceding
 cluster and drops out at a line break. The ellipsis uses the parent style.
+For mixed sizes, [Inauguration](../../inaug/layout/layout.in#L191) computes the
+baseline and bottom from the largest local size. Initial placement and focus
+replay use the same row calculation. Extra line height splits evenly above
+and below the natural line.
 When an inline link has focus, placement rebuilds its paragraph's cells in
 scratch using the original wrapping width. The scene underlines each line
 of the focused run. [Moving or clearing focus](../../crates/inuit-abi/tests/cache.rs#L239)

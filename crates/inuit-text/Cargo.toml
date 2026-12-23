@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+inuit-inaug = { path = "../inuit-inaug" }
 harfrust = { version = "0.12", optional = true, default-features = false, features = ["libm"] }
 unicode-bidi = { version = "0.3.18", optional = true, default-features = false, features = ["hardcoded-data"] }
 unicode-script = { version = "0.5.9", optional = true, default-features = false }

@@ -477,6 +477,7 @@ dependencies = [
  "harfrust",
  "inuit-core",
  "inuit-image",
+ "inuit-inaug",
  "miniz_oxide 0.9.1",
  "serde_json",
  "ttf-parser",
