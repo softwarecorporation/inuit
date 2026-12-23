@@ -90,11 +90,11 @@ fn decimal-zero(big: Int) -> Int {
   return 0;
 }
 
-// Multiplies the number by `factor` and adds `add`, both below 10^9. Returns 1
-// when a new limb does not fit in `room` words.
+// Append a group of digits: add < factor <= 10^9. The carry stays below
+// factor, so a 32-bit limb times factor plus carry fits in 62 bits.
 fn decimal-step(big: Int, factor: Int, add: Int, room: Int) -> Int {
   let count = big[0];
-  let carry = 0;
+  let carry = add;
   let i = 1;
   while i <= count {
     let here = big[i] * factor + carry;
@@ -108,25 +108,6 @@ fn decimal-step(big: Int, factor: Int, add: Int, room: Int) -> Int {
     }
     big[0] = count + 1;
     big[count + 1] = carry;
-    count = count + 1;
-  }
-  let here = big[1] + add;
-  big[1] = here & 4294967295;
-  let carry = here >> 32;
-  let i = 2;
-  while carry != 0 {
-    if i > count {
-      if count + 2 > room {
-        return 1;
-      }
-      big[0] = count + 1;
-      big[count + 1] = carry;
-      return 0;
-    }
-    let here = big[i] + carry;
-    big[i] = here & 4294967295;
-    carry = here >> 32;
-    i = i + 1;
   }
   return 0;
 }
@@ -177,7 +158,7 @@ fn decimal-raise(big: Int, bits: Int, room: Int) -> Int {
   return 0;
 }
 
-// Divides the number by `divisor`, which is below 10^9, and returns what
+// Divides the number by `divisor`, which is at most 10^9, and returns what
 // remains.
 fn decimal-divide(big: Int, divisor: Int) -> Int {
   let remains = 0;
@@ -277,7 +258,7 @@ fn decimal-round(big: Int, negative: Int, remains: Int, sticky: Int) -> Int {
     // Twenty-four bits of the number, the bit that says halfway and the one
     // below it: twenty-six bits in all.
     let lost = decimal-drop(big, width - 26);
-    let held = big[1] | (big[2] << 32);
+    let held = big[1];
     let significand = held >> 2;
     let halfway = held & 3;
     let up = 0;
@@ -588,14 +569,14 @@ fn inuit-decimal-read(text: Int, len: Int, work: Int, room: Int) -> Int {
   // place of the last of them. The value is then scaled by 2^190, and divided
   // by a power of ten when the place is below the units.
   let last = place - (kept - 1);
-  if last > 0 {
-    let i = 0;
-    while i < last {
-      if decimal-step(work, 10, 0, room) == 1 {
-        return 0 - 42;
-      }
-      i = i + 1;
+  let zeros = last;
+  while zeros > 0 {
+    let size = zeros;
+    if size > 9 { size = 9; }
+    if decimal-step(work, decimal-ten(size), 0, room) == 1 {
+      return 0 - 42;
     }
+    zeros = zeros - size;
   }
   if decimal-raise(work, 190, room) == 1 {
     return 0 - 42;

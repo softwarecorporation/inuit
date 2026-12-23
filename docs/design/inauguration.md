@@ -1316,10 +1316,11 @@ part that was left out. The nearest number is found exactly.
 
 A whole number with many digits is kept as limbs of 32 bits in the words at
 `work`, the least significant first, and the first word says how many limbs
-there are. A limb is multiplied by a number below 10^9, shifted, or divided by
-one, and no product grows past 62 bits. Inauguration has no number wider than
-64 bits and no table of constants in a library, so the powers of ten are a
-chain of conditions.
+there are. The reader appends up to nine digits at a time, including trailing
+zeros from a positive exponent. The new digits form the initial carry, so
+one pass handles both multiplication and addition. The carry stays below
+the factor, at most 10^9, so each product plus carry fits in 62 bits.
+After the shift for normal numbers, all 26 rounding bits fit in one limb.
 
 **How it is checked.** The Rust's own reader is the measure. For every text the
 port must give the bits the Rust gives, and it must refuse what the Rust
