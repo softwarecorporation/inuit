@@ -2231,7 +2231,7 @@ where it called the Rust, when the build has linked its library:
   function of the Rust, which now lends `inuit-edit-insert` the range to
   replace and the text to put in its place. `boundary`, `move_caret` and
   `select_all` stay in the Rust, for the reason that `rgba` does.
-- The end of a number of JSON is computed through `inaug/data/number.in`, as
+- The JSON reader scans numbers through `inaug/data/number.in`, as
   [its section](#the-end-of-a-number-of-json-moved-with-numbers-of-64-bits)
   says.
 
@@ -2343,8 +2343,15 @@ drawn from the seed and every other case. Both tests also call the raw
 binding at the minimum scale and check the bits of positive and negative
 zero, bringing the guest total to 12,028 cases.
 
-When the build has linked the library, the reader of JSON makes its numbers
-through `inuit-number-make`.
+When linked, `inuit-number-read` scans the sign, integer, fraction and exponent
+directly from the borrowed bytes. It stops before the delimiter. The caller
+lends one word for the result and advances by the returned byte count. On
+failure the reader leaves that word untouched and returns the complement of
+the error offset. Rust adds the document position to that offset. It only
+runs its own scanner when the native library is unavailable or disabled.
+Live numeric conditions use the same reader but require a complete operand.
+The guest test above also checks 75 text cases, including truncated spans,
+signed zero, discarded digits, delimiters, error offsets and output guards.
 
 ### The shrinking of the children of a stack moved
 

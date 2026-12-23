@@ -166,7 +166,7 @@ static const char *functions[] = {
     "inuit-scene-offscreen", "inuit-path-mask", "inuit-path-read", "inuit-path-scale",
     "inuit-scene-rounded", "inuit-scene-clip-row",
     "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow",
-    "inuit-scene-scroll-interior", "inuit-scroll-clip"
+    "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -285,6 +285,9 @@ enum { EDGE = 22 };
 // Kind 23 reads a number of JSON as the Rust keeps it: a mantissa, a scale and
 // a sign, and lends nothing but one word.
 enum { NUMBER = 23 };
+
+// Kind 38 scans a number from text and lends one word for its bits.
+enum { NUMBER_READ = 38 };
 
 // Kind 24 divides a shortage among the children of a stack. A case gives the
 // count of children, the shortage, and for each child three words: its size,
@@ -1487,6 +1490,34 @@ static int number_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+// Source length, visible length, returned word and output bits precede source
+// bytes padded to eight. An error must leave the output at UINT64_MAX.
+static int number_read_cases(Span object, Span cases, uint32_t count) {
+    Word (*read)(const unsigned char *, Word, Word *) = load(object, functions[NUMBER_READ]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word c[4];
+        memcpy(c, take(&cases, sizeof c), sizeof c);
+        if (c[1] > c[0]) fail("number text shorter than visible length");
+        Bytes source = take(&cases, c[0]);
+        take(&cases, (8 - c[0] % 8) % 8);
+        Word out[3] = {UINT64_MAX, UINT64_MAX, UINT64_MAX};
+        Word got = read(source, c[1], out + 1);
+        if (out[0] != UINT64_MAX || out[2] != UINT64_MAX)
+            fail("number reader wrote outside the lent word");
+        if ((c[2] >> 63) && out[1] != UINT64_MAX)
+            fail("number reader changed output on error");
+        if ((got != c[2] || out[1] != c[3]) && ++differed <= 8) {
+            fprintf(stderr, "inuit-number-read case %u (length %" PRIu64 "): got (%" PRIx64
+                    ", %" PRIx64 "), expected (%" PRIx64 ", %" PRIx64 ")\n",
+                    i + 1, c[1], got, out[1], c[2], c[3]);
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, NUMBER_READ, differed);
+    return differed ? 1 : 0;
+}
+
 // True when a word holds the bits of a NaN of 64 bits. The sign and what such
 // a number carries are not fixed by IEEE 754.
 static int is_not_number(Word bits) {
@@ -1818,6 +1849,7 @@ int main(int argc, char **argv) {
     if (kind == PAINT) return paint_cases(read_file(argv[1]), cases, count);
     if (kind == EDGE) return edge_cases(read_file(argv[1]), cases, count);
     if (kind == NUMBER) return number_cases(read_file(argv[1]), cases, count);
+    if (kind == NUMBER_READ) return number_read_cases(read_file(argv[1]), cases, count);
     if (kind == SHRINK || kind == GROW) return shrink_cases(read_file(argv[1]), cases, count, kind);
     if (kind == SPRING) return spring_cases(read_file(argv[1]), cases, count);
     if (kind == VIEWPORT) return viewport_cases(read_file(argv[1]), cases, count);

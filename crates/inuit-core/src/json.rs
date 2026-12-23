@@ -319,6 +319,11 @@ impl<'a> Reader<'a> {
     /// and a power of ten that moves its decimal point. Digits beyond the
     /// nineteenth are dropped and only move the point.
     fn number(&mut self) -> Result<f64, JsonError> {
+        if let Some(result) = inuit_inaug::read_number(&self.source[self.pos..]) {
+            let (value, len) = result.map_err(|offset| JsonError::Syntax(self.pos + offset))?;
+            self.pos += len;
+            return Ok(value);
+        }
         let negative = self.peek() == Some(b'-');
         if negative {
             self.pos += 1;
@@ -366,20 +371,11 @@ impl<'a> Reader<'a> {
             let exponent = if negative_exponent { -exponent } else { exponent };
             parts.scale = parts.scale.saturating_add(exponent);
         }
-        // The arithmetic is made through Inauguration when the build has linked
-        // `inaug/data/number.in`; what follows is its measure.
-        let value = match inuit_inaug::number() {
-            Some(inaug) => inaug.make_of(parts.mantissa, parts.scale, negative),
-            None => {
-                let mut value = parts.mantissa as f64;
-                for _ in 0..parts.scale.unsigned_abs().min(400) {
-                    value = if parts.scale > 0 { value * 10.0 } else { value / 10.0 };
-                }
-                value.is_finite().then_some(if negative { -value } else { value })
-            }
-        };
-        // A number too large for a float holds no value the reader can keep.
-        value.ok_or(JsonError::Syntax(self.pos))
+        let mut value = parts.mantissa as f64;
+        for _ in 0..parts.scale.unsigned_abs().min(400) {
+            value = if parts.scale > 0 { value * 10.0 } else { value / 10.0 };
+        }
+        value.is_finite().then_some(if negative { -value } else { value }).ok_or(JsonError::Syntax(self.pos))
     }
 }
 
@@ -470,6 +466,9 @@ mod tests {
             assert!(read(source, &mut []).is_err(), "{source}");
         }
         assert!(matches!(err("1 2"), JsonError::Trailing));
+        assert_eq!(err("[7, -01]"), JsonError::Syntax(6));
+        assert_eq!(err("[7, -1.2E-]"), JsonError::Syntax(10));
+        assert_eq!(err("[7, 1e309]"), JsonError::Syntax(9));
     }
 
     #[test]

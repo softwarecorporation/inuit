@@ -38,6 +38,8 @@ impl Number {
 // library declares.
 #[cfg(inauguration_number)]
 unsafe extern "C" {
+    #[link_name = "inuit-number-read"]
+    fn read(source: *const u8, len: usize, out: *mut u64) -> isize;
     #[link_name = "inuit-number-make"]
     fn make(mantissa: u64, scale: i64, negative: usize, out: *mut u64) -> usize;
     #[link_name = "inuit-number-of-word"]
@@ -47,6 +49,23 @@ unsafe extern "C" {
 /// The functions of `inaug/data/number.in`.
 #[cfg(inauguration_number)]
 static NUMBER: Number = Number { make, of_word };
+
+/// Scan a JSON number prefix. Offsets count bytes from the start of `source`.
+/// Only an unavailable native reader returns `None`.
+#[cfg(inauguration_number)]
+#[inline]
+pub fn read_number(source: &[u8]) -> Option<Result<(f64, usize), usize>> {
+    crate::given(&NUMBER)?;
+    let mut bits = 0;
+    // SAFETY: the reader borrows only this slice and one writable word.
+    let end = unsafe { read(source.as_ptr(), source.len(), &mut bits) };
+    Some(if end < 0 { Err(!end as usize) } else { Ok((f64::from_bits(bits), end as usize)) })
+}
+
+#[cfg(not(inauguration_number))]
+pub fn read_number(_: &[u8]) -> Option<Result<(f64, usize), usize>> {
+    None
+}
 
 /// The functions of `inaug/data/number.in`, or `None` without the library.
 #[cfg(inauguration_number)]
