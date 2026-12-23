@@ -964,6 +964,15 @@ when an infinity meets the opposite infinity in a sum or in the steps of the
 square root, is compared only where the Rust and the port run on the same kind of
 machine. A NaN that `clamp` hands back as it is is compared everywhere.
 
+Even on one machine, vectorizing `Rect::inflated` can change which NaN
+survives. On Apple silicon, optimized Rust multiplied `dx` by 1 before
+subtracting it from `x`. This quieted `0x7fa1548a` and the subtraction
+returned the other operand, `0x7fe364f8`. Scalar subtraction returned
+`0x7fe1548a`. When both operands of an origin subtraction are NaNs, the
+[host test](../../crates/inuit-core/tests/inauguration-math.rs) checks that
+the rectangle still gives a NaN and compares the port's exact bits with
+scalar Rust subtraction. Width and height still use `Rect::inflated`.
+
 No call is left out for a NaN that is not quiet. The entry of a function that
 takes a number of 32 bits as a number changes it into one of 64 bits, and its
 exit changes the result back, and each change makes such a NaN quiet in
