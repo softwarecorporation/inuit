@@ -974,10 +974,17 @@ Even on one machine, vectorizing `Rect::inflated` can change which NaN
 survives. On Apple silicon, optimized Rust multiplied `dx` by 1 before
 subtracting it from `x`. This quieted `0x7fa1548a` and the subtraction
 returned the other operand, `0x7fe364f8`. Scalar subtraction returned
-`0x7fe1548a`. When both operands of an origin subtraction are NaNs, the
-[host test](../../crates/inuit-core/tests/inauguration-math.rs) checks that
-the rectangle still gives a NaN and compares the port's exact bits with
-scalar Rust subtraction. Width and height still use `Rect::inflated`.
+`0x7fe1548a`. Size calculations can also swap operands. In an ARM64 Rust
+probe at optimization level 1, `w + 2.0 * dx` with `w = 0x7fc00000` and
+`dx = 0xffc00000` returned `0xffc00000` in the four-component calculation
+and `0x7fc00000` in isolation. Reversing the inputs reversed the signs.
+On x86-64, optimized Rust reversed even the isolated addition. When a
+component and its offset are both NaNs, the [host test](../../crates/inuit-core/tests/inauguration-math.rs)
+requires a NaN from Rust and checks the port's exact bits separately.
+Origins use scalar Rust subtraction. For sizes, both emitters double the
+offset first, quieting it, then add with the size as the first operand.
+The expected result keeps the size's sign and payload and sets its quiet
+bit (`0x00400000`). Every other component uses `Rect::inflated` directly.
 
 No call is left out for a NaN that is not quiet. The entry of a function that
 takes a number of 32 bits as a number changes it into one of 64 bits, and its
