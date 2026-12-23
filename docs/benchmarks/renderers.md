@@ -323,9 +323,9 @@ the page and the grey of the rows are the same.
 
 ## What was not measured
 
-- The weight of Geist in GPUI. The screen was drawn with the one variable font
-  that Inuit draws it with. The static faces of Geist kept beside it would give
-  GPUI a bold face.
+- The original trace supplied GPUI with one variable face. The [separate
+  weight control](#static-geist-faces-narrowed-the-gpui-pixel-gap) measures
+  the effect of supplying the three requested weights.
 - A frame of GPUI that is not paced by the screen. Its renderer waits for a
   drawable on some frames, and that wait is left out of its processor's time.
 - The time the graphics processor spent on the pipelines of Rune before the
@@ -577,5 +577,41 @@ Separate captures confirm that all three drew the edit. Adding `!` changed
 (frame 279 for Inuit and Rune, 281 for GPUI). Removing it on frame 280
 restored the original PNG byte for byte in Inuit and Rune. Comparing the
 unedited images at identical coordinates, 66,085 of 1,316,640 pixels differed
-between Inuit and Rune and 91,528 between Inuit and GPUI. These counts use
-exact RGB equality after `sips` conversion to BMP, ignoring alpha.
+between Inuit and Rune and 91,528 between Inuit and GPUI. Compare exact RGB
+values, ignoring alpha, from `sips` BMP conversions of the Inuit and Rune
+PNGs and the raw GPUI BGRA capture.
+
+### Static Geist faces narrowed the GPUI pixel gap
+
+The same GPUI build reproduced its original baseline byte for byte. In a
+second executable, only the registered fonts changed. Generate three faces
+from the same Geist file, then pass all three to `add_fonts` in weight order
+instead of the variable file. Keep the family `Geist` and the existing 400,
+500 and 600 requests. This is a reference control, not a change to Inuit.
+
+```sh
+for w in 400 500 600; do
+  fonttools varLib.instancer --update-name-table --no-recalc-timestamp \
+    'examples/fonts/Geist[wght].ttf' wght=$w -o "$w.ttf"
+done
+```
+
+| Unedited 780 × 1688 frame compared with Inuit | GPUI variable | GPUI static | Rune |
+|---|---:|---:|---:|
+| Pixels with any RGB difference | 91,528 | 66,800 | 66,085 |
+| Pixels with a channel difference over 32 | 59,909 | 31,802 | 29,664 |
+
+The regular subtitle had the same ink in both GPUI captures. The medium
+“Ridge map” label moved from 313,518 to 367,099, close to Rune’s 367,445.
+Inuit measured 323,723. Sum the positive difference between the background
+and the red channel over x = 72–499, y = 411–473 for the label, and x =
+40–499, y = 106–155 for the subtitle. Equal requested weights still leave
+differences in rasterization and placement.
+
+Six pairs of GPUI runs alternated which executable ran first, without
+capture. All 3,372 frames passed the size, sequence, GPU and glyph-count
+checks above. Median edit submission was 2,987 µs (2,949–3,023) with one
+face and 3,018 µs (2,858–3,080) with three. Peak footprint was 123.32 MiB
+(123.20–123.34) and 123.46 MiB (123.20–123.69). Both ranges overlap.
+These paired runs isolate font registration and do not replace the
+three-engine timing rounds.
