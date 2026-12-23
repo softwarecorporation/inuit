@@ -449,7 +449,15 @@ impl<'a> Face<'a> {
         adjustment as f32 * self.per_unit
     }
 
-    fn mark_offset(&self, parent: u16, mark: u16, px: f32, stacked: bool, hebrew: bool) -> Option<(f32, f32)> {
+    #[inline(never)]
+    fn varied_mark(&self, span: &Inline<'_>, parent: u16, mark: u16, px: f32, stacked: bool) -> Option<(f32, f32)> {
+        let mut reader = self.face.clone();
+        let _ = reader.set_variation(WEIGHT, f32::from(span.font_weight));
+        Face::set_axes(&mut reader, self.axes, span.axes);
+        self.mark_offset(&reader, parent, mark, px, stacked, false)
+    }
+
+    fn mark_offset(&self, reader: &ttf_parser::Face<'_>, parent: u16, mark: u16, px: f32, stacked: bool, hebrew: bool) -> Option<(f32, f32)> {
         let gpos = self.kerning.gpos.as_ref()?;
         let tag = ttf_parser::Tag::from_bytes(if stacked { b"mkmk" } else { b"mark" });
         for index in positioning_language(gpos, hebrew)?.feature_indices {
@@ -469,10 +477,19 @@ impl<'a> Face<'a> {
                     let Some(b) = parents.get(GlyphId(parent)) else { continue };
                     let Some((class, from)) = marks.get(m) else { continue };
                     let Some(to) = anchors.get(b, class) else { continue };
+                    let coordinate = |value: i16, device| {
+                        let mut value = f32::from(value);
+                        if let Some(ttf_parser::gpos::Device::Variation(v)) = device
+                            && let Some(gdef) = reader.tables().gdef
+                            && let Some(delta) = gdef.glyph_variation_delta(v.outer_index, v.inner_index, reader.variation_coordinates()) {
+                            value += inuit_core::math::round(delta);
+                        }
+                        value
+                    };
                     // Font y points up; screen y points down.
                     let scale = self.per_unit * px;
-                    return Some(((f32::from(to.x) - f32::from(from.x)) * scale,
-                                 (f32::from(from.y) - f32::from(to.y)) * scale));
+                    return Some(((coordinate(to.x, to.x_device) - coordinate(from.x, from.x_device)) * scale,
+                                 (coordinate(from.y, from.y_device) - coordinate(to.y, to.y_device)) * scale));
                 }
             }
         }
@@ -513,7 +530,7 @@ impl<'a> Face<'a> {
             mark.baseline = letter.baseline;
             for (parent, stacked) in [(previous, true), (Some(base), false)] {
                 if let Some(parent) = parent
-                    && let Some((dx, dy)) = self.mark_offset(parent.glyph, mark.glyph, px, stacked, true) {
+                    && let Some((dx, dy)) = self.mark_offset(&self.face, parent.glyph, mark.glyph, px, stacked, true) {
                     mark.x = parent.x + dx;
                     mark.baseline = parent.baseline + dy;
                     break;
@@ -860,6 +877,14 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
     core::iter::from_fn(move || {
         let (start, mut ch) = chars.next()?;
         if let Some(above) = deferred.take() { return Some((start, chars.offset(), above, None)); }
+        // Uncomposed lower marks precede upper accents, even when a font
+        // substitutes its missing glyph. Both source slots occupy two bytes.
+        if matches!(ch, '\u{300}'..='\u{314}')
+            && let Some(below @ ('\u{316}'..='\u{319}' | '\u{31c}'..='\u{333}')) = chars.as_str().chars().next()
+        {
+            deferred = Some(ch);
+            return Some((start, chars.offset(), below, None));
+        }
         if join_pairs && ch == 'f' && let Some(next @ ('f' | 'i' | 'l')) = chars.as_str().chars().next()
             && spans.binary_search_by_key(&(start + 1), |span| span.end).is_err()
             && !chars.as_str().chars().nth(1).is_some_and(|c| matches!(c, '\u{300}'..='\u{36f}'))
@@ -923,7 +948,7 @@ fn plain_run<'a>(
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
-    let check_boundaries = (!sizes.is_empty() || !advances.is_empty() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.)) && !text.is_ascii();
+    let check_boundaries = (!sizes.is_empty() || reader.is_some() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.)) && !text.is_ascii();
     let mut join = true;
     let mut runs = spans.iter().peekable();
     let mut boundary = true;
@@ -938,7 +963,11 @@ fn plain_run<'a>(
             }
         }
         boundary = !check_boundaries || inuit_core::edit::grapheme_boundary(text, end) == end;
-        if directional_control(ch) { continue; }
+        if directional_control(ch) {
+            // An RTL mark splits the host's Latin shaping run without adding ink.
+            if !spans.is_empty() && ch == '\u{200f}' { join = false; }
+            continue;
+        }
         let px = if sizes.is_empty() { px } else {
             let size = runs.peek().map_or(px, |s| s.font_size);
             sizes[shaped.len()] = size;
@@ -961,10 +990,11 @@ fn plain_run<'a>(
                 }
             }
         }
-        // The missing-glyph box has its own width, even when the character
-        // it stands for must leave the pen at the end of its base.
+        // Shaped links use the font's glyph classes when present. Fields
+        // keep a missing nonspacing mark at its base's insertion point.
         static MARKS: &[u32] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
-        let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1;
+        let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1
+            && (spans.is_empty() || !source.face.tables().gdef.is_some_and(|g| g.has_glyph_classes()));
         let advance = if newline || control || missing_mark {
             0.0
         } else {
@@ -995,39 +1025,44 @@ fn plain_run<'a>(
 /// The guest caches only ink. Replay the same breaks for fields and focused links,
 /// including spaces and tabs that have no placed glyph.
 pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-    let px = style.font_size;
+    plain_inline_cells(face, text, style, &[], room, scratch)
+}
+
+#[doc(hidden)]
+pub fn plain_inline_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
-    let height = style.line_height.unwrap_or(face.line_height() * px);
     // Clamping can hide nearly the entire paragraph. Reserve only visible cells.
     if style.line_clamp != 0 {
-        let pens = plain_pens(face, text, style, room, scratch)?;
+        let pens = plain_pens(face, text, style, spans, room, scratch)?;
         let mut visible = 0..pens.len();
-        let count = plain_chars(face, text, &[], true)
+        let count = plain_chars(face, text, spans, true)
             .take_while(|&(_, _, ch, _)| directional_control(ch) || visible.next().is_some())
             .map(|(start, end, _, ligature)| if ligature.is_some() { end - start } else { 1 }).sum();
-        return replay_cells(face, text, height, pens, count, scratch);
+        return replay_cells(face, text, spans, style, pens, count, scratch);
     }
 
     // The final cells can lend their storage to shaping. Only the two edges
     // and row of each scalar need to survive until we overwrite that storage.
-    const { assert!(size_of::<Cell>() >= size_of::<Shaped>() && align_of::<Cell>() >= align_of::<Shaped>()); }
+    const { assert!(size_of::<Cell>() >= size_of::<Shaped>() + size_of::<f32>() && align_of::<Cell>() >= align_of::<Shaped>()); }
     let count = text.chars().count();
     let storage = scratch.alloc(count.saturating_mul(size_of::<Cell>()), align_of::<Cell>())?;
     let mut pens = ScratchVec::with_capacity(scratch, count)?;
-    for pen in plain_pens(face, text, style, room, &mut Scratch::new(storage))? {
+    for pen in plain_pens(face, text, style, spans, room, &mut Scratch::new(storage))? {
         pens.push(scratch, pen)?;
     }
-    replay_cells(face, text, height, pens.as_slice().iter().copied(), count, &mut Scratch::new(storage))
+    replay_cells(face, text, spans, style, pens.as_slice().iter().copied(), count, &mut Scratch::new(storage))
 }
 
-fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
+fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &Style,
     mut pens: impl Iterator<Item = (f32, f32, u32)>, count: usize, scratch: &mut Scratch<'a>,
 ) -> Result<&'a [Cell], Full> {
-    let mut cells = ScratchVec::with_capacity(scratch, count)?;
+    let mut cells = ScratchVec::<Cell>::with_capacity(scratch, count)?;
+    let height = style.line_height.unwrap_or(face.line_height() * style.font_size);
+    let mut span = 0;
     let mut glyph_end = 0;
     let mut stop = (0., 0., 0);
-    for (start, end, ch, pair) in plain_chars(face, text, &[], true) {
+    for (start, end, ch, pair) in plain_chars(face, text, spans, true) {
         // Restore the original byte range without consuming ink or a tracking gap.
         let (left, right, line) = if directional_control(ch) {
             stop
@@ -1037,8 +1072,17 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
         };
         stop = if ch == '\n' { (0., 0., line + 1) } else { (right, right, line) };
         if plain_ink(ch) { glyph_end += 1; }
+        // A style boundary inside a grapheme cannot move its marks to a different link.
+        if !spans.is_empty() && matches!(ch, '\u{300}'..='\u{36f}')
+            && let Some(base) = cells.as_mut_slice().last_mut() && inuit_core::edit::grapheme_boundary(text, start) < start {
+            base.end = end;
+            base.glyph_end = glyph_end;
+            base.right = right;
+            continue;
+        }
         let top = line as f32 * height;
-        let cell = Cell { start, end, top, bottom: top + height, left, right, level: 0, span: 0, glyph_end };
+        while spans.get(span).is_some_and(|s| s.end <= start) { span += 1; }
+        let cell = Cell { start, end, top, bottom: top + height, left, right, level: 0, span, glyph_end };
         if pair.is_some() {
             // The host divides the cluster, including its tracking gap, among its letters.
             let edge = |i| left + (right - left) * (i - start) as f32 / (end - start) as f32;
@@ -1049,14 +1093,36 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
             cells.push(scratch, cell)?;
         }
     }
+    inline_rows(face, style, spans, cells.as_mut_slice());
     Ok(cells.into_slice())
 }
 
-fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>)
+#[doc(hidden)]
+pub fn inline_rows(face: &Face<'_>, style: &Style, spans: &[Inline<'_>], cells: &mut [Cell]) {
+    if spans.iter().all(|s| s.font_size == style.font_size) { return; }
+    let mut top = 0.;
+    for row in cells.chunk_by_mut(|a, b| a.top == b.top) {
+        let em = row.iter().filter_map(|c| spans.get(c.span)).map(|s| s.font_size).reduce(f32::max)
+            .unwrap_or(style.font_size);
+        let (_, bottom) = inuit_inaug::inline_row_of(top, em, face.line_height(), face.ascent(), style.line_height.unwrap_or(0.));
+        for cell in row {
+            cell.top = top;
+            cell.bottom = bottom;
+        }
+        top = bottom;
+    }
+}
+
+fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>)
     -> Result<impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a>, Full> {
     let px = style.font_size;
-    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, &[], &mut [], &mut [], true, scratch, None)?;
-    let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, false);
+    let sizes = if spans.iter().any(|s| s.font_size != px) { scratch.filled(text.chars().count(), px)? } else { &mut [][..] };
+    let mut shaped = if spans.iter().any(|s| face.overrides(s)) {
+        varied_run(face, text, px, style.letter_spacing, spans, sizes, &mut [], true, scratch)?
+    } else {
+        plain_run(face, &[], text, px, style.letter_spacing, spans, sizes, &mut [], true, scratch, None)?
+    };
+    let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, !spans.is_empty());
     let visible = &shaped.into_slice()[..broken.visible];
     Ok(visible.iter().enumerate().map(move |(i, item)| {
         let right = visible.get(i + 1).filter(|next| next.line == item.line)
@@ -1126,6 +1192,7 @@ fn plain_spans<'a>(
     let mut total = (line + 1) as f32 * line_height;
     let mut baseline = line as f32 * line_height + ascent;
     let mut row_end = 0;
+    let mut sources = plain_chars(face, text, spans, join_pairs).filter(|&(_, _, ch, _)| !directional_control(ch)).enumerate();
     for (i, item) in kept.iter().enumerate() {
         let px = if sizes.is_empty() {
             baseline = item.line as f32 * line_height + ascent;
@@ -1150,10 +1217,21 @@ fn plain_spans<'a>(
         if item.advance == 0. && item.glyph != 0
             && let Some(source) = core::iter::once(face).chain(fallbacks).nth(usize::from(item.fallback))
         {
+            // Replay source offsets only as far as the last variable mark.
+            let span = if advances.is_empty() { None } else {
+                sources.find(|&(index, _)| index == i).and_then(|(_, (start, ..))| {
+                    let base = inuit_core::edit::grapheme_boundary(text, start);
+                    spans.get(spans.partition_point(|s| s.end <= base)).filter(|s| source.overrides(s))
+                })
+            };
             // A missing stack anchor still allows attachment to the original base.
             for (parent, stacked) in [(mark, true), (base, false)] {
                 let Some(parent) = parent else { continue };
-                if let Some((dx, dy)) = source.mark_offset(parent.glyph, item.glyph, px, stacked, false) {
+                let offset = match span {
+                    Some(s) => source.varied_mark(s, parent.glyph, item.glyph, px, stacked),
+                    None => source.mark_offset(&source.face, parent.glyph, item.glyph, px, stacked, false),
+                };
+                if let Some((dx, dy)) = offset {
                     placed.x = parent.x + dx;
                     placed.baseline = parent.baseline + dy;
                     break;

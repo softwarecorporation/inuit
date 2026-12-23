@@ -318,17 +318,8 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
 // A focus change replays cached glyphs. Recover the height of each row
 // from its own spans rather than dividing the label into equal strips.
 fn inline_rows(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>, cells: &mut [Cell]) {
-    if laid.lines <= 1 || node.inline.iter().all(|s| s.font_size == node.style.font_size) { return; }
-    let mut top = 0.;
-    for row in cells.chunk_by_mut(|a, b| a.top == b.top) {
-        let em = row.iter().filter_map(|c| node.inline.get(c.span)).map(|s| s.font_size).reduce(f32::max)
-            .unwrap_or(node.style.font_size);
-        let (_, bottom) = inuit_inaug::inline_row_of(top, em, face.line_height(), face.ascent(), node.style.line_height.unwrap_or(0.));
-        for cell in row {
-            cell.top = top;
-            cell.bottom = bottom;
-        }
-        top = bottom;
+    if laid.lines > 1 {
+        inuit_text::inline_rows(face, &node.style, node.inline, cells);
     }
 }
 
@@ -350,11 +341,11 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
             start = node.text.len();
             end = start;
         } else if let Some(&(at, next)) = chars.peek() && at == end
-            && ((ch == 'f' && matches!(next, 'f' | 'i' | 'l')) || (ch.is_ascii_alphabetic() && matches!(next, '\u{300}'..='\u{36f}')))
+            && ch == 'f' && matches!(next, 'f' | 'i' | 'l')
             && glyph.glyph != face.glyph(ch) {
             chars.next();
             end += next.len_utf8();
-            if ch == 'f' && triple(start, glyph.glyph)? {
+            if triple(start, glyph.glyph)? {
                 chars.next();
                 end += 1;
             }
@@ -1426,7 +1417,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 _ if !pairs && !node.multiline && !focused && !split_accent && !accents() => visual,
-                Some(face) if !node.inline.is_empty() && (pairs || (focused && accents() && node.text.chars().all(inuit_text::plain_ink)))
+                Some(face) if focused || accents() => inuit_text::plain_inline_cells(face, node.text, &style, node.inline, room, scratch)?,
+                Some(face) if !node.inline.is_empty() && pairs
                     => inline_ink(face, node, &laid, scratch)?,
                 Some(face) if pairs && !node.multiline && style.line_clamp == 0
                     && node.text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~')) => field_ink(face, node, &mut laid, scratch)?,

@@ -51,6 +51,21 @@ fn check_runs(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<
     check_font(font, labels, size, height, spacing, clamp, Runs { gaps, sizes, ..Runs::default() });
 }
 
+#[test]
+fn focused_accents_keep_variable_advances_across_spaces() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let runs = Runs { weights: Some((700, 400)), widths: Some((75, 100)), ..Runs::default() };
+    check_font(font.to_vec(), &["q\u{301}q\u{302} B", "x\u{301} A", "A e\u{301}B", "e\u{328}\u{301} A",
+        "x\u{301}\u{302} B", "x\u{301}\u{323} B", "x\u{323}\u{301} B"], 24, 32, 0, None, runs);
+}
+
+#[test]
+fn focused_links_keep_variable_advances_across_controls() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let runs = Runs { weights: Some((700, 400)), widths: Some((75, 100)), ..Runs::default() };
+    check_font(font.to_vec(), &["A\u{200f}ve", "A\nB BC"], 24, 32, 0, Some((132, 0)), runs);
+}
+
 #[derive(Default, Debug)]
 struct Runs {
     gaps: Option<(i8, i8)>,

@@ -89,9 +89,16 @@ keeps the cached glyphs and masks. For links mixing Hebrew and Latin letters,
 cached baselines locate each wrapped word. A comma or period between digits
 stays inside the number. Placement replays spaces and four-space tabs because
 they have no glyphs, then orders the ink and underlines within each row.
-When every character has ink, focused links with combining accents follow
-the placed glyphs: a letter and its accent can share one glyph even across
-a span boundary. A wrapped line ends at the last glyph's own advance,
+[Combining accents](../../crates/inuit-abi/tests/rtl_marks.rs#L54) belong
+to the base letter's span even if a link ends between them. The guest reads
+variable anchor offsets for both the base and mark. Focus replay measures
+spaces using the same font coordinates as the label, so a condensed space
+does not extend the underline into its neighbour. It keeps those coordinates
+across line breaks. A right-to-left mark separates Latin kerning pairs
+without drawing ink. When a font supplies glyph classes but lacks a lower
+accent, the link reserves the missing glyph's width before the upper accent.
+Fields keep the original nonspacing insertion point.
+A wrapped line ends at the last glyph's own advance,
 without the kerning adjustment for its former neighbour on the next line.
 
 For fields and focused links, `plain_cells` counts Unicode scalars rather
