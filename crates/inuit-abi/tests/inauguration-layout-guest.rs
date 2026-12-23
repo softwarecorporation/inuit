@@ -223,6 +223,24 @@ fn cases() -> Vec<u8> {
         }
         count += 1;
     }
+    for (x, advance, gap, marker) in [
+        (0_f32, 11.664_f32, 0_f32, 0_f32), (22.375, 11.79, -1., 11.79),
+        (12.125, 9.875, 2., 13.25), (0., 0., -1., 11.79), (24., 0., 0., 0.),
+        (0.1, 0.2, -0.3, 0.), (40.01, 0., 0., 0.), (0., 65.5, 0., 0.),
+    ] {
+        let edge = x + advance + gap;
+        let width = edge + marker;
+        for limit in [width.next_down(), width, width.next_up(), 40. + 0.01, f32::INFINITY] {
+            let fits = width <= limit;
+            let actual = inuit_inaug::line_end_of(x, advance, gap, marker, limit);
+            assert_eq!((actual.0.to_bits(), actual.1), (edge.to_bits(), fits));
+            let args = [x, advance, gap, marker, limit].map(f32::to_bits);
+            for word in [24, 5].into_iter().chain(args).chain([2, edge.to_bits(), fits.into()]) {
+                bytes.extend(u64::from(word).to_le_bytes());
+            }
+            count += 1;
+        }
+    }
     for (x, baseline, parent_x, parent_y, mark_x, mark_y) in [
         (12.25_f32, 47.5_f32, 7.75_f32, -9.5_f32, -3.25_f32, 14.75_f32),
         (-31.875, 5.0625, -18.25, 29.5, 4.75, -6.125),

@@ -89,6 +89,22 @@ fn wrapped_pairs_fit_without_their_next_letter() {
             assert_eq!(label.width, widest);
         }
     }
+    // A word moved past a space or slash may still need a second break.
+    for (text, width, lines) in [
+        ("i WW", 32, 3), ("i/WW", 32, 3), ("i WW", 39, 2), ("i WWW", 50, 3), ("To/AVWW", 37, 4),
+    ] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"text","content":text,
+            "style":{"width":width,"fontSize":18}}]}).to_string();
+        let frame = host.frame(ir.as_bytes(), b"{}", 300., 100., 1.).unwrap();
+        let guest = layout(&frame.screen, 300., 100., &mut SingleFace(&face), &mut Scratch::new(&mut bytes)).unwrap();
+        for laid in [&frame.layout, &guest] {
+            let label = laid.nodes[1].text.unwrap();
+            assert!(label.width <= width as f32 + 0.01, "{text} at {width}: {label:?}");
+            assert_eq!(label.lines, lines);
+            let widest = label.glyphs.iter().map(|g| g.x + face.advance(g.glyph) * 18.).fold(0., f32::max);
+            assert!((label.width - widest).abs() < 0.001, "{text}: {} vs {widest}", label.width);
+        }
+    }
     for (tracking, split) in [(-1, 6), (2, 1)] {
         let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{
             "width":40,"fontSize":18,"lineHeight":22,"letterSpacing":tracking,"lineClamp":2},"parts":[

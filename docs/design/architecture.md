@@ -1377,9 +1377,13 @@ with sorted keys and a new `id` for each change.
   the ellipsis over an earlier link, both renderers clip the link's tap area
   and underline at the start of the ellipsis.
   When a long word breaks inside a kerned pair, the line breaker checks the
-  final letter again without its neighbour. If it no longer fits, that letter
+  final letter again without its neighbour. Inauguration adds the tracking gap
+  only before a marker and tests the resulting width against the same rounded
+  limit on the host and in the guest. If it no longer fits, that letter
   moves to the next row or gives up its place to the ellipsis. Earlier rows
   keep their full width when the last row contains only the marker.
+  After a break at a space or punctuation, layout measures the moved word
+  from the new row's origin so it can break again if necessary.
   Single-line fields can mix unmarked Hebrew, ASCII letters and digits,
   Latin ligature characters (U+FB00 through U+FB06) and `, . + - − $ % # ₪ € £`.
   In both labels and fields, [Inauguration](../../inaug/layout/layout.in)

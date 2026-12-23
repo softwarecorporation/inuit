@@ -1344,9 +1344,8 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
     // The ink of the line when its last space was laid out. A line keeps this
     // width when the word after the space moves to the next line.
     let mut ink_before_space = 0.0f32;
-    let mut after_space = 0.0f32;
-    // Where a long word may be cut: after its last mark, and the pen there.
-    let mut cut: Option<(usize, f32, f32)> = None;
+    // A long word can break after its last punctuation mark.
+    let mut cut = None;
     let mut widest = 0.0f32;
     let mut index = 0;
     while index < shaped.len() {
@@ -1371,47 +1370,30 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
             if word_start > line_start {
                 // The word moves to the next line whole, and the space before
                 // it stays behind on the line above.
-                for moved in shaped.as_mut_slice()[word_start..index].iter_mut() {
-                    moved.line += 1;
-                    moved.x -= after_space;
-                }
-                widest = widest.max(ink_before_space);
-                line += 1;
-                pen -= after_space;
-                ink = pen;
-                line_start = word_start;
-                cut = None;
-            } else if let Some((at, width, origin)) = cut.filter(|(at, ..)| *at > line_start && *at < index) {
-                // The word is longer than a line, so it breaks after its last
-                // mark, which keeps a quoted identifier whole where that fits.
-                for moved in shaped.as_mut_slice()[at..index].iter_mut() {
-                    moved.line += 1;
-                    moved.x -= origin;
-                }
-                widest = widest.max(width);
-                line += 1;
-                pen -= origin;
-                ink = pen;
-                line_start = at;
-                word_start = at;
-                cut = None;
+                index = word_start;
+                ink = ink_before_space;
             } else {
+                index = cut.unwrap_or(index);
                 // Removing the next letter can undo negative kerning. Move
                 // the last letter too if it no longer fits by itself.
-                while let Some(last) = shaped.as_slice().get(index - 1) {
-                    ink = last.x + line_end(index - 1, last);
-                    if ink <= max_width + FITS || index == line_start + 1 { break; }
+                loop {
+                    let last = &shaped.as_slice()[index - 1];
+                    let advance = line_end(index - 1, last);
+                    let (edge, fits) = inuit_inaug::line_end_of(last.x, advance, 0., 0., max_width + FITS);
+                    if fits || index == line_start + 1 { ink = edge; break; }
                     index -= 1;
                 }
-                widest = widest.max(ink);
-                line += 1;
-                pen = 0.0;
-                ink = 0.0;
-                line_start = index;
-                word_start = index;
-                cut = None;
-                continue;
             }
+            // Replay from the new origin: even on an empty row the moved
+            // word and the letter that triggered the break may not fit.
+            widest = widest.max(ink);
+            line += 1;
+            pen = 0.0;
+            ink = 0.0;
+            line_start = index;
+            word_start = index;
+            cut = None;
+            continue;
         }
         let item = &mut shaped.as_mut_slice()[index];
         item.x = pen;
@@ -1422,13 +1404,12 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
             pen += item.advance + item.spacing;
             word_start = index + 1;
             ink_before_space = ink;
-            after_space = pen;
             cut = None;
         } else {
             ink = pen + item.advance;
             pen = ink + item.spacing;
             if item.soft {
-                cut = Some((index + 1, ink, pen));
+                cut = Some(index + 1);
             }
         }
         index += 1;
@@ -1468,8 +1449,9 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         if width <= max_width + FITS {
             while let Some(item) = last.get(..visible - before.len()).and_then(|row| row.last()) {
                 if !item.space {
-                    let end = item.x + line_end(visible - 1, item) + item.spacing;
-                    if end + width <= max_width + FITS {
+                    let advance = line_end(visible - 1, item);
+                    let (end, fits) = inuit_inaug::line_end_of(item.x, advance, item.spacing, width, max_width + FITS);
+                    if fits {
                         marker.left = end;
                         break;
                     }

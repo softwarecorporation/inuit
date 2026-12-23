@@ -1126,6 +1126,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*row_shift)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-row-shift");
     Word (*text_origin)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-text-origin");
     Word (*inline_row)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-inline-row");
+    Word (*line_end)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-line-end");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
     Word (*hebrew_class)(Word) = load(object, "inuit-layout-hebrew-class");
     Word (*number_run)(const uint8_t *, Word, Word) = load(object, "inuit-layout-number-run");
@@ -1146,7 +1147,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 23 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 24 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 24 && words != 5) fail("expected five line end arguments");
         if (helper == 23 && words != 1) fail("expected one text length");
         if (helper == 22 && words != 2) fail("expected number text length and position");
         if (helper == 21 && words != 1) fail("expected one Hebrew mark");
@@ -1271,6 +1273,12 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         case 23:
             if (results != 1) fail("expected one ink count");
             got[0] = ink_count((const uint8_t *)(uintptr_t)in[8], in[0]);
+            break;
+        case 24:
+            if (results != 2) fail("expected a line end and fit decision");
+            got[1] = line_end(in[0], in[1], in[2], in[3], in[4], out + 1);
+            if (out[0] != MARK || out[2] != MARK) fail("line end wrote outside the lent word");
+            got[0] = out[1];
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

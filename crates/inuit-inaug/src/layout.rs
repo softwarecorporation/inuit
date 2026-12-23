@@ -137,6 +137,8 @@ unsafe extern "C" {
     safe fn align_child(width: usize, height: usize, axis: usize, room: usize, near: usize, far: usize, mode: usize) -> usize;
     #[link_name = "inuit-layout-inline-row"]
     fn inline_row(top: usize, size: usize, height: usize, ascent: usize, minimum: usize, out: *mut usize) -> usize;
+    #[link_name = "inuit-layout-line-end"]
+    fn line_end(x: usize, advance: usize, gap: usize, marker: usize, limit: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-hebrew-class"]
     safe fn hebrew_class(ch: usize) -> usize;
     #[link_name = "inuit-layout-number-run"]
@@ -372,6 +374,20 @@ pub fn font_axis_of(value: f64, slant: bool) -> Option<i32> {
         if !value.is_finite() || fixed <= -(90 << 16) || fixed >= 90 << 16 { return None; }
     } else if fixed <= 0 { return None; }
     i32::try_from(fixed).ok()
+}
+
+/// Final pen and whether the suffix fits. The first glyph needs its pen even on overflow.
+pub fn line_end_of(x: f32, advance: f32, gap: f32, marker: f32, limit: f32) -> (f32, bool) {
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        let mut out = 0;
+        let [x, advance, gap, marker, limit] = [x, advance, gap, marker, limit].map(|v| v.to_bits() as usize);
+        // SAFETY: the binding writes one word, even on overflow.
+        let fits = unsafe { line_end(x, advance, gap, marker, limit, &mut out) };
+        return (f32::from_bits(out as u32), fits != 0);
+    }
+    let edge = x + advance + gap;
+    (edge, edge + marker <= limit)
 }
 
 /// Baseline and bottom of a mixed-size row, in device pixels.

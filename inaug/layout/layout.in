@@ -200,6 +200,15 @@ fn inuit-layout-inline-row(top: Int, size: Int, height: Int, ascent: Int, minimu
   return 1;
 }
 
+// A row ending in an ellipsis keeps the gap after the final letter.
+// Return the marker's origin, or the ink edge for an ordinary break.
+fn inuit-layout-line-end(x: Int, advance: Int, gap: Int, marker: Int, limit: Int, out: Int) -> Int {
+  let edge = f32_from_bits(x) + f32_from_bits(advance) + f32_from_bits(gap);
+  out[0] = edge.to_bits();
+  if edge + f32_from_bits(marker) <= f32_from_bits(limit) { return 1; }
+  return 0;
+}
+
 // A printable ASCII row has one pen per nonblank byte unless shaping
 // joined letters. Reject other rows before reusing measured positions.
 fn inuit-layout-ink-count(text: Int, len: Int) -> Int {
