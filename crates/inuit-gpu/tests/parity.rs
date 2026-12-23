@@ -11,6 +11,9 @@ fn example(path: &str) -> String {
         .to_string()
 }
 
+// The GLES harness runs inside the library to exercise its private packer.
+#[cfg(inuit_gles_test)]
+use crate as inuit_gpu;
 use inuit_gpu::{Source, TOLERANCE};
 
 /// The largest difference, and how many pixels differ by more than `limit`.
@@ -41,6 +44,7 @@ fn host() -> inuit::Host {
 }
 
 // Avoid initializing Metal and MoltenVK concurrently in the same process.
+#[cfg(not(inuit_gles_test))]
 static DEVICE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(target_os = "macos")]
@@ -113,7 +117,7 @@ fn the_wave_keeps_its_colour_between_two_red_letters() {
     assert_eq!(beyond, 0);
 }
 
-#[cfg(feature = "vulkan")]
+#[cfg(all(feature = "vulkan", not(inuit_gles_test)))]
 fn vulkan_renderer() -> Option<inuit_gpu::vulkan::Renderer> {
     match inuit_gpu::vulkan::Renderer::new() {
         Ok(renderer) => Some(renderer),
@@ -127,7 +131,7 @@ fn vulkan_renderer() -> Option<inuit_gpu::vulkan::Renderer> {
     }
 }
 
-#[cfg(feature = "vulkan")]
+#[cfg(all(feature = "vulkan", not(inuit_gles_test)))]
 #[test]
 fn vulkan_parity() {
     let _guard = DEVICE.lock().unwrap();
@@ -135,7 +139,7 @@ fn vulkan_parity() {
     screens(|source, w, h| renderer.render(source, w, h).unwrap());
 }
 
-#[cfg(feature = "vulkan")]
+#[cfg(all(feature = "vulkan", not(inuit_gles_test)))]
 #[test]
 fn vulkan_blends_clipped_pages_over_a_border() {
     use inuit_scene::{DrawRecord, op};
@@ -197,7 +201,7 @@ fn vulkan_blends_clipped_pages_over_a_border() {
     assert_eq!(compare(&picture.pixels, &expected, TOLERANCE).1, 0);
 }
 
-fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
     translucent_effects(&mut render);
     narrow_blur(&mut render);
     turned_edges(&mut render);

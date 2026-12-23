@@ -22,8 +22,11 @@ for GLES. [Inauguration](../../crates/inuit-gpu/tests/gles/retained.in) owns
 the context, uploads, compute passes and readback. Six frames compare 1,846
 pixels against software, including a changed mask and picture, a blur, and a
 retry after an invalid upload. The buffer grows from 1,156 to 6,220 bytes
-and stays that size for smaller frames until reset. These are allocation
-requests, not measured GPU memory.
+and stays that size for smaller frames until reset. The same session then
+draws the [Metal and Vulkan fixtures](../../crates/inuit-gpu/tests/parity.rs),
+including the companion at 2×, clipped pictures and layered effects. Those
+comparisons use the shared RGB tolerance, unlike the six byte-exact frames.
+Buffer sizes are allocation requests, not measured GPU memory.
 
 A second process limits Mesa to GLES 3.0. Only `EGL_BAD_MATCH` from the 3.1
 context request qualifies for this test. It checks that no compute pass ran,

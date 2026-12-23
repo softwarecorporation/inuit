@@ -604,8 +604,9 @@ is missing from the linked libraries. Install `rustup target add x86_64-unknown-
 for the guest comparisons on either host. Windows tests the Rust fallback.
 Linux also builds `inuit-abi` and `inuit-soft` for `x86_64-unknown-none`
 and the payload. Its [offline GLES check](docs/design/linux-display.md#offline-gles-check)
-compares Mesa readback with software output after context refusal, with
-Vulkan disabled. The AppKit and Metal tests need
+draws the Metal and Vulkan parity scenes on Mesa with Vulkan disabled. It
+also compares six readbacks with software output after context refusal.
+The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
 The Inauguration implementation covers the editing of a field, the
