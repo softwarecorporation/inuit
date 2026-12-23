@@ -1314,7 +1314,8 @@ with sorted keys and a new `id` for each change.
   renders `ffi` as `ff` followed by `i`. Instrument Sans joins all three
   letters despite having no `ff` pair. A span boundary or non-joiner prevents
   a substitution across it. Inline labels can mix unmarked Hebrew letters,
-  ASCII letters, digits and spaces with or without ligatures. A number after
+  ASCII letters, digits, spaces and `, . + - $ % #` with or without ligatures.
+  A number after
   Hebrew reads left to right inside the right-to-left group. A number after
   Latin stays with the Latin run. The guest resolves these groups across link
   boundaries and places them separately on each line. In `אב 12 34`, the space
@@ -1336,9 +1337,11 @@ with sorted keys and a new `id` for each change.
   order as on the host. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.
   Single-line fields can mix unmarked Hebrew, ASCII letters and digits,
-  commas, periods and Latin ligature characters (U+FB00 through U+FB06).
-  A single comma or period between digits stays inside the number. A pasted `ﬃ`
-  occupies one cell. Typing `ffi` gives three cells even when the font
+  Latin ligature characters (U+FB00 through U+FB06) and the ASCII punctuation
+  `, . + - $ % #`. In labels and fields a single comma, period, plus or hyphen between digits stays
+  inside the number. A run of `$`, `%` or `#` joins the number if it touches a
+  digit. A space breaks that connection. See [UAX #9, W4 and W5](https://www.unicode.org/reports/tr9/#W4).
+  A pasted `ﬃ` occupies one cell. Typing `ffi` gives three cells even when the font
   draws one glyph. The guest reorders cells even when scripts touch. In `Aאב12`,
   the number moves with the Hebrew group but still reads `12`. The outer
   caret follows the paragraph and the inner stops follow the number. A click

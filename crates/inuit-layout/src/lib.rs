@@ -1415,7 +1415,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 Some(face) if non_ascii && (focused || clamped || node.text.chars().any(|c| matches!(c, 'א'..='ת')))
                     && node.text.chars().all(|c| c.is_ascii_alphanumeric()
-                    || matches!(c, ' ' | ',' | '.' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
+                    || matches!(c, ' ' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
                 _ if !pairs && !node.multiline && !focused && !split_accent && !accents() => visual,
