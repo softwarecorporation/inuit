@@ -72,7 +72,7 @@ impl Case<'_> {
     }
 }
 
-unsafe extern "C" fn rust(request: *const u8, report: *mut u8) -> u32 {
+unsafe extern "C" fn public(request: *const u8, report: *mut u8) -> u32 {
     unsafe { inuit_edit(request.cast(), report.cast()) }
 }
 
@@ -81,7 +81,11 @@ pub fn for_each(initial: [u32; 4], mut check: impl FnMut(Case<'_>, Outcome)) -> 
     assert_eq!(size_of::<EditRequest>(), 56);
     let mut cases = 0;
     let mut compare = |case: Case<'_>| {
-        let expected = case.run(rust, initial);
+        // The production entry itself selects Inauguration when linked.
+        inuit_inaug::choose(inuit_inaug::Way::Rust);
+        let expected = case.run(public, initial);
+        inuit_inaug::choose(inuit_inaug::Way::Built);
+        assert_eq!(case.run(public, initial), expected, "{case:?}");
         if matches!(case.null, Null::Request | Null::Report) {
             assert_eq!(expected, (INVALID, initial, vec![FILL; case.room + 8]));
         }

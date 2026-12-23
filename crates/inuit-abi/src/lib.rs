@@ -212,6 +212,12 @@ pub struct EditReport {
 /// returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_edit(request: *const EditRequest, report: *mut EditReport) -> u32 {
+    #[cfg(all(target_pointer_width = "64", target_endian = "little"))]
+    if let Some(edit) = inuit_inaug::edit() {
+        // SAFETY: the binding accepts the same C buffers, including null
+        // requests and reports. Its packed field pairs require this ABI.
+        return unsafe { (edit.entry)(request.cast(), report.cast()) };
+    }
     // SAFETY: the caller promises that both pointers are valid, as the
     // function's contract says.
     let (Some(request), Some(report)) = (unsafe { request.as_ref() }, unsafe { report.as_mut() }) else {

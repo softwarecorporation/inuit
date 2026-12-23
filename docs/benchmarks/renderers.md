@@ -769,3 +769,31 @@ linked control still bypassed replay. In ten alternating pairs against
 `2307513`, two-colour replay including paint took 1,078 [1,049–1,212] µs
 before and 1,136 [1,072–1,183] µs after. Forced misses took 1,910
 [1,871–2,072] and 1,921 [1,875–2,071] µs. Neither shows a clear time win.
+
+## Calling the field editor through the public ABI
+
+On the M5 Pro the linked Inauguration entry reduced insertion and
+backspace time. The movement results were mixed. These are nanoseconds
+per `inuit_edit` call, including validation and copying, without drawing.
+Ranges show the lowest and highest run medians across eight alternating
+release pairs. The baseline `9b421ba` used Rust for dispatch and already
+linked the Inauguration splice helper.
+
+| Operation (caret, anchor in bytes) | Before | Linked entry |
+|---|---:|---:|
+| Insert (6, 6) | 76.2 [72.0–107.9] | 55.8 [51.9–58.5] |
+| Replace (13, 5) | 63.4 [60.6–90.1] | 57.6 [54.0–64.4] |
+| Backspace (24, 24) | 91.9 [88.1–134.9] | 78.0 [74.2–81.6] |
+| Right (13, 13) | 58.5 [55.0–83.7] | 66.6 [63.4–70.4] |
+| Shift-left (24, 5) | 63.6 [60.1–87.7] | 72.0 [66.1–73.9] |
+| Start (8, 8) | 26.5 [24.8–34.2] | 23.3 [21.1–24.1] |
+| Select all (7, 12) | 16.9 [15.8–22.1] | 23.5 [21.8–24.3] |
+
+Build `inuit-abi` and `inuit-inaug` in release mode with `rust-way` enabled
+and its default `Built` selection. Use `Find e\u{301} and 👩‍💻 now` in Rust
+string syntax, insert `z`, and reuse a 64-byte output buffer. Set `extend`
+only for Shift-left. Alternate the public entry and the direct binding in
+batches of 50,000 identical requests, passing pointers through `black_box`.
+Discard the first pair and take the median of the next twelve. Compare the
+report and output after each batch. The direct binding alone reduced
+select-all from 45.3 to 22.6 ns, still slower than the old public path.

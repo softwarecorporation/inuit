@@ -1078,16 +1078,20 @@ A guest edits a field through `inuit_edit`, which
 [`inuit-abi`](../../crates/inuit-abi/src/lib.rs) gives. It takes a request and a
 report as pointers and returns a code. It is written again in
 [`inaug/input/edit.in`](../../inaug/input/edit.in) as `inuit-edit-entry`, in the same file
-and the same library as the editing. The
-Rust entry stays and Inuit still uses it. The Inauguration entry calls
+and the same library as the editing. On little-endian 64-bit targets the
+public entry calls the Inauguration binding when linked. Other builds keep
+the Rust implementation. The comparison tests force Rust for the reference
+before calling both the public entry and the linked function. The Inauguration entry calls
 `unicode-segmentation` through [two borrowed UTF-8 operations](../../crates/inuit-inaug/utf8.rs).
 It moves by extended grapheme, then checks the new text after a splice:
 inserting a joiner can combine two emoji, and deleting a separator can
-turn two regional indicators into one flag.
+turn two regional indicators into one flag. A collapsed edit resolves one
+boundary for both ends. Moving to an endpoint or selecting all skips the
+old caret, and only an extending move needs the old anchor.
 
 The entry gives what `inuit_edit` gives, in the same order. It refuses a null
-request or report. It reads the request through words of eight bytes, because
-its fields that are not pointers have 32 bits. It checks that the text is UTF-8,
+request or report. It reads pairs of 32-bit fields together and the final
+output capacity alone, without reading tail padding. It checks that the text is UTF-8,
 and for an insert the text to insert. It reports when the room lent is too
 small, and only then whether the operation and `extend` are valid. It writes
 the new text to the buffer of the caller byte for byte and nothing after it.
@@ -1128,12 +1132,18 @@ C does. This Mac runs the harness through Rosetta, so the bytes that run are the
 bytes the guest runs. The same harness compares the editing itself in the code
 of the guest with the Rust over 229,591 cases, in
 [`inauguration-edit-guest.rs`](../../crates/inuit-abi/tests/inauguration-edit-guest.rs).
-Neither has run in Space itself.
+On x86-64 QEMU the relocated flat payload also passed all 68,268 cases
+through its manifest entry. The payload stayed at 1,097,728 bytes. The
+stack watermark including the harness fell from 1,744 to 1,536 bytes.
+Calling the native function directly instead raised that separate harness
+watermark from 1,536 to 1,568 bytes. The [Mac timings](../benchmarks/renderers.md#calling-the-field-editor-through-the-public-abi)
+separate edits from movement. These checks do not exercise Space's compositor.
 
 **The name in the manifest.** The guest knows the entry as `inuit_edit`, and
 the language names it `inuit-edit-entry`. Space reads the offset of each entry
-from the manifest that `scripts/inuit_payload.py` writes. So the manifest names
-the entry `inuit_edit` and gives the offset of `inuit-edit-entry`. On this Mac
+from the manifest that `scripts/inuit_payload.py` writes. The manifest prefers
+`inuit_edit` when both symbols exist and uses the offset of `inuit-edit-entry`
+only when the public symbol is absent. On this Mac
 the binding gives Rust the name with `#[link_name]`. The compiler also accepts a
 name with an underscore in `0.9.322`, although the language says that names have
 none, so nothing depends on it.
