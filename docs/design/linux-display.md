@@ -6,6 +6,23 @@ from a session that controls the display selects KMS. A failed window connection
 never authorizes a modeset. No toolkit, display socket or device file belongs in
 the [shared renderer](architecture.md#one-interface-over-metal-vulkan-and-the-processor).
 
+## Offline GLES check
+
+On x86-64 Linux, run `VK_DRIVER_FILES=/nonexistent sh scripts/inuit-gles-test.sh`
+with the [Linux compiler pinned in CI](../../.github/workflows/ci.yml), cached
+Cargo dependencies and Mesa's surfaceless EGL and GLES 3.1 libraries. Only
+the test executable links those libraries. It needs no display or Vulkan device.
+
+The [test](../../crates/inuit-gpu/tests/gles/parity.rs) uses the Vulkan packer
+and changes the shader's version, precision declarations and descriptor syntax
+for GLES. [Inauguration](../../crates/inuit-gpu/tests/gles/retained.in) owns
+the context, uploads, compute passes and readback. Six frames compare 1,846
+pixels against software, including a changed mask and picture, a blur, and a
+retry after an invalid upload. The buffer grows from 1,156 to 6,220 bytes
+and stays that size for smaller frames until reset. These are allocation
+requests, not measured GPU memory. This checks Mesa software rendering only.
+Board presentation and fallback when formats are missing remain untested.
+
 ## Desktop entry point
 
 The [Linux host](../../crates/inuit-window/src/linux/host.rs) exports the same

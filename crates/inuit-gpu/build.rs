@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(inuit_gles_test)");
     println!("cargo:rerun-if-changed=src/paint.comp");
     #[cfg(feature = "vulkan")]
     compile();

@@ -1,0 +1,152 @@
+// Private x86_64 Linux probe. Pointers and sizes occupy one machine word.
+// EGLBoolean and GLenum results use the low 32 bits, GLboolean the low byte.
+extern c fn eglGetPlatformDisplay(platform: Int, native: Int, attrs: Int) -> Int;
+extern c fn eglInitialize(display: Int, major: Int, minor: Int) -> Int;
+extern c fn eglBindAPI(api: Int) -> Int;
+extern c fn eglCreateContext(display: Int, config: Int, share: Int, attrs: Int) -> Int;
+extern c fn eglMakeCurrent(display: Int, draw: Int, read: Int, context: Int) -> Int;
+extern c fn eglDestroyContext(display: Int, context: Int) -> Int;
+extern c fn eglTerminate(display: Int) -> Int;
+extern c fn glGetString(name: Int) -> Int;
+extern c fn glGetError() -> Int;
+extern c fn glCreateShader(kind: Int) -> Int;
+extern c fn glShaderSource(shader: Int, count: Int, source: Int, lengths: Int) -> void;
+extern c fn glCompileShader(shader: Int) -> void;
+extern c fn glGetShaderiv(shader: Int, name: Int, value: Int) -> void;
+extern c fn glGetShaderInfoLog(shader: Int, size: Int, length: Int, log: Int) -> void;
+extern c fn glCreateProgram() -> Int;
+extern c fn glAttachShader(program: Int, shader: Int) -> void;
+extern c fn glLinkProgram(program: Int) -> void;
+extern c fn glGetProgramiv(program: Int, name: Int, value: Int) -> void;
+extern c fn glUseProgram(program: Int) -> void;
+extern c fn glGenBuffers(count: Int, buffers: Int) -> void;
+extern c fn glBindBufferBase(target: Int, index: Int, buffer: Int) -> void;
+extern c fn glBufferData(target: Int, bytes: Int, data: Int, usage: Int) -> void;
+extern c fn glBufferSubData(target: Int, offset: Int, bytes: Int, data: Int) -> void;
+extern c fn glDispatchCompute(x: Int, y: Int, z: Int) -> void;
+extern c fn glMemoryBarrier(bits: Int) -> void;
+extern c fn glMapBufferRange(target: Int, offset: Int, bytes: Int, flags: Int) -> Int;
+extern c fn glUnmapBuffer(target: Int) -> Int;
+extern c fn memcpy(dest: Int, source: Int, bytes: Int) -> Int;
+extern c fn puts(text: Int) -> Int;
+
+// The caller lends a zeroed word for each 32-bit GL output. The shader
+// pointer is the first word of the request, as glShaderSource expects.
+fn prepare(request: Int, slot: Int) -> Int {
+  let version = glGetString(0x1f02);
+  let renderer = glGetString(0x1f01);
+  if version == 0 || renderer == 0 { return 12; }
+  puts(version);
+  puts(renderer);
+  let shader = glCreateShader(0x91b9) & 0xffffffff;
+  glShaderSource(shader, 1, request, 0);
+  glCompileShader(shader);
+  glGetShaderiv(shader, 0x8b81, slot);
+  if slot[0] != 1 {
+    // The output is still unused. Ensure termination even on a GL error.
+    let log = request[2] + request[6];
+    store8(log, 0);
+    glGetShaderInfoLog(shader, request[7], 0, log);
+    puts(log);
+    return 6;
+  }
+  let program = glCreateProgram() & 0xffffffff;
+  glAttachShader(program, shader);
+  glLinkProgram(program);
+  slot[0] = 0;
+  glGetProgramiv(program, 0x8b82, slot);
+  if slot[0] != 1 { return 7; }
+  glUseProgram(program);
+  let ssbo = 0x90d2;
+  slot[0] = 0;
+  glGenBuffers(1, slot);
+  glBindBufferBase(ssbo, 0, slot[0]);
+  // Once bound, the context keeps the buffer name. Reuse the slot for capacity.
+  slot[0] = 0;
+  if (glGetError() & 0xffffffff) != 0 { return 8; }
+  return 0;
+}
+
+fn paint(request: Int, state: Int) -> Int {
+  let ssbo = 0x90d2;
+  let needed = request[3];
+  if needed <= 0 || needed > 33554432 { return 13; }
+  if needed > state[2] {
+    glBufferData(ssbo, needed, 0, 0x88e8);
+    let allocation-error = glGetError() & 0xffffffff;
+    if allocation-error != 0 { return allocation-error; }
+    state[2] = needed;
+  }
+  // Only the input prefix is replaced. Output and filter storage still
+  // contain the previous frame. A negative upload offset tests GL failure.
+  glBufferSubData(ssbo, request[10], request[6], request[2]);
+  let error = glGetError() & 0xffffffff;
+  if error != 0 { return error; }
+  let bytes = request[7];
+  let passes = request[9];
+  if passes == 0 {
+    glDispatchCompute(request[4], request[5], 1);
+  } else {
+    let i = 0;
+    while i < passes {
+      glBufferSubData(ssbo, request[6] + bytes, 48, request[8] + 48 * i);
+      glDispatchCompute(request[4], request[5], 1);
+      glMemoryBarrier(0x2200);
+      i = i + 1;
+    }
+  }
+  glMemoryBarrier(0x200);
+  error = glGetError() & 0xffffffff;
+  if error != 0 { return error; }
+  let mapped = glMapBufferRange(ssbo, request[6], bytes, 1);
+  if mapped == 0 { return 9; }
+  memcpy(request[2] + request[6], mapped, bytes);
+  if (glUnmapBuffer(ssbo) & 255) != 1 { return 10; }
+  if (glGetError() & 0xffffffff) != 0 { return 11; }
+  return 0;
+}
+
+// The caller lends three zeroed words on one thread. The current context
+// owns the program and indexed buffer binding until reset or shutdown.
+fn open-session(request: Int, state: Int) -> Int {
+  let display = eglGetPlatformDisplay(0x31dd, 0, 0);
+  if display == 0 { return 1; }
+  if (eglInitialize(display, 0, 0) & 0xffffffff) != 1 { return 2; }
+  if (eglBindAPI(0x30a0) & 0xffffffff) != 1 {
+    eglTerminate(display);
+    return 3;
+  }
+  let context = eglCreateContext(display, 0, 0, request[1]);
+  if context == 0 {
+    eglTerminate(display);
+    return 4;
+  }
+  state[0] = display;
+  state[1] = context;
+  if (eglMakeCurrent(display, 0, 0, context) & 0xffffffff) != 1 { return 5; }
+  return prepare(request, state + 16);
+}
+
+fn close-session(state: Int) -> Int {
+  let display = state[0];
+  if display == 0 { return 0; }
+  let clear = eglMakeCurrent(display, 0, 0, 0);
+  let destroy = eglDestroyContext(display, state[1]);
+  let stop = eglTerminate(display);
+  state[0] = 0;
+  state[1] = 0;
+  state[2] = 0;
+  if (clear & destroy & stop & 1) != 1 { return 14; }
+  return 0;
+}
+
+fn gles-dispatch(request: Int, state: Int) -> Int {
+  if request == 0 { return close-session(state); }
+  let result = 0;
+  if state[0] == 0 { result = open-session(request, state); }
+  if result == 0 { result = paint(request, state); }
+  if result != 0 {
+    if close-session(state) != 0 { return 14; }
+  }
+  return result;
+}

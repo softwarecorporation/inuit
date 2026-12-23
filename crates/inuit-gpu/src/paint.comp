@@ -4,7 +4,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, set = 0, binding = 0) buffer Frame { uint frame[]; };
 
 vec4 floats(uint i) {
-    return uintBitsToFloat(uvec4(frame[i], frame[i+1], frame[i+2], frame[i+3]));
+    return uintBitsToFloat(uvec4(frame[i], frame[i+1u], frame[i+2u], frame[i+3u]));
 }
 
 bool insideClips(vec2 p, uint index) {
@@ -58,8 +58,8 @@ uint gradient(uint slot, vec2 local, vec4 segment, uint kind) {
         t = len2 > 0.0 ? clamp(dot(local - segment.xy, axis) / len2, 0.0, 1.0) : 0.0;
     }
     uvec4 shifts = uvec4(24, 16, 8, 0);
-    vec4 a = vec4((uvec4(frame[slot+6]) >> shifts) & uvec4(255));
-    vec4 b = vec4((uvec4(frame[slot+7]) >> shifts) & uvec4(255));
+    vec4 a = vec4((uvec4(frame[slot+6u]) >> shifts) & uvec4(255));
+    vec4 b = vec4((uvec4(frame[slot+7u]) >> shifts) & uvec4(255));
     uvec4 rgba = uvec4(a + (b - a) * t + 0.5);
     return (rgba.r << 24u) | (rgba.g << 16u) | (rgba.b << 8u) | rgba.a;
 }
@@ -197,14 +197,14 @@ void main() {
         vec4 clip = floats(i+6u);
         if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.xy + clip.zw))) continue;
         if (!insideClips(p, packedOp >> 8u)) continue;
-        uint color = frame[i+1];
+        uint color = frame[i+1u];
         vec4 detail = floats(i+10u);
-        uint extra = frame[i+14];
-        float border = uintBitsToFloat(frame[i+15]);
+        uint extra = frame[i+14u];
+        float border = uintBitsToFloat(frame[i+15u]);
         if (box) {
             if (op == 4u) {
                 uint slot = frame[6] + color * 16u;
-                uint kind = frame[slot+1];
+                uint kind = frame[slot+1u];
                 vec4 segment = floats(slot + 2u);
                 if (kind == 2u) {
                     float blur = segment.z;
@@ -215,7 +215,7 @@ void main() {
                         float t = clamp(0.5 - edge.x / (2.0 * blur), 0.0, 1.0);
                         strength = uint(t * t * (3.0 - 2.0 * t) * 255.0 + 0.5);
                     }
-                    pixel = blend(pixel, frame[slot+6], strength);
+                    pixel = blend(pixel, frame[slot+6u], strength);
                     continue;
                 }
                 color = gradient(slot, p - rect.xy, segment, kind);
@@ -228,7 +228,7 @@ void main() {
             bool mask = op == 2u;
             if (extra >= (mask ? frame[3] : frame[4])) continue;
             uint page = frame[2] + 3u * (extra + (mask ? 0u : frame[3]));
-            uvec2 size = uvec2(frame[page], frame[page+1]);
+            uvec2 size = uvec2(frame[page], frame[page+1u]);
             ivec2 xy;
             if (mask) {
                 xy = mapped ? ivec2(detail.xy + floor(p - rect.xy))
@@ -240,7 +240,7 @@ void main() {
             }
             if (any(greaterThanEqual(uvec2(xy), size))) continue;
             uint index = uint(xy.y) * size.x + uint(xy.x);
-            uint base = frame[page+2];
+            uint base = frame[page+2u];
             if (mask) {
                 uint value = (frame[base + index/4u] >> ((index%4u)*8u)) & 255u;
                 pixel = blend(pixel, color, value);

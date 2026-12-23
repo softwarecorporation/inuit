@@ -773,6 +773,10 @@ impl Storage {
     }
 }
 
+#[cfg(all(test, inuit_gles_test, target_os = "linux", target_arch = "x86_64"))]
+#[path = "../tests/gles/parity.rs"]
+mod gles;
+
 #[cfg(test)]
 mod tests {
     use super::*;
