@@ -2284,17 +2284,7 @@ fn truth(value: Json<'_>) -> bool {
 
 fn font_axis(value: Json<'_>, at: u32, field: &'static str) -> Result<i32, ReadError> {
     let bad = ReadError::BadField { at, field };
-    let n = value.num().ok_or(bad)? * 65536.0;
-    // Round to the nearest 16.16 coordinate before checking its range.
-    let fixed = (n + if n < 0.0 { -0.5 } else { 0.5 }) as i64;
-    if field == "fontSlant" {
-        if fixed <= -(90 << 16) || fixed >= 90 << 16 {
-            return Err(bad);
-        }
-    } else if fixed <= 0 {
-        return Err(bad);
-    }
-    i32::try_from(fixed).map_err(|_| bad)
+    inuit_inaug::font_axis_of(value.num().ok_or(bad)?, field == "fontSlant").ok_or(bad)
 }
 
 /// Joins pieces of text into one string in the arena.

@@ -137,6 +137,8 @@ unsafe extern "C" {
     safe fn align_child(width: usize, height: usize, axis: usize, room: usize, near: usize, far: usize, mode: usize) -> usize;
     #[link_name = "inuit-layout-inline-row"]
     fn inline_row(top: usize, size: usize, height: usize, ascent: usize, minimum: usize, out: *mut usize) -> usize;
+    #[link_name = "inuit-layout-font-axis"]
+    safe fn font_axis(bits: u64, slant: usize) -> i64;
     #[link_name = "inuit-layout-text-origin"]
     fn text_origin(horizontal: usize, vertical: usize, align: usize, rtl: usize, multiline: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-caret-shift"]
@@ -273,6 +275,20 @@ pub fn justify_of(room: f32, used: f32, gap: f32, count: usize, mode: u8) -> Opt
 #[cfg(not(inauguration_layout))]
 pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)> {
     None
+}
+
+/// Signed 16.16 font coordinate. Only slant permits zero or negative values.
+pub fn font_axis_of(value: f64, slant: bool) -> Option<i32> {
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        return i32::try_from(font_axis(value.to_bits(), slant.into())).ok();
+    }
+    let n = value * 65536.0;
+    let fixed = (n + if n < 0.0 { -0.5 } else { 0.5 }) as i64;
+    if slant {
+        if !value.is_finite() || fixed <= -(90 << 16) || fixed >= 90 << 16 { return None; }
+    } else if fixed <= 0 { return None; }
+    i32::try_from(fixed).ok()
 }
 
 /// Baseline and bottom of a mixed-size row, in device pixels.

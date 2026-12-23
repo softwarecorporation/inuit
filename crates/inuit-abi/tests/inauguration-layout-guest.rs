@@ -173,6 +173,26 @@ fn cases() -> Vec<u8> {
             }
         }
     }
+    // Keep the original floating-point addition: even the neighbour below
+    // the first half-step rounds to one when 0.5 is added.
+    let half = 0.5 / 65536.0;
+    let max = f64::from(i32::MAX) / 65536.0;
+    let edges = [half, 3. * half, 90. - half, 90., max, max + half, 32768.];
+    let neighbours = edges.into_iter().flat_map(|x| [x.next_down(), x, x.next_up()]);
+    for value in neighbours.chain([0., f64::MAX]).flat_map(|x| [x, -x]) {
+        let n = value * 65536.0;
+        let fixed = (n + if n < 0.0 { -0.5 } else { 0.5 }) as i64;
+        for slant in [false, true] {
+            let valid = if slant { fixed > -(90 << 16) && fixed < 90 << 16 } else { fixed > 0 };
+            let expected = i32::try_from(fixed).ok().filter(|_| valid);
+            assert_eq!(inuit_inaug::font_axis_of(value, slant), expected, "{value:?}, slant={slant}");
+            let result = expected.map_or(1 << 31, |v| v as u64);
+            for word in [19, 2, value.to_bits(), slant.into(), 1, result] {
+                bytes.extend(word.to_le_bytes());
+            }
+            count += 1;
+        }
+    }
     bytes[12..16].copy_from_slice(&count.to_le_bytes());
     bytes
 }

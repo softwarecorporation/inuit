@@ -200,6 +200,23 @@ fn inuit-layout-inline-row(top: Int, size: Int, height: Int, ascent: Int, minimu
   return 1;
 }
 
+// Round a design coordinate to signed 16.16, with half ties away from zero.
+// The first value outside positive i32 is the invalid-coordinate result.
+fn inuit-layout-font-axis(bits: Int, slant: Int) -> Int {
+  let invalid = 1 << 31;
+  let magnitude = f64_from_bits(bits & 0x7fffffffffffffff);
+  let biased = (magnitude * 65536.0 + 0.5).to_bits();
+  // Truncate the biased double without losing low bits through f32.
+  let power = biased >> 52;
+  if power >= 1054 { return invalid; }
+  let fixed = ((biased & 0xfffffffffffff) | (1 << 52)) >> (1075 - power);
+  if slant == 1 {
+    if fixed >= (90 << 16) { return invalid; }
+    if bits < 0 { return 0 - fixed; }
+  } else if bits < 0 || fixed == 0 { return invalid; }
+  return fixed;
+}
+
 // Logical start and end reverse in a right-to-left paragraph. A multiline
 // field keeps its first row at the top even when its lines are centred.
 fn inuit-layout-text-origin(horizontal: Int, vertical: Int, align: Int, rtl: Int, multiline: Int, out: Int) -> Int {
