@@ -149,8 +149,14 @@ fn axis(a: f32, b: f32, size: f32, shift: i32, mask: bool) -> bool {
 // Compare only the draws that can touch this band, in paint order. A fixed
 // viewport edge in a row gap cannot affect any pixel inside the draw bounds.
 fn draws(records: &[DrawRecord], region: Region) -> impl Iterator<Item = (&DrawRecord, Region, [f64; 4])> {
-    let (l, t, _, _) = region;
+    let (l, t, _, b) = region;
     records.iter().skip(1).filter_map(move |draw| {
+        // Most rows miss this band. Include the rectangle's half-pixel fringe
+        // before paying for horizontal clipping and integer bounds.
+        let [_, top, _, height] = draw.rect;
+        if top - 0.5 >= b as f32 || top + height + 0.5 <= t as f32 {
+            return None;
+        }
         let (x, y, right, bottom) = bounds(draw, region);
         if x >= right || y >= bottom {
             return None;

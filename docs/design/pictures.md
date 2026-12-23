@@ -27,7 +27,9 @@ stationary columns alone. It repaints changed bands and exposed strips. Fraction
 unsupported effects and short history fall back to ordinary painting. A stationary edit
 still uses the original damage rectangle. No offscreen pixels survive.
 
-The cache compares clips only inside each draw's bounds in the band. A fixed
+The cache skips rows outside the band before computing horizontal bounds.
+It allows half a pixel above and below each row for antialiasing, then
+compares clips only inside each draw's bounds in the band. A fixed
 viewport edge in the gap between rows does not change the ink. In the
 [97 × 521 inset list](../../crates/inuit-soft/tests/scroll.rs), a one-pixel
 scroll now repaints 97 pixels instead of 24,832. Cutting the clip through
@@ -100,6 +102,13 @@ pairs. Six separate alternating pairs under `/usr/bin/time -l` showed
 overlapping peak footprints: 65.9–68.9 MB before and 66.7–69.2 MB after
 for the whole process, including the damage control and reference frames.
 The cache still uses no extra pixel buffer.
+
+Skipping rows outside each band reduced median paint time on the M5 Pro
+from 211 µs at `a4c1571` to 202 µs. All 12 alternating pairs improved.
+The full update improved in ten pairs (1.64 to 1.59 ms). The damage-only
+control took 709 and 704 µs to paint. Both versions copied the same
+1,141,920 pixels and matched fresh frames. Six separate pairs showed
+overlapping peak process footprints (65.5–67.4 and 65.5–65.7 MB).
 
 ## A label edit can reuse the order of decoded pictures
 
