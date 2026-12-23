@@ -7,6 +7,29 @@ fn font() -> Face<'static> {
     Face::new(FONT, 0, 400).unwrap()
 }
 
+#[test]
+fn mixed_inline_trials_share_one_run_and_keep_the_fitting_glyphs() {
+    let face = font();
+    let text = "אב five";
+    let first = Inline { end: 7, family: Family::Sans, font_size: 16., font_weight: 400,
+        axes: FontAxes::default(), letter_spacing: 0., color: Style::plain_text(1.).color, link: None, focused: false };
+    let spans = [first, Inline { end: text.len(), ..first }];
+    // At 51.5 px the separate letters fit but the fi ligature wraps.
+    for (room, slots, glyph) in [(200., 6, latin_ligature(&face, 'i').unwrap()), (51.5, 7, face.glyph('f'))] {
+        let peak = text.chars().count() * size_of::<Shaped>() + slots * size_of::<Placed>();
+        let mut bytes = vec![0; peak];
+        let mut scratch = Scratch::new(&mut bytes);
+        let layout = plain_spans(&face, &[], text, 16., 0., room, None, 0, &spans, &mut scratch).unwrap();
+        assert_eq!(layout.lines, 1);
+        assert_eq!(layout.glyphs.len(), slots - 1);
+        assert_eq!(layout.glyphs[2].glyph, glyph);
+        assert_eq!(scratch.used(), peak);
+        let mut short = vec![0; peak - 1];
+        let error = plain_spans(&face, &[], text, 16., 0., room, None, 0, &spans, &mut Scratch::new(&mut short)).unwrap_err();
+        assert_eq!(error.needed, peak);
+    }
+}
+
 #[cfg(feature = "shaping")]
 #[test]
 fn ascii_insertion_points_include_the_end_and_skip_inside_crlf() {

@@ -929,19 +929,30 @@ fn plain_spans<'a>(
     let rtl_inline = !spans.is_empty() && starts_right(text);
     let rtl_pairs = rtl_inline && (text.contains("ff") || text.contains("fi") || text.contains("fl"))
         && text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת'));
-    // A clamp must fit the actual clusters before deciding where to cut.
-    let join = !rtl_inline || (clamp != 0 && rtl_pairs);
-    let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, join, scratch)?;
-    let mut broken = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut shaped, !spans.is_empty());
-    // Don't turn a fitting single line into two.
-    if rtl_pairs && clamp == 0 {
-        let mut joined = plain_run(face, fallbacks, text, px, spacing, spans, true, scratch)?;
-        let fit = break_lines(face, fallbacks, px, spacing, max_width, 0, &mut joined, true);
-        if broken.line > 0 || (fit.line == 0 && fit.widest <= max_width + FITS) {
-            shaped = joined;
-            broken = fit;
+    let wrap = |run: &mut ScratchVec<'_, Shaped>| {
+        break_lines(face, fallbacks, px, spacing, max_width, clamp, run, !spans.is_empty())
+    };
+    let (shaped, broken) = if rtl_pairs && clamp == 0 {
+        // Both trials fit in one run. Replay the unjoined run only if joining
+        // would spoil a fitting single line.
+        let storage = scratch.alloc(text.chars().count().saturating_mul(size_of::<Shaped>()), align_of::<Shaped>())?;
+        let mut separate = plain_run(face, fallbacks, text, px, spacing, spans, false, &mut Scratch::new(storage))?;
+        let single = wrap(&mut separate).line == 0;
+        let mut joined = plain_run(face, fallbacks, text, px, spacing, spans, true, &mut Scratch::new(storage))?;
+        let fit = wrap(&mut joined);
+        if !single || (fit.line == 0 && fit.widest <= max_width + FITS) {
+            (joined, fit)
+        } else {
+            let mut run = plain_run(face, fallbacks, text, px, spacing, spans, false, &mut Scratch::new(storage))?;
+            let broken = wrap(&mut run);
+            (run, broken)
         }
-    }
+    } else {
+        // A clamp must fit the actual clusters before deciding where to cut.
+        let mut run = plain_run(face, fallbacks, text, px, spacing, spans, !rtl_inline || rtl_pairs, scratch)?;
+        let broken = wrap(&mut run);
+        (run, broken)
+    };
     let Broken { mut widest, min_width, line, visible, suffix } = broken;
     let natural = face.line_height() * px;
     let line_height = height.unwrap_or(natural);
