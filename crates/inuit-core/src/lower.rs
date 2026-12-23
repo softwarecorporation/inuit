@@ -2236,8 +2236,7 @@ pub fn name_without_one<'a>(
 /// the measure of the part written in Inauguration.
 fn parse_step_through(step: &str) -> Option<(&str, Option<usize>)> {
     inuit_inaug::binding()
-        .and_then(|inaug| inaug.parse_step_of(step))
-        .or_else(|| parse_step(step))
+        .map_or_else(|| parse_step(step), |inaug| inaug.parse_step_of(step))
 }
 
 /// True when a binding is a plain path, through Inauguration when the build

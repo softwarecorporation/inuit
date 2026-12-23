@@ -15,45 +15,6 @@
 // `inuit-binding-parse-step` writes through the two words the caller lends and
 // nothing when the step is not an address.
 
-// True when a byte is a digit, a letter of ASCII or an underscore.
-fn binding-word(byte: Int) -> Int {
-  let yes = 1;
-  if byte >= 48 && byte <= 57 {
-    return 1;
-  }
-  if byte < 65 || byte > 122 {
-    yes = 0;
-  } else if byte > 90 && byte < 97 {
-    yes = 0;
-  }
-  return yes;
-}
-
-// True when the `len` bytes at `text` can be a name in a binding: the first
-// byte is a letter or an underscore and the rest are letters, digits or
-// underscores.
-fn binding-name(text: Int, len: Int) -> Int {
-  if len == 0 {
-    return 0;
-  }
-  let first = load8(text);
-  if binding-word(first) == 0 && first != 95 {
-    return 0;
-  }
-  if first >= 48 && first <= 57 {
-    return 0;
-  }
-  let at = 1;
-  while at < len {
-    let byte = load8(text + at);
-    if binding-word(byte) == 0 && byte != 95 {
-      return 0;
-    }
-    at = at + 1;
-  }
-  return 1;
-}
-
 // True when the `len` bytes at `text` are a position: digits only, and not too
 // large for an unsigned word. Both word sizes have a maximum ending in 5.
 // The position is written through `position` unless no word is lent there.
@@ -93,57 +54,33 @@ fn binding-number(text: Int, len: Int, position: Int) -> Int {
 // first byte: its length is written through `name-len`, and a position through
 // `position`. When no word is lent at an address, nothing is written there.
 fn binding-step(text: Int, len: Int, name-len: Int, position: Int) -> Int {
-  // The first opening bracket, if there is one, ends the name.
-  let bracket = 0 - 1;
+  if len == 0 { return 0; }
   let at = 0;
-  let seeking = 1;
-  while seeking == 1 {
-    if at >= len {
-      seeking = 0;
-    } else if load8(text + at) == 91 {
-      bracket = at;
-      seeking = 0;
-    } else {
-      at = at + 1;
+  while at < len {
+    let byte = load8(text + at);
+    // Fold the ASCII case bit while looking for the optional bracket.
+    let letter = byte | 32;
+    if letter < 97 || letter > 122 {
+      if byte >= 48 && byte <= 57 {
+        if at == 0 {
+          if binding-number(text, len, position) == 0 { return 0; }
+          if name-len != 0 { name-len[0] = 0; }
+          return 3;
+        }
+      } else if byte == 91 {
+        if at == 0 || len - at < 3 { return 0; }
+        if load8(text + len - 1) != 93 { return 0; }
+        if binding-number(text + at + 1, len - at - 2, position) == 0 { return 0; }
+        if name-len != 0 { name-len[0] = at; }
+        return 2;
+      } else if byte != 95 {
+        return 0;
+      }
     }
+    at = at + 1;
   }
-
-  if bracket >= 0 {
-    // What follows the bracket is the position and the closing bracket.
-    let rest = len - bracket - 1;
-    if rest < 1 {
-      return 0;
-    }
-    if load8(text + len - 1) != 93 {
-      return 0;
-    }
-    // The name is checked before the position is read, so that a step which is
-    // not an address leaves the words of the caller as they were.
-    if binding-name(text, bracket) == 0 {
-      return 0;
-    }
-    if binding-number(text + bracket + 1, rest - 1, position) == 0 {
-      return 0;
-    }
-    if name-len != 0 {
-      name-len[0] = bracket;
-    }
-    return 2;
-  }
-
-  if binding-name(text, len) == 1 {
-    if name-len != 0 {
-      name-len[0] = len;
-    }
-    return 1;
-  }
-  if binding-number(text, len, position) == 0 {
-    return 0;
-  }
-  if name-len != 0 {
-    name-len[0] = 0;
-  }
-  return 3;
+  if name-len != 0 { name-len[0] = len; }
+  return 1;
 }
 
 // The length in bytes of the character of whitespace that starts at `at`, or
@@ -240,7 +177,6 @@ fn inuit-binding-is-path(text: Int, len: Int) -> Int {
   }
 
   // Every step between two dots must be an address.
-  let all = 1;
   let at = start;
   let more = 1;
   while more == 1 {
@@ -258,7 +194,7 @@ fn inuit-binding-is-path(text: Int, len: Int) -> Int {
     }
     // No word is lent for a name or a position: only the answer is wanted.
     if binding-step(text + at, stop - at, 0, 0) == 0 {
-      all = 0;
+      return 0;
     }
     if stop >= end {
       more = 0;
@@ -266,7 +202,7 @@ fn inuit-binding-is-path(text: Int, len: Int) -> Int {
       at = stop + 1;
     }
   }
-  return all;
+  return 1;
 }
 
 // Reads the `len` bytes at `text` as one step of a binding, as `parse_step` does

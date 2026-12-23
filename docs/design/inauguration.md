@@ -569,7 +569,11 @@ are made of, `numeric_step` and `is_name`, are written again in
 [`inaug/data/binding.in`](../../inaug/data/binding.in), bound by
 [`binding.rs`](../../crates/inuit-inaug/src/binding.rs) and compared with the
 Rust by [`inauguration-binding.rs`](../../crates/inuit-core/tests/inauguration-binding.rs).
-The rest of the lowering waits for 32-bit floats.
+The native reader checks the letters, digits and underscores of a name as
+it looks for the opening bracket. A leading digit starts a position instead.
+The path check stops at the first invalid step. When the library is linked,
+the host and guest use its decision even for a rejected step. Only builds
+without the library and explicit Rust comparisons use the Rust parser.
 
 | Function in `inaug/data/binding.in` | Arguments | Returns |
 | --- | --- | --- |
