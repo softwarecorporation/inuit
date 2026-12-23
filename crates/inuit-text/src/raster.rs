@@ -102,9 +102,17 @@ pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result
     }
     let count = (outline.width as usize).checked_mul(outline.height as usize).ok_or(Full { needed: usize::MAX })?;
     let pixels = scratch.filled(count, 0u8)?;
-    let coverage = scratch.filled(outline.width as usize, 0.0f32)?;
-    let crossings = scratch.filled(outline.segments.len(), 0.0f32)?;
-    let directions = scratch.filled(outline.segments.len(), 0i8)?;
+    let mut row_buffer = [0.0f32; 64];
+    let coverage = match row_buffer.get_mut(..outline.width as usize) {
+        Some(row) => row,
+        None => scratch.filled(outline.width as usize, 0.0f32)?,
+    };
+    // A scan usually intersects only a few of the outline's segments.
+    // Spill once, retaining the larger buffers for the rest of the glyph.
+    let mut local_x = [0.0f32; 16];
+    let mut local_dir = [0i8; 16];
+    let mut crossings = &mut local_x[..];
+    let mut directions = &mut local_dir[..];
     for row in 0..outline.height {
         coverage.fill(0.0);
         for scan in 0..SCANS {
@@ -115,6 +123,14 @@ pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result
                 let upward = segment.y1 <= y && y < segment.y0;
                 if !downward && !upward {
                     continue;
+                }
+                if found == crossings.len() {
+                    let xs = scratch.filled(outline.segments.len(), 0.0f32)?;
+                    let dirs = scratch.filled(outline.segments.len(), 0i8)?;
+                    xs[..found].copy_from_slice(crossings);
+                    dirs[..found].copy_from_slice(directions);
+                    crossings = xs;
+                    directions = dirs;
                 }
                 let run = (y - segment.y0) / (segment.y1 - segment.y0);
                 crossings[found] = segment.x0 + run * (segment.x1 - segment.x0);

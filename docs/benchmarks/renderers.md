@@ -615,3 +615,27 @@ face and 3,018 µs (2,858–3,080) with three. Peak footprint was 123.32 MiB
 (123.20–123.34) and 123.46 MiB (123.20–123.69). Both ranges overlap.
 These paired runs isolate font registration and do not replace the
 three-engine timing rounds.
+
+## Glyph scans retained only the mask bytes for 282 outlines
+
+On the M5 Pro, `rasterize` used 119,492 arena bytes instead of 265,263 at
+`3506fba`. All 119,492 output bytes matched. This counts the mask pass only:
+the new code also reserves 336 bytes of local arrays per call, reused across
+rows. The figures exclude outline storage, shaping and atlas packing.
+
+To repeat, build `inuit-text` in release without optional features. Prepare
+the outlines of ASCII `!` through `~` in Geist variable at weight 400 for
+24, 34 and 48 pixels per em in that order. Rasterize the whole set into one
+fresh 4 MiB arena per pass, then read `Scratch::used`. Compare concatenated
+mask bytes outside timing. Alternate which build runs first over ten pairs.
+Discard four warmups per process and take the median of 30 passes. Median
+times across processes overlapped: 2.096 ms (2.037–2.169) before and 2.080 ms
+(2.041–2.172) after. This establishes a scratch saving, not a speedup.
+
+The Linux flat guest and QEMU drew “Hello, Inuit!” in Geist Regular at
+13 pt and the overlapping-contour control at 80 × 60 pt, 4×. All 153,600
+pixels matched the host. Full-frame scratch fell from 45,278 to 41,367 bytes
+for the text and from 105,092 to 105,064 for the control. One byte short
+returned the required size without changing the guards. The maximum stack
+use observed on these two fixtures stayed at 31,824 of 65,536 bytes. The
+flat binary grew by 848 bytes in the paired build.

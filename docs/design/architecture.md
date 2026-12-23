@@ -1043,8 +1043,11 @@ it needs.
    outline, from TrueType or CFF outlines alike: four scans inside every pixel
    row give an exact coverage along each scan. Overlapping contours use a
    [nonzero winding count](../../crates/inuit-text/tests/fonts.rs) wide
-   enough for every segment, with one byte per crossing direction. A variable font is set to the
-   weight a text asks for. A host gives a sans font and can add a static bold
+   enough for every segment, with one byte per crossing direction. A scan
+   keeps up to 64 coverage values and 16 crossings in 336 local bytes.
+   Wider rows borrow coverage from scratch. A seventeenth crossing moves
+   the scan to scratch once for the rest of the glyph. A variable font is
+   set to the weight a text asks for. A host gives a sans font and can add a static bold
    file for it, a serif face and a monospace face. The shaping cache keys on
    the family as well as the size and weight. Registering a serif face clears
    old shapes and masks but keeps the fallback order. For a static serif,

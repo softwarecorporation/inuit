@@ -74,6 +74,30 @@ fn overlapping_glyph_contours_keep_their_nonzero_fill() {
 }
 
 #[test]
+fn glyph_scans_keep_every_stripe_when_the_row_or_crossings_spill() {
+    use raster::{Outline, Segment};
+    for (width, stripes) in [(64, 8), (64, 9), (65, 8), (65, 9)] {
+        let mut segments = Vec::new();
+        for i in (0..stripes).rev() {
+            let x = (i * 3) as f32;
+            segments.push(Segment { x0: x, y0: 0., x1: x, y1: 2. });
+            segments.push(Segment { x0: x + 1., y0: 2., x1: x + 1., y1: 0. });
+        }
+        let outline = Outline { segments: &segments, left: 0, top: 0, width, height: 2 };
+        let mut buffer = [0; 512];
+        let mut scratch = Scratch::new(&mut buffer);
+        let mask = raster::rasterize(&outline, &mut scratch).unwrap();
+        for (i, &pixel) in mask.pixels.iter().enumerate() {
+            let x = i as u32 % width;
+            assert_eq!(pixel, if x < stripes * 3 && x % 3 == 0 { 255 } else { 0 });
+        }
+        if width == 64 && stripes == 8 {
+            assert_eq!(scratch.used(), mask.pixels.len());
+        }
+    }
+}
+
+#[test]
 fn pinyin_space_uses_the_first_face_that_maps_it_without_drawing_a_box() {
     let Ok(bytes) = std::fs::read("/System/Library/Fonts/Helvetica.ttc") else {
         eprintln!("Skipping Pinyin space: Helvetica is not installed");
