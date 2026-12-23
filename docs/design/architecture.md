@@ -9,7 +9,9 @@ lists the milestones in order.
 `Host::frame` can replay one owned screen when the IR and context bytes,
 viewport and scale match. Changing the fonts, fallbacks or picture folder
 invalidates it. The snapshot owns styled runs and keeps each node's class
-and run ends together. Inline links take the normal path because the saved
+and run ends together. It reuses the tail of its glyph and cell arrays
+when the next label has identical local positions. The two arrays match
+independently. Inline links take the normal path because the saved
 paint runs omit actions. Inputs, pictures, semantics, warnings and plain
 guest cells also bypass replay. The snapshot never borrows JSON or the last
 frame's arena. See [the cost of replaying styled text](../benchmarks/renderers.md#replaying-styled-text).

@@ -22,6 +22,15 @@ pub(super) struct Replay {
     records: Vec<DrawRecord>,
 }
 
+// Consecutive labels often have the same local positions even when their
+// colours or screen origins differ. Compare only the end of the saved run.
+fn save_run<T: Copy + PartialEq>(saved: &mut Vec<T>, run: &[T]) -> Range<usize> {
+    if saved.ends_with(run) { return saved.len() - run.len()..saved.len(); }
+    let start = saved.len();
+    saved.extend_from_slice(run);
+    start..saved.len()
+}
+
 impl Replay {
     pub(super) fn matches(&self, ir: &[u8], context: &[u8], viewport: (f32, f32, f32)) -> bool {
         self.viewport == viewport && self.ir == ir && self.context == context
@@ -60,10 +69,7 @@ impl Replay {
         let mut runs = Vec::new();
         let layout = frame.layout.nodes.iter().map(|n| {
             let text = n.text.map(|t| {
-                let start = (glyphs.len(), cells.len());
-                glyphs.extend_from_slice(t.glyphs);
-                cells.extend_from_slice(t.cells);
-                runs.push((start.0..glyphs.len(), start.1..cells.len()));
+                runs.push((save_run(&mut glyphs, t.glyphs), save_run(&mut cells, t.cells)));
                 TextLayout { glyphs: &[], cells: &[], ..t }
             });
             LayoutNode { text, plain_cells: &[], ..*n }
@@ -144,6 +150,9 @@ mod tests {
             {"kind":"text","style":{"classes":["font-bold"]},"parts":[
                 {"kind":"expr","value":"a","style":{"foregroundColor":"transparent"}},
                 {"kind":"expr","value":"b","style":{"foregroundColor":"#aa4411"}}]},
+            {"kind":"text","style":{"classes":["font-bold"]},"parts":[
+                {"kind":"expr","value":"a","style":{"foregroundColor":"#225588"}},
+                {"kind":"expr","value":"b","style":{"foregroundColor":"#ee5500"}}]},
             {"kind":"text","content":"Next"},
             {"kind":"text","parts":[{"kind":"literal","value":"End","style":{"fontSize":20}}]}]}"##;
         let data = br#"{"a":"A","b":"BC"}"#;
@@ -156,6 +165,11 @@ mod tests {
         assert_eq!(frame.records.as_ptr(), records);
         assert_eq!(frame.screen, expected.screen);
         assert_eq!(frame.layout, expected.layout);
+        let a = frame.layout.nodes[1].text.unwrap();
+        let b = frame.layout.nodes[2].text.unwrap();
+        assert!(!a.cells.is_empty());
+        assert!(std::ptr::eq(a.glyphs, b.glyphs));
+        assert!(std::ptr::eq(a.cells, b.cells));
         assert_eq!(software(&frame), software(&expected));
         let moved = warm.frame(ir, br#"{"a":"AB","b":"C"}"#, 200., 100., 1.).unwrap();
         assert_eq!(moved.screen.nodes[1].inline[0].end, 2);

@@ -747,7 +747,7 @@ repeated `Host::frame` calls, not a change to live windows or the guest.
 | Plain text | 1,082 [1,057–1,262] | 1,076 [1,053–1,119] | 0 |
 | First span a link | 1,963 [1,895–2,069] | 1,903 [1,866–2,095] | 0 |
 
-Compare `ae9783d` with replay enabled. Alternate order for ten release
+Compare `ae9783d` with `2307513`. Alternate order for ten release
 pairs, with 20 warmups and 100 timed frames per label and build. The table
 gives the median and range of run medians. Count live Rust allocation bytes
 after dropping the final frame and pixels, relative to the newly constructed
@@ -761,3 +761,11 @@ and `onClick: /one` for the other cases. Each frame produced 3,265 records
 or 1,665 with hidden ink. Each pair's final BGRA buffers matched. Alternating
 `{}` and `{ }` forced misses: over eight pairs the two-colour median including
 software paint was 1,909 µs before and 1,908 µs after, with overlapping ranges.
+
+Sharing identical glyph and cell runs reduced the two-colour snapshot's
+extra live bytes from 512,008 to 293,524 and the partially transparent
+snapshot's from 409,608 to 191,124. Plain labels saved 38,556 bytes. The
+linked control still bypassed replay. In ten alternating pairs against
+`2307513`, two-colour replay including paint took 1,078 [1,049–1,212] µs
+before and 1,136 [1,072–1,183] µs after. Forced misses took 1,910
+[1,871–2,072] and 1,921 [1,875–2,071] µs. Neither shows a clear time win.
