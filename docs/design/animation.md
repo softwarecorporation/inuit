@@ -86,9 +86,11 @@ and stale reports yield `None`. A missing callback never confirms a frame.
 Keep the last confirmed pair for hits, even when discarding older candidates.
 The window doesn't store these pairs for the program or change `ScreenFrames`.
 
-`cargo test -p inuit-window --test panel` checks a spring against the predicted
-time, the final idle tick, a rejected submission and a deterministic replay of
-taps. Set `INUIT_REQUIRE_PRESENTED_TIME=1` on a Mac with a display to require
+`cargo test -p inuit-window --test panel` checks every requested spring position
+against its effective target, the final idle tick, a rejected submission and
+replayed taps. After an expired prediction, the replay tests both a future
+target during motion and a tick that arrives after the spring has settled.
+Set `INUIT_REQUIRE_PRESENTED_TIME=1` on a Mac with a display to require
 real confirmations and taps across a failed return frame. Virtual displays
 can provide no positive timestamps, in which case the default test reports
 that it skipped the real display hit check.

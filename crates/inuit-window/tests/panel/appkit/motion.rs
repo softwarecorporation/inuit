@@ -106,8 +106,41 @@ fn replay() {
     assert_eq!(trace.borrow().hits, [true, true, false]);
 }
 
+fn check_motion(log: &Trace) {
+    let start = log.requested[0].0.now;
+    for (time, rect) in &log.requested {
+        assert!(time.target >= time.now);
+        if time.target >= start + 0.4 {
+            assert_eq!(rect.x, 96.);
+        } else {
+            let u = 40. * (time.target - start);
+            let expected = 96. * (1. - (1. + u) * (-u).exp());
+            assert!((rect.x as f64 - expected).abs() < 0.0001, "{time:?}: {} vs {expected}", rect.x);
+        }
+    }
+}
+
+// The first prediction expired. The next tick can arrive during the spring
+// or after the entire animation, even on a display with a fast refresh rate.
+fn replay_predictions() {
+    for (now, prediction) in [(10.05, 10.10), (10.5, 10.51)] {
+        let trace = Rc::new(RefCell::new(Trace::default()));
+        let mut button = Button { trace: trace.clone(), slots: [Slot::default(); 2], time: None, running: false };
+        for (id, now, predicted) in [(1, 10., 9.99), (2, now, prediction)] {
+            button.frame_time(FrameTime { id, now, target: inuit_inaug::clock_target(now, predicted) });
+            button.frame(200., 100., 1., &[], &mut |_| {}).unwrap();
+        }
+        let log = trace.borrow();
+        assert_eq!(log.requested[0].1.x, 0.);
+        assert_eq!(log.requested[1].0.target, prediction);
+        assert_eq!(button.running, prediction < 10.4);
+        check_motion(&log);
+    }
+}
+
 pub(super) fn run(window: &NSPanel, parent: &NSView, frame: NSRect) {
     replay();
+    replay_predictions();
     if !objc2::available!(macos = 14.0) { return; }
     let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
     app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Regular);
@@ -123,13 +156,10 @@ pub(super) fn run(window: &NSPanel, parent: &NSView, frame: NSRect) {
     until(|| trace.borrow().requested.last().is_some_and(|(_, r)| r.x == 96.));
     {
         let log = trace.borrow();
-        let start = log.requested[0].0.now;
+        check_motion(&log);
         assert!(log.displayed.windows(2).all(|p| p[0].1 < p[1].1));
-        let (time, rect) = log.requested.iter().find(|(t, r)| t.target > t.now && r.x > 0. && r.x < 96.).unwrap();
-        let u = 40. * (time.target - start);
-        let expected = 96. * (1. - (1. + u) * (-u).exp());
-        assert!((rect.x as f64 - expected).abs() < 0.0001);
-        println!("{} requests; sample {} target {} x {}", log.requested.len(), time.now, time.target, rect.x);
+        let predicted = log.requested.iter().filter(|(t, _)| t.target > t.now).count();
+        println!("{} requests; {predicted} future targets", log.requested.len());
     }
     assert!(!attached.draw(), "the final spring sample stops the loop");
     // Virtual displays can report only zeros. Require positive feedback on
