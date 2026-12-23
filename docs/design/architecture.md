@@ -1262,7 +1262,11 @@ with sorted keys and a new `id` for each change.
   between numbers follows the paragraph direction, so `34` appears to the
   left of `12`. The [inline tests](../../crates/inuit-abi/tests/rtl_marks.rs)
   split links even within a number and compare fresh and cached guest pixels
-  with the host. Mixing all three alphabets remains outside this path.
+  with the host. A label with Hebrew, ASCII letters and digits together
+  remains outside this path. For one unclamped line, the guest counts
+  changes of link or direction before reserving cells. The alternating
+  link test fits 2,049 visual intervals in a 256 KiB arena. Wrapped and
+  clamped labels still allocate as they encounter visible intervals.
   For Hebrew-first labels in this set, the guest shapes each span once before
   wrapping, as the host does. At 51.5 px the Instrument Sans `fi` in `אב five`
   forces a second line. A span boundary between the letters keeps the text on

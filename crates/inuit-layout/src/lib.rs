@@ -186,7 +186,20 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             suffix = count;
         }
     }
-    let capacity = node.inline.len() + laid.lines.saturating_sub(1) as usize + usize::from(suffix != 0);
+    // A link can change direction at every letter. Arena growth retains
+    // every previous buffer, so count runs when the whole line is visible.
+    let capacity = if laid.lines == 1 && node.style.line_clamp == 0 && !node.text.is_ascii() {
+        let mut direction = rtl::directions(node.text, rtl);
+        let mut span = 0;
+        let mut previous = None;
+        node.text.char_indices().filter(|&(at, _)| {
+            while node.inline.get(span).is_some_and(|s| s.end <= at) { span += 1; }
+            let run = (span, direction(at));
+            previous.replace(run) != Some(run)
+        }).count()
+    } else {
+        node.inline.len() + laid.lines.saturating_sub(1) as usize + usize::from(suffix != 0)
+    };
     let mut cells = ScratchVec::<Cell>::with_capacity(scratch, capacity)?;
     let glyphs = scratch.put_slice_mut(laid.glyphs)?;
     let visible = glyphs.len() - suffix;
