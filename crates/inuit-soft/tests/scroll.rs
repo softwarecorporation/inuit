@@ -69,6 +69,28 @@ fn diagonal_scroll_reversal_and_fractional_motion() {
 }
 
 #[test]
+fn packed_bands_move_in_both_directions_across_an_edited_row() {
+    fn packed(pixels: &mut [u8]) -> Target<'_> {
+        Target { stride: W * 4, ..target(pixels) }
+    }
+    let mut pixels = vec![0; W * H * 4];
+    let mut history = list([0., 0.]);
+    let mut cache = ScrollCache::new(packed(&mut pixels), &mut history).unwrap();
+    let pages: (&[MaskPage], &[RgbaPage]) = (&[], &[]);
+    let mut fresh = vec![0; W * H * 4];
+    // The edit is inside content rows [128, 256). At a 129-pixel shift
+    // only 127 of those rows overlap the previous frame.
+    for (y, painted) in [(0., H), (-5., 133), (0., 133), (-129., 256), (0., 256)] {
+        let mut records = list([0., y]);
+        if y != 0. { records[11].color = 0x112233ff; }
+        let work = cache.repaint(&records, &pages, [0., y], 1, &mut []).unwrap();
+        assert_eq!(work.copied, ((H - painted) * W) as u64);
+        repaint_with_scratch(None, &records, &pages, &mut packed(&mut fresh), &mut []).unwrap();
+        assert!(cache.pixels() == fresh);
+    }
+}
+
+#[test]
 fn nested_rounded_viewports_do_not_leave_stale_scroll_bands() {
     let mask = std::array::from_fn::<_, 64, _>(|i| i as u8 * 4);
     for scale in [1.25, 1.5] {

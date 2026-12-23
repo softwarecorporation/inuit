@@ -11,7 +11,9 @@ resize. The caller owns both the target and the previous draw records.
 [Inauguration](../../inaug/scene/scroll.in) checks whole-pixel motion and divides
 the overlap into bands aligned to 128 content pixels. The painter compares
 draws and clips in order, then copies matching bands without overwriting
-unread rows. It repaints changed bands and exposed strips. Fractional motion,
+unread rows. When a band fills the stride, one overlapping copy moves all
+its rows. Padded or partial rows move separately to leave padding and
+stationary columns alone. It repaints changed bands and exposed strips. Fractional motion,
 unsupported effects and short history fall back to ordinary painting. A stationary edit
 still uses the original damage rectangle. No offscreen pixels survive.
 
@@ -66,6 +68,15 @@ The probe lent 512 records (32 KiB) to each path. Twelve bands copied
 1,141,920 pixels. The gain applies to this software caller only. Neither
 the guest ABI nor a GPU window enables the cache. To reproduce, run
 `INUIT_INAUGURATION=required cargo test --locked --release -j 2 -p inuit --test scroll_pixels -- --ignored --nocapture`.
+
+On the M5 Pro, switching from row copies at `aa58f26` to one copy per
+packed band cut the same probe's median paint time from 428 µs (368–475)
+to 300 µs (265–336). All ten alternating release pairs improved and every
+frame matched fresh software. The full update was faster in only five
+pairs. Six separate alternating pairs under `/usr/bin/time -l` showed
+overlapping peak footprints: 65.9–68.9 MB before and 66.7–69.2 MB after
+for the whole process, including the damage control and reference frames.
+The cache still uses no extra pixel buffer.
 
 ## A label edit can reuse the order of decoded pictures
 

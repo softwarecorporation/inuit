@@ -240,11 +240,17 @@ fn scroll(
         let band = (l, top, r, bottom);
         if matches_band(old, new.0, band, dx, dy) {
             let bytes = (r - l) as usize * 4;
-            for i in 0..bottom - top {
-                let y = if reverse { bottom - 1 - i } else { top + i };
-                let src = (y - dy) as usize * target.stride + (l - dx) as usize * 4;
-                let dst = y as usize * target.stride + l as usize * 4;
-                target.pixels.copy_within(src..src + bytes, dst);
+            if bytes == target.stride {
+                let src = (top - dy) as usize * bytes;
+                let end = (bottom - dy) as usize * bytes;
+                target.pixels.copy_within(src..end, top as usize * bytes);
+            } else {
+                for i in 0..bottom - top {
+                    let y = if reverse { bottom - 1 - i } else { top + i };
+                    let src = (y - dy) as usize * target.stride + (l - dx) as usize * 4;
+                    let dst = y as usize * target.stride + l as usize * 4;
+                    target.pixels.copy_within(src..src + bytes, dst);
+                }
             }
             work.copied += (r - l) as u64 * (bottom - top) as u64;
             work.bands_reused += 1;
