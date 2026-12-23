@@ -341,6 +341,9 @@ fn run_of<T: Item>(plan: &Plan, visit: &mut dyn FnMut(&Case)) {
 
 /// Calls `visit` with every case and says how many there were.
 pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
+    // ScratchVec also uses the linked allocator unless the oracle opts out.
+    inuit_inaug::choose(inuit_inaug::Way::Rust);
+    assert!(inuit_inaug::arena().is_none());
     let mut cases = 0;
     let mut play = |plan: &Plan| {
         (plan.kind.run)(plan, &mut |case| {
@@ -395,7 +398,9 @@ pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
 
         // The largest capacities a word can hold, in an arena with no room and
         // in one with room for a few items.
-        for capacity in [usize::MAX, usize::MAX - 1, 1 << 32, (1 << 63) - 1] {
+        let half = 1usize << (usize::BITS / 2);
+        let limit = usize::MAX / kind.size.max(1);
+        for capacity in [usize::MAX, usize::MAX - 1, half, isize::MAX as usize, limit, limit.saturating_add(1)] {
             for room in [0, 64] {
                 play(&Plan { kind, capacity, pushes: 0, before: 0, room });
             }
@@ -423,5 +428,6 @@ pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
         let spare = needed(&plan) - plan.before;
         play(&Plan { room: plan.before + next(spare + 3), ..plan });
     }
+    inuit_inaug::choose(inuit_inaug::Way::Built);
     cases
 }

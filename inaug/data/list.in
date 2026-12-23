@@ -20,18 +20,18 @@ import "./scratch.in";
 // there is. Nothing else is written, nothing is allocated, and the arena holds
 // the same bytes as it does after the Rust.
 //
-// Every argument and every result is a 64-bit integer.
+// Every argument and every result occupies one native word.
 
-// True when `count` times `size` does not fit in a word of 64 bits without a
-// sign. Both are split into halves of 32 bits, which a word with a sign can
-// multiply, and the product is assembled from the four products of the halves.
-// A division would not do here: its result has a sign, and a product that has
-// wrapped divides as if it had not.
+// Split each unsigned operand in half so each partial product fits one word.
+// Bit 31 is the sign bit only on a 32-bit target.
 fn list-too-large(count: Int, size: Int) -> Int {
-  let half = 4294967295;
-  let count-high = (count >> 32) & half;
+  let bits = 32;
+  if (1 << 31) < 0 { bits = 16; }
+  if ((count | size) >> bits) == 0 { return 0; }
+  let half = (1 << bits) - 1;
+  let count-high = (count >> bits) & half;
   let count-low = count & half;
-  let size-high = (size >> 32) & half;
+  let size-high = (size >> bits) & half;
   let size-low = size & half;
   // The top halves together reach beyond the word.
   if count-high != 0 {
@@ -41,14 +41,14 @@ fn list-too-large(count: Int, size: Int) -> Int {
   }
   let first = count-high * size-low;
   let second = count-low * size-high;
-  let third = ((count-low * size-low) >> 32) & half;
-  if ((first >> 32) & half) != 0 {
+  let third = ((count-low * size-low) >> bits) & half;
+  if ((first >> bits) & half) != 0 {
     return 1;
   }
-  if ((second >> 32) & half) != 0 {
+  if ((second >> bits) & half) != 0 {
     return 1;
   }
-  if (first & half) + (second & half) + third >= 4294967296 {
+  if (first & half) + (second & half) + third > half {
     return 1;
   }
   return 0;

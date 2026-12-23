@@ -73,7 +73,7 @@ fn main() {
     }
     let mode = env::var("INUIT_INAUGURATION").unwrap_or_default();
     let off = mode == "off";
-    // List capacity checks assume a 64-bit word, and color.in still
+    // Decimal limb arithmetic assumes a 64-bit word, and color.in still
     // needs a wide result to distinguish opaque white from the error -1.
     let wide = env::var("CARGO_CFG_TARGET_POINTER_WIDTH").as_deref() == Ok("64");
     let compiler = if off || !wide { None } else { compiler() };

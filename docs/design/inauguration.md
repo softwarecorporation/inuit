@@ -778,7 +778,8 @@ list lies at the same place.
 
 **How it is checked.** The Rust list is asked to do what the plan of a case
 says, step by step, and each step is given to the port to repeat in an arena of
-the same size. The test compares 48,425 steps and finds no difference:
+the same size. The reference list uses the Rust allocator even when the
+native library is linked. The test compares 48,473 steps:
 
 - items of twelve kinds: of one, two, four, eight, sixteen and thirty-two
   bytes; of three, ten and twenty-four bytes, which are not a power of two; an
@@ -789,8 +790,8 @@ the same size. The test compares 48,425 steps and finds no difference:
   for each block a list takes;
 - bytes handed out before the list is opened, so that its first block does not
   start on the alignment of its items;
-- the largest capacities a word can hold, which need the largest size there is
-  unless the item has no bytes;
+- the largest capacities a word can hold and both sides of the byte limit
+  for each item size greater than one;
 - 4,000 lists from a fixed seed, in arenas of every size around what they need.
 
 After every step the port must give the same code and the same size needed, its
@@ -819,7 +820,7 @@ It uses the harness under
 [The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
 reads a case of this piece in its kind 12: the step, the item pushed, the arena
 and what must hold afterwards. The harness sets the three words of the arena up
-itself over a block aligned to 64 bytes. All 48,425 steps run with no
+itself over a block aligned to 64 bytes. All 48,473 steps run with no
 difference.
 
 ```sh
@@ -2560,9 +2561,9 @@ Before enabling ARMv7, check these contracts against Rust:
    Use native words for pointers, lengths, indices, run starts, arena fields
    and `usize` or `isize` fields in edit reports.
 2. Check saturated allocation sizes at the target word limit. [Scratch](../../inaug/data/scratch.in)
-   detects carry without a fixed shift. The list capacity check still uses
-   32-bit halves, and the mask's three-byte bullet limit and `address-half`
-   still assume a 64-bit word.
+   detects carry without a fixed shift. [List capacity](../../inaug/data/list.in)
+   uses 16-bit halves on 32-bit targets and 32-bit halves on 64-bit targets.
+   The mask's three-byte bullet limit and `address-half` still assume a 64-bit word.
 3. Give [hex colours](../../inaug/scene/color.in) an explicit `i64` accumulator
    and return type, including alpha expansion for short forms. `#fff`, `#ffff`,
    `#ffffff` and `#ffffffff` must all return 4294967295, distinct from invalid
@@ -2572,6 +2573,12 @@ Before enabling ARMv7, check these contracts against Rust:
    must widen both 24-bit significands before multiplying and keep the 48-bit
    product through `soft-finish`. Check fixed record strides separately: 56 bytes
    for `PathCommand` and 64 bytes for packed scene records.
+4. Treat [decimal limbs](../../inaug/layout/decimal.in) as unsigned 32-bit
+   values. Widen before multiplying or combining a remainder with the next
+   limb for division. Right shifts in `decimal-raise`, `decimal-drop` and
+   `decimal-bits` must shift in zeros. For example, doubling `0x80000000`
+   must leave a low limb of zero and a carry of one. A sign-extending shift
+   gives `0xffffffff` and can keep the bit-counting loop from terminating.
 
 **Building Inuit from source.** A machine
 without the compiler builds Inuit as before, with the Rust. A machine that has
