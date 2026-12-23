@@ -189,7 +189,8 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // Arena growth retains every previous buffer. Count runs before wrapping
     // and allow a split at each line break. Clamped text may hide most runs.
     let breaks = laid.lines.saturating_sub(1) as usize;
-    let capacity = if node.style.line_clamp == 0 && !node.text.is_ascii() {
+    let ascii = node.text.is_ascii();
+    let capacity = if node.style.line_clamp == 0 && !ascii {
         let mut levels = rtl::Levels::new(node.text, rtl);
         let mut span = 0;
         let mut previous = None;
@@ -202,7 +203,9 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         node.inline.len() + breaks + usize::from(suffix != 0)
     };
     let mut cells = ScratchVec::<Cell>::with_capacity(scratch, capacity)?;
-    let glyphs = scratch.put_slice_mut(laid.glyphs)?;
+    // ASCII without a clamp marker already has its final visual pens.
+    let glyphs = laid.glyphs;
+    let mut replay = if ascii && suffix == 0 { None } else { Some(scratch.put_slice_mut(glyphs)?) };
     let visible = glyphs.len() - suffix;
     // If even the marker did not fit, distinguish hidden ink from ordinary
     // trailing spaces on a line which reached the limit without truncation.
@@ -242,9 +245,9 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let id = if blank {
             space
         } else {
-            let Some(glyph) = glyphs.get_mut(index) else { break };
+            let Some(glyph) = glyphs.get(index) else { break };
             baseline = Some(glyph.baseline);
-            glyph.x = left;
+            if let Some(ink) = &mut replay { ink[index].x = left; }
             index += 1;
             if ch == 'f' && glyph.glyph != f {
                 chars.next();
@@ -262,7 +265,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         }
         gap = if end < node.text.len() { run.letter_spacing } else { 0. };
         let right = left + advance + gap;
-        let mut level = levels.at(start);
+        let mut level = if ascii { 0 } else { levels.at(start) };
         if blank && below && !wrap { level = u8::from(rtl); }
         if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level && last.top == top {
             last.end = end;
@@ -279,6 +282,10 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         top = laid.height - height;
         left = 0.;
     }
+    let Some(glyphs) = replay else {
+        inline_rows(face, node, laid, cells.as_mut_slice());
+        return Ok(cells.into_slice());
+    };
     if suffix != 0 {
         // Rebuild the marker's logical pen too: retained ink may already be
         // mirrored. A zero-length interval keeps it outside every link.

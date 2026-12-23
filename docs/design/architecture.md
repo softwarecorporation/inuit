@@ -805,6 +805,8 @@ label and its ancestors before combining the visible cells. Otherwise a
 hidden line can widen the reported bounds of a shorter visible line.
 The plain layout builds cells for links before focus so the first tap and
 the reader both find the link without waiting for an underline.
+ASCII links without a truncation marker reuse the measured glyph positions.
+Mixed directions and truncation still need a copy to reposition the ink.
 Row identity uses the same groups of inline spans, borrowing their labels
 and actions without building paths or measuring bounds a second time.
 
