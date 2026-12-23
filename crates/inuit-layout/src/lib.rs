@@ -1199,7 +1199,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             )),
             Kind::Image => {
                 let (width, height) = if node.src.starts_with("path:") {
-                    (0.0, 0.0)
+                    match (fixed_width, fixed_height) {
+                        (Some(w), Some(h)) => (w, h),
+                        _ => self.text.image_size(node.src).unwrap_or((0., 0.)),
+                    }
                 } else if let Some(image) = self.screen.images.iter().find(|image| image.name == node.src) {
                     (image.width as f32, image.height as f32)
                 } else {

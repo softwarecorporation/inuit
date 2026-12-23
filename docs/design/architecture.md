@@ -1128,6 +1128,11 @@ it needs.
    picture is placed in its box in one of three ways: stretched to fill the box,
    enlarged to cover the box with its middle kept, or shrunk to fit inside the
    box and centred. Its corners are rounded when the node names a radius.
+   A `path:` source describes drawing commands. When either dimension is
+   missing, [layout](../../crates/inuit-layout/src/lib.rs) asks the caller's
+   `TextMeasurer::image_size` for a natural size. Explicit dimensions win,
+   and the usual minimum and maximum constraints still apply. The default
+   measurers leave unspecified dimensions at zero and never open a path as a file.
 7. **The scene.** `inuit-scene` writes the drawing records, a box before
    everything inside it. A box is filled first and its border is drawn over
    the fill, so a border that is translucent, as `border-[#ffffff1f]` is, shows

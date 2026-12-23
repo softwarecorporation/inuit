@@ -501,6 +501,37 @@ fn a_text_keeps_one_copy_of_its_glyphs_however_deep_it_lies() {
 }
 
 #[test]
+fn path_measurement_supplies_only_missing_dimensions() {
+    struct Trace;
+    impl inuit_text::TextMeasurer for Trace {
+        fn measure<'a>(
+            &mut self, _: &str, _: f32, _: u16, _: inuit_core::tree::Family, _: f32, _: &mut Scratch<'a>,
+        ) -> Result<inuit_text::TextLayout<'a>, inuit_core::scratch::Full> {
+            unreachable!("the fixture has no text")
+        }
+
+        fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
+            assert_eq!(name, "path:v1:M 1 2 L 3 4");
+            Some((53., 29.))
+        }
+    }
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"start","children":[
+        {"kind":"image","src":"path:v1:M 1 2 L 3 4","style":{"maxWidth":47}},
+        {"kind":"image","src":"path:v1:M 1 2 L 3 4","style":{"width":17}},
+        {"kind":"image","src":"path:v1:M 1 2 L 3 4","style":{"height":13}},
+        {"kind":"image","src":"path:v1:M 0 0 L 1 1","style":{"width":7,"height":9}}
+    ]}]}"#;
+    let mut bytes = [0; 65536];
+    let mut scratch = Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
+    let measured = layout(&screen, 250., 100., &mut Trace, &mut scratch).unwrap();
+    let rects = [2, 3, 4, 5].map(|i| measured.nodes[i].rect);
+    assert_eq!(rects.map(|r| (r.x, r.w, r.h)), [(0., 47., 29.), (47., 17., 29.), (64., 53., 13.), (117., 7., 9.)]);
+    let (_, plain) = laid(core::str::from_utf8(ir).unwrap(), "{}", 250., 100.);
+    assert_eq!((plain.nodes[2].rect.w, plain.nodes[2].rect.h), (0., 0.));
+}
+
+#[test]
 fn scroll_offsets_scale_and_clamp_without_moving_the_hit_clip() {
     struct NoText;
     impl inuit_text::TextMeasurer for NoText {

@@ -8,7 +8,7 @@ use inuit_core::{
 use inuit_layout::{Layout, layout};
 use inuit_scene::{self as scene, DrawRecord, path::Command};
 use inuit_soft::{Target, paint};
-use inuit_text::{Face, MaskPage, ScratchMasks, SingleFace};
+use inuit_text::{Face, MaskPage, ScratchMasks, TextLayout, TextMeasurer};
 
 const W: usize = 240;
 const H: usize = 96;
@@ -17,14 +17,20 @@ const VIEW: &[u8] = br##"{"version":7,"root":[
     {"kind":"stack","axis":"overlay","style":{"width":224,"height":80,"marginLeft":8,"marginTop":8,
       "backgroundColor":"#112c32","cornerRadius":18,"overflowHidden":true},"children":[
       {"kind":"stack","axis":"row","style":{"width":224,"height":2,"marginTop":39,"backgroundColor":"#416064"}},
-      {"kind":"image","src":"path:v1:M 0 40 L 224 40","style":{"id":"trace","width":224,"height":80,
-        "foregroundColor":"#70f2c1","classes":["[stroke-width:4px]"]}}
+      {"kind":"button","onClick":"invert","style":{"ariaLabel":"Invert waveform","padding":0,"backgroundColor":"#00000000","cornerRadius":0},"children":[
+        {"kind":"image","src":"path:v1:M 0 40 L 224 40","style":{"id":"trace","maxWidth":224,
+          "foregroundColor":"#70f2c1","classes":["[stroke-width:4px]"]}}
+      ]}
     ]},
     {"kind":"stack","axis":"row","style":{"width":4,"height":88,"marginLeft":118,"marginTop":4,"backgroundColor":"#ff7846","cornerRadius":2}}
   ]}
 ]}"##;
 
 unsafe extern "C" {
+    #[link_name = "trace-invert"]
+    fn invert(samples: *mut i64, count: usize);
+    #[link_name = "trace-size"]
+    fn trace_size(count: usize, out: *mut usize) -> usize;
     #[link_name = "trace-path"]
     fn trace_path(
         samples: *const i64,
@@ -33,6 +39,30 @@ unsafe extern "C" {
         height: i64,
         path: *mut Command,
     ) -> usize;
+}
+
+struct Trace(usize);
+
+impl TextMeasurer for Trace {
+    fn measure<'a>(
+        &mut self,
+        _: &str,
+        _: f32,
+        _: u16,
+        _: inuit_core::tree::Family,
+        _: f32,
+        _: &mut Scratch<'a>,
+    ) -> Result<TextLayout<'a>, Full> {
+        unreachable!("the waveform has no text")
+    }
+
+    fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
+        assert_eq!(name, "path:v1:M 0 40 L 224 40");
+        let mut size = [0; 2];
+        // SAFETY: trace-size writes at most two native words.
+        let measured = unsafe { trace_size(self.0, size.as_mut_ptr()) };
+        (measured == 1).then_some((size[0] as f32, size[1] as f32))
+    }
 }
 
 struct NoPictures;
@@ -126,27 +156,47 @@ fn run() {
         400,
     )
     .unwrap();
+    let mut samples: [i64; 25] = [
+        100, 100, 0, 0, 22, -36, 65, -86, 50, -24, 0, 0, 0, 0, 28, -44, 78, -63, 18, 0, 0, 0, -36,
+        -100, -100,
+    ];
+    let index = screen.find("trace").unwrap() as usize;
+    let mut bytes = [0; 32768];
+    for (count, expected) in [(1, (0., 0.)), (13, (120., 80.))] {
+        let short = layout(
+            &screen,
+            W as f32,
+            H as f32,
+            &mut Trace(count),
+            &mut Scratch::new(&mut bytes),
+        )
+        .unwrap();
+        let rect = short.nodes[index].rect;
+        assert_eq!((rect.w, rect.h), expected);
+    }
     let laid = layout(
         &screen,
         W as f32,
         H as f32,
-        &mut SingleFace(&face),
+        &mut Trace(samples.len()),
         &mut scratch,
     )
     .unwrap();
     assert!(laid.warnings.is_empty() && screen.warnings.is_empty());
-    let mut bytes = [0; 32768];
+    let button = screen.nodes[index].parent;
+    let control = screen.nodes[button as usize];
+    assert_eq!(control.role, inuit_core::tree::Role::Button);
+    assert_eq!(control.name, "Invert waveform");
+    assert_eq!(laid.hit_pressable(&screen, 9., 10.), None);
+    assert_eq!(laid.hit_pressable(&screen, 120., 48.), None);
+    let original = samples;
     let mut frame = Replay {
         draws: [DrawRecord::fill([0.; 4], [0.; 4], 0); 12],
         len: 0,
         mask: [0; 224 * 80],
     };
     for sign in [1i64, -1] {
-        let samples = [
-            100, 100, 0, 0, 22, -36, 65, -86, 50, -24, 0, 0, 0, 0, 28, -44, 78, -63, 18, 0, 0, 0,
-            -36, -100, -100,
-        ]
-        .map(|v| v * sign);
+        assert_eq!(samples, original.map(|v| v * sign));
         let used = frame
             .build(&screen, &laid, &face, &samples, &mut bytes)
             .unwrap();
@@ -223,7 +273,15 @@ fn run() {
         });
         emit(&frame.mask);
         emit(&pixels);
+        let hit = laid.hit_pressable(&screen, 110., 48.).unwrap();
+        assert_eq!(hit, button);
+        match screen.nodes[hit as usize].event {
+            // SAFETY: the caller lends the entire writable sample array.
+            "invert" => unsafe { invert(samples.as_mut_ptr(), samples.len()) },
+            _ => panic!("unexpected waveform action"),
+        }
     }
+    assert_eq!(samples, original);
 }
 
 #[cfg(not(target_os = "none"))]

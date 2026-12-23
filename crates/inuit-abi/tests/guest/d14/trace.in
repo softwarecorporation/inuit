@@ -1,3 +1,15 @@
+fn trace-invert(samples: Int, count: Int) -> void {
+  for i in 0..count { samples[i] = 0 - samples[i]; }
+}
+
+// Reserve ten pixels per sample interval and eight divisions vertically.
+fn trace-size(count: Int, out: Int) -> Int {
+  if count < 2 { return 0; }
+  out[0] = (count - 1) * 10;
+  out[1] = 8 * 10;
+  return 1;
+}
+
 // The caller lends one zeroed seven-word path command per signed sample.
 fn trace-path(samples: Int, count: Int, width: Int, height: Int, path: Int) -> Int {
   if count < 2 { return 0; }

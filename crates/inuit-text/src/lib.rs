@@ -1213,6 +1213,8 @@ pub trait TextMeasurer {
     ) -> Result<TextLayout<'a>, Full>;
 
     /// The size of a picture in pixels, when the measurer knows it.
+    /// A `path:` source with an unspecified dimension can supply its natural
+    /// size here. Treat the source as drawing commands, never a file name.
     fn image_size(&mut self, _name: &str) -> Option<(f32, f32)> {
         None
     }
