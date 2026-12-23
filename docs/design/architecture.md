@@ -1046,7 +1046,10 @@ it needs.
    enough for every segment, with one byte per crossing direction. A scan
    keeps up to 64 coverage values and 16 crossings in 336 local bytes.
    Wider rows borrow coverage from scratch. A seventeenth crossing moves
-   the scan to scratch once for the rest of the glyph. A variable font is
+   the scan to scratch once for the rest of the glyph. Both full and viewport
+   scenes round the pen before applying the mask bearings. They saturate at
+   the signed 32-bit limits so [distant glyphs](../../crates/inuit-scene/tests/viewport.rs)
+   stay on the same side of the screen. A variable font is
    set to the weight a text asks for. A host gives a sans font and can add a static bold
    file for it, a serif face and a monospace face. The shaping cache keys on
    the family as well as the size and weight. Registering a serif face clears

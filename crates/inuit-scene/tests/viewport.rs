@@ -62,6 +62,20 @@ fn default_builders_keep_the_full_run_and_its_scratch_requirement() {
 }
 
 #[test]
+fn full_runs_keep_extreme_bearings_offscreen_without_wrapping() {
+    let glyphs = [placed(2, -3e9, 8.), placed(1, 5., -3e9), placed(1, 7.5, 8.5)];
+    let mut bytes = vec![0; 256 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let out = inuit_scene::record_buffer(&screen, &laid, &mut scratch).unwrap();
+    let n = inuit_scene::build(&screen, &laid, &mut Masks::default(), &mut NoPictures, &mut scratch, out).unwrap();
+    assert_eq!(n, 4);
+    assert_eq!(out[1].rect, [i32::MIN as f32, 4., 4., 4.]);
+    assert_eq!(out[2].rect, [5., i32::MIN as f32, 4., 4.]);
+    assert_eq!(out[3].rect, [8., 5., 4., 4.]);
+}
+
+#[test]
 fn a_distant_unclipped_row_needs_no_reservation_or_masks() {
     let glyphs = [placed(1, 8., 4.); 6000];
     let mut bytes = vec![0; 256 * 1024];

@@ -984,17 +984,10 @@ fn emit<'a, const VIEWPORT: bool>(
                 if mask.is_empty() {
                     continue;
                 }
-                let (x, y) = if VIEWPORT {
-                    let y = (round(laid.text_origin.1 + glyph.baseline) as i32).saturating_sub(mask.top) as f32;
-                    if outside(y, mask.height as f32, 0., ink_view.y, ink_view.h) { continue; }
-                    let x = (round(laid.text_origin.0 + glyph.x) as i32).saturating_add(mask.left) as f32;
-                    if outside(x, mask.width as f32, 0., ink_view.x, ink_view.w) { continue; }
-                    (x, y)
-                } else {
-                    let x = round(laid.text_origin.0 + glyph.x) as i32 + mask.left;
-                    let y = round(laid.text_origin.1 + glyph.baseline) as i32 - mask.top;
-                    (x as f32, y as f32)
-                };
+                let y = (round(laid.text_origin.1 + glyph.baseline) as i32).saturating_sub(mask.top) as f32;
+                if VIEWPORT && outside(y, mask.height as f32, 0., ink_view.y, ink_view.h) { continue; }
+                let x = (round(laid.text_origin.0 + glyph.x) as i32).saturating_add(mask.left) as f32;
+                if VIEWPORT && outside(x, mask.width as f32, 0., ink_view.x, ink_view.w) { continue; }
                 let color = match node.placeholder_color {
                     Some(color) if node.muted => color,
                     _ if node.muted => (style.color & 0xffff_ff00) | ((style.color & 0xff) / 2).max(1),
