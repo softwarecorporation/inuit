@@ -35,6 +35,7 @@ fn mixed_fields_match_the_host_at_run_boundaries() {
         "A אב 12 גד B", "אב 123 Space", "Aאב12", "אב1A2גד3B", "12 אב fi", "fi 1 אב 23 ",
         "אב 12.3 A", "A אב 1,234", "אב, A", "A, אב", "אב 12.3", "אב.גד",
         "אב -12.3 A", "A אב +42", "אב 4-5", "אב $12.30", "A אב 20% B", "אב #42", "A אב $$12%% B",
+        "אב ₪12.30", "A אב 12€ B", "אב £$2%", "אב 4−5", "A אב −12", "אב ₪ € A",
         "א1oﬃ", "ﬀ אב 1", "אב ﬂ 12", "ﬃאבﬄ", "A אב ﬃ"] {
         for caret in s.char_indices().map(|(i, _)| i).chain([s.len()]) {
             for anchor in [0, caret, s.len()] { cases.push((s, caret, anchor)); }

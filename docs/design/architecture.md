@@ -1337,10 +1337,10 @@ with sorted keys and a new `id` for each change.
   order as on the host. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.
   Single-line fields can mix unmarked Hebrew, ASCII letters and digits,
-  Latin ligature characters (U+FB00 through U+FB06) and the ASCII punctuation
-  `, . + - $ % #`. In both labels and fields, [Inauguration](../../inaug/layout/layout.in)
-  keeps a single comma, period, plus or hyphen between digits inside the number.
-  A run of `$`, `%` or `#` joins the number if it touches a digit. A space
+  Latin ligature characters (U+FB00 through U+FB06) and `, . + - − $ % # ₪ € £`.
+  In both labels and fields, [Inauguration](../../inaug/layout/layout.in)
+  keeps a single comma, period, plus, hyphen or minus between digits inside the number.
+  A run of `$`, `%`, `#`, `₪`, `€` or `£` joins the number if it touches a digit. A space
   breaks that connection. The [direction walker](../../crates/inuit-layout/src/rtl.rs)
   asks once per run, even when a link splits the symbols. See
   [UAX #9, W4 and W5](https://www.unicode.org/reports/tr9/#W4).

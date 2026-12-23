@@ -19,6 +19,7 @@ fn mixed_inline_labels_keep_span_colours_in_both_directions() {
     check_inline_labels(&["אב1A2גד3B"], 15, 20, 0, Some((40, 0)), None);
     for clamp in [None, Some((60, 0)), Some((52, 1))] {
         check_inline_labels(&["אב $12.30", "אב -12 A", "A אב 20% B", "אב #42", "אב 12+3", "אב fi $2"], 12, 16, 0, clamp, None);
+        check_inline_labels(&["אב ₪12.30", "A אב 12€ B", "אב £$2%", "אב 4−5", "אב fi ₪2"], 12, 16, 0, clamp, None);
     }
 }
 
@@ -250,6 +251,7 @@ fn compare_clicks(face: &Face<'_>, spacing: f32) {
         "אב 12.3 A", "A אב 1,234", "אב, A", "A, אב", "אב 12.3", "אב.גד", "אב", "A א 1..3",
         "אב -12.3 A", "A אב +42", "אב 4-5", "אב 3+4", "אב $12.30", "A אב 20% B",
         "אב #42", "A אב $$12%% B", "אב $ A", "A אב 1-+2", "A אב $ 42", "אב 12% A",
+        "אב ₪12.30", "A אב 12€ B", "אב £$2%", "אב 4−5", "A אב −12", "אב ₪ € A",
         "א1oﬃ", "ﬀ אב 1", "אב ﬂ 12", "ﬃאבﬄ", "A אב ﬃ"] {
         let values = serde_json::json!({"s":text}).to_string();
         let mut bytes = vec![0; 64 * 1024];

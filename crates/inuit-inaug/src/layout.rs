@@ -293,8 +293,16 @@ pub fn number_run_of(text: &[u8], at: usize) -> (usize, bool) {
     }
     if at >= text.len() { return (0, false); }
     let left = at > 0 && text[at - 1].is_ascii_digit();
-    let symbols = text[at..].iter().take_while(|&&b| matches!(b, b'#' | b'$' | b'%')).count();
-    let len = symbols.max(1);
+    let mut symbols = 0;
+    loop {
+        symbols += match &text[at + symbols..] {
+            [b'#' | b'$' | b'%', ..] => 1,
+            [0xc2, 0xa3, ..] => 2,
+            [0xe2, 0x82, 0xaa | 0xac, ..] => 3,
+            _ => break,
+        };
+    }
+    let len = if symbols != 0 { symbols } else if text[at..].starts_with("−".as_bytes()) { 3 } else { 1 };
     let right = text.get(at + len).is_some_and(u8::is_ascii_digit);
     (len, if symbols == 0 { left && right } else { left || right })
 }

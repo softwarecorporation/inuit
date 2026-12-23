@@ -13,7 +13,7 @@ pub(super) fn field_run(text: &str) -> FieldRun {
     for ch in text.chars() {
         match ch {
             ' ' | '0'..='9' => (),
-            ',' | '.' | '+' | '-' | '$' | '%' | '#' | 'a'..='z' | 'A'..='Z'
+            ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'a'..='z' | 'A'..='Z'
                 | '\u{fb00}'..='\u{fb06}' => latin_or_separator = true,
             'א'..='ת' => hebrew = true,
             _ => return FieldRun::Unsupported,
@@ -47,8 +47,9 @@ impl<'a> Levels<'a> {
         let bytes = self.bytes;
         // Only Hebrew letters start with this byte in the accepted alphabet.
         let hebrew = |byte: u8| byte == "א".as_bytes()[0];
-        let punctuation = |b| matches!(b, b',' | b'.' | b'+' | b'-' | b'$' | b'%' | b'#');
-        let neutral = |b| b == b' ' || punctuation(b);
+        // Only £, ₪, € and − have these leads in the accepted alphabet.
+        let punctuation = |b| matches!(b, b',' | b'.' | b'+' | b'-' | b'$' | b'%' | b'#' | 0xc2 | 0xe2);
+        let neutral = |b| b == b' ' || punctuation(b) || matches!(b, 0x80..=0xbf);
         let byte = bytes[at];
         let number = if punctuation(byte) {
             if at >= self.symbols_end {
