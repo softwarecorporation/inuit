@@ -1246,9 +1246,12 @@ with sorted keys and a new `id` for each change.
    manifest are written and built, and Space's packager applies the payload's
    base-relative fixups. Space ran the payload of 2026-12-21 in an x86_64
    guest with no operating system and drew all 16 of its templates in two
-   states each. A scene can now be described for a device of the guest (see
-   "One interface over Metal, Vulkan and the processor"). Still to do: the
-   same inside Space's own compositor, and a device there that reads a scene.
+   states each. In Space's compositor, the [Files client](https://github.com/softwarecorporation/space/blob/1e98984e526abf35999ddafacfb6124436fce77c/components/desktop/window-files-inuit.in)
+   draws the Enter key into a private 44×20 tile. The [QEMU check](https://github.com/softwarecorporation/space/blob/1e98984e526abf35999ddafacfb6124436fce77c/scripts/check-inuit-files.py#L53-L100)
+   matched all 3,520 pixels across idle and hover in Orbit and Alpenglowed.
+   It reconstructs corner coverage against each shell's background. This
+   checks one control, not all 16 templates or a physical device consuming
+   exported scene pages.
 6. **Draw everything a template can describe.** A list scrolls with the wheel
    and a row is brought into view by its key, pictures are drawn, and a field
    takes typing on macOS and headlessly. Full OpenType shaping remains to be
