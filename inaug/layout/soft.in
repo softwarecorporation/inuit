@@ -110,9 +110,9 @@ fn soft-make(sign: Int, kept: Int, unit: Int) -> Int {
   return (sign << 31) | (power << 23) | (kept & 8388607);
 }
 
-// True when the number is not a number.
+// Only NaNs have a magnitude above infinity.
 fn soft-is-nan(bits: Int) -> Int {
-  if ((bits >> 23) & 255) == 255 && (bits & 8388607) != 0 {
+  if (bits & 0x7fffffff) > 0x7f800000 {
     return 1;
   }
   return 0;
@@ -151,7 +151,7 @@ fn soft-is-zero(bits: Int) -> Int {
 // that is not a number.
 fn soft-above(left: Int, right: Int) -> Int {
   // A zero of either sign is not above a zero of either sign.
-  if soft-is-zero(left) == 1 && soft-is-zero(right) == 1 {
+  if ((left | right) & 0x7fffffff) == 0 {
     return 0;
   }
   let ls = (left >> 31) & 1;
@@ -161,21 +161,9 @@ fn soft-above(left: Int, right: Int) -> Int {
   }
   let lm = left & 0x7fffffff;
   let rm = right & 0x7fffffff;
-  if ls == 1 {
-    return soft-below-magnitudes(lm, rm);
-  }
-  if lm > rm {
-    return 1;
-  }
-  return 0;
-}
-
-// True when the first magnitude is below the second: for two numbers below zero,
-// the one with the larger magnitude is the smaller.
-fn soft-below-magnitudes(left: Int, right: Int) -> Int {
-  if left < right {
-    return 1;
-  }
+  // Negative numbers sort in reverse order of magnitude.
+  if lm < rm { return ls; }
+  if lm > rm { return 1 - ls; }
   return 0;
 }
 
@@ -310,9 +298,9 @@ fn soft-finish(sign: Int, held: Int, unit: Int, less: Int, more: Int) -> Int {
 // Gives what remains of the first number when the second is taken from it, as
 // `-` gives it in the Rust.
 fn inuit-soft-take(left: Int, right: Int) -> Int {
-  // A number that is not a number comes back quiet with the sign it had,
-  // although the second number is taken and not added.
-  if soft-is-nan(left) == 1 || soft-is-nan(right) == 1 {
+  // Addition handles a NaN on the left. Preserve the right NaN's sign
+  // before negating the subtrahend.
+  if soft-is-nan(right) == 1 {
     return soft-nan(left, right);
   }
   return inuit-soft-add(left, right ^ 0x80000000);
@@ -355,50 +343,32 @@ fn inuit-soft-times(left: Int, right: Int) -> Int {
   return soft-finish(sign, ld * rd, lE + rE, 0, 0);
 }
 
-// Gives the larger of two numbers as `max` gives it in the Rust: the other one
-// when one is not a number, and a zero with a plus when both are zeros.
-fn inuit-soft-larger(left: Int, right: Int) -> Int {
-  let left-nan = soft-is-nan(left);
-  let right-nan = soft-is-nan(right);
-  if left-nan == 1 && right-nan == 1 {
-    return left | 4194304;
-  }
-  if left-nan == 1 {
+// Unlike a strict comparison, min and max order negative zero below
+// positive zero. Compare signs first, then reverse magnitudes for negatives.
+fn soft-extreme(left: Int, right: Int, smaller: Bool) -> Int {
+  let lm = left & 0x7fffffff;
+  let rm = right & 0x7fffffff;
+  if lm > 0x7f800000 {
+    if rm > 0x7f800000 { return left | 4194304; }
     return right;
   }
-  if right-nan == 1 {
-    return left;
-  }
-  if soft-is-zero(left) == 1 && soft-is-zero(right) == 1 {
-    return left & right;
-  }
-  if soft-above(right, left) == 1 {
+  if rm > 0x7f800000 { return left; }
+  let negative = (left & 0x80000000) != 0;
+  if ((left ^ right) & 0x80000000) != 0 {
+    if negative == smaller { return left; }
     return right;
   }
-  return left;
+  let prefer-larger-magnitude = negative == smaller;
+  if (lm > rm) == prefer-larger-magnitude { return left; }
+  return right;
 }
 
-// Gives the smaller of two numbers as `min` gives it in the Rust: the other one
-// when one is not a number, and a zero with a minus when both are zeros.
+fn inuit-soft-larger(left: Int, right: Int) -> Int {
+  return soft-extreme(left, right, false);
+}
+
 fn inuit-soft-smaller(left: Int, right: Int) -> Int {
-  let left-nan = soft-is-nan(left);
-  let right-nan = soft-is-nan(right);
-  if left-nan == 1 && right-nan == 1 {
-    return left | 4194304;
-  }
-  if left-nan == 1 {
-    return right;
-  }
-  if right-nan == 1 {
-    return left;
-  }
-  if soft-is-zero(left) == 1 && soft-is-zero(right) == 1 {
-    return left | right;
-  }
-  if soft-above(right, left) == 1 {
-    return left;
-  }
-  return right;
+  return soft-extreme(left, right, true);
 }
 
 // Gives the quotient of the first number by the second as `/` gives it in the

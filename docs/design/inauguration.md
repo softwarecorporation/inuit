@@ -1902,6 +1902,23 @@ outside, including infinities. Either sign of NaN gives 0. In the remaining
 interval the rounded value lies between 0.5 and 255.5, so truncation alone
 gives a byte. The transition tests below check both sides of all 255 steps.
 
+The integer painter shares one minimum and maximum comparison in
+`soft-extreme`. A magnitude above infinity identifies a NaN. Otherwise
+the sign orders opposite signs, including the two zeros, and negative
+numbers reverse the magnitude order. The strict comparison used to pick
+a corner still treats both zeros as equal.
+
+On the M5 Pro, 16 alternating release pairs against `86b46f0` took a
+median 8.624 ms before and 7.689 ms after for the 780 × 1688 companion
+paint (ranges 7.999–8.949 and 6.749–8.016 ms). Each pair drew the same
+253 records with `Edges::Whole` forced, timed seven paints with `clock()`
+after three warmups and compared every frame to Rust outside the timer.
+All 16 pairs used less CPU time. In ten separate alternating pairs,
+`/usr/bin/time -l` counted a median 1.623 billion instructions before and
+1.445 billion after per process. Peak footprint ranges overlapped. This
+measures the guest arithmetic on the Mac, not the default Mac painter or
+display time.
+
 **A rounding step can change the border.** The integer port uses
 `inuit-soft-root` in `inaug/layout/soft.in`. The Rust reference uses
 `libm::sqrtf`, with hardware instructions where available. For the
