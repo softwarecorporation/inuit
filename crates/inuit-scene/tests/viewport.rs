@@ -67,6 +67,34 @@ fn transparent_fills_need_no_slots_but_their_borders_do() {
 }
 
 #[test]
+fn transparent_text_keeps_its_width_without_requesting_masks() {
+    let ir = br##"{"version":7,"root":[
+        {"kind":"text","content":"XYZ","style":{"foregroundColor":"#11223300"}},
+        {"kind":"text","content":"A","style":{"foregroundColor":"#11223301"}},
+        {"kind":"input","bind":"q","placeholder":"B","placeholderColor":"#ff0000","style":{"foregroundColor":"transparent","backgroundColor":"transparent"}},
+        {"kind":"text","style":{"foregroundColor":"transparent"},"parts":[
+            {"kind":"literal","value":"X","style":{}},
+            {"kind":"literal","value":"C","style":{"foregroundColor":"#00ff00"}}]}
+    ]}"##;
+    let mut bytes = vec![0; 65536];
+    let mut scratch = Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let laid = layout(&screen, 128., 128., &mut SingleFace(&face), &mut scratch).unwrap();
+    assert!(laid.nodes[1].rect.w > 0.);
+    assert_eq!(laid.nodes[1].text.unwrap().glyphs.len(), 3);
+    for viewport in [false, true] {
+        let reserve = if viewport { record_buffer } else { inuit_scene::record_buffer };
+        let out = reserve(&screen, &laid, &mut scratch).unwrap();
+        let draw = if viewport { build } else { inuit_scene::build };
+        let mut masks = Masks::default();
+        let count = draw(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out).unwrap();
+        assert_eq!((masks.0, count, out.len()), (3, 4, 5));
+        assert_eq!((out[1].color, out[2].color, out[3].color), (0x11223301, 0xff0000ff, 0x00ff00ff));
+    }
+}
+
+#[test]
 fn default_builders_keep_the_full_run_and_its_scratch_requirement() {
     let glyphs = vec![placed(1, 8., 900.); 10_000];
     let mut bytes = vec![0; 1024 * 1024];

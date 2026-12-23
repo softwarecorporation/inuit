@@ -831,7 +831,10 @@ way.
 
 The scene neither reserves nor writes a separate record for a fully
 transparent solid fill. A field with that fill still draws its outline,
-text and caret. A gradient still needs its own effect record.
+text and caret. A gradient still needs its own effect record. Transparent
+plain text keeps its layout but needs no glyph records or masks. Inline
+spans and placeholders can supply their own visible colours. Skip invisible
+glyphs before the host turns a colour emoji into an untinted image.
 
 A node that lies outside the screen writes no record: the list of 320 rows
 of the companion screen keeps only the rows that reach the viewport, and the

@@ -592,6 +592,15 @@ pub fn viewport_record_buffer_cached<'a>(
     scratch.filled(count, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
 }
 
+fn has_glyph_ink(node: &Node<'_>) -> bool {
+    if node.muted {
+        // The default placeholder has a minimum alpha of one.
+        node.placeholder_color.is_none_or(|color| alpha(color) != 0)
+    } else {
+        alpha(node.style.color) != 0 || !node.inline.is_empty()
+    }
+}
+
 fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32, has_box: bool, has_ink: bool) -> Option<usize> {
     let total = if has_box {
         let sides = node.style.borders();
@@ -614,7 +623,8 @@ fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'
     if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
         highlights += selections(node, laid, true).count().saturating_sub(1);
     }
-    total.checked_add(extras)?.checked_add(highlights)?.checked_add(laid.text.map_or(0, |text| text.glyphs.len()))
+    let glyphs = laid.text.filter(|_| has_glyph_ink(node)).map_or(0, |text| text.glyphs.len());
+    total.checked_add(extras)?.checked_add(highlights)?.checked_add(glyphs)
 }
 
 /// Turns a laid-out screen into drawing records.
@@ -948,7 +958,7 @@ fn emit<'a, const VIEWPORT: bool>(
                 push(DrawRecord::fill([from, round(caret.top), to - from, round(caret.bottom) - round(caret.top)], clip, selection))?;
             }
         }
-        if let Some(text) = laid.text {
+        if let Some(text) = laid.text.filter(|_| has_glyph_ink(node)) {
             for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
             let mut cells = (if node.inline.is_empty() { &[] } else { laid.cells() }).iter().peekable();
             // Without composition or cells, match each placed glyph to its source byte.
@@ -972,6 +982,8 @@ fn emit<'a, const VIEWPORT: bool>(
                     }
                     (style.font_size, style.font_weight, style.family, style.axes, ink)
                 };
+                // A colour glyph becomes an image on the host and loses the text alpha.
+                if alpha(ink) == 0 && !node.muted { continue; }
                 let mask = if VIEWPORT {
                     let instance = (size, weight, family, axes);
                     if font != Some(instance) {
