@@ -58,69 +58,68 @@ fn inuit-layout-grow(children: Int, count: Int, spare-bits: Int, out: Int) -> In
   return 1;
 }
 
-// Freezes at their minima the children that cannot give up their share, and
-// divides the shortage among the others again, until a child freezes. Returns 1
-// with the shortage that is left in `out[0]`.
+// Freeze children at their minima until the others can share the shortage.
 fn inuit-layout-shrink(children: Int, count: Int, deficit-bits: Int, out: Int) -> Int {
   let deficit = f32_from_bits(deficit-bits);
   let zero = f64_from_bits(0);
-  let done = 0;
-  while done == 0 {
-    let total = zero;
-    let i = 0;
-    while i < count {
-      let main-bits = children[i * 3];
-      let factor-bits = children[i * 3 + 2];
-      let basis: Float = f32_from_bits(main-bits);
+  let end = count * 3;
+  let total = zero;
+  let at = 0;
+  while at < end {
+    let main-bits = children[at];
+    let factor-bits = children[at + 2];
+    let basis: Float = f32_from_bits(main-bits);
+    let factor: Float = f32_from_bits(factor-bits);
+    total = total + basis * factor;
+    at = at + 3;
+  }
+  while total != zero {
+    let remaining: Float = deficit;
+    let fraction = remaining / total;
+    let frozen = 0;
+    total = zero;
+    at = 0;
+    while at < end {
+      let main-bits = children[at];
+      let factor-bits = children[at + 2];
+      let main = f32_from_bits(main-bits);
+      let basis: Float = main;
       let factor: Float = f32_from_bits(factor-bits);
-      total = total + basis * factor;
-      i = i + 1;
+      let weight = basis * factor;
+      if factor > zero {
+        let least-bits = children[at + 1];
+        let least = f32_from_bits(least-bits);
+        let room = main - least;
+        let available: Float = room;
+        if fraction * weight >= available {
+          deficit = deficit - room;
+          children[at] = least-bits;
+          children[at + 2] = 0;
+          // Match a fresh scan even when the minimum is infinite.
+          let minimum: Float = least;
+          weight = minimum * zero;
+          frozen = 1;
+        }
+      }
+      total = total + weight;
+      at = at + 3;
     }
-    if total == zero {
-      out[0] = deficit.to_bits();
-      done = 1;
-    } else {
-      let remaining: Float = deficit;
-      let fraction = remaining / total;
-      let frozen = 0;
-      let i = 0;
-      while i < count {
-        let factor-bits = children[i * 3 + 2];
+    if frozen == 0 {
+      at = 0;
+      while at < end {
+        let main-bits = children[at];
+        let factor-bits = children[at + 2];
+        let main = f32_from_bits(main-bits);
+        let basis: Float = main;
         let factor: Float = f32_from_bits(factor-bits);
-        if factor > zero {
-          let main-bits = children[i * 3];
-          let least-bits = children[i * 3 + 1];
-          let main = f32_from_bits(main-bits);
-          let least = f32_from_bits(least-bits);
-          // A child whose share is all of its room, or more, is frozen at its minimum.
-          let room = main - least;
-          let basis: Float = main;
-          let available: Float = room;
-          if fraction * (basis * factor) >= available {
-            deficit = deficit - room;
-            children[i * 3] = least-bits;
-            children[i * 3 + 2] = 0;
-            frozen = 1;
-          }
-        }
-        i = i + 1;
+        let less: f32 = fraction * (basis * factor);
+        children[at] = (main - less).to_bits();
+        at = at + 3;
       }
-      if frozen == 0 {
-        let i = 0;
-        while i < count {
-          let main-bits = children[i * 3];
-          let factor-bits = children[i * 3 + 2];
-          let main = f32_from_bits(main-bits);
-          let basis: Float = main;
-          let factor: Float = f32_from_bits(factor-bits);
-          let less: f32 = fraction * (basis * factor);
-          children[i * 3] = (main - less).to_bits();
-          i = i + 1;
-        }
-        out[0] = 0;
-        done = 1;
-      }
+      out[0] = 0;
+      return 1;
     }
   }
+  out[0] = deficit.to_bits();
   return 1;
 }

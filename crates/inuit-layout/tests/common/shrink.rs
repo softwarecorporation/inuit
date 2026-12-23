@@ -154,6 +154,17 @@ pub fn for_each(every: usize, mut visit: impl FnMut(Case)) -> usize {
         deficit: 0.9,
     });
     given += 1;
+    // Subtracting the middle child's weight from the rounded total loses
+    // both siblings. They must still give up 3 and 9 points respectively.
+    visit(Case {
+        children: vec![
+            Child { main: 10., least: 0., factor: 1. },
+            Child { main: 10., least: 6., factor: f32::MAX },
+            Child { main: 30., least: 0., factor: 1. },
+        ],
+        deficit: 16.,
+    });
+    given += 1;
     // Lists of up to three identical children, with four shortages.
     let sizes = [0.0f32, 10.0, 100.0, 0.5];
     let minima = [0.0f32, 5.0, 200.0];

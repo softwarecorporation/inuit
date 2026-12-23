@@ -2224,8 +2224,11 @@ place, writes the shortage that is left to a word and returns 1. A typed
 `f32` local rounds each share before subtraction. This order preserves the
 Rust result even when the product would overflow a 32-bit float.
 
-Each pass reads the size and factor directly from the triple. The final
-pass reuses the original `f32` size for subtraction. Both the minimum check
+The pass that freezes children also sums the weights for the next round
+in source order. This avoids a separate scan. Subtracting a very large
+weight from the previous total instead could erase small siblings' shares.
+
+The final pass reuses the original `f32` size for subtraction. Both the minimum check
 and the final pass multiply the widened values before applying the fraction.
 The minimum check subtracts the minimum in `f32` first, then widens that
 difference for the comparison. For a child of size 1 with a minimum of
@@ -2236,16 +2239,16 @@ subtraction would leave the child just above its minimum.
 calls it through C on the same children and the same shortage as the Rust,
 over the cases of
 [`common/shrink.rs`](../../crates/inuit-layout/tests/common/shrink.rs): lists
-of up to three identical children, the rounding case above, three asymmetric cases and 240,000 patterns
+of up to three identical children, the rounding case above, four asymmetric cases and 240,000 patterns
 of bits from a fixed seed. The asymmetric cases force successive children to
 reach their minima, exhaust the available space or leave five points unfilled.
 Every size, every factor and the shortage that is left are the same as the
-Rust gives, a NaN being the same as any NaN: 240,580 cases.
+Rust gives, a NaN being the same as any NaN: 240,581 cases.
 
 In the code of the guest, where the compiler computes a number of 64 bits in
 software,
 [`inauguration-shrink-guest.rs`](../../crates/inuit-abi/tests/inauguration-shrink-guest.rs)
-compares 6,580 cases the same way and finds none that differs.
+compares 6,581 cases the same way and finds none that differs.
 
 For up to eight children, `inuit-layout` lends the library a local array of
 triples (192 bytes on a 64-bit target). The arena no longer retains a copy
