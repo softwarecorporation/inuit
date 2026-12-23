@@ -309,6 +309,22 @@ fn tracking_changes_wrapping_and_cells_without_a_gap_at_line_end() {
     assert!((tracked.width - untracked.width + 1.5).abs() < 0.01);
 }
 
+#[test]
+fn inline_boundaries_inside_a_stack_keep_the_same_glyphs() {
+    let face = font();
+    assert_ne!(face.glyph('ą'), 0);
+    let text = "a\u{301}\u{328}b";
+    for end in [1, 3, 5] {
+        let first = Inline { end, family: Family::Sans, font_size: 16., font_weight: 400,
+            axes: FontAxes::default(), letter_spacing: 0., color: Style::plain_text(1.).color, link: None, focused: false };
+        let spans = [first, Inline { end: text.len(), ..first }];
+        let mut bytes = [0; 4096];
+        let layout = plain_spans(&face, &[], text, 16., 0., 96., None, 0, &spans, &mut Scratch::new(&mut bytes)).unwrap();
+        let glyphs: Vec<_> = layout.glyphs.iter().map(|g| g.glyph).collect();
+        assert_eq!(glyphs, [face.glyph('ą'), face.glyph('\u{301}'), face.glyph('b')], "split at {end}");
+    }
+}
+
 #[cfg(feature = "shaping")]
 #[test]
 fn inline_tracking_and_input_stops_keep_combining_marks_with_their_base() {

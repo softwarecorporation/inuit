@@ -11,7 +11,8 @@ const FONT: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn composed_launcher_ink_matches_the_shaped_host() {
     let mut cases = Vec::new();
-    for text in ["e\u{301}", "Ae\u{301}B", "x\u{301}"] {
+    for text in ["e\u{301}", "Ae\u{301}B", "x\u{301}", "e\u{301}\u{327}", "e\u{327}\u{301}",
+        "E\u{301}\u{327}", "a\u{301}\u{328}", "a\u{328}\u{301}"] {
         for caret in 0..=text.len() {
             for anchor in [0, caret, text.len()] { cases.push((text, caret, anchor)); }
         }

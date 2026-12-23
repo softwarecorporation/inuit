@@ -1053,9 +1053,12 @@ it needs.
    preceding zero-advance mark's placed origin, then `mark` anchors from the
    original base. Without either pair the mark stays at the pen. Only the ink
    moves. A space, a missing glyph or a change of line or face ends the stack.
-   For 161 canonical pairs of an ASCII letter and a mark in Latin-1 and
-   Latin Extended-A, the plain shaper prefers the primary font's precomposed
-   glyph when available. It leaves the source untouched. Both the line and
+   The plain shaper prefers the primary font's precomposed glyph for 169
+   ASCII letter and mark pairs: Latin-1, Latin Extended-A and the remaining
+   cedilla and ogonek pairs. When U+0300–0314 precedes a cedilla or ogonek,
+   it composes the lower mark first if the font has that pair. The upper mark
+   takes the second two-byte slot, even across an inline style boundary.
+   It leaves the source untouched. Both the line and
    [its cells](../../crates/inuit-text/src/tests.rs) consume the same bytes.
    Inline paint uses those positions so the next glyph keeps its own colour
    even if the boundary between two bindings moves on a cached frame.

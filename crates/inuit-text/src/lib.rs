@@ -698,7 +698,8 @@ use shaping::layout_lines;
 use plain_lines as layout_lines;
 
 // Canonical Latin-1 and Latin Extended-A pairs, grouped by mark. Generated
-// offline with Python's unicodedata: for each c in U+00C0..U+017F with
+// offline with Python's unicodedata: for each c in U+00C0..U+017F
+// (all Unicode for the cedilla and ogonek) with
 // NFD(c) = ASCII base + mark and NFC(NFD(c)) = c, append base then c.
 fn latin_pair(base: char, mark: char) -> Option<char> {
     let pairs = match mark {
@@ -713,8 +714,8 @@ fn latin_pair(base: char, mark: char) -> Option<char> {
         '\u{30a}' => "AÅaåUŮuů",
         '\u{30b}' => "OŐoőUŰuű",
         '\u{30c}' => "CČcčDĎdďEĚeěLĽlľNŇnňRŘrřSŠsšTŤtťZŽzž",
-        '\u{327}' => "CÇcçGĢgģKĶkķLĻlļNŅnņRŖrŗSŞsşTŢtţ",
-        '\u{328}' => "AĄaąEĘeęIĮiįUŲuų",
+        '\u{327}' => "CÇcçDḐdḑEȨeȩGĢgģHḨhḩKĶkķLĻlļNŅnņRŖrŗSŞsşTŢtţ",
+        '\u{328}' => "AĄaąEĘeęIĮiįOǪoǫUŲuų",
         _ => return None,
     };
     pairs.split_once(base)?.1.chars().next()
@@ -757,9 +758,11 @@ fn latin_ligature(face: &Face<'_>, second: char, third: Option<char>) -> Option<
 // marks still go through GPOS, including mark-to-mark attachment.
 fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bool) -> impl Iterator<Item = (usize, usize, char, Option<u16>)> {
     let mut chars = text.char_indices();
+    let mut deferred = None;
     let (mut ff, mut fi, mut fl, mut ffi, mut ffl) = (None, None, None, None, None);
     core::iter::from_fn(move || {
         let (start, mut ch) = chars.next()?;
+        if let Some(above) = deferred.take() { return Some((start, chars.offset(), above, None)); }
         if join_pairs && ch == 'f' && let Some(next @ ('f' | 'i' | 'l')) = chars.as_str().chars().next()
             && spans.binary_search_by_key(&(start + 1), |span| span.end).is_err()
             && !chars.as_str().chars().nth(1).is_some_and(|c| matches!(c, '\u{300}'..='\u{36f}'))
@@ -777,12 +780,20 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
                 return Some((start, chars.offset(), ch, Some(glyph)));
             }
         }
-        if ch.is_ascii_alphabetic() && let Some(mark) = chars.as_str().chars().next()
-            && let Some(pair) = latin_pair(ch, mark)
-            && face.glyph(pair) != 0
-        {
-            chars.next();
-            ch = pair;
+        if ch.is_ascii_alphabetic() && let Some(mark) = chars.as_str().chars().next() {
+            // Class 202 precedes class 230 in canonical order. Both marks
+            // occupy two bytes, so replay the upper mark in the second slot.
+            if matches!(mark, '\u{300}'..='\u{314}')
+                && let Some(below @ ('\u{327}' | '\u{328}')) = chars.as_str().chars().nth(1)
+                && let Some(pair) = latin_pair(ch, below) && face.glyph(pair) != 0
+            {
+                deferred = Some(mark);
+                chars.next();
+                ch = pair;
+            } else if let Some(pair) = latin_pair(ch, mark) && face.glyph(pair) != 0 {
+                chars.next();
+                ch = pair;
+            }
         }
         Some((start, chars.offset(), ch, None))
     })
