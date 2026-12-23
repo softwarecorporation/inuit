@@ -349,6 +349,11 @@ by [`inauguration-color.rs`](../../crates/inuit-core/tests/inauguration-color.rs
 | `inuit-color-fade` | writable straight RGBA pixels, pixel count, text opacity from 0 to 255 | Pixel count. Multiplies each alpha by opacity and divides by 255, rounding to the nearest byte. RGB stays unchanged. |
 | `inuit-color-from-hex` | `text`, `len` | The colour the text names, or `-1` when it names none. |
 
+`inuit-color-fade` handles two little-endian pixels in one word. The two
+products fit in separate 32-bit halves. A final unpaired pixel uses byte
+access. The colour test exercises all 65,536 alpha and opacity combinations
+in each half and checks the odd pixel, RGB and surrounding bytes.
+
 `from_hex` reads `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` and `transparent` as
 the Rust does. It reads each byte with `load8`, through a reader of its own,
 `color-byte-at`, because the tests link the libraries into one program and the

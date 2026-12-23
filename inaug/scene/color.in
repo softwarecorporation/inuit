@@ -11,10 +11,20 @@ fn inuit-color-alpha(color: Int) -> Int {
 // Apply text opacity to straight RGBA without tinting a colour glyph.
 fn inuit-color-fade(pixels: Int, count: Int, opacity: Int) -> Int {
   let i = 0;
-  while i < count {
+  // Each product fits in 24 bits, so the two RGBA pixels keep separate
+  // lanes. Multiplying by 257 after adding 128 rounds division by 255.
+  let rgb = 0x00ffffff00ffffff;
+  while i + 1 < count {
+    let at = pixels + i * 4;
+    let pair = load64(at);
+    let alpha = (pair >> 24) & 0x000000ff000000ff;
+    let scaled = (alpha * opacity + 0x0000008000000080) * 257;
+    store64(at, (pair & rgb) | ((scaled << 8) & (-1 ^ rgb)));
+    i = i + 2;
+  }
+  if i < count {
     let alpha = pixels + i * 4 + 3;
     store8(alpha, (load8(alpha) * opacity + 127) / 255);
-    i = i + 1;
   }
   return count;
 }

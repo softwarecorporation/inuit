@@ -17,13 +17,13 @@ pub struct Color {
 
 /// Apply opacity in place to the complete straight RGBA pixels of a glyph.
 pub fn fade_rgba(pixels: &mut [u8], opacity: u8) {
-    #[cfg(inauguration_color)]
+    #[cfg(all(inauguration_color, target_endian = "little"))]
     if color().is_some() {
         unsafe extern "C" {
             #[link_name = "inuit-color-fade"]
             fn fade(pixels: *mut u8, count: usize, opacity: usize) -> usize;
         }
-        // SAFETY: each complete pixel lends its fourth byte for the call.
+        // SAFETY: the function borrows complete RGBA pairs and an optional final pixel.
         unsafe { fade(pixels.as_mut_ptr(), pixels.len() / 4, opacity.into()) };
         return;
     }

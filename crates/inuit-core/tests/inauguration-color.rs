@@ -8,16 +8,18 @@ const BYTES: &[u8; 15] = b"#079afAFgz/: \x80\xff";
 #[test]
 fn glyph_opacity_rounds_each_alpha_and_preserves_rgb() {
     for opacity in 0..=255u8 {
-        let mut bytes = [0xa5; 1027];
-        for (alpha, pixel) in bytes[1..].chunks_exact_mut(4).enumerate() {
-            pixel[3] = alpha as u8;
+        // Each alpha appears in both halves of a pair, followed by one odd pixel.
+        let mut bytes = [0xa5; 1 + 513 * 4 + 2];
+        for (a, pair) in (0..=255u8).zip(bytes[1..].chunks_exact_mut(8)) {
+            pair.copy_from_slice(&[a, 0x45, !a, a, !a, 0x32, a, !a]);
+        }
+        bytes[513 * 4] = 173;
+        let mut expected = bytes;
+        for pixel in expected[1..].chunks_exact_mut(4) {
+            pixel[3] = (f64::from(pixel[3]) * f64::from(opacity) / 255.).round() as u8;
         }
         inuit_inaug::fade_rgba(&mut bytes[1..], opacity);
-        for (alpha, pixel) in bytes[1..].chunks_exact(4).enumerate() {
-            let expected = (alpha as f64 * f64::from(opacity) / 255.).round() as u8;
-            assert_eq!(pixel, [0xa5, 0xa5, 0xa5, expected]);
-        }
-        assert_eq!((bytes[0], &bytes[1025..]), (0xa5, &[0xa5; 2][..]));
+        assert_eq!(bytes, expected, "opacity {opacity}");
     }
 }
 
