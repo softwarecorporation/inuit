@@ -38,6 +38,12 @@ model reference in indentation. The [live test](../../crates/inuit/tests/live.rs
 presses both quoted forms of the model binding, replaces the action before
 release and checks that only a fresh tap delivers the new action.
 
+The [View IR reader](../../crates/inuit-core/src/lower.rs) borrows a
+whole action string from the model. For one substitution with surrounding
+text, such as `open:{item.id}`, [Inauguration](../../inaug/data/address.in)
+joins the prefix, value and suffix in one allocation. Multiple substitutions
+share a growing buffer. Braces inside the value stay literal in all cases.
+
 A component places its caller's children at `slot` or `<slot />`. They keep
 the caller's file and bindings even when another component forwards them or
 uses the same loop variable. With no supplied children, the slot's own

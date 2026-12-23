@@ -1359,23 +1359,25 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<&'a str, ReadError> {
         let handler = node.field("onClick").and_then(Json::str).unwrap_or("");
-        if !handler.contains('{') {
-            return Ok(handler);
-        }
-        let mut out = ScratchVec::<u8>::new(scratch)?;
+        let mut out = None;
         let mut rest = handler;
-        while let Some(start) = rest.find('{') {
-            push(&mut out, &rest[..start], scratch)?;
-            let after = &rest[start + 1..];
-            let end = after.find('}').ok_or_else(|| unsupported_expression(at, handler))?;
-            let name = after[..end].trim();
+        while let Some((prefix, after)) = rest.split_once('{') {
+            let (name, tail) = after.split_once('}').ok_or_else(|| unsupported_expression(at, handler))?;
             let value = self.held(name, scope, at, scratch)?.unwrap_or(Json::Null);
             // A live frame also exposes the resolved event to its caller.
             if self.live && matches!(value, Json::Str(_)) { self.direct = false; }
             let text = self.value_text(value, scratch)?;
-            push(&mut out, text, scratch)?;
-            rest = &after[end + 1..];
+            let bytes = match &mut out {
+                Some(bytes) => bytes,
+                None if prefix.is_empty() && tail.is_empty() => return Ok(text),
+                None if !tail.contains('{') => return Ok(concat_through(scratch, &[prefix, text, tail])?),
+                None => out.insert(ScratchVec::new(scratch)?),
+            };
+            push(bytes, prefix, scratch)?;
+            push(bytes, text, scratch)?;
+            rest = tail;
         }
+        let Some(mut out) = out else { return Ok(handler) };
         push(&mut out, rest, scratch)?;
         Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
     }
@@ -2296,6 +2298,7 @@ pub fn concat<'a>(scratch: &mut Scratch<'a>, parts: &[&str]) -> Result<&'a str, 
 }
 
 /// Copies text onto a list of bytes.
+#[inline(never)]
 fn push<'a>(out: &mut ScratchVec<'a, u8>, text: &str, scratch: &mut Scratch<'a>) -> Result<(), Full> {
     for byte in text.bytes() {
         out.push(scratch, byte)?;
@@ -2730,6 +2733,20 @@ mod tests {
         let screen = read(KEYCAP, r#"{"selected":true,"title":"Ctrl"}"#, 2.0);
         assert_eq!(screen.node(1).unwrap().style.corner_radius, 8.0);
         assert_eq!(screen.node(2).unwrap().style.font_size, 24.0);
+    }
+
+    #[test]
+    fn actions_substitute_each_model_value_once() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"button","onClick":"{ action }"},
+            {"kind":"button","onClick":"open:{action}:now"},
+            {"kind":"button","onClick":"{empty}{action}{id}:done"}
+        ]}"#;
+        let screen = read(ir, r#"{"empty":"","action":"臺北/{id}","id":42}"#, 1.0);
+        let mut buttons = screen.nodes.iter().filter(|n| n.kind == Kind::Button).map(|n| n.event);
+        assert_eq!(buttons.next(), Some("臺北/{id}"));
+        assert_eq!(buttons.next(), Some("open:臺北/{id}:now"));
+        assert_eq!(buttons.next(), Some("臺北/{id}42:done"));
     }
 
     #[test]
