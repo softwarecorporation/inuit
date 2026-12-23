@@ -77,9 +77,6 @@ fn inuit-paint-distance(px: Int, py: Int, rect: Int, radii: Int, out: Int) -> In
 // The digits of a positive number below 256 as a whole number, as `as u32`
 // gives them in the Rust: what is below the unit is dropped.
 fn paint-whole(bits: Int) -> Int {
-  if soft-is-nan(bits) == 1 {
-    return 0;
-  }
   let power = (bits >> 23) & 255;
   if power < 127 {
     return 0;
@@ -92,17 +89,17 @@ fn paint-whole(bits: Int) -> Int {
 // its edge, as `coverage` does in the Rust. Writes the count to `out[0]`.
 // Returns 1.
 fn inuit-paint-coverage(d: Int, out: Int) -> Int {
+  // Only the half pixel on each side of the edge needs a fraction.
+  // A NaN has magnitude above infinity and covers nothing, for either sign.
+  let magnitude = paint-absolute(d);
+  if magnitude >= 0x3f000000 {
+    out[0] = 0;
+    if magnitude <= 0x7f800000 && (d & 0x80000000) != 0 { out[0] = 255; }
+    return 1;
+  }
   let from-edge = inuit-soft-take(0x3f000000, d);
   let scaled = inuit-soft-times(from-edge, 0x437f0000);
   let value = inuit-soft-add(scaled, 0x3f000000);
-  let cover = 0;
-  if paint-below(value, 0) == 0 && value != 0 {
-    if value == 0x437f0000 || paint-below(0x437f0000, value) == 1 {
-      cover = 255;
-    } else {
-      cover = paint-whole(value);
-    }
-  }
-  out[0] = cover;
+  out[0] = paint-whole(value);
   return 1;
 }

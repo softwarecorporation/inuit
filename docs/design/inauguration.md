@@ -1880,6 +1880,12 @@ as the measure of the part.
 
 In Rust, `inuit-paint-distance` is `unsafe extern "C" fn(px: usize, py: usize, rect: *const usize, radii: *const usize, out: *mut usize) -> usize`.
 
+The integer painter computes fractional coverage only within half a pixel
+of the edge. At or beyond that distance the sign selects 255 inside and 0
+outside, including infinities. Either sign of NaN gives 0. In the remaining
+interval the rounded value lies between 0.5 and 255.5, so truncation alone
+gives a byte. The transition tests below check both sides of all 255 steps.
+
 **A rounding step can change the border.** The integer port uses
 `inuit-soft-root` in `inaug/layout/soft.in`. The Rust reference uses
 `libm::sqrtf`, with hardware instructions where available. For the
