@@ -33,6 +33,31 @@ fn ordinary_field_attributes_match_crepus_in_all_readers() {
 }
 
 #[test]
+fn whole_style_values_do_not_depend_on_json_spelling() {
+    let body = "<span style={p.style}>Title</span>";
+    let expected = snapshots(
+        body,
+        &json!({"style":{
+            "width":128, "height":44, "padding":0, "borderRadius":12, "fontSize":18, "fontWeight":550
+        }}),
+    );
+    let props = json!({"style":{
+        "width":128.0, "height":44.0, "padding":-0.0, "borderRadius":12.0, "fontSize":18.0, "fontWeight":550.0
+    }});
+    assert_eq!(snapshots(body, &props), expected);
+    let source = format!("export default function Screen(p) {{ return {body}; }}");
+    for style in [
+        json!({"fontWeight":1001.0}),
+        json!({"fontWeight":500.5}),
+        json!({"width":-1.0}),
+        json!({"width":12.5}),
+        json!({"width":1e21}),
+    ] {
+        assert!(lower_react(&source, &json!({"style":style})).is_err());
+    }
+}
+
+#[test]
 fn numeric_children_and_fields_use_the_same_display_text() {
     let body = r#"<div><span>{p.n}</span><input value={p.n} min={p.low} max={p.high} step={p.step}/></div>"#;
     for (n, expected) in [

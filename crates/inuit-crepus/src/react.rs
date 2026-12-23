@@ -231,13 +231,9 @@ impl ReactScreen<'_> {
             };
             let id = match key {
                 Value::String(s) => s,
-                Value::Number(n) if n.is_f64() => {
-                    let value = n.as_f64().ok_or_else(|| fail("invalid numeric key"))?;
-                    if value.fract() != 0.0 || value.abs() > 9_007_199_254_740_991.0 {
-                        return Err(fail(&format!("expected a safe integer key, got {n}")));
-                    }
-                    (value as i64).to_string()
-                }
+                Value::Number(n) if n.is_f64() => safe_integer(&n)
+                    .ok_or_else(|| fail(&format!("expected a safe integer key, got {n}")))?
+                    .to_string(),
                 Value::Number(n) => n.to_string(),
                 _ => return Err(fail("key must be a string or number")),
             };
@@ -252,6 +248,11 @@ impl ReactScreen<'_> {
 
 fn text(s: String) -> Node {
     Node::Text(vec![TextPart::Literal(s)])
+}
+
+fn safe_integer(n: &serde_json::Number) -> Option<i64> {
+    let value = n.as_f64()?;
+    (value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0).then_some(value as i64)
 }
 
 fn number_text(n: &serde_json::Number) -> String {
@@ -468,7 +469,13 @@ fn host(
         let Value::Object(fields) = style else {
             return Err("style must be an object".into());
         };
-        for (name, value) in fields {
+        for (name, mut value) in fields {
+            if let Value::Number(n) = &value
+                && n.is_f64()
+                && let Some(integer) = safe_integer(n)
+            {
+                value = Value::from(integer);
+            }
             let class = match name.as_str() {
                 "fontWeight" if value.as_u64().is_some_and(|w| (1..=1000).contains(&w)) => {
                     format!("font-[{value}]")

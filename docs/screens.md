@@ -103,6 +103,9 @@ keeps the spaces around `{name}` in `Hello {name} today`. [Card](../examples/rea
 shows `children`, `className` with Crepus utilities and `style`. Styles accept
 `#RRGGBB` for `color` and `backgroundColor`, and nonnegative integer points
 for `width`, `height`, `padding`, `borderRadius` and `fontSize`.
+The reader accepts whole numbers in decimal and exponent notation: `12`,
+`12.0` and `1.2e1` set the same radius. `fontWeight` takes an integer from
+1 to 1000. See the [style tests](../crates/inuit-crepus/tests/web_hosts.rs).
 Use Crepus text tags, `div`, `view`, `group`, `section`, `list`, `scroll`,
 `hstack`, `vstack`, `zstack` and `button`. A boolean path can guard JSX with `&&`.
 `rows.map(row => <Row key={row.id} … />)` follows array order. The row
