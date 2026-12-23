@@ -601,6 +601,33 @@ fn has_glyph_ink(node: &Node<'_>) -> bool {
     }
 }
 
+// Reservation and painting must agree even when a ligature spans several
+// bytes or an RTL run paints a different source glyph at this position.
+fn glyph_spans<'a>(node: &Node<'a>, laid: &inuit_layout::LayoutNode<'a>, text: inuit_text::TextLayout<'a>)
+    -> impl Iterator<Item = (&'a inuit_text::Placed, Option<&'a inuit_core::tree::Inline<'a>>)> {
+    let mut cells = laid.cells().iter().peekable();
+    let mut plain = node.text.char_indices().filter(|&(_, ch)| inuit_text::plain_ink(ch));
+    let mut spans = node.inline.iter().peekable();
+    let mut visual = visual_glyphs(laid.plain_cells);
+    text.glyphs.iter().enumerate().map(move |(index, glyph)| {
+        if node.inline.is_empty() { return (glyph, None); }
+        while cells.peek().is_some_and(|c| c.glyph_end <= index) { cells.next(); }
+        if laid.plain_cells.is_empty() && !text.cells().is_empty() {
+            return (glyph, cells.peek().and_then(|c| node.inline.get(c.span)));
+        }
+        if let Some(source) = visual.next() && source != index {
+            let cell = laid.plain_cells.partition_point(|c| c.glyph_end <= source);
+            return (&text.glyphs[source], node.inline.get(laid.plain_cells[cell].span));
+        }
+        let byte = cells.peek().map(|c| c.start).or_else(|| plain.next().map(|(byte, _)| byte));
+        let span = byte.and_then(|byte| {
+            while spans.peek().is_some_and(|s| s.end <= byte) { spans.next(); }
+            spans.peek().copied()
+        });
+        (glyph, span)
+    })
+}
+
 fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32, has_box: bool, has_ink: bool) -> Option<usize> {
     let total = if has_box {
         let sides = node.style.borders();
@@ -623,7 +650,12 @@ fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'
     if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
         highlights += selections(node, laid, true).count().saturating_sub(1);
     }
-    let glyphs = laid.text.filter(|_| has_glyph_ink(node)).map_or(0, |text| text.glyphs.len());
+    let glyphs = laid.text.filter(|_| has_glyph_ink(node)).map_or(0, |text| {
+        if node.muted || node.inline.is_empty() || (alpha(node.style.color) != 0 && node.inline.iter().all(|s| alpha(s.color) != 0)) {
+            return text.glyphs.len();
+        }
+        glyph_spans(node, laid, text).filter(|(_, span)| alpha(span.map_or(node.style.color, |s| s.color)) != 0).count()
+    });
     total.checked_add(extras)?.checked_add(highlights)?.checked_add(glyphs)
 }
 
@@ -961,30 +993,14 @@ fn emit<'a, const VIEWPORT: bool>(
         if let Some(text) = laid.text.filter(|_| has_glyph_ink(node)) {
             for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
             let placeholder = node.muted.then(|| node.placeholder_color.unwrap_or_else(|| inuit_inaug::field_ink(style.color, false)));
-            let mut cells = (if node.inline.is_empty() { &[] } else { laid.cells() }).iter().peekable();
-            // Without composition or cells, match each placed glyph to its source byte.
-            let mut plain = node.text.char_indices().filter(|&(_, ch)| inuit_text::plain_ink(ch));
-            let mut spans = node.inline.iter().peekable();
-            let mut visual = visual_glyphs(laid.plain_cells);
-            for (index, mut glyph) in text.glyphs.iter().enumerate() {
-                while cells.peek().is_some_and(|c| c.glyph_end <= index) { cells.next(); }
-                let (size, weight, family, axes, ink) = if laid.plain_cells.is_empty() && let Some(s) = cells.peek().and_then(|c| node.inline.get(c.span)) {
-                    (s.font_size, s.font_weight, s.family, s.axes, s.color)
-                } else {
-                    let mut ink = style.color;
-                    if !node.inline.is_empty() && let Some(source) = visual.next() && source != index {
-                        glyph = &text.glyphs[source];
-                        let cell = laid.plain_cells.partition_point(|c| c.glyph_end <= source);
-                        if let Some(s) = node.inline.get(laid.plain_cells[cell].span) { ink = s.color; }
-                    } else if !node.inline.is_empty() && text.cells().is_empty()
-                        && let Some(byte) = cells.peek().map(|c| c.start).or_else(|| plain.next().map(|(byte, _)| byte)) {
-                        while spans.peek().is_some_and(|s| s.end <= byte) { spans.next(); }
-                        if let Some(s) = spans.peek() { ink = s.color; }
-                    }
-                    (style.font_size, style.font_weight, style.family, style.axes, ink)
-                };
-                // A colour glyph becomes an image on the host and loses the text alpha.
+            for (glyph, span) in glyph_spans(node, laid, text) {
+                let ink = span.map_or(style.color, |s| s.color);
                 if alpha(ink) == 0 && !node.muted { continue; }
+                let (size, weight, family, axes) = if !text.cells().is_empty() && let Some(s) = span {
+                    (s.font_size, s.font_weight, s.family, s.axes)
+                } else {
+                    (style.font_size, style.font_weight, style.family, style.axes)
+                };
                 let mask = if VIEWPORT {
                     let instance = (size, weight, family, axes);
                     if font != Some(instance) {

@@ -835,8 +835,10 @@ The scene neither reserves nor writes a separate record for a fully
 transparent solid fill. A field with that fill still draws its outline,
 text and caret. A gradient still needs its own effect record. Transparent
 text keeps its layout but needs no glyph records or masks when all its
-spans are transparent too. Focused links with transparent ink need no
-underline records. A visible span or placeholder keeps its own colour.
+spans are transparent too. For mixed ink, reservation and painting use the
+same glyph-to-span mapping so only visible glyphs take slots, including
+in ligatures and reordered runs. Focused links with transparent ink need
+no underline records. A visible span or placeholder keeps its own colour.
 The host skips invisible glyphs before converting colour emoji to images.
 
 A node that lies outside the screen writes no record: the list of 320 rows

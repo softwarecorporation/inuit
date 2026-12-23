@@ -95,7 +95,7 @@ fn transparent_text_keeps_its_width_without_requesting_masks() {
         let draw = if viewport { build } else { inuit_scene::build };
         let mut masks = Masks::default();
         let count = draw(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out).unwrap();
-        assert_eq!((masks.0, count, out.len()), (3, 4, 5));
+        assert_eq!((masks.0, count, out.len()), (3, 4, 4));
         assert_eq!((out[1].color, out[2].color, out[3].color), (0x11223301, 0xff0000ff, 0x00ff00ff));
     }
 }
