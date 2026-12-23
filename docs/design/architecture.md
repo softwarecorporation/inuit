@@ -1217,10 +1217,11 @@ with sorted keys and a new `id` for each change.
   A span boundary or non-joiner keeps the letters separate. The caret can
   still stop halfway through the pair. Inline labels can mix
   unmarked Hebrew letters, ASCII letters and spaces with or without pairs.
-  For unclamped Hebrew-first labels, the guest tries separate and joined
-  letters in the same scratch buffer. It restores the separate letters if
-  joining would break a line that fit. The [scratch test](../../crates/inuit-text/src/tests.rs)
-  covers both choices and a buffer one byte short.
+  For Hebrew-first labels in this set, the guest shapes each span once before
+  wrapping, as the host does. At 51.5 px the Instrument Sans `fi` in `אב five`
+  forces a second line. A span boundary between the letters keeps the text on
+  one line. The [scratch test](../../crates/inuit-text/src/tests.rs) covers
+  both cases and a buffer one byte short.
   The guest moves the ink and focus underlines together, keeping span colours
   in source order. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.

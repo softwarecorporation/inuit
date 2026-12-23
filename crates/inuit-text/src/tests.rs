@@ -8,19 +8,20 @@ fn font() -> Face<'static> {
 }
 
 #[test]
-fn mixed_inline_trials_share_one_run_and_keep_the_fitting_glyphs() {
+fn mixed_inline_wraps_shaped_pairs_with_one_run_of_scratch() {
     let face = font();
     let text = "אב five";
-    let first = Inline { end: 7, family: Family::Sans, font_size: 16., font_weight: 400,
-        axes: FontAxes::default(), letter_spacing: 0., color: Style::plain_text(1.).color, link: None, focused: false };
-    let spans = [first, Inline { end: text.len(), ..first }];
-    // At 51.5 px the separate letters fit but the fi ligature wraps.
-    for (room, slots, glyph) in [(200., 6, latin_ligature(&face, 'i').unwrap()), (51.5, 7, face.glyph('f'))] {
+    let fi = latin_ligature(&face, 'i').unwrap();
+    // At 51.5 px only a span boundary inside fi lets the letters fit on one line.
+    for (room, end, lines, slots, glyph) in [(200., 7, 1, 6, fi), (51.5, 7, 2, 6, fi), (51.5, 6, 1, 7, face.glyph('f'))] {
+        let first = Inline { end, family: Family::Sans, font_size: 16., font_weight: 400,
+            axes: FontAxes::default(), letter_spacing: 0., color: Style::plain_text(1.).color, link: None, focused: false };
+        let spans = [first, Inline { end: text.len(), ..first }];
         let peak = text.chars().count() * size_of::<Shaped>() + slots * size_of::<Placed>();
         let mut bytes = vec![0; peak];
         let mut scratch = Scratch::new(&mut bytes);
         let layout = plain_spans(&face, &[], text, 16., 0., room, None, 0, &spans, &mut scratch).unwrap();
-        assert_eq!(layout.lines, 1);
+        assert_eq!(layout.lines, lines);
         assert_eq!(layout.glyphs.len(), slots - 1);
         assert_eq!(layout.glyphs[2].glyph, glyph);
         assert_eq!(scratch.used(), peak);
