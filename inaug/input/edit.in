@@ -55,7 +55,7 @@ fn replace(text: Int, len: Int, from: Int, to: Int, inserted: Int, inserted-len:
     return length;
   }
 
-  let caret = splice(out, text, len, start, stop, inserted, inserted-len);
+  let caret = inuit-private-edit-splice(out, text, len, start, stop, inserted, inserted-len);
   new-caret[0] = caret;
   new-anchor[0] = caret;
   return 0;
@@ -168,7 +168,7 @@ fn inuit-edit-select-all(text: Int, len: Int, caret: Int, anchor: Int, new-caret
   return 0;
 }
 
-fn splice(out: Int, text: Int, len: Int, start: Int, stop: Int, inserted: Int, extra: Int) -> Int {
+fn inuit-private-edit-splice(out: Int, text: Int, len: Int, start: Int, stop: Int, inserted: Int, extra: Int) -> Int {
   let after = start + extra;
   if start > 0 { memcpy(out, text, start); }
   if extra > 0 { memcpy(out + start, inserted, extra); }
@@ -259,7 +259,7 @@ fn inuit-edit-entry(request: Int, report: Int) -> Int {
       stop = inuit_grapheme_next(text, len, stop);
     }
   }
-  let after = splice(out, text, len, start, stop, inserted, extra);
+  let after = inuit-private-edit-splice(out, text, len, start, stop, inserted, extra);
   let length = after + len - stop;
   // A splice can join the two sides. Land after the join for a commit,
   // before it for a deletion.

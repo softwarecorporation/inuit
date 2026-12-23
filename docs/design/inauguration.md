@@ -101,9 +101,15 @@ The three functions that write a new text return 0 once it is written. When
 the room lent is too small, they write nothing and return the room they needed,
 as [`Scratch`](../../crates/inuit-core/src/scratch.rs) gives `Full` in Rust.
 
-The room is the length of the new text. Both entry points use `splice` to copy
-the prefix, insertion and suffix with `memcpy`. Empty spans can be null, so
-`splice` skips them. The next byte belongs to the next allocation in the arena.
+The room is the length of the new text. Both entry points use
+`inuit-private-edit-splice` to copy the prefix, insertion and suffix with
+`memcpy`. The helper skips empty spans because their pointers can be null.
+The next byte belongs to the next allocation in the arena.
+
+Inauguration emits a global symbol even for this private helper. The old
+name `splice` collided with Bionic's `libc.a` under `+crt-static`. With
+NDK r27d and Android API 35, both x86_64 and arm64 linked as PIE and as
+static executables after the rename. All 121 public bindings still resolved.
 
 ### How it is built and checked
 
