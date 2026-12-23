@@ -8,11 +8,9 @@
 //!
 //! The texts are every text of up to four pieces from six, with characters of
 //! one, two, three and four bytes, a space and a mark that follows a letter;
-//! texts that repeat one piece up to forty-five times, so that the list of
-//! bullets grows through every size of block; and 20,000 texts from a fixed
-//! seed, 10,000 of them. The hidden text of each is asked for in an arena with no room, with
-//! one byte too little for each block it needs, with exactly enough for each and
-//! with two bytes to spare. A caret, an anchor and a range being composed are
+//! texts that repeat one piece up to forty-five times; and 10,000 texts from a fixed
+//! seed. The arenas include exact fits, one byte short and historical growth
+//! boundaries. A caret, an anchor and a range being composed are
 //! placed in every text at every byte, inside characters and beyond the text.
 
 use inuit_core::lower::{caret_in_hidden, hidden_text};
@@ -124,8 +122,7 @@ fn caret_answer(text: &str, caret: usize, anchor: usize, marked: Option<(usize, 
 
 /// The texts that are every text of up to four pieces from six, with characters
 /// of one, two, three and four bytes, a space and a mark that follows a letter,
-/// and one piece repeated up to forty-five times, so that the list of bullets
-/// grows through every size of block.
+/// and one piece repeated up to forty-five times.
 fn texts(mut give: impl FnMut(&str)) {
     // Every text of up to four pieces from six.
     const PIECES: [&str; 6] = ["a", "é", "文", "😀", " ", "e\u{301}"];
@@ -145,8 +142,7 @@ fn texts(mut give: impl FnMut(&str)) {
         walk(&PIECES, length, &mut text, &mut |text| give(text));
     }
 
-    // One piece, repeated so that the list of bullets grows through every size
-    // of block.
+    // Exercise longer masks with both one- and two-unit characters.
     for piece in ["a", "é", "😀", "ab😀", "a文😀"] {
         for count in 0..=45 {
             give(&piece.repeat(count));
@@ -180,20 +176,20 @@ fn random_texts(mut give: impl FnMut(&str)) {
 pub fn for_each(mut visit: impl FnMut(&Case)) -> usize {
     let mut cases = 0;
 
-    // The hidden text of every text, in an arena with no room, with one byte
-    // too little for each block the bullets need, with exactly enough for each
-    // block, with exactly enough in all and with two bytes to spare.
+    // Retain the old growing buffer's boundaries as well as the exact fit.
     let mut hide = |text: &str| {
-        let taken = text_answer(text, PLENTY).used;
-        let mut extras = vec![0, taken, taken + 2];
+        let taken = text.encode_utf16().count() * 3;
+        let mut extras = vec![0, taken.saturating_sub(1), taken, taken + 2];
         let mut size = 4;
         let mut sum = 0;
-        while sum + size <= taken {
+        loop {
             sum += size;
             extras.push(sum - 1);
             extras.push(sum);
+            if size >= taken { break; }
             size *= 2;
         }
+        extras.push(sum + 2);
         extras.sort_unstable();
         extras.dedup();
         for extra in extras {

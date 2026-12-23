@@ -16,6 +16,24 @@ mod hidden;
 
 use hidden::{Ask, FILL, UNWRITTEN};
 
+#[test]
+fn bullets_use_only_their_final_bytes() {
+    use inuit_core::{lower::hidden_text, scratch::Scratch};
+    let mut bytes = [FILL; 13];
+    let mut scratch = Scratch::new(&mut bytes);
+    scratch.alloc(1, 1).unwrap();
+    assert_eq!(hidden_text("", &mut scratch).unwrap(), "");
+    assert_eq!(hidden_text("a😀文", &mut scratch).unwrap(), "••••");
+    assert_eq!(scratch.used(), 13);
+
+    let mut short = [FILL; 12];
+    let mut scratch = Scratch::new(&mut short);
+    scratch.alloc(1, 1).unwrap();
+    assert_eq!(hidden_text("a😀文", &mut scratch).unwrap_err().needed, 13);
+    assert_eq!(scratch.used(), 1);
+    assert_eq!(short, [FILL; 12]);
+}
+
 fn bytes(words: &mut [u64]) -> &mut [u8] {
     // SAFETY: a word is bytes and every byte count is allowed here.
     unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast(), words.len() * 8) }

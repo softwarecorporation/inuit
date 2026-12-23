@@ -1,8 +1,7 @@
 //! Compare the freestanding x86_64 object of `inaug/input/mask.in` with the Rust
 //! over the cases that the Mac test reads too.
 //!
-//! `inaug/input/mask.in` imports nothing, so the harness sets the three words of
-//! the arena up itself over a block of the size of the arena, and lends four
+//! The harness sets the three words of the arena over a caller-owned block and lends four
 //! words that hold the largest word. It then calls `inuit-mask-text` or
 //! `inuit-mask-caret` with what the Rust had. The hidden text must lie in an
 //! arena that holds the same bytes, with the status, the place, the length or
@@ -14,7 +13,7 @@
 //! The cases are those of `inauguration-mask.rs` in `inuit-core`, which calls
 //! the library on this Mac: every text of up to four pieces from six, texts
 //! that repeat one piece up to forty-five times and 10,000 texts from a fixed
-//! seed, each asked in an arena around every block its bullets need, and a
+//! seed, each asked in arenas around the exact bullet length, and a
 //! caret, an anchor and a range placed at every byte of them. Every case is
 //! written to the file the harness reads. Without the compiler `in`, without
 //! `clang` or without an x86_64 runtime the test prints one line and passes.

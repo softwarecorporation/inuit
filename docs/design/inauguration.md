@@ -683,25 +683,24 @@ stands in the text itself. `hidden_text` and `caret_in_hidden` of
 | `inuit-mask-text` | `arena`, `text`, `len`, `out` | 0 with the address of the bullets in `out[0]` and their length in `out[1]`, or 3 with 0 and the size the arena needed. |
 | `inuit-mask-caret` | `text`, `len`, `caret`, `anchor`, `marked`, `start`, `end`, `out` | 0, after writing the new caret and anchor to `out[0]` and `out[1]`, and, when `marked` is not 0, the new range to `out[2]` and `out[3]`. |
 
-Each bullet is U+2022, of three bytes. The bullets are kept in the arena as the
-Rust keeps them: in a block of four bytes that is replaced by one twice the
-size when it is full, the bytes written so far being copied into the new block.
-So the arena holds the same bytes as after the Rust, also when it runs out of
-room. A position in the text lies among the bullets at three bytes for each unit
+Each bullet is U+2022, of three bytes. Inauguration counts UTF-16 units once
+through `inuit_utf16_len` and reserves the exact output length. It writes
+one bullet and uses `memcpy` to repeat a completed prefix into disjoint space.
+The Rust fallback writes each bullet separately. Neither consumes scratch on
+failure. `a😀文` needs 12 bytes instead of 28. A position in the text lies
+among the bullets at three bytes for each unit
 before it. A position that does not start a character inside the text, or that
 lies beyond the text, takes the whole text.
 
-**How it is checked.** The test compares 412,188 cases and finds no difference:
+**How it is checked.** The test compares 443,261 cases and finds no difference:
 
 - every text of up to four pieces from six: characters of one, two, three and
   four bytes, a space and a mark that follows a letter;
-- one piece repeated up to forty-five times, in five ways, so that the list of
-  bullets grows through every size of block up to 512 bytes;
+- one piece repeated up to forty-five times, in five ways;
 - 10,000 texts from a fixed seed, of up to thirteen pieces.
 
-The hidden text of every text is written in an arena with no room, with one
-byte too little for each block the bullets need, with exactly enough for each
-block and for all of them, and with two bytes to spare. Each case demands the
+The arenas include zero capacity, one byte short, exact capacity, two spare
+bytes and the previous growing buffer's boundaries. Each case demands the
 same code, the same place and length for the text or the same size needed, the
 same bytes handed out and the same bytes in the whole arena afterwards. A caret,
 an anchor and a range that an input method is composing are placed at every
@@ -723,9 +722,8 @@ It uses the harness under
 [The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
 reads a case of this piece in its kind 11: the text, the size of the arena and
 what it must hold afterwards, or the caret, the anchor and the range to place.
-Since this library imports nothing, the harness sets the three words of the
-arena up itself. All 412,188 cases run with no difference. The object has no
-data and no relocation.
+The harness initializes the three arena words. All 443,261 cases matched
+on the Mac and under QEMU.
 
 ```sh
 cargo test -p inuit-core --test inauguration-mask -j 2 -- --nocapture

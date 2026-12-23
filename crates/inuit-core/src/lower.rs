@@ -2084,13 +2084,12 @@ fn caret_in_hidden_through(caret: Caret, text: &str) -> Caret {
 /// text in the way a keyboard counts, so that the caret is drawn where it
 /// stands in the text itself.
 pub fn hidden_text<'a>(text: &str, scratch: &mut Scratch<'a>) -> Result<&'a str, Full> {
-    let mut out = ScratchVec::<u8>::new(scratch)?;
-    for _ in 0..text.encode_utf16().count() {
-        for byte in "•".bytes() {
-            out.push(scratch, byte)?;
-        }
+    let bytes = text.encode_utf16().count().saturating_mul("•".len());
+    let out = scratch.alloc(bytes, 1)?;
+    for bullet in out.chunks_exact_mut("•".len()) {
+        bullet.copy_from_slice("•".as_bytes());
     }
-    Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
+    Ok(core::str::from_utf8(out).unwrap_or(""))
 }
 
 /// Byte of the bullet that represents this source position.

@@ -50,56 +50,33 @@ fn mask-place(text: Int, len: Int, at: Int) -> Int {
   return inuit_utf16_len(text, end) * 3;
 }
 
-// Gives the list of `count` bytes whose block is `block` a block twice the
-// size, and copies the bytes into it, as `ScratchVec` does in the Rust. Returns
-// the new block, or 0 when the arena has not the room, with the size it needed
-// through `needed`.
-fn mask-grow(arena: Int, block: Int, count: Int, needed: Int) -> Int {
-  let next = mask-room(arena, count + count, needed);
-  if next == 0 {
-    return 0;
-  }
-  memcpy(next, block, count);
-  return next;
-}
-
 // Writes the text of a field that hides its text to the arena: one bullet for
 // each unit of `text`.
 fn inuit-mask-text(arena: Int, text: Int, text-len: Int, out: Int) -> Int {
   let units = inuit_utf16_len(text, text-len);
-  // The Rust keeps the bullets in a list that starts with room for four bytes
-  // and doubles when it is full.
-  let block = mask-room(arena, 4, out + 8);
+  if units > 0x2aaaaaaaaaaaaaaa {
+    out[0] = 0;
+    out[1] = -1;
+    return 3;
+  }
+  let count = units * 3;
+  let block = mask-room(arena, count, out + 8);
   if block == 0 {
     out[0] = 0;
     return 3;
   }
-  let room = 4;
-  let count = 0;
-  let unit = 0;
-  while unit < units {
-    // A bullet is U+2022: 0xE2, 0x80 and 0xA2.
-    let part = 0;
-    while part < 3 {
-      let byte = 226;
-      if part == 1 {
-        byte = 128;
-      } else if part == 2 {
-        byte = 162;
-      }
-      if count == room {
-        block = mask-grow(arena, block, count, out + 8);
-        if block == 0 {
-          out[0] = 0;
-          return 3;
-        }
-        room = room + room;
-      }
-      store8(block + count, byte);
-      count = count + 1;
-      part = part + 1;
+  if count > 0 {
+    // Seed U+2022, then copy only complete bullets from the finished prefix.
+    store8(block, 0xe2);
+    store8(block + 1, 0x80);
+    store8(block + 2, 0xa2);
+    let written = 3;
+    while written < count {
+      let copy = count - written;
+      if copy > written { copy = written; }
+      memcpy(block + written, block, copy);
+      written = written + copy;
     }
-    unit = unit + 1;
   }
   out[0] = block;
   out[1] = count;
