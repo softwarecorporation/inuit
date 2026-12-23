@@ -138,7 +138,25 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     if data > capacity {
         return Err(TOO_LARGE.into());
     }
-    let mut words = vec![
+    let masks = source.masks.iter().map(|p| (p.width, p.height, p.pixels, true));
+    let pictures = source.pictures.iter().map(|p| (p.width, p.height, p.pixels, false));
+    let pages = masks.chain(pictures);
+    // Check the borrowed pages before reserving their combined storage.
+    let mut end = data;
+    for (w, h, bytes, mask) in pages.clone() {
+        let pixels = u64::from(w) * u64::from(h);
+        let len = if mask { pixels.div_ceil(4) } else { pixels };
+        if len > (capacity - end) as u64 {
+            return Err(TOO_LARGE.into());
+        }
+        let required = pixels as usize * if mask { 1 } else { 4 };
+        if bytes.len() < required {
+            return Err("truncated Vulkan page".into());
+        }
+        end += len as usize;
+    }
+    let mut words = Vec::with_capacity(end + 3);
+    words.extend_from_slice(&[
         width,
         height,
         table as u32,
@@ -146,39 +164,28 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
         source.pictures.len() as u32,
         0,
         effects as u32,
-    ];
+    ]);
     // DrawRecord is repr(C), 16 initialized 32-bit fields with no padding.
     let records =
         unsafe { std::slice::from_raw_parts(source.records.as_ptr().cast::<u32>(), table - 7) };
     words.extend_from_slice(records);
     words.resize(data, 0);
-    let masks = source
-        .masks
-        .iter()
-        .map(|p| (p.width, p.height, p.pixels, true));
-    let pictures = source
-        .pictures
-        .iter()
-        .map(|p| (p.width, p.height, p.pixels, false));
-    for (i, (w, h, bytes, mask)) in masks.chain(pictures).enumerate() {
-        let pixels = u64::from(w) * u64::from(h);
-        let len = if mask { pixels.div_ceil(4) } else { pixels };
-        if len > (capacity - words.len()) as u64 {
-            return Err(TOO_LARGE.into());
-        }
-        let n = pixels as usize * if mask { 1 } else { 4 };
-        let bytes = bytes.get(..n).ok_or("truncated Vulkan page")?;
+    for (i, (w, h, bytes, mask)) in pages.enumerate() {
+        let pixels = w as usize * h as usize;
         let at = table + i * 3;
         let base = words.len() as u32;
         words[at..at + 3].copy_from_slice(&[w, h, base]);
-        for chunk in bytes.chunks(4) {
-            let mut b = [0; 4];
-            b[..chunk.len()].copy_from_slice(chunk);
-            words.push(if mask {
-                u32::from_le_bytes(b)
-            } else {
-                u32::from_be_bytes(b)
-            });
+        if mask {
+            let (full, tail) = bytes[..pixels].as_chunks::<4>();
+            words.extend(full.iter().copied().map(u32::from_le_bytes));
+            if !tail.is_empty() {
+                let mut last = [0; 4];
+                last[..tail.len()].copy_from_slice(tail);
+                words.push(u32::from_le_bytes(last));
+            }
+        } else {
+            let (rgba, _) = bytes[..pixels * 4].as_chunks::<4>();
+            words.extend(rgba.iter().copied().map(u32::from_be_bytes));
         }
     }
     // A byte-sized Vulkan range fits in 30 bits when addressed in words.
@@ -939,5 +946,26 @@ mod tests {
             ..source
         };
         assert!(pack(&truncated, output, 84).is_err());
+        let short_image = Source {
+            pictures: &[RgbaPage { pixels: &[10, 20, 30], ..image }],
+            ..source
+        };
+        assert!(pack(&short_image, output, 84).is_err());
+    }
+
+    #[test]
+    fn mask_padding_never_reads_past_the_declared_page() {
+        let output = Output { width: 1, height: 1, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
+        let bytes = &[1, 2, 3, 4, 5, 6, 7, 8, 255];
+        for (width, last) in [(5, 5), (6, 0x0605), (7, 0x070605), (8, 0x08070605)] {
+            let source = Source {
+                records: &[],
+                masks: &[MaskPage { width, height: 1, pixels: bytes }],
+                pictures: &[RgbaPage { width: 1, height: 1, pixels: bytes }],
+                marks: &[],
+            };
+            let frame = pack(&source, output, 80).unwrap();
+            assert_eq!(&frame.words[13..], &[0x04030201, last, 0x01020304, 0, 1, 1]);
+        }
     }
 }

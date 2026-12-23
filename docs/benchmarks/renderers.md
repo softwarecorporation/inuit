@@ -639,3 +639,21 @@ for the text and from 105,092 to 105,064 for the control. One byte short
 returned the required size without changing the guards. The maximum stack
 use observed on these two fixtures stayed at 31,824 of 65,536 bytes. The
 flat binary grew by 848 bytes in the paired build.
+
+## Packing Vulkan pages on the CPU
+
+On the M5 Pro, packing a mask and four pictures took 2,975 µs (2,747–3,384)
+at `4dc1308` and 65 µs (62–78) with one reservation and fixed-width word
+copies. The host vector held the same 1,114,137 words. Its capacity fell
+from 1,441,792 to 1,114,137 words, saving 1,310,620 bytes of reserved space.
+This measures neither resident memory nor GPU upload or display time.
+
+The release probe alternated order over six pairs. Each sample times
+`drop(black_box(pack(black_box(&source), output, u32::MAX).unwrap()))`
+in `inuit-gpu` with `vulkan` enabled. The numbers above are the median and
+range of six run medians, 101 samples per run. Use identity 640 × 480 output,
+no records or marks, one 511 × 513 mask and zero, one, then four 512 × 512
+RGBA pictures. All pages borrow the same warm 1 MiB buffer with byte `i % 251`
+at index `i`. Check the wrapping sum of the packed words outside the timer:
+3,642,988,415, 79,075,585 and 2,273,811,883 respectively. The shared input
+favours cache reuse. The mask padding test checks each final word separately.
