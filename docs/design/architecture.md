@@ -687,9 +687,17 @@ under an unchanged name. Cargo still reuses its own up-to-date outputs.
 The [linker map](../../scripts/inuit-payload.map) makes Rust's mangled names
 local to the intermediate ELF image. Otherwise the shared linker exports
 unused Rust functions and keeps their code and data alive. `--gc-sections`
-can then discard unreachable sections. The nine guest entries and the
-Inauguration definitions keep their names and the same manifest checks.
-Always take offsets and fixups from the matching build.
+can then discard unreachable sections. The map also keeps hyphenated
+Inauguration names out of the dynamic symbol table. The build reads each
+native archive and passes its definitions to the linker as `--undefined`
+roots. This keeps even uncalled functions such as `inuit-clock-confirm`.
+The checker still verifies every definition in the regular symbol table
+and all nine guest entries. Always take offsets and fixups from the matching build.
+
+Relinking the same `a552903` archive on Mac with Rust 1.98.1 reduced the
+flat image from 1,126,400 to 1,114,112 bytes. Both links kept 232 native
+functions, 862 fixups and the same number of code bytes. The savings come
+from dynamic symbol names, lookup tables and page alignment.
 
 Linking the same `3f15d2e` release archive on the Mac with Rust 1.98.1 and
 Inauguration required gave these sizes in bytes. The measurements include

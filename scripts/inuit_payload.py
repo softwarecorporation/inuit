@@ -5,6 +5,7 @@
         inuit-render-x86_64.json "rustc 1.98.1 (...)" <the folder of the build of inuit-inaug>
 
     python3 scripts/inuit_payload.py --out-dir <what `cargo build` wrote>
+    python3 scripts/inuit_payload.py --roots <the folder of the build of inuit-inaug>
 
 The last argument of the first is the folder of the build script of
 inuit-inaug, which cargo names in the message `build-script-executed` of its
@@ -420,6 +421,17 @@ def definitions(object, path):
     return names
 
 
+def linker_roots(out_dir):
+    """Keep native definitions even when the guest calls none of a library."""
+    defined = defined_in(out_dir)
+    for library in inauguration(out_dir).get("libraries") or []:
+        for name in sorted(defined(library)):
+            # A symbol must fit in a single literal linker response-file token.
+            if not name.isascii() or not name.replace("-", "_").isidentifier():
+                fail(f"invalid native function name {name!r}")
+            yield f"--undefined={name}\n"
+
+
 def held_by_inauguration(written, functions, defined):
     """Checks that the image holds what the build says it linked, and describes it.
 
@@ -586,6 +598,7 @@ def test_the_inventory_is_taken_from_the_objects_the_build_wrote():
         write(os.path.join(out_dir, "libinuit-soft.a"), archive("soft.o", object, SOFT))
         defined = defined_in(out_dir)
         assert defined("soft") == set(SOFT), defined("soft")
+        assert list(linker_roots(out_dir)) == ["--undefined=inuit-soft-add\n", "--undefined=soft-width\n"]
         # A name too long for the header of its member lies in the table of long names.
         write(os.path.join(out_dir, "libinuit-long-library-name.a"), archive("long-library-name.o", object, SOFT))
         assert defined("long-library-name") == set(SOFT), defined("long-library-name")
@@ -673,6 +686,8 @@ if __name__ == "__main__":
             # For scripts/inuit-payload.sh: the folder of the build of inuit-inaug, from what cargo wrote into the file.
             with open(sys.argv[2]) as source:
                 print(out_dir_of(source.read()))
+        elif sys.argv[1:2] == ["--roots"]:
+            sys.stdout.writelines(linker_roots(sys.argv[2]))
         else:
             main(*sys.argv[1:6])
     except Broken as broken:
