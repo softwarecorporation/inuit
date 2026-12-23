@@ -1907,6 +1907,31 @@ which binary runs first for eight pairs. Each process takes the median of
 20 paints after three warmups, checking every buffer against `Way::Rust`
 outside the timer. The Mac was shared with other builds.
 
+**Reading only the selected radius.** The distance calculation now loads the
+four rectangle words into locals, picks the corner before loading its radius
+and uses `f32.abs` for both offsets. The only direct call left is the square
+root. The Mac viewport text fell another 1,240 bytes to 64,052. Calling
+`f32_from_bits` on an indexed load still fails with `in 0.9.322`, so each
+conversion takes a named word.
+
+In a fresh Linux pair the flat guest shrank by 480 bytes (1,840,360 to
+1,839,880). Compare sizes within each pair because the build paths differ.
+QEMU matched 633,066 edge and viewport cases. The same three fixtures kept
+all 230,400 pixels and used 7,668, 41,367 and 105,064 bytes of scratch.
+Each rejected a buffer one byte short without touching the guards.
+
+The same eight-pair test measured 2.076 ms (2.043–2.123) at `ecd039c`
+and 1.670 ms (1.645–1.688) with the direct loads. A separate run rotating
+all four builds under load gave these CPU times. Compare within a run:
+the Mac was also compiling the workspace during the four-way test.
+
+| Companion software paint, eight runs each | Median | Range |
+|---|---:|---:|
+| Typed painter at `7b06d97` | 5.110 ms | 4.354–5.817 ms |
+| Typed bounds at `ecd039c` | 3.429 ms | 3.145–3.937 ms |
+| Typed bounds and direct loads | 2.812 ms | 2.532–3.171 ms |
+| Rust control | 0.755 ms | 0.664–0.870 ms |
+
 **Earlier compiler measurements.** Before the typed bounds change, the Mac
 library used 1,819 instructions for `inuit-edge-distance`. Only 18 performed
 arithmetic or comparisons: 7 differences, 4 products, 4 sums and 3 comparisons.

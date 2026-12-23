@@ -29,44 +29,36 @@ fn edge-number(word: Int) -> f32 {
   return f32_from_bits(word & 4294967295);
 }
 
-// The number without its sign, as `abs` does in the Rust.
-fn edge-absolute(value: f32) -> f32 {
-  return f32_from_bits(value.to_bits() & 2147483647);
-}
-
 // How far the point at `px` and `py` is from the edge of a rounded rectangle,
 // as `distance` does in the Rust. The rectangle is four numbers of 32 bits at
 // `rect` and the radii of its corners are four at `radii`. The distance is
 // negative inside the rectangle and positive outside it.
 fn inuit-edge-distance(px: f32, py: f32, rect: Int, radii: Int) -> f32 {
-  let x = edge-number(rect[0]);
-  let y = edge-number(rect[1]);
-  let w = edge-number(rect[2]);
-  let h = edge-number(rect[3]);
-  let half-width = w * 0.5;
-  let half-height = h * 0.5;
-  let middle-x = x + half-width;
-  let middle-y = y + half-height;
+  let x = rect[0];
+  let y = rect[1];
+  let w = rect[2];
+  let h = rect[3];
+  let half-width = f32_from_bits(w) * 0.5;
+  let half-height = f32_from_bits(h) * 0.5;
+  let middle-x = f32_from_bits(x) + half-width;
+  let middle-y = f32_from_bits(y) + half-height;
   // The radius of the corner the point is nearest to.
-  let radius = edge-number(radii[2]);
+  let corner = 2;
   if px < middle-x {
-    if py < middle-y {
-      radius = edge-number(radii[0]);
-    } else {
-      radius = edge-number(radii[3]);
-    }
-  } else if py < middle-y {
-    radius = edge-number(radii[1]);
-  }
+    corner = 3;
+    if py < middle-y { corner = 0; }
+  } else if py < middle-y { corner = 1; }
+  let bits = radii[corner];
+  let radius = f32_from_bits(bits);
   // A corner is rounded no more than half the rectangle allows, and not below
   // zero.
   let radius = radius.min(half-width).min(half-height).max(0.0);
   // How far the point lies outside the rectangle shrunk by that radius, along
   // each axis.
-  let from-middle-x = px - middle-x;
-  let from-middle-y = py - middle-y;
-  let across = edge-absolute(from-middle-x) - (half-width - radius);
-  let down = edge-absolute(from-middle-y) - (half-height - radius);
+  let dx = px - middle-x;
+  let dy = py - middle-y;
+  let across = dx.abs() - (half-width - radius);
+  let down = dy.abs() - (half-height - radius);
   let across-out = across.max(0.0);
   let down-out = down.max(0.0);
   let outside = inuit-math-sqrt(across-out * across-out + down-out * down-out);
