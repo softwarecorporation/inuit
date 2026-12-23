@@ -338,8 +338,9 @@ the page and the grey of the rows are the same.
 
 ## How to repeat it
 
-Inuit's stages are measured by `cargo run --release -p inuit --example bench`,
-as the [Benchmarks](../../README.md#benchmarks) section of the README describes.
+Run `cargo run --release -p inuit --example bench` to measure each stage of
+a frame. The [benchmark](../../crates/inuit/examples/bench.rs) rejects failed
+guest renders and empty draw lists before reporting timings.
 
 The [320-row trace](#repeat-the-320-row-trace) includes Inuit's program and the
 shared input. The two reference programs are external. Each prints the time by the clock of the
