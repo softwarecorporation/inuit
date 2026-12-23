@@ -449,7 +449,7 @@ fn link_lines(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32) 
     cells.chunk_by(move |a, b| a.top == b.top && run(a) == run(b)
         && (laid.plain_cells.is_empty() || a.level == b.level)).filter_map(move |row| {
         let first = row.first()?;
-        let span = node.inline.get(run(first)).filter(|s| s.focused)?;
+        let span = node.inline.get(run(first)).filter(|s| s.focused && alpha(s.color) != 0)?;
         let left = round(x + first.left);
         let width = round(x + row.last()?.right) - left;
         let h = round(2. * scale).max(1.);
@@ -597,7 +597,7 @@ fn has_glyph_ink(node: &Node<'_>) -> bool {
         // The default placeholder has a minimum alpha of one.
         node.placeholder_color.is_none_or(|color| alpha(color) != 0)
     } else {
-        alpha(node.style.color) != 0 || !node.inline.is_empty()
+        alpha(node.style.color) != 0 || node.inline.iter().any(|span| alpha(span.color) != 0)
     }
 }
 

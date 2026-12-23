@@ -70,6 +70,9 @@ fn transparent_fills_need_no_slots_but_their_borders_do() {
 fn transparent_text_keeps_its_width_without_requesting_masks() {
     let ir = br##"{"version":7,"root":[
         {"kind":"text","content":"XYZ","style":{"foregroundColor":"#11223300"}},
+        {"kind":"text","style":{"id":"route","foregroundColor":"transparent"},"parts":[
+            {"kind":"literal","value":"invisible","link":"one","onClick":"/one","style":{"foregroundColor":"#abcdef00"}},
+            {"kind":"literal","value":" ink","style":{}}]},
         {"kind":"text","content":"A","style":{"foregroundColor":"#11223301"}},
         {"kind":"input","bind":"q","placeholder":"B","placeholderColor":"#ff0000","style":{"foregroundColor":"transparent","backgroundColor":"transparent"}},
         {"kind":"text","style":{"foregroundColor":"transparent"},"parts":[
@@ -78,11 +81,14 @@ fn transparent_text_keeps_its_width_without_requesting_masks() {
     ]}"##;
     let mut bytes = vec![0; 65536];
     let mut scratch = Scratch::new(&mut bytes);
-    let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
+    let data = br#"{"inuit":{"focus":{"screen/route/one":{}}}}"#;
+    let screen = read_view_ir(ir, Some(data), 1., &mut scratch).unwrap();
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let laid = layout(&screen, 128., 128., &mut SingleFace(&face), &mut scratch).unwrap();
     assert!(laid.nodes[1].rect.w > 0.);
     assert_eq!(laid.nodes[1].text.unwrap().glyphs.len(), 3);
+    assert!(screen.nodes[2].inline[0].focused);
+    assert!(laid.nodes[2].rect.w > 0.);
     for viewport in [false, true] {
         let reserve = if viewport { record_buffer } else { inuit_scene::record_buffer };
         let out = reserve(&screen, &laid, &mut scratch).unwrap();
