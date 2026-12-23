@@ -200,6 +200,26 @@ fn inuit-layout-inline-row(top: Int, size: Int, height: Int, ascent: Int, minimu
   return 1;
 }
 
+// Hebrew field marks use the host shaper's modified combining classes.
+// Put the shin and sin dots before vowels. Keep equal classes in input order.
+fn inuit-layout-hebrew-class(ch: Int) -> Int {
+  // The cantillation marks use classes 220..230. Store their offsets as
+  // four-bit entries, lowest code point first, without guest relocations.
+  if ch >= 0x590 && ch < 0x5b0 {
+    let offsets = 0x0000a8000a0000a0;
+    if ch >= 0x5a0 { offsets = 0x02800a00aaaaaa00; }
+    return 230 - ((offsets >> ((ch & 15) * 4)) & 15);
+  }
+  // Vowels and dots need the full byte.
+  let block = ch & 0xfffffff8;
+  let classes = 0;
+  if block == 0x5b0 { classes = 0x1413121711100f16; }
+  else if block == 0x5b8 { classes = 0x0de6190c180e0e15; }
+  else if block == 0x5c0 { classes = 0x15e6dce6e60b0ae6; }
+  else { return 230; }
+  return (classes >> ((ch & 7) * 8)) & 255;
+}
+
 // Attach the mark to a letter or another mark. Font y points up, screen y down.
 fn inuit-layout-mark-origin(x: Int, baseline: Int, parent-x: Int, parent-y: Int, mark-x: Int, mark-y: Int, scale: Int, out: Int) -> Int {
   let px = f32_from_bits(scale);

@@ -1127,6 +1127,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*text_origin)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-text-origin");
     Word (*inline_row)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-inline-row");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
+    Word (*hebrew_class)(Word) = load(object, "inuit-layout-hebrew-class");
     Word (*mark_origin)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-mark-origin");
     Word (*justify)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-justify");
     Word (*cross)(Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-cross");
@@ -1143,7 +1144,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 20 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 21 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 21 && words != 1) fail("expected one Hebrew mark");
         if (helper == 20 && words != 7) fail("expected seven mark origin arguments");
         if (helper == 19 && words != 2) fail("expected two font axis arguments");
         if (helper == 18 && words != 5) fail("expected five inline row arguments");
@@ -1253,6 +1255,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             mark_origin(in[0], in[1], in[2], in[3], in[4], in[5], in[6], out + 1);
             if (out[0] != MARK || out[3] != MARK) fail("mark origin wrote outside the two lent words");
             memcpy(got, out + 1, 2 * sizeof(Word));
+            break;
+        case 21:
+            if (results != 1) fail("expected one Hebrew combining class");
+            got[0] = hebrew_class(in[0]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

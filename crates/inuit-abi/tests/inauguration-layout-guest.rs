@@ -173,6 +173,20 @@ fn cases() -> Vec<u8> {
             }
         }
     }
+    // Unicode combining classes with HarfRust's Hebrew reordering, by code point.
+    let classes: [u8; 56] = [
+        230, 220, 230, 230, 230, 230, 220, 230, 230, 230, 222, 220, 230, 230, 230, 230,
+        230, 230, 220, 220, 220, 220, 220, 220, 230, 230, 220, 230, 230, 222, 228, 230,
+        22, 15, 16, 17, 23, 18, 19, 20, 21, 14, 14, 24, 12, 25, 230, 13,
+        230, 10, 11, 230, 230, 220, 230, 21,
+    ];
+    for (ch, expected) in ('\u{590}'..='\u{5c7}').zip(classes).chain([('\u{301}', 230), ('\u{5c8}', 230)]) {
+        assert_eq!(inuit_inaug::hebrew_class_of(ch), expected, "{ch:?}");
+        for word in [21, 1, ch as u64, 1, u64::from(expected)] {
+            bytes.extend(word.to_le_bytes());
+        }
+        count += 1;
+    }
     for (x, baseline, parent_x, parent_y, mark_x, mark_y) in [
         (12.25_f32, 47.5_f32, 7.75_f32, -9.5_f32, -3.25_f32, 14.75_f32),
         (-31.875, 5.0625, -18.25, 29.5, 4.75, -6.125),

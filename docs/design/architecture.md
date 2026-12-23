@@ -1082,6 +1082,10 @@ it needs.
    preceding zero-advance mark's placed origin, then `mark` anchors from the
    original base. Without either pair the mark stays at the pen. Only the ink
    moves. A space, a missing glyph or a change of line or face ends the stack.
+   For Hebrew fields, [Inauguration](../../inaug/layout/layout.in) supplies
+   the modified combining classes before attachment. The field orders equal
+   classes stably. [Host and guest checks](../../crates/inuit-abi/tests/inauguration-layout-guest.rs)
+   cover U+0590 through U+05C7 and two code points outside that range.
    The plain shaper prefers the primary font's precomposed glyph for 169
    ASCII letter and mark pairs: Latin-1, Latin Extended-A and the remaining
    cedilla and ogonek pairs. When U+0300–0314 precedes a cedilla or ogonek,

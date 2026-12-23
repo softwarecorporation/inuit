@@ -511,7 +511,7 @@ impl<'a> Face<'a> {
         let mut order = [0u8; 32];
         let Some(order) = order.get_mut(..marks.len()) else { return };
         for (slot, ch) in order.iter_mut().zip(chars) {
-            *slot = hebrew_order(ch);
+            *slot = inuit_inaug::hebrew_class_of(ch);
         }
         // Stable insertion sort with a fixed scratch bound, as in host shaping.
         for i in 1..marks.len() {
@@ -607,21 +607,6 @@ impl<'a> Face<'a> {
     /// True when the font changed with `weight`, as a variable font does.
     pub fn is_variable(&self) -> bool {
         self.face.is_variable()
-    }
-}
-
-// Modified combining classes used by the host for Hebrew positioning.
-fn hebrew_order(ch: char) -> u8 {
-    match ch {
-        '\u{5c1}' => 10, '\u{5c2}' => 11, '\u{5bc}' => 12, '\u{5bf}' => 13,
-        '\u{5b9}' | '\u{5ba}' => 14,
-        '\u{5b1}'..='\u{5b3}' => 15 + (ch as u32 - 0x5b1) as u8,
-        '\u{5b5}'..='\u{5b8}' => 18 + (ch as u32 - 0x5b5) as u8,
-        '\u{5c7}' => 21, '\u{5b0}' => 22, '\u{5b4}' => 23,
-        '\u{5bb}' => 24, '\u{5bd}' => 25,
-        '\u{591}' | '\u{596}' | '\u{59b}' | '\u{5a2}'..='\u{5a7}' | '\u{5aa}' | '\u{5c5}' => 220,
-        '\u{59a}' | '\u{5ad}' => 222, '\u{5ae}' => 228,
-        _ => 230,
     }
 }
 

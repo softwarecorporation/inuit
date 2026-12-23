@@ -137,6 +137,8 @@ unsafe extern "C" {
     safe fn align_child(width: usize, height: usize, axis: usize, room: usize, near: usize, far: usize, mode: usize) -> usize;
     #[link_name = "inuit-layout-inline-row"]
     fn inline_row(top: usize, size: usize, height: usize, ascent: usize, minimum: usize, out: *mut usize) -> usize;
+    #[link_name = "inuit-layout-hebrew-class"]
+    safe fn hebrew_class(ch: usize) -> usize;
     #[link_name = "inuit-layout-mark-origin"]
     fn mark_origin(x: usize, baseline: usize, parent_x: usize, parent_y: usize, mark_x: usize, mark_y: usize, scale: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-font-axis"]
@@ -277,6 +279,25 @@ pub fn justify_of(room: f32, used: f32, gap: f32, count: usize, mode: u8) -> Opt
 #[cfg(not(inauguration_layout))]
 pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)> {
     None
+}
+
+/// Modified combining class used when ordering Hebrew field marks.
+pub fn hebrew_class_of(ch: char) -> u8 {
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        return hebrew_class(ch as usize) as u8;
+    }
+    match ch {
+        '\u{5c1}' => 10, '\u{5c2}' => 11, '\u{5bc}' => 12, '\u{5bf}' => 13,
+        '\u{5b9}' | '\u{5ba}' => 14,
+        '\u{5b1}'..='\u{5b3}' => 15 + (ch as u32 - 0x5b1) as u8,
+        '\u{5b5}'..='\u{5b8}' => 18 + (ch as u32 - 0x5b5) as u8,
+        '\u{5c7}' => 21, '\u{5b0}' => 22, '\u{5b4}' => 23,
+        '\u{5bb}' => 24, '\u{5bd}' => 25,
+        '\u{591}' | '\u{596}' | '\u{59b}' | '\u{5a2}'..='\u{5a7}' | '\u{5aa}' | '\u{5c5}' => 220,
+        '\u{59a}' | '\u{5ad}' => 222, '\u{5ae}' => 228,
+        _ => 230,
+    }
 }
 
 /// Attach two font-unit anchors at the parent's device-pixel origin.
