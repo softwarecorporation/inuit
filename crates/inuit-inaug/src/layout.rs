@@ -137,6 +137,8 @@ unsafe extern "C" {
     safe fn align_child(width: usize, height: usize, axis: usize, room: usize, near: usize, far: usize, mode: usize) -> usize;
     #[link_name = "inuit-layout-inline-row"]
     fn inline_row(top: usize, size: usize, height: usize, ascent: usize, minimum: usize, out: *mut usize) -> usize;
+    #[link_name = "inuit-layout-mark-origin"]
+    fn mark_origin(x: usize, baseline: usize, parent_x: usize, parent_y: usize, mark_x: usize, mark_y: usize, scale: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-font-axis"]
     safe fn font_axis(bits: u64, slant: usize) -> i64;
     #[link_name = "inuit-layout-text-origin"]
@@ -275,6 +277,19 @@ pub fn justify_of(room: f32, used: f32, gap: f32, count: usize, mode: u8) -> Opt
 #[cfg(not(inauguration_layout))]
 pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)> {
     None
+}
+
+/// Attach two font-unit anchors at the parent's device-pixel origin.
+pub fn mark_origin_of(origin: (f32, f32), parent: (f32, f32), mark: (f32, f32), scale: f32) -> (f32, f32) {
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        let mut out = [0; 2];
+        let [x, y, px, py, mx, my, unit] = [origin.0, origin.1, parent.0, parent.1, mark.0, mark.1, scale].map(|v| v.to_bits() as usize);
+        // SAFETY: the binding writes the origin into the two lent words.
+        unsafe { mark_origin(x, y, px, py, mx, my, unit, out.as_mut_ptr()) };
+        return (f32::from_bits(out[0] as u32), f32::from_bits(out[1] as u32));
+    }
+    (origin.0 + (parent.0 - mark.0) * scale, origin.1 + (mark.1 - parent.1) * scale)
 }
 
 /// Signed 16.16 font coordinate. Only slant permits zero or negative values.

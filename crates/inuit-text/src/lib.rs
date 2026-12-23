@@ -450,14 +450,14 @@ impl<'a> Face<'a> {
     }
 
     #[inline(never)]
-    fn varied_mark(&self, span: &Inline<'_>, parent: u16, mark: u16, px: f32, stacked: bool) -> Option<(f32, f32)> {
+    fn varied_mark(&self, span: &Inline<'_>, parent: Placed, mark: u16, px: f32, stacked: bool) -> Option<(f32, f32)> {
         let mut reader = self.face.clone();
         let _ = reader.set_variation(WEIGHT, f32::from(span.font_weight));
         Face::set_axes(&mut reader, self.axes, span.axes);
-        self.mark_offset(&reader, parent, mark, px, stacked, false)
+        self.mark_origin(&reader, parent, mark, px, stacked, false)
     }
 
-    fn mark_offset(&self, reader: &ttf_parser::Face<'_>, parent: u16, mark: u16, px: f32, stacked: bool, hebrew: bool) -> Option<(f32, f32)> {
+    fn mark_origin(&self, reader: &ttf_parser::Face<'_>, parent: Placed, mark: u16, px: f32, stacked: bool, hebrew: bool) -> Option<(f32, f32)> {
         let gpos = self.kerning.gpos.as_ref()?;
         let tag = ttf_parser::Tag::from_bytes(if stacked { b"mkmk" } else { b"mark" });
         for index in positioning_language(gpos, hebrew)?.feature_indices {
@@ -474,7 +474,7 @@ impl<'a> Face<'a> {
                         _ => continue,
                     };
                     let Some(m) = children.get(GlyphId(mark)) else { continue };
-                    let Some(b) = parents.get(GlyphId(parent)) else { continue };
+                    let Some(b) = parents.get(GlyphId(parent.glyph)) else { continue };
                     let Some((class, from)) = marks.get(m) else { continue };
                     let Some(to) = anchors.get(b, class) else { continue };
                     let coordinate = |value: i16, device| {
@@ -486,10 +486,12 @@ impl<'a> Face<'a> {
                         }
                         value
                     };
-                    // Font y points up; screen y points down.
-                    let scale = self.per_unit * px;
-                    return Some(((coordinate(to.x, to.x_device) - coordinate(from.x, from.x_device)) * scale,
-                                 (coordinate(from.y, from.y_device) - coordinate(to.y, to.y_device)) * scale));
+                    return Some(inuit_inaug::mark_origin_of(
+                        (parent.x, parent.baseline),
+                        (coordinate(to.x, to.x_device), coordinate(to.y, to.y_device)),
+                        (coordinate(from.x, from.x_device), coordinate(from.y, from.y_device)),
+                        self.per_unit * px,
+                    ));
                 }
             }
         }
@@ -530,9 +532,8 @@ impl<'a> Face<'a> {
             mark.baseline = letter.baseline;
             for (parent, stacked) in [(previous, true), (Some(base), false)] {
                 if let Some(parent) = parent
-                    && let Some((dx, dy)) = self.mark_offset(&self.face, parent.glyph, mark.glyph, px, stacked, true) {
-                    mark.x = parent.x + dx;
-                    mark.baseline = parent.baseline + dy;
+                    && let Some(origin) = self.mark_origin(&self.face, parent, mark.glyph, px, stacked, true) {
+                    (mark.x, mark.baseline) = origin;
                     break;
                 }
             }
@@ -1227,13 +1228,12 @@ fn plain_spans<'a>(
             // A missing stack anchor still allows attachment to the original base.
             for (parent, stacked) in [(mark, true), (base, false)] {
                 let Some(parent) = parent else { continue };
-                let offset = match span {
-                    Some(s) => source.varied_mark(s, parent.glyph, item.glyph, px, stacked),
-                    None => source.mark_offset(&source.face, parent.glyph, item.glyph, px, stacked, false),
+                let origin = match span {
+                    Some(s) => source.varied_mark(s, parent, item.glyph, px, stacked),
+                    None => source.mark_origin(&source.face, parent, item.glyph, px, stacked, false),
                 };
-                if let Some((dx, dy)) = offset {
-                    placed.x = parent.x + dx;
-                    placed.baseline = parent.baseline + dy;
+                if let Some(origin) = origin {
+                    (placed.x, placed.baseline) = origin;
                     break;
                 }
             }

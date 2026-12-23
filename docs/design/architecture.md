@@ -706,13 +706,17 @@ processor. The core keeps five rules for it.
 
 Each text and inline run inherits weight, width, slant, optical size, italic
 and tracking independently. Only tracking scales with the display.
-[Inauguration](../../inaug/layout/layout.in#L205) rounds width, optical size
+[Inauguration](../../inaug/layout/layout.in#L215) rounds width, optical size
 and slant to signed 16.16 before checking limits. Width and optical size
 must stay positive. Slant must stay strictly between −90° and 90°.
 The [guest comparison](../../crates/inuit-abi/tests/inauguration-layout-guest.rs)
 checks half ties and adjacent doubles against Rust. The host
 passes the outline reader's normalized coordinates to HarfRust. Face and mask
 keys distinguish coordinates, and the line cache distinguishes tracking.
+For Latin accents and Hebrew field marks, the parser resolves each anchor
+at the selected font coordinates. [Inauguration](../../inaug/layout/layout.in#L204)
+aligns the anchors in device pixels, reversing the font's vertical axis.
+Stacked marks use the previous mark's origin when the font provides an anchor.
 Spacing belongs between clusters: wrapping, selection and caret placement
 must agree on the last advance. See the [type tests](../../crates/inuit/tests/typography.rs).
 

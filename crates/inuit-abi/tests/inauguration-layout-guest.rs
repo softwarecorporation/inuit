@@ -173,6 +173,39 @@ fn cases() -> Vec<u8> {
             }
         }
     }
+    for (x, baseline, parent_x, parent_y, mark_x, mark_y) in [
+        (12.25_f32, 47.5_f32, 7.75_f32, -9.5_f32, -3.25_f32, 14.75_f32),
+        (-31.875, 5.0625, -18.25, 29.5, 4.75, -6.125),
+        (3.5, -8.75, 11.25, -17.5, 11.25, -17.5),
+        (-0., 0., -0., 0., 0., -0.),
+        (f32::MAX, f32::MIN, 0., 0., -1., 1.),
+        (0., 0., f32::MIN, f32::MAX, f32::MAX, f32::MIN),
+        (
+            f32::MIN_POSITIVE, -f32::MIN_POSITIVE,
+            2. * f32::MIN_POSITIVE, -3. * f32::MIN_POSITIVE,
+            f32::MIN_POSITIVE, -f32::MIN_POSITIVE,
+        ),
+        (0.1, -0.2, 123.456, -78.91, -0.03125, 0.0625),
+    ] {
+        for scale in [18_f32 / 2048., 24. / 1000., 0.5, 0.75, 1., 1.25, 1.5, 2.625] {
+            let expected = [
+                x + (parent_x - mark_x) * scale,
+                baseline + (mark_y - parent_y) * scale,
+            ].map(f32::to_bits);
+            let (mark_left, mark_baseline) = inuit_inaug::mark_origin_of(
+                (x, baseline), (parent_x, parent_y), (mark_x, mark_y), scale,
+            );
+            assert_eq!(
+                [mark_left, mark_baseline].map(f32::to_bits), expected,
+                "mark origin ({x:?}, {baseline:?}), parent ({parent_x:?}, {parent_y:?}), mark ({mark_x:?}, {mark_y:?}), scale {scale:?}",
+            );
+            let args = [x, baseline, parent_x, parent_y, mark_x, mark_y, scale].map(f32::to_bits);
+            for word in [20, 7].into_iter().chain(args).chain([2]).chain(expected) {
+                bytes.extend(u64::from(word).to_le_bytes());
+            }
+            count += 1;
+        }
+    }
     // Keep the original floating-point addition: even the neighbour below
     // the first half-step rounds to one when 0.5 is added.
     let half = 0.5 / 65536.0;

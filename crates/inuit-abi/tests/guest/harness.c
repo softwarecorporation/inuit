@@ -1111,6 +1111,8 @@ static int soft_cases(Span object, Span cases, uint32_t count) {
 //  16 align      width, height, axis, room, near and far margins, alignment.
 //  17 grid space five totals, fixed, limit and wrap. Returns spare, ratio and extra.
 //  19 font axis  f64 bits and slant flag. Returns sign-extended 16.16 or +2^31.
+//  20 mark origin x, baseline, parent x/y, mark x/y and scale as f32 bits.
+//                 Returns x and baseline as f32 bits in two words.
 static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*fixed)(Word, Word, Word *) = load(object, "inuit-layout-fixed");
     Sized *sized = load(object, "inuit-layout-sized");
@@ -1125,6 +1127,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*text_origin)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-text-origin");
     Word (*inline_row)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-inline-row");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
+    Word (*mark_origin)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-mark-origin");
     Word (*justify)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-justify");
     Word (*cross)(Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-cross");
     Word (*align_child)(Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-align");
@@ -1140,7 +1143,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 19 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 20 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 20 && words != 7) fail("expected seven mark origin arguments");
         if (helper == 19 && words != 2) fail("expected two font axis arguments");
         if (helper == 18 && words != 5) fail("expected five inline row arguments");
         if (helper == 17 && words != 8) fail("expected eight grid space arguments");
@@ -1243,6 +1247,12 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         case 19:
             if (results != 1) fail("expected one font axis result");
             got[0] = font_axis(in[0], in[1]);
+            break;
+        case 20:
+            if (results != 2) fail("expected two mark origin results");
+            mark_origin(in[0], in[1], in[2], in[3], in[4], in[5], in[6], out + 1);
+            if (out[0] != MARK || out[3] != MARK) fail("mark origin wrote outside the two lent words");
+            memcpy(got, out + 1, 2 * sizeof(Word));
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

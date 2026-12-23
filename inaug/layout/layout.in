@@ -200,6 +200,16 @@ fn inuit-layout-inline-row(top: Int, size: Int, height: Int, ascent: Int, minimu
   return 1;
 }
 
+// Attach the mark to a letter or another mark. Font y points up, screen y down.
+fn inuit-layout-mark-origin(x: Int, baseline: Int, parent-x: Int, parent-y: Int, mark-x: Int, mark-y: Int, scale: Int, out: Int) -> Int {
+  let px = f32_from_bits(scale);
+  let dx = f32_from_bits(parent-x) - f32_from_bits(mark-x);
+  let dy = f32_from_bits(mark-y) - f32_from_bits(parent-y);
+  out[0] = (f32_from_bits(x) + dx * px).to_bits();
+  out[1] = (f32_from_bits(baseline) + dy * px).to_bits();
+  return 1;
+}
+
 // Round a design coordinate to signed 16.16, with half ties away from zero.
 // The first value outside positive i32 is the invalid-coordinate result.
 fn inuit-layout-font-axis(bits: Int, slant: Int) -> Int {
