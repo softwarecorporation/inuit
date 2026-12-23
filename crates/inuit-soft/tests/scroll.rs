@@ -91,6 +91,32 @@ fn packed_bands_move_in_both_directions_across_an_edited_row() {
 }
 
 #[test]
+fn rounded_row_clips_move_inside_a_fixed_viewport() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut history = vec![list([0., 0.])[0]; 74];
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let mut step = |offset: [f32; 2], radius, parent, phase| {
+        let mut records = list(offset);
+        records.push(DrawRecord::rounded_clip(SCREEN, [10.; 4], 0));
+        for row in 0..24 {
+            for draw in &mut records[1 + 2 * row..3 + 2 * row] {
+                draw.op |= (row as u32 + 2) << 8;
+            }
+            let rect = [offset[0] + 7. + phase, offset[1] + (row * 37) as f32, 79., 31.];
+            records.push(DrawRecord::rounded_clip(rect, [radius, 6., 11., 3.], parent));
+        }
+        check(&mut cache, &records, offset, &[127; 64], 1)
+    };
+    step([0., 0.], 8., 1, 0.);
+    assert_eq!(step([0., -13.], 8., 1, 0.).copied, 97 * (521 - 20 - 13));
+    assert_eq!(step([4., 0.], 8., 1, 0.).copied, (97 - 6 - 4) * (521 - 6 - 13));
+    assert_eq!(step([0., -13.], 9., 1, 0.).copied, 0);
+    assert_eq!(step([0., 0.], 9., 0, 0.).copied, 0);
+    assert_eq!(step([0., -13.], 9., 0, 0.25).copied, 0);
+    assert_eq!(step([0., 0.], 9., 0, 0.25).copied, 0);
+}
+
+#[test]
 fn nested_rounded_viewports_do_not_leave_stale_scroll_bands() {
     let mask = std::array::from_fn::<_, 64, _>(|i| i as u8 * 4);
     for scale in [1.25, 1.5] {

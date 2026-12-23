@@ -33,8 +33,17 @@ by 30% of the larger adjacent radius. Within each corner square, the inset
 leaves at most 70% of the radius on each axis from the arc centre. The
 squared distance is at most 0.7² + 0.7² = 0.98 times the squared radius.
 This leaves room to copy pixels even in a circle.
-Changing the clip table repaints the whole target.
-The caller includes the table in history.
+
+A rounded clip that moves with a row can travel with the copied pixels,
+including the corners. Its parent index, dimensions and radii must stay the
+same, and both origins must move by the list's exact displacement. The cache
+only accepts whole-pixel geometry within 2^22 for moving clips, so the
+half-pixel sample positions remain exact. Other table changes force a fresh
+paint. The caller includes the table in history.
+
+In the [rounded row test](../../crates/inuit-soft/tests/scroll.rs), moving
+24 clipped rows up 13 pixels under a fixed viewport copies 47,336 of 50,537
+pixels. The cache repaints the exposed strip and both curved ends.
 
 In the [horizontal test](../../crates/inuit-soft/tests/scroll.rs), the child
 clip sets the left edge at column 19 and its parent sets the right edge at 81.

@@ -91,11 +91,11 @@ impl<'a> ScrollCache<'a> {
         });
         let work = if let (Some((before, previous_clips)), Some((dx, dy))) = (old.map(split_effects), motion)
             && before.first() == items.first()
-            && previous_clips == clips
+            && previous_clips.len() == clips.len()
             && dx.abs() < w
             && dy.abs() < h
             && (dx != 0 || dy != 0)
-            && let Some(region) = reusable_region(clips, dx, dy, w, h)
+            && let Some(region) = reusable_region(previous_clips, clips, dx, dy, w, h)
         {
             scroll(before, (items, clips), pages, &mut self.target, [dx, dy], region, translation[1] as i32)
         } else {
@@ -183,10 +183,32 @@ fn matches_band(old: &[DrawRecord], new: &[DrawRecord], dest: Region, dx: i32, d
     before.next().is_none()
 }
 
-// On a stationary axis keep the edges only if opposite corners match.
-fn reusable_region(clips: &[DrawRecord], dx: i32, dy: i32, width: i32, height: i32) -> Option<Region> {
+fn reusable_region(
+    old: &[DrawRecord],
+    clips: &[DrawRecord],
+    dx: i32,
+    dy: i32,
+    width: i32,
+    height: i32,
+) -> Option<Region> {
     let (mut l, mut t, mut r, mut b) = (0, 0, width, height);
-    for clip in clips {
+    for (prev, clip) in old.iter().zip(clips) {
+        // A row's own corners travel with its pixels. Whole origins and
+        // dimensions up to 2^22 keep even half-pixel arc centres exact.
+        if prev != clip {
+            let [x, y, w, h] = clip.rect;
+            if prev.extra != clip.extra
+                || prev.clip != clip.clip
+                || prev.rect[2..] != clip.rect[2..]
+                || delta(prev.rect[0], x, width) != dx
+                || delta(prev.rect[1], y, height) != dy
+                || ![w, h].iter().chain(&clip.clip).all(|&v| v <= 4194304. && v == v as i32 as f32)
+            {
+                return None;
+            }
+            continue;
+        }
+        // On a stationary axis keep the edges only if opposite corners match.
         if let Some(native) = inuit_inaug::viewport() {
             [l, t, r, b] = native.scroll_interior(clip.rect, clip.clip, [dx, dy], [l, t, r, b])?;
             continue;
