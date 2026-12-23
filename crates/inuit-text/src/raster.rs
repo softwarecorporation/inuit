@@ -59,8 +59,24 @@ pub fn outline<'a>(face: &Face<'_>, glyph: u16, px: f32, scratch: &mut Scratch<'
 }
 
 pub(crate) fn transformed_outline<'a>(face: &Face<'_>, glyph: u16, px: f32, transform: ttf_parser::Transform, scratch: &mut Scratch<'a>) -> Result<Outline<'a>, Full> {
+    flatten(&face.face, glyph, face.scale(px), transform, scratch)
+}
+
+/// The pen is already placed. A mask needs only the outline reader, not a
+/// new shaping instance and pair cache for each distinct glyph.
+#[doc(hidden)]
+pub fn instance_outline<'a>(face: &Face<'_>, glyph: u16, px: f32, weight: u16, axes: crate::FontAxes, scratch: &mut Scratch<'a>) -> Result<Outline<'a>, Full> {
+    if !face.is_variable() || (weight == face.weight && axes == face.axes) {
+        return outline(face, glyph, px, scratch);
+    }
+    let mut reader = face.face.clone();
+    let _ = reader.set_variation(crate::WEIGHT, f32::from(weight));
+    if axes != face.axes { Face::set_axes(&mut reader, face.axes, axes); }
+    flatten(&reader, glyph, face.scale(px), ttf_parser::Transform::default(), scratch)
+}
+
+fn flatten<'a>(face: &ttf_parser::Face<'_>, glyph: u16, scale: f32, transform: ttf_parser::Transform, scratch: &mut Scratch<'a>) -> Result<Outline<'a>, Full> {
     let mut segments = ScratchVec::<Segment>::with_capacity(scratch, 32)?;
-    let scale = face.scale(px);
     let mut builder = Builder {
         segments: &mut segments,
         scratch,
@@ -74,7 +90,7 @@ pub(crate) fn transformed_outline<'a>(face: &Face<'_>, glyph: u16, px: f32, tran
         max_y: f32::NEG_INFINITY,
         error: None,
     };
-    face.outline_glyph(glyph, &mut builder);
+    let _ = face.outline_glyph(ttf_parser::GlyphId(glyph), &mut builder);
     if let Some(error) = builder.error {
         return Err(error);
     }

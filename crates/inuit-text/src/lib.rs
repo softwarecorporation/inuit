@@ -337,17 +337,28 @@ impl<'a> Face<'a> {
         Self::with_axes(data, index, weight, FontAxes::default())
     }
 
+    fn set_axes(face: &mut ttf_parser::Face<'_>, old: FontAxes, axes: FontAxes) {
+        for (tag, before, after) in [(b"wdth", old.width, axes.width), (b"slnt", old.slant, axes.slant),
+                                     (b"opsz", old.optical_size, axes.optical_size), (b"ital", old.italic, axes.italic)] {
+            if before == after { continue; }
+            let tag = ttf_parser::Tag::from_bytes(tag);
+            let value = match after {
+                Some(value) => value as f32 / 65536.,
+                None => {
+                    let Some(axis) = face.variation_axes().into_iter().find(|axis| axis.tag == tag) else { continue };
+                    axis.def_value
+                }
+            };
+            let _ = face.set_variation(tag, value);
+        }
+    }
+
     /// Sets supported design axes before reading metrics, outlines or shaping data.
     pub fn with_axes(data: &'a [u8], index: u32, weight: u16, axes: FontAxes) -> Result<Self, FontError> {
         let mut face = ttf_parser::Face::parse(data, index).map_err(|_| FontError::BadFont)?;
         if face.is_variable() {
             let _ = face.set_variation(WEIGHT, f32::from(weight));
-            for (tag, value) in [(b"wdth", axes.width), (b"slnt", axes.slant),
-                                 (b"opsz", axes.optical_size), (b"ital", axes.italic)] {
-                if let Some(value) = value {
-                    let _ = face.set_variation(ttf_parser::Tag::from_bytes(tag), value as f32 / 65536.);
-                }
-            }
+            Self::set_axes(&mut face, FontAxes::default(), axes);
         }
         let per_unit = 1.0 / f32::from(face.units_per_em().max(1));
         let ascent = f32::from(face.ascender()) * per_unit;
@@ -540,11 +551,6 @@ impl<'a> Face<'a> {
     /// Device pixels in one font unit at a size of `px` pixels per em.
     pub(crate) fn scale(&self, px: f32) -> f32 {
         self.per_unit * px
-    }
-
-    /// Reads a glyph's outline through a builder.
-    pub(crate) fn outline_glyph(&self, glyph: u16, builder: &mut impl ttf_parser::OutlineBuilder) {
-        let _ = self.face.outline_glyph(GlyphId(glyph), builder);
     }
 
     /// True when the face is drawn with thick strokes, such as a bold face.
@@ -1545,8 +1551,7 @@ impl<'a, 'f> ScratchMasks<'a, 'f> {
         if let Some((_, held)) = self.keys.as_slice().iter().find(|(held, _)| *held == key) {
             return Ok(*held);
         }
-        let styled = self.face.varied(weight, axes);
-        let outline = raster::outline(styled.as_ref().unwrap_or(self.face), glyph, px, scratch)?;
+        let outline = raster::instance_outline(self.face, glyph, px, weight, axes, scratch)?;
         if outline.width == 0 || outline.height == 0 {
             return Ok(GlyphMask::EMPTY);
         }

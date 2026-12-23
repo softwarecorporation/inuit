@@ -733,8 +733,7 @@ impl Text<'_, '_, '_> {
         let page = if let Some(i) = exact {
             i as u32
         } else {
-            let varied = self.face.varied(weight, axes);
-            let outline = raster::outline(varied.as_ref().unwrap_or(self.face), glyph, px, scratch)?;
+            let outline = raster::instance_outline(self.face, glyph, px, weight, axes, scratch)?;
             if outline.width == 0 || outline.height == 0 {
                 return Ok(GlyphMask::EMPTY);
             }

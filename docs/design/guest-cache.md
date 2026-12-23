@@ -158,6 +158,10 @@ a second cell buffer.
 If distinct font sizes share a sixteenth-pixel mask
 bucket in either frame, the scene visits the glyphs in order again so the
 first size wins as it does in `inuit_render`.
+On a mask miss both render paths use the [same outline reader](../../crates/inuit-text/src/raster.rs#L68).
+Changing weight copies the font parser without building a shaping instance
+or a kerning cache. Removed axes return to their font defaults, so
+[removing a width override](../../crates/inuit-text/src/tests.rs#L289) restores the original mask.
 
 A different node count, viewport or scale starts layout and record building
 over. A changed font, face index or revision also discards the text and mask

@@ -285,6 +285,12 @@ fn width_and_weight_select_the_same_instance_for_measurement_and_masks() {
     assert!(first.width < heavy.width);
     assert_eq!(condensed(), first);
     assert_eq!(masks.pages().len(), 3);
+
+    // A mask requested without a width axis must drop the source's width.
+    let mut reset = ScratchMasks::new(&narrow, &mut scratch).unwrap();
+    let normal = reset.mask(glyph, 48., 700, style.family, &mut scratch).unwrap();
+    assert_eq!(normal.width, heavy.width);
+    assert_eq!(reset.pages()[normal.page as usize].pixels, masks.pages()[heavy.page as usize].pixels);
 }
 
 #[test]
