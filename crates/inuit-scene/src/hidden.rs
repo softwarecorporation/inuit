@@ -34,16 +34,17 @@ pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
     if records.iter().any(|r| r.operation() == op::BEGIN) {
         return records.len();
     }
-    // A fill starting below every earlier top edge cannot contain a draw.
-    // This keeps a stack of opaque rows linear even with many glyphs per row.
+    // A fill starting below or to the right of all earlier origins cannot
+    // contain a draw. Both vertical and horizontal stacks can skip the scan.
     const HIDDEN: u32 = 1 << 31;
     let mut lowest_top = f32::NEG_INFINITY;
+    let mut rightmost_left = f32::NEG_INFINITY;
     let mut changed = false;
     for i in 0..records.len() {
         let (earlier, rest) = records.split_at_mut(i);
         let Some(cover) = rest.first() else { break };
-        let top = cover.rect[1];
-        if top <= lowest_top && solid(cover) {
+        let [left, top, ..] = cover.rect;
+        if top <= lowest_top && left <= rightmost_left && solid(cover) {
             for draw in earlier {
                 if matches!(draw.op, op::RECT | op::BLIT | op::IMAGE | op::EFFECT)
                     && contains(cover.rect, draw.rect)
@@ -55,6 +56,7 @@ pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
             }
         }
         lowest_top = lowest_top.max(top);
+        rightmost_left = rightmost_left.max(left);
     }
     if !changed {
         return records.len();

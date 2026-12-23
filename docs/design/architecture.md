@@ -814,7 +814,8 @@ Before handing the list to a painter, `inuit-scene` removes a draw when a
 later opaque rectangle and its clip both contain the whole draw. Only square,
 borderless fills on whole pixels qualify: a rounded or fractional edge can
 let the earlier colour through. A fill starting below all earlier top edges
-cannot hide a draw, so successive rows skip the search. The pass compacts
+or to the right of all earlier left edges cannot hide a draw. Successive rows
+and left-to-right tiles skip the search. A tied edge still qualifies. The pass compacts
 the caller's buffer in place. The guest rebuilds empty or partial runs after
 compaction so moving a cover reveals the text again. Live frames save runs
 before compaction. On a direct text edit, an unchanged placement and clip

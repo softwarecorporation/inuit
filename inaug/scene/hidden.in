@@ -44,12 +44,6 @@
 // hidden is taken out on its own, because the layout says how many glyphs a
 // node draws and a cache counts them. Nothing is allocated.
 
-// What the record draws, with the bit that marks it as hidden when it is set:
-// the first word of the record.
-fn hidden-op(record: Int) -> Int {
-  return load32(record);
-}
-
 // The number of 32 bits at word `word`.
 fn hidden-number(word: Int) -> f32 {
   return f32_from_bits(load32(word));
@@ -60,32 +54,21 @@ fn hidden-number(word: Int) -> f32 {
 // whole pixels not far from the origin. The edges may then blend with a record
 // under them.
 fn hidden-solid(record: Int) -> Int {
-  if hidden-op(record) == 1 && (load32(record + 4) & 255) == 255 && hidden-number(record + 60) == 0.0 {
-    let corners = 0;
-    let word = 40;
-    while word < 56 {
-      if hidden-number(record + word) != 0.0 {
-        corners = 1;
-      }
-      word = word + 4;
-    }
-    if corners == 0 {
-      let edges = 0;
-      let word = 8;
-      while word < 24 {
-        let value = hidden-number(record + word);
-        let whole: f32 = value.to_i32();
-        if value.abs() > 1048576.0 || whole != value {
-          edges = 1;
-        }
-        word = word + 4;
-      }
-      if edges == 0 {
-        return 1;
-      }
-    }
+  if load32(record) != 1 || (load32(record + 4) & 255) != 255 { return 0; }
+  if hidden-number(record + 60) != 0.0 { return 0; }
+  let word = 40;
+  while word < 56 {
+    if hidden-number(record + word) != 0.0 { return 0; }
+    word = word + 4;
   }
-  return 0;
+  word = 8;
+  while word < 24 {
+    let value = hidden-number(record + word);
+    let whole: f32 = value.to_i32();
+    if value.abs() > 1048576.0 || whole != value { return 0; }
+    word = word + 4;
+  }
+  return 1;
 }
 
 extern c fn memcpy(to: Int, from: Int, len: Int) -> Int;
@@ -109,15 +92,16 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
   let lost-glyph = 2147483650;
   // The smallest number there is: the bits 0xff800000.
   let lowest = f32_from_bits(0xff800000);
+  let rightmost = lowest;
   let changed = 0;
   let i = 0;
   while i < count {
     let cover = records + 64 * i;
-    let top = hidden-number(cover + 12);
-    // A fill that starts below every earlier top edge cannot hold a draw.
-    if top <= lowest && hidden-solid(cover) == 1 {
+    let left = f32_from_bits(load32(cover + 8));
+    let top = f32_from_bits(load32(cover + 12));
+    // A cover must start at or before some earlier origin on both axes.
+    if top <= lowest && left <= rightmost && hidden-solid(cover) == 1 {
       // Keep the clip comparisons separate: a NaN edge must reject the cover.
-      let left = hidden-number(cover + 8);
       let right = left + hidden-number(cover + 16);
       let bottom = top + hidden-number(cover + 20);
       let clip-x = hidden-number(cover + 24);
@@ -144,6 +128,7 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
       }
     }
     lowest = lowest.max(top);
+    rightmost = rightmost.max(left);
     i = i + 1;
   }
   if changed == 0 {
@@ -169,8 +154,8 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
     }
     let drawn = 0;
     let i = from;
-    while i < end {
-      if (hidden-op(records + 64 * i) & mark) == 0 {
+    while i < end && drawn == 0 {
+      if (load32(records + 64 * i) & mark) == 0 {
         drawn = 1;
       }
       i = i + 1;
@@ -179,7 +164,7 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
       let i = from;
       while i < end {
         let at = records + 64 * i;
-        let op = hidden-op(at);
+        let op = load32(at);
         if op != lost-glyph {
           // A moved record goes at least one whole slot to the left.
           let dest = records + 64 * kept;

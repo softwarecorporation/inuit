@@ -49,6 +49,16 @@ fn cover() -> DrawRecord {
 }
 
 #[test]
+fn a_cover_can_return_to_the_rightmost_origin_after_a_leftward_step() {
+    let tile = |x, color| DrawRecord::fill([x, 0., 8., 8.], SCREEN, color);
+    let mut records = [tile(0., 1), tile(16., 2), tile(8., 3), tile(16., 0x123456ff)];
+    let mut starts = [0, 1, 2, 3];
+    let count = inuit_scene::compact(&mut records, &mut starts);
+    assert_eq!(&records[..count], &[tile(0., 1), tile(8., 3), tile(16., 0x123456ff)]);
+    assert_eq!(starts, [0, 1, 1, 2]);
+}
+
+#[test]
 fn a_transparent_input_emits_only_its_visible_border() {
     let plain = draw(
         r#""children":[{"kind":"input","bind":"query","style":{"width":50,"height":32,"backgroundColor":"transparent"}}]"#,

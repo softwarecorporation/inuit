@@ -1152,6 +1152,24 @@ Mac object gained 480 bytes of code and uses no additional arena storage.
 On Linux the flat guest grew by 64 bytes, from 1,839,960 to 1,840,024.
 Both versions matched the same 162,000 host lists and 40,500 QEMU cases.
 
+Both implementations now skip the search when a fill starts to the right
+of every earlier origin. Inauguration also stops checking corners and edges
+on the first rejection and stops looking for a visible record on the first
+match. Against `6c7d7d3`, copying and compacting a row of 128 opaque 7×7
+tiles spaced eight pixels apart followed by an 8×8 cover at the origin took
+105.70 → 3.75 µs in Inauguration and 8.67 → 0.80 µs in Rust. The row and
+cover each form one run. With the tiles also stepping down eight pixels,
+Inauguration took 4.16 → 3.41 µs and the Rust ranges overlapped. These are
+median Mac thread CPU times across ten alternating pairs of 500 calls after
+50 warmups. The Mac object grew by 400 bytes. This measures compaction alone.
+
+On Linux, 513 opaque tiles in increasing x order made zero calls to
+`hidden-solid` instead of 512. Repeating the last origin made one call and
+removed one draw. The Inauguration change matched the previous Rust on
+162,000 host lists and 40,500 QEMU cases. With both implementations updated,
+the dense row, rounded clip, Geist text and winding fixtures matched all
+307,200 pixels before and after, with unchanged scratch and flat guest size.
+
 ```sh
 cargo test -p inuit-scene --test inauguration-hidden -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-hidden-guest -j 2 -- --nocapture
