@@ -602,8 +602,10 @@ workspace tests on Linux, macOS and Windows. Linux x86_64 and macOS ARM64
 set `INUIT_INAUGURATION=required`: the build fails if any file in `inaug/`
 is missing from the linked libraries. Install `rustup target add x86_64-unknown-none`
 for the guest comparisons on either host. Windows tests the Rust fallback.
-Linux also builds `inuit-abi` and `inuit-soft` for
-`x86_64-unknown-none`, and the payload. The AppKit and Metal tests need
+Linux also builds `inuit-abi` and `inuit-soft` for `x86_64-unknown-none`
+and the payload. Its [offline GLES check](docs/design/linux-display.md#offline-gles-check)
+compares Mesa readback with software output after context refusal, with
+Vulkan disabled. The AppKit and Metal tests need
 a Mac with a Metal device. Use `-- --show-output` to see skip messages.
 
 The Inauguration implementation covers the editing of a field, the

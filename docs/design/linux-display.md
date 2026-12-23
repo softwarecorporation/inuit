@@ -10,8 +10,11 @@ the [shared renderer](architecture.md#one-interface-over-metal-vulkan-and-the-pr
 
 On x86-64 Linux, run `VK_DRIVER_FILES=/nonexistent sh scripts/inuit-gles-test.sh`
 with the [Linux compiler pinned in CI](../../.github/workflows/ci.yml), cached
-Cargo dependencies and Mesa's surfaceless EGL and GLES 3.1 libraries. Only
-the test executable links those libraries. It needs no display or Vulkan device.
+Cargo dependencies and Mesa's surfaceless EGL and GLES 3.1 libraries. Linux
+CI runs this after the workspace tests, which populate the Cargo cache. On
+Ubuntu the runtime packages are `libegl1`, `libegl-mesa0`, `libgles2` and
+`libgl1-mesa-dri`. Only the test executable links EGL and GLES. It needs no
+display or Vulkan device.
 
 The [test](../../crates/inuit-gpu/tests/gles/parity.rs) uses the Vulkan packer
 and changes the shader's version, precision declarations and descriptor syntax

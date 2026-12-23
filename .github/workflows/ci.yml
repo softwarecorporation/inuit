@@ -52,13 +52,21 @@ jobs:
         timeout-minutes: 40
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 nasm xvfb xauth xdotool x11-xkb-utils imagemagick sway grim mesa-vulkan-drivers libvulkan1 fonts-dejavu-core
+          sudo apt-get install -y qemu-system-x86 nasm xvfb xauth xdotool x11-xkb-utils imagemagick sway grim \
+            mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri fonts-dejavu-core
       - run: cargo check --workspace --all-targets --all-features -j 2
       - if: runner.os == 'Linux'
         run: cargo test -j 2 -p inuit-abi --test rtl_marks --test field -- --ignored
       - run: cargo test --workspace -j 2 -- --show-output
         env:
           INUIT_GUEST_REQUIRED: ${{ runner.os == 'Linux' && '1' || '0' }}
+      - name: Compare GLES readback and software fallback without Vulkan
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        env:
+          VK_DRIVER_FILES: /nonexistent
+          LP_NUM_THREADS: '2'
+        run: sh scripts/inuit-gles-test.sh
       - name: Check Windows client pixels and input
         if: runner.os == 'Windows'
         timeout-minutes: 5
