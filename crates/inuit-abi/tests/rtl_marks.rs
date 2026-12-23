@@ -244,6 +244,7 @@ fn compare_clicks(face: &Face<'_>, spacing: f32) {
         "אבfi ", " אבfi", "  אב ffi  ", "fiאב  ", " fi אב ",
         "A אב 12 גד B", "אב 123 Space", "Aאב12", "אב1A2גד3B", "12 אב fi", "fi 1 אב 23 ",
         "אב 12", "12 אב", "אב12גד", "אב 12 34", "א1 ffiA", "א1ffiA", "אב 12 office",
+        "אב 12.3 A", "A אב 1,234", "אב, A", "A, אב", "אב 12.3", "אב.גד", "אב", "A א 1..3",
         "א1oﬃ", "ﬀ אב 1", "אב ﬂ 12", "ﬃאבﬄ", "A אב ﬃ"] {
         let values = serde_json::json!({"s":text}).to_string();
         let mut bytes = vec![0; 64 * 1024];

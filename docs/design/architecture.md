@@ -1336,7 +1336,8 @@ with sorted keys and a new `id` for each change.
   order as on the host. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.
   Single-line fields can mix unmarked Hebrew, ASCII letters and digits,
-  and Latin ligature characters (U+FB00 through U+FB06). A pasted `ﬃ`
+  commas, periods and Latin ligature characters (U+FB00 through U+FB06).
+  A single comma or period between digits stays inside the number. A pasted `ﬃ`
   occupies one cell. Typing `ffi` gives three cells even when the font
   draws one glyph. The guest reorders cells even when scripts touch. In `Aאב12`,
   the number moves with the Hebrew group but still reads `12`. The outer

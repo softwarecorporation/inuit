@@ -4,17 +4,21 @@
 use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, tree::Node};
 use inuit_text::{Cell, Face, Placed, TextLayout};
 
-pub(super) fn mixed(text: &str) -> bool {
-    let (mut latin, mut hebrew) = (false, false);
+#[derive(PartialEq, Eq)]
+pub(super) enum FieldRun { Simple, Mixed, Unsupported }
+
+// Layout and hit testing must agree on the alphabet handled by levels().
+pub(super) fn field_run(text: &str) -> FieldRun {
+    let (mut latin_or_separator, mut hebrew) = (false, false);
     for ch in text.chars() {
         match ch {
             ' ' | '0'..='9' => (),
-            'a'..='z' | 'A'..='Z' | '\u{fb00}'..='\u{fb06}' => latin = true,
+            ',' | '.' | 'a'..='z' | 'A'..='Z' | '\u{fb00}'..='\u{fb06}' => latin_or_separator = true,
             'א'..='ת' => hebrew = true,
-            _ => return false,
+            _ => return FieldRun::Unsupported,
         }
     }
-    latin && hebrew
+    if latin_or_separator && hebrew { FieldRun::Mixed } else { FieldRun::Simple }
 }
 
 // For Hebrew, Latin and decimal digits, a number after Hebrew belongs to

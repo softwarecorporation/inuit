@@ -461,7 +461,7 @@ fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLa
 fn mixed_line(text: &str, cells: &[Cell]) -> bool {
     !text.is_ascii() && cells.first().zip(cells.last()).is_some_and(|(a, b)| {
         a.top == b.top && cells.iter().any(|c| c.level != a.level)
-            && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | 'א'..='ת' | '\u{fb00}'..='\u{fb06}'))
+            && rtl::field_run(text) != rtl::FieldRun::Unsupported
     })
 }
 
@@ -488,7 +488,8 @@ pub fn field_hit(text: &str, cells: &[Cell], line: f32, x: f32, top: f32) -> usi
     cells.iter().map(|c| (c.start, if c.level % 2 == 0 { c.left } else { c.right }, c.top))
         .chain([(text.len(), end, bottom)])
         .min_by(|a, b| (a.2 - top).abs().total_cmp(&(b.2 - top).abs())
-            .then_with(|| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())))
+            .then_with(|| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
+            .then_with(|| a.0.cmp(&b.0)))
         .map_or(0, |p| inuit_core::edit::grapheme_boundary(text, p.0))
 }
 
@@ -1287,7 +1288,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let rtl = (align != 1 || node.kind == Kind::Input) && inuit_text::starts_right(node.text);
         let single = single_line && node.inline.is_empty()
             && !node.text.is_ascii() && self.text.plain_face().is_some();
-        let mixed = single && style.line_clamp == 0 && rtl::mixed(node.text);
+        let mixed = single && style.line_clamp == 0 && rtl::field_run(node.text) == rtl::FieldRun::Mixed;
         let plain_rtl = single && (rtl || mixed);
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
@@ -1353,7 +1354,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             } else if mixed {
                 // A blank separates runs even when a glyph is missing. Within
                 // a word, keep the plain fallback's source order in that case.
-                if laid.glyphs.iter().any(|g| g.glyph == 0) && node.text.split(' ').any(rtl::mixed) {
+                if laid.glyphs.iter().any(|g| g.glyph == 0)
+                    && node.text.split(' ').any(|word| rtl::field_run(word) == rtl::FieldRun::Mixed) {
                     &[]
                 } else {
                     field_ink(face, node, &mut laid, scratch)?
