@@ -18,16 +18,12 @@ use crate::tree::{
 };
 
 fn pressed_fill(base: Json<'_>, hover: Option<Json<'_>>) -> color::Color {
-    let background = |style: Json<'_>| {
-        style.field("backgroundColor")?.str().and_then(color_through)
-            .filter(|&c| color::alpha(c) != 0)
-    };
-    let Some(fill) = background(base).or_else(|| hover.and_then(background)) else {
-        return color::rgba(0, 0, 0, 38);
-    };
-    let [r, g, b, a] = fill.to_be_bytes();
-    let darken = |v: u8| ((u16::from(v) * 88 + 50) / 100) as u8;
-    color::rgba(darken(r), darken(g), darken(b), a)
+    #[inline(never)]
+    fn background(style: Json<'_>) -> Option<color::Color> {
+        color_through(style.field("backgroundColor")?.str()?).filter(|&c| color::alpha(c) != 0)
+    }
+    let fill = background(base).or_else(|| hover.and_then(background));
+    inuit_inaug::pressed_ink(fill.unwrap_or(0))
 }
 
 /// Reads View IR version 7 with the context that binds it.

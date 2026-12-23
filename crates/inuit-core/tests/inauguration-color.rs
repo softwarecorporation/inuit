@@ -6,6 +6,18 @@ use inuit_inaug::Color;
 const BYTES: &[u8; 15] = b"#079afAFgz/: \x80\xff";
 
 #[test]
+fn pressed_background_rounds_each_channel_and_preserves_nonzero_alpha() {
+    for a in 0..=255u8 {
+        for v in 0..=255u8 {
+            let [r, g, b] = [v, !v, v.rotate_left(3)];
+            let shade = |c| (f64::from(c) * 0.88).round() as u8;
+            let expected = if a == 0 { rgba(0, 0, 0, 38) } else { rgba(shade(r), shade(g), shade(b), a) };
+            assert_eq!(inuit_inaug::pressed_ink(rgba(r, g, b, a)), expected);
+        }
+    }
+}
+
+#[test]
 fn field_ink_keeps_rgb_and_a_minimum_alpha() {
     for a in 0..=255u8 {
         for [r, g, b] in [[0, 0, 0], [255, 255, 255], [a, 71, !a]] {

@@ -600,8 +600,10 @@ ancestor with hover utilities, strips the prefix and asks Crepuscularity
 to resolve the remaining classes once per combination. The reader applies
 that style before text inheritance. A press captures the event and full path
 of the hit control. `active:` uses the same cache and `inuit.pressed` by
-path, after hover and focus. Without that override the reader darkens the
-background of the control at `inuit.pressPath` by 12%, keeping its alpha.
+path, after hover and focus. Without that override [Inauguration](../../inaug/scene/color.in)
+darkens the background of the control at `inuit.pressPath` by 12%, keeping
+its alpha. The [colour test](../../crates/inuit-core/tests/inauguration-color.rs)
+checks each channel at every opacity.
 For a missing or transparent background it darkens the hover fill instead,
 or uses 15% black when both are clear. A drag off the control, an exit or a
 different event at the same path cancels the press. Only a matching release

@@ -15,6 +15,22 @@ pub struct Color {
     pub from_hex: unsafe extern "C" fn(text: *const u8, len: usize) -> i64,
 }
 
+/// Default background of a pressed control without an explicit active style.
+pub fn pressed_ink(fill: u32) -> u32 {
+    #[cfg(inauguration_color)]
+    if color().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-color-pressed"]
+            safe fn pressed(fill: i64) -> i64;
+        }
+        return pressed(fill.into()) as u32;
+    }
+    let [r, g, b, a] = fill.to_be_bytes();
+    if a == 0 { return 38; }
+    let darken = |v: u8| ((u16::from(v) * 88 + 50) / 100) as u8;
+    u32::from_be_bytes([darken(r), darken(g), darken(b), a])
+}
+
 /// Derive a selection highlight or default placeholder from the field's text colour.
 pub fn field_ink(ink: u32, selection: bool) -> u32 {
     #[cfg(inauguration_color)]

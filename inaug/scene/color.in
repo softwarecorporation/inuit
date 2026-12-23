@@ -8,6 +8,19 @@ fn inuit-color-alpha(color: Int) -> Int {
   return color & 255;
 }
 
+// Keep the control's opacity. A clear control gets a 15% black overlay.
+fn inuit-color-pressed(fill: Int) -> Int {
+  let result = fill & 255;
+  if result == 0 { return 38; }
+  let shift = 8;
+  while shift < 32 {
+    let channel = (fill >> shift) & 255;
+    result = result | (((channel * 88 + 50) / 100) << shift);
+    shift = shift + 8;
+  }
+  return result;
+}
+
 // Default field ink keeps the text hue, even at the minimum alpha.
 fn inuit-color-field(color: Int, selection: Int) -> Int {
   let opacity = (color & 255) >> (1 + selection);

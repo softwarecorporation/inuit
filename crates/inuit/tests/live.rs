@@ -9,6 +9,33 @@ fn screen(source: &str, data: &[u8]) -> ScreenFrames {
 }
 
 #[test]
+fn both_template_forms_cancel_a_press_when_its_action_changes() {
+    for source in [
+        "button #save bg-[#4297ce] w-full h-14 @click=\"{save}\"\n  \"Save\"",
+        r#"<button id="save" class="bg-[#4297ce] w-full h-14" @click="{save}">Save</button>"#,
+    ] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let mut bar = screen(source, br#"{"save":"publish:42"}"#).on_event(move |line| {
+            log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap());
+        });
+        let handle = bar.handle();
+        let mut draw = |input: &[Input], fill| {
+            bar.frame(150., 56., 1., input, &mut |frame| {
+                assert!(frame.records.iter().any(|r| r.color == fill), "{source}: {fill:#x}");
+            }).unwrap();
+        };
+        draw(&[], 0x4297ceff);
+        draw(&[Input::PressDown(32., 20.)], 0x3a85b5ff);
+        handle.set_data(br#"{"save":"publish:43"}"#).unwrap();
+        draw(&[Input::PressUp(32., 20.)], 0x4297ceff);
+        assert!(events.borrow().is_empty(), "{source}");
+        draw(&[Input::Tap(32., 20.)], 0x4297ceff);
+        assert_eq!(*events.borrow(), [json!({"event":"publish:43", "key":"save", "path":"screen/save", "type":"event"})]);
+    }
+}
+
+#[test]
 fn panel_events_and_data_updates() {
     let source = r#"div
   input #search bind=query h-10

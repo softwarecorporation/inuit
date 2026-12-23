@@ -31,6 +31,13 @@ the [two spellings](../../examples/template-components) and check how props
 and event arguments reach the button. Resolving a component does not by
 itself connect that button to a program function.
 
+For a built-in button, use `@click="save"` for a fixed action and
+`@click="{save}"` for the value of `save` in the model. Keep the quotes:
+the pinned parser reads `@click={save}` as a fixed action in JSX and a
+model reference in indentation. The [live test](../../crates/inuit/tests/live.rs)
+presses both quoted forms of the model binding, replaces the action before
+release and checks that only a fresh tap delivers the new action.
+
 A component places its caller's children at `slot` or `<slot />`. They keep
 the caller's file and bindings even when another component forwards them or
 uses the same loop variable. With no supplied children, the slot's own
