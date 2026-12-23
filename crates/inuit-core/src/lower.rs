@@ -1079,10 +1079,13 @@ impl<'a> Lower<'a, '_> {
         let mut result = true;
         for term in condition.split("&&").map(str::trim) {
             let mut operand = |name: &'a str| {
-                if let Some(number) = numeric_step(name.trim()) {
-                    return Ok(Json::Num(number as f64));
+                let name = name.trim();
+                if matches!(name.as_bytes().first(), Some(b'-' | b'0'..=b'9')) {
+                    return json::numeric_literal(name.as_bytes())
+                        .map(Json::Num)
+                        .ok_or_else(|| unsupported_expression(at, condition));
                 }
-                self.held(name.trim(), scope, at, scratch)
+                self.held(name, scope, at, scratch)
                     .map(|value| value.unwrap_or(Json::Null))
                     .map_err(|error| match error {
                         ReadError::UnsupportedExpression { .. } => unsupported_expression(at, condition),
@@ -2861,14 +2864,28 @@ mod tests {
                 {"kind":"if","condition":"row.count >= 2 && row.count <= limit","thenChildren":[
                     {"kind":"text","bind":"row.name"}]},
                 {"kind":"if","condition":"2 < row.count && limit > row.count","thenChildren":[
-                    {"kind":"text","content":"inside"}]}
+                    {"kind":"text","content":"inside"}]},
+                {"kind":"if","condition":"-0.25 <= row.count && row.count < 1.5e0","thenChildren":[
+                    {"kind":"text","bind":"row.name"}]},
+                {"kind":"if","condition":"row.count == 2.5","thenChildren":[
+                    {"kind":"text","content":"exact"}]}
             ]}
         ]}"#;
-        let data = r#"{"limit":4,"rows":[{"count":1,"name":"low"},{"count":2,"name":"first"},
+        let data = r#"{"limit":4,"rows":[{"count":-0.5,"name":"below"},{"count":-0.25,"name":"low"},
+            {"count":1.5,"name":"excluded"},{"count":2,"name":"first"},
             {"count":2.5,"name":"middle"},{"count":4,"name":"last"},{"count":5,"name":"high"}]}"#;
         let screen = read(ir, data, 1.0);
         let labels: Vec<_> = screen.nodes.iter().skip(1).map(|node| node.text).collect();
-        assert_eq!(labels, ["first", "middle", "inside", "last"]);
+        assert_eq!(labels, ["low", "first", "middle", "inside", "exact", "last"]);
+    }
+
+    #[test]
+    fn condition_literals_round_like_model_numbers() {
+        let ir = r#"{"version":7,"root":[{"kind":"if",
+            "condition":"values.0 == 10000000000000000650 && 002 == 2 && 00 == 0",
+            "thenChildren":[{"kind":"text","content":"equal"}]}]}"#;
+        let screen = read(ir, r#"{"values":[10000000000000000650]}"#, 1.0);
+        assert_eq!(screen.nodes[1].text, "equal");
     }
 
     #[test]
@@ -2884,7 +2901,8 @@ mod tests {
     #[test]
     fn refused_calls_keep_the_node_and_whole_condition() {
         for condition in ["!line.unknown()", "line.is_empty(1)", "off && missing.bad()", "count.is_empty()",
-                          "count <= missing", "count < 1 < 2", "count >=", "off && count <> 2"] {
+                          "count <= missing", "count < 1 < 2", "count >=", "off && count <> 2",
+                          "count == 1.2.3", "count < -1e", "count > 1e400", "off && count == 1."] {
             let ir = format!(r#"{{"version":7,"root":[{{"kind":"text"}},{{"kind":"if","condition":"{condition}"}}]}}"#);
             let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
             assert_eq!(result, Err(unsupported_expression(2, condition)));

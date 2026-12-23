@@ -30,8 +30,9 @@ show both forms passing a `key` prop to `tray-label`.
 A default `slot` keeps the caller's bindings. Loop variables shadow props
 with the same name.
 
-Live templates can compare numeric paths and unsigned integer literals,
-as in `if {row.count >= 2 && row.count <= limit}`. For display-only text
+Live templates can compare numeric paths with each other or with signed
+JSON numbers, as in `if {balance >= -0.25 && balance < 1.5e0}`.
+For display-only text
 and containers with static classes, `inuit_crepus::lower_snapshot(source, &data)`
 evaluates [scoped declarations and branches](../examples/template-expressions).
 Call it again when the data changes. It rejects controls, handlers, bindings,

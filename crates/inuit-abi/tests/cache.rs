@@ -533,6 +533,26 @@ fn removing_a_row_leaves_pixels_outside_damage_untouched() {
 }
 
 #[test]
+fn numeric_range_endpoints_toggle_the_middle_row_in_both_directions() {
+    let ir = String::from_utf8_lossy(ROWS).replace(
+        r#""condition":"middle""#,
+        r#""condition":"balance >= -0.25 && balance < 1.5e0""#,
+    );
+    let areas = check_rows(ir.as_bytes(), &[
+        br#"{"balance":-0.26}"#,
+        br#"{"balance":-0.25}"#,
+        br#"{"balance":-0.26}"#,
+        br#"{"balance":-0.25}"#,
+        br#"{"balance":1.499}"#,
+        br#"{"balance":1.5}"#,
+        br#"{"balance":1.499}"#,
+        br#"{"balance":1.5}"#,
+        br#"{"balance":1.5}"#,
+    ], false);
+    assert_eq!(&areas[1..], &[18 * 14, 18 * 14, 18 * 14, 0, 18 * 14, 18 * 14, 18 * 14, 0]);
+}
+
+#[test]
 fn changing_a_binding_moves_later_offsets_without_damaging_later_rows() {
     let ir = br#"{"version":7,"root":[
         {"kind":"text","bind":"a","style":{"fontSize":8}},

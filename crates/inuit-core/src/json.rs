@@ -109,6 +109,19 @@ pub fn parse<'a>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Result<Json<'a>
     }
 }
 
+/// Read a whole comparison operand with the same rounding as model data.
+/// Live conditions also accept zero-padded unsigned integers.
+pub(crate) fn numeric_literal(source: &[u8]) -> Option<f64> {
+    let mut reader = Reader { source, pos: 0 };
+    if source.starts_with(b"0") && source.iter().all(u8::is_ascii_digit) {
+        while reader.pos + 1 < source.len() && reader.peek() == Some(b'0') {
+            reader.pos += 1;
+        }
+    }
+    let value = reader.number().ok()?;
+    (reader.pos == source.len()).then_some(value)
+}
+
 struct Reader<'a> {
     source: &'a [u8],
     pos: usize,
@@ -531,4 +544,3 @@ mod tests {
         assert!(matches!(read(r#"[1,2,3,4,5,6,7,8]"#, &mut tiny), Err(JsonError::Full(_))));
     }
 }
-
