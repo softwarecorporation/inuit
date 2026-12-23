@@ -3,7 +3,7 @@ use super::*;
 use core::mem::{MaybeUninit, size_of};
 use core::num::NonZeroU32;
 use inuit_core::scratch::ScratchVec;
-use inuit_core::tree::{Family, Kind, Node, Screen};
+use inuit_core::tree::{Family, Inline, Kind, Node, Screen};
 use inuit_layout::{LayoutNode, Memo, layout_cached};
 use inuit_scene::{build_cached, op};
 use inuit_text::{GlyphMask, MaskSource, Placed, TextLayout, TextMeasurer, raster};
@@ -242,8 +242,8 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         bytes.put_str(node.text).map_err(&mut overflow)?;
         bytes.put_slice(glyphs).map_err(&mut overflow)?;
         if !node.inline.is_empty() {
-            let runs = bytes.filled(node.inline.len(), (0u32, 0f32)).map_err(&mut overflow)?;
-            for (run, span) in runs.iter_mut().zip(node.inline) { *run = (span.end as u32, span.letter_spacing); }
+            let runs = bytes.filled(node.inline.len(), RunMetrics::default()).map_err(&mut overflow)?;
+            for (run, span) in runs.iter_mut().zip(node.inline) { *run = run_metrics(span); }
         }
         // A bound string starts after its opening quote, never at byte zero.
         let binding = if !node.text.is_empty() && context.as_ptr_range().contains(&node.text.as_ptr()) {
@@ -306,6 +306,12 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     Ok(())
 }
 
+type RunMetrics = (u32, f32, f32);
+
+fn run_metrics(span: &Inline<'_>) -> RunMetrics {
+    (span.end as u32, span.letter_spacing, span.font_size)
+}
+
 // A changed child invalidates each ancestor's measurements. Siblings can
 // still take their old placement if the parent offers the same room there.
 fn restore<'a, 'b: 'a>(
@@ -330,9 +336,9 @@ fn restore<'a, 'b: 'a>(
         // Empty bindings can swap which style owns the same byte range.
         let runs = if was.spans == 0 { &[][..] } else {
             // SAFETY: each committed glyph slice is followed by its run metrics.
-            unsafe { bytes.retain::<(u32, f32)>(was.spans as usize)? }
+            unsafe { bytes.retain::<RunMetrics>(was.spans as usize)? }
         };
-        let reshape = runs.iter().copied().ne(node.inline.iter().map(|s| (s.end as u32, s.letter_spacing)));
+        let reshape = runs.iter().copied().ne(node.inline.iter().map(run_metrics));
         if !reshape && node.kind != Kind::Image && node.text.as_bytes() == text
             && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
                 && inputs(node) == (Node { caret: node.caret, ..was.input })))
@@ -475,7 +481,10 @@ fn inputs(node: Node<'_>) -> Node<'static> {
 }
 
 fn shared_bucket(screen: &Screen<'_>, scratch: &mut Scratch<'_>) -> Result<bool, Full> {
-    let sizes = screen.nodes.iter().filter(|n| !n.text.is_empty()).map(|n| n.style.font_size);
+    let sizes = screen.nodes.iter().filter(|n| !n.text.is_empty()).flat_map(|n| {
+        let base = n.style.font_size;
+        core::iter::once(base).chain(n.inline.iter().map(|s| s.font_size).filter(move |&px| px != base))
+    });
     // Distinct sizes exactly on the sixteenth-pixel grid cannot collide.
     if sizes.clone().all(|px| f32::from(bucket(px)) == px * 16.0) {
         return Ok(false);

@@ -517,7 +517,6 @@ fn distant_row(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32,
     if laid.caret.is_some() || !offscreen(node, laid.rect, scale, view) { return false; }
     let Some(text) = laid.text else { return true };
     let pad = node.style.font_size;
-    #[cfg(not(target_os = "none"))]
     let pad = node.inline.iter().fold(pad, |size, span| size.max(span.font_size));
     outside(laid.text_origin.1, text.height, pad, view[1], view[3])
 }
@@ -999,7 +998,7 @@ fn emit<'a, const VIEWPORT: bool>(
                 let (size, weight, family, axes) = if !text.cells().is_empty() && let Some(s) = span {
                     (s.font_size, s.font_weight, s.family, s.axes)
                 } else {
-                    (style.font_size, style.font_weight, style.family, style.axes)
+                    (span.map_or(style.font_size, |s| s.font_size), style.font_weight, style.family, style.axes)
                 };
                 let mask = if VIEWPORT {
                     let instance = (size, weight, family, axes);

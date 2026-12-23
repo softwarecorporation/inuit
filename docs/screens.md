@@ -248,7 +248,8 @@ cargo run -p inuit --bin inuit -- render examples/inline/links.inui --width 410 
 ```
 
 Space builds without `atlas` or `shaping`. Its `SingleFace` measurer keeps
-the paragraph's font and spacing across all parts. Each part can change
+the paragraph's face, weight and axes. Each part can change
+[font size and letter spacing](../crates/inuit-abi/tests/rtl_marks.rs#L24-L46) or
 [foreground colour](../crates/inuit-abi/tests/cache.rs#L7), including when a
 binding moves the boundary without changing the words. When the caller sets
 `inuit.focus` for an inline link, Space [underlines each wrapped line](../crates/inuit-abi/tests/cache.rs#L83)

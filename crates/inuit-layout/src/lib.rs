@@ -211,23 +211,29 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let (mut span, mut index, mut left) = (0, 0, 0.);
     let mut triple = triple_at(face, node);
     let mut level_at = rtl::levels(node.text, rtl);
+    let mut baseline = None;
     while let Some((start, ch)) = chars.next() {
         while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
         // Cached baselines keep the word breaks. Spaces have no ink and
         // can overflow onto a line of their own.
         let next_baseline = glyphs.get(index).map(|g| g.baseline);
-        let below = |top: f32| laid.lines > 1 && next_baseline.is_some_and(|y| y > top + ascent + height * 0.5);
+        let below = laid.lines > 1 && next_baseline.is_some_and(|y| match baseline {
+            Some(current) => y != current,
+            None => left > 0. && y > top + ascent + height * 0.5,
+        });
         let blank = matches!(ch, ' ' | '\t');
+        let px = node.inline[span].font_size;
         let scale = if ch == '\t' { 4. * px } else { px };
         let wrap = if blank {
             laid.lines > 1 && left > 0. && left + face.advance(space) * scale > room + 0.01
-        } else { below(top) };
+        } else { below };
         // A marker-only final row can follow a visible trailing space.
         if index == visible && (suffix != 0 || start < last_ink)
             && (!blank || wrap || top + height * 1.5 > laid.height) { break; }
         if wrap {
             if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= gap; }
             top += height;
+            baseline = None;
             left = 0.;
         }
         // Snapshot glyphs already have visual positions. Rebuild the logical
@@ -236,6 +242,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             space
         } else {
             let Some(glyph) = glyphs.get_mut(index) else { break };
+            baseline = Some(glyph.baseline);
             glyph.x = left;
             index += 1;
             if ch == 'f' && glyph.glyph != f {
@@ -248,14 +255,14 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let mut advance = face.advance(id) * scale;
         if id != 0 && (suffix == 0 || index < visible) && node.inline.get(span).is_some_and(|s| end < s.end) {
             let next = if matches!(chars.peek(), Some((_, ' ' | '\t'))) { space } else {
-                glyphs.get(index).filter(|g| g.baseline < top + ascent + height * 0.5).map_or(0, |g| g.glyph)
+                glyphs.get(index).filter(|g| baseline == Some(g.baseline)).map_or(0, |g| g.glyph)
             };
             if next != 0 { advance += face.kerning(id, next) * px; }
         }
         gap = if end < node.text.len() { node.inline[span].letter_spacing } else { 0. };
         let right = left + advance + gap;
         let mut level = level_at(start);
-        if blank && below(top) { level = u8::from(rtl); }
+        if blank && below && !wrap { level = u8::from(rtl); }
         if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level && last.top == top {
             last.end = end;
             last.right = right;
@@ -292,6 +299,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             let reverse = run[0].level == 1;
             let shift = if run[0].level == 2 { edge - run[run.len() - 1].right - run[0].left } else { 0. };
             for cell in run {
+                let px = node.inline.get(cell.span).map_or(px, |s| s.font_size);
                 while let Some((_, glyph)) = ink.next_if(|(i, _)| *i < cell.glyph_end) {
                     glyph.x = if reverse { edge - (glyph.x + face.advance(glyph.glyph) * px) } else { glyph.x + shift };
                 }
@@ -301,7 +309,25 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         }
     }
     laid.glyphs = glyphs;
+    inline_rows(face, node, laid, cells.as_mut_slice());
     Ok(cells.into_slice())
+}
+
+// A focus change replays cached glyphs. Recover the height of each row
+// from its own spans rather than dividing the label into equal strips.
+fn inline_rows(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>, cells: &mut [Cell]) {
+    if laid.lines <= 1 || node.inline.iter().all(|s| s.font_size == node.style.font_size) { return; }
+    let mut top = 0.;
+    for row in cells.chunk_by_mut(|a, b| a.top == b.top) {
+        let em = row.iter().filter_map(|c| node.inline.get(c.span)).map(|s| s.font_size).reduce(f32::max)
+            .unwrap_or(node.style.font_size);
+        let bottom = top + node.style.line_height.unwrap_or(0.).max(face.line_height() * em);
+        for cell in row {
+            cell.top = top;
+            cell.bottom = bottom;
+        }
+        top = bottom;
+    }
 }
 
 // Colours and link underlines need one interval per visible span per line.
@@ -331,8 +357,9 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
                 end += 1;
             }
         }
-        let top = glyph.baseline - ascent;
+        let top = if laid.lines == 1 { 0. } else { glyph.baseline - ascent };
         while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
+        let px = node.inline.get(span).map_or(px, |s| s.font_size);
         let right = laid.glyphs.get(index + 1).filter(|g| g.baseline == glyph.baseline && chars.peek().is_some_and(|&(at, _)| at == end))
             .map_or_else(|| glyph.x + face.advance(glyph.glyph) * px, |g| g.x);
         if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.top == top {
@@ -344,6 +371,7 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
                 level: 0, span, glyph_end: index + 1 })?;
         }
     }
+    inline_rows(face, node, laid, cells.as_mut_slice());
     Ok(cells.into_slice())
 }
 

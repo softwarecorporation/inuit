@@ -1333,9 +1333,15 @@ with sorted keys and a new `id` for each change.
   paragraph direction. Trailing spaces stay selectable outside the ink width.
   Each cell keeps its source byte range for clicks and selections, including
   equal halves or thirds of a Latin ligature. Pair kerning prefers the Latin script before the default
-  script and stops at span boundaries. Guest snapshots keep each span end
-  in four bytes so moving a boundary through `AV` reshapes the pair while
-  changing focus alone reuses its positions. Letter spacing ends before the
+  script and stops at span boundaries. Guest snapshots keep the byte end,
+  letter spacing and size of each span in 12 bytes. Moving a boundary through
+  `AV` or changing its size reshapes the pair. Changing focus alone reuses
+  its positions. When a span overrides the parent size, the guest reserves
+  four scratch bytes per source scalar for sizes after composition. The
+  largest em on each row sets its natural height and shared baseline. The
+  [inline size test](../../crates/inuit-abi/tests/rtl_marks.rs#L40) compares
+  fresh and cached frames with the shaped host, including focus changes,
+  wrapping, tabs, Hebrew and combining marks. Letter spacing ends before the
   final caret. This path handles selected Latin accents and Hebrew marks,
   not general script shaping. For a missing
   printable character, including a space, the first fallback that maps it

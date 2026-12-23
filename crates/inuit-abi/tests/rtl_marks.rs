@@ -32,6 +32,20 @@ fn inline_tracking_follows_the_previous_cluster_across_focus_and_wraps() {
 }
 
 fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<(u32, u32)>, gaps: Option<(i8, i8)>) {
+    check_runs(labels, size, height, spacing, clamp, gaps, None);
+}
+
+#[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn guest_inline_sizes_share_the_host_baseline() {
+    for sizes in [(18, 30), (30, 18), (12, 24), (36, 10), (10, 36)] {
+        check_runs(&["AB", "A\tBC", "אבגד", "e\u{301}abc", "five"], 18, 22, 0, None, None, Some(sizes));
+        check_runs(&["ABCD", "A B C", "אבגד", "ABCDEFGH", "A BC DEF", "אבגדהוזח"], 18, 22, 0, Some((48, 0)), None, Some(sizes));
+        check_runs(&["ABCDEF"], 18, 22, 0, Some((48, 1)), None, Some(sizes));
+    }
+}
+
+fn check_runs(labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<(u32, u32)>, gaps: Option<(i8, i8)>, sizes: Option<(u8, u8)>) {
     use inuit_abi::{OK, RenderCache, RenderReport, RenderRequest, inuit_render, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let font = std::fs::read(path).unwrap();
@@ -49,6 +63,11 @@ fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp
         let parts = &mut ir["root"][0]["parts"];
         parts[0]["style"]["letterSpacing"] = a.into();
         parts[1]["style"]["letterSpacing"] = b.into();
+    }
+    if let Some((a, b)) = sizes {
+        let parts = &mut ir["root"][0]["parts"];
+        parts[0]["style"]["fontSize"] = a.into();
+        parts[1]["style"]["fontSize"] = b.into();
     }
     let ir = ir.to_string();
     let ir = ir.as_bytes();
@@ -73,12 +92,13 @@ fn check_inline_labels(labels: &[&str], size: u8, height: u8, spacing: u8, clamp
             let data = data.to_string();
             let frame = host.frame(ir, data.as_bytes(), 300., 100., 1.).unwrap();
             assert_eq!(frame.screen.nodes[1].inline.iter().any(|s| s.focused), !key.is_empty());
-            if gaps.is_some() && step == 0 {
+            if (gaps.is_some() || sizes.is_some()) && step == 0 {
                 let face = Face::new(&font, 0, 400).unwrap();
                 let guest = layout(&frame.screen, 300., 100., &mut SingleFace(&face), &mut Scratch::new(&mut scratch)).unwrap();
-                let actual = guest.nodes[1].text.unwrap().width;
-                let wanted = frame.layout.nodes[1].text.unwrap().width;
-                assert!((actual - wanted).abs() < 0.001, "{data} {clamp:?}: {actual} vs {wanted}");
+                let actual = guest.nodes[1].text.unwrap();
+                let wanted = frame.layout.nodes[1].text.unwrap();
+                assert!((actual.width - wanted.width).abs() < 0.001 && (actual.height - wanted.height).abs() < 0.001
+                    && actual.lines == wanted.lines, "{data} {clamp:?} {sizes:?}: {actual:?} vs {wanted:?}");
             }
             let expected = inuit::software(&frame);
             if let Some(marker) = &marker { assert!(&expected == marker, "marker only: {data}"); }

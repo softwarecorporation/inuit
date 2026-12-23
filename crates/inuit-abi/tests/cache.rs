@@ -170,7 +170,7 @@ fn guest_recolors_adjacent_expr_parts_when_only_the_boundary_moves() {
 }
 
 fn check_inline_colours(font: &[u8]) {
-    let runs = br##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"width":80,"height":32,"backgroundColor":"#000000"},"children":[{"kind":"text","style":{"fontSize":16,"foregroundColor":"#ffffff"},"parts":[{"kind":"expr","value":"a"},{"kind":"expr","value":"b","style":{"fontSize":31,"fontWeight":700,"foregroundColor":"#ff0000"}}]}]}]}"##;
+    let runs = br##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"width":80,"height":32,"backgroundColor":"#000000"},"children":[{"kind":"text","style":{"fontSize":16,"foregroundColor":"#ffffff"},"parts":[{"kind":"expr","value":"a"},{"kind":"expr","value":"b","style":{"fontWeight":700,"foregroundColor":"#ff0000"}}]}]}]}"##;
     let plain = r##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"width":80,"height":32,"backgroundColor":"#000000"},"children":[{"kind":"text","content":"A é B","style":{"fontSize":16,"foregroundColor":"#ffffff"}}]}]}"##.as_bytes();
     let contexts = [
         (r#"{"a":"A ","b":"é B"}"#.as_bytes(), 1),
@@ -226,7 +226,7 @@ fn check_inline_colours(font: &[u8]) {
         scratch.fill(0x5a);
         assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
         assert!(pixels == expected, "cached and uncached boundary {first_red}");
-        // Only color changes: guest runs deliberately retain the parent's metrics.
+        // Hold size constant to isolate colour at each moving boundary.
         for (i, (actual, white)) in pixels.chunks_exact(4).zip(parent.chunks_exact(4)).enumerate() {
             let red = i % 80 >= glyphs[first_red].0;
             let wanted = if red { [0, 0, white[2], white[3]] } else { [white[0], white[1], white[2], white[3]] };
@@ -526,14 +526,16 @@ fn changing_a_binding_moves_later_offsets_without_damaging_later_rows() {
 }
 
 #[test]
-fn unchanged_text_can_move_between_runs_with_different_tracking() {
-    let ir = br#"{"version":7,"root":[{"kind":"text","style":{"fontSize":10},"parts":[
-        {"kind":"expr","value":"a","style":{"letterSpacing":3}},{"kind":"expr","value":"b"}]}]}"#;
+fn unchanged_text_can_move_between_runs_with_different_metrics() {
     let spaced = br#"{"a":"ABC","b":""}"#;
     let plain = br#"{"a":"","b":"ABC"}"#;
-    let areas = check_rows(ir, &[spaced, plain, spaced, spaced], false);
-    assert!(areas[1] > 0 && areas[2] > 0);
-    assert_eq!(areas[3], 0);
+    for style in [serde_json::json!({"letterSpacing":3}), serde_json::json!({"fontSize":14})] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{"fontSize":10},"parts":[
+            {"kind":"expr","value":"a","style":style},{"kind":"expr","value":"b"}]}]}).to_string();
+        let areas = check_rows(ir.as_bytes(), &[spaced, plain, spaced, spaced], false);
+        assert!(areas[1] > 0 && areas[2] > 0);
+        assert_eq!(areas[3], 0);
+    }
 }
 
 #[test]

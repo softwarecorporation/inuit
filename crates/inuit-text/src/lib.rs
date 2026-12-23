@@ -810,13 +810,13 @@ pub fn plain_ink(ch: char) -> bool {
 }
 
 fn plain_run<'a>(
-    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], join_pairs: bool, scratch: &mut Scratch<'a>,
+    face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], sizes: &mut [f32], join_pairs: bool, scratch: &mut Scratch<'a>,
 ) -> Result<ScratchVec<'a, Shaped>, Full> {
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
-    let check_boundaries = (spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.)) && !text.is_ascii();
+    let check_boundaries = (!sizes.is_empty() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.)) && !text.is_ascii();
     let mut join = true;
     let mut runs = spans.iter().peekable();
     let mut boundary = true;
@@ -826,6 +826,11 @@ fn plain_run<'a>(
         }
         boundary = !check_boundaries || inuit_core::edit::grapheme_boundary(text, end) == end;
         if directional_control(ch) { continue; }
+        let px = if sizes.is_empty() { px } else {
+            let size = runs.peek().map_or(px, |s| s.font_size);
+            sizes[shaped.len()] = size;
+            size
+        };
         let newline = ch == '\n';
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
@@ -934,7 +939,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
 fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>)
     -> Result<impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a>, Full> {
     let px = style.font_size;
-    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, &[], true, scratch)?;
+    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, &[], &mut [], true, scratch)?;
     let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, false);
     let visible = &shaped.into_slice()[..broken.visible];
     Ok(visible.iter().enumerate().map(move |(i, item)| {
@@ -960,7 +965,12 @@ fn plain_spans<'a>(
         && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | 'א'..='ת'));
     // The host shapes each span before wrapping, even when separate letters
     // would fit on one line and the ligature needs another.
-    let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, !rtl_inline || rtl_pairs, scratch)?;
+    // Only mixed-size labels need a size per cluster after wrapping. Keep
+    // ordinary text and fields at their existing scratch cost.
+    let sizes = if spans.iter().any(|s| s.font_size != px) {
+        scratch.filled(text.chars().count(), px)?
+    } else { &mut [][..] };
+    let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, sizes, !rtl_inline || rtl_pairs, scratch)?;
     let broken = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut shaped, !spans.is_empty());
     let Broken { mut widest, min_width, line, visible, suffix } = broken;
     let natural = face.line_height() * px;
@@ -975,22 +985,44 @@ fn plain_spans<'a>(
     // ink on each line without its old neighbour or any trailing spaces.
     if line != 0 && !spans.is_empty() {
         widest = 0.;
+        let mut first = 0;
         for row in kept.chunk_by(|a, b| a.line == b.line) {
             if suffix.is_some() && row[0].line == line { break; }
-            if let Some(last) = row.iter().rfind(|g| !g.space && !g.newline) {
-                let advance = if last.advance == 0. { 0. } else { face.advance(last.glyph) * px };
+            if let Some(i) = row.iter().rposition(|g| !g.space && !g.newline) {
+                let last = row[i];
+                let size = sizes.get(first + i).copied().unwrap_or(px);
+                let advance = if last.advance == 0. { 0. } else { face.advance(last.glyph) * size };
                 widest = widest.max(last.x + advance);
             }
+            first += row.len();
         }
     }
-    for item in kept {
+    let mut total = (line + 1) as f32 * line_height;
+    let mut baseline = line as f32 * line_height + ascent;
+    let mut row_end = 0;
+    for (i, item) in kept.iter().enumerate() {
+        let px = if sizes.is_empty() {
+            baseline = item.line as f32 * line_height + ascent;
+            px
+        } else {
+            if i == row_end {
+                if i == 0 { total = 0.; }
+                while row_end < visible && kept[row_end].line == item.line { row_end += 1; }
+                let em = sizes[i..row_end].iter().copied().fold(0., f32::max);
+                let natural = face.line_height() * em;
+                let row = height.unwrap_or(0.).max(natural);
+                baseline = total + face.ascent() * em + (row - natural) * 0.5;
+                total += row;
+            }
+            sizes[i]
+        };
         if run != Some((item.line, item.fallback)) || item.space || item.newline || item.glyph == 0 {
             base = None;
             mark = None;
         }
         if item.space || item.newline { continue; }
         run = Some((item.line, item.fallback));
-        let mut placed = Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline: item.line as f32 * line_height + ascent };
+        let mut placed = Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline };
         // Move only the ink after wrapping. Cells keep their insertion points.
         if item.advance == 0. && item.glyph != 0
             && let Some(source) = core::iter::once(face).chain(fallbacks).nth(usize::from(item.fallback))
@@ -1011,22 +1043,25 @@ fn plain_spans<'a>(
         }
         glyphs.push(scratch, placed)?;
     }
+    if kept.last().is_some_and(|g| g.line < line) {
+        if !sizes.is_empty() { total += line_height; }
+        baseline = total - line_height + ascent;
+    }
     if let Some((glyph, count, end, step)) = suffix {
         // The host appends the marker outside the last shaped span. The last
         // visible letter no longer kerns with the first hidden letter.
         let end = if !spans.is_empty() {
             let end = kept.last().filter(|g| g.line == line)
-                .map_or(0., |last| last.x + face.advance(last.glyph) * px + last.spacing);
+                .map_or(0., |last| last.x + face.advance(last.glyph) * sizes.get(visible - 1).copied().unwrap_or(px) + last.spacing);
             let prior = if line == 0 { 0. } else { widest };
             widest = prior.max(end + face.advance(glyph) * px + (count - 1) as f32 * step);
             end
         } else { end };
-        let baseline = line as f32 * line_height + ascent;
         for i in 0..count {
             glyphs.push(scratch, Placed { glyph, fallback: 0, x: end + i as f32 * step, baseline })?;
         }
     }
-    Ok(TextLayout { width: widest, min_width, height: (line + 1) as f32 * line_height, lines: line + 1, glyphs: glyphs.into_slice(),
+    Ok(TextLayout { width: widest, min_width, height: total, lines: line + 1, glyphs: glyphs.into_slice(),
         #[cfg(not(target_os = "none"))]
         cells: &[],
     })
