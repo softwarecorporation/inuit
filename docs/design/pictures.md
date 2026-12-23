@@ -8,8 +8,12 @@ Pass the clamped translation in device pixels and change the revision when
 the font, scale, page contents or list identity changes. Replace the cache on
 resize. The caller owns both the target and the previous draw records.
 
-[Inauguration](../../inaug/scene/scroll.in) checks whole-pixel motion and divides
-the overlap into bands aligned to 128 content pixels. The painter compares
+[Inauguration](../../inaug/scene/scroll.in) converts each translation to an
+integer once and checks that it converts back exactly. It subtracts those
+integers only when both positions pass. A move from 0.5 to 1.5 still requires
+repainting even though the difference is a whole pixel.
+
+The overlap splits into bands aligned to 128 content pixels. The painter compares
 draws and clips in order, then copies matching bands without overwriting
 unread rows. When a band fills the stride, one overlapping copy moves all
 its rows. Padded or partial rows move separately to leave padding and

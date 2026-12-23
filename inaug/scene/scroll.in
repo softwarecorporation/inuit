@@ -5,10 +5,12 @@ fn inuit-scroll-delta(old: Int, next: Int, extent: Int) -> Int {
   let a = f32_from_bits(old);
   let b = f32_from_bits(next);
   if !(a.abs() <= 4194304.0 && b.abs() <= 4194304.0) { return extent; }
-  let first: f32 = a.to_i32();
-  let last: f32 = b.to_i32();
-  if first != a || last != b { return extent; }
-  return b.to_i32() - a.to_i32();
+  let first = a.to_i32();
+  let last = b.to_i32();
+  let start: f32 = first;
+  let end: f32 = last;
+  if start != a || end != b { return extent; }
+  return last - first;
 }
 
 // Compare in both directions: a sum can round away the old subpixel phase.
