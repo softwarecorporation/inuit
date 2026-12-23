@@ -299,7 +299,9 @@ control character is never taken as text. While an input method is composing,
 ordinary typing goes through the system's text input, and empty marked text ends a
 composition. AppKit removes the provisional text from both the immediate echo
 and the next frame. A repeated clear without a replacement range leaves a new
-selection alone. The candidate rectangle reports the caret's UTF-16 position
+selection alone. The field clips the caret and selection before projecting them
+through ancestor transforms, so the candidate window follows the visible bar.
+The candidate rectangle reports the caret's UTF-16 position
 as a zero-length range. Without a caret, the view reports its screen bounds
 and no character range. An input method is told the text, the selection and the
 composition that the program reported at the last frame, counted in UTF-16

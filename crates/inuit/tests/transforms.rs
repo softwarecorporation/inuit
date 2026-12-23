@@ -125,3 +125,61 @@ fn horizontal_drag_scrolls_a_turned_column_at_its_visible_position() {
         .unwrap();
     assert_eq!(second.rect, [20., 0., 40., 60.]);
 }
+
+#[test]
+fn short_field_clips_its_own_caret_before_the_scroll_clip() {
+    let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    // Spaces leave only the green field, the selection tint and the red bar.
+    let data = br#"{"s":"      ","inuit":{"fields":{"q":{"caret":4,"anchor":2}}}}"#;
+    for (outer, inner) in [(25, -15), (90, -90)] {
+        let ir = json!({"version":7,"root":[
+            {"kind":"scroll","axis":"column","style":{"width":100,"height":80},"children":[
+                {"kind":"stack","axis":"column","style":{"height":30},"children":[]},
+                {"kind":"stack","axis":"column","style":{"width":100,"height":12,
+                    "rotate":outer,"scaleX":1.5,"scaleY":2},"children":[
+                    {"kind":"input","multiline":true,"bind":"s","style":{"id":"q","width":100,
+                        "height":12,"cornerRadius":0,"padding":0,"fontSize":20,"rotate":inner,
+                        "scaleY":2,"foregroundColor":"#ff0000","backgroundColor":"#00ff00"}}
+                ]}
+            ]}
+        ]}).to_string();
+        let frame = host.frame(ir.as_bytes(), data, 140., 120., 1.).unwrap();
+        let index = frame.screen.find("q").unwrap();
+        let pixels = inuit::software(&frame);
+        let mut bounds = [140, 120, 0, 0];
+        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+            let (x, y) = (i % 140, i / 140);
+            let painted = pixel[0] < 128;
+            assert_eq!(frame.hit(x as f32 + 0.5, y as f32 + 0.5) == Some(index), painted, "{x},{y}");
+            if painted {
+                let [l, t, r, b] = bounds;
+                bounds = [l.min(x), t.min(y), r.max(x + 1), b.max(y + 1)];
+            }
+            if outer == 90 {
+                let color = match (x, y) {
+                    (0..46, 18..54) => [0, 192, 63],
+                    (46..48, 18..54) => [0, 0, 255],
+                    (48..100, 18..54) => [0, 255, 0],
+                    _ => [255; 3],
+                };
+                assert_eq!(pixel[..3], color);
+            }
+        }
+        let tree = tree_json(&frame);
+        let input = tree["accessibility"].as_array().unwrap().iter().find(|c| c["key"] == "q").unwrap();
+        let [l, t, r, b] = bounds;
+        assert_eq!(input["rect"], json!([l, t, r - l, b - t].map(|v| v as f32)));
+        if outer == 90 {
+            let caret = &tree["elements"][index as usize]["caret"];
+            assert_eq!(caret["selection"], json!([0., 18., 46., 36.]));
+            assert_eq!(caret_rect(&frame), Some((46., 18., 2., 36.)));
+            assert_eq!(caret["rect"], json!([46., 18., 2., 36.]));
+            let mut fields = Fields::new();
+            assert!(fields.focus(&frame, 46.5, 36.5));
+            let mut context = json!({});
+            fields.bind(&mut context);
+            assert_eq!(context["inuit"]["fields"]["q"]["caret"], 4);
+        }
+    }
+}

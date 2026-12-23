@@ -633,16 +633,20 @@ fn local_caret(frame: &Frame<'_>, index: usize) -> Option<Rect> {
 }
 
 fn projected_caret(frame: &Frame<'_>, index: usize) -> Option<Rect> {
-    inuit_scene::projected_rect(&frame.screen, &frame.layout, index, local_caret(frame, index)?)
+    projected_ink(frame, index, local_caret(frame, index)?)
+}
+
+fn projected_ink(frame: &Frame<'_>, index: usize, rect: Rect) -> Option<Rect> {
+    let local = if frame.screen.nodes[index].style.clip {
+        rect.intersect(frame.layout.nodes[index].rect)?
+    } else { rect };
+    inuit_scene::projected_rect(&frame.screen, &frame.layout, index, local)
 }
 
 fn selection_bounds(frame: &Frame<'_>, index: usize) -> Option<Rect> {
     let node = &frame.screen.nodes[index];
     let laid = &frame.layout.nodes[index];
-    let project = |rect: Rect| {
-        let local = if node.style.clip { rect.intersect(laid.rect)? } else { rect };
-        inuit_scene::projected_rect(&frame.screen, &frame.layout, index, local)
-    };
+    let project = |rect| projected_ink(frame, index, rect);
     if laid.cells().is_empty() {
         let caret = laid.caret?;
         let left = caret.anchor_x.min(caret.x).round();
