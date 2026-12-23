@@ -142,15 +142,17 @@ fn horizontal_scroll_reuses_only_straight_columns_of_nested_clips() {
         assert_eq!(work.copied, 57 * H as u64);
         assert_eq!(work.repainted, 40 * H as u64);
     }
-    // Diagonal motion also needs the parent's straight rows [12, 502).
+    // The inscribed rectangles intersect at [15, 89) × [8, 510).
     for offset in [[-1., -1.], [0., 0.]] {
-        assert_eq!(step(offset, 6.).copied, 61 * 489);
+        assert_eq!(step(offset, 6.).copied, 73 * 501);
     }
     assert_eq!(step([0., 0.], 5.).copied, 0);
-    // Only the child has unequal top corners. Its straight rows are [12, 509).
-    assert_eq!(step([3., 0.], 5.).copied, 59 * 497);
-    assert_eq!(step([3., -4.], 5.).copied, 62 * 486);
-    assert_eq!(step([65., -4.], 5.).copied, 0);
+    // Only the child has unequal top corners. Its inset rows are [8, 511).
+    assert_eq!(step([3., 0.], 5.).copied, 62 * 503);
+    assert_eq!(step([3., -4.], 5.).copied, 74 * 498);
+    assert_eq!(step([68., -4.], 5.).copied, 0);
+    step([0., 0.], 40.);
+    assert_eq!(step([1., 1.], 40.).copied, 64 * 491);
 }
 
 #[test]
