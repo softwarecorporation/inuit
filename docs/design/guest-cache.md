@@ -68,6 +68,9 @@ The cache keeps positioned glyphs and twelve bytes per span: the end offset,
 letter spacing and font size. Variable fonts add two independent tables only
 when a span overrides the parent: two bytes per span for weight and sixteen
 for width, slant, optical size and italic together, before alignment.
+During measurement, [one parser copy](../../crates/inuit-text/src/lib.rs#L909)
+follows the spans in order. Each boundary restores inherited coordinates
+before the next advance or pair adjustment. Ordinary labels use the original reader.
 [Changes to weight or width](../../crates/inuit-abi/tests/cache.rs#L631)
 remeasure the paragraph. A colour change reuses both positions and masks.
 The cache keeps no reference to a run in scratch. A changed

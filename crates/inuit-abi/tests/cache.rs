@@ -637,7 +637,8 @@ fn inline_weight_edits_remeasure_and_reuse_each_variable_mask() {
     let mut pixels = vec![0; 240 * 64 * 4];
     let mut fresh = vec![0; pixels.len()];
     let mut report = RenderReport::default();
-    // Colour keeps the boundary fixed even when both runs have the same weight and width.
+    // Return to the inherited instance between two overrides. Colour keeps
+    // both boundaries fixed even when all three runs share an instance.
     for (weight, width, color, masks, measure) in [
         (400, None, "#ff0000", 1, true),
         (700, None, "#ff0000", 1, true),
@@ -657,7 +658,8 @@ fn inline_weight_edits_remeasure_and_reuse_each_variable_mask() {
         if let Some(width) = width { style["fontWidth"] = width.into(); }
         let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{"fontSize":32,"fontWidth":100},"parts":[
             {"kind":"literal","value":"AAAA","style":style},
-            {"kind":"literal","value":"A"}]}]}).to_string();
+            {"kind":"literal","value":"AA"},
+            {"kind":"literal","value":"AA","style":style}]}]}).to_string();
         let mut req = RenderRequest {
             view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: core::ptr::null(), context_len: 0,
             font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,

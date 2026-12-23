@@ -906,8 +906,18 @@ pub fn plain_ink(ch: char) -> bool {
     !matches!(ch, ' ' | '\t' | '\n') && !directional_control(ch)
 }
 
+// Only a variable single-face paragraph with overrides needs another reader.
+// Keep that copy off the stack of ordinary text and fields.
+#[inline(never)]
+fn varied_run<'a>(
+    face: &Face<'_>, text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], sizes: &mut [f32], advances: &mut [f32], join_pairs: bool, scratch: &mut Scratch<'a>,
+) -> Result<ScratchVec<'a, Shaped>, Full> {
+    plain_run(face, &[], text, px, spacing, spans, sizes, advances, join_pairs, scratch, Some(&mut face.face.clone()))
+}
+
 fn plain_run<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], sizes: &mut [f32], advances: &mut [f32], join_pairs: bool, scratch: &mut Scratch<'a>,
+    mut reader: Option<&mut ttf_parser::Face<'_>>,
 ) -> Result<ScratchVec<'a, Shaped>, Full> {
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
@@ -917,9 +927,15 @@ fn plain_run<'a>(
     let mut join = true;
     let mut runs = spans.iter().peekable();
     let mut boundary = true;
+    let mut axes = face.axes;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
         if boundary {
             while runs.next_if(|s| s.end <= start).is_some() { join = false; }
+            if (start == 0 || !join) && let Some(font) = reader.as_deref_mut() && let Some(span) = runs.peek() {
+                let _ = font.set_variation(WEIGHT, f32::from(span.font_weight));
+                if axes != span.axes { Face::set_axes(font, axes, span.axes); }
+                axes = span.axes;
+            }
         }
         boundary = !check_boundaries || inuit_core::edit::grapheme_boundary(text, end) == end;
         if directional_control(ch) { continue; }
@@ -949,21 +965,22 @@ fn plain_run<'a>(
         // it stands for must leave the pen at the end of its base.
         static MARKS: &[u32] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
         let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1;
-        let span = if advances.is_empty() { None } else { runs.peek().copied() };
         let advance = if newline || control || missing_mark {
             0.0
-        } else if tab {
-            source.inline_advance(span, space_glyph) * 4.0 * px
         } else {
-            source.inline_advance(span, glyph) * px
+            let units = reader.as_deref().unwrap_or(&source.face).glyph_hor_advance(GlyphId(glyph)).unwrap_or_default();
+            let em = f32::from(units) * source.per_unit;
+            if tab { em * 4.0 * px } else { em * px }
         };
         if let Some(slot) = advances.get_mut(shaped.len()) { *slot = advance; }
         // A pair adjustment names two glyphs in the same face.
         if join && let Some(before) = shaped.as_mut_slice().last_mut()
             && before.fallback == fallback && before.glyph != 0 && glyph != 0
         {
-            let kerning = source.inline_kerning(span, before.glyph, glyph) * px;
-            before.advance += kerning;
+            let kerning = if let Some(font) = reader.as_deref() {
+                source.kerning.adjustment(font, GlyphId(before.glyph), GlyphId(glyph)) as f32 * source.per_unit
+            } else { source.kerning(before.glyph, glyph) };
+            before.advance += kerning * px;
         }
         join = true;
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
@@ -1038,7 +1055,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, height: f32,
 fn plain_pens<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>)
     -> Result<impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a>, Full> {
     let px = style.font_size;
-    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, &[], &mut [], &mut [], true, scratch)?;
+    let mut shaped = plain_run(face, &[], text, px, style.letter_spacing, &[], &mut [], &mut [], true, scratch, None)?;
     let broken = break_lines(face, &[], px, style.letter_spacing, room, style.line_clamp, &mut shaped, false);
     let visible = &shaped.into_slice()[..broken.visible];
     Ok(visible.iter().enumerate().map(move |(i, item)| {
@@ -1074,7 +1091,12 @@ fn plain_spans<'a>(
     let advances = if spans.iter().any(|s| face.overrides(s)) {
         scratch.filled(text.chars().count(), 0.)?
     } else { &mut [][..] };
-    let mut shaped = plain_run(face, fallbacks, text, px, spacing, spans, sizes, advances, !rtl_inline || rtl_pairs, scratch)?;
+    let join_pairs = !rtl_inline || rtl_pairs;
+    let mut shaped = if advances.is_empty() {
+        plain_run(face, fallbacks, text, px, spacing, spans, sizes, advances, join_pairs, scratch, None)?
+    } else {
+        varied_run(face, text, px, spacing, spans, sizes, advances, join_pairs, scratch)?
+    };
     let broken = break_lines(face, fallbacks, px, spacing, max_width, clamp, &mut shaped, !spans.is_empty());
     let Broken { mut widest, min_width, line, visible, suffix } = broken;
     let natural = face.line_height() * px;
