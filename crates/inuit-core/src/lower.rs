@@ -425,23 +425,22 @@ impl<'a, 'p> Scope<'a, 'p> {
 impl<'a> Lower<'a, '_> {
     /// Keeps the pixels of a picture the context holds.
     fn picture(&mut self, name: &'a str, from: Json<'a>, scratch: &mut Scratch<'a>) -> Result<(), ReadError> {
-        let width = from.field("width").and_then(Json::num).unwrap_or(0.0);
-        let height = from.field("height").and_then(Json::num).unwrap_or(0.0);
-        let mut pixels = ScratchVec::<u8>::new(scratch)?;
-        for sample in from.field("rgba").map(Json::arr).unwrap_or(&[]) {
-            match sample.num() {
-                Some(value) if (0.0..=255.0).contains(&value) => pixels.push(scratch, value as u8)?,
-                _ => return Err(ReadError::BadField { at: 1, field: "rgba" }),
-            }
+        let bad = || ReadError::BadField { at: 1, field: "rgba" };
+        let dimension = |key| {
+            let value = from.field(key)?.num()?;
+            let n = value as u32;
+            (n > 0 && f64::from(n) == value).then_some(n)
+        };
+        let width = dimension("width").ok_or_else(bad)?;
+        let height = dimension("height").ok_or_else(bad)?;
+        let samples = from.field("rgba").map(Json::arr).unwrap_or(&[]);
+        let size = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
+        if size != Some(samples.len()) { return Err(bad()); }
+        let pixels = scratch.alloc(samples.len(), 1)?;
+        for (byte, sample) in pixels.iter_mut().zip(samples) {
+            *byte = sample.num().filter(|v| (0.0..=255.0).contains(v)).ok_or_else(bad)? as u8;
         }
-        let size = (width * height * 4.0) as usize;
-        if width <= 0.0 || height <= 0.0 || pixels.len() != size {
-            return Err(ReadError::BadField { at: 1, field: "rgba" });
-        }
-        self.pictures.push(
-            scratch,
-            crate::tree::Image { name, width: width as u32, height: height as u32, pixels: pixels.into_slice() },
-        )?;
+        self.pictures.push(scratch, crate::tree::Image { name, width, height, pixels })?;
         Ok(())
     }
 
@@ -2890,6 +2889,21 @@ mod tests {
         // The data of a screen is one JSON object. Anything else is refused.
         for data in [br#"[]"#.as_slice(), br#""text""#, b"3"] {
             assert_eq!(read_view_ir(ir.as_bytes(), Some(data), 1.0, &mut Scratch::new(arena(4096))), Err(ReadError::NotAnObject));
+        }
+    }
+
+    #[test]
+    fn bound_pixels_require_whole_dimensions_before_converting_samples() {
+        let ir = br#"{"version":7,"root":[{"kind":"image","srcBind":"p"}]}"#;
+        for data in [
+            br#"{"p":{"width":1.5,"height":2,"rgba":[0,1,2,3,4,5,6,7,8,9,10,11]}}"#.as_slice(),
+            br#"{"p":{"width":2,"height":0.5,"rgba":[0,1,2,3]}}"#,
+            br#"{"p":{"width":4294967295,"height":4294967295,"rgba":[]}}"#,
+            br#"{"p":{"width":1,"height":1,"rgba":[0,1,2,256]}}"#,
+        ] {
+            let mut bytes = [0; 16384];
+            let result = read_view_ir(ir, Some(data), 1., &mut Scratch::new(&mut bytes));
+            assert!(matches!(result, Err(ReadError::BadField { field: "rgba", .. })));
         }
     }
 

@@ -1070,7 +1070,10 @@ it needs.
    same number to different glyphs. The single-font guest keeps zero and its
    cache format stays the same.
 6. **Pictures.** A picture comes from a file beside the screen, from a data
-   address that holds it as base64 text, or from pixels the context holds. A PNG
+   address that holds it as base64 text, or from pixels the context holds.
+   Bound RGBA pictures require positive whole dimensions that fit `u32` and
+   exactly four samples per pixel. The reader checks the product for overflow
+   before reserving the sample bytes once in caller scratch. A PNG
    or a JPEG file is read by `inuit-image` without an operating system. The
    picture is placed in its box in one of three ways: stretched to fill the box,
    enlarged to cover the box with its middle kept, or shrunk to fit inside the
