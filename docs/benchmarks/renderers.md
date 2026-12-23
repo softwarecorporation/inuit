@@ -694,6 +694,26 @@ returned the required size without changing the guards. The maximum stack
 use observed on these two fixtures stayed at 31,824 of 65,536 bytes. The
 flat binary grew by 848 bytes in the paired build.
 
+### Selecting edges once per row
+
+On the same 282-outline workload, the M5 Pro took 2.705 ms (2.329–2.969)
+at `cad56b9` and 1.771 ms (1.578–2.258) when the four scans shared a list
+of candidate edges. These are medians of 12 alternating release pairs,
+using the same warmup and sampling procedure above. Every pair matched
+all 119,492 mask bytes and used 119,492 arena bytes. The new local list
+costs 256 bytes per call. This measures rasterization of prepared outlines,
+not the cost of drawing a screen with cached glyphs.
+
+On Linux, nine tall bars before or after 128 short boxes took 13% and 49%
+less time respectively across 12 alternating pairs. Splitting the bars
+around the boxes (one before, eight after) took 127.613 ms before and
+129.022 ms after, slower in seven pairs. In that order the first candidate
+is early but the seventeenth is late, so almost the whole outline gets
+scanned again. All 5,939,458 mask bytes matched. The x86-64 guest reserved
+272 more stack bytes in `rasterize`, but the peak across five QEMU frames
+stayed at 32,896 bytes. Code grew by 448 bytes inside existing padding;
+the flat image stayed at 1,077,248 bytes and fixups grew by 32 bytes.
+
 ## Packing Vulkan pages on the CPU
 
 On the M5 Pro, packing a mask and four pictures took 2,975 µs (2,747–3,384)

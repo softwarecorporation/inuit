@@ -1069,6 +1069,12 @@ it needs.
    [nonzero winding count](../../crates/inuit-text/tests/fonts.rs) wide
    enough for every segment, with one byte per crossing direction. A scan
    keeps up to 64 coverage values and 16 crossings in 336 local bytes.
+   For longer outlines the [rasterizer](../../crates/inuit-text/src/raster.rs)
+   selects segments that can reach any of the four samples once per row.
+   It keeps up to 16 segments in 256 more local bytes. If more qualify,
+   each sample scans the original slice starting at the first candidate.
+   A nonempty mask saturates its top
+   bearing when negating the lowest signed 32-bit coordinate.
    Wider rows borrow coverage from scratch. A seventeenth crossing moves
    the scan to scratch once for the rest of the glyph. Both full and viewport
    scenes round the pen before applying the mask bearings. They saturate at

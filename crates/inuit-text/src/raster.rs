@@ -95,6 +95,27 @@ pub(crate) fn transformed_outline<'a>(face: &Face<'_>, glyph: u16, px: f32, tran
     })
 }
 
+// Cull once for all subpixel scans. If the row fills up, scan from the
+// first candidate without revisiting the rejected prefix.
+fn row_segments<'a>(segments: &'a [Segment], top: f32, active: &'a mut [Segment]) -> &'a [Segment] {
+    if segments.len() <= active.len() {
+        return segments;
+    }
+    let first = top + 0.5 / SCANS as f32;
+    let last = top + (SCANS as f32 - 0.5) / SCANS as f32;
+    let mut count = 0;
+    let mut start = 0;
+    for (index, edge) in segments.iter().enumerate() {
+        if (edge.y0 <= last && edge.y1 > first) || (edge.y1 <= last && edge.y0 > first) {
+            if count == 0 { start = index; }
+            let Some(slot) = active.get_mut(count) else { return &segments[start..] };
+            *slot = *edge;
+            count += 1;
+        }
+    }
+    &active[..count]
+}
+
 /// Fills a mask with the coverage of an outline.
 pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result<Mask<'a>, Full> {
     if outline.width == 0 || outline.height == 0 {
@@ -113,12 +134,15 @@ pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result
     let mut local_dir = [0i8; 16];
     let mut crossings = &mut local_x[..];
     let mut directions = &mut local_dir[..];
+    let mut active = [Segment { x0: 0., y0: 0., x1: 0., y1: 0. }; 16];
     for row in 0..outline.height {
         coverage.fill(0.0);
+        let top = outline.top as f32 + row as f32;
+        let segments = row_segments(outline.segments, top, &mut active);
         for scan in 0..SCANS {
-            let y = outline.top as f32 + row as f32 + (scan as f32 + 0.5) / SCANS as f32;
+            let y = top + (scan as f32 + 0.5) / SCANS as f32;
             let mut found = 0usize;
-            for segment in outline.segments {
+            for segment in segments {
                 let downward = segment.y0 <= y && y < segment.y1;
                 let upward = segment.y1 <= y && y < segment.y0;
                 if !downward && !upward {
@@ -178,7 +202,7 @@ pub fn rasterize<'a>(outline: &Outline<'_>, scratch: &mut Scratch<'a>) -> Result
         width: outline.width,
         height: outline.height,
         left: outline.left,
-        top: -outline.top,
+        top: outline.top.saturating_neg(),
         pixels,
     })
 }

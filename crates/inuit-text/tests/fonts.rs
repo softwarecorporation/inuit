@@ -74,6 +74,28 @@ fn overlapping_glyph_contours_keep_their_nonzero_fill() {
 }
 
 #[test]
+fn glyph_row_keeps_edges_touching_its_first_and_last_samples() {
+    use raster::{Outline, Segment};
+    let mut segments = vec![Segment { x0: 0., y0: 2., x1: 1., y1: 3. }; 17];
+    for (x, start, end) in [(0., -0.875, -0.75), (1., -0.125, 0.), (2., -1., -0.875)] {
+        segments.push(Segment { x0: x, y0: start, x1: x, y1: end });
+        segments.push(Segment { x0: x + 1., y0: end, x1: x + 1., y1: start });
+    }
+    let outline = Outline { segments: &segments, left: 0, top: -1, width: 3, height: 1 };
+    let mut buffer = [0; 3];
+    let mask = raster::rasterize(&outline, &mut Scratch::new(&mut buffer)).unwrap();
+    assert_eq!(mask.pixels, [64, 64, 0]);
+}
+
+#[test]
+fn glyph_mask_saturates_an_unrepresentable_bearing() {
+    let outline = raster::Outline { segments: &[], left: 0, top: i32::MIN, width: 1, height: 1 };
+    let mut buffer = [0; 1];
+    let mask = raster::rasterize(&outline, &mut Scratch::new(&mut buffer)).unwrap();
+    assert_eq!(mask.top, i32::MAX);
+}
+
+#[test]
 fn glyph_scans_keep_every_stripe_when_the_row_or_crossings_spill() {
     use raster::{Outline, Segment};
     for (width, stripes) in [(64, 8), (64, 9), (65, 8), (65, 9)] {
