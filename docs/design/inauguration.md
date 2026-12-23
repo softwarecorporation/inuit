@@ -2263,8 +2263,13 @@ For up to eight children, `inuit-layout` lends the library a local array of
 triples (192 bytes on a 64-bit target). The arena no longer retains a copy
 after each pass. The [eight-child row](../../crates/inuit-layout/tests/shrink.rs)
 used 2,976 bytes of layout scratch instead of 3,360 on the Mac. The nested
-row used 2,368 instead of 2,656. Larger stacks still borrow arena space and
-fall back to Rust if the triples do not fit.
+row used 2,368 instead of 2,656.
+
+For more than eight flexible children, the placer borrows triples from
+the arena. Each distribution copies the sizes back before visiting another
+stack, so later measurements and sibling stacks can reuse the same buffer.
+Only a larger request allocates another buffer. If it does not fit, Rust
+handles that row and the previous buffer remains available for smaller rows.
 
 ### Small capped stacks share spare room in Inauguration
 

@@ -22,18 +22,20 @@ fn measured(axis: &str, children: &str, room: f32) -> (Vec<Rect>, usize) {
 }
 
 #[test]
-fn shrinking_a_small_row_uses_no_more_scratch_than_an_exact_fit() {
+fn repeated_shrink_passes_keep_at_most_one_buffer_of_flexible_children() {
     let child = r#"{"kind":"stack","axis":"column","style":{"width":40,"flexShrink":1}}"#;
-    for count in [1, 2, 4, 8, 9] {
-        let children = vec![child; count].join(",");
+    let fixed = r#"{"kind":"stack","axis":"column","style":{"width":40}}"#;
+    for (count, flexible) in [(1, 1), (2, 2), (4, 4), (8, 8), (9, 9), (17, 9), (32, 32)] {
+        let children = (0..count).map(|i| if i < flexible { child } else { fixed }).collect::<Vec<_>>().join(",");
         let gaps = 8 * (count - 1);
-        let (rects, shrunk) = measured("row", &children, (30 * count + gaps) as f32);
+        let width = 40 * count + gaps;
+        let (rects, shrunk) = measured("row", &children, (width - 10 * flexible) as f32);
         assert_eq!(rects.len(), count);
-        assert!(rects.iter().all(|r| r.w == 30.0));
-        if count <= 8 {
-            let (_, fit) = measured("row", &children, (40 * count + gaps) as f32);
-            assert_eq!(shrunk, fit, "{count} children");
-        }
+        assert!(rects[..flexible].iter().all(|r| r.w == 30.0));
+        assert!(rects[flexible..].iter().all(|r| r.w == 40.0));
+        let (_, fit) = measured("row", &children, width as f32);
+        let budget = if flexible <= 8 { 0 } else { flexible * size_of::<[usize; 3]>() + align_of::<usize>() - 1 };
+        assert!(shrunk <= fit + budget, "{flexible} of {count}: {shrunk} bytes, exact fit {fit}");
     }
 }
 

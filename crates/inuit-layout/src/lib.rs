@@ -668,7 +668,7 @@ fn layout_from<'a>(
     // layout on every container would exhaust the arena on long lists.
     let texts = scratch.init_with(count, |_| None)?;
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
-    let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, warnings: &mut warnings, text, measuring: false, memo, previous, borrowed };
+    let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, flex: &mut [], warnings: &mut warnings, text, measuring: false, memo, previous, borrowed };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
     let paint_indices = if tree_order(screen.nodes) {
@@ -791,7 +791,7 @@ fn shrink_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut deficit: f
 
 /// Positive room grows a capped stack; negative room shrinks it. Keep the
 /// order of flexible children when skipping fixed siblings in long stacks.
-fn distribute(scratch: &mut Scratch<'_>, plan: &mut [Child], limits: &[(f32, f32)], room: f32) -> Option<f32> {
+fn distribute<'a>(scratch: &mut Scratch<'a>, flex: &mut &'a mut [[usize; 3]], plan: &mut [Child], limits: &[(f32, f32)], room: f32) -> Option<f32> {
     let inaug = inuit_inaug::shrink()?;
     let mut local = [[0usize; 3]; 8];
     let small = plan.len() <= local.len();
@@ -808,7 +808,10 @@ fn distribute(scratch: &mut Scratch<'_>, plan: &mut [Child], limits: &[(f32, f32
         let words = if let Some(words) = local.get_mut(..count) {
             words
         } else {
-            scratch.filled(count, [0usize; 3]).ok()?
+            if flex.len() < count {
+                *flex = scratch.filled(count, [0usize; 3]).ok()?;
+            }
+            &mut flex[..count]
         };
         for (word, (at, _)) in words.iter_mut().zip(active.clone()) {
             *word = triple(at);
@@ -819,13 +822,15 @@ fn distribute(scratch: &mut Scratch<'_>, plan: &mut [Child], limits: &[(f32, f32
         }
         return Some(left);
     }
-    let words = if let Some(words) = local.get_mut(..count) {
+    let words = if count > local.len() && count > flex.len() {
+        *flex = scratch.init_with(count, triple).ok()?;
+        &mut **flex
+    } else {
+        let words = local.get_mut(..count).unwrap_or_else(|| &mut flex[..count]);
         for (at, word) in words.iter_mut().enumerate() {
             *word = triple(at);
         }
         words
-    } else {
-        scratch.init_with(count, triple).ok()?
     };
     let left = if room > 0.0 {
         inaug.grow_of(words, room)?
@@ -846,6 +851,8 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     /// The text of each node as it was last laid out in this pass, and the
     /// room it was laid out for.
     texts: &'p mut [Option<&'a mut [Option<(f32, TextLayout<'a>)>]>],
+    /// A distribution finishes before placement recurses, so all stacks can share these triples.
+    flex: &'a mut [[usize; 3]],
     memo: &'p mut [Memo],
     previous: &'p [LayoutNode<'p>],
     borrowed: &'p [LayoutNode<'a>],
@@ -1796,7 +1803,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     let max = if row { n.style.max_width } else { n.style.max_height };
                     *slot = (max.max(child.main), n.style.flex_grow.max(0.0));
                 }
-                if distribute(scratch, plan, sizes, left).is_none() {
+                if distribute(scratch, &mut self.flex, plan, sizes, left).is_none() {
                     grow_children(plan, sizes, left);
                 }
             } else if left > 0.0 && growing > 0.0 {
@@ -1835,7 +1842,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         *slot = (min, s.flex_shrink);
                     }
                 }
-                let deficit = distribute(scratch, plan, sizes, left)
+                let deficit = distribute(scratch, &mut self.flex, plan, sizes, left)
                     .unwrap_or_else(|| shrink_children(plan, sizes, -left));
                 continues = row && deficit > 0.01 && plan.iter().any(|item| self.node(item.index).is_some_and(|n| n.kind == Kind::Text));
             }
