@@ -4,6 +4,33 @@ const KEY: &[u8] = include_bytes!("../../../examples/keycap/keycap.v7.json");
 const SELECTED: &[u8] = include_bytes!("../../../examples/keycap/selected.json");
 
 #[test]
+fn cold_cache_reuses_scratch_between_glyphs() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let ir = br#"{"version":7,"root":[{"kind":"text","style":{"fontSize":32},
+        "content":"The quick brown fox jumps over the lazy dog. 0123456789"}]}"#;
+    let mut scratch = vec![0; 1 << 20];
+    let mut bytes = vec![0; font.len() + 256 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+    let mut pixels = vec![0; 960 * 64 * 4];
+    let mut expected = vec![0; pixels.len()];
+    let mut req = RenderRequest {
+        view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: core::ptr::null(), context_len: 0,
+        font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+        width: 960., height: 64., scale: 1., pixels: expected.as_mut_ptr(), stride: 960 * 4,
+        scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+    };
+    let mut report = RenderReport::default();
+    // SAFETY: the buffers are live and disjoint, and both scratch lengths fit.
+    assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+    req.pixels = pixels.as_mut_ptr();
+    scratch.fill(0xa5);
+    req.scratch_len = 32 * 1024;
+    assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+    assert_eq!(cache.rasterized, 38); // Lowercase alphabet, capital T, period and digits.
+    assert!(pixels == expected);
+}
+
+#[test]
 fn growing_the_cache_never_loses_a_frame_at_a_partition_boundary() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let ir = br#"{"root":[{"content":"AAAA","kind":"text"}],"version":7}"#;

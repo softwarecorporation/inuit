@@ -749,8 +749,11 @@ impl Text<'_, '_, '_> {
         let page = if let Some(i) = exact {
             i as u32
         } else {
+            let mark = scratch.mark();
             let outline = raster::instance_outline(self.face, glyph, px, weight, axes, scratch)?;
             if outline.width == 0 || outline.height == 0 {
+                // SAFETY: the empty mask keeps nothing from the outline.
+                unsafe { scratch.reset_to(mark) };
                 return Ok(GlyphMask::EMPTY);
             }
             store.stats.rasterized += 1;
@@ -768,6 +771,8 @@ impl Text<'_, '_, '_> {
             };
             let (page, pixels) = store.insert(slot, mask.pixels.len())?;
             pixels.copy_from_slice(mask.pixels);
+            // SAFETY: the cache owns the copy. Neither outline nor raster is used again.
+            unsafe { scratch.reset_to(mark) };
             page
         };
         let s = &mut store.slots[page as usize];

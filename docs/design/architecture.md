@@ -1137,7 +1137,14 @@ it needs.
    A nonempty mask saturates its top
    bearing when negating the lowest signed 32-bit coordinate.
    Wider rows borrow coverage from scratch. A seventeenth crossing moves
-   the scan to scratch once for the rest of the glyph. Both full and viewport
+   the scan to scratch once for the rest of the glyph.
+   [ScratchMasks](../../crates/inuit-text/src/lib.rs) keeps each mask's pixels
+   for the frame but reuses one list of outline segments across glyphs. A
+   [cached frame](../../crates/inuit-abi/src/cache.rs) copies each new mask
+   into the caller's persistent cache before returning both the pixels and
+   the outline to scratch. The [cold-cache test](../../crates/inuit-abi/tests/cache.rs)
+   draws 38 different masks with 32 KiB of temporary storage and compares
+   every pixel with an uncached frame. Both full and viewport
    scenes round the pen before applying the mask bearings. They saturate at
    the signed 32-bit limits so [distant glyphs](../../crates/inuit-scene/tests/viewport.rs)
    stay on the same side of the screen. A variable font is

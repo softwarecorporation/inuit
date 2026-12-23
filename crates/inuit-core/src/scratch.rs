@@ -238,6 +238,11 @@ impl<'a, T: Copy> ScratchVec<'a, T> {
         self.len == 0
     }
 
+    /// Discards the values, keeping the storage for the next set.
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
     /// The values in the list.
     pub fn as_slice(&self) -> &[T] {
         // SAFETY: push advances len only after writing the slot.

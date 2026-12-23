@@ -1618,6 +1618,7 @@ mod tests;
 /// the same glyphs.
 pub struct ScratchMasks<'a, 'f> {
     face: &'f Face<'f>,
+    segments: Option<ScratchVec<'a, raster::Segment>>,
     pages: ScratchVec<'a, MaskPage<'a>>,
     keys: ScratchVec<'a, ((u16, u16, u16, FontAxes), GlyphMask)>,
 }
@@ -1625,7 +1626,7 @@ pub struct ScratchMasks<'a, 'f> {
 impl<'a, 'f> ScratchMasks<'a, 'f> {
     /// An empty source for one face. Its lists live in the arena.
     pub fn new(face: &'f Face<'f>, scratch: &mut Scratch<'a>) -> Result<Self, Full> {
-        Ok(Self { face, pages: ScratchVec::new(scratch)?, keys: ScratchVec::new(scratch)? })
+        Ok(Self { face, segments: None, pages: ScratchVec::new(scratch)?, keys: ScratchVec::new(scratch)? })
     }
 
     /// The pages drawn so far. Each mask has a page of its own.
@@ -1641,7 +1642,12 @@ impl<'a, 'f> ScratchMasks<'a, 'f> {
         if let Some((_, held)) = self.keys.as_slice().iter().find(|(held, _)| *held == key) {
             return Ok(*held);
         }
-        let outline = raster::instance_outline(self.face, glyph, px, weight, axes, scratch)?;
+        let segments = match &mut self.segments {
+            Some(segments) => segments,
+            None => self.segments.insert(ScratchVec::with_capacity(scratch, 32)?),
+        };
+        let bounds = raster::instance_segments(self.face, glyph, px, weight, axes, segments, scratch)?;
+        let outline = bounds.outline(segments.as_slice());
         if outline.width == 0 || outline.height == 0 {
             return Ok(GlyphMask::EMPTY);
         }
@@ -1676,6 +1682,28 @@ impl<'a, 'f> MaskSource<'a> for ScratchMasks<'a, 'f> {
     fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, _family: Family, axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         if placed.fallback != 0 { return Ok(GlyphMask::EMPTY); }
         self.instance_mask(placed.glyph, px, weight, axes, scratch)
+    }
+}
+
+#[test]
+fn scratch_masks_keep_pixels_but_reuse_outline_storage() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let mut storage = vec![0; 32 * 1024];
+    let mut scratch = Scratch::new(&mut storage);
+    let mut masks = ScratchMasks::new(&face, &mut scratch).unwrap();
+    let mut expected = Vec::new();
+    for ch in 'a'..='z' {
+        let glyph = face.glyph(ch);
+        let mut reference = vec![0; 32 * 1024];
+        let mut arena = Scratch::new(&mut reference);
+        let outline = raster::outline(&face, glyph, 18., &mut arena).unwrap();
+        expected.push(raster::rasterize(&outline, &mut arena).unwrap().pixels.to_vec());
+        masks.mask(glyph, 18., 400, Family::Sans, &mut scratch).unwrap();
+    }
+    assert_eq!(masks.pages().len(), expected.len());
+    for (page, pixels) in masks.pages().iter().zip(expected) {
+        assert_eq!(page.pixels, pixels);
     }
 }
 

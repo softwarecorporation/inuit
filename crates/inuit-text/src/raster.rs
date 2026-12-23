@@ -59,26 +59,43 @@ pub fn outline<'a>(face: &Face<'_>, glyph: u16, px: f32, scratch: &mut Scratch<'
 }
 
 pub(crate) fn transformed_outline<'a>(face: &Face<'_>, glyph: u16, px: f32, transform: ttf_parser::Transform, scratch: &mut Scratch<'a>) -> Result<Outline<'a>, Full> {
-    flatten(&face.face, glyph, face.scale(px), transform, scratch)
+    let mut segments = ScratchVec::with_capacity(scratch, 32)?;
+    let bounds = flatten(&face.face, glyph, face.scale(px), transform, &mut segments, scratch)?;
+    Ok(bounds.outline(segments.into_slice()))
 }
 
 /// The pen is already placed. A mask needs only the outline reader, not a
 /// new shaping instance and pair cache for each distinct glyph.
 #[doc(hidden)]
 pub fn instance_outline<'a>(face: &Face<'_>, glyph: u16, px: f32, weight: u16, axes: crate::FontAxes, scratch: &mut Scratch<'a>) -> Result<Outline<'a>, Full> {
+    let mut segments = ScratchVec::with_capacity(scratch, 32)?;
+    let bounds = instance_segments(face, glyph, px, weight, axes, &mut segments, scratch)?;
+    Ok(bounds.outline(segments.into_slice()))
+}
+
+pub(super) struct Bounds { left: i32, top: i32, width: u32, height: u32 }
+
+impl Bounds {
+    pub(super) fn outline(self, segments: &[Segment]) -> Outline<'_> {
+        let Self { left, top, width, height } = self;
+        Outline { segments, left, top, width, height }
+    }
+}
+
+pub(super) fn instance_segments<'a>(face: &Face<'_>, glyph: u16, px: f32, weight: u16, axes: crate::FontAxes, segments: &mut ScratchVec<'a, Segment>, scratch: &mut Scratch<'a>) -> Result<Bounds, Full> {
+    segments.clear();
     if !face.is_variable() || (weight == face.weight && axes == face.axes) {
-        return outline(face, glyph, px, scratch);
+        return flatten(&face.face, glyph, face.scale(px), ttf_parser::Transform::default(), segments, scratch);
     }
     let mut reader = face.face.clone();
     let _ = reader.set_variation(crate::WEIGHT, f32::from(weight));
     if axes != face.axes { Face::set_axes(&mut reader, face.axes, axes); }
-    flatten(&reader, glyph, face.scale(px), ttf_parser::Transform::default(), scratch)
+    flatten(&reader, glyph, face.scale(px), ttf_parser::Transform::default(), segments, scratch)
 }
 
-fn flatten<'a>(face: &ttf_parser::Face<'_>, glyph: u16, scale: f32, transform: ttf_parser::Transform, scratch: &mut Scratch<'a>) -> Result<Outline<'a>, Full> {
-    let mut segments = ScratchVec::<Segment>::with_capacity(scratch, 32)?;
+fn flatten<'a>(face: &ttf_parser::Face<'_>, glyph: u16, scale: f32, transform: ttf_parser::Transform, segments: &mut ScratchVec<'a, Segment>, scratch: &mut Scratch<'a>) -> Result<Bounds, Full> {
     let mut builder = Builder {
-        segments: &mut segments,
+        segments,
         scratch,
         scale,
         transform: (!transform.is_default()).then_some(transform),
@@ -95,15 +112,13 @@ fn flatten<'a>(face: &ttf_parser::Face<'_>, glyph: u16, scale: f32, transform: t
         return Err(error);
     }
     let (min_x, min_y, max_x, max_y) = (builder.min_x, builder.min_y, builder.max_x, builder.max_y);
-    let segments = segments.into_slice();
     // Leave room for the difference of any two transformed bearings in i32.
     if segments.is_empty() || ![min_x, min_y, max_x, max_y].iter().all(|v| v.abs() < i32::MAX as f32 / 2.) {
-        return Ok(Outline { segments, left: 0, top: 0, width: 0, height: 0 });
+        return Ok(Bounds { left: 0, top: 0, width: 0, height: 0 });
     }
     let left = floor(min_x) as i32;
     let top = floor(min_y) as i32;
-    Ok(Outline {
-        segments,
+    Ok(Bounds {
         left,
         top,
         width: (ceil(max_x) as i32 - left).max(1) as u32,
