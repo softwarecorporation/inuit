@@ -36,6 +36,11 @@ miniz_oxide = "0.8"
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-metal = "0.3.2"
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The row benchmark reads process CPU time and drains each frame's Metal objects.
+libc = "0.2"
+objc2 = "0.6.5"
+
 [dev-dependencies]
 inuit-abi = { path = "../inuit-abi" }
 # A test draws screens through the Rust although the libraries are linked.

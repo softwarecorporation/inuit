@@ -481,11 +481,11 @@ paint and presentation. The shortest time fell from **264 to 23 µs** on
 the companion and **48 to 17 µs** on the panel (`5c5061f` and `95f40c1` in the
 history). Structural changes still read the documents again.
 
-**One changed label in 320 rows.** On the M5 Pro, Inuit took **240 µs**
-to submit an edit, Rune 315 µs and GPUI 2,618 µs. Inuit reuses repeated
-clips and skips rows it knows still draw nothing. Peak footprint was
-102.0, 104.3 and 123.6 MiB respectively. The [five runs](docs/benchmarks/renderers.md#reuse-empty-rows-and-repeated-clips)
-exclude screenshots and display wait. Text rendering differs across engines.
+**One changed label in 320 rows.** On the M5 Pro, Inuit at `20dae05` took
+**283 µs** to submit an edit, Rune 335 µs and GPUI 2,656 µs. Peak footprint
+was 102.9, 104.4 and 123.6 MiB respectively. The [five runs and reproduction
+steps](docs/benchmarks/renderers.md#repeat-the-320-row-trace) exclude screenshots
+and display wait. Text rendering differs across engines.
 The [coverage matrix](docs/design/coverage.md) tracks behavior separately.
 
 **Scrolling still redraws the rows.** Moving a 320-row companion list by

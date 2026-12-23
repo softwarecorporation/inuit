@@ -339,10 +339,10 @@ the page and the grey of the rows are the same.
 ## How to repeat it
 
 Inuit's stages are measured by `cargo run --release -p inuit --example bench`,
-as the [Benchmarks](../README.md#benchmarks) section of the README describes.
+as the [Benchmarks](../../README.md#benchmarks) section of the README describes.
 
-The programs that measured Inuit, GPUI and Rune against each other are not in
-the repository. Each prints one line for a frame: the time by the clock of the
+The [320-row trace](#repeat-the-320-row-trace) includes Inuit's program and the
+shared input. The two reference programs are external. Each prints the time by the clock of the
 wall from the data being ready to the command buffer being committed; the time
 by the clock of the process; the graphics processor's time read from that
 buffer; and the number of drawing records. Inuit's program uses the crates of
@@ -504,3 +504,78 @@ or a line from (0, 0) to (256, 256). Clear the buffer to zero each frame.
 After ten warmups, divide thread CPU time for 120 frames by 120. Alternate
 the order of the two binaries over eleven pairs, checking the output outside
 the timed loop. This excludes layout, submission and display.
+
+## Repeat the 320-row trace
+
+The [rows example](../../crates/inuit/examples/rows.rs) reproduces the Inuit
+side without the separate comparison checkout. It uses the companion template,
+Geist variable font, one host and a 390 × 844 point viewport at 2×. Generate
+the context on any desktop. Timing requires macOS and Metal.
+
+```sh
+INUIT_INAUGURATION=required cargo build --locked --release -p inuit --example rows
+rows=${CARGO_TARGET_DIR:-target}/release/examples/rows
+out=$(mktemp -d)
+"$rows" --workload > "$out/rows.json"
+shasum -a 256 "$out/rows.json"
+"$rows" --capture "$out" > "$out/check"
+cmp "$out/rows-140.png" "$out/rows-280.png"
+/usr/bin/time -l "$rows" > "$out/frames" 2> "$out/memory"
+```
+
+The input is 18,499 bytes, SHA-256
+`7d0e3470c1e449a5d43c7cd8578e35cbf901b78c03cf9441cb4e0bf792e3fdbf`.
+Run captures separately: they redraw the measured scene after completion.
+In the `20dae05` renderer, frame 279 added an exclamation point to “Ridge map”
+and changed 102 pixels at x 252–257, y 428–452. Frame 280 restored the exact
+PNG. The old Inuit capture differs at 40 rounded-edge pixels in both states.
+
+After the `lower` line, each row gives the frame number, wall time to commit,
+process CPU, GPU duration, completion wait, drawable wait (zero offscreen),
+encoding through commit, pixel width, pixel height and record count. Times
+are in microseconds. Frame 0 includes host and Metal setup but excludes template
+lowering and process launch. Frames 21–140 reuse `Host::frame`. Frames 161–280
+include `set_data` and `ScreenFrames::frame`, alternating the longer label on
+odd frames and the original on even frames. The program rejects failed commands,
+missing frames and edits that do not add exactly one record.
+
+### The current renderer submitted edits in 283 µs
+
+Five release rounds on the M5 Pro rotated Inuit, Rune and GPUI, starting one
+position later each round. Load averages ranged from 8.3 to 10.3. All 4,215
+frames had consecutive numbers, positive GPU times, 780 × 1688 pixels and the
+expected count changes. The baseline counts were 376 records, 377 instances
+and 363 glyphs respectively. Subtract drawable wait from wall time. Take the
+median and nearest-rank p95 of each 120-frame window, then the median and
+range of each statistic across runs. Memory comes from `/usr/bin/time -l`.
+
+| Median [range] | Inuit `20dae05` | Rune `2e1b499` | GPUI 0.2.2 |
+|---|---:|---:|---:|
+| First submission, ms | 17.2 [16.0–20.2] | 17.6 [16.8–23.9] | 43.4 [42.6–45.6] |
+| Unchanged submission, µs | 46 [45–47] | 245 [231–257] | 2,567 [2,422–3,909] |
+| Edited submission, µs | 283 [280–297] | 335 [316–341] | 2,656 [2,387–4,084] |
+| Edited submission p95, µs | 370 [313–421] | 395 [393–463] | 5,318 [2,762–5,509] |
+| Edited process CPU, µs | 283 [280–296] | 335 [316–341] | 2,616 [2,409–4,092] |
+| Edited GPU, µs | 257 [56–257] | 166 [92–432] | 318 [317–318] |
+| Peak RSS, MiB | 32.2 [32.0–32.3] | 44.9 [44.9–45.1] | 62.9 [62.8–63.0] |
+| Peak footprint, MiB | 102.9 [102.7–102.9] | 104.4 [104.4–104.6] | 123.6 [123.5–123.7] |
+
+The reference programs ran with `WORKLOAD` set to the generated file,
+`GPUI_SCALE=2` and `CAPTURE` unset. GPUI uses the crates.io archive with
+SHA-256 `979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707`.
+Its published tree was dirty, so the Git revision alone cannot reproduce it.
+Rune uses the commit above with the workspace narrowed to `crates/rune` and
+command-buffer instrumentation. Neither reference is a dependency of Inuit.
+
+Inuit had lower median submission time and peak memory on this trace. Its
+edit p95, GPU time and first submission overlap Rune's ranges. GPUI uses a
+window, the others render offscreen, and text weights differ. These results
+do not measure display latency or establish equal output quality.
+
+Separate captures confirm that all three drew the edit. Adding `!` changed
+102 RGB pixels in Inuit, 121 in Rune and 108 in GPUI, all within y = 428–452
+(frame 279 for Inuit and Rune, 281 for GPUI). Removing it on frame 280
+restored the original PNG byte for byte in Inuit and Rune. Comparing the
+unedited images at identical coordinates, 66,085 of 1,316,640 pixels differed
+between Inuit and Rune and 91,528 between Inuit and GPUI. These counts use
+exact RGB equality after `sips` conversion to BMP, ignoring alpha.

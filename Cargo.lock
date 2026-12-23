@@ -312,7 +312,9 @@ dependencies = [
  "inuit-soft",
  "inuit-text",
  "inuit-window",
+ "libc",
  "miniz_oxide 0.8.9",
+ "objc2",
  "objc2-metal",
  "serde_json",
 ]
