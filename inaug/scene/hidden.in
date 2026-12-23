@@ -87,6 +87,15 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
     }
     i = i + 1;
   }
+  // Only an opaque rectangle can be a cover. Keep the trailing records in
+  // their runs, but do not measure bounds for them.
+  let stop = count;
+  while stop > 1 {
+    let last = records + 64 * (stop - 1);
+    if load32(last) == 1 && (load32(last + 4) & 255) == 255 { break; }
+    stop = stop - 1;
+  }
+  if stop <= 1 { return count; }
   // The bit that marks a record as hidden, and a glyph that carries it.
   let mark = 2147483648;
   let lost-glyph = 2147483650;
@@ -95,7 +104,7 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
   let rightmost = lowest;
   let changed = 0;
   let i = 0;
-  while i < count {
+  while i < stop {
     let cover = records + 64 * i;
     let left = f32_from_bits(load32(cover + 8));
     let top = f32_from_bits(load32(cover + 12));

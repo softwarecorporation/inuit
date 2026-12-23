@@ -34,17 +34,28 @@ pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
     if records.iter().any(|r| r.operation() == op::BEGIN) {
         return records.len();
     }
-    // A fill starting below or to the right of all earlier origins cannot
-    // contain a draw. Both vertical and horizontal stacks can skip the scan.
+    // Trailing text and images cannot hide anything. Keep them in the runs
+    // below, but stop measuring bounds at the last possible cover.
+    let Some(last) = records.iter().rposition(|r| r.op == op::RECT && alpha(r.color) == 255) else {
+        return records.len();
+    };
+    // A cover must start at or before an earlier origin and reach a far
+    // edge on each axis. Stacks can skip the scan in either paint order.
     const HIDDEN: u32 = 1 << 31;
     let mut lowest_top = f32::NEG_INFINITY;
     let mut rightmost_left = f32::NEG_INFINITY;
+    let mut earliest_right = f32::INFINITY;
+    let mut earliest_bottom = f32::INFINITY;
     let mut changed = false;
-    for i in 0..records.len() {
+    for i in 0..=last {
         let (earlier, rest) = records.split_at_mut(i);
         let Some(cover) = rest.first() else { break };
-        let [left, top, ..] = cover.rect;
-        if top <= lowest_top && left <= rightmost_left && solid(cover) {
+        let [left, top, width, height] = cover.rect;
+        let right = left + width;
+        let bottom = top + height;
+        if top <= lowest_top && left <= rightmost_left
+            && right >= earliest_right && bottom >= earliest_bottom && solid(cover)
+        {
             for draw in earlier {
                 if matches!(draw.op, op::RECT | op::BLIT | op::IMAGE | op::EFFECT)
                     && contains(cover.rect, draw.rect)
@@ -57,6 +68,8 @@ pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
         }
         lowest_top = lowest_top.max(top);
         rightmost_left = rightmost_left.max(left);
+        earliest_right = earliest_right.min(right);
+        earliest_bottom = earliest_bottom.min(bottom);
     }
     if !changed {
         return records.len();

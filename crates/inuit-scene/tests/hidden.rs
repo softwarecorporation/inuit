@@ -59,6 +59,22 @@ fn a_cover_can_return_to_the_rightmost_origin_after_a_leftward_step() {
 }
 
 #[test]
+fn a_reverse_cover_can_end_exactly_on_both_earliest_edges() {
+    let first = DrawRecord::fill([8., 8., 8., 8.], SCREEN, 0x123456ff);
+    let other = DrawRecord::fill([24., 24., 8., 8.], SCREEN, 0x234567ff);
+    let glyph = DrawRecord { op: op::BLIT, ..first };
+    for (width, height, kept) in [(15., 16., 4), (16., 15., 4), (16., 16., 3)] {
+        let last = DrawRecord::fill([0., 0., width, height], SCREEN, 0x345678ff);
+        let mut records = [first, other, last, glyph];
+        let mut starts = [0, 1, 2, 3];
+        let count = inuit_scene::compact(&mut records, &mut starts);
+        assert_eq!(count, kept);
+        assert_eq!(&records[..count], &[first, other, last, glyph][4 - kept..]);
+        assert_eq!(starts[3], kept - 1);
+    }
+}
+
+#[test]
 fn a_transparent_input_emits_only_its_visible_border() {
     let plain = draw(
         r#""children":[{"kind":"input","bind":"query","style":{"width":50,"height":32,"backgroundColor":"transparent"}}]"#,

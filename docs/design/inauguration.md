@@ -1170,6 +1170,25 @@ removed one draw. The Inauguration change matched the previous Rust on
 the dense row, rounded clip, Geist text and winding fixtures matched all
 307,200 pixels before and after, with unchanged scratch and flat guest size.
 
+Against `132c02c`, the Rust pass also tracks the smallest right and bottom
+edges. Reversing the 128 tiles took 6.90 → 0.54 µs horizontally and
+6.95 → 0.55 µs vertically. Forward ranges overlapped. The same experiment
+in Inauguration slowed the forward row from 1.88 to 2.48 µs, so that change
+stays out of the native binding.
+
+Both passes now stop measuring after the last possible cover. On a run of
+4,096 glyph records in increasing x order, copying and compaction took
+32.03 → 12.98 µs in Inauguration and 10.79 → 8.91 µs in Rust. The measurements
+use the same thread CPU clock, ten alternating pairs of 500 calls and 50
+warmups. Each call checks the count. Each batch checks the records and run
+starts against the previous Rust. Mac native code grew by 292 bytes.
+
+On Linux, the previous Rust and the new Rust each agreed with the new
+Inauguration pass on 162,000 host lists and 40,500 QEMU cases. Six fixtures
+matched all 460,800 pixels, including a 52-pixel move of the trailing text.
+Scratch stayed unchanged. The flat guest grew from 1,840,008 to 1,840,344
+bytes with Inauguration alone and to 1,840,712 bytes with both changes.
+
 ```sh
 cargo test -p inuit-scene --test inauguration-hidden -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-hidden-guest -j 2 -- --nocapture

@@ -814,9 +814,12 @@ Before handing the list to a painter, `inuit-scene` removes a draw when a
 later opaque rectangle and its clip both contain the whole draw. Only square,
 borderless fills on whole pixels qualify: a rounded or fractional edge can
 let the earlier colour through. A fill starting below all earlier top edges
-or to the right of all earlier left edges cannot hide a draw. Successive rows
-and left-to-right tiles skip the search. A tied edge still qualifies. The pass compacts
-the caller's buffer in place. The guest rebuilds empty or partial runs after
+or to the right of all earlier left edges cannot hide a draw. The Rust pass
+also skips fills ending before every earlier right or bottom edge, so rows
+and columns can skip the search in reverse order too. A tied edge still
+qualifies. Both implementations stop measuring at the last opaque rectangle
+but still move trailing glyphs and images when compacting the caller's buffer
+in place. The guest rebuilds empty or partial runs after
 compaction so moving a cover reveals the text again. Live frames save runs
 before compaction. On a direct text edit, an unchanged placement and clip
 let both reservation and drawing skip viewport calls for an empty run.
