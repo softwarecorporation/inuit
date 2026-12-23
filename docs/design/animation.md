@@ -65,8 +65,10 @@ exercise this switch during a reversal.
 
 With no bindings, `present` returns the base without using scratch. Otherwise the caller
 lends one `LayoutNode` copy and two `f32` offsets per node, plus four machine
-words per binding and alignment. Each node scans the sampled bindings. Scratch
-exhaustion returns `MotionError::Full` without changing the displayed frame.
+words per binding and alignment. Each node scans the sampled bindings by word
+index: path pointer, byte count, x bits, y bits. A length mismatch skips the
+path comparison. Scratch exhaustion returns `MotionError::Full` without
+changing the displayed frame.
 
 ## The macOS window clock
 

@@ -2546,6 +2546,9 @@ selects Rust on targets without 64-bit pointers, including Android ARMv7.
 [address formatter](../../inaug/data/address.in) and [password mask](../../inaug/input/mask.in)
 report short allocations as `[0, bytes_needed]`. They index the second word
 as `out[1]` because a byte offset of eight would skip both words on ARMv7.
+[Motion](../../inaug/animation/motion.in) indexes each [translation](../../crates/inuit-inaug/src/motion.rs)
+as four words, so the second record starts at word four (byte 16 on ARMv7,
+byte 32 on 64-bit targets).
 
 Before enabling ARMv7, check these contracts against Rust:
 
@@ -2560,9 +2563,11 @@ Before enabling ARMv7, check these contracts against Rust:
 3. Give [hex colours](../../inaug/scene/color.in) an explicit `i64` accumulator
    and return type, including alpha expansion for short forms. `#fff`, `#ffff`,
    `#ffffff` and `#ffffffff` must all return 4294967295, distinct from invalid
-   input (`-1`). Preserve wide clock, float, number, path and spring arithmetic.
-   [Software multiplication](../../inaug/layout/soft.in) needs the full product
-   of two 24-bit significands. Check fixed record strides separately: 56 bytes
+   input (`-1`). The [binding](../../crates/inuit-inaug/src/color.rs) also
+   expects `i64` arguments and results for `rgba` and `alpha`. Preserve wide
+   clock, float, number, path and spring arithmetic. [Software multiplication](../../inaug/layout/soft.in)
+   must widen both 24-bit significands before multiplying and keep the 48-bit
+   product through `soft-finish`. Check fixed record strides separately: 56 bytes
    for `PathCommand` and 64 bytes for packed scene records.
 
 **Building Inuit from source.** A machine

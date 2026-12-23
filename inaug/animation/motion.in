@@ -1,8 +1,6 @@
 // A sampled translation is four words: path, byte count, dx and dy.
 // Match the full path, not the current position among siblings.
-fn motion-match(path: Int, len: Int, track: Int) -> Int {
-  if track[1] != len { return 0; }
-  let name = track[0];
+fn motion-match(path: Int, len: Int, name: Int) -> Int {
   let i = 0;
   while i < len {
     if load8(path + i) != load8(name + i) { return 0; }
@@ -24,10 +22,12 @@ fn inuit-motion-place(path: Int, len: Int, tracks: Int, count: Int, points: Int)
   let dy = motion-number(points[1]);
   let i = 0;
   while i < count {
-    let track = tracks + i * 32;
-    if motion-match(path, len, track) == 1 {
-      dx = dx + motion-number(track[2]);
-      dy = dy + motion-number(track[3]);
+    let base = i * 4;
+    if tracks[base + 1] == len {
+      if motion-match(path, len, tracks[base]) == 1 {
+        dx = dx + motion-number(tracks[base + 2]);
+        dy = dy + motion-number(tracks[base + 3]);
+      }
     }
     i = i + 1;
   }
