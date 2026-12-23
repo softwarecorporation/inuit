@@ -10,7 +10,18 @@ const FONT: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 #[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn composed_launcher_ink_matches_the_shaped_host() {
-    compare_fields(&[("e\u{301}", 0, 0), ("e\u{301}", 3, 3), ("e\u{301}", 0, 3), ("e\u{301}", 3, 0)], 0.);
+    let mut cases = Vec::new();
+    for text in ["e\u{301}", "Ae\u{301}B", "x\u{301}"] {
+        for caret in 0..=text.len() {
+            for anchor in [0, caret, text.len()] { cases.push((text, caret, anchor)); }
+        }
+    }
+    for spacing in [0., 2.] {
+        compare_fields(&cases, spacing, None);
+        for range in [[0, 1], [1, 3], [0, 3]] {
+            compare_fields(&[("e\u{301}", 0, 0), ("x\u{301}", 0, 0)], spacing, Some(range));
+        }
+    }
 }
 
 #[test]
@@ -26,10 +37,10 @@ fn mixed_fields_match_the_host_at_run_boundaries() {
             for anchor in [0, caret, s.len()] { cases.push((s, caret, anchor)); }
         }
     }
-    for spacing in [0., 2.] { compare_fields(&cases, spacing); }
+    for spacing in [0., 2.] { compare_fields(&cases, spacing, None); }
 }
 
-fn compare_fields(cases: &[(&str, usize, usize)], spacing: f32) {
+fn compare_fields(cases: &[(&str, usize, usize)], spacing: f32, marked: Option<[usize; 2]>) {
     use inuit_abi::{RenderCache, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let font = std::fs::read(path).unwrap();
@@ -44,7 +55,7 @@ fn compare_fields(cases: &[(&str, usize, usize)], spacing: f32) {
     let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
     let mut retained = vec![0; 643 * 16 * 4];
     for &(query, caret, anchor) in cases {
-        let data = serde_json::json!({"query":query,"inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor}}}}).to_string();
+        let data = serde_json::json!({"query":query,"inuit":{"fields":{"#0":{"caret":caret,"anchor":anchor,"marked":marked}}}}).to_string();
         let frame = host.frame(ir, data.as_bytes(), 643., 16., 1.).unwrap();
         if query == "e\u{301}" {
             let [glyph] = frame.layout.nodes[1].text.unwrap().glyphs else { panic!("expected one host glyph") };
@@ -71,7 +82,7 @@ fn compare_fields(cases: &[(&str, usize, usize)], spacing: f32) {
         }
         assert_eq!((cache.measured, cache.rasterized, cache.repainted), (0, 0, 0));
         let diff = direct.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(a, b)| a != b).count();
-        assert_eq!(diff, 0, "{query:?} caret={caret} anchor={anchor} spacing={spacing}");
+        assert_eq!(diff, 0, "{query:?} caret={caret} anchor={anchor} spacing={spacing} marked={marked:?}");
     }
 }
 

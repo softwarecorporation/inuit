@@ -393,7 +393,7 @@ fn place_through(
 
 fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool) -> impl Iterator<Item = [f32; 4]> {
     let mut range = node.caret.map_or(0..0, |c| if marked { c.marked.map_or(0..0, |(a,b)| a..b) } else { c.selection.range() });
-    if node.multiline && !laid.plain_cells.is_empty() && !range.is_empty() {
+    if !laid.plain_cells.is_empty() && !range.is_empty() {
         // Plain cells split graphemes. Highlight every grapheme touched by
         // the range, as shaped cells do, without copying the paragraph.
         use inuit_core::edit::{Field, Move, grapheme_boundary, move_grapheme};
@@ -1024,7 +1024,11 @@ fn emit<'a, const VIEWPORT: bool>(
                     push(DrawRecord::fill([x, y + h - thickness, w, thickness], clip, style.color))?;
                 }
             } else if let Some((from, to)) = caret.marked {
-                push(DrawRecord::fill([from, bottom - thickness, (to - from).max(thickness), thickness], clip, style.color))?;
+                let left = round(from);
+                let width = round(to) - left;
+                if width > 0. {
+                    push(DrawRecord::fill([left, bottom - thickness, width, thickness], clip, style.color))?;
+                }
             }
             push(DrawRecord::fill([round(caret.x), round(caret.top), thickness, bottom - round(caret.top)], clip, style.color))?;
         }

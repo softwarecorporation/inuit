@@ -441,6 +441,12 @@ shapes kerning and ligatures. Plain single-line ASCII fields use the same runs f
 points and layout. Every ASCII byte boundary is a visual stop unless a
 carriage return and newline form one grapheme. Fields with carriage returns
 or non-ASCII text use the Unicode boundary and direction tables.
+In a single-line guest field, a byte offset between `e` and a combining
+acute accent places the caret before `é`. A nonempty selection touching
+either part highlights the whole glyph. Composition underlines round each
+edge to the same pixel as the selection, even without a cell map.
+The [field tests](../../crates/inuit-abi/tests/field.rs)
+compare both fresh and cached pixels with the shaped host.
 Each frame still builds its own map for clicks and caret
 placement. When a label or field changes text or style, or disappears, the
 host drops its old shaping even when the whole screen was rebound.

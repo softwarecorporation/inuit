@@ -1368,6 +1368,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let focused = node.inline.iter().any(|run| run.focused);
             let non_ascii = !node.inline.is_empty() && !node.text.is_ascii();
             let clamped = !node.inline.is_empty() && style.line_clamp != 0;
+            // An offset between a base and its accent needs the full cell:
+            // the caret snaps back, but a selection covers the whole glyph.
+            let split_accent = single && visual.is_empty() && node.caret.is_some_and(|held| {
+                let at_mark = |at: usize| matches!(node.text.get(at..).and_then(|s| s.chars().next()), Some('\u{300}'..='\u{36f}'));
+                at_mark(held.selection.caret) || at_mark(held.selection.anchor)
+                    || held.marked.is_some_and(|(a, b)| at_mark(a) || at_mark(b))
+            });
             match self.text.plain_face() {
                 Some(face) if clamped && !non_ascii && node.text.bytes().all(|b| matches!(b, b' '..=b'~'))
                     && (!node.text.contains('.') || face.glyph('…') != 0)
@@ -1375,7 +1382,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 Some(face) if (focused || non_ascii)
                     && node.text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | 'א'..='ת') || (non_ascii && c.is_ascii_digit()))
                     => mixed_ink(face, node, &mut laid, room, scratch)?,
-                _ if !pairs && !node.multiline && !focused
+                _ if !pairs && !node.multiline && !focused && !split_accent
                     && !(non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'))) => visual,
                 Some(face) if pairs && !node.inline.is_empty() => inline_ink(face, node, &laid, scratch)?,
                 Some(face) if pairs && !node.multiline && style.line_clamp == 0
@@ -1414,7 +1421,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             if let Some(held) = node.caret {
                 let mut position = |at| if !visual.is_empty() {
                     Ok(rtl::pen(visual, boundary(node.text, at)))
-                } else if pairs && !plain_cells.is_empty() {
+                } else if !plain_cells.is_empty() {
+                    let at = inuit_core::edit::grapheme_boundary(node.text, at);
                     Ok(field_position(node.text, plain_cells, laid.height, at).0)
                 } else {
                     self.pen_after(index, &node, &laid, at, scratch)
