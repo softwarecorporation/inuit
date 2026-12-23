@@ -2,6 +2,7 @@
 //! an exact intersection instead of expanding the box for focus and shadow.
 
 pub struct Viewport {
+    scroll_interior: unsafe extern "C" fn(*const usize, *const usize, usize, *mut isize) -> usize,
     clip_row: unsafe extern "C" fn(*const usize, *const usize, usize, *mut usize) -> usize,
     rounded: unsafe extern "C" fn(*const usize, *const usize, usize, usize) -> usize,
     offscreen: unsafe extern "C" fn(*const usize, *const usize, *const usize) -> usize,
@@ -12,6 +13,13 @@ pub struct Viewport {
 #[cfg(inauguration_viewport)]
 pub fn viewport() -> Option<&'static Viewport> {
     unsafe extern "C" {
+        #[link_name = "inuit-scene-scroll-interior"]
+        fn scroll_interior(
+            rect: *const usize,
+            radii: *const usize,
+            motion: usize,
+            edges: *mut isize,
+        ) -> usize;
         #[link_name = "inuit-scene-clip-row"]
         fn clip_row(rect: *const usize, radii: *const usize, py: usize, span: *mut usize) -> usize;
         #[link_name = "inuit-scene-rounded"]
@@ -35,6 +43,7 @@ pub fn viewport() -> Option<&'static Viewport> {
         ) -> usize;
     }
     static VIEWPORT: Viewport = Viewport {
+        scroll_interior,
         clip_row,
         rounded,
         offscreen,
@@ -54,6 +63,28 @@ fn bits(value: f32) -> usize {
 }
 
 impl Viewport {
+    /// Intersect left, top, right and bottom with one fixed scroll clip.
+    pub fn scroll_interior(
+        &self,
+        rect: [f32; 4],
+        radii: [f32; 4],
+        [dx, dy]: [i32; 2],
+        bounds: [i32; 4],
+    ) -> Option<[i32; 4]> {
+        let motion = usize::from(dx != 0) | (usize::from(dy != 0) << 1);
+        let mut edges = bounds.map(|n| n as isize);
+        // SAFETY: each input lends four words and edges lends four writable words.
+        let hit = unsafe {
+            (self.scroll_interior)(
+                rect.map(bits).as_ptr(),
+                radii.map(bits).as_ptr(),
+                motion,
+                edges.as_mut_ptr(),
+            )
+        };
+        (hit == 1).then(|| edges.map(|n| n as i32))
+    }
+
     /// Narrow a half-open range of device columns. None requests point sampling.
     pub fn clip_row(
         &self,

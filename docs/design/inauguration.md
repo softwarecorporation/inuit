@@ -231,7 +231,7 @@ With the compiler installed on this Mac, a call from one function of a
 library to another carries a relocation, as the revision `0ed6b598` was the
 first to write. So the linker may remove a function that nothing uses, and
 every call that remains still ends where it should. A binding declares only
-the functions that Rust calls: 98 across twenty-eight files, including the
+the functions that Rust calls, including the
 [prediction and confirmation checks](../../inaug/animation/clock.in) for the macOS window
 and [band boundaries](../../inaug/scene/scroll.in) for the software painter.
 Each is declared once, by the binding of its file. With `0.9.322` a call was a
@@ -1797,6 +1797,14 @@ bit for bit, including the last centre at 8,388,607.5.
 Guest cases 30 and 31 compare points and spans with Rust. The
 [paint test](../../crates/inuit-soft/tests/paint.rs) compares the resulting
 pixels with point sampling through nested clips without extra paint storage.
+
+For [scroll reuse](pictures.md), `inuit-scene-scroll-interior` narrows four
+caller-owned edges once per clip. The two motion bits identify the moving
+axes. A zero result means the intersection is empty. The painter applies
+the actual displacement only after intersecting all parents. [Guest case
+36](../../crates/inuit-abi/tests/inauguration-viewport-guest.rs) checks six
+hand-calculated interiors against 129 starting rectangles each, including
+negative edges and radii larger than half the shorter side.
 
 ### A picture in its box and the rings of a border moved
 

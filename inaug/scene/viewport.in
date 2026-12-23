@@ -3,6 +3,39 @@ import "./edge.in";
 struct ClipPoint { f32 x; f32 y }
 struct ClipBox { f32 x; f32 y; f32 width; f32 height }
 
+// Narrow the caller's four device edges in place. Motion bits 1 and 2
+// select horizontal and vertical scrolling. Unequal corners also constrain
+// the stationary axis. Inset both axes by 30% to stay inside the arcs.
+fn inuit-scene-scroll-interior(rect: Int, radii: Int, motion: Int, edges: Int) -> Int {
+  let x = edge-number(rect[0]);
+  let y = edge-number(rect[1]);
+  let width = edge-number(rect[2]);
+  let height = edge-number(rect[3]);
+  let limit = width.min(height) * 0.5;
+  let tl = edge-number(radii[0]);
+  let tr = edge-number(radii[1]);
+  let br = edge-number(radii[2]);
+  let bl = edge-number(radii[3]);
+  let rows = (motion & 2) != 0 || tl != tr || bl != br;
+  let columns = (motion & 1) != 0 || tl != bl || tr != br;
+  let factor: f32 = 1.0;
+  if rows && columns { factor = 0.3; }
+  if rows {
+    let top = inuit-math-ceil(y + tl.max(tr).min(limit) * factor).to_i32();
+    let bottom = inuit-math-floor(y + height - bl.max(br).min(limit) * factor).to_i32();
+    if top > edges[1] { edges[1] = top; }
+    if bottom < edges[3] { edges[3] = bottom; }
+  }
+  if columns {
+    let left = inuit-math-ceil(x + tl.max(bl).min(limit) * factor).to_i32();
+    let right = inuit-math-floor(x + width - tr.max(br).min(limit) * factor).to_i32();
+    if left > edges[0] { edges[0] = left; }
+    if right < edges[2] { edges[2] = right; }
+  }
+  if edges[0] >= edges[2] || edges[1] >= edges[3] { return 0; }
+  return 1;
+}
+
 // Radii run clockwise from the top left. A midpoint belongs to the right
 // or bottom half. Select before limiting so only the sampled corner matters.
 fn clip-radius(box: ClipBox, point: ClipPoint, radii: Int) -> f32 {

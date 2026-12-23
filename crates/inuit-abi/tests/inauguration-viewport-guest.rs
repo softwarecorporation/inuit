@@ -25,8 +25,66 @@ fn guest_viewport_matches_rust() {
             bytes
         })
         .chain(std::iter::once_with(rounded_samples))
-        .chain(std::iter::once_with(rounded_rows)),
+        .chain(std::iter::once_with(rounded_rows))
+        .chain(std::iter::once_with(scroll_interiors)),
     );
+}
+
+fn scroll_interiors() -> Vec<u8> {
+    let mut bytes = b"INUITCG1".to_vec();
+    bytes.extend(36u32.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    let mut count = 0u32;
+    for (rect, radii, motion, interior) in [
+        (
+            [3.25f32, 4., 90., 510.],
+            [8., 8., 12., 12.],
+            1,
+            [16, 0, 81, 600],
+        ),
+        (
+            [4., 3.25, 510., 90.],
+            [8., 12., 12., 8.],
+            2,
+            [0, 16, 600, 81],
+        ),
+        ([12.5, 6., 80., 507.], [6., 5., 4., 4.], 1, [15, 8, 91, 511]),
+        (
+            [12.5, 6., 80., 507.],
+            [6., 40., 4., 4.],
+            3,
+            [15, 18, 80, 511],
+        ),
+        ([-7., -3., 240., 240.], [500.; 4], 3, [29, 33, 197, 201]),
+        ([-100., -100., 40., 40.], [10.; 4], 3, [0, 0, -63, -63]),
+    ] {
+        for n in 0..=128i32 {
+            let bounds = [n, n, 600 - n, 600 - n];
+            let [l, t, r, b] = interior;
+            let edges = [l.max(n), t.max(n), r.min(600 - n), b.min(600 - n)];
+            let hit = edges[0] < edges[2] && edges[1] < edges[3];
+            if let Some(native) = inuit_inaug::viewport() {
+                assert_eq!(
+                    native.scroll_interior(rect, radii, [motion & 1, motion & 2], bounds),
+                    hit.then_some(edges)
+                );
+            }
+            for value in rect.into_iter().chain(radii) {
+                bytes.extend(u64::from(value.to_bits()).to_le_bytes());
+            }
+            for word in [motion]
+                .into_iter()
+                .chain(bounds)
+                .chain([i32::from(hit)])
+                .chain(edges)
+            {
+                bytes.extend(i64::from(word).to_le_bytes());
+            }
+            count += 1;
+        }
+    }
+    bytes[12..16].copy_from_slice(&count.to_le_bytes());
+    bytes
 }
 
 fn rounded_samples() -> Vec<u8> {

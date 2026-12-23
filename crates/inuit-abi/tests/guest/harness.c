@@ -165,7 +165,8 @@ static const char *functions[] = {
     "inuit-edge-distance-bits", "inuit-number-make", "inuit-layout-shrink", "inuit-spring-sqrt",
     "inuit-scene-offscreen", "inuit-path-mask", "inuit-path-read", "inuit-path-scale",
     "inuit-scene-rounded", "inuit-scene-clip-row",
-    "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow"
+    "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow",
+    "inuit-scene-scroll-interior"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -1595,23 +1596,25 @@ static int rounded_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
-enum { CLIP_ROW = 31 };
-static int clip_row_cases(Span object, Span cases, uint32_t count) {
-    Word (*clip)(const Word *, const Word *, Word, Word *) = load(object, functions[CLIP_ROW]);
+enum { CLIP_ROW = 31, SCROLL_INTERIOR = 36 };
+static int clip_cases(Span object, Span cases, uint32_t count, uint32_t kind) {
+    Word (*clip)(const Word *, const Word *, Word, Word *) = load(object, functions[kind]);
+    size_t n = kind == CLIP_ROW ? 2 : 4;
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
-        Word rect[4], radii[4], y, span[4] = {UINT64_MAX, 0, 0, UINT64_MAX}, expected[3];
+        Word rect[4], radii[4], arg, span[6], expected[5];
+        span[0] = span[n + 1] = UINT64_MAX;
         memcpy(rect, take(&cases, sizeof rect), sizeof rect);
         memcpy(radii, take(&cases, sizeof radii), sizeof radii);
-        memcpy(&y, take(&cases, sizeof y), sizeof y);
-        memcpy(span + 1, take(&cases, 2 * sizeof(Word)), 2 * sizeof(Word));
-        memcpy(expected, take(&cases, sizeof expected), sizeof expected);
-        Word hit = clip(rect, radii, y, span + 1);
-        if (span[0] != UINT64_MAX || span[3] != UINT64_MAX) fail("clip row overrun");
-        if (hit != expected[0] || span[1] != expected[1] || span[2] != expected[2]) ++differed;
+        memcpy(&arg, take(&cases, sizeof arg), sizeof arg);
+        memcpy(span + 1, take(&cases, n * sizeof(Word)), n * sizeof(Word));
+        memcpy(expected, take(&cases, (n + 1) * sizeof(Word)), (n + 1) * sizeof(Word));
+        Word hit = clip(rect, radii, arg, span + 1);
+        if (span[0] != UINT64_MAX || span[n + 1] != UINT64_MAX) fail("clip overrun");
+        if (hit != expected[0] || memcmp(span + 1, expected + 1, n * sizeof(Word))) ++differed;
     }
     if (cases.size) fail("trailing case data");
-    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, CLIP_ROW, differed);
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, kind, differed);
     return differed ? 1 : 0;
 }
 
@@ -1749,7 +1752,7 @@ int main(int argc, char **argv) {
     if (kind == SPRING) return spring_cases(read_file(argv[1]), cases, count);
     if (kind == VIEWPORT) return viewport_cases(read_file(argv[1]), cases, count);
     if (kind == ROUNDED) return rounded_cases(read_file(argv[1]), cases, count);
-    if (kind == CLIP_ROW) return clip_row_cases(read_file(argv[1]), cases, count);
+    if (kind == CLIP_ROW || kind == SCROLL_INTERIOR) return clip_cases(read_file(argv[1]), cases, count, kind);
     if (kind == PATH_MASK) return path_cases(read_file(argv[1]), cases, count);
     if (kind == PATH_READ) return path_read_cases(read_file(argv[1]), cases, count);
     if (kind == PATH_SCALE) return path_scale_cases(read_file(argv[1]), cases, count);

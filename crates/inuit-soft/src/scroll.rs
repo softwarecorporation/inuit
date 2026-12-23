@@ -187,6 +187,10 @@ fn matches_band(old: &[DrawRecord], new: &[DrawRecord], dest: Region, dx: i32, d
 fn reusable_region(clips: &[DrawRecord], dx: i32, dy: i32, width: i32, height: i32) -> Option<Region> {
     let (mut l, mut t, mut r, mut b) = (0, 0, width, height);
     for clip in clips {
+        if let Some(native) = inuit_inaug::viewport() {
+            [l, t, r, b] = native.scroll_interior(clip.rect, clip.clip, [dx, dy], [l, t, r, b])?;
+            continue;
+        }
         let [tl, tr, br, bl] = clip.clip;
         let [x, y, w, h] = clip.rect;
         let limit = w.min(h) * 0.5;
