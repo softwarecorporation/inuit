@@ -38,6 +38,27 @@ fn shrinking_a_small_row_uses_no_more_scratch_than_an_exact_fit() {
 }
 
 #[test]
+fn fixed_siblings_do_not_consume_flex_scratch() {
+    let fixed = r#"{"kind":"spacer","style":{"width":40}}"#;
+    let flexible = r#"{"kind":"spacer","style":{"width":40,"flexShrink":1,"flexGrow":1}}"#;
+    let capped = r#"{"kind":"spacer","style":{"width":40,"minWidth":35,"maxWidth":45,"flexShrink":1,"flexGrow":1}}"#;
+    let mut children = [fixed; 17];
+    children[2] = capped;
+    children[15] = flexible;
+    let children = children.join(",");
+    let width = 17.0 * 40.0 + 16.0 * 8.0;
+    let (_, fit) = measured("row", &children, width);
+    for sign in [-1.0, 1.0] {
+        let (rects, used) = measured("row", &children, width + sign * 20.0);
+        for (i, rect) in rects.iter().enumerate() {
+            let share = match i { 2 => 5.0, 15 => 15.0, _ => 0.0 };
+            assert_eq!(rect.w, 40.0 + sign * share, "child {i}");
+        }
+        assert_eq!(used, fit);
+    }
+}
+
+#[test]
 fn capped_growth_needs_no_extra_scratch_on_either_side_of_eight_children() {
     for count in [8, 9] {
         let mut children = vec![r#"{"kind":"spacer","style":{"width":10,"flexGrow":1}}"#; count];

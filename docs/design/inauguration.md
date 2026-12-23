@@ -2256,10 +2256,15 @@ all three words and the unused room against Rust for the same 2,652 cases.
 These include subnormal factors, several rounds of freezing and a negative
 rounding remainder.
 
-The renderer uses the local array for capped growth through eight children.
-Larger growing stacks stay in Rust so they need no new arena space. The
-[boundary test](../../crates/inuit-layout/tests/shrink.rs) compares eight
-and nine children with exact fits. Uncapped growth keeps its single Rust pass.
+When shrinking stacks longer than eight children, the renderer packs only
+positive factors in child order. Up to eight shrinking children still fit
+in the local array. The [17-child test](../../crates/inuit-layout/tests/shrink.rs)
+freezes one of two flexible siblings at its limit and gives the other the
+remaining space or shortage. On the Mac the shrinking row retained 5,716
+bytes instead of 6,532, the same as an exact fit. Capped growth in stacks
+longer than eight children stays in Rust. Packing eight growing children
+out of nine took 4.892 µs per layout against 3.908 µs for Rust in nine
+paired Linux release runs. Uncapped growth keeps its single Rust pass.
 
 ### The arithmetic of the springs moved
 

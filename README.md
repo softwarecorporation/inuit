@@ -631,6 +631,8 @@ shrinkage in `inaug/layout/shrink.in` and the construction and sampling of
 springs in `inaug/animation/spring.in`. The stack uses typed `Float` weights
 and rounds each share to `f32` before changing a child's size. Capped growth
 uses Inauguration for up to eight children and Rust for larger stacks.
+Shrinking up to eight children needs no extra arena space, even in a longer
+stack with fixed siblings.
 **Inuit draws through most of them** when their library is linked: the colours,
 the steps of a binding, the addresses of the items of a list, the hidden text of
 a field, the strings of JSON and the memory they are read into, the editing of

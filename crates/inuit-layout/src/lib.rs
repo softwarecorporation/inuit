@@ -776,24 +776,43 @@ fn shrink_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut deficit: f
     }
 }
 
-/// Positive room grows a capped stack; negative room shrinks it. Only
-/// shrinking already budgets arena space for more than eight triples.
-fn distribute(scratch: &mut Scratch<'_>, plan: &mut [Child], limits: &mut [(f32, f32)], room: f32) -> Option<f32> {
+/// Positive room grows a capped stack; negative room shrinks it. Keep the
+/// order of flexible children when skipping fixed siblings in long stacks.
+fn distribute(scratch: &mut Scratch<'_>, plan: &mut [Child], limits: &[(f32, f32)], room: f32) -> Option<f32> {
     let inaug = inuit_inaug::shrink()?;
+    let mut local = [[0usize; 3]; 8];
+    let small = plan.len() <= local.len();
+    if !small && room > 0.0 {
+        return None;
+    }
+    let active = limits.iter().enumerate().filter(|(_, (_, factor))| *factor > 0.0);
+    let count = if small { plan.len() } else { active.clone().count() };
     let triple = |at: usize| {
         let (limit, factor) = limits[at];
         [plan[at].main, limit, factor].map(|v| v.to_bits() as usize)
     };
-    let mut local = [[0usize; 3]; 8];
-    let words = if let Some(words) = local.get_mut(..plan.len()) {
+    if count < plan.len() {
+        let words = if let Some(words) = local.get_mut(..count) {
+            words
+        } else {
+            scratch.filled(count, [0usize; 3]).ok()?
+        };
+        for (word, (at, _)) in words.iter_mut().zip(active.clone()) {
+            *word = triple(at);
+        }
+        let left = inaug.shrink_of(words, -room)?;
+        for ((at, _), &[main, _, _]) in active.zip(words.iter()) {
+            plan[at].main = f32::from_bits(main as u32);
+        }
+        return Some(left);
+    }
+    let words = if let Some(words) = local.get_mut(..count) {
         for (at, word) in words.iter_mut().enumerate() {
             *word = triple(at);
         }
         words
-    } else if room < 0.0 {
-        scratch.init_with(plan.len(), triple).ok()?
     } else {
-        return None;
+        scratch.init_with(count, triple).ok()?
     };
     let left = if room > 0.0 {
         inaug.grow_of(words, room)?
