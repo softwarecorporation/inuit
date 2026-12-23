@@ -87,6 +87,12 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         visit(&Ask::Coverage(d));
         given += 1;
     }
+    // Isolate one axis where squaring the distance loses precision or overflows.
+    for side in [0x1e80_0001, 0x1fff_ffff, 0x2000_0000, 0x5f7f_ffff, 0x5f80_0000] {
+        visit(&Ask::Distance(side, 0, [0; 4], [0; 4]));
+        visit(&Ask::Distance(0, side, [0; 4], [0; 4]));
+        given += 2;
+    }
     // The exact f32 transition can lie several ulps away from the real-number
     // half step. Check both adjacent inputs and the ideal step's neighbours.
     for level in 1..=255 {

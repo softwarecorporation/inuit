@@ -1938,7 +1938,7 @@ Newton step to 32 bits moved one byte of coverage between fill and border.
 in [`paint.rs`](../../crates/inuit-soft/tests/common/paint.rs): the numbers at
 their edges; both sides of every coverage transition, including points near
 a rounded corner; a grid of points with rectangles and radii on a small set;
-and three million patterns of bits from a fixed seed. The test compares 3,581,373
+and three million patterns of bits from a fixed seed. The test compares 3,581,383
 distances and 3,002,068 coverages, and finds no difference in any result. It
 passes with the installed compiler and with the newer one. Without the library
 the test prints one line and passes. The port had one fault: a NaN was taken
@@ -1950,7 +1950,7 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 `x86_64-unknown-none`. The harness reads a case of this piece in its kind 21. A
 case with zeros of different signs among its numbers is left out, since the
 Rust does not say which of them `max` and `min` give. One case in ten of those
-drawn from the seed is read. All 624,196 cases run in the code of the guest
+drawn from the seed is read. All 624,206 cases run in the code of the guest
 under QEMU with no difference. So the two functions of the painter run in a
 guest without a graphics processor, as whole numbers.
 
@@ -1981,11 +1981,20 @@ it: `inuit-edge-distance` and `inuit-edge-coverage`, bound by
 of 32 bits through C. `inuit-math-sqrt` in `inaug/scene/math.in` widens the
 input to `Float`, takes five Newton steps and rounds once to `f32`.
 
+Inside the inset rectangle the larger signed offset gives the distance
+before subtracting the radius. Beside a straight edge only one positive
+offset contributes. For offsets from 2⁻⁶³ inclusive to 2⁶⁴ exclusive,
+squaring and taking the square root returns the original `f32`. A release
+probe compared `libm::sqrtf(x * x).to_bits()` with every bit pattern in
+`0x20000000..0x5f800000` and matched all 1,065,353,216. Outside that range,
+`0x1e800001` loses precision and `0x5f800000` squares to infinity. Those
+cases and both sides of the cutoffs run on each axis in `common/paint.rs`.
+
 **How it is checked.** [`inauguration-edge.rs`](../../crates/inuit-soft/tests/inauguration-edge.rs)
 calls both through C on the cases of `common/paint.rs`, with every number
 including an infinity, a NaN that is not quiet and the NaNs that operations
 make, since the Rust and the port run here on the same processor. It compares
-3,581,373 distances and 3,002,068 coverages, and every result is the same to
+3,581,383 distances and 3,002,068 coverages, and every result is the same to
 the bit. No case is left out: Rust calls the functions whose names end in
 `-bits`, which take and give the 32 bits of each number as integers, so a NaN
 that is not quiet crosses a call as it is, whatever compiler has the type `f32`.
@@ -2042,6 +2051,15 @@ the Mac was also compiling the workspace during the four-way test.
 | Typed bounds at `ecd039c` | 3.429 ms | 3.145–3.937 ms |
 | Typed bounds and direct loads | 2.812 ms | 2.532–3.171 ms |
 | Rust control | 0.755 ms | 0.664–0.870 ms |
+
+**Straight edges.** Against `25b661e`, skipping the square root on straight
+sides and in the interior reduced companion paint CPU time in all 20
+alternating Mac release pairs. The median paired reduction was 34.9%
+(2.816 ms to 1.818 ms, ranges 2.495–2.936 and 1.631–1.978). Rust took
+0.739 ms (0.662–0.788) and remains the desktop default. A second run of
+16 pairs under `/usr/bin/time -l` measured a 34.2% paired reduction.
+Median process peak RSS rose from 23,347,200 to 23,396,352 bytes with
+overlapping ranges. Each paint matched all 5,266,560 reference bytes.
 
 **Earlier compiler measurements.** Before the typed bounds change, the Mac
 library used 1,819 instructions for `inuit-edge-distance`. Only 18 performed

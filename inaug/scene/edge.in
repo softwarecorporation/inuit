@@ -59,6 +59,15 @@ fn inuit-edge-distance(px: f32, py: f32, rect: Int, radii: Int) -> f32 {
   let dy = py - middle-y;
   let across = dx.abs() - (half-width - radius);
   let down = dy.abs() - (half-height - radius);
+  // Only corners need both axes. On a straight side sqrt(side²) rounds
+  // back to side for 2^-63 <= side < 2^64. Keep the original arithmetic
+  // for signed zero and squares that can underflow or overflow.
+  if across <= 0.0 || down <= 0.0 {
+    let side = across.max(down);
+    if side < 0.0 { return side - radius; }
+    let bits = side.to_bits();
+    if bits >= 0x20000000 && bits < 0x5f800000 { return side - radius; }
+  }
   let across-out = across.max(0.0);
   let down-out = down.max(0.0);
   let outside = inuit-math-sqrt(across-out * across-out + down-out * down-out);
