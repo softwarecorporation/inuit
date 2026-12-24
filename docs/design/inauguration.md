@@ -312,6 +312,23 @@ Linux CI installs QEMU and NASM before the workspace tests and sets
 `INUIT_GUEST_REQUIRED=1` so a skipped comparison fails the job. The image and tools are
 for these tests alone. Neither a program nor the payload links the shim.
 
+### Custom path controls
+
+Implement [`Control`](../../crates/inuit-scene/src/control.rs) and lend
+`register` a slice of registrations. Each names a path image by node index,
+its accessible label and its action. Use a path as the sole child of a button.
+Registration copies the nodes, labels and actions into caller scratch. It
+fills automatic and fit dimensions from `measure` in device pixels. Fixed
+dimensions and layout limits still apply. Register again after a size change.
+
+Lay out `registered.screen()` and use that layout for `press` and `draw`.
+`press` returns false on a miss or an ordinary button. Two controls can share
+the same action and source because [input follows the hit node](../../crates/inuit-scene/tests/control.rs).
+`draw` asks each nonempty control for local path commands in quarter pixels.
+Pass the returned screen to the usual scene builder. The registration and
+control never enter a record. Applications that skip registration pay no
+storage cost. There is no new template syntax or guest entry.
+
 To check custom drawing on x86-64 Linux with the same tools, run
 `bash crates/inuit-abi/tests/guest/d14/run.sh` from the repository root.
 The [waveform producer](../../crates/inuit-abi/tests/guest/d14/trace.in)
@@ -326,8 +343,12 @@ the scratch count, records, mask and pixels for each of two distinct frames.
 The path sits in a button named `Invert waveform`. A tap on the visible
 trace calls `trace-invert` in Inauguration. The next tap restores the original
 samples. Neither the clipped corner nor the orange marker accepts a press.
-The test checks the button's role and name in the tree. It uses the existing
-button and image types, without adding a public element or callback interface.
+The test checks the button's role, name and action in the registered tree.
+On Apple Silicon the seven-node example used 3,497 bytes at registration
+and 20,992 scene bytes per frame. Both frames matched the private prototype
+and freestanding x86-64 replay across all 220,944 bytes.
+
+### Scroll comparison
 
 The [scroll comparison](../../crates/inuit-abi/tests/inauguration-scroll-guest.rs)
 checks the host and guest against the same independent results: 144 translations,

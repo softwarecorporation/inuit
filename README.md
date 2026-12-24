@@ -40,6 +40,7 @@ the same row and prints:
 
 - [Write a screen](docs/screens.md) or [browse the examples](examples/).
 - [Use HTML, JSX, TSX, or Svelte](docs/design/frontends.md).
+- [Register a custom path control](docs/design/inauguration.md#custom-path-controls) with caller-owned state.
 - Embed Inuit with the [host C API](docs/design/hosted.md), [mobile libraries](docs/design/phones.md), or [freestanding guest API](docs/design/abi.md).
 - Explore the [renderer architecture](docs/design/architecture.md), [Inauguration bindings](docs/design/inauguration.md), and [benchmarks](docs/benchmarks/renderers.md).
 

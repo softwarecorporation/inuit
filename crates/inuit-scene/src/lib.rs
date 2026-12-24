@@ -27,6 +27,7 @@ use inuit_core::tree::{Fit, Kind, Node, Screen};
 use inuit_layout::Layout;
 use inuit_text::MaskSource;
 
+pub mod control;
 mod hidden;
 pub mod path;
 mod transform;

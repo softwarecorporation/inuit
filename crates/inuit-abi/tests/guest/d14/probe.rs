@@ -1,12 +1,18 @@
-//! Private host/guest executable. No hook in either production library.
+//! Register a compiled waveform and replay its records on the host and guest.
 #![cfg_attr(target_os = "none", no_std)]
 
+use core::cell::RefCell;
 use inuit_core::{
-    Screen, read_view_ir,
+    math::Rect,
+    read_view_ir,
     scratch::{Full, Scratch},
 };
 use inuit_layout::{Layout, layout};
-use inuit_scene::{self as scene, DrawRecord, path::Command};
+use inuit_scene::{
+    self as scene, DrawRecord,
+    control::{self, Control, Registered, Registration},
+    path::Command,
+};
 use inuit_soft::{Target, paint};
 use inuit_text::{Face, MaskPage, ScratchMasks, TextLayout, TextMeasurer};
 
@@ -17,7 +23,7 @@ const VIEW: &[u8] = br##"{"version":7,"root":[
     {"kind":"stack","axis":"overlay","style":{"width":224,"height":80,"marginLeft":8,"marginTop":8,
       "backgroundColor":"#112c32","cornerRadius":18,"overflowHidden":true},"children":[
       {"kind":"stack","axis":"row","style":{"width":224,"height":2,"marginTop":39,"backgroundColor":"#416064"}},
-      {"kind":"button","onClick":"invert","style":{"ariaLabel":"Invert waveform","padding":0,"backgroundColor":"#00000000","cornerRadius":0},"children":[
+      {"kind":"button","style":{"padding":0,"backgroundColor":"#00000000","cornerRadius":0},"children":[
         {"kind":"image","src":"path:v1:M 0 40 L 224 40","style":{"id":"trace","maxWidth":224,
           "foregroundColor":"#70f2c1","classes":["[stroke-width:4px]"]}}
       ]}
@@ -41,9 +47,9 @@ unsafe extern "C" {
     ) -> usize;
 }
 
-struct Trace(usize);
+struct NoText;
 
-impl TextMeasurer for Trace {
+impl TextMeasurer for NoText {
     fn measure<'a>(
         &mut self,
         _: &str,
@@ -55,47 +61,38 @@ impl TextMeasurer for Trace {
     ) -> Result<TextLayout<'a>, Full> {
         unreachable!("the waveform has no text")
     }
+}
 
-    fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
-        assert_eq!(name, "path:v1:M 0 40 L 224 40");
+struct Trace<'a>(&'a RefCell<[i64]>);
+
+impl Trace<'_> {
+    fn registration(&mut self, image: u32) -> Registration<'_> {
+        Registration {
+            image,
+            name: "Invert waveform",
+            event: "invert",
+            control: self,
+        }
+    }
+}
+
+impl Control for Trace<'_> {
+    fn measure(&self) -> (f32, f32) {
         let mut size = [0; 2];
         // SAFETY: trace-size writes at most two native words.
-        let measured = unsafe { trace_size(self.0, size.as_mut_ptr()) };
-        (measured == 1).then_some((size[0] as f32, size[1] as f32))
+        let measured = unsafe { trace_size(self.0.borrow().len(), size.as_mut_ptr()) };
+        if measured == 1 {
+            (size[0] as f32, size[1] as f32)
+        } else {
+            (0., 0.)
+        }
     }
-}
 
-struct NoPictures;
-impl scene::ImageSource for NoPictures {
-    fn image(&mut self, _: &str) -> Option<(u32, u32, u32)> {
-        None
-    }
-}
-
-// The replay owns the coverage as well as the records. No borrowed command,
-// path producer, layout or scratch pointer survives construction.
-struct Replay {
-    draws: [DrawRecord; 12],
-    len: usize,
-    mask: [u8; 224 * 80],
-}
-
-impl Replay {
-    fn build(
-        &mut self,
-        screen: &Screen,
-        laid: &Layout,
-        face: &Face,
-        samples: &[i64],
-        bytes: &mut [u8],
-    ) -> Result<usize, Full> {
-        let viewport = cfg!(not(target_os = "none"));
-        let mut arena = Scratch::new(bytes);
-        let index = screen.find("trace").unwrap();
-        let rect = laid.nodes[index as usize].rect;
+    fn draw<'a>(&self, rect: Rect, scratch: &mut Scratch<'a>) -> Result<&'a [Command], Full> {
         assert_eq!((rect.x, rect.y, rect.w, rect.h), (8., 8., 224., 80.));
+        let samples = self.0.borrow();
         assert!(samples.len() >= 2);
-        let path = arena.init_with(samples.len(), |_| Command::move_to(0, 0))?;
+        let path = scratch.init_with(samples.len(), |_| Command::move_to(0, 0))?;
         // SAFETY: both slices contain one entry per sample and do not overlap.
         let n = unsafe {
             trace_path(
@@ -119,10 +116,43 @@ impl Replay {
                 }
             );
         }
-        let paths = arena.put_slice_mut(screen.paths)?;
-        assert_eq!(paths[0].0, index);
-        paths[0].1 = path;
-        let frame = Screen { paths, ..*screen };
+        Ok(path)
+    }
+
+    fn press(&mut self) {
+        let mut samples = self.0.borrow_mut();
+        // SAFETY: the caller lends the entire writable sample array.
+        unsafe { invert(samples.as_mut_ptr(), samples.len()) };
+    }
+}
+
+struct NoPictures;
+impl scene::ImageSource for NoPictures {
+    fn image(&mut self, _: &str) -> Option<(u32, u32, u32)> {
+        None
+    }
+}
+
+// The replay owns the coverage as well as the records. No borrowed command,
+// path producer, layout or scratch pointer survives construction.
+struct Replay {
+    draws: [DrawRecord; 12],
+    len: usize,
+    mask: [u8; 224 * 80],
+}
+
+impl Replay {
+    fn build(
+        &mut self,
+        registered: &Registered<'_, '_, '_>,
+        laid: &Layout,
+        face: &Face,
+        bytes: &mut [u8],
+    ) -> Result<usize, Full> {
+        let viewport = cfg!(not(target_os = "none"));
+        let mut arena = Scratch::new(bytes);
+        let frame = registered.draw(laid, &mut arena)?;
+        assert_eq!(frame.paths[0].0, frame.find("trace").unwrap());
         let mut masks = ScratchMasks::new(face, &mut arena)?;
         let out = if viewport {
             scene::viewport_record_buffer(&frame, laid, &mut arena)?
@@ -156,75 +186,76 @@ fn run() {
         400,
     )
     .unwrap();
-    let mut samples: [i64; 25] = [
+    let original: [i64; 25] = [
         100, 100, 0, 0, 22, -36, 65, -86, 50, -24, 0, 0, 0, 0, 28, -44, 78, -63, 18, 0, 0, 0, -36,
         -100, -100,
     ];
-    let index = screen.find("trace").unwrap() as usize;
+    let image = screen.find("trace").unwrap();
+    let index = image as usize;
+    assert_eq!(screen.nodes[index].src, "path:v1:M 0 40 L 224 40");
     let mut bytes = [0; 32768];
-    for (count, expected) in [(1, (0., 0.)), (13, (120., 80.))] {
+    for (mut trace, expected) in [
+        (Trace(&RefCell::new([0; 1])), (0., 0.)),
+        (Trace(&RefCell::new([0; 13])), (120., 80.)),
+    ] {
+        let mut arena = Scratch::new(&mut bytes);
+        let mut registrations = [trace.registration(image)];
+        let registered = control::register(&screen, &mut registrations, &mut arena).unwrap();
         let short = layout(
-            &screen,
+            registered.screen(),
             W as f32,
             H as f32,
-            &mut Trace(count),
-            &mut Scratch::new(&mut bytes),
+            &mut NoText,
+            &mut arena,
         )
         .unwrap();
         let rect = short.nodes[index].rect;
         assert_eq!((rect.w, rect.h), expected);
     }
-    let laid = layout(
-        &screen,
-        W as f32,
-        H as f32,
-        &mut Trace(samples.len()),
-        &mut scratch,
-    )
-    .unwrap();
+    let samples = RefCell::new(original);
+    let mut trace = Trace(&samples);
+    let mut registrations = [trace.registration(image)];
+    #[cfg(not(target_os = "none"))]
+    let before = scratch.used();
+    let mut registered = control::register(&screen, &mut registrations, &mut scratch).unwrap();
+    #[cfg(not(target_os = "none"))]
+    eprintln!("{} registration bytes", scratch.used() - before);
+    let screen = registered.screen();
+    let laid = layout(screen, W as f32, H as f32, &mut NoText, &mut scratch).unwrap();
     assert!(laid.warnings.is_empty() && screen.warnings.is_empty());
     let button = screen.nodes[index].parent;
     let control = screen.nodes[button as usize];
     assert_eq!(control.role, inuit_core::tree::Role::Button);
     assert_eq!(control.name, "Invert waveform");
-    assert_eq!(laid.hit_pressable(&screen, 9., 10.), None);
-    assert_eq!(laid.hit_pressable(&screen, 120., 48.), None);
-    let original = samples;
+    assert_eq!(control.event, "invert");
+    assert_eq!(laid.hit_pressable(screen, 9., 10.), None);
+    assert_eq!(laid.hit_pressable(screen, 120., 48.), None);
+    let path_bytes = core::mem::size_of_val(screen.paths);
+    assert!(!registered.press(&laid, 9., 10.));
+    assert!(!registered.press(&laid, 120., 48.));
     let mut frame = Replay {
         draws: [DrawRecord::fill([0.; 4], [0.; 4], 0); 12],
         len: 0,
         mask: [0; 224 * 80],
     };
     for sign in [1i64, -1] {
-        assert_eq!(samples, original.map(|v| v * sign));
-        let used = frame
-            .build(&screen, &laid, &face, &samples, &mut bytes)
-            .unwrap();
+        assert_eq!(*samples.borrow(), original.map(|v| v * sign));
+        let used = frame.build(&registered, &laid, &face, &mut bytes).unwrap();
         let previous = (frame.mask, frame.draws, frame.len);
+        assert!(registered.press(&laid, 110., 48.));
+        assert_eq!(*samples.borrow(), original.map(|v| -v * sign));
         for cap in [0, used - 1] {
             let err = frame
-                .build(
-                    &screen,
-                    &laid,
-                    &face,
-                    &samples.map(|s| -s),
-                    &mut bytes[..cap],
-                )
+                .build(&registered, &laid, &face, &mut bytes[..cap])
                 .unwrap_err();
-            assert_eq!(
-                err.needed,
-                if cap == 0 {
-                    core::mem::size_of::<Command>() * samples.len()
-                } else {
-                    used
-                }
-            );
+            assert_eq!(err.needed, if cap == 0 { path_bytes } else { used });
             assert!(
                 frame.mask == previous.0 && frame.draws == previous.1 && frame.len == previous.2
             );
         }
+        assert!(registered.press(&laid, 110., 48.));
         assert_eq!(
-            frame.build(&screen, &laid, &face, &samples, &mut bytes[..used]),
+            frame.build(&registered, &laid, &face, &mut bytes[..used]),
             Ok(used)
         );
         bytes.fill(0xa5);
@@ -273,15 +304,11 @@ fn run() {
         });
         emit(&frame.mask);
         emit(&pixels);
-        let hit = laid.hit_pressable(&screen, 110., 48.).unwrap();
+        let hit = laid.hit_pressable(registered.screen(), 110., 48.).unwrap();
         assert_eq!(hit, button);
-        match screen.nodes[hit as usize].event {
-            // SAFETY: the caller lends the entire writable sample array.
-            "invert" => unsafe { invert(samples.as_mut_ptr(), samples.len()) },
-            _ => panic!("unexpected waveform action"),
-        }
+        assert!(registered.press(&laid, 110., 48.));
     }
-    assert_eq!(samples, original);
+    assert_eq!(*samples.borrow(), original);
 }
 
 #[cfg(not(target_os = "none"))]
