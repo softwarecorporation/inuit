@@ -11,12 +11,18 @@ enum Item {
 }
 
 #[derive(Hash, Eq, PartialEq)]
+enum Part {
+    Link(Box<str>),
+    Position(usize),
+}
+
+#[derive(Hash, Eq, PartialEq)]
 struct Identity {
     template: Vec<u32>,
     items: Vec<Item>,
-    part: usize,
+    part: Part,
     name: String,
-    event: String,
+    event: Box<str>,
 }
 
 struct Entry {
@@ -66,7 +72,9 @@ impl Readers {
     }
 
     pub fn target(&self, id: u64) -> Option<(usize, usize)> {
-        self.last.iter().find(|entry| entry.id == id).map(|e| (e.index, e.identity.part))
+        let offset = self.last.iter().position(|entry| entry.id == id)?;
+        let index = self.last[offset].index;
+        Some((index, offset - self.first[index]))
     }
 
     pub fn frame(&mut self, data: &Value, frame: &super::Frame<'_>) -> &Self {
@@ -95,7 +103,7 @@ impl Readers {
         for &Row { index, template, items } in rows {
             let node = &frame.screen.nodes[index];
             self.first[index] = self.last.len();
-            let mut add = |part, name: String, event: &str| {
+            let mut add = |part, name: String, link: Option<&inuit_core::tree::Link<'_>>| {
                 let mut keyed = 0;
                 let items: Vec<_> = items.iter().map(|&(list, position)| {
                     let keys = lists.entry(list).or_insert_with(|| keys(data, list).unwrap_or_default());
@@ -105,16 +113,20 @@ impl Readers {
                     }
                 }).collect();
                 let keep = inuit_inaug::reader_keep(changed, items.len(), keyed);
-                let identity = Identity { template: template.to_vec(), items, part, name, event: event.into() };
+                let (target, event) = match link {
+                    Some(link) => (Part::Link(link.key.into()), link.event),
+                    None => (Part::Position(part), node.event),
+                };
+                let identity = Identity { template: template.to_vec(), items, part: target, name, event: event.into() };
                 let id = previous.remove(&identity).filter(|_| keep).unwrap_or_else(|| { self.next += 1; self.next });
                 self.last.push(Entry { index, identity, keyed, id });
             };
             if let Some(groups) = frame.reading_groups(index) {
                 for (i, (_, group, text)) in groups.enumerate() {
-                    add(i, text.into(), group[0].link.map_or("", |link| link.event));
+                    add(i, text.into(), group[0].link);
                 }
             } else {
-                add(0, super::label_of(&frame.screen, index), node.event);
+                add(0, super::label_of(&frame.screen, index), None);
             }
         }
         self

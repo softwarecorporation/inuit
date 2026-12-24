@@ -238,6 +238,39 @@ fn a_nested_link_needs_the_right_group_even_when_the_inner_id_is_unique() {
     assert!(app.accessibility()[1].focused);
 }
 
+#[test]
+fn retained_links_follow_the_anchor_not_its_visible_position() {
+    use inuit_window::{Frames, Input, Key};
+    use std::{cell::RefCell, rc::Rc};
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"groups","itemName":"group","itemBody":[
+        {"kind":"forEach","bind":"group.rows","itemName":"row","itemBody":[{"kind":"text","parts":[
+            {"kind":"expr","value":"row.left","link":"left","onClick":"open"},
+            {"kind":"expr","value":"row.right","link":"right","onClick":"open"}]}]}]}]}"#;
+    let data = |left, right| json!({"groups":[{"id":1,"rows":[{"id":7,"left":left,"right":right}]}]}).to_string();
+    for (before, after, survives) in [
+        (data("Open", ""), data("", "Open"), false),
+        (data("", "Open"), data("Open", "Open"), true),
+    ] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), before.as_bytes())
+            .unwrap().on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+        app.frame(300., 180., 1., &[Input::Key(Key::Tab)], &mut |_| {}).unwrap();
+        assert!(app.accessibility()[0].focused);
+        events.take();
+        let press = app.accessibility()[0].activate.clone();
+        app.apply(&Input::Key(Key::Enter)).unwrap();
+        app.handle().set_data(after.as_bytes()).unwrap();
+        press();
+        app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+        let events = events.take();
+        assert_eq!(events.len(), if survives { 2 } else { 0 }, "{events:?}");
+        for event in events { assert_eq!(event["path"], "screen/groups[0].rows[0]/right"); }
+        assert!(!app.accessibility()[0].focused);
+        if survives { assert!(app.accessibility()[1].focused); }
+    }
+}
+
 fn entry<'a>(tree: &'a Value, key: &str) -> &'a Value {
     let find = |section: &str| {
         tree[section]

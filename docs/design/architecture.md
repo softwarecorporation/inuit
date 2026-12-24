@@ -570,6 +570,10 @@ leave out a text inside a button or an input, whose name the control joins.
 `docs/design/phones.md` says what each does.
 `ScreenHandle::activate` resolves the key or full path on the next frame,
 ignores disabled and missing controls and uses the pointer's event format.
+Inside a keyed row, [focus and retained actions](../../crates/inuit/tests/accessibility.rs)
+follow an inline link by its key, spoken name and event. An empty sibling
+can appear before it without taking focus. If the link itself disappears,
+another link with the same name and event cannot take its queued press.
 
 Every node of a screen has a key and a path of its own. A node with an `id`
 has it for its key. An unnamed child is `#` and its place among the children
