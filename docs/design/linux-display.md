@@ -371,6 +371,10 @@ If negotiation or import fails, use the host copy.
   pending accent. The test checks this with dead acute and AltGr+A (`ǽ`),
   Caps Lock with Shift, a nonprinting Neo key and physical Alt+Y. It switches
   to French for physical Ctrl+A, then to US international for dead keys and Compose.
+  The nested X11 keyboard resets the group on every key, so a [virtual keyboard](../../crates/inuit-window/tests/linux/groups.py)
+  sends Sway one US/French/German/Spanish map. The same key gives `;`, `m`, `ö`
+  and `ñ` and their shifted forms. The test checks French AltGr `æ` and `Æ`,
+  Caps Lock across groups and cancellation of a dead accent on return to US.
   The Vulkan run also checks the software reference within `inuit_gpu::TOLERANCE`
   and logs the median of nine render-through-readback calls after one warm-up.
   Mesa on CI need not use a physical GPU. Do not use that time as a hardware result.

@@ -309,6 +309,12 @@ fn companion_pixels_and_input() {
         ] {
             assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), expected);
         }
+        run("python3", &["tests/linux/groups.py"]);
+        let groups = ";:mMöÖñÑæÆQAaq";
+        for expected in groups.chars() {
+            assert_eq!(next(), Input::Text(expected.to_string()));
+        }
+        eprintln!("Wayland US/FR/DE/ES, AltGr, Caps Lock and dead-key reset: {groups}");
         run("setxkbmap", &["-layout", "us", "-option", ""]);
         keyboard("xkb_variant", "neo");
         // Neo puts a nonprinting level selector on the US backslash key.
