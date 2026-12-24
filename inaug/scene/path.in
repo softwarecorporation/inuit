@@ -144,6 +144,13 @@ fn path-edge(edges: Int, n: Int, x: Int, y: Int, end-x: Int, end-y: Int) -> Int 
   return n + 1;
 }
 
+// A collinear control beyond either endpoint can make the curve double back.
+fn path-on-chord(a: Int, b: Int, x: Int, y: Int, u: Int, v: Int) -> Int {
+  if (x - a) * (v - b) != (y - b) * (u - a) { return 0; }
+  if (x - a) * (x - u) + (y - b) * (y - v) > 0 { return 0; }
+  return 1;
+}
+
 // Fills close each contour at a move or at the end. Strokes close only on
 // an explicit close. A fresh move must follow a close before another segment.
 fn path-flatten(commands: Int, count: Int, fill: Int, edges: Int, room: Int) -> Int {
@@ -192,10 +199,19 @@ fn path-flatten(commands: Int, count: Int, fill: Int, edges: Int, room: Int) -> 
       if n + 16 > room { return 0 - 2; }
       let a = x;
       let b = y;
+      let u = cmd[verb * 2 - 1];
+      let v = cmd[verb * 2];
+      let straight = path-on-chord(a, b, cmd[1], cmd[2], u, v);
+      if verb == 3 && path-on-chord(a, b, cmd[3], cmd[4], u, v) == 0 { straight = 0; }
+      // Keep the edge budget but never round points off a straight chord.
       let t = 1;
       while t <= 16 {
-        let next-x = path-curve(verb, a, cmd[1], cmd[3], cmd[5], t);
-        let next-y = path-curve(verb, b, cmd[2], cmd[4], cmd[6], t);
+        let next-x = u;
+        let next-y = v;
+        if straight == 0 {
+          next-x = path-curve(verb, a, cmd[1], cmd[3], cmd[5], t);
+          next-y = path-curve(verb, b, cmd[2], cmd[4], cmd[6], t);
+        }
         n = path-edge(edges, n, x, y, next-x, next-y);
         x = next-x;
         y = next-y;

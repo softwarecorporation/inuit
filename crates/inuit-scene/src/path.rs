@@ -194,8 +194,21 @@ fn reference(
             }
             2 | 3 => {
                 let [a, b] = pen;
+                let end = if verb == 2 { [u, v] } else { [s, t] };
+                let [ex, ey] = end;
+                let on_chord = |px: i64, py: i64| {
+                    (px - a) * (ey - b) == (py - b) * (ex - a)
+                        && (px - a) * (px - ex) + (py - b) * (py - ey) <= 0
+                };
+                // Rounding intermediate points can bend a straight line. Keep
+                // all 16 edge slots for the same capacity and work limits.
+                let straight = on_chord(x, y) && (verb == 2 || on_chord(u, v));
                 for step in 1..=16 {
-                    let next = [curve(verb, a, x, u, s, step), curve(verb, b, y, v, t, step)];
+                    let next = if straight {
+                        end
+                    } else {
+                        [curve(verb, a, x, u, s, step), curve(verb, b, y, v, t, step)]
+                    };
                     add(pen, next)?;
                     pen = next;
                 }

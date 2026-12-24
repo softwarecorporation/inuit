@@ -1881,7 +1881,9 @@ and closes. Start each contour with a move. Nonzero and even-odd fills close
 open contours. Strokes have round caps and joins and only close explicitly.
 Coordinates and stroke radii use quarter device pixels. The rasterizer samples
 four points per pixel at the quarter and three-quarter positions. Curves use
-16 equal parameter steps, so large curves may show straight sections.
+16 equal parameter steps, so large curves may show straight sections. When all
+controls lie on the segment between the endpoints, the rasterizer draws that
+segment exactly and still counts 16 edges against both limits.
 
 The clip window is `[left, top, width, height]` in whole device pixels. Supply
 one byte per window pixel and one four-word edge per line or closing segment,

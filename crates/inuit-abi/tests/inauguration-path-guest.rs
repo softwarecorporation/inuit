@@ -141,6 +141,25 @@ fn path_pixels_and_limits() {
     assert_eq!(check(&nested, window, -1, 8, 144, 0).1[78], 0);
     nested.swap(6, 8);
     assert_eq!(check(&nested, window, 0, 8, 144, 0).1[78], 0);
+    // A straight Bézier and its closing chord enclose no area. Its stroke
+    // must also match the line, including both round caps.
+    let start = C::move_to(4, 4);
+    for mode in [0, -1, 3] {
+        let line = check(&[start, C::line_to(40, 16)], window, mode, 2, 144, 0);
+        for curve in [
+            C::quadratic_to([22, 10], [40, 16]),
+            C::cubic_to([16, 8], [28, 12], [40, 16]),
+        ] {
+            let actual = check(&[start, curve], window, mode, 17, 144, 0);
+            assert_eq!(actual.1, line.1, "{curve:?}, mode {mode}");
+            assert_eq!(actual.2, line.2);
+        }
+    }
+    let straight = [start, C::quadratic_to([22, 10], [40, 16])];
+    check(&straight, window, 3, 15, 144, Error::EdgesFull as i64);
+    // A control beyond the endpoint makes the stroke extend past the chord.
+    let backtrack = [start, C::cubic_to([8, 4], [52, 4], [12, 4])];
+    assert_eq!(check(&backtrack, window, 3, 16, 144, 0).1[12 + 5], 255);
     for scale in [1, 2] {
         let path = [
             C::move_to(-4 * scale, 12 * scale),
