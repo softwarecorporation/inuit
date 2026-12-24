@@ -1579,6 +1579,11 @@ mod live {
     pub struct ScreenHandle(Rc<RefCell<Updates>>);
 
     impl ScreenHandle {
+        fn row_action(&self, id: u64) -> Rc<dyn Fn()> {
+            let handle = self.clone();
+            Rc::new(move || handle.0.borrow_mut().activations.push(Activation::Row(id)))
+        }
+
         /// Report the next key instead of typing it or running its command.
         pub fn capture_next_key(&self) {
             self.0.borrow().capture.set(true);
@@ -2092,11 +2097,15 @@ mod live {
                                 self.keyboard_pressable |= part.focused && self.fields.keyboard_focus() == Some(link.path)
                                     && !node.disabled && !boxed(&frame.screen, node.parent);
                                 semantics.role = "link".into();
-                                let handle = self.handle.clone();
-                                let (path, name, event) = (part.path.clone(), part.text.to_owned(), link.event.to_owned());
-                                Rc::new(move || handle.0.borrow_mut().activations.push(row_id.map_or_else(|| Activation::Link {
-                                    path: path.clone(), name: name.clone(), event: event.clone(),
-                                }, Activation::Row)))
+                                if let Some(id) = row_id {
+                                    self.handle.row_action(id)
+                                } else {
+                                    let handle = self.handle.clone();
+                                    let (path, name, event) = (part.path.clone(), part.text.to_owned(), link.event.to_owned());
+                                    Rc::new(move || handle.0.borrow_mut().activations.push(Activation::Link {
+                                        path: path.clone(), name: name.clone(), event: event.clone(),
+                                    }))
+                                }
                             } else { Rc::new(|| {}) };
                             self.controls.push(inuit_window::Control {
                                 path: part.path, role: if part.link.is_some() { Role::Button } else { Role::Text },
@@ -2125,26 +2134,30 @@ mod live {
                         self.controls[slot].rect = rect;
                         return;
                     }
-                    let path = node.path.to_owned();
-                    let handle = self.handle.clone();
                     let name = label_of(&frame.screen, index);
                     let role = node.role;
-                    let event = node.event.to_owned();
+                    let activate: Rc<dyn Fn()> = if !matches!(role, Role::Button | Role::Input) {
+                        Rc::new(|| {})
+                    } else if let Some(id) = row_id {
+                        self.handle.row_action(id)
+                    } else {
+                        let handle = self.handle.clone();
+                        let (path, name, event) = (node.path.to_owned(), name.clone(), node.event.to_owned());
+                        Rc::new(move || handle.0.borrow_mut().activations.push(Activation::Reader {
+                            path: path.clone(), name: name.clone(), event: event.clone(), role,
+                        }))
+                    };
                     let control = inuit_window::Control {
-                        path: path.clone(),
-                        role: node.role,
+                        path: node.path.to_owned(),
+                        role,
                         semantics: semantics(&frame.screen, node),
-                        name: name.clone(),
+                        name,
                         rect,
                         focused: node.focused,
                         disabled: node.disabled || boxed(&frame.screen, node.parent),
                         pressed: node.pressed,
                         value: (node.role == Role::Input).then(|| if node.muted { String::new() } else { node.text.to_owned() }),
-                        activate: if !matches!(role, Role::Button | Role::Input) { Rc::new(|| {}) } else {
-                            Rc::new(move || handle.0.borrow_mut().activations.push(row_id.map_or_else(|| Activation::Reader {
-                                path: path.clone(), name: name.clone(), event: event.clone(), role,
-                            }, Activation::Row)))
-                        },
+                        activate,
                     };
                     if frame.rebound.is_empty() {
                         self.controls.push(control);
