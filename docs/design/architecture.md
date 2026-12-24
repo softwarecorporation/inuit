@@ -1479,8 +1479,10 @@ with sorted keys and a new `id` for each change.
   split links even within a number and compare fresh and cached guest pixels
   with the host. For unclamped text the guest counts changes of link or
   direction and allows a split per line break before reserving cells. The
-  alternating link test fits 2,049 visual intervals in a 256 KiB arena.
-  Clamped labels allocate as they encounter visible intervals.
+  alternating link test fits 2,049 visual intervals in a 256 KiB arena,
+  with or without a one-line clamp. A single visible row without tabs or
+  a marker uses the same count when clamped. A row showing only the marker
+  needs one cell. Other clamped labels grow as they encounter visible runs.
   For Hebrew-first labels in this set, the guest shapes each span once before
   wrapping, as the host does. At 51.5 px the Instrument Sans `fi` in `אב five`
   forces a second line. A span boundary between the letters keeps the text on

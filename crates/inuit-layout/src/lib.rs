@@ -217,11 +217,18 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // and allow a split at each line break. Clamped text may hide most runs.
     let breaks = laid.lines.saturating_sub(1) as usize;
     let starts_blank = |at: usize| at > 0 && blank(at) && !blank(at - 1);
-    let capacity = if node.style.line_clamp == 0 && !ascii {
+    // A single row with ink but no marker fit in full. Tab edges can still
+    // split during replay, so keep the span estimate for clamped tabs.
+    let fits = breaks == 0 && suffix == 0 && !laid.glyphs.is_empty();
+    let capacity = if !ascii && breaks == 0 && suffix != 0 && laid.glyphs.len() == suffix {
+        1
+    } else if !ascii && (node.style.line_clamp == 0 || (fits && !text.contains(&b'\t'))) {
         let mut levels = rtl::Levels::new(node.text, rtl);
         let mut span = 0;
         let mut previous = None;
-        node.text.char_indices().filter(|&(at, _)| {
+        let mut steps = 0;
+        let runs = node.text.char_indices().filter(|&(at, _)| {
+            steps += 1;
             while node.inline.get(span).is_some_and(|s| s.end <= at) { span += 1; }
             let run = (span, levels.at(at));
             previous.replace(run) != Some(run) || (starts_blank(at) && at + 1 < text.len() && {
@@ -229,7 +236,8 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 let scale = if text[at] == b'\t' { 4. } else { 1. };
                 style.letter_spacing < 0. && face.inline_advance(Some(style), space) * (scale * style.font_size) + style.letter_spacing < 0.
             })
-        }).count() + breaks
+        }).count();
+        (runs + breaks).min(steps)
     } else {
         node.inline.len() + breaks + usize::from(suffix != 0)
     };

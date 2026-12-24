@@ -384,14 +384,16 @@ fn alternating_inline_runs_fit_the_guest_arena() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let data = std::fs::read(path).unwrap();
     let face = Face::new(&data, 0, 400).unwrap();
-    let ir = br#"{"version":7,"root":[{"kind":"text","parts":[
-        {"kind":"expr","value":"a","link":"one","onClick":"/one"},
-        {"kind":"expr","value":"b","link":"two","onClick":"/two"}]}]}"#;
     let values = serde_json::json!({"a":"א1".repeat(1024),"b":"גד"}).to_string();
     let mut bytes = vec![0; 256 * 1024];
-    let scratch = &mut Scratch::new(&mut bytes);
-    let screen = read_view_ir(ir, Some(values.as_bytes()), 1., scratch).unwrap();
-    let label = layout(&screen, 100000., 50., &mut SingleFace(&face), scratch).unwrap().nodes[1];
-    assert_eq!(label.cells().len(), 2049);
-    assert_eq!(label.cells().last().unwrap().span, 1);
+    for clamp in [0, 1] {
+        let view = serde_json::json!({"version":7,"root":[{"kind":"text","style":{"lineClamp":clamp},"parts":[
+            {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+            {"kind":"expr","value":"b","link":"two","onClick":"/two"}]}]}).to_string();
+        let scratch = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(view.as_bytes(), Some(values.as_bytes()), 1., scratch).unwrap();
+        let label = layout(&screen, 100000., 50., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+        assert_eq!(label.cells().len(), 2049);
+        assert_eq!(label.cells().last().unwrap().span, 1);
+    }
 }
