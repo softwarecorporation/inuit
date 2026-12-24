@@ -1056,6 +1056,9 @@ it needs.
    tag. In both grammars `:item={row}` on a component tag forwards the same
    row as `item={row}`, including into `:href` action holes. `role` and
    `aria-label` describe the expanded roots rather than naming props.
+   A literal prop can fill a label, placeholder, section header, image source,
+   alternative text, role or whole link. A field's `bind`, a `disabled`
+   condition and holes inside actions still require paths from the caller.
    A default `slot` keeps the caller's bindings even when the component
    declares a loop with the same name. Inuit rejects children without a slot,
    literals where a native attribute needs a path, and include cycles.

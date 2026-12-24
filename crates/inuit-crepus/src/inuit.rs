@@ -889,16 +889,23 @@ struct Scope<'a> {
 }
 
 impl Scope<'_> {
-    // An include always forwards props. A tag can do so only when it names
-    // a component beside this file; native attributes still require paths.
-    fn forward(&self, props: &[&Prop], path: &str, tag: Option<&str>) -> Result<String, LowerError> {
+    fn accepts_literal(&self, tag: &str, key: &str) -> bool {
+        if !native_element(tag) {
+            return self.dir.join(format!("{tag}.crepus")).is_file();
+        }
+        matches!((tag, key.trim_start_matches(':')),
+            (_, "aria-label" | "ariaLabel" | "role")
+            | ("image" | "img", "src" | "href" | "alt")
+            | ("a", "href") | ("section", "header") | ("button", "label")
+            | ("input" | "textfield" | "textinput" | "textarea", "label" | "placeholder"))
+    }
+
+    fn forward(&self, props: &[&Prop], path: &str, attribute: Option<(&str, &str)>) -> Result<String, LowerError> {
         match over(props, path)? {
             None => Ok(path.to_string()),
             Some((_, Over::Path(path))) => Ok(path),
             Some((name, Over::Literal(text))) => {
-                if let Some(tag) = tag
-                    && (native_element(tag) || !self.dir.join(format!("{tag}.crepus")).is_file())
-                {
+                if attribute.is_some_and(|(tag, key)| !self.accepts_literal(tag, key)) {
                     return Err(LowerError::Template(format!("include gives the attribute a literal: `{name}`")));
                 }
                 Ok(quote(&text))
@@ -923,9 +930,8 @@ impl Scope<'_> {
 }
 
 /// Rewrites the expressions of a component so that every one that names one
-/// of its bindings reads what the include gave it. A prop that is a literal
-/// becomes the text itself; anywhere else a prop must be a path, and a
-/// literal is refused by name.
+/// of its bindings reads what the include gave it. Text and display attributes
+/// can take literals. Model paths and action holes cannot.
 fn bind_props(props: &[&Prop], nodes: Vec<Node>, scope: &Scope<'_>) -> Result<Vec<Node>, LowerError> {
     nodes.into_iter().map(|node| bind_node(props, node, scope)).collect()
 }
@@ -948,7 +954,7 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
             for binding in &mut element.bindings {
                 if !reads(&binding.prop) { continue; }
                 if let Some(path) = expression(&binding.value) {
-                    binding.value = scope.forward(props, path, Some(&element.tag))?;
+                    binding.value = scope.forward(props, path, Some((&element.tag, &binding.prop)))?;
                 } else if element.tag == "a" && binding.prop.trim_start_matches(':') == "href" {
                     rewrite_action(props, &mut binding.value)?;
                 }
@@ -960,7 +966,7 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                     *class = format!("{axis}-[{{{path}}}px]");
                 } else if let Some((key, value)) = colon_attribute(class) && reads(key) {
                     if let Some(path) = expression(value) {
-                        let forwarded = scope.forward(props, path, Some(&element.tag))?;
+                        let forwarded = scope.forward(props, path, Some((&element.tag, key)))?;
                         *class = format!(":{key}={forwarded}");
                     } else if element.tag == "a" && key == "href" {
                         rewrite_action(props, class)?;
@@ -1388,6 +1394,39 @@ mod tests {
             serde_json::from_str(&lower_for_inuit_at(&example("includes/components/flags.crepus")).unwrap()).unwrap();
         let flag = &tree["root"][0]["children"][0];
         assert_eq!(flag["children"][0]["condition"], "open");
+    }
+
+    #[test]
+    fn component_literals_match_inline_values_but_never_become_model_paths() {
+        let expand = |source: &str| {
+            let nodes = crepuscularity_core::parser::parse_template(source).unwrap();
+            let scope = Scope { source, dir: Path::new("."), slot: None };
+            let props = read_props(&[("caption".into(), "\"Snow\"".into())]);
+            let nodes = bind_props(&[&props[0]], nodes, &scope)?;
+            assert!(props[0].used.get(), "{source}");
+            lower_nodes(&nodes, None)
+        };
+        for source in [
+            r#"<img src={caption} alt={caption} />"#,
+            r#"image :href={caption} :alt={caption}"#,
+            r#"input placeholder={caption} label={caption}"#,
+            r#"<section header={caption}><span>Weather</span></section>"#,
+            r#"<button aria-label={caption}>Go</button>"#,
+            r#"<a href={caption}>Read</a>"#,
+            "a :href={caption}\n  \"Read\"",
+        ] {
+            let inline = lower_for_inuit(&source.replace("{caption}", "\"Snow\"")).unwrap();
+            assert_eq!(expand(source).unwrap(), inline, "{source}");
+        }
+        for source in [
+            "input bind={caption}",
+            "input :bind={caption}",
+            "<button disabled={caption}>Go</button>",
+            r#"<a href="/read/{caption}">Read</a>"#,
+        ] {
+            let message = expand(source).unwrap_err().to_string();
+            assert!(message.contains("literal") && message.contains("`caption`"), "{message}");
+        }
     }
 
     #[test]
