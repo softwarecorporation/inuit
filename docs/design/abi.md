@@ -523,8 +523,11 @@ letters. Their first graphemes end at bytes 3, 8, 8, 25, 4 and 4 respectively.
 Run `cargo test -p inuit-abi --test selection_qemu -- --ignored --nocapture`
 to compare the guest pixels and caret column against the shaped host in
 wide and narrow fields. The same command boots cold renders of two links
-under 21 parents and a mixed-direction field under 22. An unmapped page
-below the 64 KiB render stack traps overflow. The field identifies `ffi`
+under 21 parents, a clamped Hebrew field under 21 and a mixed-direction
+field under 22. An unmapped page below the 64 KiB render stack traps
+overflow. The Hebrew test removes the ellipsis from a variable font to
+exercise three-dot fallback after the Hebrew layout function returns.
+The mixed-direction field identifies `ffi`
 and `ffl` by looking up the font's `ff` substitution without laying out a
 second run. Set `INUIT_RTL_FONT` to DejaVu Sans if it is not
 installed at `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`.

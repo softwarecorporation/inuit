@@ -3,6 +3,9 @@ use inuit_core::edit::Move;
 use inuit_window::{Input, Key};
 use serde_json::json;
 
+#[path = "../../inuit-text/tests/common/subset.rs"]
+mod subset;
+
 const IR: &[u8] =
     br#"{"version":7,"root":[{"kind":"input","bind":"query","style":{"fontSize":32,"width":240,"height":60}}]}"#;
 
@@ -32,17 +35,9 @@ fn a_clamped_field_does_not_assign_hidden_letters_to_the_ellipsis() {
 
 #[test]
 fn three_literal_dots_are_selectable_but_three_fallback_dots_are_not() {
-    // Restrict the face to ASCII, keeping the period but dropping U+2026.
     let original = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let face = inuit_text::Face::new(original, 0, 400).unwrap();
-    let mut font = original.to_vec();
-    let cmap = original[12..].chunks_exact(16).find(|entry| &entry[..4] == b"cmap").unwrap();
-    let offset = u32::from_be_bytes(cmap[8..12].try_into().unwrap()) as usize;
-    let header = [0, 1, 3, 1, 0, 12, 6, 266, 0, 0, 128];
-    for (slot, word) in font[offset..].chunks_exact_mut(2).zip(header.into_iter().chain((0..128u8).map(|c| face.glyph(c.into())))) {
-        slot.copy_from_slice(&word.to_be_bytes());
-    }
-    let mut host = Host::new(font, 0).unwrap();
+    let mut host = Host::new(subset::ascii(original), 0).unwrap();
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
         "style":{"width":18,"height":32,"fontSize":20,"padding":0,"lineClamp":1}}]}"#;
     for (text, stops) in [("...", 3), ("WWWWWWWW", 0)] {

@@ -7,7 +7,7 @@ import tempfile
 
 here = Path(__file__).resolve().parent
 release = Path(sys.argv[1]).resolve() / "x86_64-unknown-none/release"
-font = Path(sys.argv[2]) if len(sys.argv) >= 3 else None
+font = sys.stdin.buffer.read(int(sys.argv[2])) if len(sys.argv) >= 3 else b""
 probe = "stack.c" if sys.argv[3:] == ["--stack"] else "selection.c" if font else "graphemes.c"
 lld = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], text=True).strip()).parent / "bin/rust-lld"
 
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
     build(lld, "-flavor", "gnu", "--oformat=binary", "-T", here / "harness.ld", "--gc-sections",
           "-e", "boot", "probe.o", "guest.a", "-o", "harness.bin")
     # boot.asm takes two extra input blocks for the comparison probes.
-    (Path(tmp) / "guest.a").write_bytes(font.read_bytes() if font else b"")
+    (Path(tmp) / "guest.a").write_bytes(font)
     (Path(tmp) / "cases").write_bytes(sys.stdin.buffer.read() if font else b"")
     build("nasm", "-f", "bin", here / "boot.asm", "-o", "guest.img")
     command = [

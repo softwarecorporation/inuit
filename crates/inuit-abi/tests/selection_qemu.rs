@@ -2,11 +2,15 @@
 //! Run `cargo test -p inuit-abi --test selection_qemu -- --ignored --nocapture`.
 use std::{env, fs, io::Write, path::Path, process::{Command, Stdio}};
 
+#[path = "../../inuit-text/tests/common/subset.rs"]
+mod subset;
+
 #[test]
 #[ignore = "requires the freestanding release library, QEMU and a Hebrew font"]
 fn single_line_selection_matches_the_shaped_host() {
     let font = env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
-    let mut host = inuit::Host::new(fs::read(&font).expect("set INUIT_RTL_FONT to a font with Alef and A"), 0).unwrap();
+    let font = fs::read(&font).expect("set INUIT_RTL_FONT to a font with Alef and A");
+    let mut host = inuit::Host::new(font.clone(), 0).unwrap();
     let mut input = Vec::new();
     let mut frames = Vec::new();
     // No padding: the rightmost caret must scroll a pixel even when the glyph fits.
@@ -31,7 +35,7 @@ fn single_line_selection_matches_the_shaped_host() {
             }
         }
     }
-    let output = guest(Path::new(&font), &input, &[]);
+    let output = guest(&font, &input, &[]);
     const BYTES: usize = 96 * 32 * 4;
     assert_eq!(output.len(), frames.len() * BYTES);
     let mut failures = 0;
@@ -73,6 +77,26 @@ fn mixed_field_ligatures_fit_the_64_kib_guest_stack() {
     },"children":[{"kind":"input","bind":"s"}]}), 32);
 }
 
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn clamped_hebrew_without_ellipsis_fits_the_64_kib_guest_stack() {
+    use serde_json::json;
+    let font = subset::ascii(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"));
+
+    let mut node = json!({"kind":"input","bind":"s","multiline":true,"style":{"lineClamp":1}});
+    for level in 0..21 {
+        let mut style = if level == 0 {
+            json!({"width":35,"height":72,"overflowHidden":true,"fontSize":20,"lineHeight":24,
+                "fontWeight":600,"fontWidth":83,"letterSpacing":-3})
+        } else { json!({"width":35,"height":72,"overflowHidden":true}) };
+        if level % 2 == 0 || level == 1 { style["classes"] = json!(["grid","grid-cols-[auto]","grid-rows-1"]); }
+        node = json!({"kind":"stack","axis":"column","style":style,"children":[node]});
+    }
+    let data = json!({"s":"שיווך","inuit":{"fields":{"#0":{"caret":10,"anchor":2}}}});
+    // The restricted face has no Hebrew ink. Require measurement, not rasterization.
+    stack_guest(&font, node, data, 300, 100);
+}
+
 fn guarded_render(mut node: serde_json::Value, width: usize) {
     use serde_json::json;
     for level in 0..21 {
@@ -80,18 +104,30 @@ fn guarded_render(mut node: serde_json::Value, width: usize) {
         if level % 2 == 0 { style["classes"] = json!(["grid","grid-cols-[auto]","grid-rows-1"]); }
         node = json!({"kind":"stack","axis":"column","style":style,"children":[node]});
     }
-    let ir = json!({"version":7,"root":[node]}).to_string();
-    let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/fonts/InstrumentSans[wdth,wght].ttf");
-    guest(&font, ir.as_bytes(), &["--stack"]);
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let data = json!({"s":"אב ffi ffl גד","inuit":{"fields":{"#0":{"caret":17,"anchor":0}}}});
+    assert!(stack_guest(font, node, data, 128, 32), "no glyphs rasterized");
 }
 
-fn guest(font: &Path, input: &[u8], args: &[&str]) -> Vec<u8> {
+fn stack_guest(font: &[u8], node: serde_json::Value, data: serde_json::Value, width: u16, height: u16) -> bool {
+    let mut input = width.to_le_bytes().to_vec();
+    input.extend(height.to_le_bytes());
+    serde_json::to_writer(&mut input, &serde_json::json!({"version":7,"root":[node]})).unwrap();
+    input.push(0);
+    serde_json::to_writer(&mut input, &data).unwrap();
+    guest(font, &input, &["--stack"]) == [1]
+}
+
+fn guest(font: &[u8], input: &[u8], args: &[&str]) -> Vec<u8> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut child = Command::new("python3").current_dir(root)
         .arg("crates/inuit-abi/tests/guest/qemu/graphemes.py")
-        .arg(env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into())).arg(fs::canonicalize(font).unwrap())
+        .arg(env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into())).arg(font.len().to_string())
         .args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(font).unwrap();
+    stdin.write_all(input).unwrap();
+    drop(stdin);
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
     output.stdout
