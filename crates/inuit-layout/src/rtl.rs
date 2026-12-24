@@ -138,7 +138,7 @@ fn trailing_field_marks_require_an_ascii_base_and_a_known_accent() {
     let attached = "אa\u{200d}\u{200b}q\u{300}";
     let regular = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     assert!(field_run(attached, Some(&face)) == FieldRun::Controls);
-    assert!(field_run("אa\u{200d}\u{200b}q\u{5b0}", Some(&face)) == FieldRun::Unsupported);
+    assert!(field_run("אa\u{200d}\u{200b}q\u{5b0}", Some(&face)) == FieldRun::Controls);
     assert!(field_run(attached, Some(&regular)) == FieldRun::Controls);
     assert!(field_run(attached, None) == FieldRun::Controls);
     assert!(field_run("אf\u{200d}\u{200b}i\u{301}", Some(&face)) == FieldRun::Unsupported);

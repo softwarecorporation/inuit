@@ -398,6 +398,7 @@ fn terminal_variable_marks_keep_raster_columns_and_cluster_stops() {
         (instrument, "אt\u{200b}\u{200d}z\u{309}", 400, -4), (instrument, "אt\u{2060}\u{200e}z\u{309}", 400, 2),
         // Instrument lacks Ẽ and ǵ. Geist has ỷ even though plain shaping leaves it split.
         (instrument, "אa\u{200b}\u{200d}E\u{303}", 600, 2), (instrument, "אf\u{2060}\u{200e}g\u{301}", 600, 2),
+        (instrument, "אa\u{200b}\u{200d}q\u{5b0}", 600, -4), (geist, "אf\u{2060}\u{200e}a\u{5b8}", 600, 2),
         (geist, "אa\u{200b}\u{200d}y\u{309}", 600, 2)] {
         let face = Face::new(font, 0, 400).unwrap();
         let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();

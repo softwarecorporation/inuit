@@ -182,9 +182,11 @@ the field can use an intact composition outside the plain repertoire
 (Geist's `ỷ`) or attach the mark when the composition is missing
 (Instrument Sans's `E` plus tilde). Both keep one source cell. Uncomposed
 attachments cannot join a preceding letter across the controls, as in
-FreeSerif's `fj` ligature. Variable fonts need a Latin combining mark and
-a fixed set of substitution and positioning lookups. The guest rounds
-the difference between varied anchors once. Inauguration places the mark
+FreeSerif's `fj` ligature. Variable fonts need a fixed set of substitution
+and positioning lookups. A mapped mark must be Latin. A missing Hebrew
+point uses the missing glyph's advance without adding a caret stop.
+The guest rounds the difference between varied anchors once.
+Inauguration places the mark
 from the pen after the base, subtracting the base advance in font units
 before scaling. Caret stops use the whole cluster advance.
 The last letter may itself be precomposed in Latin-1 or Extended-A if a

@@ -1069,7 +1069,7 @@ pub fn terminal_pair_supported(face: Option<&Face<'_>>, preceding: Option<char>,
         if pair.is_some() && !face.is_variable() { return false; }
         // Eligibility is checked before the style selects its axes. A
         // variation can move an anchor but must not change the lookup set.
-        if face.is_variable() && (!matches!(mark, '\u{300}'..='\u{36f}')
+        if face.is_variable() && ((!matches!(mark, '\u{300}'..='\u{36f}') && face.glyph(mark) != 0)
             || face.kerning.gpos.as_ref().is_none_or(|t| t.variations.is_some())
             || face.face.tables().gsub.as_ref().is_some_and(|t| t.variations.is_some())) { return false; }
         return field_pair_supported(Some(face), base, mark)
