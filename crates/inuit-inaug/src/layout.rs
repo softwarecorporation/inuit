@@ -163,6 +163,8 @@ unsafe extern "C" {
     fn grid_rows(areas: *mut grid_cells::Area, count: usize, left: isize) -> usize;
     #[link_name = "inuit-layout-grid-sparse"]
     fn grid_sparse(areas: *mut grid_cells::Area, count: usize, left: isize, top: isize, right: isize, rows: isize) -> isize;
+    #[link_name = "inuit-layout-grid-single"]
+    safe fn grid_single(current: usize, weight: usize, request: usize) -> usize;
     #[link_name = "inuit-layout-grid-contribution"]
     safe fn grid_contribution(size: usize, gaps: usize, gap: usize, used: usize, fractions: usize, autos: usize) -> usize;
     #[link_name = "inuit-layout-grid-space"]
@@ -248,6 +250,20 @@ pub fn layout() -> Option<&'static Layout> {
 
 #[cfg(not(inauguration_layout))]
 pub fn layout() -> Option<&'static Layout> {
+    None
+}
+
+#[doc(hidden)]
+#[cfg(inauguration_layout)]
+pub fn grid_single_of(current: f32, weight: f32, request: f32) -> Option<f32> {
+    layout()?;
+    let bits = grid_single(current.to_bits() as usize, weight.to_bits() as usize, request.to_bits() as usize);
+    Some(f32::from_bits(bits as u32))
+}
+
+#[doc(hidden)]
+#[cfg(not(inauguration_layout))]
+pub fn grid_single_of(_: f32, _: f32, _: f32) -> Option<f32> {
     None
 }
 

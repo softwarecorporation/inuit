@@ -141,6 +141,13 @@ fn cases() -> Vec<u8> {
         }
         count += 1;
     });
+    grid_space::singles(|size, weight, request, expected| {
+        let bits = |n: f32| u64::from(n.to_bits());
+        for word in [26, 3, bits(size), bits(weight), bits(request), 1, bits(expected)] {
+            bytes.extend(word.to_le_bytes());
+        }
+        count += 1;
+    });
     grid_space::contributions(|values, fractions, autos, expected| {
         let bits = |n: f32| u64::from(n.to_bits());
         let tail = [fractions.into(), bits(autos as f32), 1, bits(expected)];

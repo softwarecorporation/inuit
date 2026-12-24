@@ -1,3 +1,20 @@
+// Current size, track weight, child request and resulting size.
+pub fn singles(mut check: impl FnMut(f32, f32, f32, f32)) {
+    check(8., 0., 12., 8.);
+    check(8., -1., 5., 8.);
+    check(8., 0.5, 5., 8.);
+    // Adding the rounded shortfall ends one float below the request.
+    check(0.3, -1., 1.4, f32::from_bits(1.4f32.to_bits() - 1));
+    check(0.3, 2., 1.4, 1.4);
+    check(0., f32::MAX, f32::MAX, f32::MAX);
+    check(0., f32::from_bits(1), f32::from_bits(1), f32::from_bits(1));
+    for weight in [-1., 1.] {
+        check(1., weight, f32::NAN, 1.);
+        check(1., weight, f32::INFINITY, f32::INFINITY);
+        check(f32::INFINITY, weight, f32::INFINITY, f32::INFINITY);
+    }
+}
+
 // Child size, gap count, gap length and occupied length in the span.
 pub fn contributions(mut check: impl FnMut([f32; 4], bool, usize, f32)) {
     let span = [42.5, 3., 1.25, 8.75];

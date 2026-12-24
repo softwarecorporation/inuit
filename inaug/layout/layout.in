@@ -340,6 +340,18 @@ fn inuit-layout-row-shift(caret: Int, anchor: Int, start: Int, end: Int, line: I
   return overflow.max(0.0).min(active).to_bits();
 }
 
+// A child on one track has no internal gap. A fraction gets the whole
+// request. An auto track adds the shortfall, rounding both operations.
+fn inuit-layout-grid-single(current: Int, weight: Int, request: Int) -> Int {
+  let size = f32_from_bits(current);
+  let wanted = f32_from_bits(request);
+  if wanted > size {
+    if f32_from_bits(weight) > 0.0 { return request; }
+    if f32_from_bits(weight) < 0.0 { return (size + (wanted - size)).to_bits(); }
+  }
+  return current;
+}
+
 // A spanning child grows fractional tracks first. Without fractions,
 // return the increase for each automatic track instead.
 fn inuit-layout-grid-contribution(size: Int, gaps: Int, gap: Int, used: Int, fractions: Int, autos: Int) -> Int {

@@ -1251,6 +1251,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*grid_flow)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-flow");
     Word (*grid_rows)(int32_t *, Word, int64_t) = load(object, "inuit-layout-grid-rows");
     int64_t (*grid_sparse)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t) = load(object, "inuit-layout-grid-sparse");
+    Word (*grid_single)(Word, Word, Word) = load(object, "inuit-layout-grid-single");
     Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
     Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
     Style *gap_points = load(object, "inuit-style-gap-points");
@@ -1262,7 +1263,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 25 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 26 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 26 && words != 3) fail("expected three single track arguments");
         if (helper == 25 && words != 6) fail("expected six grid contribution arguments");
         if (helper == 24 && words != 5) fail("expected five line end arguments");
         if (helper == 23 && words != 1) fail("expected one text length");
@@ -1399,6 +1401,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         case 25:
             if (results != 1) fail("expected one grid contribution");
             got[0] = grid_contribution(in[0], in[1], in[2], in[3], in[4], in[5]);
+            break;
+        case 26:
+            if (results != 1) fail("expected one track size");
+            got[0] = grid_single(in[0], in[1], in[2]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

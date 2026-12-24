@@ -393,6 +393,12 @@ impl<'a> Tracks<'a> {
     fn contribute(&mut self, lines: Lines, size: f32) {
         let range = self.range(lines);
         let Some(items) = self.items.get_mut(range) else { return };
+        if let [track] = items && self.gap.is_finite()
+            && let Some(next) = inuit_inaug::grid_single_of(track.size, track.weight, size)
+        {
+            track.size = next;
+            return;
+        }
         let (mut weight, mut autos, mut used) = (0f64, 0usize, 0f32);
         for t in items.iter() {
             if t.weight > 0. {
@@ -737,6 +743,16 @@ fn uniform_flow_matches_the_occupancy_pass() {
             }
         }
     }
+}
+
+#[test]
+fn grid_single_track() {
+    space_cases::singles(|size, weight, request, expected| {
+        let mut items = [Track { size, weight }];
+        let mut tracks = Tracks { items: &mut items, start: -1, gap: 3.5 };
+        tracks.contribute(Lines { start: -1, span: 1 }, request);
+        assert_eq!(items[0].size.to_bits(), expected.to_bits(), "{size}, {weight}, {request}");
+    });
 }
 
 #[test]

@@ -1769,7 +1769,12 @@ with an automatic column. A word holds the blocked columns until a reservation
 starts or ends. Only a failed search from the left edge can skip all rows up
 to that change. Rust handles other shapes and smaller grids.
 
-For each child, `inuit-layout-grid-contribution` subtracts the gaps and
+For a child on one track with a finite gap, `inuit-layout-grid-single`
+returns the new size directly. A pixel track stays fixed, a fraction keeps
+the larger size and an automatic track adds the rounded shortfall. That last
+addition can round differently from taking the larger size.
+
+For other spans, `inuit-layout-grid-contribution` subtracts the gaps and
 the space already occupied in its span. Fractional tracks claim the remainder
 as a group. Rust splits it by weight in `f64` to keep large weights in range.
 Without fractions, Inauguration returns the increase per automatic track.
@@ -1800,6 +1805,7 @@ Rust and the guest repeats the [same cases](../../crates/inuit-layout/tests/comm
 | `inuit-layout-grid-flow` | cell count, common span, explicit column and row counts | Cells per row and final column and row counts, or zero without writing on overflow. |
 | `inuit-layout-grid-rows` | mutable area table, cell count, leftmost column | Writes only automatic column starts on definite rows. Returns 1 on success, 2 for Rust fallback without writing, or 0 for invalid spans, a reserved left edge or overflow. Only placement overflow can follow partial writes. |
 | `inuit-layout-grid-sparse` | mutable area table, count, left, top, right, explicit rows | Writes automatic starts and returns the bottom line, −2 for fallback without writes or −1 for invalid bounds or overflow. |
+| `inuit-layout-grid-single` | current size, track weight and child size | Updated size of one track. |
 | `inuit-layout-grid-contribution` | child size, gap count and length, occupied length, fraction flag and auto count | Total length for fractions or increase per auto track. |
 | `inuit-layout-grid-space` | rigid and automatic lengths, fraction weight and unit, auto count, fixed size, limit, inner minimum and wrap | Spare length, optional shrink ratio and extra per auto track. Absent lengths use `2^32`. |
 | `inuit-layout-clipped` | a clip, which may be absent, and the rectangle of a node | The part of the clip inside the rectangle, or an empty one at the corner of the clip. |
