@@ -478,6 +478,40 @@ impl<'a> Face<'a> {
         adjustment as f32 * self.per_unit
     }
 
+    // Without GPOS, HarfRust centers ordinary above/below accents on the
+    // advance and stacks marks of the same combining class in font units.
+    #[inline(never)]
+    fn fallback_mark(&self, span: Option<&Inline<'_>>, base: Placed, mark: &mut Placed, ch: char, px: f32,
+                     stack: Option<(bool, i32)>) -> Option<(bool, i32)> {
+        let above = match ch {
+            '\u{300}'..='\u{314}' | '\u{33d}'..='\u{344}' | '\u{346}' | '\u{34a}'..='\u{34c}'
+            | '\u{350}'..='\u{352}' | '\u{357}' | '\u{35b}' | '\u{363}'..='\u{36f}' => true,
+            '\u{316}'..='\u{319}' | '\u{31c}'..='\u{320}' | '\u{323}'..='\u{326}' | '\u{329}'..='\u{333}'
+            | '\u{339}'..='\u{33c}' | '\u{347}'..='\u{349}' | '\u{34d}'..='\u{34e}' | '\u{353}'..='\u{356}' | '\u{359}'..='\u{35a}' => false,
+            _ => return None,
+        };
+        let mut reader = self.face.clone();
+        if let Some(s) = span {
+            let _ = reader.set_variation(WEIGHT, f32::from(s.font_weight));
+            Self::set_axes(&mut reader, self.axes, s.axes);
+        }
+        let advance = i32::from(reader.glyph_hor_advance(GlyphId(base.glyph))?);
+        let bounds = reader.glyph_bounding_box(GlyphId(mark.glyph))?;
+        let x = (advance - (i32::from(bounds.x_max) - i32::from(bounds.x_min))) / 2 - i32::from(bounds.x_min);
+        let edge = if let Some((_, edge)) = stack.filter(|&(up, _)| up == above) { edge } else {
+            let b = reader.glyph_bounding_box(GlyphId(base.glyph))?;
+            i32::from(if above { b.y_max } else { b.y_min })
+        };
+        let gap = i32::from(reader.units_per_em()) / 16;
+        let y = if above {
+            let shift = edge + gap - i32::from(bounds.y_min);
+            shift - shift.min(0) / 2
+        } else { (edge - gap - i32::from(bounds.y_max)).min(0) };
+        mark.x = base.x + x as f32 * self.per_unit * px;
+        mark.baseline = base.baseline - y as f32 * self.per_unit * px;
+        Some((above, y + i32::from(if above { bounds.y_max } else { bounds.y_min })))
+    }
+
     #[inline(never)]
     fn varied_mark(&self, span: &Inline<'_>, parent: Placed, mark: u16, px: f32, stacked: bool) -> Option<(u16, (f32, f32))> {
         let mut reader = self.face.clone();
@@ -1348,6 +1382,7 @@ fn plain_spans<'a>(
     let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.glyphs))?;
     let mut base: Option<Placed> = None;
     let mut mark: Option<Placed> = None;
+    let mut stack = None;
     let mut run = None;
     let kept = &shaped.as_slice()[..visible];
     // A wrapped pair no longer kerns across the break. Measure the last
@@ -1392,9 +1427,15 @@ fn plain_spans<'a>(
         if item.advance == 0. && item.glyph != 0
             && let Some(source) = core::iter::once(face).chain(fallbacks).nth(usize::from(item.fallback))
         {
-            // Replay source offsets only as far as the last variable mark.
+            // HarfRust accepts the ten-byte GPOS header even if a lookup
+            // is unreadable. Only a missing header enables fallback placement.
+            let fallback = source.kerning.gpos.is_none() && source.face.raw_face()
+                .table(ttf_parser::Tag::from_bytes(b"GPOS")).is_none_or(|data| data.len() < 10);
+            let offset = if advances.is_empty() && !fallback { None } else {
+                sources.find(|&(index, _)| index == i).map(|(_, item)| item)
+            };
             let span = if advances.is_empty() { None } else {
-                sources.find(|&(index, _)| index == i).and_then(|(_, (start, ..))| {
+                offset.and_then(|(start, ..)| {
                     let base = inuit_core::edit::grapheme_boundary(text, start);
                     spans.get(spans.partition_point(|s| s.end <= base)).filter(|s| source.overrides(s))
                 })
@@ -1410,6 +1451,8 @@ fn plain_spans<'a>(
             }).max_by_key(|&(index, _)| index);
             if let Some((_, origin)) = origin {
                 (placed.x, placed.baseline) = origin;
+            } else if fallback && let Some(parent) = base && let Some((_, _, ch, _)) = offset {
+                stack = source.fallback_mark(span, parent, &mut placed, ch, px, mark.and(stack));
             }
             mark = Some(placed);
         } else if item.glyph != 0 {

@@ -1623,7 +1623,11 @@ with sorted keys and a new `id` for each change.
   same face kern. For a variable font the guest applies each span's weight,
   width, slant, optical size and italic coordinates to advances, pair kerning
   and outlines. Explicit pairs and class pairs read their GPOS deltas from
-  the GDEF variation store. Overriding one or more coordinates
+  the GDEF variation store. Without a readable ten-byte GPOS header, the
+  guest centres ordinary above and below accents on the base advance and
+  stacks successive accents on the same side in font units. A missing
+  lookup inside a readable table does not trigger this fallback.
+  Overriding one or more coordinates
   costs four scratch bytes per source scalar for the unkerned advance at
   a wrap or ellipsis. [Instrument Sans tests](../../crates/inuit-abi/tests/rtl_marks.rs#L63)
   compare the resulting widths and pixels with the shaped host. The variable form

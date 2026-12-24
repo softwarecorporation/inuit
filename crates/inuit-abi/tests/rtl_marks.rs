@@ -163,6 +163,19 @@ fn kerning_across_attached_marks_stays_in_the_base_span() {
 }
 
 #[test]
+fn accents_without_a_positioning_header_stack_on_the_base() {
+    let mut font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec();
+    let count = u16::from_be_bytes([font[4], font[5]]);
+    let record = font[12..].chunks_exact(16).take(usize::from(count)).position(|r| &r[..4] == b"GPOS").unwrap();
+    let length = 12 + record * 16 + 12;
+    // A readable header with missing lookups must not enable fallback placement.
+    for bytes in [10u32, 8, 0] {
+        font[length..length + 4].copy_from_slice(&bytes.to_be_bytes());
+        check_font(font.clone(), &["x\u{301}B", "אx\u{301}\u{302}B", "q\u{323}B"], 16, 22, 0, Some((96, 0)), Runs::default());
+    }
+}
+
+#[test]
 fn missing_dot_below_moves_and_wraps_with_the_linked_base() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     assert_eq!(Face::new(font, 0, 400).unwrap().glyph('\u{323}'), 0);

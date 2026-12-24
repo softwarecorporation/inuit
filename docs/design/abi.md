@@ -595,7 +595,10 @@ shares a frame with stack and wrapping-row layout. Text layout uses a separate
 frame only at a text or input leaf. With `Test` as the text leaf, the cold
 call touched 58,752 bytes. A cold call with 22 nested one-column grids touched
 58,608 bytes with a fraction track and 58,752 with an auto track, leaving
-6,784 bytes of headroom in the latter case.
+6,784 bytes of headroom in the latter case. At the same depth, placing an
+acute and a circumflex on `x` in Geist without a GPOS table touched 60,600
+bytes cold and 15,552 warm. Without sharing the placement frame, the cold
+call needed 67,000 bytes and exceeded the 64 KiB stack.
 These are observed writes with the input, working memory and cache outside
 the stack, not upper bounds for other screens or builds.
 
