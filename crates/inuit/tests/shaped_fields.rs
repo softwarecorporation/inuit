@@ -52,6 +52,27 @@ fn three_literal_dots_are_selectable_but_three_fallback_dots_are_not() {
 }
 
 #[test]
+fn hebrew_rows_keep_visual_order_without_an_ellipsis_glyph() {
+    let font = subset::ascii(include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf"));
+    let face = inuit_text::Face::new(&font, 0, 400).unwrap();
+    let mut host = Host::new(font.clone(), 0).unwrap();
+    let data = json!({"s":"שמייםארוכים","inuit":{"fields":{"#0":{"caret":4,"anchor":2}}}}).to_string();
+    for width in [25, 48, 120] {
+        let ir = json!({"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+            "style":{"width":width,"height":72,"fontSize":20,"fontWeight":600,"fontWidth":83,
+                "padding":0,"lineHeight":24,"letterSpacing":2,"lineClamp":2}}]}).to_string();
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), width as f32, 72., 1.).unwrap();
+        let mut bytes = [0; 32768];
+        let plain = inuit_layout::layout(&frame.screen, width as f32, 72., &mut inuit_text::SingleFace(&face),
+            &mut inuit_core::scratch::Scratch::new(&mut bytes)).unwrap();
+        let (guest, host) = (plain.nodes[1], frame.layout.nodes[1]);
+        assert_eq!(guest.cells(), host.cells());
+        assert_eq!(guest.text.unwrap().glyphs, host.text.unwrap().glyphs);
+        assert_eq!(guest.caret, host.caret);
+    }
+}
+
+#[test]
 fn a_full_row_keeps_its_caret_without_rewrapping_the_text() {
     let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let mut host = Host::new(font.to_vec(), 0).unwrap();

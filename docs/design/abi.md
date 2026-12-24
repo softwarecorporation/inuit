@@ -526,7 +526,7 @@ wide and narrow fields. The same command boots cold renders of two links
 under 21 parents, a clamped Hebrew field under 21 and a mixed-direction
 field under 22. An unmapped page below the 64 KiB render stack traps
 overflow. The Hebrew test removes the ellipsis from a variable font to
-exercise three-dot fallback after the Hebrew layout function returns.
+exercise the three-dot fallback in a right-to-left row.
 The mixed-direction field identifies `ffi`
 and `ffl` by looking up the font's `ff` substitution without laying out a
 second run. Set `INUIT_RTL_FONT` to DejaVu Sans if it is not

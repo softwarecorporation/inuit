@@ -168,12 +168,13 @@ Plain text without a span still gives a missing nonspacing mark zero advance.
 
 For a multiline input containing only Hebrew letters in one face, the guest
 reverses each measured row independently and aligns its right edge to the
-widest row. A single-glyph ellipsis appears on the left without adding an
-insertion point. When only that marker fits on the first and last allowed
+widest row. An ellipsis appears on the left without adding an insertion
+point, even when the font [draws three periods](../../crates/inuit/tests/shaped_fields.rs).
+When only that marker fits on the first and last allowed
 row, the guest skips a second pass over the hidden letters. A [1,024-letter
 field](../../crates/inuit-layout/tests/audit_space_wrap.rs) fits in 32 KiB of
-layout scratch. Mixed scripts and three-dot fallback markers use the ordinary
-multiline path.
+layout scratch. Mixed scripts and fonts missing both the ellipsis and
+the period use the ordinary multiline path.
 
 When a [one-line clamp leaves only an ellipsis](../../crates/inuit/tests/shaped_fields.rs),
 the host keeps the shaper's empty cell list. The marker represents no source
