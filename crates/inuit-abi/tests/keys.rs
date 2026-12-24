@@ -270,6 +270,34 @@ fn multiline_keys_use_rows_from_the_guest_screen() {
 }
 
 #[test]
+fn vertical_arrows_keep_an_overwide_letter_with_its_accent() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"notes","multiline":true,
+        "style":{"fontSize":20,"width":11,"height":100,"padding":0}}]}"#;
+    let text = "q\u{301}x";
+    let data = br#"{"notes":"q\u0301x"}"#;
+    let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let mut scratch = vec![0; 256 * 1024];
+    let screen = RenderRequest {
+        view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: data.as_ptr(), context_len: data.len() as u32,
+        width: 11., height: 100., scale: 1., font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+        scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32, pixels: std::ptr::null_mut(), stride: 0,
+    };
+    for (usage, from, to) in [(81, 0, 3), (82, 3, 0)] {
+        let mut output = [0; 4];
+        let e = MultilineKeyRequest { screen: &screen, key: KeyRequest {
+            version: 2, size: size_of::<MultilineKeyRequest>() as u32, focused: 1,
+            text: text.as_ptr(), text_len: text.len() as u32, caret: from, anchor: from,
+            out: output.as_mut_ptr(), out_len: 4, ..event(usage, None, 0)
+        }};
+        let mut report = MaybeUninit::uninit();
+        // SAFETY: pass the complete v2 request with disjoint buffers.
+        assert_eq!(unsafe { inuit_key((&raw const e).cast(), report.as_mut_ptr()) }, OK);
+        let r = unsafe { report.assume_init() };
+        assert_eq!((r.caret, r.anchor), (to, to));
+    }
+}
+
+#[test]
 fn secure_rows_move_by_bullets_but_report_source_bytes() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"notes","multiline":true,"secure":true,"style":{"width":2,"height":100}}]}"#;
     let data = r#"{"notes":"😀ab"}"#;

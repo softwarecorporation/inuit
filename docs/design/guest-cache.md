@@ -109,6 +109,9 @@ In mixed Hebrew fields, a single mark on a Latin letter travels with that
 letter. When the font supplies glyph classes but lacks the mark, its missing
 glyph adds width to the same cell without adding a caret stop. A Hebrew
 point after a Latin letter follows that letter's direction.
+Plain fields keep a letter and its combining marks on one row even when
+the letter alone exceeds the available width. [Vertical arrow tests](../../crates/inuit-abi/tests/keys.rs)
+check movement across that break with no tracking or inline spans.
 A wrapped line ends at the last glyph's own advance,
 without the kerning adjustment for its former neighbour on the next line.
 

@@ -1451,8 +1451,8 @@ fn plain_run<'a>(
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, plain_slots(face, text))?;
-    let check_boundaries = (!spans.is_empty() || spacing != 0.)
-        && !text.is_ascii() && !Levels::simple_label(text);
+    // Wrapping needs cluster boundaries even without tracking or spans.
+    let check_boundaries = !text.is_ascii() && !Levels::simple_label(text);
     let mut join = true;
     let mut runs = spans.iter().peekable();
     let mut boundary = true;
