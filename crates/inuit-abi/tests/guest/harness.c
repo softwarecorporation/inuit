@@ -130,7 +130,7 @@ typedef uint8_t *ScratchAlloc(Word *, Word, Word, Word *);
 typedef size_t KeyName(size_t, uint8_t *, size_t);
 typedef size_t ParseStep(Bytes, size_t, size_t *, size_t *);
 typedef size_t IsPath(Bytes, size_t);
-typedef size_t Replacement(Bytes, size_t, Bytes, size_t);
+typedef size_t BindingCompare(Bytes, size_t, Bytes, size_t);
 typedef size_t AddressDecimal(size_t *, size_t, size_t *);
 typedef size_t AddressConcat(size_t *, const size_t *, size_t, size_t *);
 typedef size_t AddressItem(size_t *, const uint8_t *, size_t, size_t, size_t *);
@@ -545,7 +545,7 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
     printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, BINDING, differed);
     // Run the linked comparison after moving the image. Both tails contain
     // embedded zeros, and the first differing byte can have either sign.
-    Replacement *replacement = (Replacement *)load(object, "inuit-binding-replacement");
+    BindingCompare *replacement = (BindingCompare *)load(object, "inuit-binding-replacement");
     uint8_t suffix[257] = {'"'}, data[260] = {'c', 'a', 't', '"'};
     for (size_t len = 1; len <= sizeof suffix; ++len) {
         if (replacement(suffix, len, data, len + 3) != 3) fail("equal binding suffix");
@@ -557,6 +557,16 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
         suffix[len - 1] ^= 0x80;
     }
     printf("%u binding suffix comparisons matched.\n", (unsigned)(3 * sizeof suffix));
+    BindingCompare *prefix = (BindingCompare *)load(object, "inuit-binding-prefix");
+    uint8_t old[1025] = {0}, changed[1026] = {0};
+    for (size_t i = 0; i < sizeof old; ++i) {
+        changed[i + 1] = 1;
+        if (prefix(old, sizeof old, changed + 1, sizeof old) != i) fail("wrong binding offset");
+        if (prefix(old, i, changed + 1, sizeof old) != i) fail("short old binding");
+        if (prefix(old, sizeof old, changed + 1, i) != i) fail("short new binding");
+        changed[i + 1] = 0;
+    }
+    printf("%u binding prefix comparisons matched.\n", (unsigned)(3 * sizeof old));
     return differed ? 1 : 0;
 }
 

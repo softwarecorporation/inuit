@@ -218,6 +218,10 @@ fn inuit-binding-parse-step(text: Int, len: Int, name-len: Int, position: Int) -
 // The host and guest keep different node tables but compare the same bytes.
 fn inuit-binding-prefix(old: Int, before: Int, data: Int, after: Int) -> Int {
   let diff = 0;
+  while before - diff >= 512 && after - diff >= 512 {
+    if (memcmp(old + diff, data + diff, 512) & 0xffffffff) != 0 { break; }
+    diff = diff + 512;
+  }
   // Skip matching words, then find the exact byte in the first mismatch.
   while before - diff >= 8 && after - diff >= 8 {
     if load64(old + diff) != load64(data + diff) { break; }

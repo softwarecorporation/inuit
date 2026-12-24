@@ -620,6 +620,19 @@ median 299 ns instead of 1,896 ns. The old tail started at 16 different byte
 alignments. This measures `inuit-binding-replacement` alone, excluding the
 prefix scan, layout and paint.
 
+For late edits the prefix scan skips equal 512-byte blocks with `memcmp`.
+The first unequal block still needs the word and byte scans because the C
+result gives no position. The guest checks every offset from 0 through 1,024
+with a changed byte and with each input cut short at that offset.
+
+On the M5 Pro, changing `hello world` to `Hello world` in row 279 of 320
+(counting from zero) took 2.43 µs of thread CPU time in `inuit-binding-rebind`,
+down from 6.20 µs with only the suffix change (`c9252332`). Row 0 stayed
+within noise at 0.69 versus 0.70 µs. These are medians of ten alternating
+runs of 2,000 calls per row. Each compact JSON row held its numeric `id`,
+`label` and `selected: false`, with one offset pair per label. Each call
+had to accept the replacement. No rendering ran inside the timer.
+
 For the three kinds of address, `inuit-binding-parse-step` writes
 the length of the name through `name-len`: the name starts at the first byte of
 the step and is empty for a position on its own. For a name with a position, and
