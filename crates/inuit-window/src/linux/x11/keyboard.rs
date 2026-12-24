@@ -9,12 +9,13 @@ pub(super) struct Keyboard {
     xkb: Option<Map>,
     group: u32,
     pending: Pending,
+    consumed: [bool; 256],
     held: Vec<(u32, &'static str)>,
 }
 
 impl Keyboard {
     pub(super) fn new(keys: [u8; 2]) -> Self {
-        Self { keys, symbols: [[0; 2]; 256], xkb: None, group: 0, pending: Pending::None, held: vec![] }
+        Self { keys, symbols: [[0; 2]; 256], xkb: None, group: 0, pending: Pending::None, consumed: [false; 256], held: vec![] }
     }
 
     pub(super) fn mapping(&mut self, input: &mut impl Read, columns: u8, count: u32) -> io::Result<()> {
@@ -48,6 +49,7 @@ impl Keyboard {
 
     pub(super) fn focus_out(&mut self, input: &mut Vec<Input>) {
         self.pending.reset();
+        self.consumed.fill(false);
         while let Some((_, modifier)) = self.held.pop() {
             self.held.retain(|&(_, name)| name != modifier);
             input.push(Input::Key(Key::Modifier { modifier, pressed: false }));
@@ -61,6 +63,11 @@ impl Keyboard {
             self.group = group;
         }
         let index = code as usize + 8;
+        // The server repeats presses. Match Wayland: a key that produced no
+        // input (Compose prefix or cancellation) stays silent until release.
+        if pressed && self.consumed[index] {
+            return;
+        }
         let sym = if let Some(map) = &self.xkb {
             map.symbol(index, group as usize, mods as u8)
         } else {
@@ -70,6 +77,7 @@ impl Keyboard {
         };
         let start = host.input.len();
         self.pending.key(host, code, pressed, mods, sym);
+        self.consumed[index] = pressed && host.input.len() == start;
         // Left and right keys share one logical modifier. Track only delivered
         // transitions, not the X11 mask, which includes toggles and AltGr.
         if let [Input::Key(Key::Modifier { modifier, .. })] = host.input[start..]

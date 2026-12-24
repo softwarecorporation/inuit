@@ -276,6 +276,26 @@ fn companion_pixels_and_input() {
     assert_eq!(received.recv_timeout(Duration::from_millis(350)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
     eprintln!("repeat q → w → W → w → quiet");
     if wayland {
+        run("swaymsg", &["input", "type:keyboard", "xkb_options", "compose:menu"]);
+    } else {
+        run("setxkbmap", &["-layout", "us", "-option", "compose:menu"]);
+    }
+    // Holding the first letter of Compose o e must not finish the pair
+    // with another o. The final e, in contrast, can repeat as plain text.
+    run("xdotool", &["key", "135", "keydown", "o", "sleep", "1.1", "keyup", "o", "keydown", "e"]);
+    assert_eq!(next(), letter("œ"));
+    assert_eq!(next(), letter("e"));
+    run("xdotool", &["keyup", "e", "key", "Shift_L"]);
+    until_shift(true, "e");
+    assert_eq!(next(), shift(false));
+    // Holding Backspace to cancel Compose must not start editing the field.
+    run("xdotool", &["key", "135", "o", "keydown", "BackSpace", "sleep", "1.1", "keyup", "BackSpace", "key", "e"]);
+    assert_eq!(next(), letter("e"));
+    // Releasing and pressing the same letter is not autorepeat.
+    run("xdotool", &["key", "135", "s", "s"]);
+    assert_eq!(next(), letter("ß"));
+    eprintln!("Compose: held o + held e → œ then e, held Backspace cancels, separate s taps → ß");
+    if wayland {
         let keyboard = |setting, value| {
             run("swaymsg", &["input", "type:keyboard", setting, value]);
         };

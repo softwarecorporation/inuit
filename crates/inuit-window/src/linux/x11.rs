@@ -201,9 +201,7 @@ impl Setup {
     fn open(&self, input: &mut impl Read, out: &mut impl Write, size: (u32, u32), title: &str) -> io::Result<(Close, Option<Xkb>)> {
         let dims = dimensions(size)?;
         // Only fixed-size replies before selecting window events.
-        let mut query = |opcode, arg, data: &[u8]| {
-            self.request(out, opcode, &[arg], data)?;
-            out.flush()?;
+        let mut response = || {
             loop {
                 let reply = packet(input)?;
                 if reply[0] == 1 && word(&reply, 4) == 0 {
@@ -215,6 +213,11 @@ impl Setup {
                 }
             }
         };
+        let mut query = |opcode, arg, data: &[u8]| {
+            self.request(out, opcode, &[arg], data)?;
+            out.flush()?;
+            response()
+        };
         let mut atom = |name: &str| query(16, name.len() as u32, name.as_bytes()).map(|r| word(&r, 8));
         let window = self.window;
         let protocols = atom("WM_PROTOCOLS")?;
@@ -224,6 +227,13 @@ impl Setup {
         // XKB-aware clients receive the effective group in core key events.
         let extension = query(98, 9, b"XKEYBOARD")?;
         let xkb = if extension[8] != 0 && query(extension[9], 1, &[])?[1] != 0 {
+            // XkbPerClientFlags: ask for detectable repeat so only physical
+            // releases end a held Compose prefix. Older servers may decline.
+            let mut flags = [0; 28];
+            flags[..13].copy_from_slice(&[extension[9], 21, 7, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1]);
+            out.write_all(&flags)?;
+            out.flush()?;
+            response()?;
             // XkbUseExtension 1.0 replaces core map notifications. Select
             // NewKeyboardNotify and MapNotify on the core keyboard (0x100).
             out.write_all(&[extension[9], 1, 4, 0, 0, 1, 3, 0, 0, 0, 3, 0, 255, 0, 255, 0])?;

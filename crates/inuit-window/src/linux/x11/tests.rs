@@ -88,6 +88,35 @@ fn register_delete_and_titles_before_mapping_then_accept_only_our_close() {
 }
 
 #[test]
+fn rejecting_xkb_falls_back_to_core_but_declining_detectable_repeat_keeps_xkb() {
+    let server = setup(&mut &reply()[..], 0).unwrap();
+    for accepted in [false, true] {
+        let mut replies = [[0u8; 32]; 7];
+        for reply in &mut replies { reply[0] = 1; }
+        replies[4][8..11].copy_from_slice(&[1, 148, 93]); // QueryExtension
+        replies[5][1] = u8::from(accepted); // UseExtension
+        // PerClientFlags reports no detectable repeat. Leave the next packet
+        // unread if the server rejected the XKB version before that request.
+        let mut input = replies.as_flattened();
+        let mut wire = Vec::new();
+        let (_, xkb) = server.open(&mut input, &mut wire, (1, 1), "probe").unwrap();
+        let sent = requests(&wire);
+        let mapping = sent[sent.len() - 2];
+        if accepted {
+            assert!(input.is_empty());
+            assert_eq!(xkb, Some(Xkb { opcode: 148, event: 93 }));
+            assert_eq!(&sent[6][..4], &[148, 21, 7, 0]);
+            assert_eq!(&sent[7][..2], &[148, 1]); // SelectEvents
+            assert_eq!(&mapping[..2], &[148, 8]); // GetMap
+        } else {
+            assert_eq!(input.len(), 32);
+            assert_eq!(xkb, None);
+            assert_eq!(mapping[0], 101); // GetKeyboardMapping
+        }
+    }
+}
+
+#[test]
 fn put_image_preserves_each_pixel_across_partial_rows_and_full_row_bands() {
     let mut server = setup(&mut &reply()[..], 0).unwrap();
     let pixels: Vec<u8> = (0..60).collect();

@@ -119,6 +119,12 @@ X11 also releases held modifiers once on focus loss and ignores late drag
 and button-up events from the interrupted press. A temporary keyboard grab
 leaves the pointer press intact, unlike an actual change of focus.
 
+X11 requests detectable autorepeat from XKB. When supported, only a physical
+release ends a press. As on Wayland, holding a Compose prefix or the Backspace
+that cancels it produces no extra input. Holding the last `e` in Compose `o e`
+types `œ` once, then ordinary `e` characters. Servers without detectable repeat
+still send synthetic release/press pairs indistinguishable from separate taps.
+
 Wayland binds the first `wl_seat` up to version 5. If it disappears, the
 client cancels the press and repeat, releases held modifiers and binds the
 next advertised seat, even if the first sent no leave event. The
