@@ -6,6 +6,32 @@ from a session that controls the display selects KMS. A failed window connection
 never authorizes a modeset. No toolkit, display socket or device file belongs in
 the [shared renderer](architecture.md#one-interface-over-metal-vulkan-and-the-processor).
 
+## Desktop GLES
+
+On x86-64 GNU/Linux, build with the Inauguration compiler and Mesa runtime
+packages below. No EGL or GLES headers are required.
+
+```sh
+INUIT_GLES=1 cargo run -p inuit --bin inuit --features inuit-gpu/gles -- window \
+  examples/companion/CompanionScreen.inui --context examples/companion/context.json \
+  --font examples/fonts/Geist-Regular.ttf
+```
+
+The `gles` feature links EGL and GLES only when Inauguration builds the binding.
+With `INUIT_INAUGURATION=off` or no usable compiler, even `--all-features`
+keeps Vulkan and software without those links. Set `INUIT_INAUGURATION=required`
+to reject fallback. The build looks for `in` on `PATH`, then in `~/.cargo/bin`.
+Only `INUIT_GLES=1` selects the compiled bindings
+instead of probing Vulkan for a desktop window. One worker owns the process's
+surfaceless EGL display and retains its context and storage between frames.
+Use this mode only when no other library shares that display: `eglTerminate`
+affects all its contexts. A second concurrent Inuit window uses software.
+The [desktop renderer](../../crates/inuit-gpu/src/gles.rs) packs the same
+scene as Vulkan, dispatches GLES 3.1 compute and reads back BGRX for the
+ordinary Wayland or X11 buffers. A refused context, a packed frame above
+32 MiB or a dispatch failure selects software for that frame and the rest
+of the window session. Headless PNG output stays on the processor.
+
 ## Offline GLES check
 
 On x86-64 Linux, run `VK_DRIVER_FILES=/nonexistent sh scripts/inuit-gles-test.sh`
@@ -13,12 +39,13 @@ with the [Linux compiler pinned in CI](../../.github/workflows/ci.yml), cached
 Cargo dependencies and Mesa's surfaceless EGL and GLES 3.1 libraries. Linux
 CI runs this after the workspace tests, which populate the Cargo cache. On
 Ubuntu the runtime packages are `libegl1`, `libegl-mesa0`, `libgles2` and
-`libgl1-mesa-dri`. Only the test executable links EGL and GLES. It needs no
-display or Vulkan device.
+`libgl1-mesa-dri`. The check needs no display or Vulkan device. It also runs
+the production desktop entry against the shared screen fixtures, checks
+automatic selection without the opt-in and forces a GLES 3.0 refusal.
 
 The [test](../../crates/inuit-gpu/tests/gles/parity.rs) uses the Vulkan packer
 and changes the shader's version, precision declarations and descriptor syntax
-for GLES. [Inauguration](../../crates/inuit-gpu/tests/gles/retained.in) owns
+for GLES. [Inauguration](../../crates/inuit-gpu/src/gles.in) owns
 the context, uploads, compute passes and readback. Six frames compare 1,846
 pixels against software, including a changed mask and picture, a blur, and a
 retry after an invalid upload. The buffer grows from 1,156 to 6,220 bytes
@@ -159,7 +186,7 @@ compute queue on a device that does not report `VK_PHYSICAL_DEVICE_TYPE_CPU`.
 They skip CPU drivers such as Lavapipe even when one appears before a GPU.
 The host reads back tight BGRX rows. If no eligible queue exists or initialization
 or rendering fails, the host uses `inuit-soft` for that frame and the rest of
-the session. GLES remains test-only. Explicit `Renderer::new()` calls still
+the session. [Desktop GLES](#desktop-gles) is opt-in. Explicit `Renderer::new()` calls still
 accept CPU devices. To check both paths, set `VK_DRIVER_FILES` to the Lavapipe
 ICD JSON alone and run `cargo test -p inuit-gpu --features vulkan --lib
 cpu_vulkan_is_explicit_only -- --ignored`.

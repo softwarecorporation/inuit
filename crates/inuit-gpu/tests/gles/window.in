@@ -1,4 +1,4 @@
-// Appended to retained.in only for the private Xvfb probe.
+// Appended to gles.in only for the private Xvfb probe.
 extern c fn XOpenDisplay(name: Int) -> Int;
 extern c fn XDefaultRootWindow(x: Int) -> Int;
 extern c fn XCreateWindow(x: Int, parent: Int, left: Int, top: Int, width: Int, height: Int, border: Int, depth: Int, kind: Int, visual: Int, mask: Int, attrs: Int) -> Int;

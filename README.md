@@ -22,6 +22,7 @@ Click **Ridge map** to print a `choose:1` event in the terminal.
 
 On Linux, Wayland and X11 use [software drawing](docs/design/linux-display.md)
 when the only Vulkan compute device is a CPU driver such as Lavapipe.
+On x86-64 GNU/Linux you can [opt into GLES 3.1](docs/design/linux-display.md#desktop-gles).
 With XKB, X11 follows up to four keyboard layouts, including Shift and AltGr.
 
 ## Replay a tap without a window

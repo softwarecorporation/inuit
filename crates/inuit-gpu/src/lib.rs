@@ -16,7 +16,14 @@ pub mod metal;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use metal::Renderer;
 
-#[cfg(feature = "vulkan")]
+#[cfg(all(feature = "vulkan", not(inuit_gles)))]
+pub mod vulkan;
+
+#[cfg(inuit_gles)]
+#[path = "vulkan.rs"]
+mod compute;
+#[cfg(inuit_gles)]
+#[path = "gles.rs"]
 pub mod vulkan;
 
 #[cfg(all(feature = "vulkan", target_os = "android"))]

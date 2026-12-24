@@ -62,7 +62,7 @@ pub(crate) struct Frame {
     pub(crate) bytes: u64,
     // Paint: [0, first, stop, restored depth, eight begin offsets].
     // Filter: [1 (horizontal) or 2 (vertical), radius, left, top, right, bottom, ...].
-    passes: Vec<[u32; 12]>,
+    pub(crate) passes: Vec<[u32; 12]>,
 }
 
 pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Frame> {

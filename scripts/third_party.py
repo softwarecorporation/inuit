@@ -63,6 +63,12 @@ def main(metadata_path, output_path):
         "| --- | --- | --- | --- |",
     ]
     lines += [f"| `{name}` | {version} | {licence} | {via} |" for name, version, licence, via in rows]
+    lines += ["", "## Optional Linux graphics libraries", "",
+              "The [desktop GLES backend](docs/design/linux-display.md#desktop-gles) links",
+              "the system's `libEGL.so.1` and `libGLESv2.so.2`. The tested Debian packages",
+              "`libegl1` and `libgles2` use [libglvnd](https://gitlab.freedesktop.org/glvnd/libglvnd)",
+              "1.7.0 (MIT). The system supplies the vendor driver. Inuit bundles neither",
+              "the libraries nor the driver."]
     lines += ["", "## Outside the four named licences", ""]
     lines += [f"- `{name}` {version} declares `{licence}`. It reaches Inuit by this path: {path_to(name)}."
               for name, version, licence, _ in outside] or ["None."]

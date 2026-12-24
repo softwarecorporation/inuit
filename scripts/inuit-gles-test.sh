@@ -8,13 +8,14 @@ test "$(uname -sm)" = 'Linux x86_64' || { echo 'Requires x86_64 Linux' >&2; exit
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 gles=$PWD/crates/inuit-gpu/tests/gles
-source=$gles/retained.in
+source=$work/gles.in
+cp crates/inuit-gpu/src/gles.in "$source"
 mode=${1:-offscreen}
 case "$mode" in offscreen|window) ;; *) echo 'Expected offscreen or window' >&2; exit 2 ;; esac
 set --
 if [ "$mode" = window ]; then
+    cat "$source" "$gles/window.in" > "$work/window.in"
     source=$work/window.in
-    cat "$gles/retained.in" "$gles/window.in" > "$source"
     set -- --cfg inuit_gles_window -C link-arg=-l:libX11.so.6
 fi
 command in compile --target native --target-triple x86_64-unknown-linux-gnu \
@@ -47,3 +48,16 @@ run 3.0 refused_context
 run 3.1 missing_format
 cmp "$work/retained_parity" "$work/refused_context"
 cmp "$work/retained_parity" "$work/missing_format"
+
+# Exercise the normal desktop entry, without test-only objects or a Vulkan device.
+export VK_DRIVER_FILES=/nonexistent
+unset INUIT_GLES
+desktop() {
+    cargo test --offline --locked -j2 -p inuit-gpu --features gles --test parity -- --exact desktop_gles --ignored --nocapture > "$work/result"
+    cat "$work/result"
+    grep -Fx 'test desktop_gles ... ok' "$work/result" >/dev/null
+}
+desktop
+export INUIT_GLES=1
+MESA_GLES_VERSION_OVERRIDE=3.1 desktop
+MESA_GLES_VERSION_OVERRIDE=3.0 desktop

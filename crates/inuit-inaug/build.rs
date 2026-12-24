@@ -45,11 +45,11 @@
 //! name of the library. That object is put into an archive with a table of its
 //! symbols here, which is what a linker reads as a library.
 
+mod compiler;
 mod sources;
 use std::{
     collections::BTreeMap,
     env,
-    ffi::OsStr,
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
@@ -66,20 +66,10 @@ fn main() {
     for watched in [root.join("inaug"), crate_dir.join("src")] {
         println!("cargo::rerun-if-changed={}", watched.display());
     }
-    // The compiler is looked for on the PATH and in the folder of cargo, so a
-    // change to either can change what this script builds.
-    for name in ["INUIT_INAUGURATION", "PATH", "HOME", "USERPROFILE"] {
-        println!("cargo::rerun-if-env-changed={name}");
-    }
-    let mode = env::var("INUIT_INAUGURATION").unwrap_or_default();
-    let off = mode == "off";
     // Decimal limb arithmetic assumes a 64-bit word, and color.in still
     // needs a wide result to distinguish opaque white from the error -1.
     let wide = env::var("CARGO_CFG_TARGET_POINTER_WIDTH").as_deref() == Ok("64");
-    let compiler = if off || !wide { None } else { compiler() };
-    for path in watched(compiler.as_deref(), &candidates()) {
-        println!("cargo::rerun-if-changed={}", path.display());
-    }
+    let (mode, compiler) = compiler::discover(wide);
     bindings(&crate_dir, &out);
 
     let mut sources = sources::discover(&root);
@@ -106,7 +96,7 @@ fn main() {
         passed: Vec::new(),
         rust: None,
     };
-    if off {
+    if mode == "off" {
         built.rust = Some("INUIT_INAUGURATION is off".to_owned());
     } else if !wide {
         built.rust = Some("Inuit's Inauguration bindings require 64-bit target words".to_owned());
@@ -263,47 +253,6 @@ fn quoted(text: &str) -> String {
     }
     out.push('"');
     out
-}
-
-/// Every place Inauguration's compiler is looked for: `in` in each folder of
-/// the PATH, and in `~/.cargo/bin`. A place where nothing is there is kept.
-fn candidates() -> Vec<PathBuf> {
-    candidates_of(env::var_os("PATH").as_deref(), env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).as_deref())
-}
-
-/// The places of [`candidates`] for a PATH and a home folder.
-fn candidates_of(path: Option<&OsStr>, home: Option<&OsStr>) -> Vec<PathBuf> {
-    let name = format!("in{}", env::consts::EXE_SUFFIX);
-    let on_path = path.into_iter().flat_map(|path| env::split_paths(path)).map(|folder| folder.join(&name));
-    let cargo_bin = home.map(|home| PathBuf::from(home).join(".cargo/bin").join(&name));
-    on_path.chain(cargo_bin).collect()
-}
-
-/// The path of Inauguration's compiler, or `None`: the first place that has
-/// `in`, as [`candidates`] lists them.
-fn compiler() -> Option<PathBuf> {
-    candidates().into_iter().find(|file| file.is_file())
-}
-
-/// What the build watches for the compiler. When one was chosen, its file, so
-/// that a compiler put in its place is built again. When none was, every
-/// folder it was looked in that is there, so that a compiler installed into
-/// one of them afterwards is found at the next build although the PATH did not
-/// change. A file that is missing is never watched: cargo would run the build
-/// script again at every build.
-fn watched(chosen: Option<&Path>, candidates: &[PathBuf]) -> Vec<PathBuf> {
-    let Some(file) = chosen else {
-        let mut folders = Vec::new();
-        for candidate in candidates {
-            if let Some(folder) = candidate.parent().filter(|folder| folder.is_dir()) {
-                if !folders.iter().any(|kept: &PathBuf| kept == folder) {
-                    folders.push(folder.to_path_buf());
-                }
-            }
-        }
-        return folders;
-    };
-    vec![file.to_path_buf()]
 }
 
 /// What the compiler says of itself, as `in --version` gives it.
@@ -626,6 +575,8 @@ fn archive(library: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use compiler::{candidates_of, watched};
+    use std::ffi::OsStr;
 
     /// A small ELF object of 64 bits that defines `globals` and `locals`, each
     /// in the section `.text`, and leaves `outside` to another object.
@@ -808,7 +759,9 @@ mod tests {
         fs::write(&chosen, b"compiler").unwrap();
         let gone = folder.join("gone").join("in");
         assert!(!gone.parent().unwrap().exists());
-        assert_eq!(watched(Some(&chosen), &[chosen.clone(), gone.clone()]), [chosen.clone()]);
+        let earlier = folder.join("in");
+        assert_eq!(watched(Some(&chosen), &[earlier.clone(), chosen.clone()]), [folder.clone(), there.clone(), chosen.clone()]);
+        assert_eq!(watched(Some(&chosen), &[chosen.clone(), earlier]), [there.clone(), chosen.clone()]);
         assert_eq!(watched(None, &[chosen.clone(), gone.clone(), chosen.clone()]), [there.clone()]);
         assert!(watched(None, &[gone.clone()]).is_empty(), "a folder that is not there is not watched");
     }

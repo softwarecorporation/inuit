@@ -7,6 +7,7 @@ license.workspace = true
 
 [features]
 vulkan = ["dep:ash", "dep:naga"]
+gles = ["vulkan"]
 
 [build-dependencies]
 naga = { version = "24", optional = true, features = ["glsl-in", "spv-out"] }

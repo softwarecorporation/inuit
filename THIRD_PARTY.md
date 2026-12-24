@@ -129,6 +129,14 @@ whose licence is none of the four would be listed at the end.
 | `zune-core` | 0.5.5 | MIT OR Apache-2.0 OR Zlib | through zune-jpeg |
 | `zune-jpeg` | 0.5.17 | MIT OR Apache-2.0 OR Zlib | inuit-image |
 
+## Optional Linux graphics libraries
+
+The [desktop GLES backend](docs/design/linux-display.md#desktop-gles) links
+the system's `libEGL.so.1` and `libGLESv2.so.2`. The tested Debian packages
+`libegl1` and `libgles2` use [libglvnd](https://gitlab.freedesktop.org/glvnd/libglvnd)
+1.7.0 (MIT). The system supplies the vendor driver. Inuit bundles neither
+the libraries nor the driver.
+
 ## Outside the four named licences
 
 None.

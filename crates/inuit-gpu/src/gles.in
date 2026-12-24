@@ -1,4 +1,4 @@
-// Private x86_64 Linux probe. Pointers and sizes occupy one machine word.
+// x86_64 Linux. Pointers and sizes occupy one machine word.
 // EGLBoolean and GLenum results use the low 32 bits, GLboolean the low byte.
 extern c fn eglGetPlatformDisplay(platform: Int, native: Int, attrs: Int) -> Int;
 extern c fn eglInitialize(display: Int, major: Int, minor: Int) -> Int;
@@ -30,7 +30,6 @@ extern c fn glMemoryBarrier(bits: Int) -> void;
 extern c fn glMapBufferRange(target: Int, offset: Int, bytes: Int, flags: Int) -> Int;
 extern c fn glUnmapBuffer(target: Int) -> Int;
 extern c fn memcpy(dest: Int, source: Int, bytes: Int) -> Int;
-extern c fn puts(text: Int) -> Int;
 
 // The caller lends a zeroed word for each 32-bit GL output. The shader
 // pointer is the first word of the request, as glShaderSource expects.
@@ -38,8 +37,6 @@ fn prepare(request: Int, slot: Int) -> Int {
   let version = glGetString(0x1f02);
   let renderer = glGetString(0x1f01);
   if version == 0 || renderer == 0 { return 12; }
-  puts(version);
-  puts(renderer);
   let shader = glCreateShader(0x91b9) & 0xffffffff;
   glShaderSource(shader, 1, request, 0);
   glCompileShader(shader);
@@ -49,7 +46,6 @@ fn prepare(request: Int, slot: Int) -> Int {
     let log = request[2] + request[6];
     store8(log, 0);
     glGetShaderInfoLog(shader, request[7], 0, log);
-    puts(log);
     return 6;
   }
   let program = glCreateProgram() & 0xffffffff;

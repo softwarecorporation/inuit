@@ -1,4 +1,4 @@
-//! Run with `sh scripts/inuit-gles-test.sh`. Only the generated test binary links GLES.
+//! Run with `sh scripts/inuit-gles-test.sh` to inject errors below the desktop entry.
 use super::{Output, Source, pack, vk};
 use inuit_scene::{DrawRecord, op};
 use inuit_text::{MaskPage, RgbaPage};

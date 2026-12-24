@@ -134,13 +134,13 @@ same to `inauguration.json` in the folder of the build:
 
 - `INUIT_INAUGURATION` is `off`. A machine that has the compiler can so be
   shown to build as one that has it not. The compiler is then not looked for.
-- The compiler is not found. The message says how to install it. Every folder
-  of the PATH that is there is then watched, so a compiler installed into one
-  of them afterwards is found at the next build although the PATH did not
-  change. A place where nothing is there is not watched: cargo runs a build
-  script again at every build when it names a file that is missing, and that is
-  what happened while a folder of the PATH held no `in`. When a compiler is
-  found, its file alone is watched, so that one put in its place is built again.
+- The compiler is not found. The message says how to install it. The
+  [shared compiler search](../../crates/inuit-inaug/compiler.rs) watches
+  existing directories on `PATH` and `~/.cargo/bin` up to the first `in`,
+  plus that executable. Cargo can then notice an earlier installation or a
+  replaced symlink even when the new binary is older. Watching a missing
+  file would rerun the build script on every build. The optional Linux
+  [GLES binding](linux-display.md#desktop-gles) uses the same search.
 - The compiler has no static library for the target. With the releases `0.9.322`
   and `f771dbe2` it has one for `aarch64-apple-darwin` and for targets of ELF,
   such as `x86_64-unknown-none` and `x86_64-unknown-linux-gnu`, and for none of

@@ -339,7 +339,7 @@ allocator. They are the parts Space runs inside its guest.
 | `inuit-host` | [One C call](hosted.md) to draw a template or View IR into a PNG and an element tree in memory | No |
 | `inuit-image` | Reads PNG and JPEG pictures | With an allocator |
 | `inuit-abi` | Seven C functions to draw, export a scene, paint records, edit text, cache a frame, describe controls and find the next control | Yes |
-| `inuit-gpu` | Metal and optional offscreen Vulkan, both drawing the same records | No: the backends need a host driver |
+| `inuit-gpu` | Metal, Vulkan and opt-in desktop GLES draw the same records | No: the backends need a host driver |
 | `inuit-window` | An AppKit view that draws with Metal in a host panel or a window Inuit opens | No |
 | `inuit-ios` | A UIKit view that draws with Metal in a view of a program on iOS and Mac Catalyst, and a C interface to it | No |
 | `inuit-android` | A screen drawn with Vulkan onto the surface of an Android program, and a C interface to it that a Kotlin view calls | No |
@@ -1099,13 +1099,14 @@ The pass alone excludes copying the input. These are not guest timings.
 
 The first two lists did not change. Their paint differences are timing noise.
 
-The same list feeds three backends.
+The same list feeds four backends.
 
 | Backend | Where it runs | State |
 | --- | --- | --- |
 | The processor, `inuit-soft` | Everywhere, and alone in Space's guest | Built and tested |
 | Metal | macOS, iOS and Mac Catalyst | Built, shown in a window on macOS and in a view of a host app on Mac Catalyst |
 | Vulkan | Linux, Windows, Android and macOS through MoltenVK | Linux copies offscreen pixels to the window. Win32 and Android can present through a swapchain. Physical device trials remain open. |
+| [GLES 3.1](linux-display.md#desktop-gles) | x86-64 GNU/Linux, opt-in | Inauguration owns the EGL context and dispatches the compute shader with Vulkan's packed records. Mesa passed the software comparison. A physical GLES-only board remains untested. |
 
 [`vulkan::Renderer`](../../crates/inuit-gpu/src/vulkan.rs) calls Vulkan through
 `ash`. One compute invocation owns one pixel and walks the 64-byte records in
@@ -1147,8 +1148,8 @@ abstractions as possible. Inuit follows that rule in this order.
 - On macOS and iOS it calls Metal directly and presents through a Metal layer.
 - The window on macOS is made with AppKit directly. No window library sits
   between Inuit and the system.
-- On [Linux](linux-display.md), Wayland and X11 receive pixels from Vulkan
-  or the software painter. Direct DRM/KMS scanout remains separate work.
+- On [Linux](linux-display.md), Wayland and X11 receive pixels from Vulkan,
+  opt-in GLES or the software painter. Direct DRM/KMS scanout remains separate work.
 - On [Windows](windows-display.md), Win32 tries a Vulkan swapchain first,
   then offscreen Vulkan or software through a bitmap.
 - On Android it calls Vulkan directly. The same compute shader draws the

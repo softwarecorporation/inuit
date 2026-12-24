@@ -6,7 +6,7 @@
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 99 | 37 | 6 | 0 |
+| Inuit | 99 | 38 | 5 | 0 |
 | [Rune](../research/rune.md?plain=1#L1) | 42 | 61 | 5 | 34 |
 | [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 115 |
 | [GPUI](../research/gpui.md?plain=1#L3) | 33 | 55 | 9 | 45 |
@@ -116,7 +116,7 @@ cargo test --locked -p inuit-layout --test shrink -p inuit --test paths \
 
 The links on **S**, **P** and **M** open source or study passages. Read negative evidence against the closed lists of [scene operations](../../crates/inuit-scene/src/lib.rs#L39-L58), [node kinds](../../crates/inuit-core/src/tree.rs#L27-L49), [platform modules](../../crates/inuit-gpu/src/lib.rs#L13-L32) and [file inputs](../../crates/inuit/src/main.rs#L103-L113). The [earlier audit](audit-before-the-move.md?plain=1#L5) concerns faults within those operations. S does not promise a fault-free implementation.
 
-The [waveform](../../crates/inuit-abi/tests/guest/d14/probe.rs) uses [public registration](inauguration.md#custom-path-controls) for a measured path control with button semantics and host-independent replay ([D14](#D14)). The [GLES tests](linux-display.md#offline-gles-check) draw and present through EGL on Linux, but the production renderer cannot select GLES ([B4](#B4)).
+The [waveform](../../crates/inuit-abi/tests/guest/d14/probe.rs) uses [public registration](inauguration.md#custom-path-controls) for a measured path control with button semantics and host-independent replay ([D14](#D14)). [Desktop GLES](linux-display.md#desktop-gles) is opt-in on x86-64 GNU/Linux. The [Mesa tests](linux-display.md#offline-gles-check) do not establish support on a GLES-only board ([B4](#B4)).
 
 * [D7](#D7) covers both decoders: see also [Rune JPEG](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-image/src/decode/jpeg.rs#L197) and [GPUI default features](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/Cargo.toml#L23-L29). [D12](#D12) distinguishes inherited alpha from blending a flattened group once. Rune's shape canvas does not establish the full [D14](#D14) element contract.
 * [I8](#I8): GPUI's [example editor](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/input.rs#L70-L113) uses grapheme boundaries. Rune can backspace one combining mark while preserving emoji sequences. [N3](#N3): Rune passes both sample and target times; this alone cannot establish that motion advances to the target. [W12](#W12) credits the [feedback API](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-present/src/frame.rs#L127-L136), without claiming every platform confirms scanout.
@@ -482,7 +482,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="B1"></a>B1 · Metal | [S](../../crates/inuit-gpu/src/metal.rs#L199) | [S](../research/rune.md?plain=1#L64) | ? | [S](../research/gpui.md?plain=1#L101) | ? | [M](../research/fabric.md?plain=1#L24) | ? | [P](../research/vercel-native.md?plain=1#L64) | ? |
 | <a id="B2"></a>B2 · Vulkan drawing | [S](../../crates/inuit-gpu/src/vulkan.rs#L420) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-gpu/src/vulkan/pass_state.rs#L574-L600) | ? | [S](../research/gpui.md?plain=1#L106) | ? | [M](../research/fabric.md?plain=1#L24) | ? | ? | ? |
 | <a id="B3"></a>B3 · Direct3D | [M](../../crates/inuit-gpu/src/lib.rs#L13) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-gpu/src/dx12/command/pass.rs#L554-L583) | ? | [S](../research/gpui.md?plain=1#L107) | ? | ? | ? | ? | ? |
-| <a id="B4"></a>B4 · OpenGL or GLES | [M](../../crates/inuit-gpu/src/lib.rs#L13) | [M](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-gpu/src/lib.rs#L133-L152) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_renderer_wgpu/src/wgpu_context.rs#L484) | ? | [M](../research/fabric.md?plain=1#L24) | ? | ? | ? |
+| <a id="B4"></a>B4 · OpenGL or GLES | [P](../../crates/inuit-gpu/src/gles.rs) | [M](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-gpu/src/lib.rs#L133-L152) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_renderer_wgpu/src/wgpu_context.rs#L484) | ? | [M](../research/fabric.md?plain=1#L24) | ? | ? | ? |
 | <a id="B5"></a>B5 · Processor alone | [S](../../crates/inuit-soft/src/lib.rs#L149) | [S](../research/rune.md?plain=1#L64) | [P](../research/masonry.md?plain=1#L68) | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_renderer_wgpu/src/wgpu_context.rs#L629-L643) | ? | [M](../research/fabric.md?plain=1#L24) | [M](../research/halcyon.md?plain=1#L176) | [S](../research/vercel-native.md?plain=1#L64) | [M](../research/vercel-ui.md?plain=1#L10) |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
@@ -490,7 +490,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [B1](#B1) · Metal | [S](../../crates/inuit-gpu/src/metal.rs#L199) | ? | [S](../research/ghostty.md?plain=1#L85) | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
 | [B2](#B2) · Vulkan drawing | [S](../../crates/inuit-gpu/src/vulkan.rs#L420) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
 | [B3](#B3) · Direct3D | [M](../../crates/inuit-gpu/src/lib.rs#L13) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
-| [B4](#B4) · OpenGL or GLES | [M](../../crates/inuit-gpu/src/lib.rs#L13) | ? | [S](../research/ghostty.md?plain=1#L85) | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
+| [B4](#B4) · OpenGL or GLES | [P](../../crates/inuit-gpu/src/gles.rs) | ? | [S](../research/ghostty.md?plain=1#L85) | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L463) | ? |
 | [B5](#B5) · Processor alone | [S](../../crates/inuit-soft/src/lib.rs#L149) | [M](../research/clay.md?plain=1#L37) | [M](../research/ghostty.md?plain=1#L89) | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | [S](../research/supporting-crates-toolkits.md?plain=1#L389) | [M](../research/supporting-crates-toolkits.md?plain=1#L478) | ? |
 
 | Capability | Inuit | Skia | Impeller | Rive Renderer | WebRender | Vello compute | Vello strips | tiny-skia | Slug |
@@ -498,7 +498,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [B1](#B1) · Metal | [S](../../crates/inuit-gpu/src/metal.rs#L199) | [S](../research/skia.md?plain=1#L147) | [S](../research/impeller.md?plain=1#L87) | [S](../research/rive-renderer.md?plain=1#L109) | ? | ? | ? | [M](../research/supporting-crates-drawing.md?plain=1#L339) | [S](../research/slug.md?plain=1#L23) |
 | [B2](#B2) · Vulkan drawing | [S](../../crates/inuit-gpu/src/vulkan.rs#L420) | [S](../research/skia.md?plain=1#L147) | [S](../research/impeller.md?plain=1#L87) | [S](../research/rive-renderer.md?plain=1#L109) | ? | ? | ? | [M](../research/supporting-crates-drawing.md?plain=1#L339) | [S](../research/slug.md?plain=1#L23) |
 | [B3](#B3) · Direct3D | [M](../../crates/inuit-gpu/src/lib.rs#L13) | [S](../research/skia.md?plain=1#L147) | ? | [S](../research/rive-renderer.md?plain=1#L109) | ? | ? | ? | [M](../research/supporting-crates-drawing.md?plain=1#L339) | [S](../research/slug.md?plain=1#L23) |
-| [B4](#B4) · OpenGL or GLES | [M](../../crates/inuit-gpu/src/lib.rs#L13) | [S](../research/skia.md?plain=1#L147) | [S](../research/impeller.md?plain=1#L87) | [S](../research/rive-renderer.md?plain=1#L109) | [S](../research/supporting-crates-drawing.md?plain=1#L244) | ? | ? | [M](../research/supporting-crates-drawing.md?plain=1#L339) | [S](../research/slug.md?plain=1#L23) |
+| [B4](#B4) · OpenGL or GLES | [P](../../crates/inuit-gpu/src/gles.rs) | [S](../research/skia.md?plain=1#L147) | [S](../research/impeller.md?plain=1#L87) | [S](../research/rive-renderer.md?plain=1#L109) | [S](../research/supporting-crates-drawing.md?plain=1#L244) | ? | ? | [M](../research/supporting-crates-drawing.md?plain=1#L339) | [S](../research/slug.md?plain=1#L23) |
 | [B5](#B5) · Processor alone | [S](../../crates/inuit-soft/src/lib.rs#L149) | [S](../research/skia.md?plain=1#L211) | [M](../research/impeller.md?plain=1#L155) | [M](../research/rive-renderer.md?plain=1#L211) | [S](../research/supporting-crates-drawing.md?plain=1#L248) | ? | [S](../research/vello-sparse-strips.md?plain=1#L20) | [S](../research/supporting-crates-drawing.md?plain=1#L317) | [M](../research/slug.md?plain=1#L23) |
 
 | Capability | Inuit | wgpu | AccessKit | Taffy | Parley | Fontique | HarfBuzz | HarfRust |
@@ -506,21 +506,21 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [B1](#B1) · Metal | [S](../../crates/inuit-gpu/src/metal.rs#L199) | [S](../research/supporting-crates-drawing.md?plain=1#L22) | ? | ? | ? | ? | ? | ? |
 | [B2](#B2) · Vulkan drawing | [S](../../crates/inuit-gpu/src/vulkan.rs#L420) | [S](../research/supporting-crates-drawing.md?plain=1#L22) | ? | ? | ? | ? | ? | ? |
 | [B3](#B3) · Direct3D | [M](../../crates/inuit-gpu/src/lib.rs#L13) | [S](../research/supporting-crates-drawing.md?plain=1#L22) | ? | ? | ? | ? | ? | ? |
-| [B4](#B4) · OpenGL or GLES | [M](../../crates/inuit-gpu/src/lib.rs#L13) | [S](../research/supporting-crates-drawing.md?plain=1#L22) | ? | ? | ? | ? | ? | ? |
+| [B4](#B4) · OpenGL or GLES | [P](../../crates/inuit-gpu/src/gles.rs) | [S](../research/supporting-crates-drawing.md?plain=1#L22) | ? | ? | ? | ? | ? | ? |
 | [B5](#B5) · Processor alone | [S](../../crates/inuit-soft/src/lib.rs#L149) | [M](../research/supporting-crates-drawing.md?plain=1#L31) | [M](../research/supporting-crates-drawing.md?plain=1#L391) | [M](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
 
 | Capability | Inuit | Core Animation | Scenic / Flatland | Chromium cc / Viz | Smithay | wlroots | DRM / KMS | Wayland |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [B1](#B1) · Metal | [S](../../crates/inuit-gpu/src/metal.rs#L199) | [P](../research/core-animation.md?plain=1#L107) | ? | ? | ? | ? | ? | ? |
 | [B2](#B2) · Vulkan drawing | [S](../../crates/inuit-gpu/src/vulkan.rs#L420) | ? | [S](../research/fuchsia-flatland.md?plain=1#L69) | ? | ? | ? | ? | ? |
-| [B4](#B4) · OpenGL or GLES | [M](../../crates/inuit-gpu/src/lib.rs#L13) | [S](../research/core-animation.md?plain=1#L163) | ? | [S](../research/chromium-viz.md?plain=1#L71) | [S](../research/linux-drm-compositors.md?plain=1#L49) | ? | ? | ? |
+| [B4](#B4) · OpenGL or GLES | [P](../../crates/inuit-gpu/src/gles.rs) | [S](../research/core-animation.md?plain=1#L163) | ? | [S](../research/chromium-viz.md?plain=1#L71) | [S](../research/linux-drm-compositors.md?plain=1#L49) | ? | ? | ? |
 | [B5](#B5) · Processor alone | [S](../../crates/inuit-soft/src/lib.rs#L149) | ? | ? | [S](../research/chromium-viz.md?plain=1#L104) | ? | ? | ? | ? |
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [B2](#B2) · Vulkan drawing | [S](../../crates/inuit-gpu/src/vulkan.rs#L420) | ? | [S](../research/android-graphics.md?plain=1#L55) | [S](../research/windows-graphics.md?plain=1#L37) | [S](../research/embedded-gpus.md?plain=1#L139) | ? | ? | ? |
 | [B3](#B3) · Direct3D | [M](../../crates/inuit-gpu/src/lib.rs#L13) | ? | ? | [S](../research/windows-graphics.md?plain=1#L86) | ? | ? | ? | ? |
-| [B4](#B4) · OpenGL or GLES | [M](../../crates/inuit-gpu/src/lib.rs#L13) | ? | ? | ? | [S](../research/embedded-gpus.md?plain=1#L75) | ? | ? | ? |
+| [B4](#B4) · OpenGL or GLES | [P](../../crates/inuit-gpu/src/gles.rs) | ? | ? | ? | [S](../research/embedded-gpus.md?plain=1#L75) | ? | ? | ? |
 | [B5](#B5) · Processor alone | [S](../../crates/inuit-soft/src/lib.rs#L149) | ? | [S](../research/android-graphics.md?plain=1#L116) | [S](../research/windows-graphics.md?plain=1#L81) | ? | ? | [S](../research/guest-memory.md?plain=1#L44) | ? |
 
 | Capability | Inuit | Crepuscularity | FemtoVG | SWGL | TextKit | Android TextLayout | Fantom | DirectComposition |
@@ -528,7 +528,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [B1](#B1) · Metal | [S](../../crates/inuit-gpu/src/metal.rs#L199) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | ? | ? | ? | ? | ? |
 | [B2](#B2) · Vulkan drawing | [S](../../crates/inuit-gpu/src/vulkan.rs#L420) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | ? | ? | ? | ? | ? |
 | [B3](#B3) · Direct3D | [M](../../crates/inuit-gpu/src/lib.rs#L13) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | ? | ? | ? | ? | ? |
-| [B4](#B4) · OpenGL or GLES | [M](../../crates/inuit-gpu/src/lib.rs#L13) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | [S](../research/webrender.md?plain=1#L195) | ? | ? | ? | ? |
+| [B4](#B4) · OpenGL or GLES | [P](../../crates/inuit-gpu/src/gles.rs) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L310) | [S](../research/webrender.md?plain=1#L195) | ? | ? | ? | ? |
 | [B5](#B5) · Processor alone | [S](../../crates/inuit-soft/src/lib.rs#L149) | ? | ? | [S](../research/webrender.md?plain=1#L195) | ? | ? | [S](../research/fabric.md?plain=1#L156) | ? |
 
 ## Format: Crepus tags and structure

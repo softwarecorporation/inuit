@@ -139,6 +139,40 @@ fn vulkan_parity() {
     screens(|source, w, h| renderer.render(source, w, h).unwrap());
 }
 
+#[cfg(all(feature = "gles", target_os = "linux", target_arch = "x86_64"))]
+#[test]
+#[ignore = "run with scripts/inuit-gles-test.sh"]
+fn desktop_gles() {
+    use inuit_gpu::Renderer;
+    use inuit_scene::DrawRecord;
+    assert!(cfg!(inuit_gles), "desktop GLES was requested but not built");
+    assert!(Renderer::new().is_err(), "the test must run without Vulkan");
+    if std::env::var_os("INUIT_GLES").is_none() {
+        assert!(Renderer::for_desktop().is_none());
+        return;
+    }
+    let mut renderer = Renderer::for_desktop().unwrap();
+    let rect = [0., 0., 17., 13.];
+    let records = [DrawRecord::fill(rect, rect, 0x284060ff)];
+    let source = Source { records: &records, masks: &[], pictures: &[], marks: &[] };
+    assert!(renderer.render(&source, 4096, 4096).is_err());
+    assert!(renderer.render(&source, 524281, 1).is_err());
+    let first = renderer.render(&source, 17, 13);
+    if std::env::var("MESA_GLES_VERSION_OVERRIDE").unwrap() == "3.0" {
+        assert_eq!(first.err().unwrap(), "GLES dispatch failed: 0x3009");
+        return;
+    }
+    let expected = [0x60, 0x40, 0x28, 255].repeat(17 * 13);
+    assert_eq!(first.unwrap().pixels, expected);
+    let mut second = Renderer::for_desktop().unwrap();
+    assert!(second.render(&source, 17, 13).is_err());
+    drop(second);
+    std::thread::scope(|scope| scope.spawn(move || {
+        screens(|source, w, h| renderer.render(source, w, h).unwrap());
+    }).join().unwrap());
+    assert_eq!(Renderer::for_desktop().unwrap().render(&source, 17, 13).unwrap().pixels, expected);
+}
+
 #[cfg(all(feature = "vulkan", not(inuit_gles_test)))]
 #[test]
 fn vulkan_blends_clipped_pages_over_a_border() {

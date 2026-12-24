@@ -1,5 +1,20 @@
+#[path = "../inuit-inaug/compiler.rs"]
+mod compiler;
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(inuit_gles_test)");
+    println!("cargo:rustc-check-cfg=cfg(inuit_gles)");
+    if cfg!(feature = "gles") && std::env::var("TARGET").unwrap() == "x86_64-unknown-linux-gnu" {
+        println!("cargo:rerun-if-changed=src/gles.in");
+        let (mode, compiler) = compiler::discover(true);
+        let result = compiler.ok_or("compiler not found").and_then(compile_gles);
+        if let Err(reason) = result {
+            assert!(mode != "required", "INUIT_INAUGURATION=required: GLES unavailable: {reason}");
+            if mode != "off" {
+                println!("cargo:warning=GLES unavailable: {reason}; keeping Vulkan and software");
+            }
+        }
+    }
     println!("cargo:rerun-if-changed=src/paint.comp");
     #[cfg(feature = "vulkan")]
     compile();
@@ -18,6 +33,34 @@ fn main() {
     if compile_metal(sdk) {
         println!("cargo:rustc-cfg=inuit_metallib");
     }
+}
+
+fn compile_gles(compiler: std::path::PathBuf) -> Result<(), &'static str> {
+    use std::{env, fs, path::PathBuf, process::Command};
+    // Never reuse the compiler cache or an object from a previous compiler.
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("gles");
+    if out.exists() {
+        fs::remove_dir_all(&out).unwrap();
+    }
+    fs::create_dir(&out).unwrap();
+    fs::copy("src/gles.in", out.join("gles.in")).unwrap();
+    if !Command::new(compiler)
+        .current_dir(&out)
+        .args(["compile", "--target", "native", "--target-triple", "x86_64-unknown-linux-gnu",
+            "--linkage", "static-lib", "--profile", "lean", "--path", "gles.in", "--out", "gles.o"])
+        .status().is_ok_and(|s| s.success()) || !out.join("gles.o").is_file() {
+        return Err("could not compile gles.in");
+    }
+    if !Command::new("ar").current_dir(&out).args(["crs", "libinuit_gles.a", "gles.o"])
+        .status().is_ok_and(|s| s.success()) {
+        return Err("could not archive gles.o");
+    }
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=inuit_gles");
+    println!("cargo:rustc-link-lib=dylib:+verbatim=libEGL.so.1");
+    println!("cargo:rustc-link-lib=dylib:+verbatim=libGLESv2.so.2");
+    println!("cargo:rustc-cfg=inuit_gles");
+    Ok(())
 }
 
 // The optional Metal toolchain need not be installed to build an Apple app.
