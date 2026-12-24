@@ -503,6 +503,11 @@ In a single-line guest field, a byte offset between `e` and a combining
 acute accent places the caret before `é`. A nonempty selection touching
 either part highlights the whole glyph. Composition underlines round each
 edge to the same pixel as the selection, even without a cell map.
+When a Latin letter carries several accents beside Hebrew text, the guest
+moves their ink together and keeps one caret stop for the cluster. A font
+can assign a full cell to a combining accent. For U+0300–036F the plain
+shaper gives marks identified by the font's GDEF table zero advance, as
+the [monospaced comparison](../../crates/inuit-abi/tests/rtl_marks.rs) checks.
 The [field tests](../../crates/inuit-abi/tests/field.rs)
 compare both fresh and cached pixels with the shaped host.
 Each frame still builds its own map for clicks and caret

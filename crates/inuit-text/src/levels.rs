@@ -40,7 +40,7 @@ impl<'a> Levels<'a> {
         hebrew && super::plain_chars(face, text, &[], false).all(|(_, _, c, _)| {
             if !matches!(c, '\u{300}'..='\u{36f}') { return true; }
             let id = face.glyph(c);
-            id != 0 && face.advance(id) == 0.
+            id != 0 && (face.advance(id) == 0. || face.is_mark(id))
         })
     }
 

@@ -137,6 +137,24 @@ fn missing_glyphs_keep_mixed_words_in_source_order_but_not_separate_runs() {
 }
 
 #[test]
+fn mixed_field_moves_the_whole_accent_cluster_past_missing_hebrew() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"letterSpacing":-1}}]}"#;
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut bytes = vec![0; 64 * 1024];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let data = r#"{"s":"אx\u0301\u0302"}"#;
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 96., 32., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    let [latin, hebrew] = field.cells() else { panic!("expected two graphemes") };
+    assert_eq!((latin.start, latin.end, latin.glyph_end, latin.span), (2, 7, 3, 0));
+    assert_eq!((hebrew.start, hebrew.end, hebrew.glyph_end, hebrew.span), (0, 2, 4, 0));
+    let [base, acute, circumflex, missing] = field.text.unwrap().glyphs else { panic!("lost attachment") };
+    assert_eq!((base.glyph, missing.glyph), (face.glyph('x'), 0));
+    assert_eq!((acute.glyph, circumflex.glyph), (face.glyph('\u{301}'), face.glyph('\u{302}')));
+    assert_eq!(base.x, 0.);
+}
+
+#[test]
 fn plain_selection_and_composition_fit_the_same_scratch_as_ink() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"width":280,"height":48}}]}"#;
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();

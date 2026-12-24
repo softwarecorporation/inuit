@@ -140,8 +140,9 @@ fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>
         let kern = if end < node.text.len() && space != 0 { face.kerning(glyph, space) * px } else { 0. };
         // Attached marks can move away from the pen. Leave them, missing
         // glyphs and controls to the shaper, as well as gaps within a cluster.
-        if glyph == 0 || advance + kern == 0. || (ch.is_control() && ch != '\t') { return None; }
-        if style.letter_spacing != 0. && end < at && inuit_core::edit::grapheme_boundary(prefix, end) != end { return None; }
+        if glyph == 0 || advance + kern == 0. || (ch.is_control() && ch != '\t')
+            || (matches!(ch, '\u{300}'..='\u{36f}') && face.is_mark(glyph)) { return None; }
+        if style.letter_spacing != 0. && end < at && !inuit_core::edit::is_grapheme_boundary(prefix, end) { return None; }
         x += if end < at { advance + kern } else { advance };
         if end < node.text.len() { x += style.letter_spacing; }
     }
@@ -164,8 +165,7 @@ fn triple_at<'a>(face: &'a inuit_text::Face<'_>, node: &'a Node<'_>) -> impl FnM
     }
 }
 
-// Keep a single stop at the base. Fields require full composition;
-// inline replay also moves any remaining marks with their base.
+// Keep a single stop at the base and move any remaining marks with it.
 fn replay_chars(text: &str) -> impl Iterator<Item = (usize, char)> + Clone + '_ {
     text.char_indices().filter(|&(_, c)| !matches!(c, '\u{300}'..='\u{36f}'))
 }
@@ -416,7 +416,8 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 while let Some((_, glyph)) = ink.next_if(|(i, _)| *i < cell.glyph_end) {
                     // An attachment's ink is not the next pen edge.
                     if attached && tight && !reverse {
-                        while let Some((_, mark)) = ink.next_if(|(i, g)| *i < cell.glyph_end && face.inline_advance(style, g.glyph) == 0.) {
+                        while let Some((_, mark)) = ink.next_if(|(i, g)| *i < cell.glyph_end
+                            && (face.inline_advance(style, g.glyph) == 0. || face.is_mark(g.glyph))) {
                             mark.x += shift;
                         }
                     }
@@ -522,6 +523,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut triple = triple_at(face, node);
     let mut left = 0.;
     while let Some((start, ch)) = chars.next() {
+        let first = laid.glyphs.len() - glyphs.len();
         let glyph = if matches!(ch, ' ' | '\t') { space } else {
             // A font can substitute f itself for a pair. Only GSUB replay
             // can recover the missing boundary in that case.
@@ -533,6 +535,9 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let pair = ch == 'f' && glyph != f && chars.next_if(|&(_, c)| matches!(c, 'f' | 'i' | 'l')).is_some();
         let letters = if pair && triple(start, glyph)? { chars.next(); 3 } else if pair { 2 } else { 1 };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
+        if !pair && ch.is_ascii_alphabetic() && end > start + 1 {
+            for _ in 0..inuit_text::attached_marks(face, &node.text[start..end]) { glyphs.next(); }
+        }
         let right = if chars.peek().is_some_and(|&(_, c)| !matches!(c, ' ' | '\t')) && let Some(next) = glyphs.peek() {
             next.x
         } else {
@@ -540,8 +545,10 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             if chars.peek().is_some() && glyph != 0 && space != 0 { advance += face.kerning(glyph, space) * px; }
             left + advance + if chars.peek().is_some() { style.letter_spacing } else { 0. }
         };
+        // Single-line plain fields have no inline spans. Until reorder writes
+        // visual cells, use that slot for the start of the logical ink range.
         let cell = Cell { start, end, top: 0., bottom: laid.height, left, right,
-            level: 0, span: 0, glyph_end: laid.glyphs.len() - glyphs.len() };
+            level: 0, span: if mixed { first } else { 0 }, glyph_end: laid.glyphs.len() - glyphs.len() };
         if pair {
             let edge = |i| left + (right - left) * i as f32 / letters as f32;
             for i in 0..letters {
@@ -643,6 +650,10 @@ pub fn field_hit(text: &str, cells: &[Cell], line: f32, x: f32, top: f32) -> usi
     let row = |y: f32| (y - top).abs().to_bits();
     let mut best = (row(bottom), column(end, text.len()));
     for cell in cells {
+        // Plain cells preserve each mark's byte offset. Its pen can coincide
+        // with the next letter, but it is not a separate insertion point.
+        if matches!(text.as_bytes().get(cell.start), Some(0xcc | 0xcd))
+            && !inuit_core::edit::is_grapheme_boundary(text, cell.start) { continue; }
         let pen = if cell.level % 2 == 0 { cell.left } else { cell.right };
         best = best.min((row(cell.top), column(pen, cell.start)));
     }
@@ -1448,7 +1459,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let single = single_line && node.inline.is_empty()
             && !node.text.is_ascii() && self.text.plain_face().is_some();
         let mixed = single && style.line_clamp == 0 && matches!(rtl::field_run(node.text, self.text.plain_face()),
-            rtl::FieldRun::Mixed | rtl::FieldRun::Composed);
+            rtl::FieldRun::Mixed | rtl::FieldRun::Composed | rtl::FieldRun::Attached);
         let plain_rtl = single && (rtl || mixed);
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
@@ -1512,8 +1523,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
                 }
             } else if mixed {
-                // A blank separates runs even when a glyph is missing. Within
-                // a word, keep the plain fallback's source order in that case.
+                // Preserve source order for missing mixed words without
+                // attachments. Attached words need visual grapheme stops.
                 if laid.glyphs.iter().any(|g| g.glyph == 0)
                     && node.text.split(' ').any(|word| rtl::field_run(word, Some(face)) == rtl::FieldRun::Mixed) {
                     &[]

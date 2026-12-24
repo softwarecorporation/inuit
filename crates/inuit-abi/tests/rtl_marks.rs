@@ -275,6 +275,29 @@ fn check_font(font: Vec<u8>, labels: &[&str], size: u8, height: u8, spacing: u8,
 }
 
 #[test]
+#[ignore = "requires DejaVu Sans Mono (INUIT_MONO_FONT)"]
+fn monospaced_marks_do_not_advance_links_or_field_stops() {
+    let path = std::env::var_os("INUIT_MONO_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf".into());
+    let font = std::fs::read(path).unwrap();
+    let face = Face::new(&font, 0, 400).unwrap();
+    assert!(face.advance(face.glyph('\u{301}')) > 0.);
+    let text = "x\u{301}fi";
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":20}}]}"#;
+    let values = serde_json::json!({"s":text}).to_string();
+    let mut bytes = vec![0; 64 * 1024];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, Some(values.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 256., 40., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    let host = layout_styled(&face, &[], text, &screen.nodes[1].style, 256., scratch).unwrap();
+    assert_eq!(field.text.unwrap().glyphs, host.glyphs);
+    for c in host.cells {
+        assert_eq!(inuit_layout::field_hit(text, field.cells(), 40., c.left, 0.), c.start);
+    }
+    check_font(font, &["אX\u{301}B", "x\u{301}\u{302}B", "אq\u{323}"], 16, 22, 0, Some((32, 1)),
+        Runs { gaps: Some((-4, -4)), ..Runs::default() });
+}
+
+#[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn plain_accents_follow_their_base_even_after_a_repeated_pair() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());

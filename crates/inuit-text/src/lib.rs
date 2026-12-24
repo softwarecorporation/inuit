@@ -407,6 +407,13 @@ impl<'a> Face<'a> {
         self.face.glyph_hor_advance(GlyphId(glyph)).map_or(0.0, |advance| f32::from(advance) * self.per_unit)
     }
 
+    // A monospaced face can give even combining marks a full cell in
+    // hmtx. Shaping zeros their advances, without changing raw metrics.
+    #[doc(hidden)]
+    pub fn is_mark(&self, glyph: u16) -> bool {
+        self.face.tables().gdef.and_then(|g| g.glyph_class(GlyphId(glyph))) == Some(ttf_parser::gdef::GlyphClass::Mark)
+    }
+
     // Keep the parser copy off the stack of ordinary labels. Only the
     // coordinates change; the parent's remembered pairs must stay untouched.
     #[inline(never)]
@@ -1002,7 +1009,7 @@ fn plain_run<'a>(
                 axes = span.axes;
             }
         }
-        boundary = !check_boundaries || inuit_core::edit::grapheme_boundary(text, end) == end;
+        boundary = !check_boundaries || inuit_core::edit::is_grapheme_boundary(text, end);
         if directional_control(ch) {
             latin_base = None;
             // An RTL mark splits the host's Latin shaping run without adding ink.
@@ -1054,7 +1061,8 @@ fn plain_run<'a>(
         static MARKS: &[u32] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
         let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1
             && (spans.is_empty() || !source.face.tables().gdef.is_some_and(|g| g.has_glyph_classes()));
-        let advance = if newline || control || missing_mark {
+        let advance = if newline || control || missing_mark
+            || (matches!(ch, '\u{300}'..='\u{36f}') && glyph != 0 && source.is_mark(glyph)) {
             0.0
         } else {
             let units = reader.as_deref().unwrap_or(&source.face).glyph_hor_advance(GlyphId(glyph)).unwrap_or_default();
@@ -1161,7 +1169,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         if plain_ink(ch) { glyph_end += 1; }
         // A style boundary inside a grapheme cannot move its marks to a different link.
         if !spans.is_empty() && matches!(ch, '\u{300}'..='\u{36f}')
-            && let Some(base) = cells.as_mut_slice().last_mut() && inuit_core::edit::grapheme_boundary(text, start) < start {
+            && let Some(base) = cells.as_mut_slice().last_mut() && !inuit_core::edit::is_grapheme_boundary(text, start) {
             base.end = end;
             base.glyph_end = glyph_end;
             base.right = right;
@@ -1288,6 +1296,7 @@ fn plain_spans<'a>(
     let clamp = Marker::for_clamp(clamp, face, px, spacing);
     let broken = break_lines(max_width, clamp, &mut shaped, &mut |i, item| {
         if item.fallback == 0 { unkerned(face, px, item, i, sizes, advances) }
+        else if item.advance == 0. { 0. }
         else { fallbacks[usize::from(item.fallback - 1)].advance(item.glyph) * px }
     });
     let Broken { mut widest, min_width, line, visible, suffix } = broken;

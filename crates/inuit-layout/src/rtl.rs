@@ -5,13 +5,14 @@ use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, 
 use inuit_text::{Cell, Face, Placed, TextLayout};
 
 #[derive(PartialEq, Eq)]
-pub(super) enum FieldRun { Simple, Mixed, Composed, Unsupported }
+pub(super) enum FieldRun { Simple, Mixed, Composed, Attached, Unsupported }
 
 // Layout and hit testing must agree on the alphabet handled by Levels.
 pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
     let (mut latin_or_separator, mut hebrew) = (false, false);
     let mut previous = ' ';
     let mut composed = false;
+    let mut attached = false;
     for ch in text.chars() {
         match ch {
             ' ' | '0'..='9' => (),
@@ -21,9 +22,14 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
             // Layout checks the actual font. Hit testing already has its cells.
             '\u{300}'..='\u{36f}' if previous.is_ascii_alphabetic()
                 && inuit_text::latin_pair(previous, ch).is_some_and(|c| face.is_none_or(|f| f.glyph(c) != 0)) => composed = true,
+            '\u{300}'..='\u{36f}' if previous.is_ascii_alphabetic() || matches!(previous, '\u{300}'..='\u{36f}') => attached = true,
             _ => return FieldRun::Unsupported,
         }
         previous = ch;
+    }
+    if attached {
+        return if hebrew && face.is_none_or(|f| Levels::marked_label(f, text)) { FieldRun::Attached }
+            else { FieldRun::Unsupported };
     }
     if latin_or_separator && hebrew { FieldRun::Mixed }
     else if composed { FieldRun::Composed }
@@ -64,13 +70,17 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
         let count = cluster.len();
         let width = c.right - c.left;
         if text[c.start] != b' ' {
-            let mut glyph = laid.glyphs[c.glyph_end - 1];
-            glyph.x = x;
-            if c.level == 1 && c.end < text.len() { glyph.x += node.style.letter_spacing; }
-            ink.push(scratch, glyph)?;
+            let source = &laid.glyphs[c.span..c.glyph_end];
+            let mut pen = x;
+            if c.level == 1 && c.end < text.len() { pen += node.style.letter_spacing; }
+            for mut glyph in source.iter().copied() {
+                glyph.x = pen + (glyph.x - source[0].x);
+                ink.push(scratch, glyph)?;
+            }
         }
         let mut left = x;
         for (i, cell) in cluster.iter_mut().enumerate() {
+            cell.span = 0;
             cell.glyph_end = ink.len();
             cell.left = left;
             left = if i + 1 == count { x + width } else { x + width * (i + 1) as f32 / count as f32 };

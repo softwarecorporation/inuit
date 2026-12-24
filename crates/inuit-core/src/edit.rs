@@ -55,6 +55,12 @@ pub fn scalar_offset(text: &str, units: usize) -> usize {
     text.len()
 }
 
+/// Test a stop without walking back through a stack of combining marks.
+#[doc(hidden)]
+pub fn is_grapheme_boundary(text: &str, at: usize) -> bool {
+    text.is_char_boundary(at) && GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0) == Ok(true)
+}
+
 /// The last extended grapheme boundary at or before the byte offset `at`.
 pub fn grapheme_boundary(text: &str, at: usize) -> usize {
     let at = boundary(text, at);
