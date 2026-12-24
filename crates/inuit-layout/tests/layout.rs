@@ -673,6 +673,30 @@ fn a_box_that_cuts_its_content_off_confines_what_is_inside() {
 }
 
 #[test]
+fn retained_measurements_leave_more_scratch_for_layout() {
+    use inuit_layout::{Memo, layout_cached};
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"row","children":[
+        {"kind":"text","content":"One"},{"kind":"text","content":"Two words"}]}]}"#;
+    let face = Face::new(include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf"), 0, 400).unwrap();
+    let mut bytes = vec![0; 128 * 1024];
+    let mut scratch = Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
+    let expected = layout(&screen, 88., 100., &mut SingleFace(&face), &mut scratch).unwrap();
+    let used = |count| {
+        let mut room = vec![0; 128 * 1024];
+        let mut scratch = Scratch::new(&mut room);
+        let mut memo = vec![Memo::default(); count];
+        let actual = layout_cached(&screen, 88., 100., &mut SingleFace(&face), &mut scratch, &mut memo, &[]).unwrap();
+        assert_eq!(actual, expected);
+        scratch.used()
+    };
+    let n = screen.nodes.len();
+    assert!(used(n) < used(n / 2));
+    assert!(used(n / 2) < used(0));
+    assert_eq!(used(n + 1), used(n));
+}
+
+#[test]
 fn clipped_rows_keep_their_geometry_and_warnings_across_fractional_scrolls() {
     use inuit_layout::{Memo, layout_cached, layout_cached_borrowed};
 

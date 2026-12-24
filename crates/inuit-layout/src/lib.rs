@@ -897,7 +897,7 @@ pub fn layout<'a>(
 #[derive(Clone, Default)]
 pub struct Memo {
     // Intrinsic size, remaining row, whole row and final cross-axis probe.
-    probes: [Option<Cached>; 4],
+    probes: [Option<Cached>; PROBES],
     placement: Option<(Constraint, Constraint, Option<Rect>)>,
     // Keep the operands of (parent + inset) + offset, not the difference
     // of rounded screen positions. Fractional scrolling must not drift.
@@ -980,9 +980,9 @@ fn layout_from<'a>(
         rect: Rect::ZERO, clip: None, scroll: 0.0, scroll_max: 0.0,
         text: None, plain_cells: &[], text_origin: (0.0, 0.0), caret: None,
     })?;
-    // A stack measures a child under one pair of constraints and then under
-    // another, so each node keeps the last sizes measured for it.
-    let cache = scratch.filled(count, [None; PROBES])?;
+    // A miss already updates the memo's probes. Only nodes without a memo
+    // need a separate table for this pass.
+    let cache = scratch.filled(count.saturating_sub(memo.len()), [None; PROBES])?;
     // The text of each node as it was last laid out in this pass, with the room
     // it was laid out for. Each stack around a text asks for it at its own
     // width and again at the room the stack has, so a node keeps its last rooms.
@@ -1371,6 +1371,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             .or_else(|| self.nodes.get(at)?.text.map(|t| t.min_width)).unwrap_or(0.0)
     }
 
+    fn probes(&mut self, at: usize) -> Option<&mut [Option<Cached>; PROBES]> {
+        let first = self.memo.len();
+        match self.memo.get_mut(at) {
+            Some(entry) => Some(&mut entry.probes),
+            None => self.cache.get_mut(at - first),
+        }
+    }
+
     /// Measures a node under constraints and remembers its size. The node is
     /// placed at the origin, and that placing is thrown away, with any warning
     /// it finds: the node is laid out again where it belongs.
@@ -1381,27 +1389,19 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         height: Constraint,
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
-        if let Some(cached) = self.cache.get(index as usize).and_then(|probes| probes.iter().flatten().find(|cached| cached.width == width && cached.height == height)) {
-            return Ok(cached.size);
-        }
         let at = index as usize;
-        if let Some(entry) = self.memo.get(at) {
-            if let Some(probe) = entry.probes.iter().flatten().find(|p| p.width == width && p.height == height) {
-                return Ok(probe.size);
-            }
+        if let Some(probes) = self.probes(at)
+            && let Some(probe) = probes.iter().flatten().find(|p| p.width == width && p.height == height)
+        {
+            return Ok(probe.size);
         }
         let measuring = core::mem::replace(&mut self.measuring, true);
         let size = self.place(index, width, height, 0.0, 0.0, None, scratch);
         self.measuring = measuring;
         let size = size?;
-        let probe = Some(Cached { width, height, size });
-        if let Some(probes) = self.cache.get_mut(at) {
+        if let Some(probes) = self.probes(at) {
             probes.rotate_right(1);
-            probes[0] = probe;
-        }
-        if let Some(entry) = self.memo.get_mut(at) {
-            entry.probes.rotate_right(1);
-            entry.probes[0] = probe;
+            probes[0] = Some(Cached { width, height, size });
         }
         Ok(size)
     }

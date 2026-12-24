@@ -455,8 +455,9 @@ does for one call.
 
 `inuit_layout::layout_cached` borrows a `Memo` per node. A stack can ask for
 an unchanged child's size under several constraints. The memo keeps the last
-four distinct probes and the longest word needed to decide row breaks. A miss
-computes the size again. Final placement also checks the origin and inherited
+four distinct probes and the longest word needed to decide row breaks. Each
+miss updates those same four slots during layout. Only nodes without a memo
+need a probe table in scratch. Final placement also checks the origin and inherited
 clip. When these match, the engine copies the subtree's layout and warnings
 in placement order. When a row moves, its text can still use the same glyphs
 at the same line width. Moving the caret keeps the field's measurements.
