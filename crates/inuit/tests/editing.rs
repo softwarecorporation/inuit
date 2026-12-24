@@ -91,6 +91,7 @@ fn binding_whitespace_does_not_redirect_an_edit() {
 fn enumerated_fields_write_the_value_but_never_the_index() {
     let mut host = host();
     for (list, value) in [("rows.enumerate()", "row.1"), ("rows.iter().enumerate().iter()", "row[1]"),
+                          ("rows.unwrap_or_default().iter().enumerate().unwrap_or_default()", "row.1"),
                           ("rows.enumerate() . enumerate()", "row[1].1"),
                           ("rows.enumerate().enumerate()", "row.01.001")] {
         let ir = json!({"version":7,"root":[{

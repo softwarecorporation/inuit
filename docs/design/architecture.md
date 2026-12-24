@@ -535,6 +535,9 @@ The reader ignores surrounding whitespace when it builds the write address,
 just as it does when reading the value. This applies to [nested loops](../../crates/inuit/tests/editing.rs)
 and their fields. Each trailing `iter()` preserves item positions, so
 `groups.iter() .iter()` still writes the second item to `groups[1]`.
+On an existing array `unwrap_or_default()` also preserves the model path.
+The field writes to that array, and a retained reader action follows the
+same keyed row after a reorder. Display keys still use the template spelling.
 Each `enumerate()` wraps a row in an index and its value. Inside a loop over
 `rows.iter().enumerate()`, `row.1.label` and `row[1].label` edit the original
 label. Neither `row.0` nor the pair has a write address. The reader stops at

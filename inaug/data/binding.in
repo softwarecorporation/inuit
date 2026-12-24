@@ -163,16 +163,22 @@ fn inuit-binding-list-source(text: Int, len: Int, iter: Int) -> Int {
   return end;
 }
 
-// Each enumerate() keeps the position but wraps the item in another pair.
-fn inuit-binding-loop(text: Int, len: Int, iter: Int, enumerate: Int, pairs: Int) -> Int {
+// On a resolved array unwrap_or_default() preserves every row. Only
+// enumerate() adds a pair around each item.
+fn inuit-binding-loop(text: Int, len: Int, iter: Int, enumerate: Int, unwrap: Int, pairs: Int) -> Int {
   let end = inuit-binding-list-source(text, len, iter);
   let depth = 0;
   while end >= 12 {
-    if (memcmp(text + end - 11, enumerate, 11) & 0xffffffff) != 0 { break; }
-    let dot = inuit_utf8_trim_end(text, end - 11);
+    let size = 11;
+    if (memcmp(text + end - 11, enumerate, 11) & 0xffffffff) != 0 {
+      if end < 20 { break; }
+      if (memcmp(text + end - 19, unwrap, 19) & 0xffffffff) != 0 { break; }
+      size = 19;
+    }
+    let dot = inuit_utf8_trim_end(text, end - size);
     if dot == 0 { break; }
     if load8(text + dot - 1) != 46 { break; }
-    depth = depth + 1;
+    if size == 11 { depth = depth + 1; }
     end = inuit-binding-list-source(text, inuit_utf8_trim_end(text, dot - 1), iter);
   }
   pairs[0] = depth;

@@ -2344,7 +2344,7 @@ fn list_source_through(mut source: &str) -> (&str, usize) {
     let mut pairs = 0;
     while let Some((rest, call)) = source.rsplit_once('.') {
         match call.trim_start() {
-            "iter()" => (),
+            "iter()" | "unwrap_or_default()" => (),
             "enumerate()" => pairs += 1,
             _ => break,
         }

@@ -22,7 +22,7 @@ pub type Parsing = unsafe extern "C" fn(
 /// The functions of `inaug/data/binding.in`, each with the C calling convention.
 pub struct Binding {
     values: unsafe extern "C" fn(*const u8, usize, usize) -> usize,
-    loop_source: unsafe extern "C" fn(*const u8, usize, *const u8, *const u8, *mut usize) -> usize,
+    loop_source: unsafe extern "C" fn(*const u8, usize, *const u8, *const u8, *const u8, *mut usize) -> usize,
     list_source: unsafe extern "C" fn(*const u8, usize, *const u8) -> usize,
     hole: unsafe extern "C" fn(*const u8, usize, *mut usize) -> usize,
     prefix: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
@@ -46,9 +46,10 @@ impl Binding {
     /// The position-preserving list expression and the number of index pairs around each item.
     pub fn loop_source<'a>(&self, text: &'a str) -> (&'a str, usize) {
         let mut pairs = 0;
-        // SAFETY: the scanner borrows the text, both method names and a writable word.
+        // SAFETY: the scanner borrows the text, three method names and a writable word.
         let end = unsafe {
-            (self.loop_source)(text.as_ptr(), text.len(), b"iter()".as_ptr(), b"enumerate()".as_ptr(), &mut pairs)
+            (self.loop_source)(text.as_ptr(), text.len(), b"iter()".as_ptr(), b"enumerate()".as_ptr(),
+                               b"unwrap_or_default()".as_ptr(), &mut pairs)
         };
         (&text[..end], pairs)
     }
@@ -119,7 +120,8 @@ pub fn binding() -> Option<&'static Binding> {
         #[link_name = "inuit-binding-values"]
         fn values(text: *const u8, len: usize, pairs: usize) -> usize;
         #[link_name = "inuit-binding-loop"]
-        fn loop_source(text: *const u8, len: usize, iter: *const u8, enumerate: *const u8, pairs: *mut usize) -> usize;
+        fn loop_source(text: *const u8, len: usize, iter: *const u8, enumerate: *const u8,
+                       unwrap: *const u8, pairs: *mut usize) -> usize;
         #[link_name = "inuit-binding-list-source"]
         fn list_source(text: *const u8, len: usize, iter: *const u8) -> usize;
         #[link_name = "inuit-binding-hole"]

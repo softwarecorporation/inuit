@@ -155,7 +155,7 @@ fn keyboard_focus_and_enter_follow_the_same_keyed_button() {
 fn a_reader_action_follows_the_original_item_through_enumeration() {
     use inuit_window::Frames;
     use std::{cell::RefCell, rc::Rc};
-    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows.iter().enumerate()","itemBody":[
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows.unwrap_or_default().iter().enumerate()","itemBody":[
         {"kind":"button","onClick":"open","label":"Open"}]}]}"#;
     let events = Rc::new(RefCell::new(Vec::new()));
     let log = events.clone();
@@ -167,7 +167,7 @@ fn a_reader_action_follows_the_original_item_through_enumeration() {
     app.handle().set_data(br#"{"rows":[{"id":9},{"id":7}]}"#).unwrap();
     app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
     assert_eq!(events.borrow().len(), 1);
-    assert_eq!(events.borrow()[0]["path"], "screen/rows.iter().enumerate()[1]");
+    assert_eq!(events.borrow()[0]["path"], "screen/rows.unwrap_or_default().iter().enumerate()[1]");
     press();
     app.handle().set_data(br#"{"rows":[{"id":9},{"id":11}]}"#).unwrap();
     app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
