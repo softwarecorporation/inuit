@@ -927,7 +927,8 @@ fn plain_run<'a>(
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
-    let check_boundaries = (!sizes.is_empty() || reader.is_some() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.)) && !text.is_ascii();
+    let check_boundaries = (!sizes.is_empty() || reader.is_some() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.))
+        && !text.is_ascii() && !Levels::simple_label(text);
     let mut join = true;
     let mut runs = spans.iter().peekable();
     let mut boundary = true;

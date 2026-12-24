@@ -13,6 +13,14 @@ pub struct Levels<'a> {
 }
 
 impl<'a> Levels<'a> {
+    // Mixed link replay assumes one grapheme per character. Keep combining
+    // marks and other cluster continuations on the full boundary path.
+    #[doc(hidden)]
+    pub fn simple_label(text: &str) -> bool {
+        text.chars().all(|c| c.is_ascii_alphanumeric()
+            || matches!(c, ' ' | '\t' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
+    }
+
     pub fn new(text: &'a str, base: bool) -> Self {
         Self { bytes: text.as_bytes(), base, strong: base, right: base,
             in_neutrals: false, symbols_end: 0, numeric_symbols: false }

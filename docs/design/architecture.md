@@ -1475,9 +1475,11 @@ with sorted keys and a new `id` for each change.
   renders `ffi` as `ff` followed by `i`. Instrument Sans joins all three
   letters despite having no `ff` pair. A span boundary or non-joiner prevents
   a substitution across it. Inline labels can mix unmarked Hebrew letters,
-  ASCII letters, digits, spaces and `, . + - $ % #` with or without ligatures.
-  A number after
-  Hebrew reads left to right inside the right-to-left group. A number after
+  Latin letters, digits, spaces, tabs and `, . + - $ % # ₪ € £ −` with or
+  without ligatures. Measurement and link replay share the same character
+  check. Each character in that set starts a grapheme, so measurement skips
+  repeated boundary checks. A combining mark restores full checks for the label.
+  A number after Hebrew reads left to right inside the right-to-left group. A number after
   Latin stays with the Latin run. The guest resolves these groups across link
   boundaries and places them separately on each line. In `אב 12 34`, the space
   between numbers follows the paragraph direction, so `34` appears to the
