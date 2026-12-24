@@ -175,6 +175,9 @@ just after Hebrew can carry one composed or supported attached mark.
 After a control, the final ASCII letter can carry a Hebrew point or a
 diacritic that canonically composes with at least one ASCII letter.
 The letter and mark need not compose: a grave accent can attach to `q`.
+If the font lacks a noncomposing mark in U+0300–U+033F, the missing
+glyph stays in the letter's cell. This stops before U+0340, which can
+normalize to a grave accent that the font does supply.
 With adjacent controls, only the final letter immediately after the pair
 can carry a mark. A mapped composition must stay intact or split back
 into exactly the original base and zero-advance mark. In a variable font,

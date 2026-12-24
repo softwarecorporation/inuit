@@ -123,16 +123,18 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
 pub(super) use inuit_text::Levels;
 
 #[test]
-fn trailing_field_marks_require_an_ascii_base_and_a_known_accent() {
+fn trailing_field_marks_keep_missing_accents_but_exclude_canonical_replacements() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let face = Face::new(font, 0, 400).unwrap();
     for reader in [Some(&face), None] {
-        for text in ["אa\u{200d}À\u{300}", "אa\u{200d}ב\u{5b0}", "אa\u{200d}q\u{305}",
-            "אf\u{301}\u{200d}\u{200b}i", "אa\u{200d}\u{200b}q\u{305}", "אa\u{200d}\u{200b}a\u{300}\u{301}",
+        for text in ["אa\u{200d}À\u{300}", "אa\u{200d}ב\u{5b0}", "אa\u{200d}q\u{340}",
+            "אf\u{301}\u{200d}\u{200b}i", "אa\u{200d}\u{200b}q\u{344}", "אa\u{200d}\u{200b}a\u{300}\u{301}",
             "אff\u{200b}\u{200e}i\u{301}", "אa\u{301}\u{200b}\u{200d}i\u{301}"] {
             assert!(field_run(text, reader) == FieldRun::Unsupported, "{text:?}");
         }
         assert!(field_run("אa\u{200d}q\u{300}", reader) == FieldRun::Controls);
+        assert!(field_run("אa\u{200d}q\u{305}", reader) == FieldRun::Controls);
+        assert!(field_run("אa\u{200d}\u{200b}q\u{305}", reader) == FieldRun::Controls);
         assert!(field_run("אa\u{200d}\u{200b}a\u{300}", reader) == FieldRun::Controls);
     }
     let attached = "אa\u{200d}\u{200b}q\u{300}";

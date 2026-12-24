@@ -1092,7 +1092,11 @@ pub fn field_pair_supported(face: Option<&Face<'_>>, base: char, mark: char) -> 
     if !base.is_ascii_alphabetic() { return false; }
     if matches!(mark, '\u{300}'..='\u{36f}') {
         // A known accent can also attach without composing (q + grave).
-        let Some(pairs) = latin_pairs(mark) else { return false };
+        let Some(pairs) = latin_pairs(mark) else {
+            // A missing mark needs no anchor. Stop before U+0340, whose
+            // canonical replacement may have ink even when it does not.
+            return mark <= '\u{33f}' && face.is_none_or(|f| f.glyph(mark) == 0);
+        };
         if let Some(face) = face
             && let Some(c) = pairs.split_once(base).and_then(|(_, tail)| tail.chars().next())
             && face.glyph(c) != 0 {
