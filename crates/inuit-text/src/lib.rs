@@ -1333,7 +1333,7 @@ fn plain_slots(face: &Face<'_>, text: &str) -> usize {
 
 // Match host composition without changing source byte ranges. Remaining
 // marks still go through GPOS, including mark-to-mark attachment.
-fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bool) -> impl Iterator<Item = (usize, usize, char, Option<u16>)> {
+fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bool) -> impl Iterator<Item = (usize, usize, char, Option<(u16, u8)>)> {
     let mut chars = text.char_indices();
     let mut deferred = None;
     let mut expanded = None;
@@ -1356,6 +1356,20 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
             deferred = Some(ch);
             return Some((start, chars.offset(), below, None));
         }
+        // A whole-run ligature cannot break at a joiner. With neighbouring
+        // glyphs, wrapping can change the substitution or its kerning.
+        if start == 0 && join_pairs && spans.is_empty() && matches!(ch, 'f' | 't')
+            && (chars.as_str().starts_with('\u{200d}') || chars.as_str().starts_with("f\u{200d}"))
+            && !text.ends_with('\u{200d}') {
+            let mut letters = chars.as_str().chars().filter(|&c| c != '\u{200d}');
+            if let Some(next) = letters.next() && let third = letters.next()
+                && third.is_none_or(|c| matches!(c, 'i' | 'j' | 'l')) && letters.next().is_none()
+                && let Some((glyph, len)) = ligature(ch, next, third)
+                && len == 2 + u8::from(third.is_some()) {
+                chars = "".char_indices();
+                return Some((start, text.len(), ch, Some((glyph, len))));
+            }
+        }
         if join_pairs && matches!(ch, 'f' | 't') && let Some(next) = chars.as_str().chars().next()
             && matches!((ch, next), ('f', 'f' | 'i' | 'l') | ('t', 't'))
             && spans.binary_search_by_key(&(start + 1), |span| span.end).is_err()
@@ -1367,7 +1381,7 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
             { Some(last) } else { None };
             if let Some((glyph, len)) = ligature(ch, next, third) {
                 chars.nth(usize::from(len - 2));
-                return Some((start, chars.offset(), ch, Some(glyph)));
+                return Some((start, chars.offset(), ch, Some((glyph, len))));
             }
         }
         if ch.is_ascii_alphabetic() && let Some(mark) = chars.as_str().chars().next() {
@@ -1533,7 +1547,7 @@ fn plain_run<'a>(
         let gap = ch == '\u{200b}' && spans.is_empty()
             && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch));
         let blank = joiner || gap;
-        let mut glyph = if newline || control { 0 } else if space || blank { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
+        let mut glyph = if newline || control { 0 } else if space || blank { space_glyph } else { pair.map_or_else(|| face.glyph(ch), |p| p.0) };
         if matches!(ch, 'i' | 'j') && glyph != 0
             && let Some(accent @ '\u{300}'..='\u{36f}') = text[end..].chars().next()
             && let next = face.glyph(accent) && next != 0
@@ -1679,7 +1693,7 @@ fn span_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_
         let mut visible = 0..pens.len();
         let count = plain_chars(face, text, spans, true)
             .take_while(|&(_, _, ch, _)| directional_control(ch) || visible.next().is_some())
-            .map(|(start, end, _, ligature)| if ligature.is_some() { end - start } else { 1 }).sum();
+            .map(|(_, _, _, ligature)| ligature.map_or(1, |(_, len)| usize::from(len))).sum();
         return replay_cells(face, text, spans, style, height, pens, count, marker, scratch);
     }
 
@@ -1781,11 +1795,14 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         let top = line as f32 * height;
         while spans.get(span).is_some_and(|s| s.end <= start) { span += 1; }
         let cell = Cell { start, end, top, bottom: top + height, left, right, level: 0, span, glyph_end };
-        if pair.is_some() {
+        if let Some((_, letters)) = pair {
             // The host divides the cluster, including its tracking gap, among its letters.
-            let edge = |i| left + (right - left) * (i - start) as f32 / (end - start) as f32;
-            for at in start..end {
-                cells.push(scratch, Cell { start: at, end: at + 1, left: edge(at), right: edge(at + 1), ..cell })?;
+            let edge = |i| left + (right - left) * i as f32 / letters as f32;
+            let mut at = start;
+            for i in 0..letters {
+                let next = end - text[at + 1..end].trim_start_matches('\u{200d}').len();
+                cells.push(scratch, Cell { start: at, end: next, left: edge(i), right: edge(i + 1), ..cell })?;
+                at = next;
             }
         } else {
             cells.push(scratch, cell)?;

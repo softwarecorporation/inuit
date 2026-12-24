@@ -127,7 +127,11 @@ In otherwise ASCII text, letters kern across one or more joiners. When the
 pair wraps, the joiners stay with the first letter at its restored pen.
 A single joiner shares that letter's caret interval. Nonletter neighbours
 or a ligature ending at the joiner exclude single joiners from this path.
-A ligature across the gap or a kerned pair with nonletters excludes any run.
+Kerned pairs with nonletters and ligatures across the gap skip blank replay.
+When the font joins the whole plain run into one Latin ligature, it wraps
+as one glyph. Each letter keeps a share of its advance and any following
+joiners belong to that letter's byte range. A partial substitution still
+uses the ordinary path because a break can change the neighbouring kern.
 
 In otherwise ASCII text, each [zero-width space](../../crates/inuit-text/src/tests.rs)
 keeps a blank glyph slot and a separate caret stop. Letters kern across it

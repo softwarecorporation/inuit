@@ -135,6 +135,27 @@ fn joiners_keep_one_stop_without_advancing_the_pen() {
 }
 
 #[test]
+fn a_ligature_across_joiners_wraps_as_one_glyph_with_a_stop_per_letter() {
+    let face = font();
+    let style = Style { font_size: 20., letter_spacing: 2., line_clamp: 2, ..Style::plain_text(1.) };
+    for (text, plain, stops) in [("f\u{200d}\u{200d}i", "fi", &[0, 7, 8][..]),
+                                 ("f\u{200d}f\u{200d}\u{200d}i", "ffi", &[0, 4, 11, 12][..])] {
+        let mut bytes = [0; 8192];
+        let mut scratch = Scratch::new(&mut bytes);
+        let expected = layout(&face, plain, 20., 1., &mut scratch).unwrap();
+        let actual = SingleFace(&face).measure_styled(text, &style, 1., &mut scratch).unwrap();
+        assert_eq!((actual.lines, actual.glyphs.len()), (1, 1));
+        assert_eq!(actual.glyphs[0].glyph, expected.glyphs[0].glyph);
+        let cells = plain_cells(&face, text, &style, 1., &mut scratch).unwrap();
+        assert_eq!(cells.len(), plain.len());
+        for (cell, range) in cells.iter().zip(stops.windows(2)) {
+            assert_eq!((cell.start, cell.end, cell.glyph_end), (range[0], range[1], 1));
+        }
+        assert_eq!(cells[0].right, expected.width / plain.len() as f32);
+    }
+}
+
+#[test]
 fn a_gap_between_unligated_letters_keeps_its_stop_without_forcing_a_wrap() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     let style = Style { font_size: 20., ..Style::plain_text(1.) };
