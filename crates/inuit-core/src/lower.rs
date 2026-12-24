@@ -1646,56 +1646,16 @@ impl<'a> Lower<'a, '_> {
         Ok(factor)
     }
 
-    // View IR retains directional utilities only in the ordered class list.
-    // A later uniform utility resets all four, regardless of JSON field order.
-    fn corners(&self, style: &mut Style, source: Json<'a>, at: u32) -> Result<bool, ReadError> {
-        let uniform = self.length(source.field("cornerRadius"), at)?;
-        let mut rounded = uniform.is_some();
-        if let Some(radius) = uniform {
-            style.corner_radius = radius;
-            style.corners = None;
-        }
-        for class in source.field("classes").map(Json::arr).unwrap_or(&[]) {
-            let Some((mask, points)) = class.str().and_then(rounding_through) else { continue };
-            let radius = self.pixels(points, at)?;
-            rounded = true;
-            if mask == 0b1111 {
-                style.corner_radius = radius;
-                style.corners = None;
-                continue;
-            }
-            let corners = style.corners.get_or_insert([style.corner_radius; 4]);
-            for (i, corner) in corners.iter_mut().enumerate() {
-                if mask & (1 << i) != 0 {
-                    *corner = radius;
-                }
+    // A uniform utility resets all four corners or sides, including earlier overrides.
+    fn apply_edges(uniform: &mut f32, edges: &mut Option<[f32; 4]>, mask: u8, value: f32) {
+        if mask == 0b1111 {
+            *uniform = value;
+            *edges = None;
+        } else {
+            for (i, edge) in edges.get_or_insert([*uniform; 4]).iter_mut().enumerate() {
+                if mask & (1 << i) != 0 { *edge = value; }
             }
         }
-        Ok(rounded)
-    }
-
-    // View IR retains a border on one side only in the ordered class list.
-    // A later uniform utility sets all four, regardless of JSON field order.
-    fn borders(&self, style: &mut Style, source: Json<'a>, at: u32) -> Result<(), ReadError> {
-        if let Some(width) = self.length(source.field("borderWidth"), at)? {
-            style.border_width = width;
-            style.border_sides = None;
-        }
-        for class in source.field("classes").map(Json::arr).unwrap_or(&[]) {
-            let Some((mask, points)) = class.str().and_then(border_through) else { continue };
-            let width = self.pixels(points, at)?;
-            if mask == 0b1111 {
-                style.border_width = width;
-                style.border_sides = None;
-                continue;
-            }
-            for (side, edge) in style.border_sides.get_or_insert([style.border_width; 4]).iter_mut().enumerate() {
-                if mask & (1 << side) != 0 {
-                    *edge = width;
-                }
-            }
-        }
-        Ok(())
     }
 
     /// The style of a node, in device pixels, with Inuit's defaults where the
@@ -1722,11 +1682,24 @@ impl<'a> Lower<'a, '_> {
         let mut rounded = false;
         let mut truncate = false;
         for source in sources.clone() {
-            rounded |= self.corners(&mut style, source, at)?;
-            self.borders(&mut style, source, at)?;
+            // View IR keeps directional utilities only in the ordered class list.
+            if let Some(radius) = self.length(source.field("cornerRadius"), at)? {
+                Self::apply_edges(&mut style.corner_radius, &mut style.corners, 15, radius);
+                rounded = true;
+            }
+            if let Some(width) = self.length(source.field("borderWidth"), at)? {
+                Self::apply_edges(&mut style.border_width, &mut style.border_sides, 15, width);
+            }
             let mut height = None;
             for class in source.field("classes").map(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str()) {
                 match class.as_bytes() {
+                    [b'r', b'o', ..] => if let Some((mask, points)) = rounding_through(class) {
+                        Self::apply_edges(&mut style.corner_radius, &mut style.corners, mask, self.pixels(points, at)?);
+                        rounded = true;
+                    },
+                    [b'b', b'o', ..] => if let Some((mask, points)) = border_through(class) {
+                        Self::apply_edges(&mut style.border_width, &mut style.border_sides, mask, self.pixels(points, at)?);
+                    },
                     [b'l', b'e', ..] => height = leading_through(class).or(height),
                     [b'l' | b't', ..] => match inuit_inaug::line_limit_of(class) {
                         Some(0) => truncate = true,
@@ -2709,6 +2682,19 @@ mod tests {
         for (node, expected) in screen.nodes[1..].iter().zip([3, 1, 4, 6]) {
             assert_eq!(node.style.line_clamp, expected);
         }
+    }
+
+    #[test]
+    fn interleaved_edges_reset_only_their_own_sides() {
+        let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"row","style":{
+            "classes":["rounded-tl-lg","border-y-4","line-clamp-2","rounded-sm","border-l-2",
+                       "rounded-br-[1e-1px]","border-x-","border-t-[2.5px]","rounded-trx-lg"],
+            "cornerRadius":7,"borderWidth":3}}]}"#;
+        let screen = read(ir, "{}", 2.);
+        let style = screen.nodes[1].style;
+        assert_eq!(style.corners, Some([4., 4., 0.2, 4.]));
+        assert_eq!(style.border_sides, Some([5., 2., 8., 2.]));
+        assert_eq!(style.line_clamp, 2);
     }
 
     #[test]

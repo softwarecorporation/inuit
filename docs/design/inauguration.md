@@ -1558,6 +1558,11 @@ produces the bits of a 64-bit float on the guest.
 | `inuit-style-border` | `out[0]` the sides as a bit each, and `out[1]` the 32 bits of the width. | The class is neither `border` nor one that begins with `border-`, or names a width that is not read. |
 | `inuit-style-rounding` | `out[0]` the corners as a bit each, and `out[1]` the 32 bits of the radius. | The class is neither `rounded` nor one that begins with `rounded-`, or names a size that is not read. |
 
+`Lower::style` reads corner, border and line utilities in one pass per style
+source. A uniform value resets only its own four sides or corners. The readers
+look for a separator only after a one-byte side or a two-byte corner, leaving
+dashes in decimal exponents to the number reader.
+
 Each takes the class as a pointer and a length, two words at `out` and `room`
 words at `work`, which the reader of decimals uses. It gives -2 less than the
 room needed when fewer than 40 words are lent. It allocates nothing and writes
