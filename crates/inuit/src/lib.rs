@@ -635,7 +635,26 @@ fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect) -> Rect {
             .unwrap_or(Rect::ZERO);
     }
     // Retain offscreen controls in reading order without a visible area.
-    inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect).unwrap_or(Rect::ZERO)
+    let Some(bounds) = inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect) else {
+        return Rect::ZERO;
+    };
+    // Projection preserves fractional edges when all four corners fit. The
+    // guest reader counts pixel centres even between a scroll's corner arcs.
+    let mut ancestors = std::iter::successors(Some(parent), |&i| {
+        let next = frame.screen.nodes[i].parent as usize;
+        (next != i).then_some(next)
+    });
+    if [bounds.x, bounds.y, bounds.w, bounds.h].iter().all(|v| v.fract() == 0.)
+        || !ancestors.any(|i| inuit_scene::clip_radii(&frame.screen.nodes[i]).is_some())
+        || inuit_scene::transformed(&frame.screen, index)
+    {
+        return bounds;
+    }
+    let edge = |v: f32| (v - 0.5).ceil().max(0.);
+    let (x, y) = (edge(bounds.x), edge(bounds.y));
+    let w = edge(bounds.right()).min(frame.layout.width.floor()) - x;
+    let h = edge(bounds.bottom()).min(frame.layout.height.floor()) - y;
+    if w > 0. && h > 0. { Rect::new(x, y, w, h) } else { Rect::ZERO }
 }
 
 fn local_caret(frame: &Frame<'_>, index: usize) -> Option<Rect> {

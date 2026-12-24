@@ -984,6 +984,8 @@ layout hit test knows only the rectangular bounds.
 
 Screen readers and the accessibility tree report only the part of a control
 inside the viewport, even without a transform or a clipping ancestor.
+Without transforms, a rounded ancestor makes both readers report whole
+pixels by centre, even between the corner arcs during a fractional scroll.
 The [host and guest test](../../crates/inuit-abi/tests/controls.rs) checks
 partial and fully hidden rows at three scales. A fully clipped row
 keeps its place in reading order with a zero rectangle. The element tree

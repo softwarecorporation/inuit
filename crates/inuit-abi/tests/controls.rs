@@ -225,6 +225,37 @@ fn an_excluded_corner_has_no_geometry_or_focus() {
 }
 
 #[test]
+fn fractional_scroll_between_the_arcs_still_uses_pixel_centres() {
+    let ir = r##"{"version":7,"root":[
+        {"kind":"scroll","axis":"column","style":{"id":"rows","width":40,"height":32,"cornerRadius":6},"children":[
+            {"kind":"stack","axis":"row","style":{"height":10}},
+            {"kind":"button","onClick":"open","style":{"width":24,"height":6,"padding":0,"overflowHidden":true,"cornerRadius":0,"backgroundColor":"#ff0000"}},
+            {"kind":"stack","axis":"row","style":{"height":30}}]}
+    ]}"##;
+    let data = br#"{"inuit":{"scroll":{"screen/rows":1.25}}}"#;
+    let mut scratch = vec![0; 128 * 1024];
+    let mut req = request(ir, &mut scratch);
+    req.scale = 1.;
+    req.context = data.as_ptr();
+    req.context_len = data.len() as u32;
+    let (_, [button]) = accessibility(&req);
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), data, req.width, req.height, req.scale).unwrap();
+    let pixels = inuit::software(&frame);
+    for y in 8..16 {
+        let at = (y * 320 + 10) * 4;
+        let tap = inuit::tap_line(&frame, 10.5, y as f32 + 0.5, serde_json::Value::Null);
+        assert_eq!(pixels[at + 2] > pixels[at + 1], (9..15).contains(&y), "row {y}");
+        assert_eq!(tap["event"] == "open", (9..15).contains(&y));
+    }
+    let r = button.base;
+    assert_eq!([r.x, r.y, r.w, r.h], [0., 9., 24., 6.]);
+    let tree = inuit::tree_json(&frame);
+    let open = tree["accessibility"].as_array().unwrap().iter().find(|c| c["path"] == "screen/rows/#1").unwrap();
+    assert_eq!(open["rect"], serde_json::json!([0., 9., 24., 6.]));
+}
+
+#[test]
 fn rounded_reader_rows_match_the_pixel_centres_inside_both_clips() {
     let ir = r#"{"version":7,"root":[
         {"kind":"stack","axis":"column","style":{"width":40,"height":40,"cornerRadius":20,"overflowHidden":true},"children":[
