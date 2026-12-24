@@ -537,6 +537,53 @@ fn wrapped_rows_keep_asymmetric_margins_when_aligning_each_line() {
 }
 
 #[test]
+fn wrapped_rows_fit_their_lines_inside_limits() {
+    for (limits, width, height) in [
+        (r#""maxWidth":110"#, 94., 45.),
+        (r#""minWidth":100,"maxWidth":110,"minHeight":50"#, 100., 50.),
+        (r#""maxWidth":94,"maxHeight":40"#, 94., 40.),
+        (r#""width":-1,"maxWidth":110,"height":-1"#, 110., 90.),
+    ] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"row","alignItems":"start","children":[
+          {{"kind":"stack","axis":"row","justifyContent":"end","style":{{"flexWrap":true,"padding":3,
+            "classes":["gap-x-2","gap-y-1"],{limits}}},"children":[
+            {{"kind":"stack","axis":"row","style":{{"width":20,"minWidth":40,"height":12,"marginLeft":2,"marginRight":4,"marginBottom":4}}}},
+            {{"kind":"stack","axis":"row","style":{{"width":60,"maxWidth":30,"height":10,"marginRight":4}}}},
+            {{"kind":"stack","axis":"row","style":{{"width":34,"height":14,"marginRight":2,"marginTop":5}}}}
+          ]}}
+        ]}}]}}"#);
+        let (_, layout) = laid(&ir, "{}", 130., 90.);
+        let rect = |i: usize| layout.nodes[i].rect;
+        // The first line takes 46 + 8 + 34. The two lines take 16 + 4 + 19.
+        assert_eq!((rect(2).w, rect(2).h), (width, height), "{limits}");
+        assert_eq!((rect(3).x, rect(3).w), (width - 89., 40.));
+        assert_eq!((rect(4).x, rect(4).w), (width - 37., 30.));
+        assert_eq!((rect(5).x, rect(5).y), (width - 39., 28.));
+    }
+}
+
+#[test]
+fn wrapping_uses_the_rows_own_width_bounds_and_reserves_margins() {
+    for (parent, bounds) in [
+        (r#""kind":"stack","axis":"column""#, r#""minWidth":100"#),
+        (r#""kind":"scroll","axis":"row""#, r#""maxWidth":100"#),
+    ] {
+        let ir = format!(r#"{{"version":7,"root":[{{{parent},"alignItems":"start","children":[
+          {{"kind":"stack","axis":"row","spacing":4,"style":{{"flexWrap":true,{bounds}}},"children":[
+            {{"kind":"stack","axis":"row","style":{{"width":48,"height":12}}}},
+            {{"kind":"stack","axis":"row","style":{{"width":48,"height":10}}}},
+            {{"kind":"stack","axis":"row","style":{{"width":-1,"height":14,"marginLeft":3,"marginRight":7}}}}
+          ]}}
+        ]}}]}}"#);
+        let (_, layout) = laid(&ir, "{}", 80., 90.);
+        let rect = |i: usize| layout.nodes[i].rect;
+        assert_eq!((rect(2).w, rect(2).h), (100., 30.), "{parent}");
+        assert_eq!((rect(4).x, rect(4).y), (52., 0.));
+        assert_eq!((rect(5).x, rect(5).y, rect(5).w), (3., 16., 90.));
+    }
+}
+
+#[test]
 fn wrapped_stretch_only_expands_automatic_heights() {
     let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"stretch",
         "style":{"flexWrap":true},"children":[

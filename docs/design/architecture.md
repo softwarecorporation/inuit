@@ -1245,8 +1245,11 @@ it needs.
    including in grids and overlays. Text breaks inside a word only when
    the word is longer than a whole line. A row that is told to wrap continues
    on a second line when it has no room. Each child of such a row is measured
-   against a whole line, so one that does not fit on its line moves whole to
-   the next line, with its own width, its own height and its text. A wrapped
+   against a whole line less its horizontal margins, so one that does not fit
+   moves whole to the next line, with its own width, height and text. The row
+   breaks lines within its width bounds. Under a limit it takes the widest
+   line and the sum of the line heights, including gaps and margins, unless
+   it asks to fill the room. It justifies each line in that final width. A wrapped
    row measures automatic heights before stretching them to the height of
    their line. Children with explicit heights keep them. Even without explicit
    wrapping, a row moves a text node to the next line when its longest word
