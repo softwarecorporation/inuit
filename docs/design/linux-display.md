@@ -171,8 +171,11 @@ covers flip state and event decoding only. KMS and DMA-BUF below are proposals.
 ### Wayland window
 
 The [Wayland host](../../crates/inuit-window/src/linux/wayland/desktop.rs) has two
-slots, allocated on demand. If both are busy it keeps dispatching events. On
-resize it replaces only a free slot. The other file survives until release.
+slots, allocated on demand. It reuses a free buffer of the current size before
+allocating an empty slot. If both are busy it keeps dispatching events.
+On resize it destroys obsolete free buffers immediately. A busy buffer survives
+until release, even if the next frame callback arrives first. Once released,
+an obsolete buffer needs no further draw or callback to free its shared memory.
 The compositor may withhold frame callbacks while the window is hidden.
 A configure or scale change can therefore use a free slot immediately,
 keeping the outstanding callback to pace the next ordinary redraw.

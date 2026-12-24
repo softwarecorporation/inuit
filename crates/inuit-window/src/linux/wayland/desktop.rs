@@ -309,6 +309,14 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
     let mut press_pending = false;
     let mut drained = 0;
     loop {
+        // A released slot may never be selected again, especially while
+        // callbacks are suspended. Retire obsolete sizes independently of drawing.
+        for (slot, busy) in slots.iter_mut().zip(pace.busy) {
+            if busy.is_none() && let Some(buffer) = slot && buffer.size != extent(host.size, scale)? {
+                c.send(buffer.id, 0, &[])?;
+                *slot = None;
+            }
+        }
         let available = if configured { pace.available(reconfigure) } else { None };
         // Draw the original press before repeating it. Pointer input can
         // share a frame with a repeat, even on a continuously moving mouse.
@@ -324,13 +332,13 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                 compose.key(&mut host, code, true, keys.mods, keys.symbol(state, code)?);
             }
         }
-        if !queued && let Some(index) = available && (reconfigure || host.needs_frame()) {
+        if !queued && let Some(free) = available && (reconfigure || host.needs_frame()) {
             let size = extent(host.size, scale)?;
+            let index = slots.iter().zip(pace.busy)
+                .position(|(slot, busy)| slot.is_some() && busy.is_none())
+                .unwrap_or(free);
             let slot = &mut slots[index];
-            if slot.as_ref().is_none_or(|b| b.size != size) {
-                if let Some(old) = slot.take() {
-                    c.send(old.id, 0, &[])?;
-                }
+            if slot.is_none() {
                 *slot = Some(Buffer::new(&mut c, shm, size)?);
             }
             let buffer = slot.as_ref().unwrap();

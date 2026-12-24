@@ -7,6 +7,7 @@ enum Request {
     ReleasePointer,
     GetPointer(u32),
     Ack(u32),
+    Destroy(u32),
     Attach(u32),
     Damage(u32, u32),
     Frame(u32),
@@ -293,6 +294,7 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
     let Session { mut peer, client, rx, wm, seat, surface, top, xdg, fractional } = session([(4, 5)].into())?;
     peer.write_all(&message(seat, 0, &[1]))?;
     let mouse = Event::read(&mut peer)?.arg(0)?;
+    let mut buffers = Vec::new();
     let mut step = |events: Vec<u8>| -> io::Result<Vec<Request>> {
         peer.write_all(&events)?;
         peer.write_all(&message(wm, 0, &[99]))?;
@@ -304,7 +306,11 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
                 (id, 1) if id == mouse => requests.push(ReleasePointer),
                 (id, 0) if id == seat => requests.push(GetPointer(e.arg(0)?)),
                 (id, 4) if id == xdg => requests.push(Ack(e.arg(0)?)),
-                (id, 1) if id == surface => requests.push(Attach(e.arg(0)?)),
+                (id, 0) if buffers.contains(&id) => requests.push(Destroy(id)),
+                (id, 1) if id == surface => {
+                    buffers.push(e.arg(0)?);
+                    requests.push(Attach(e.arg(0)?));
+                }
                 (id, 9) if id == surface => requests.push(Damage(e.arg(2)?, e.arg(3)?)),
                 (id, 3) if id == surface => requests.push(Frame(e.arg(0)?)),
                 (id, 6) if id == surface => requests.push(Commit),
@@ -346,7 +352,9 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
     );
     assert_eq!(step(configure(3, 51, 64))?, [Ack(3)]);
     let third = step(message(buffer, 0, &[]))?;
-    assert!(matches!(third[..], [Attach(id), Damage(64, 80), Commit] if id != other), "{third:?}");
+    let [Destroy(old), Attach(left), Damage(64, 80), Commit] = third[..] else { panic!("{third:?}") };
+    assert_eq!(old, buffer);
+    assert_ne!(left, other);
     assert_eq!(
         rx.try_recv().unwrap(),
         [
@@ -357,7 +365,8 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
             Input::PressUp(15., 25.),
         ]
     );
-    assert!(step(message(other, 0, &[]))?.is_empty());
+    // The old size is obsolete even if no more frame callbacks arrive.
+    assert_eq!(step(message(other, 0, &[]))?, [Destroy(other)]);
     // Disconnect while held, without a leave or release. The new pointer
     // enters the same location and must not complete the old press.
     assert!(step(message(mouse, 3, &[7, 8, 272, 1]))?.is_empty());
@@ -366,11 +375,21 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
     assert!(step(message(new, 0, &[9, surface, 12 * 256, 20 * 256]))?.is_empty());
     assert!(step(message(new, 3, &[10, 11, 272, 0]))?.is_empty());
     let animation = step(message(callback, 0, &[123]))?;
-    assert!(matches!(animation[..], [Attach(_), Damage(64, 80), Frame(_), Commit]), "{animation:?}");
+    let [Attach(right), Damage(64, 80), Frame(next), Commit] = animation[..] else { panic!("{animation:?}") };
     assert_eq!(
         rx.try_recv().unwrap(),
         [Input::PressDown(15., 25.), Input::Hover(None), Input::Hover(Some((15., 25.)))]
     );
+    // Resize into the second slot. Once both releases arrive, prefer its
+    // matching buffer over allocating another one in the empty first slot.
+    assert_eq!(step(configure(4, 80, 88))?, [Ack(4)]);
+    let resized = step(message(right, 0, &[]))?;
+    let [Destroy(old), Attach(current), Damage(100, 110), Commit] = resized[..] else { panic!("{resized:?}") };
+    assert_eq!(old, right);
+    assert_eq!(step(message(left, 0, &[]))?, [Destroy(left)]);
+    assert!(step(message(current, 0, &[]))?.is_empty());
+    let resumed = step(message(next, 0, &[124]))?;
+    assert!(matches!(resumed[..], [Attach(id), Damage(100, 110), Frame(_), Commit] if id == current), "{resumed:?}");
     peer.write_all(&message(top, 1, &[]))?;
     client.join().unwrap()
 }
