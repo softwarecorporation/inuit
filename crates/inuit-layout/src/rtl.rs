@@ -21,7 +21,7 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
             'א'..='ת' => hebrew = true,
             // Layout checks the actual font. Hit testing already has its cells.
             '\u{300}'..='\u{36f}' if previous.is_ascii_alphabetic()
-                && inuit_text::latin_pair(previous, ch).is_some_and(|c| face.is_none_or(|f| f.glyph(c) != 0)) => composed = true,
+                && face.map_or_else(|| inuit_text::latin_pair(previous, ch), |f| f.composed_pair(previous, ch)).is_some() => composed = true,
             '\u{300}'..='\u{36f}' if previous.is_ascii_alphabetic() || matches!(previous, '\u{300}'..='\u{36f}') => attached = true,
             _ => return FieldRun::Unsupported,
         }

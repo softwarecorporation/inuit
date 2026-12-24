@@ -56,10 +56,38 @@ fn composed_fields_keep_visual_selections_across_accents() {
     for spacing in [0., -4., -6.] { compare_fields(&cases, spacing, None); }
 }
 
+#[test]
+fn missing_hebrew_matches_the_host_during_typing_and_selection() {
+    let text = "אtt12בB";
+    let mut cases = Vec::new();
+    for caret in text.char_indices().map(|(i, _)| i).chain([text.len()]) {
+        if caret != 0 { cases.push((&text[..caret], caret, caret)); }
+        for anchor in [0, 2, text.len()] { cases.push((text, caret, anchor)); }
+    }
+    for spacing in [0., -4.] {
+        compare_font(FONT.to_vec(), &cases, spacing, None);
+    }
+}
+
+#[test]
+fn missing_accent_advances_ink_without_splitting_the_field_grapheme() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    assert_eq!(inuit_text::Face::new(font, 0, 400).unwrap().glyph('\u{323}'), 0);
+    let text = "q\u{323}B";
+    let cases: Vec<_> = (0..=text.len()).flat_map(|caret| (0..=text.len()).map(move |anchor| (text, caret, anchor))).collect();
+    for spacing in [0., -1., -4., -6.] {
+        compare_font(font.to_vec(), &cases, spacing, None);
+        compare_font(font.to_vec(), &[(text, 3, 3)], spacing, Some([0, 3]));
+    }
+}
+
 fn compare_fields(cases: &[(&str, usize, usize)], spacing: f32, marked: Option<[usize; 2]>) {
-    use inuit_abi::{RenderCache, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
-    let font = std::fs::read(path).unwrap();
+    compare_font(std::fs::read(path).unwrap(), cases, spacing, marked);
+}
+
+fn compare_font(font: Vec<u8>, cases: &[(&str, usize, usize)], spacing: f32, marked: Option<[usize; 2]>) {
+    use inuit_abi::{RenderCache, inuit_render_cached};
     let face = inuit_text::Face::new(&font, 0, 400).unwrap();
     assert_ne!(face.glyph('\u{301}'), 0);
     assert_ne!(face.glyph('é'), 0);

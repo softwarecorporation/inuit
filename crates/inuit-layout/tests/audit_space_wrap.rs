@@ -116,7 +116,7 @@ fn repeated_rtl_probes_fit_one_visual_line() {
 }
 
 #[test]
-fn missing_glyphs_keep_mixed_words_in_source_order_but_not_separate_runs() {
+fn missing_hebrew_keeps_visual_stops_in_mixed_words_and_separate_runs() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s"}]}"#;
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let mut bytes = vec![0; 64 * 1024];
@@ -124,9 +124,11 @@ fn missing_glyphs_keep_mixed_words_in_source_order_but_not_separate_runs() {
     let data = r##"{"s":"אab","inuit":{"fields":{"#0":{"caret":2}}}}"##;
     let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
     let field = layout(&screen, 96., 32., &mut SingleFace(&face), scratch).unwrap().nodes[1];
-    assert!(field.cells().is_empty());
+    let [a, b, alef] = field.cells() else { panic!("expected three visual stops") };
+    assert_eq!((a.start, b.start, alef.start, alef.end, alef.level), (2, 3, 0, 2, 1));
     let ink = field.text.unwrap().glyphs;
-    assert_eq!((ink[1].glyph, ink[2].glyph), (face.glyph('a'), face.glyph('b')));
+    assert_eq!((ink[0].glyph, ink[1].glyph, ink[2].glyph), (face.glyph('a'), face.glyph('b'), 0));
+    assert_eq!(alef.right, alef.left + face.advance(0) * screen.nodes[1].style.font_size);
 
     let data = r#"{"s":"א ab"}"#;
     let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
@@ -134,6 +136,13 @@ fn missing_glyphs_keep_mixed_words_in_source_order_but_not_separate_runs() {
     assert_eq!(field.cells().len(), 4);
     let ink = field.text.unwrap().glyphs;
     assert_eq!((ink[0].glyph, ink[1].glyph), (face.glyph('a'), face.glyph('b')));
+
+    // This face also lacks the currency sign. Keep the plain replay.
+    let face = Face::new(include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf"), 0, 400).unwrap();
+    let screen = read_view_ir(ir, Some(r#"{"s":"א₪a"}"#.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 96., 32., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    assert!(field.cells().is_empty());
+    assert_eq!(field.text.unwrap().glyphs[2].glyph, face.glyph('a'));
 }
 
 #[test]

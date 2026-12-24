@@ -384,7 +384,8 @@ fn restore<'a, 'b: 'a>(
                 // Even without focus, the clamp marker needs a cell outside the links.
                 if node.inline.is_empty() || !(node.style.line_clamp != 0
                     || inuit_text::has_latin_pair(node.text)
-                    || (!node.text.is_ascii() && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}' | 'א'..='ת')))) { continue; }
+                    || (!node.text.is_ascii() && (node.text.chars().any(|c| matches!(c, 'א'..='ת'))
+                        || inuit_text::accent_cells(node.text, glyphs.len())))) { continue; }
             }
             memo[i].invalidate_caret();
         } else {

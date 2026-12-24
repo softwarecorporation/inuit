@@ -183,6 +183,48 @@ fn kerning_across_attached_marks_stays_in_the_base_span() {
     check_font(instrument.to_vec(), &["אx\u{301}V"], 12, 16, 0, Some((13, 0)), Runs::default());
 }
 
+// Replace only Geist's GSUB in memory. The Latin script splits é into e and
+// acute, leaves í intact and joins ff into one glyph of a different width.
+fn split_accent_font() -> Vec<u8> {
+    let mut font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec();
+    let face = Face::new(&font, 0, 400).unwrap();
+    let words: &[u16] = &[
+        1, 0, 10, 32, 58, // header: scripts, features, lookups
+        1, 0x6c61, 0x746e, 8, 4, 0, 0, 0xffff, 2, 0, 1, // latn
+        2, 0x6363, 0x6d70, 14, 0x6c69, 0x6761, 20, 0, 1, 0, 0, 1, 1, // ccmp, liga
+        2, 6, 34,
+        2, 0, 1, 8, 1, 14, 1, 8, 2, face.glyph('e'), face.glyph('\u{301}'), 1, 1, face.glyph('é'),
+        4, 0, 1, 8, 1, 18, 1, 8, 1, 4, face.glyph('W'), 2, face.glyph('f'), 1, 1, face.glyph('f'),
+    ];
+    let record = font[12..].chunks_exact(16).find(|r| &r[..4] == b"GSUB").unwrap();
+    let at = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+    assert!(words.len() * 2 <= u32::from_be_bytes(record[12..16].try_into().unwrap()) as usize);
+    for (word, slot) in words.iter().zip(font[at..].chunks_exact_mut(2)) { slot.copy_from_slice(&word.to_be_bytes()); }
+    font
+}
+
+#[test]
+fn latin_composition_follows_the_fonts_final_substitution() {
+    use inuit_text::TextMeasurer;
+    let font = split_accent_font();
+    let face = Face::new(&font, 0, 400).unwrap();
+    let mut bytes = [0; 4096];
+    let laid = SingleFace(&face).measure("e\u{301}i\u{301}", 16., 400, inuit_core::tree::Family::Sans, 96.,
+        &mut Scratch::new(&mut bytes)).unwrap();
+    let [base, mark, joined] = laid.glyphs else { panic!("{:?}", laid.glyphs) };
+    assert_eq!([base.glyph, mark.glyph, joined.glyph], [face.glyph('e'), face.glyph('\u{301}'), face.glyph('í')]);
+    // One extra accent and one fewer letter leave the glyph count unchanged.
+    check_font(font.clone(), &["éfi", "fié", "éff", "ffé", "éffi", "ffiéé"], 16, 22, 0, None,
+        Runs { colours_only: true, ..Runs::default() });
+    check_font(font, &["e\u{301}B", "אA\u{301}V", "i\u{301}B", "éB", "אÁV", "íB", "éé"], 16, 22, 0, Some((96, 0)), Runs::default());
+}
+
+#[test]
+fn contextual_dotless_j_keeps_the_accent_in_its_span() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    check_font(font.to_vec(), &["j\u{302}B", "אj\u{302}B", "jB"], 16, 22, 0, Some((96, 0)), Runs::default());
+}
+
 #[test]
 fn accents_without_a_positioning_header_stack_on_the_base() {
     let mut font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec();
@@ -309,6 +351,7 @@ fn focused_links_keep_variable_advances_across_controls() {
 
 #[derive(Default, Debug)]
 struct Runs {
+    colours_only: bool,
     gaps: Option<(i8, i8)>,
     sizes: Option<(u8, u8)>,
     weights: Option<(u16, u16)>,
@@ -336,7 +379,7 @@ fn guest_inline_widths_follow_the_host_across_focus_and_wraps() {
 }
 
 fn check_font(font: Vec<u8>, labels: &[&str], size: u8, height: u8, spacing: u8, clamp: Option<(u32, u32)>, runs: Runs) {
-    let Runs { gaps, sizes, weights, widths } = runs;
+    let Runs { gaps, sizes, weights, widths, colours_only } = runs;
     use inuit_abi::{OK, RenderCache, RenderReport, RenderRequest, inuit_render, inuit_render_cached};
     let mut host = inuit::Host::new(font.clone(), 0).unwrap();
     let mut style = serde_json::json!({"id":"route","fontSize":size,"letterSpacing":spacing});
@@ -346,8 +389,14 @@ fn check_font(font: Vec<u8>, labels: &[&str], size: u8, height: u8, spacing: u8,
         if lines > 0 { style["lineClamp"] = lines.into(); }
     }
     let mut ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":style,"parts":[
-        {"kind":"expr","value":"a","link":"one","onClick":"/one"},
-        {"kind":"expr","value":"b","link":"two","onClick":"/two","style":{"foregroundColor":"#ff0000"}}]}]});
+        {"kind":"expr","value":"a"},
+        {"kind":"expr","value":"b","style":{"foregroundColor":"#ff0000"}}]}]});
+    if !colours_only {
+        for (i, key) in ["one", "two"].into_iter().enumerate() {
+            ir["root"][0]["parts"][i]["link"] = key.into();
+            ir["root"][0]["parts"][i]["onClick"] = format!("/{key}").into();
+        }
+    }
     if let Some((a, b)) = gaps {
         let parts = &mut ir["root"][0]["parts"];
         parts[0]["style"]["letterSpacing"] = a.into();
@@ -381,7 +430,7 @@ fn check_font(font: Vec<u8>, labels: &[&str], size: u8, height: u8, spacing: u8,
         let label = r#"{"version":7,"root":[{"kind":"text","content":"…","style":{"fontSize":12,"lineHeight":14}}]}"#;
         Some(inuit::software(&host.frame(label.as_bytes(), b"{}", 300., 100., 1.).unwrap()))
     } else { None };
-    let focus = ["", "one", "two", "", ""];
+    let focus: &[&str] = if colours_only { &["", ""] } else { &["", "one", "two", "", ""] };
     for text in labels {
         for (at, step) in text.char_indices().skip(1).flat_map(|(at, _)| (0..focus.len()).map(move |step| (at, step))) {
             let key = focus[step];

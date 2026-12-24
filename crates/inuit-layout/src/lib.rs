@@ -44,7 +44,7 @@
 
 use inuit_core::math::clamp;
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
-use inuit_core::tree::{Align, Axis, Edges, Justify, Kind, Node, Role, Screen, Size, Style};
+use inuit_core::tree::{Align, Axis, Edges, Inline, Justify, Kind, Node, Role, Screen, Size, Style};
 use inuit_core::edit::boundary;
 use inuit_core::math::Rect;
 use inuit_text::{Cell, TextLayout, TextMeasurer};
@@ -149,6 +149,29 @@ fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>
     Some(x.max(0.))
 }
 
+// A missing Latin accent can have a .notdef advance, but it still belongs
+// to its base. Use the same span for shaping and replaying the field stops.
+fn missing_accent(face: &inuit_text::Face<'_>, text: &str, style: &Style) -> Option<Inline<'static>> {
+    let mut latin = false;
+    let mut missing = false;
+    for ch in text.chars() {
+        if matches!(ch, '\u{300}'..='\u{36f}') && latin {
+            missing |= face.glyph(ch) == 0;
+        } else if ch.is_ascii() || matches!(ch, 'À'..='ÿ') {
+            latin = ch.is_ascii_alphabetic();
+        } else { return None; }
+    }
+    missing.then_some(Inline { end: text.len(), family: style.family, font_weight: style.font_weight,
+        font_size: style.font_size, axes: style.axes, letter_spacing: style.letter_spacing,
+        color: style.color, link: None, focused: false })
+}
+
+// Keep the temporary node out of ordinary guest layouts.
+#[inline(never)]
+fn measure_accent<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, span: &Inline<'_>, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+    fonts.measure_inline(&Node { inline: core::slice::from_ref(span), ..*node }, f32::INFINITY, scratch)
+}
+
 // Keep a single stop at the base and move any remaining marks with it.
 fn replay_chars(text: &str) -> impl Iterator<Item = (usize, char)> + Clone + '_ {
     text.char_indices().filter(|&(_, c)| !matches!(c, '\u{300}'..='\u{36f}'))
@@ -217,7 +240,8 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // Leave LTR marker clipping on the logical replay path.
     let dense = !ascii && (rtl || (suffix == 0 && text.contains(&0xd7)))
         && !text.iter().any(|&b| matches!(b, b' ' | b'\t'));
-    let marked = (rtl || dense) && text.iter().any(|&b| matches!(b, 0xcc | 0xcd));
+    let marked = (rtl || dense) && (text.iter().any(|&b| matches!(b, 0xcc | 0xcd))
+        || node.text.chars().any(|ch| face.expanded_accent(ch).is_some()));
     let capacity = if !ascii && breaks == 0 && suffix != 0 && laid.glyphs.len() == suffix {
         1
     } else if marked {
@@ -307,6 +331,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         }
         // Snapshot glyphs already have visual positions. Rebuild the logical
         // pen from IDs so changing focus never mirrors the same run twice.
+        let first = index;
         let mut missing = 0;
         let id = if blank {
             space
@@ -318,7 +343,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             if joined(start, ch, glyph.glyph) {
                 chars.next();
                 if triple(start, glyph.glyph) { chars.next(); }
-            } else if !ascii && ch.is_ascii_alphabetic() && let Some(ink) = &mut replay {
+            } else if !ascii && (ch.is_ascii_alphabetic() || face.expanded_accent(ch).is_some()) && let Some(ink) = &mut replay {
                 let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
                 if end > start + 1 {
                     // Cached ink is already visual. Restore each attachment
@@ -376,7 +401,8 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 glyphs.get(index).filter(|g| baseline == Some(g.baseline)).map_or(0, |g| g.glyph)
             };
             if next != 0 {
-                let kern = face.inline_kerning(Some(run), id, next);
+                let kern = if index > first + 1 { face.inline_cluster_kerning(Some(run), &glyphs[first..index], next) }
+                    else { face.inline_kerning(Some(run), id, next) };
                 if kern != 0. && (ascii || levels.clone().inline_at(end, run.end) == (level, hebrew))
                     && (levels.hebrew_source().is_none_or(|at| !script_limit.contains(&at)) || face.hebrew_kerning()) {
                     advance += kern * px;
@@ -587,7 +613,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             || (ch == 't' && glyph != face.glyph('t') && chars.next_if(|&(at, c)| at == start + 1 && c == 't').is_some());
         let letters = if pair && triple(start, glyph) { chars.next(); 3 } else if pair { 2 } else { 1 };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
-        if !pair && ch.is_ascii_alphabetic() && end > start + 1 {
+        if !pair && end > start + 1 && (ch.is_ascii_alphabetic() || face.expanded_accent(ch).is_some()) {
             for _ in 0..inuit_text::attached_marks(face, &node.text[start..end]) { glyphs.next(); }
         }
         let glyph_end = laid.glyphs.len() - glyphs.len();
@@ -1531,6 +1557,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mixed = single && style.line_clamp == 0 && matches!(rtl::field_run(node.text, self.text.plain_face()),
             rtl::FieldRun::Mixed | rtl::FieldRun::Composed | rtl::FieldRun::Attached);
         let plain_rtl = single && (rtl || mixed);
+        let accent = if single && !plain_rtl && style.line_clamp == 0 {
+            self.text.plain_face().and_then(|face| missing_accent(face, node.text, &style))
+        } else { None };
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
             if !self.measuring {
@@ -1562,7 +1591,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     let inline = !node.inline.is_empty() || node.multiline || (node.kind == Kind::Input && !node.text.is_ascii());
                     #[cfg(target_os = "none")]
                     let inline = !node.inline.is_empty();
-                    let laid = if inline {
+                    let missing_mark = node.kind == Kind::Text && !node.text.is_ascii()
+                        && self.text.plain_face().is_some_and(|face| node.text.chars()
+                            .any(|ch| matches!(ch, '\u{300}'..='\u{36f}') && face.glyph(ch) == 0));
+                    let laid = if let Some(span) = &accent {
+                        measure_accent(self.text, node, span, scratch)?
+                    } else if inline || missing_mark {
                         self.text.measure_inline(&node, room, scratch)?
                     } else if style.line_height.is_some() || style.line_clamp != 0
                         || style.axes != Default::default() || style.letter_spacing != 0. {
@@ -1593,10 +1627,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
                 }
             } else if mixed {
-                // Preserve source order for missing mixed words without
-                // attachments. Attached words need visual grapheme stops.
+                // A missing Hebrew letter still occupies one RTL cell with
+                // the face's .notdef advance. Other missing glyphs may not
+                // map one-to-one to source characters during replay.
                 if laid.glyphs.iter().any(|g| g.glyph == 0)
-                    && node.text.split(' ').any(|word| rtl::field_run(word, Some(face)) == rtl::FieldRun::Mixed) {
+                    && node.text.split(' ').any(|word| rtl::field_run(word, Some(face)) == rtl::FieldRun::Mixed)
+                    && (laid.glyphs.iter().any(|g| g.fallback != 0)
+                        || laid.glyphs.iter().filter(|g| g.glyph == 0).count()
+                            != node.text.chars().filter(|&ch| matches!(ch, 'א'..='ת') && face.glyph(ch) == 0).count()) {
                     &[]
                 } else {
                     field_ink(face, node, &mut laid, scratch)?
@@ -1630,7 +1668,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let linked = node.inline.iter().any(|run| run.link.is_some());
             let non_ascii = !node.inline.is_empty() && !node.text.is_ascii();
             let clamped = !node.inline.is_empty() && style.line_clamp != 0;
-            let accents = || non_ascii && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}'));
+            let accents = || non_ascii && inuit_text::accent_cells(node.text, laid.glyphs.len());
             // An offset between a base and its accent needs the full cell:
             // the caret snaps back, but a selection covers the whole glyph.
             let split_accent = single && visual.is_empty() && node.caret.is_some_and(|held| {
@@ -1639,6 +1677,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     || held.marked.is_some_and(|(a, b)| at_mark(a) || at_mark(b))
             });
             match self.text.plain_face() {
+                Some(face) if let Some(span) = &accent
+                    => inuit_text::accent_field_cells(face, node.text, &style, span, laid.height, scratch)?,
                 Some(face) if (clamped || linked) && !non_ascii
                     && let Some(ink) = inuit_inaug::printable_ink_of(node.text.as_bytes())
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
@@ -1649,7 +1689,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, None, scratch)?,
                 _ if !pairs && !node.multiline && !linked && !split_accent && !accents() => visual,
-                Some(face) if linked || accents() => inuit_text::plain_inline_cells(face, node.text, &style, node.inline, room, scratch)?,
+                // A ligature can cancel an expansion in the total glyph count.
+                Some(face) if linked || accents() || (pairs && non_ascii && node.text.chars().any(|ch| face.expanded_accent(ch).is_some()))
+                    => inuit_text::plain_inline_cells(face, node.text, &style, node.inline, room, scratch)?,
                 Some(face) if !node.inline.is_empty() && pairs
                     => inline_ink(face, node, &laid, scratch)?,
                 Some(face) if pairs && !node.multiline && style.line_clamp == 0

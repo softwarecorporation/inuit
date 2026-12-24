@@ -1285,16 +1285,21 @@ it needs.
    cover U+0590 through U+05C7 and two code points outside that range.
    The plain shaper prefers the primary font's precomposed glyph for 169
    ASCII letter and mark pairs: Latin-1, Latin Extended-A and the remaining
-   cedilla and ogonek pairs. When U+0300–0314 precedes a cedilla or ogonek,
+   cedilla and ogonek pairs. When the Latin `ccmp` rules split that glyph
+   back into its base and mark, the guest draws both in one source cell.
+   A later rule can rejoin them. A split and a ligature in the same label
+   can cancel in the glyph count, so colour replay checks the substitutions
+   before assigning ink to spans. When U+0300–0314 precedes a cedilla or ogonek,
    it composes the lower mark first if the font has that pair. The upper mark
    takes the second two-byte slot, even across an inline style boundary.
    It leaves the source untouched. Both the line and
    [its cells](../../crates/inuit-text/src/tests.rs) consume the same bytes.
    Inline paint uses those positions so the next glyph keeps its own colour
    even if the boundary between two bindings moves on a cached frame.
-   Fields give missing nonspacing marks no advance. In an inline run with
-   font glyph classes, a missing mark keeps the missing glyph's width, but
-   wraps with its base and interrupts kerning. Mixed Hebrew links with
+   For fonts with glyph classes, a missing combining accent in a Latin
+   single-line field keeps the missing glyph's width but shares a caret
+   cell with its base. In a label it wraps with its base and interrupts
+   kerning. Mixed Hebrew links with
    Latin accents add advances in visual order so a rounded edge belongs
    to the same link as on the host.
    `inuit-text/build.rs` extracts those ranges from `unicode-bidi` at build
@@ -1600,9 +1605,10 @@ with sorted keys and a new `id` for each change.
   exactly between two stops picks the earlier source byte, as on the host.
   The [field tests](../../crates/inuit-abi/tests/field.rs) compare selection
   pixels and the [stop tests](../../crates/inuit-abi/tests/rtl_marks.rs)
-  check clicks against the shaped text. A field with a mixed-script word
-  and missing glyphs keeps the plain measurements in
-  source order. Spaces at either end or between unlike scripts follow the
+  check clicks against the shaped text. When only Hebrew letters are missing,
+  each keeps its visual cell and the font's missing-glyph advance. Other missing
+  glyphs in mixed words still use source order for plain measurements.
+  Spaces at either end or between unlike scripts follow the
   paragraph direction. Trailing spaces stay selectable outside the ink width.
   Each cell keeps its source byte range for clicks and selections, including
   equal halves or thirds of a Latin ligature. Pair kerning prefers the Latin script before the default

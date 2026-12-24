@@ -334,6 +334,10 @@ pub struct Face<'a> {
     /// The pair adjustments read so far, so that a text measured again does
     /// not read the tables again.
     remembered: Remembered,
+    // One bit per scalar from U+00C0 to U+017F. Slot counting and shaping
+    // both ask whether the font leaves each precomposed accent intact.
+    #[cfg(target_has_atomic = "64")]
+    intact: [AtomicU64; 3],
 }
 
 impl<'a> Face<'a> {
@@ -387,6 +391,8 @@ impl<'a> Face<'a> {
             line_gap,
             kerning,
             remembered: Remembered::new(),
+            #[cfg(target_has_atomic = "64")]
+            intact: [const { AtomicU64::new(0) }; 3],
         })
     }
 
@@ -408,6 +414,72 @@ impl<'a> Face<'a> {
         self.face.glyph_index(ch).map(|glyph| glyph.0).unwrap_or(0)
     }
 
+    // A font can undo canonical composition in Latin ccmp. Keep the two
+    // source slots only for an exact reversal, including a later ligature
+    // that joins them again (FreeSerif does this for accented i).
+    #[doc(hidden)]
+    pub fn composed_pair(&self, base: char, mark: char) -> Option<char> {
+        let pair = latin_pair(base, mark)?;
+        let glyph = self.glyph(pair);
+        (glyph != 0 && self.expansion(pair, GlyphId(glyph)) != Some((base, mark))).then_some(pair)
+    }
+
+    #[doc(hidden)]
+    pub fn expanded_accent(&self, ch: char) -> Option<(char, char)> {
+        if !matches!(ch, 'À'..='ÿ' | 'Ā'..='ſ') { return None; }
+        #[cfg(target_has_atomic = "64")]
+        let (word, bit) = {
+            let index = ch as usize - 'À' as usize;
+            let word = &self.intact[index / 64];
+            let bit = 1u64 << (index % 64);
+            if word.load(Ordering::Relaxed) & bit != 0 { return None; }
+            (word, bit)
+        };
+        let glyph = self.glyph(ch);
+        if glyph != 0 && let Some(pair) = self.expansion(ch, GlyphId(glyph)) { return Some(pair); }
+        #[cfg(target_has_atomic = "64")]
+        word.fetch_or(bit, Ordering::Relaxed);
+        None
+    }
+
+    #[inline(never)]
+    fn expansion(&self, ch: char, glyph: GlyphId) -> Option<(char, char)> {
+        use ttf_parser::gsub::SubstitutionSubtable;
+        let table = self.face.tables().gsub.as_ref()?;
+        let script = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn"))?;
+        let mut split = None;
+        for i in script.default_language?.feature_indices {
+            let feature = table.features.get(i)?;
+            if feature.tag != ttf_parser::Tag::from_bytes(b"ccmp") { continue; }
+            for index in feature.lookup_indices {
+                let lookup = table.lookups.get(index)?;
+                if lookup.flags.0 != 0 { continue; }
+                for sub in lookup.subtables.into_iter::<SubstitutionSubtable>() {
+                    match (split, sub) {
+                        (None, SubstitutionSubtable::Multiple(m)) if let Some(at) = m.coverage.get(glyph) => {
+                            let seq = m.sequences.get(at)?.substitutes;
+                            let (base, mark) = ('\u{300}'..='\u{30c}').chain(['\u{327}', '\u{328}']).find_map(|mark| {
+                                let (prefix, _) = latin_pairs(mark)?.split_once(ch)?;
+                                Some((prefix.chars().next_back()?, mark))
+                            })?;
+                            let (a, b) = (GlyphId(self.glyph(base)), GlyphId(self.glyph(mark)));
+                            if a.0 == 0 || b.0 == 0 || seq.len() != 2 || seq.get(0)? != a || seq.get(1)? != b { return None; }
+                            split = Some((a, b, base, mark));
+                            break;
+                        }
+                        (Some((a, b, _, _)), SubstitutionSubtable::Ligature(l)) if let Some(at) = l.coverage.get(a) => {
+                            if l.ligature_sets.get(at)?.into_iter().any(|r| r.components.len() == 1 && r.components.get(0) == Some(b) && r.glyph == glyph) {
+                                return None;
+                            }
+                        }
+                        _ => (),
+                    }
+                }
+            }
+        }
+        split.map(|(_, _, base, mark)| (base, mark))
+    }
+
     /// How far the pen moves after a glyph, in ems.
     pub fn advance(&self, glyph: u16) -> f32 {
         self.face.glyph_hor_advance(GlyphId(glyph)).map_or(0.0, |advance| f32::from(advance) * self.per_unit)
@@ -422,11 +494,16 @@ impl<'a> Face<'a> {
 
     // Keep the parser copy off the stack of ordinary labels. Only the
     // coordinates change; the parent's remembered pairs must stay untouched.
-    #[inline(never)]
-    fn varied_metric(&self, span: &Inline<'_>, glyph: u16, next: Option<u16>) -> f32 {
+    fn span_reader(&self, span: &Inline<'_>) -> ttf_parser::Face<'a> {
         let mut face = self.face.clone();
         if span.font_weight != self.weight { let _ = face.set_variation(WEIGHT, f32::from(span.font_weight)); }
         if span.axes != self.axes { Self::set_axes(&mut face, self.axes, span.axes); }
+        face
+    }
+
+    #[inline(never)]
+    fn varied_metric(&self, span: &Inline<'_>, glyph: u16, next: Option<u16>) -> f32 {
+        let face = self.span_reader(span);
         let units = match next {
             Some(right) => self.kerning.adjustment(&face, GlyphId(glyph), GlyphId(right)),
             None => i32::from(face.glyph_hor_advance(GlyphId(glyph)).unwrap_or_default()),
@@ -460,11 +537,25 @@ impl<'a> Face<'a> {
 
     #[doc(hidden)]
     pub fn cluster_kerning(&self, ink: &[Placed], next: u16) -> f32 {
+        self.inline_cluster_kerning(None, ink, next)
+    }
+
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn inline_cluster_kerning(&self, span: Option<&Inline<'_>>, ink: &[Placed], next: u16) -> f32 {
         let Some((base, marks)) = ink.split_first() else { return 0. };
-        if marks.is_empty() { return self.kerning(base.glyph, next); }
+        if marks.is_empty() { return self.inline_kerning(span, base.glyph, next); }
         if !marks.iter().all(|m| self.is_mark(m.glyph)) { return 0.; }
-        self.kerning.gpos.and_then(|gpos| gpos_adjustment(&self.face, &gpos,
-            GlyphId(base.glyph), GlyphId(next), true)).unwrap_or(0) as f32 * self.per_unit
+        let Some(gpos) = &self.kerning.gpos else { return 0. };
+        let units = if let Some(s) = span.filter(|s| self.overrides(s)) {
+            self.varied_cluster(s, gpos, base.glyph, next)
+        } else { gpos_adjustment(&self.face, gpos, GlyphId(base.glyph), GlyphId(next), true) };
+        units.unwrap_or(0) as f32 * self.per_unit
+    }
+
+    #[inline(never)]
+    fn varied_cluster(&self, span: &Inline<'_>, gpos: &LayoutTable<'_>, base: u16, next: u16) -> Option<i32> {
+        gpos_adjustment(&self.span_reader(span), gpos, GlyphId(base), GlyphId(next), true)
     }
 
     /// How far a glyph moves from where the advance of the glyph before it
@@ -858,7 +949,11 @@ use plain_lines as layout_lines;
 // NFD(c) = ASCII base + mark and NFC(NFD(c)) = c, append base then c.
 #[doc(hidden)]
 pub fn latin_pair(base: char, mark: char) -> Option<char> {
-    let pairs = match mark {
+    latin_pairs(mark)?.split_once(base)?.1.chars().next()
+}
+
+fn latin_pairs(mark: char) -> Option<&'static str> {
+    Some(match mark {
         '\u{300}' => "AÀEÈIÌOÒUÙaàeèiìoòuù",
         '\u{301}' => "AÁaáCĆcćEÉeéGǴgǵIÍiíKḰkḱLĹlĺMḾmḿNŃnńOÓoóPṔpṕRŔrŕSŚsśUÚuúWẂwẃYÝyýZŹzź",
         '\u{302}' => "AÂEÊIÎOÔUÛaâeêiîoôuûCĈcĉGĜgĝHĤhĥJĴjĵSŜsŝWŴwŵYŶyŷ",
@@ -873,15 +968,13 @@ pub fn latin_pair(base: char, mark: char) -> Option<char> {
         '\u{327}' => "CÇcçDḐdḑEȨeȩGĢgģHḨhḩKĶkķLĻlļNŅnņRŖrŗSŞsşTŢtţ",
         '\u{328}' => "AĄaąEĘeęIĮiįOǪoǫUŲuų",
         _ => return None,
-    };
-    pairs.split_once(base)?.1.chars().next()
+    })
 }
 
-// Some Latin fonts use ccmp to choose a different accent over capitals.
-// Only handle class rules replacing this mark from preceding glyphs in
-// the same cluster. Neither the source range nor the glyph count changes.
+// Latin ccmp can replace the accent over a capital or remove the dot
+// from i/j before an accent. Stay within one cluster and one output glyph.
 #[inline(never)]
-fn contextual_mark(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId) -> Option<u16> {
+fn contextual_glyph(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId, next: Option<GlyphId>) -> Option<u16> {
     use ttf_parser::{gsub::{SingleSubstitution, SubstitutionSubtable}, opentype_layout::ChainedContextLookup};
     let table = face.face.tables().gsub.as_ref()?;
     let script = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn"))?;
@@ -893,12 +986,16 @@ fn contextual_mark(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId) -> Option
             if lookup.flags.0 != 0 { continue; }
             for sub in lookup.subtables.into_iter::<SubstitutionSubtable>() {
                 let SubstitutionSubtable::ChainContext(ChainedContextLookup::Format2 {
-                    coverage, backtrack_classes, input_classes, sets, ..
+                    coverage, backtrack_classes, input_classes, lookahead_classes, sets, ..
                 }) = sub else { continue };
                 if !coverage.contains(mark) { continue; }
                 let Some(rules) = sets.get(input_classes.get(mark)) else { continue };
                 for rule in rules {
-                    if rule.backtrack.is_empty() || !rule.input.is_empty() || !rule.lookahead.is_empty() || rule.lookups.len() != 1
+                    if !rule.input.is_empty() || rule.lookups.len() != 1 { continue; }
+                    if let Some(next) = next {
+                        if !rule.backtrack.is_empty() || rule.lookahead.len() != 1
+                            || rule.lookahead.get(0) != Some(lookahead_classes.get(next)) { continue; }
+                    } else if rule.backtrack.is_empty() || !rule.lookahead.is_empty()
                         || usize::from(rule.backtrack.len()) > cluster.len()
                         || !rule.backtrack.into_iter().zip(cluster.iter().rev()).all(|(class, g)| {
                             g.fallback == 0 && backtrack_classes.get(GlyphId(g.glyph)) == class
@@ -973,15 +1070,28 @@ fn latin_ligature(face: &Face<'_>, leading: char, second: char, third: Option<ch
     None
 }
 
+fn plain_slots(face: &Face<'_>, text: &str) -> usize {
+    if text.is_ascii() { return text.len(); }
+    text.chars().map(|ch| 1 + usize::from(face.expanded_accent(ch).is_some())).sum()
+}
+
 // Match host composition without changing source byte ranges. Remaining
 // marks still go through GPOS, including mark-to-mark attachment.
 fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bool) -> impl Iterator<Item = (usize, usize, char, Option<u16>)> {
     let mut chars = text.char_indices();
     let mut deferred = None;
+    let mut expanded = None;
+    let mut last_pair = None;
     let (mut ff, mut fi, mut fl, mut ffi, mut ffl, mut tt) = (None, None, None, None, None, None);
     core::iter::from_fn(move || {
+        if let Some((start, mark)) = expanded.take() { return Some((start, chars.offset(), mark, None)); }
         let (start, mut ch) = chars.next()?;
         if let Some(above) = deferred.take() { return Some((start, chars.offset(), above, None)); }
+        // Only the last glyph consumes the source scalar and its tracking.
+        if let Some((base, mark)) = face.expanded_accent(ch) {
+            expanded = Some((start, mark));
+            return Some((start, start, base, None));
+        }
         // Uncomposed lower marks precede upper accents, even when a font
         // substitutes its missing glyph. Both source slots occupy two bytes.
         if matches!(ch, '\u{300}'..='\u{314}')
@@ -1013,14 +1123,21 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
             // occupy two bytes, so replay the upper mark in the second slot.
             if matches!(mark, '\u{300}'..='\u{314}')
                 && let Some(below @ ('\u{327}' | '\u{328}')) = chars.as_str().chars().nth(1)
-                && let Some(pair) = latin_pair(ch, below) && face.glyph(pair) != 0
+                && let Some(pair) = face.composed_pair(ch, below)
             {
                 deferred = Some(mark);
                 chars.next();
                 ch = pair;
-            } else if let Some(pair) = latin_pair(ch, mark) && face.glyph(pair) != 0 {
-                chars.next();
-                ch = pair;
+            } else if matches!(mark, '\u{300}'..='\u{36f}') {
+                let pair = match last_pair {
+                    Some((key, pair)) if key == (ch, mark) => pair,
+                    _ => face.composed_pair(ch, mark),
+                };
+                last_pair = Some(((ch, mark), pair));
+                if let Some(pair) = pair {
+                    chars.next();
+                    ch = pair;
+                }
             }
         }
         Some((start, chars.offset(), ch, None))
@@ -1043,6 +1160,17 @@ pub fn plain_ink(ch: char) -> bool {
     ch != ' ' && !ch.is_control() && !directional_control(ch)
 }
 
+/// A scalar walk cannot recover span colors when a font splits an accent.
+#[doc(hidden)]
+pub fn accent_cells(text: &str, glyphs: usize) -> bool {
+    let mut ink = 0;
+    for ch in text.chars() {
+        if matches!(ch, '\u{300}'..='\u{36f}') { return true; }
+        ink += usize::from(plain_ink(ch));
+    }
+    glyphs > ink
+}
+
 // Only a variable single-face paragraph with overrides needs another reader.
 // Keep that copy off the stack of ordinary text and fields.
 #[inline(never)]
@@ -1059,7 +1187,7 @@ fn plain_run<'a>(
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
-    let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
+    let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, plain_slots(face, text))?;
     let check_boundaries = (!spans.is_empty() || spacing != 0.)
         && !text.is_ascii() && !Levels::simple_label(text);
     let mut join = true;
@@ -1083,7 +1211,7 @@ fn plain_run<'a>(
                 axes = span.axes;
             }
         }
-        boundary = !check_boundaries || inuit_core::edit::is_grapheme_boundary(text, end);
+        boundary = start != end && (!check_boundaries || inuit_core::edit::is_grapheme_boundary(text, end));
         if directional_control(ch) {
             latin_base = None;
             // An RTL mark splits the host's Latin shaping run without adding ink.
@@ -1100,9 +1228,16 @@ fn plain_run<'a>(
         let space = ch == ' ' || tab;
         let control = ch.is_control() && !newline && !space;
         let mut glyph = if newline || control { 0 } else if space { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
+        if matches!(ch, 'i' | 'j') && glyph != 0
+            && let Some(accent @ '\u{300}'..='\u{36f}') = text[end..].chars().next()
+            && let next = face.glyph(accent) && next != 0
+            && let Some(id) = contextual_glyph(face, &[], GlyphId(glyph), Some(GlyphId(next)))
+            && id != 0 && id < face.face.number_of_glyphs() {
+            glyph = id;
+        }
         let previous_base = latin_base;
         if !matches!(ch, '\u{300}'..='\u{36f}') {
-            latin_base = (glyph != 0 && text.as_bytes().get(start).is_some_and(u8::is_ascii_alphabetic)).then_some(shaped.len());
+            latin_base = (glyph != 0 && (start == end || text.as_bytes().get(start).is_some_and(u8::is_ascii_alphabetic))).then_some(shaped.len());
         } else if glyph == 0 {
             latin_base = None;
         } else if let Some(cluster @ [base, ..]) = latin_base.and_then(|at| shaped.as_slice().get(at..)) {
@@ -1112,7 +1247,7 @@ fn plain_run<'a>(
             if cluster.len() == 1 && let Some((previous, id)) = last_pair && previous == key {
                 glyph = id;
             } else {
-                if let Some(id) = contextual_mark(face, cluster, GlyphId(glyph))
+                if let Some(id) = contextual_glyph(face, cluster, GlyphId(glyph), None)
                     && id != 0 && id < face.face.number_of_glyphs() && face.advance(id) == 0. {
                     glyph = id;
                 }
@@ -1131,8 +1266,8 @@ fn plain_run<'a>(
                 }
             }
         }
-        // Shaped links use the font's glyph classes when present. Fields
-        // keep a missing nonspacing mark at its base's insertion point.
+        // Shaped spans use the font's glyph classes when present. Plain
+        // measurements keep missing nonspacing marks at the insertion point.
         static MARKS: &[u32] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
         let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1
             && (spans.is_empty() || !source.face.tables().gdef.is_some_and(|g| g.has_glyph_classes()));
@@ -1200,8 +1335,19 @@ pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, sc
 
 #[doc(hidden)]
 pub fn plain_inline_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    span_cells(face, text, style, spans, room, scratch, None)
+}
+
+// A synthetic span supplies glyph classes, not a minimum line height.
+#[doc(hidden)]
+pub fn accent_field_cells<'a>(face: &Face<'_>, text: &str, style: &Style, span: &Inline<'_>, height: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    span_cells(face, text, style, core::slice::from_ref(span), f32::INFINITY, scratch, Some(height))
+}
+
+fn span_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>, field_height: Option<f32>) -> Result<&'a [Cell], Full> {
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
+    let height = field_height.unwrap_or_else(|| row_height(face.line_height() * style.font_size, style.line_height, spans));
     // Clamping can hide nearly the entire paragraph. Reserve only visible cells.
     if style.line_clamp != 0 {
         let (pens, marker) = plain_pens(face, text, style, spans, room, scratch)?;
@@ -1209,19 +1355,19 @@ pub fn plain_inline_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans:
         let count = plain_chars(face, text, spans, true)
             .take_while(|&(_, _, ch, _)| directional_control(ch) || visible.next().is_some())
             .map(|(start, end, _, ligature)| if ligature.is_some() { end - start } else { 1 }).sum();
-        return replay_cells(face, text, spans, style, pens, count, marker, scratch);
+        return replay_cells(face, text, spans, style, height, pens, count, marker, scratch);
     }
 
     // The final cells can lend their storage to shaping. Only the two edges
     // and row of each scalar need to survive until we overwrite that storage.
     const { assert!(size_of::<Cell>() >= size_of::<Shaped>() + 2 * size_of::<f32>() && align_of::<Cell>() >= align_of::<Shaped>()); }
-    let count = text.chars().count();
+    let count = plain_slots(face, text);
     let storage = scratch.alloc(count.saturating_mul(size_of::<Cell>()), align_of::<Cell>())?;
     let mut pens = ScratchVec::with_capacity(scratch, count)?;
     for pen in plain_pens(face, text, style, spans, room, &mut Scratch::new(storage))?.0 {
         pens.push(scratch, pen)?;
     }
-    replay_cells(face, text, spans, style, pens.as_slice().iter().copied(), count, None, &mut Scratch::new(storage))
+    replay_cells(face, text, spans, style, height, pens.as_slice().iter().copied(), count, None, &mut Scratch::new(storage))
 }
 
 #[derive(Clone, Copy)]
@@ -1250,11 +1396,10 @@ fn row_height(natural: f32, requested: Option<f32>, spans: &[Inline<'_>]) -> f32
     if spans.is_empty() { requested.unwrap_or(natural) } else { requested.unwrap_or(0.).max(natural) }
 }
 
-fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &Style,
+fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &Style, height: f32,
     mut pens: impl Iterator<Item = (f32, f32, u32)>, count: usize, marker: Option<Marker>, scratch: &mut Scratch<'a>,
 ) -> Result<&'a [Cell], Full> {
     let mut cells = ScratchVec::<Cell>::with_capacity(scratch, count + usize::from(marker.is_some()))?;
-    let height = row_height(face.line_height() * style.font_size, style.line_height, spans);
     let mut span = 0;
     let mut glyph_end = 0;
     let mut stop = (0., 0., 0);
@@ -1269,8 +1414,8 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         stop = if ch == '\n' { (0., 0., line + 1) } else { (right, right, line) };
         if plain_ink(ch) { glyph_end += 1; }
         // A style boundary inside a grapheme cannot move its marks to a different link.
-        if !spans.is_empty() && matches!(ch, '\u{300}'..='\u{36f}')
-            && let Some(base) = cells.as_mut_slice().last_mut() && !inuit_core::edit::is_grapheme_boundary(text, start) {
+        if matches!(ch, '\u{300}'..='\u{36f}') && let Some(base) = cells.as_mut_slice().last_mut()
+            && (base.start == start || (!spans.is_empty() && !inuit_core::edit::is_grapheme_boundary(text, start))) {
             base.end = end;
             base.glyph_end = glyph_end;
             base.right = right;
@@ -1329,9 +1474,9 @@ pub fn inline_rows(face: &Face<'_>, style: &Style, spans: &[Inline<'_>], cells: 
 fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>)
     -> Result<(impl ExactSizeIterator<Item = (f32, f32, u32)> + use<'a, 'f>, Option<Marker>), Full> {
     let px = style.font_size;
-    let sizes = if spans.iter().any(|s| s.font_size != px) { scratch.filled(text.chars().count(), px)? } else { &mut [][..] };
+    let sizes = if spans.iter().any(|s| s.font_size != px) { scratch.filled(plain_slots(face, text), px)? } else { &mut [][..] };
     let varied = spans.iter().any(|s| face.overrides(s));
-    let advances = if varied { scratch.filled(text.chars().count(), 0.)? } else { &mut [][..] };
+    let advances = if varied { scratch.filled(plain_slots(face, text), 0.)? } else { &mut [][..] };
     let mut shaped = if varied {
         varied_run(face, text, px, style.letter_spacing, spans, sizes, advances, true, scratch)?
     } else {
@@ -1366,12 +1511,12 @@ fn plain_lines<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, max_width: f32,
     height: Option<f32>, clamp: u32, scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
-    plain_spans(face, fallbacks, text, px, spacing, max_width, height, clamp, &[], scratch)
+    plain_spans(face, fallbacks, text, px, spacing, max_width, height, clamp, &[], scratch, false)
 }
 
 fn plain_spans<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, max_width: f32,
-    height: Option<f32>, clamp: u32, spans: &[Inline<'_>], scratch: &mut Scratch<'a>,
+    height: Option<f32>, clamp: u32, spans: &[Inline<'_>], scratch: &mut Scratch<'a>, field: bool,
 ) -> Result<TextLayout<'a>, Full> {
     let rtl_inline = !spans.is_empty() && starts_right(text);
     let rtl_pairs = rtl_inline && has_latin_pair(text)
@@ -1381,12 +1526,12 @@ fn plain_spans<'a>(
     // Only mixed-size labels need a size per cluster after wrapping. Keep
     // ordinary text and fields at their existing scratch cost.
     let sizes = if spans.iter().any(|s| s.font_size != px) {
-        scratch.filled(text.chars().count(), px)?
+        scratch.filled(plain_slots(face, text), px)?
     } else { &mut [][..] };
     // A wrap or ellipsis drops the last pair adjustment. Keep the original
     // advances only when the parent face cannot reproduce them.
     let advances = if spans.iter().any(|s| face.overrides(s)) {
-        scratch.filled(text.chars().count(), 0.)?
+        scratch.filled(plain_slots(face, text), 0.)?
     } else { &mut [][..] };
     let join_pairs = !rtl_inline || rtl_pairs;
     let mut shaped = if advances.is_empty() {
@@ -1402,7 +1547,7 @@ fn plain_spans<'a>(
     });
     let Broken { mut widest, min_width, line, visible, suffix } = broken;
     let natural = face.line_height() * px;
-    let line_height = row_height(natural, height, spans);
+    let line_height = row_height(natural, height, if field { &[] } else { spans });
     let ascent = face.ascent() * px + (line_height - natural) * 0.5;
     let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.glyphs))?;
     let mut base: Option<Placed> = None;
@@ -1746,19 +1891,40 @@ pub trait TextMeasurer {
 /// The guest's simple, single-face measurer, also used to replay guest layouts on a host.
 pub struct SingleFace<'a, 'f>(pub &'f Face<'a>);
 
+#[inline(never)]
+fn varied_inline<'a>(face: &Face<'_>, node: &inuit_core::Node<'_>, spans: &[Inline<'_>], room: f32,
+                     scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+    let style = &node.style;
+    let styled = face.varied(style.font_weight, style.axes);
+    plain_spans(styled.as_ref().unwrap_or(face), &[], node.text, style.font_size, style.letter_spacing,
+        room, style.line_height, style.line_clamp, spans, scratch, node.kind == inuit_core::tree::Kind::Input)
+}
+
 impl TextMeasurer for SingleFace<'_, '_> {
     fn plain_face(&self) -> Option<&Face<'_>> { Some(self.0) }
 
     fn measure_inline<'a>(&mut self, node: &inuit_core::Node<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         let style = &node.style;
-        if node.inline.is_empty() {
+        if node.inline.is_empty() && node.kind != inuit_core::tree::Kind::Text {
             return self.measure_styled(node.text, style, room, scratch);
         }
-        let styled = self.0.varied(style.font_weight, style.axes);
-        plain_spans(styled.as_ref().unwrap_or(self.0), &[], node.text, style.font_size, style.letter_spacing,
-            room, style.line_height, style.line_clamp, node.inline, scratch)
+        // A label with missing marks uses the same .notdef advances as a
+        // styled span. Fields that need those advances already supply a span.
+        let single;
+        let spans = if node.inline.is_empty() {
+            single = [Inline { end: node.text.len(), family: style.family, font_weight: style.font_weight,
+                font_size: style.font_size, axes: style.axes, letter_spacing: style.letter_spacing,
+                color: style.color, link: None, focused: false }];
+            &single[..]
+        } else { node.inline };
+        if (self.0.weight != style.font_weight || self.0.axes != style.axes) && self.0.is_variable() {
+            return varied_inline(self.0, node, spans, room, scratch);
+        }
+        plain_spans(self.0, &[], node.text, style.font_size, style.letter_spacing,
+            room, style.line_height, style.line_clamp, spans, scratch, node.kind == inuit_core::tree::Kind::Input)
     }
 
+    #[inline(never)]
     fn measure_styled<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         let styled = self.0.varied(style.font_weight, style.axes);
         plain_lines(styled.as_ref().unwrap_or(self.0), &[], text, style.font_size, style.letter_spacing, room, style.line_height, style.line_clamp, scratch)

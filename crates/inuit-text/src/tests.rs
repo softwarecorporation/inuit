@@ -20,13 +20,13 @@ fn mixed_inline_wraps_shaped_pairs_with_one_run_of_scratch() {
         let peak = text.chars().count() * size_of::<Shaped>() + slots * size_of::<Placed>();
         let mut bytes = vec![0; peak];
         let mut scratch = Scratch::new(&mut bytes);
-        let layout = plain_spans(&face, &[], text, 16., 0., room, None, 0, &spans, &mut scratch).unwrap();
+        let layout = plain_spans(&face, &[], text, 16., 0., room, None, 0, &spans, &mut scratch, false).unwrap();
         assert_eq!(layout.lines, lines);
         assert_eq!(layout.glyphs.len(), slots - 1);
         assert_eq!(layout.glyphs[2].glyph, glyph);
         assert_eq!(scratch.used(), peak);
         let mut short = vec![0; peak - 1];
-        let error = plain_spans(&face, &[], text, 16., 0., room, None, 0, &spans, &mut Scratch::new(&mut short)).unwrap_err();
+        let error = plain_spans(&face, &[], text, 16., 0., room, None, 0, &spans, &mut Scratch::new(&mut short), false).unwrap_err();
         assert_eq!(error.needed, peak);
     }
 }
@@ -328,7 +328,7 @@ fn inline_boundaries_inside_a_stack_keep_the_same_glyphs() {
             axes: FontAxes::default(), letter_spacing: 0., color: Style::plain_text(1.).color, link: None, focused: false };
         let spans = [first, Inline { end: text.len(), ..first }];
         let mut bytes = [0; 4096];
-        let layout = plain_spans(&face, &[], text, 16., 0., 96., None, 0, &spans, &mut Scratch::new(&mut bytes)).unwrap();
+        let layout = plain_spans(&face, &[], text, 16., 0., 96., None, 0, &spans, &mut Scratch::new(&mut bytes), false).unwrap();
         let glyphs: Vec<_> = layout.glyphs.iter().map(|g| g.glyph).collect();
         assert_eq!(glyphs, [face.glyph('ą'), face.glyph('\u{301}'), face.glyph('b')], "split at {end}");
     }

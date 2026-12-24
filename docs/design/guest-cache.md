@@ -150,7 +150,9 @@ to Hebrew. The [hit test](../../crates/inuit-abi/tests/rtl_marks.rs) compares
 the visual stops with the shaped host. Leading blanks leave the first letter
 to set the paragraph direction. In a right-to-left field, each trailing blank
 extends the selection left of the origin by its advance plus letter spacing.
-This mixed path still excludes punctuation and numbers.
+If only Hebrew letters are missing, replay moves each missing glyph with
+its RTL cell, even when its advance is zero. The source byte ranges stay
+unchanged for typing and selection.
 
 When a mixed word falls back to source order, the host replay uses the
 same [plain glyph positions](../../crates/inuit-text/src/lib.rs) as the guest.
