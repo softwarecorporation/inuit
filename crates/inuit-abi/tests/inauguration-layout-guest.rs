@@ -141,6 +141,14 @@ fn cases() -> Vec<u8> {
         }
         count += 1;
     });
+    grid_space::contributions(|values, fractions, autos, expected| {
+        let bits = |n: f32| u64::from(n.to_bits());
+        let tail = [fractions.into(), bits(autos as f32), 1, bits(expected)];
+        for word in [25, 6].into_iter().chain(values.map(bits)).chain(tail) {
+            bytes.extend(word.to_le_bytes());
+        }
+        count += 1;
+    });
     // The host checks these same outputs against the Rust fallback.
     if inuit_inaug::layout().is_some() {
         grid_space::cases(|totals, fixed, limit, wrap| {

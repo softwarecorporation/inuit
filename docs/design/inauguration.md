@@ -1747,6 +1747,11 @@ checks the resulting rectangles. The [guest harness](../../crates/inuit-abi/test
 checks seven intervals, including reversed and negative lines, and guards
 both sides of the two output words.
 
+For each child, `inuit-layout-grid-contribution` subtracts the gaps and
+the space already occupied in its span. Fractional tracks claim the remainder
+as a group. Rust splits it by weight in `f64` to keep large weights in range.
+Without fractions, Inauguration returns the increase per automatic track.
+
 Rust measures the tracks and writes their sizes and offsets in two scans.
 Between them `inuit-layout-grid-space` uses the totals to choose a fixed,
 limited or natural extent, reserve pixels and gaps, and divide the rest
@@ -1769,6 +1774,7 @@ Rust and the guest repeats the [same cases](../../crates/inuit-layout/tests/comm
 | `inuit-layout-caret-shift` | aligned pen position, inner width, right padding and bar width in device pixels | How far to scroll a single-line input to keep the bar visible. |
 | `inuit-layout-row-shift` | caret, anchor and both marked row tops, line height and inner height | Scroll to show the lowest row without hiding the active end of a backward selection. |
 | `inuit-layout-grid-lines` | two signed lines (`i32::MIN` for automatic) and their spans | First line and number of tracks. |
+| `inuit-layout-grid-contribution` | child size, gap count and length, occupied length, fraction flag and auto count | Total length for fractions or increase per auto track. |
 | `inuit-layout-grid-space` | rigid and automatic lengths, fraction weight and unit, auto count, fixed size, limit and wrap | Spare length, optional shrink ratio and extra per auto track. Absent lengths use `2^32`. |
 | `inuit-layout-clipped` | a clip, which may be absent, and the rectangle of a node | The part of the clip inside the rectangle, or an empty one at the corner of the clip. |
 

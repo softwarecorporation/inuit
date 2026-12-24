@@ -295,16 +295,17 @@ impl<'a> Tracks<'a> {
     fn contribute(&mut self, lines: Lines, size: f32) {
         let range = self.range(lines);
         let Some(items) = self.items.get_mut(range) else { return };
-        let room = (size - gaps(items.len()) * self.gap).max(0.);
         let weight: f64 = items.iter().map(|t| f64::from(t.weight.max(0.))).sum();
         let autos = items.iter().filter(|t| t.weight < 0.).count();
         let used: f32 = items.iter().filter(|t| t.weight <= 0.).map(|t| t.size).sum();
-        let extra = (room - used).max(0.);
+        let values = [size, gaps(items.len()), self.gap, used];
+        let extra = inuit_inaug::grid_contribution_of(values, weight > 0., autos)
+            .unwrap_or_else(|| grid_contribution(values, weight > 0., autos));
         for t in items {
             if t.weight > 0. {
                 t.size = t.size.max((f64::from(extra) * f64::from(t.weight) / weight) as f32);
             } else if weight == 0. && t.weight < 0. {
-                t.size += extra / autos as f32;
+                t.size += extra;
             }
         }
     }
@@ -356,6 +357,12 @@ impl<'a> Tracks<'a> {
             _ => (0., 0.),
         }
     }
+}
+
+fn grid_contribution([size, gaps, gap, used]: [f32; 4], fractions: bool, autos: usize) -> f32 {
+    let room = (size - gaps * gap).max(0.);
+    let extra = (room - used).max(0.);
+    if fractions { extra } else if autos > 0 { extra / autos as f32 } else { 0. }
 }
 
 fn grid_space(
@@ -481,6 +488,18 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 #[cfg(test)]
 #[path = "../tests/common/grid_space.rs"]
 mod space_cases;
+
+#[test]
+fn grid_contribution_matches_rust() {
+    space_cases::contributions(|values, fractions, autos, expected| {
+        let rust = grid_contribution(values, fractions, autos);
+        assert_eq!(rust.to_bits(), expected.to_bits());
+        if inuit_inaug::layout().is_some() {
+            let actual = inuit_inaug::grid_contribution_of(values, fractions, autos).unwrap();
+            assert_eq!(actual.to_bits(), rust.to_bits(), "{values:?}, fractions {fractions}, autos {autos}");
+        }
+    });
+}
 
 #[test]
 fn grid_space_matches_rust() {

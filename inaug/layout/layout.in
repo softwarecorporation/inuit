@@ -340,6 +340,17 @@ fn inuit-layout-row-shift(caret: Int, anchor: Int, start: Int, end: Int, line: I
   return overflow.max(0.0).min(active).to_bits();
 }
 
+// A spanning child grows fractional tracks first. Without fractions,
+// return the increase for each automatic track instead.
+fn inuit-layout-grid-contribution(size: Int, gaps: Int, gap: Int, used: Int, fractions: Int, autos: Int) -> Int {
+  let spacing = f32_from_bits(gaps) * f32_from_bits(gap);
+  let room = (f32_from_bits(size) - spacing).max(0.0);
+  let extra = (room - f32_from_bits(used)).max(0.0);
+  if fractions == 1 { return extra.to_bits(); }
+  if autos == 0 { return 0; }
+  return (extra / f32_from_bits(autos)).to_bits();
+}
+
 // Divide one axis after measuring its tracks. The caller keeps the two
 // scans; no track crosses the binding. Missing lengths use a word outside
 // the range of f32 bits, including the ratio when no shrinking is needed.

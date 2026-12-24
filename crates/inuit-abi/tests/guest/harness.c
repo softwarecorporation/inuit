@@ -1223,6 +1223,7 @@ static int soft_cases(Span object, Span cases, uint32_t count) {
 //  19 font axis  f64 bits and slant flag. Returns sign-extended 16.16 or +2^31.
 //  20 mark origin x, baseline, parent x/y, mark x/y and scale as f32 bits.
 //                 Returns x and baseline as f32 bits in two words.
+//  25 grid contribution: size, gap count, gap length, used, fractions flag, auto count.
 static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*fixed)(Word, Word, Word *) = load(object, "inuit-layout-fixed");
     Sized *sized = load(object, "inuit-layout-sized");
@@ -1247,6 +1248,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*align_child)(Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-align");
     Word (*clipped)(Word, const Word *, const Word *, Word *) = load(object, "inuit-layout-clipped");
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
+    Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
     Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
     Style *gap_points = load(object, "inuit-style-gap-points");
     Word (*stack_gaps)(const Word *, Word, Word, Word, Word *, Word *, Word) = load(object, "inuit-style-stack-gaps");
@@ -1257,7 +1259,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 24 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 25 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 25 && words != 6) fail("expected six grid contribution arguments");
         if (helper == 24 && words != 5) fail("expected five line end arguments");
         if (helper == 23 && words != 1) fail("expected one text length");
         if (helper == 22 && words != 2) fail("expected number text length and position");
@@ -1389,6 +1392,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             got[1] = line_end(in[0], in[1], in[2], in[3], in[4], out + 1);
             if (out[0] != MARK || out[2] != MARK) fail("line end wrote outside the lent word");
             got[0] = out[1];
+            break;
+        case 25:
+            if (results != 1) fail("expected one grid contribution");
+            got[0] = grid_contribution(in[0], in[1], in[2], in[3], in[4], in[5]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

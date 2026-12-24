@@ -1,3 +1,17 @@
+// Child size, gap count, gap length and occupied length in the span.
+pub fn contributions(mut check: impl FnMut([f32; 4], bool, usize, f32)) {
+    let span = [42.5, 3., 1.25, 8.75];
+    check(span, true, 2, 30.);
+    check(span, false, 2, 15.);
+    check(span, false, 0, 0.);
+    check([1., 0., 8., 0.], true, 0, 1.);
+    check([1., 2., 0.125, 0.25], false, 3, 0.5 / 3.);
+    check([2., 3., 1., 0.], true, 0, 0.);
+    check([9., 2., 1., 8.], false, 2, 0.);
+    check([f32::MAX, 2., f32::MAX, 0.], true, 0, 0.);
+    check([f32::INFINITY, 1., 1., f32::INFINITY], false, 1, 0.);
+}
+
 // The totals after the first scan: rigid length including gaps, auto length,
 // fraction weight, natural length of a fraction and number of auto tracks.
 pub fn cases(mut check: impl FnMut([f32; 5], Option<f32>, Option<f32>, bool)) {

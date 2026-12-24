@@ -157,6 +157,8 @@ unsafe extern "C" {
     safe fn row_shift(caret: usize, anchor: usize, start: usize, end: usize, line: usize, height: usize) -> usize;
     #[link_name = "inuit-layout-grid-lines"]
     fn grid_lines(start: isize, end: isize, start_span: isize, end_span: isize, out: *mut isize) -> isize;
+    #[link_name = "inuit-layout-grid-contribution"]
+    safe fn grid_contribution(size: usize, gaps: usize, gap: usize, used: usize, fractions: usize, autos: usize) -> usize;
     #[link_name = "inuit-layout-grid-space"]
     fn grid_space(rigid: usize, auto: usize, weight: usize, unit: usize, count: usize,
         fixed: usize, limit: usize, wrap: usize, out: *mut usize) -> usize;
@@ -192,6 +194,21 @@ pub fn layout() -> Option<&'static Layout> {
 
 #[cfg(not(inauguration_layout))]
 pub fn layout() -> Option<&'static Layout> {
+    None
+}
+
+#[doc(hidden)]
+#[cfg(inauguration_layout)]
+pub fn grid_contribution_of(values: [f32; 4], fractions: bool, autos: usize) -> Option<f32> {
+    layout()?;
+    let [size, gaps, gap, used] = values.map(|n| n.to_bits() as usize);
+    let bits = grid_contribution(size, gaps, gap, used, fractions.into(), (autos as f32).to_bits() as usize);
+    Some(f32::from_bits(bits as u32))
+}
+
+#[doc(hidden)]
+#[cfg(not(inauguration_layout))]
+pub fn grid_contribution_of(_: [f32; 4], _: bool, _: usize) -> Option<f32> {
     None
 }
 
