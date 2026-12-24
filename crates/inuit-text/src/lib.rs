@@ -662,6 +662,18 @@ impl<'a> Face<'a> {
         Some((index, inuit_inaug::mark_origin_of((parent.x, parent.baseline), offset, (0., 0.), self.scale(px))))
     }
 
+    // Some fonts draw an overline back from the advanced pen, selecting
+    // its width with Latin locl rather than positioning it with an anchor.
+    #[doc(hidden)]
+    pub fn field_overline(&self, base: u16, mark: u16) -> Option<u16> {
+        if base == 0 || mark == 0 || self.is_variable() || self.kerning.gpos.is_none()
+            || self.advance(mark) != 0. { return None; }
+        let cluster = [Shaped { glyph: base, ..Default::default() }];
+        let id = contextual_glyph(self, &cluster, GlyphId(mark), None, b"locl")?;
+        (id != 0 && id < self.face.number_of_glyphs() && self.advance(id) == 0.
+            && self.mark_offset(&self.face, base, id, false, false).is_none()).then_some(id)
+    }
+
     // HarfRust positions the mark relative to the pen after the base. Moving
     // an already rounded logical position can change the raster column.
     #[doc(hidden)]
@@ -1105,7 +1117,16 @@ pub fn field_pair_supported(face: Option<&Face<'_>>, base: char, mark: char) -> 
         let Some(pairs) = latin_pairs(mark) else {
             // A missing mark needs no anchor. Stop before U+0340, whose
             // canonical replacement may have ink even when it does not.
-            return mark <= '\u{33f}' && face.is_none_or(|f| f.glyph(mark) == 0);
+            if mark > '\u{33f}' { return false; }
+            let Some(face) = face else { return true };
+            let glyph = face.glyph(mark);
+            if glyph == 0 { return true; }
+            if mark != '\u{305}' || !face.keeps_marked_base(base, mark) { return false; }
+            let id = face.glyph(base);
+            let cluster = [Shaped { glyph: id, ..Default::default() }];
+            return face.field_overline(id, glyph).is_some()
+                && contextual_glyph(face, &cluster, GlyphId(glyph), None, b"ccmp").is_none()
+                && contextual_glyph(face, &[], GlyphId(id), Some(GlyphId(glyph)), b"ccmp").is_none();
         };
         if let Some(face) = face
             && let Some(c) = pairs.split_once(base).and_then(|(_, tail)| tail.chars().next())
@@ -1150,15 +1171,16 @@ fn latin_pairs(mark: char) -> Option<&'static str> {
 }
 
 // Latin ccmp can replace the accent over a capital or remove the dot
-// from i/j before an accent. Stay within one cluster and one output glyph.
+// from i/j. For locl require a width rule with just one preceding base.
 #[inline(never)]
-fn contextual_glyph(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId, next: Option<GlyphId>) -> Option<u16> {
+fn contextual_glyph(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId, next: Option<GlyphId>, tag: &[u8; 4]) -> Option<u16> {
     use ttf_parser::{gsub::{SingleSubstitution, SubstitutionSubtable}, opentype_layout::ChainedContextLookup};
     let table = face.face.tables().gsub.as_ref()?;
+    let localized = tag == b"locl";
     let script = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn"))?;
     for index in script.default_language?.feature_indices {
         let feature = table.features.get(index)?;
-        if feature.tag != ttf_parser::Tag::from_bytes(b"ccmp") { continue; }
+        if feature.tag != ttf_parser::Tag::from_bytes(tag) { continue; }
         for index in feature.lookup_indices {
             let lookup = table.lookups.get(index)?;
             if lookup.flags.0 != 0 { continue; }
@@ -1168,7 +1190,11 @@ fn contextual_glyph(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId, next: Op
                 }) = sub else { continue };
                 if !coverage.contains(mark) { continue; }
                 let Some(rules) = sets.get(input_classes.get(mark)) else { continue };
+                if localized && rules.is_empty() { return None; }
                 for rule in rules {
+                    if localized && (!rule.input.is_empty() || rule.lookups.len() != 1
+                        || rule.backtrack.len() != 1 || !rule.lookahead.is_empty()
+                        || rule.lookups.get(0)?.sequence_index != 0) { return None; }
                     if !rule.input.is_empty() || rule.lookups.len() != 1 { continue; }
                     if let Some(next) = next {
                         if !rule.backtrack.is_empty() || rule.lookahead.len() != 1
@@ -1181,7 +1207,10 @@ fn contextual_glyph(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId, next: Op
                     let record = rule.lookups.get(0)?;
                     if record.sequence_index != 0 { continue; }
                     let single = table.lookups.get(record.lookup_list_index)?;
-                    if single.flags.0 != 0 { continue; }
+                    if single.flags.0 != 0 {
+                        if localized { return None; }
+                        continue;
+                    }
                     for sub in single.subtables.into_iter::<SubstitutionSubtable>() {
                         match sub {
                             SubstitutionSubtable::Single(SingleSubstitution::Format1 { coverage, delta }) if coverage.contains(mark) =>
@@ -1191,7 +1220,10 @@ fn contextual_glyph(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId, next: Op
                             _ => (),
                         }
                     }
+                    if localized { return None; }
                 }
+                // FreeSerif's overline has a default width for unlisted base classes.
+                if localized { return Some(mark.0); }
             }
         }
     }
@@ -1437,7 +1469,7 @@ fn plain_run<'a>(
         if matches!(ch, 'i' | 'j') && glyph != 0
             && let Some(accent @ '\u{300}'..='\u{36f}') = text[end..].chars().next()
             && let next = face.glyph(accent) && next != 0
-            && let Some(id) = contextual_glyph(face, &[], GlyphId(glyph), Some(GlyphId(next)))
+            && let Some(id) = contextual_glyph(face, &[], GlyphId(glyph), Some(GlyphId(next)), b"ccmp")
             && id != 0 && id < face.face.number_of_glyphs() {
             glyph = id;
         }
@@ -1453,7 +1485,7 @@ fn plain_run<'a>(
             if cluster.len() == 1 && let Some((previous, id)) = last_pair && previous == key {
                 glyph = id;
             } else {
-                if let Some(id) = contextual_glyph(face, cluster, GlyphId(glyph), None)
+                if let Some(id) = contextual_glyph(face, cluster, GlyphId(glyph), None, b"ccmp")
                     && id != 0 && id < face.face.number_of_glyphs() && face.advance(id) == 0. {
                     glyph = id;
                 }

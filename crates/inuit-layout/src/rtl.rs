@@ -85,7 +85,7 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
                 if previous.is_none_or(|c| matches!(c, 'א'..='ת')) && after.starts_with(invisible) { continue; }
                 if !after.is_empty() || !previous.is_some_and(invisible) { return FieldRun::Unsupported; }
                 let mut letters = before.filter(|&c| !transparent(c));
-                if double {
+                if double || (mark == '\u{305}' && face.is_some_and(|f| f.glyph(mark) != 0)) {
                     let preceding = previous.filter(|&c| transparent(c)).and_then(|_| letters.clone().next());
                     if !inuit_text::terminal_pair_supported(face, preceding, base, mark) { return FieldRun::Unsupported; }
                 } else if !inuit_text::field_pair_supported(face, base, mark) { return FieldRun::Unsupported; }
@@ -321,7 +321,13 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
                 } else if let Some((at, id)) = composition && at == c.start {
                     glyph.glyph = id;
                 }
-                if i == 1 && source.len() == 2 && c.end == text.len() && replay_mark(face, node.text, c.start) {
+                if i == 1 && c.end == text.len() && node.text[c.start..].ends_with('\u{305}')
+                    && node.text[..c.start].ends_with(invisible)
+                    && let Some(id) = face.field_overline(source[0].glyph, glyph.glyph) {
+                    glyph.glyph = id;
+                    glyph.x = pen + face.advance(source[0].glyph) * px;
+                    glyph.baseline = source[0].baseline;
+                } else if i == 1 && source.len() == 2 && c.end == text.len() && replay_mark(face, node.text, c.start) {
                     glyph.x = face.field_mark_x(source[0].glyph, glyph.glyph, pen, px);
                     // The missing mark advances ink separately, but insertion
                     // stops use the sum of both advances as one cluster.

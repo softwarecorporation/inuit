@@ -178,6 +178,11 @@ The letter and mark need not compose: a grave accent can attach to `q`.
 If the font lacks a noncomposing mark in U+0300–U+033F, the missing
 glyph stays in the letter's cell. This stops before U+0340, which can
 normalize to a grave accent that the font does supply.
+A mapped U+0305 can draw back from the pen after the final letter.
+FreeSerif selects the overline width with a Latin `locl` rule on the
+preceding base class. Unlisted classes keep the original glyph. This
+path requires a static font with GPOS, no matching anchor on the result,
+zero advance before and after substitution and no intervening ligature.
 With adjacent controls, only the final letter immediately after the pair
 can carry a mark. A mapped composition must stay intact or split back
 into exactly the original base and zero-advance mark. The field can

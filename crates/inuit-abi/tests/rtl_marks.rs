@@ -204,6 +204,62 @@ fn split_accent_font(accent: char, base: char, mark: char) -> Vec<u8> {
 }
 
 #[test]
+fn terminal_overlines_use_the_base_class_and_keep_the_default_width() {
+    let original = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = Face::new(original, 0, 400).unwrap();
+    let mark = face.glyph('\u{301}');
+    let narrow = face.glyph('\u{300}');
+    let offset = |tag| {
+        let r = original[12..].chunks_exact(16).find(|r| &r[..4] == tag).unwrap();
+        u32::from_be_bytes(r[8..12].try_into().unwrap()) as usize
+    };
+    let mut font = original.to_vec();
+    // Give U+0305 a zero-width glyph. Latin locl substitutes another one
+    // after q only. An anchor or a spacing replacement needs different replay.
+    let cmap = [0, 1, 3, 1, 0, 12, 6, 1560, 0, 0, 774];
+    let ids = (0..=0x304).map(|c| face.glyph(char::from_u32(c).unwrap()));
+    for (word, slot) in cmap.into_iter().chain(ids).chain([mark]).zip(font[offset(b"cmap")..].chunks_exact_mut(2)) {
+        slot.copy_from_slice(&word.to_be_bytes());
+    }
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":16,"letterSpacing":-4}}]}"#;
+    for (target, anchored, supported) in [(narrow, true, false), (face.glyph('A'), false, false), (narrow, false, true)] {
+        let words = [
+            1, 0, 10, 30, 44, 1, 0x6c61, 0x746e, 8, 4, 0, 0, 0xffff, 1, 0,
+            1, 0x6c6f, 0x636c, 8, 0, 1, 0, 2, 6, 78,
+            6, 0, 1, 8, 2, 16, 22, 30, 38, 2, 0, 46, // chained classes
+            1, 1, mark, 1, face.glyph('q'), 1, 1, 1, mark, 1, 1, 1, mark, 1, 0,
+            1, 4, 1, 1, 1, 0, 1, 0, 1, // one preceding class, one lookup
+            1, 0, 1, 8, 2, 8, 1, target, 1, 1, mark,
+        ];
+        for (word, slot) in words.into_iter().zip(font[offset(b"GSUB")..].chunks_exact_mut(2)) {
+            slot.copy_from_slice(&word.to_be_bytes());
+        }
+        if !anchored {
+            let gpos = offset(b"GPOS");
+            let at = original[gpos..].windows(4).position(|w| w == b"mark").unwrap();
+            font[gpos + at + 3] = b'j';
+        }
+        let reader = Face::new(&font, 0, 400).unwrap();
+        for (text, id) in [("אa\u{200b}\u{200d}q\u{305}", narrow), ("אa\u{200b}b\u{305}", mark)] {
+            if !supported && id == mark { continue; }
+            let data = serde_json::json!({"s":text}).to_string();
+            let mut bytes = vec![0; 64 * 1024];
+            let mem = &mut Scratch::new(&mut bytes);
+            let screen = read_view_ir(ir, Some(data.as_bytes()), 1., mem).unwrap();
+            let field = layout(&screen, 256., 40., &mut SingleFace(&reader), mem).unwrap().nodes[1];
+            assert_eq!(!field.cells().is_empty(), supported, "{text} {target} {anchored}");
+            if supported {
+                let runs = inuit_text::shape(&reader, &[], text, 16.);
+                assert_eq!(runs.glyphs.last().unwrap().id, id);
+                let ink = field.text.unwrap().glyphs;
+                assert_eq!(ink[2].glyph, id);
+                assert_eq!(ink[2].x, ink[1].x + reader.advance(ink[1].glyph) * 16.);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_reexpanded_accent_after_two_controls_keeps_one_field_stop() {
     let font = split_accent_font('é', 'e', '\u{301}');
     let mut spacing = font.clone();
