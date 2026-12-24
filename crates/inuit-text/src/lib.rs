@@ -1005,6 +1005,17 @@ fn plain_pair(composed: char, mark: char) -> bool {
     composed <= '\u{17f}' || matches!(mark, '\u{301}' | '\u{327}' | '\u{328}')
 }
 
+// The plain cache can supply both glyphs for one source scalar only when
+// Latin ccmp reverses its composition. Hit testing already has those cells.
+#[doc(hidden)]
+pub fn terminal_expansion_supported(face: Option<&Face<'_>>, preceding: Option<char>, ch: char) -> bool {
+    if !matches!(ch, 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ſ') { return false; }
+    let Some(face) = face else { return true };
+    if face.is_variable() { return false; }
+    let Some((base, mark)) = face.expanded_accent(ch) else { return false };
+    face.field_mark_supported(mark) && preceding.is_none_or(|left| latin_ligature(face, left, base, None).is_none())
+}
+
 // A font can join across controls even for pairs outside the plain
 // shaper's repertoire (for example fj). Such marks need a ligature anchor.
 #[doc(hidden)]

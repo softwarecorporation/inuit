@@ -67,7 +67,7 @@ impl<'a> Levels<'a> {
     #[doc(hidden)]
     pub fn inline_at(&mut self, at: usize, end: usize) -> (u8, bool) {
         let level = self.at(at);
-        let strong = |b: u8| b == 0xd7 || b == 0xc3 || b.is_ascii_alphabetic();
+        let strong = |b: u8| matches!(b, 0xd7 | 0xc3..=0xc5) || b.is_ascii_alphabetic();
         let byte = self.bytes[at];
         if byte.is_ascii_control() {
             self.script_end = at + 1;

@@ -179,6 +179,10 @@ can carry a mark. A canonical pair must compose into one glyph or split
 back into exactly the original base and zero-advance mark. Static fonts
 also support uncomposed attachments unless the base can join a preceding
 letter across the controls, as in FreeSerif's `fj` ligature.
+The last letter may itself be precomposed in Latin-1 or Extended-A if a
+static font splits it into its exact ASCII base and zero-advance mark and
+the base cannot join across the controls. Both glyphs share one source
+cell.
 The field must have no adjacent letters that the plain cache might join.
 Fields share the plain shaper's Latin pair table. If the font has a composed glyph
 the plain shaper cannot reproduce, or a coverage-based `ccmp` rule

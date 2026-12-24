@@ -38,7 +38,13 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
                 let next = text[at + ch.len_utf8()..].chars().next();
                 let letter = |c: char| c.is_ascii_alphabetic() || matches!(c, 'א'..='ת');
                 if invisible(previous) {
-                    if !next.is_none_or(letter) { return FieldRun::Unsupported; }
+                    if let Some(c) = next && !letter(c) {
+                        if !hebrew || attached || composed || at + ch.len_utf8() + c.len_utf8() != text.len()
+                            || inuit_text::has_latin_pair(text) { return FieldRun::Unsupported; }
+                        let preceding = if transparent(ch) { text[..at].chars().rev().find(|&c| !transparent(c)) } else { None };
+                        return if inuit_text::terminal_expansion_supported(face, preceding, c) { FieldRun::Controls }
+                            else { FieldRun::Unsupported };
+                    }
                     double = true;
                 } else if (at != 0 && !letter(previous) && !field_mark(previous))
                     || !next.is_none_or(|c| letter(c) || invisible(c)) {

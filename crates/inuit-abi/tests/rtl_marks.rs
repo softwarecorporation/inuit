@@ -183,9 +183,9 @@ fn kerning_across_attached_marks_stays_in_the_base_span() {
     check_font(instrument.to_vec(), &["אx\u{301}V"], 12, 16, 0, Some((13, 0)), Runs::default());
 }
 
-// Replace only Geist's GSUB in memory. The Latin script splits é into the
-// requested glyphs, leaves í intact and joins ff into one wider glyph.
-fn split_accent_font(base: char, mark: char) -> Vec<u8> {
+// Replace only Geist's GSUB in memory. The Latin script splits one accent
+// into the requested glyphs and joins ff into one wider glyph.
+fn split_accent_font(accent: char, base: char, mark: char) -> Vec<u8> {
     let mut font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec();
     let face = Face::new(&font, 0, 400).unwrap();
     let words: &[u16] = &[
@@ -193,7 +193,7 @@ fn split_accent_font(base: char, mark: char) -> Vec<u8> {
         1, 0x6c61, 0x746e, 8, 4, 0, 0, 0xffff, 2, 0, 1, // latn
         2, 0x6363, 0x6d70, 14, 0x6c69, 0x6761, 20, 0, 1, 0, 0, 1, 1, // ccmp, liga
         2, 6, 34,
-        2, 0, 1, 8, 1, 14, 1, 8, 2, face.glyph(base), face.glyph(mark), 1, 1, face.glyph('é'),
+        2, 0, 1, 8, 1, 14, 1, 8, 2, face.glyph(base), face.glyph(mark), 1, 1, face.glyph(accent),
         4, 0, 1, 8, 1, 18, 1, 8, 1, 4, face.glyph('W'), 2, face.glyph('f'), 1, 1, face.glyph('f'),
     ];
     let record = font[12..].chunks_exact(16).find(|r| &r[..4] == b"GSUB").unwrap();
@@ -205,38 +205,55 @@ fn split_accent_font(base: char, mark: char) -> Vec<u8> {
 
 #[test]
 fn a_reexpanded_accent_after_two_controls_keeps_one_field_stop() {
-    let font = split_accent_font('e', '\u{301}');
+    let font = split_accent_font('é', 'e', '\u{301}');
     let mut spacing = font.clone();
     let acute = Face::new(&font, 0, 400).unwrap().glyph('\u{301}');
     let metrics = spacing[12..].chunks_exact(16).find(|r| &r[..4] == b"hmtx").unwrap();
     let at = u32::from_be_bytes(metrics[8..12].try_into().unwrap()) as usize + usize::from(acute) * 4;
     spacing[at..at + 2].copy_from_slice(&500u16.to_be_bytes());
     assert!(Face::new(&spacing, 0, 400).unwrap().advance(acute) > 0.);
-    let text = "א\u{200b}\u{200d}e\u{301}";
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":11,"letterSpacing":-4}}]}"#;
-    let data = serde_json::json!({"s":text}).to_string();
-    let mut bytes = vec![0; 64 * 1024];
-    let mem = &mut Scratch::new(&mut bytes);
-    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., mem).unwrap();
-    for other in [spacing, split_accent_font('x', '\u{301}'), split_accent_font('e', '\u{300}')] {
-        let face = Face::new(&other, 0, 400).unwrap();
+    let rejected = [spacing, split_accent_font('é', 'x', '\u{301}'), split_accent_font('é', 'e', '\u{300}')];
+    for text in ["א\u{200b}\u{200d}e\u{301}", "א\u{200b}\u{200d}é"] {
+        let data = serde_json::json!({"s":text}).to_string();
+        let mut bytes = vec![0; 64 * 1024];
+        let mem = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir, Some(data.as_bytes()), 1., mem).unwrap();
+        for other in &rejected {
+            let face = Face::new(other, 0, 400).unwrap();
+            let field = layout(&screen, 256., 40., &mut SingleFace(&face), mem).unwrap().nodes[1];
+            assert!(field.cells().is_empty());
+        }
+        let face = Face::new(&font, 0, 400).unwrap();
         let field = layout(&screen, 256., 40., &mut SingleFace(&face), mem).unwrap().nodes[1];
-        assert!(field.cells().is_empty());
+        let runs = inuit_text::shape(&face, &[], text, 11.);
+        let stops = inuit_text::shaping::stops_spaced(text, &runs, -4.);
+        assert_eq!(field.cells().len() + 1, stops.len());
+        for stop in stops {
+            assert_eq!(inuit_layout::field_position(text, field.cells(), 40., stop.byte).0, stop.x);
+        }
     }
+}
+
+#[test]
+fn terminal_expansions_require_a_final_latin_letter_and_an_exact_split() {
+    let font = split_accent_font('Ā', 'A', '\u{304}');
     let face = Face::new(&font, 0, 400).unwrap();
-    let field = layout(&screen, 256., 40., &mut SingleFace(&face), mem).unwrap().nodes[1];
-    let runs = inuit_text::shape(&face, &[], text, 11.);
-    let stops = inuit_text::shaping::stops_spaced(text, &runs, -4.);
-    assert_eq!(field.cells().len() + 1, stops.len());
-    for stop in stops {
-        assert_eq!(inuit_layout::field_position(text, field.cells(), 40., stop.byte).0, stop.x);
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":11,"letterSpacing":-4}}]}"#;
+    for (suffix, supported) in [("Ā", true), ("Āx", false), ("Ā\u{301}", false), ("α", false), ("é", false)] {
+        let data = serde_json::json!({"s":format!("אa\u{200b}\u{200d}{suffix}")}).to_string();
+        let mut bytes = vec![0; 64 * 1024];
+        let mem = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir, Some(data.as_bytes()), 1., mem).unwrap();
+        let field = layout(&screen, 256., 40., &mut SingleFace(&face), mem).unwrap().nodes[1];
+        assert_eq!(!field.cells().is_empty(), supported, "{suffix}");
     }
 }
 
 #[test]
 fn latin_composition_follows_the_fonts_final_substitution() {
     use inuit_text::TextMeasurer;
-    let font = split_accent_font('e', '\u{301}');
+    let font = split_accent_font('é', 'e', '\u{301}');
     let face = Face::new(&font, 0, 400).unwrap();
     let mut bytes = [0; 4096];
     let laid = SingleFace(&face).measure("e\u{301}i\u{301}", 16., 400, inuit_core::tree::Family::Sans, 96.,
