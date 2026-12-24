@@ -167,6 +167,9 @@ unsafe extern "C" {
     fn grid_order(areas: *const grid_cells::Area, order: *mut u32, count: usize, rows: usize) -> usize;
     #[link_name = "inuit-layout-grid-sparse"]
     fn grid_sparse(areas: *mut grid_cells::Area, count: usize, left: isize, top: isize, right: isize, rows: isize) -> isize;
+    #[link_name = "inuit-layout-grid-expiry"]
+    fn grid_expiry(areas: *mut grid_cells::Area, count: usize, left: isize, top: isize, right: isize, rows: isize,
+        work: *mut u64) -> isize;
     #[link_name = "inuit-layout-grid-single"]
     safe fn grid_single(current: usize, weight: usize, request: usize) -> usize;
     #[link_name = "inuit-layout-grid-contribution"]
@@ -229,6 +232,23 @@ pub mod grid_cells {
 
     #[cfg(not(inauguration_layout))]
     pub fn place_rows(_: &mut [Area], _: i32) -> Option<bool> {
+        None
+    }
+
+    #[cfg(inauguration_layout)]
+    #[inline(never)]
+    pub fn place_expiring(areas: &mut [Area], left: i32, top: i32, right: i32, rows: i32) -> Option<i32> {
+        super::layout()?;
+        let mut work = [0u64; 72];
+        // SAFETY: the helper borrows 128 i32 expiries and eight pointers. It
+        // only updates automatic starts in the disjoint four-i32 records.
+        let bottom = unsafe { super::grid_expiry(areas.as_mut_ptr(), areas.len(), left as isize,
+            top as isize, right as isize, rows as isize, work.as_mut_ptr()) };
+        (bottom != -2).then_some(bottom as i32)
+    }
+
+    #[cfg(not(inauguration_layout))]
+    pub fn place_expiring(_: &mut [Area], _: i32, _: i32, _: i32, _: i32) -> Option<i32> {
         None
     }
 

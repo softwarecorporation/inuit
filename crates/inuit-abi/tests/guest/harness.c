@@ -1253,6 +1253,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*grid_rows)(int32_t *, Word, int64_t) = load(object, "inuit-layout-grid-rows");
     Word (*grid_order)(const int32_t *, uint32_t *, Word, Word) = load(object, "inuit-layout-grid-order");
     int64_t (*grid_sparse)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t) = load(object, "inuit-layout-grid-sparse");
+    int64_t (*grid_expiry)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t, Word *) = load(object, "inuit-layout-grid-expiry");
     Word (*grid_single)(Word, Word, Word) = load(object, "inuit-layout-grid-single");
     Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
     Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
@@ -1550,6 +1551,16 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         fail("sparse search lost a blocker across the word boundary");
     int32_t wall[] = {0, 1, 0, INT32_MAX, INT32_MIN, 1, INT32_MIN, 1};
     if (grid_sparse(wall, 2, 0, 0, 1, 0) != -1 || wall[6] != INT32_MIN) fail("sparse grid row overflow");
+    Word expiry[74] = {77};
+    expiry[73] = 88;
+    int32_t mixed[][4] = {
+        {INT32_MIN, 64, INT32_MIN, 3}, {63, 2, 2, 2}, {INT32_MIN, 63, INT32_MIN, 2},
+    };
+    const int32_t expected_mixed[][4] = {{0, 64, 4, 3}, {63, 2, 2, 2}, {64, 63, 4, 2}};
+    if (grid_expiry(mixed[0], 3, 0, 0, 128, 0, expiry + 1) != 7 || memcmp(mixed, expected_mixed, sizeof mixed))
+        fail("multi-row grid missed a future reservation");
+    if (grid_expiry(wall, 2, 0, 0, 1, 0, expiry + 1) != -1 || wall[6] != INT32_MIN || expiry[0] != 77 || expiry[73] != 88)
+        fail("grid expiry overflow or guard");
     return differed || grid_differed;
 }
 

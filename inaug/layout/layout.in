@@ -768,6 +768,107 @@ fn inuit-layout-grid-sparse(areas: Int, count: Int, left: Int, top: Int, right: 
   return bottom;
 }
 
+// The cursor never moves up. One exclusive end per column therefore covers
+// every earlier automatic cell. Future reservations may have gaps before
+// them, so test those intervals separately against the whole candidate.
+fn inuit-layout-grid-expiry(areas: Int, count: Int, left: Int, top: Int, right: Int, rows: Int, work: Int) -> Int {
+  let columns = right - left;
+  if columns < 1 || columns > 128 { return -2; }
+  let auto = 0 - 2147483648;
+  if left == auto || top == auto || rows < 0 { return -1; }
+  let limit = areas + count * 16;
+  let future = work + 512;
+  let tail = future;
+  let bottom = rows;
+  let pos = 0;
+  while pos < columns {
+    store32(work + pos * 4, top);
+    pos = pos + 1;
+  }
+  let at = areas;
+  while at != limit {
+    let col = grid-line(at);
+    let width = grid-line(at + 4);
+    let row = grid-line(at + 8);
+    let height = grid-line(at + 12);
+    if width < 1 || width > columns || height < 1 { return -1; }
+    if row == auto {
+      if col != auto { return -2; }
+    } else {
+      let end = row + height;
+      if col < left || col + width > right || row < top || end > 2147483647 { return -1; }
+      if end > bottom { bottom = end; }
+      if row == top {
+        pos = col - left;
+        while pos < col - left + width {
+          if end > grid-line(work + pos * 4) { store32(work + pos * 4, end); }
+          pos = pos + 1;
+        }
+      } else {
+        if tail == future + 64 { return -2; }
+        store64(tail, at);
+        tail = tail + 8;
+      }
+    }
+    at = at + 16;
+  }
+  let x = 0;
+  let y = top;
+  at = areas;
+  while at != limit {
+    if grid-line(at + 8) == auto {
+      let span = load32(at + 4);
+      let height = load32(at + 12);
+      let change = 2147483647;
+      if x != 0 { change = y + 1; }
+      while true {
+        if x + span > columns {
+          x = 0;
+          y = change;
+          change = 2147483647;
+        }
+        if y + height > 2147483647 { return -1; }
+        pos = x;
+        while pos < x + span && x + span <= columns {
+          let end = grid-line(work + pos * 4);
+          if end > y {
+            if end < change { change = end; }
+            x = pos + 1;
+          }
+          pos = pos + 1;
+        }
+        if x + span <= columns {
+          let p = future;
+          while p != tail {
+            let fixed = load64(p);
+            let row = grid-line(fixed + 8);
+            let end = row + load32(fixed + 12);
+            let lo = grid-line(fixed) - left;
+            let hi = lo + load32(fixed + 4);
+            if end > y && row < y + height && lo < x + span && hi > x {
+              if end < change { change = end; }
+              x = hi;
+              break;
+            }
+            p = p + 8;
+          }
+          if p == tail { break; }
+        }
+      }
+      store32(at, left + x);
+      store32(at + 8, y);
+      if y + height > bottom { bottom = y + height; }
+      let stop = x + span;
+      while x < stop {
+        store32(work + x * 4, y + height);
+        x = x + 1;
+      }
+    }
+    at = at + 16;
+  }
+  return bottom;
+}
+
 // Grid lines are zero based. Negative lines precede the explicit grid.
 // An automatic start stays unresolved until the occupancy pass.
 fn inuit-layout-grid-lines(start: Int, end: Int, start-span: Int, end-span: Int, out: Int) -> Int {

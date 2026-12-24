@@ -1767,8 +1767,15 @@ opening. Reservations must be ordered by starting row in either direction,
 the grid must fit in 128 columns and each remaining cell must be one row tall
 with an automatic column. Two words hold the blocked columns until a reservation
 starts or ends. Only a failed search from the left edge can skip all rows up
-to that change. For other shapes and smaller grids the Rust cursor skips
-expired placements at the front and trailing cells with no live reservation.
+to that change.
+
+For mixed heights, `inuit-layout-grid-expiry` tracks the last occupied row
+end in each of up to 128 columns. The cursor never moves up. A reservation
+that starts below the first row can leave a gap, so the helper checks up to
+eight such reservations separately against each cell's full height. The
+binding lends 576 stack bytes. For more reservations, fixed columns on auto
+rows or grids outside these limits, Rust scans fixed runs at either end
+separately so a tall reservation cannot keep expired middle rows in the scan.
 
 When auto tracks have several multi-track span lengths, `inuit-layout-grid-order`
 orders the borrowed child indices by span length and then source position.
@@ -1811,6 +1818,7 @@ Rust and the guest repeats the [same cases](../../crates/inuit-layout/tests/comm
 | `inuit-layout-grid-flow` | cell count, common span, explicit column and row counts | Cells per row and final column and row counts, or zero without writing on overflow. |
 | `inuit-layout-grid-rows` | mutable area table, cell count, leftmost column | Writes only automatic column starts on definite rows. Returns 1 on success, 2 for Rust fallback without writing, or 0 for invalid spans, a reserved left edge or overflow. Only placement overflow can follow partial writes. |
 | `inuit-layout-grid-sparse` | mutable area table, count, left, top, right, explicit rows | Writes automatic starts and returns the bottom line, −2 for fallback without writes or −1 for invalid bounds or overflow. |
+| `inuit-layout-grid-expiry` | same arguments plus 72 writable 64-bit words | Same result codes. A decline leaves the area table unchanged. |
 | `inuit-layout-grid-order` | area table, mutable child indices, index count, row flag | Sorts indices by span and source position without moving areas. |
 | `inuit-layout-grid-single` | current size, track weight and child size | Updated size of one track. |
 | `inuit-layout-grid-contribution` | child size, gap count and length, occupied length, fraction flag and auto count | Total length for fractions or increase per auto track. |

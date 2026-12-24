@@ -1,7 +1,7 @@
 //! Grid lines are zero based here. Line zero is the explicit grid's start,
 //! even when a negative placement creates implicit tracks before it.
 use super::*;
-use inuit_inaug::grid_cells::{Area, Lines, place_rows, place_sparse};
+use inuit_inaug::grid_cells::{Area, Lines, place_expiring, place_rows, place_sparse};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Template<'a> {
@@ -247,6 +247,7 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
     // Below 64 cells the mask's preflight costs as much as the short scans.
     if occupied_ahead && areas.len() >= 64 && areas.iter().any(|a| a.row.start == AUTO)
         && let Some(bottom) = place_sparse(areas, left, top, right, rows)
+            .or_else(|| place_expiring(areas, left, top, right, rows))
     {
         if bottom < 0 { return Err(too_many); }
         return Ok(Area {
@@ -256,13 +257,25 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
     }
     let (mut x, mut y) = (left, top);
     let mut bottom = rows;
-    let mut first_live = 0;
-    let mut reserved = areas.len();
+    // Long-lived reservations at either end must not keep expired cells
+    // or the unplaced tail in every scan. Search those fixed runs separately.
+    let first_auto = areas.iter().position(|a| a.row.start == AUTO).unwrap_or(areas.len());
+    let after_auto = areas.iter().rposition(|a| a.row.start == AUTO).map_or(first_auto, |i| i + 1);
+    let mut start = 0;
+    let mut end = areas.len();
+    let mut first_live = first_auto;
+    let mut reserved = after_auto;
     for i in 0..areas.len() {
         let Some(mut a) = areas.get(i).copied() else { continue };
         if a.row.start == AUTO {
             // The cursor never moves up. Discard expired placements at the
             // front, and search ahead only through the last live reservation.
+            while start < first_auto && areas[start].row.end() <= y {
+                start += 1;
+            }
+            while end > after_auto && areas[end - 1].row.end() <= y {
+                end -= 1;
+            }
             while first_live < i && areas[first_live].row.end() <= y {
                 first_live += 1;
             }
@@ -270,13 +283,16 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
                 reserved -= 1;
             }
             let blockers = &areas[first_live..reserved.max(i)];
+            let hit = |cell| collision(&areas[start..first_auto], cell)
+                .or_else(|| collision(blockers, cell))
+                .or_else(|| collision(&areas[after_auto..end], cell));
             if a.col.start != AUTO {
                 if a.col.start < x {
                     y = y.checked_add(1).ok_or(too_many)?;
                 }
                 x = a.col.start;
                 a.row.start = y;
-                while let Some(other) = collision(blockers, a) {
+                while let Some(other) = hit(a) {
                     a.row.start = other.row.end();
                     a.row.start.checked_add(a.row.span).ok_or(too_many)?;
                 }
@@ -295,7 +311,7 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
                     if !occupied_ahead {
                         break;
                     }
-                    let Some(other) = collision(blockers, a) else { break };
+                    let Some(other) = hit(a) else { break };
                     // Only a search from the left proves the whole row blocked.
                     // Its collisions persist until the first blocker ends.
                     if x == left || (other.col.start == left && other.col.end() == right) {
@@ -774,6 +790,49 @@ fn sparse_grid_reuses_tall_reservations_until_they_end() {
         }
     }
     assert!(placed.next().is_none());
+}
+
+#[test]
+fn multi_row_cells_respect_both_fixed_ends_until_they_expire() {
+    let cell = |x, y, h| Area { col: Lines { start: x, span: 1 }, row: Lines { start: y, span: h } };
+    let mut areas = [cell(AUTO, AUTO, 2); 70];
+    areas[0] = cell(0, 0, 4);
+    areas[69] = cell(2, 0, 6);
+    let bounds = place_general(&mut areas, 3, 0).unwrap();
+    assert!(areas[0] == cell(0, 0, 4) && areas[69] == cell(2, 0, 6));
+    assert!(areas[1..5] == [cell(1, 0, 2), cell(1, 2, 2), cell(0, 4, 2), cell(1, 4, 2)]);
+    for (i, a) in areas[5..69].iter().enumerate() {
+        assert!(*a == cell(i as i32 % 3, 6 + 2 * (i as i32 / 3), 2));
+    }
+    assert_eq!(bounds.row.end(), 50);
+}
+
+#[test]
+fn mixed_heights_check_the_entire_span_against_future_reservations() {
+    if inuit_inaug::layout().is_none() { return; }
+    let cell = |x, w, y, h| Area { col: Lines { start: x, span: w }, row: Lines { start: y, span: h } };
+    for columns in [1, 63, 64, 65, 127, 128] {
+        let mut input = [cell(AUTO, 1, AUTO, 1); 42];
+        for (i, a) in input.iter_mut().enumerate() {
+            *a = cell(AUTO, 1 + i as i32 * 13 % columns, AUTO, 1 + i as i32 % 4);
+        }
+        input[5] = cell(-3, columns, -2, 2);
+        for i in 0..9 {
+            input[8 + i * 4] = cell(columns - 4, 1, 1 + i as i32 % 3, 7);
+            let mut actual = input;
+            let result = place_expiring(&mut actual, -3, -2, columns - 3, 0);
+            if i == 8 {
+                assert_eq!(result, None);
+                assert!(actual == input);
+            } else {
+                // This short slice stays on the Rust cursor.
+                let mut expected = input;
+                let bounds = place_general(&mut expected, columns - 3, 0).unwrap();
+                assert_eq!(result, Some(bounds.row.end()));
+                assert!(actual == expected);
+            }
+        }
+    }
 }
 
 #[test]
