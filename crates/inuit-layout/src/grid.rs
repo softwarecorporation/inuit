@@ -1,6 +1,7 @@
 //! Grid lines are zero based here. Line zero is the explicit grid's start,
 //! even when a negative placement creates implicit tracks before it.
 use super::*;
+use inuit_inaug::grid_cells::{Area, Lines, place_rows};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Template<'a> {
@@ -52,13 +53,13 @@ pub(super) fn template<'a>(node: &Node<'a>) -> Option<(Template<'a>, Template<'a
 
 const AUTO: i32 = i32::MIN;
 
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Lines {
-    start: i32,
-    span: i32,
+trait GridLines: Sized {
+    fn read(node: &Node<'_>, prefix: &str, count: i32) -> Self;
+    fn end(self) -> i32;
+    fn overlaps(self, other: Self) -> bool;
 }
 
-impl Lines {
+impl GridLines for Lines {
     fn read(node: &Node<'_>, prefix: &str, count: i32) -> Self {
         let (mut start, mut end) = (None, None);
         let (mut start_span, mut end_span) = (1, 1);
@@ -137,12 +138,6 @@ impl Lines {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Area {
-    col: Lines,
-    row: Lines,
-}
-
 fn collision(areas: &[Area], candidate: Area) -> Option<Area> {
     areas
         .iter()
@@ -167,12 +162,7 @@ fn place(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
     place_general(areas, cols, rows)
 }
 
-// Unplaced ranges start at AUTO, outside every possible signed Crepus line.
-// A collision skips directly to the far edge of the occupying range.
-fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
-    let first = |s: Lines| if s.start == AUTO { 0 } else { s.start };
-    let left = areas.iter().map(|a| first(a.col)).min().unwrap_or(0).min(0);
-    let top = areas.iter().map(|a| first(a.row)).min().unwrap_or(0).min(0);
+fn place_rows_rust(areas: &mut [Area], left: i32) -> Result<(), Full> {
     let too_many = Full { needed: usize::MAX };
     let mut recent: [Option<Area>; 2] = [None; 2];
     for i in 0..areas.len() {
@@ -228,6 +218,21 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
         if let Some(slot) = areas.get_mut(i) {
             *slot = a;
         }
+    }
+    Ok(())
+}
+
+// Unplaced ranges start at AUTO, outside every possible signed Crepus line.
+// A collision skips directly to the far edge of the occupying range.
+fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
+    let first = |s: Lines| if s.start == AUTO { 0 } else { s.start };
+    let left = areas.iter().map(|a| first(a.col)).min().unwrap_or(0).min(0);
+    let top = areas.iter().map(|a| first(a.row)).min().unwrap_or(0).min(0);
+    let too_many = Full { needed: usize::MAX };
+    match place_rows(areas, left) {
+        Some(true) => (),
+        Some(false) => return Err(too_many),
+        None => place_rows_rust(areas, left)?,
     }
     let mut right = cols;
     let mut occupied_ahead = false;
@@ -603,6 +608,69 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 #[cfg(test)]
 #[path = "../tests/common/grid_space.rs"]
 mod space_cases;
+
+#[test]
+fn row_search_matches_rust_when_wider_cells_fill_cached_openings() {
+    if inuit_inaug::layout().is_none() {
+        return;
+    }
+    let cell = |start, span, y, height| Area {
+        col: Lines { start, span }, row: Lines { start: y, span: height },
+    };
+    for gap in [1, 2, 63, 64, 65, 127, 128, 129] {
+        for width in [1, 2, 63, 64, 65, 127, 128, 129] {
+            for y in [-2, -1] {
+                let mut actual = [
+                    cell(AUTO, 1, -2, 2), cell(AUTO, width, y, 2), cell(AUTO, 1, -1, 1),
+                    cell(AUTO, 1, -2, 2), cell(gap, 1, -1, 1), cell(-8, 8, -2, 2),
+                    cell(1, 1, AUTO, 1),
+                ];
+                let mut expected = actual;
+                place_rows_rust(&mut expected, -8).unwrap();
+                assert_eq!(place_rows(&mut actual, -8), Some(true));
+                assert!(actual == expected, "gap {gap}, width {width}, row {y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn row_binding_checks_direct_inputs_outside_the_class_parser_range() {
+    if inuit_inaug::layout().is_none() {
+        return;
+    }
+    let cell = |start, span| Area { col: Lines { start, span }, row: Lines { start: -3, span: 1 } };
+    for left in [AUTO + 1, -65536, -1, 17, i32::MAX - 65] {
+        let mut input = [cell(AUTO, 65), cell(0, 1)];
+        assert_eq!(place_rows(&mut input, left), Some(true));
+        assert_eq!(input[0].col.start, if left == -1 { 1 } else { left });
+    }
+    for invalid in [cell(AUTO, 0), cell(AUTO, -1), cell(i32::MAX, 1)] {
+        let mut input = [cell(AUTO, 1), invalid];
+        let original = input;
+        assert_eq!(place_rows(&mut input, -3), Some(false));
+        assert!(input == original);
+    }
+    let mut input = [cell(AUTO, 65), cell(AUTO, 1)];
+    assert_eq!(place_rows(&mut input, AUTO), Some(false));
+    assert_eq!(place_rows(&mut input, i32::MAX - 65), Some(false));
+    assert_eq!(input.map(|a| a.col.start), [i32::MAX - 65, AUTO]);
+}
+
+#[test]
+fn row_search_declines_before_writing_any_column() {
+    let cell = |span, start| Area {
+        col: Lines { start: AUTO, span }, row: Lines { start, span: 1 },
+    };
+    for last in [cell(1, 1), cell(4, 0)] {
+        let mut areas = [cell(1, 0), cell(2, 0), cell(3, 0), last];
+        let original = areas;
+        assert_eq!(place_rows(&mut areas, 0), None);
+        assert!(areas == original);
+        place_general(&mut areas, 0, 0).unwrap();
+        assert_eq!(areas.map(|a| a.col.start), [0, 1, 3, if last.row.start == 0 { 6 } else { 0 }]);
+    }
+}
 
 #[test]
 fn uniform_flow_matches_the_occupancy_pass() {

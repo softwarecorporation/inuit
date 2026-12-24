@@ -159,6 +159,8 @@ unsafe extern "C" {
     fn grid_lines(start: isize, end: isize, start_span: isize, end_span: isize, out: *mut isize) -> isize;
     #[link_name = "inuit-layout-grid-flow"]
     fn grid_flow(count: usize, span: isize, columns: isize, rows: isize, out: *mut isize) -> usize;
+    #[link_name = "inuit-layout-grid-rows"]
+    fn grid_rows(areas: *mut grid_cells::Area, count: usize, left: isize) -> usize;
     #[link_name = "inuit-layout-grid-contribution"]
     safe fn grid_contribution(size: usize, gaps: usize, gap: usize, used: usize, fractions: usize, autos: usize) -> usize;
     #[link_name = "inuit-layout-grid-space"]
@@ -172,6 +174,40 @@ unsafe extern "C" {
         out: *mut usize,
     ) -> isize;
 
+}
+
+// Shared scratch representation, private to the layout and its binding.
+#[doc(hidden)]
+pub mod grid_cells {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default, PartialEq)]
+    pub struct Lines {
+        pub start: i32,
+        pub span: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default, PartialEq)]
+    pub struct Area {
+        pub col: Lines,
+        pub row: Lines,
+    }
+
+    #[cfg(inauguration_layout)]
+    pub fn place_rows(areas: &mut [Area], left: i32) -> Option<bool> {
+        super::layout()?;
+        // SAFETY: each record is four consecutive i32s. The helper scans
+        // exactly this slice and writes only column starts, retaining nothing.
+        match unsafe { super::grid_rows(areas.as_mut_ptr(), areas.len(), left as isize) } {
+            2 => None, // Preflight declined the entire table before any write.
+            status => Some(status == 1),
+        }
+    }
+
+    #[cfg(not(inauguration_layout))]
+    pub fn place_rows(_: &mut [Area], _: i32) -> Option<bool> {
+        None
+    }
 }
 
 /// The functions of `inaug/layout/layout.in`.

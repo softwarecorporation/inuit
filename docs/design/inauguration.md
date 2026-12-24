@@ -1741,7 +1741,7 @@ children. Row measurement uses the same width as placement.
 
 The grid also calls `inuit-layout-grid-lines` for each axis. Rust reads the
 classes and translates relative line numbers. Inauguration resolves the first
-line and span before Rust searches for unoccupied cells. With no fixed line,
+line and span before placement. With no fixed line,
 the larger span wins and the start stays automatic. The [host test](../../crates/inuit-layout/tests/layout.rs)
 checks the resulting rectangles. The [guest harness](../../crates/inuit-abi/tests/guest/harness.c)
 checks seven intervals, including reversed and negative lines, and guards
@@ -1751,6 +1751,15 @@ When all cells are automatic, one row tall and the same span, a single
 `inuit-layout-grid-flow` call computes the row capacity and grid bounds.
 Rust fills the rows in order. Mixed spans, reserved cells and builds without
 the helper use the general occupancy pass.
+
+In the general pass `inuit-layout-grid-rows` borrows the existing area table.
+Each record holds the column start and span, then the row start and span, as
+four signed 32-bit numbers. The helper first checks that all definite row
+ranges share a row and that cells needing a column have at most two distinct
+widths greater than one. Otherwise it leaves the table untouched for the Rust
+sweep. On a match it merges blocked starts in 64-column windows and keeps a
+cursor for each wider span. Single-column cells consume openings in order.
+A wider placement in that window invalidates it. Rust places automatic rows.
 
 For each child, `inuit-layout-grid-contribution` subtracts the gaps and
 the space already occupied in its span. Fractional tracks claim the remainder
@@ -1781,6 +1790,7 @@ Rust and the guest repeats the [same cases](../../crates/inuit-layout/tests/comm
 | `inuit-layout-row-shift` | caret, anchor and both marked row tops, line height and inner height | Scroll to show the lowest row without hiding the active end of a backward selection. |
 | `inuit-layout-grid-lines` | two signed lines (`i32::MIN` for automatic) and their spans | First line and number of tracks. |
 | `inuit-layout-grid-flow` | cell count, common span, explicit column and row counts | Cells per row and final column and row counts, or zero without writing on overflow. |
+| `inuit-layout-grid-rows` | mutable area table, cell count, leftmost column | Writes only automatic column starts on definite rows. Returns 1 on success, 2 for Rust fallback without writing, or 0 for invalid spans, a reserved left edge or overflow. Only placement overflow can follow partial writes. |
 | `inuit-layout-grid-contribution` | child size, gap count and length, occupied length, fraction flag and auto count | Total length for fractions or increase per auto track. |
 | `inuit-layout-grid-space` | rigid and automatic lengths, fraction weight and unit, auto count, fixed size, limit, inner minimum and wrap | Spare length, optional shrink ratio and extra per auto track. Absent lengths use `2^32`. |
 | `inuit-layout-clipped` | a clip, which may be absent, and the rectangle of a node | The part of the clip inside the rectangle, or an empty one at the corner of the clip. |

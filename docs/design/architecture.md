@@ -857,11 +857,14 @@ half-open line ranges and 8 bytes per column and row for position and size,
 plus alignment and the usual child measurements. It checks occupied ranges
 instead of allocating a row-by-column bitmap. Definite cells reserve space
 first, then cells tied to rows, then a forward cursor fills holes ahead of
-it in row order. A row-locked cell can resume at the end of either of the
-last two placements on identical rows if it is at least as wide. Narrower
-cells revisit gaps. One 64-bit word marks blocked starting columns, so the
-search can skip a whole window without rescanning every reservation for
-each column. It revisits skipped ranges when later cells close the gap.
+it in row order. When all fixed row ranges overlap and the row-locked cells
+use at most two widths besides one, Inauguration remembers openings for
+single cells and a cursor per wider span. Otherwise the Rust search resumes
+from either of the last two placements on identical rows when the new cell
+is at least as wide. Narrower cells revisit gaps. One 64-bit word marks
+blocked starting columns, so the search can skip a whole window without
+rescanning every reservation for each column. It revisits skipped ranges
+when later cells close the gap.
 When a search from the left finds no opening, it resumes at the first row
 where one of the blocking cells ends. Extra tracks size to content. Layout resolves columns before
 measuring wrapped text for row heights. Within a layout pass, the next grid

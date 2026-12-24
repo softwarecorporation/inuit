@@ -1249,6 +1249,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*clipped)(Word, const Word *, const Word *, Word *) = load(object, "inuit-layout-clipped");
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
     Word (*grid_flow)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-flow");
+    Word (*grid_rows)(int32_t *, Word, int64_t) = load(object, "inuit-layout-grid-rows");
     Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
     Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
     Style *gap_points = load(object, "inuit-style-gap-points");
@@ -1457,6 +1458,46 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         if (across != flows[i].across || out[1] != flows[i].width || out[2] != flows[i].height)
             fail("grid flow returned the wrong row capacity or grid bounds");
     }
+    // A literal first-fit search, one column at a time, against reversed
+    // reservations. Compare every field, including untouched automatic rows.
+    const int32_t widths[] = {1, 2, 63, 64, 65, 127, 128, 129};
+    for (size_t i = 0; i < sizeof widths / sizeof widths[0]; ++i) {
+        for (size_t j = 0; j < sizeof widths / sizeof widths[0]; ++j) {
+            int32_t cells[][4] = {
+                {11, 12, 13, 14}, {INT32_MIN, widths[i], -2, 2}, {INT32_MIN, 1, -1, 1},
+                {INT32_MIN, widths[j], -2, 2}, {INT32_MIN, 1, -2, 2}, {1, 1, INT32_MIN, 1},
+                {120 + widths[j] * 2, 64, -1, 3}, {56 + widths[j], 64, -1, 1},
+                {-8, 64, -2, 2}, {21, 22, 23, 24},
+            };
+            int32_t expected[10][4];
+            memcpy(expected, cells, sizeof cells);
+            for (int a = 1; a <= 4; ++a) {
+                for (int x = -8; ; ++x) {
+                    int b = 1;
+                    for (; b <= 8; ++b) {
+                        int32_t *p = expected[b];
+                        if (p[0] != INT32_MIN && p[2] != INT32_MIN &&
+                            p[2] < expected[a][2] + expected[a][3] && p[2] + p[3] > expected[a][2] &&
+                            x < p[0] + p[1] && x + expected[a][1] > p[0]) break;
+                    }
+                    if (b == 9) { expected[a][0] = x; break; }
+                }
+            }
+            if (grid_rows(cells[1], 8, -8) != 1 || memcmp(cells, expected, sizeof cells))
+                fail("grid rows changed a guard, a reservation or the first available column");
+        }
+    }
+    int32_t full[] = {0, INT32_MAX, 0, 1, INT32_MIN, 1, 0, 1};
+    if (grid_rows(full, 2, 0) != 0 || full[4] != INT32_MIN) fail("grid row overflow");
+    for (int disjoint = 0; disjoint <= 1; ++disjoint) {
+        int32_t table[] = {INT32_MIN, 2, 0, 1, INT32_MIN, 3, 0, 1,
+                           INT32_MIN, disjoint ? 1 : 4, disjoint, 1};
+        int32_t original[12];
+        memcpy(original, table, sizeof table);
+        if (grid_rows(table, 3, 0) != 2 || memcmp(table, original, sizeof table))
+            fail("grid row preflight did not decline before writing");
+    }
+    printf("67 grid row checks matched, including overflow and both preflight exits.\n");
     return differed || grid_differed;
 }
 

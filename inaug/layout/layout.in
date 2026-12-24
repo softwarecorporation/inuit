@@ -403,6 +403,150 @@ fn inuit-layout-grid-flow(count: Int, span: Int, columns: Int, rows: Int, out: I
   return across;
 }
 
+// Sign-extend a line from the caller's four-i32 area record.
+fn grid-line(at: Int) -> Int {
+  return (load32(at) ^ 2147483648) - 2147483648;
+}
+
+// Each bit rules out one starting column. A blocker [x,end) rules out
+// [x - width + 1,end), so the first zero bit gives the first opening even
+// when reservations come in reverse order. Once full, extend the covered
+// interval forward. Only skipped reservations can require another scan.
+// For a window query return all openings in the first word instead.
+fn grid-opening(first: Int, limit: Int, start: Int, width: Int, window: Int) -> Int {
+  let base = start;
+  let from = first;
+  while base + width <= 2147483647 {
+    let blocked = 0;
+    let next = base;
+    let skipped = 2147483647;
+    let resume = limit;
+    let at = from;
+    while at != limit {
+      let x = (load32(at) ^ 2147483648) - 2147483648;
+      let end = x + load32(at + 4);
+      if end > base && x != 0 - 2147483648 {
+        if load32(at + 8) != 2147483648 {
+          if blocked == -1 && x < next + width {
+            if end > next { next = end; }
+          } else {
+            let lo = x - base - width + 1;
+            if lo < 64 {
+              if lo < 0 { lo = 0; }
+              let hi = end - base;
+              let mask = -1 << lo;
+              if hi < 64 { mask = mask & ((1 << hi) - 1); }
+              blocked = blocked | mask;
+              if end > next { next = end; }
+            } else {
+              if x < skipped { skipped = x; }
+              if resume == limit { resume = at; }
+            }
+          }
+        }
+      }
+      at = at + 16;
+    }
+    if window != 0 { return blocked ^ -1; }
+    if blocked != -1 {
+      while (blocked & 1) != 0 {
+        base = base + 1;
+        blocked = blocked >> 1;
+      }
+      return base;
+    }
+    if next + width <= skipped { return next; }
+    base = next;
+    from = resume;
+  }
+  return 2147483648;
+}
+
+// Check before writing: all definite ranges must share a row, and the two
+// cursors must cover every non-unit width. Otherwise return 2 so Rust can
+// search the original table. Only overflow (0) can follow a partial write.
+fn inuit-layout-grid-rows(areas: Int, count: Int, left: Int) -> Int {
+  if left == 0 - 2147483648 { return 0; }
+  let limit = areas + count * 16;
+  let right = left;
+  let max-top = 0 - 2147483648;
+  let min-bottom = 2147483647;
+  let first-width = 0;
+  let second-width = 0;
+  let at = areas;
+  while at != limit {
+    let width = grid-line(at + 4);
+    let height = grid-line(at + 12);
+    if width <= 0 || height <= 0 { return 0; }
+    let x = grid-line(at);
+    let y = grid-line(at + 8);
+    let end = x + width;
+    let bottom = y + height;
+    if end > 2147483647 || bottom > 2147483647 { return 0; }
+    if y != 0 - 2147483648 {
+      if y > max-top { max-top = y; }
+      if bottom < min-bottom { min-bottom = bottom; }
+      if max-top >= min-bottom { return 2; }
+      if x != 0 - 2147483648 {
+        if end > right { right = end; }
+      } else if width > 1 && width != first-width && width != second-width {
+        if first-width == 0 { first-width = width; }
+        else if second-width == 0 { second-width = width; }
+        else { return 2; }
+      }
+    }
+    at = at + 16;
+  }
+  // With a common row, filling one column advances the lower bound for
+  // every width. Keep both wider cursors when backfilling those holes.
+  let floor = left;
+  let holes = 0;
+  let origin = left;
+  let first-edge = left;
+  let second-edge = left;
+  let cell = areas;
+  while cell != limit {
+    if load32(cell) == 2147483648 && load32(cell + 8) != 2147483648 {
+      let width = load32(cell + 4);
+      let start = floor;
+      if first-width <= width && first-edge > start { start = first-edge; }
+      if second-width <= width && second-edge > start { start = second-edge; }
+      let x = start;
+      if start < right {
+        if width == 1 {
+          if holes == 0 {
+            origin = start;
+            holes = grid-opening(areas, limit, start, 1, 1);
+          }
+          // Consume openings in order. Wider placements that touch this
+          // word invalidate it, so a cached bit never covers a later cell.
+          if holes != 0 {
+            while (holes & (1 << (x - origin))) == 0 { x = x + 1; }
+            holes = holes & (holes - 1);
+          } else {
+            x = grid-opening(areas, limit, start + 64, 1, 0);
+          }
+        } else {
+          x = grid-opening(areas, limit, start, width, 0);
+        }
+      }
+      if x + width > 2147483647 { return 0; }
+      if width == 1 && x >= right { holes = 0; }
+      if x + width > right { right = x + width; }
+      store32(cell, x);
+      if width == 1 {
+        floor = x + 1;
+      } else {
+        if x < origin + 64 { holes = 0; }
+        if width == first-width { first-edge = x + width; }
+        else { second-edge = x + width; }
+      }
+    }
+    cell = cell + 16;
+  }
+  return 1;
+}
+
 // Grid lines are zero based. Negative lines precede the explicit grid.
 // An automatic start stays unresolved until the occupancy pass.
 fn inuit-layout-grid-lines(start: Int, end: Int, start-span: Int, end-span: Int, out: Int) -> Int {
