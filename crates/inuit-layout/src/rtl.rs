@@ -38,6 +38,109 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
 
 pub(super) use inuit_text::Levels;
 
+// A compact cell can cover many glyphs. Reuse the output pens for raw
+// advances, and keep the extent of positive steps if tracking retreats.
+fn place_span(ink: &mut [Placed], cell: &mut Cell, x: &mut f32, tracking: f32, last_gap: f32) {
+    let reverse = cell.level == 1;
+    let mut low = f32::INFINITY;
+    let mut high = f32::NEG_INFINITY;
+    for j in 0..ink.len() {
+        let k = if reverse { ink.len() - 1 - j } else { j };
+        let before = *x;
+        let gap = if k + 1 == ink.len() { last_gap } else { tracking };
+        if reverse { *x += gap; }
+        let advance = ink[k].x;
+        ink[k].x = *x;
+        *x += advance;
+        if !reverse { *x += gap; }
+        if *x > before { low = low.min(before); high = high.max(*x); }
+    }
+    (cell.left, cell.right) = if low < high { (low, high) } else { (*x, *x) };
+}
+
+// The host adds each glyph and gap in visual order. Mirroring rounded
+// logical pens can put the shared edge one representable float too far.
+pub(super) fn visual_rows(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'_>, cells: &mut [Cell], ink: &mut [Placed], rtl: bool, marked: bool) {
+    let mut first = 0;
+    let mut widest = 0f32;
+    let height = laid.height / laid.lines.max(1) as f32;
+    let blank = |c: &Cell| matches!(node.text.as_bytes().get(c.start), Some(b' ' | b'\t'));
+    for row in cells.chunk_by_mut(|a, b| a.top == b.top) {
+        let end = row[row.len() - 1].glyph_end;
+        let count = row.len() - usize::from(row[row.len() - 1].start == node.text.len());
+        let (line, suffix) = row.split_at_mut(count);
+        let mut trailing = 0.;
+        for i in (0..count).rev().take_while(|&i| blank(&line[i])) {
+            trailing += line[i].left + if i == 0 { 0. } else { node.inline[line[i - 1].span].letter_spacing };
+        }
+        let mut x = 0.;
+        // Level zero reads forward. Walk each embedded group backwards,
+        // keeping its level-two Latin and numeric runs in reading order.
+        let mut group = 0;
+        while group < count {
+            let mut stop = group + 1;
+            while stop < count && (line[stop].level == 0) == (line[group].level == 0) { stop += 1; }
+            let mut right = stop;
+            while right > group {
+                let mut left = right - 1;
+                let reverse = line[left].level == 1;
+                while !reverse && left > group && line[left - 1].level == line[left].level { left -= 1; }
+                for i in left..right {
+                    let start = if i == 0 { first } else { line[i - 1].glyph_end };
+                    let c = &mut line[i];
+                    let style = &node.inline[c.span];
+                    let gap = if i + 1 < count || !suffix.is_empty() { style.letter_spacing } else { 0. };
+                    if !marked {
+                        place_span(&mut ink[start..c.glyph_end], c, &mut x, style.letter_spacing, gap);
+                        continue;
+                    }
+                    let advance = c.left;
+                    c.left = x;
+                    if blank(c) { x += advance + gap; } else {
+                        if reverse { x += gap; }
+                        let pen = x;
+                        for k in start..c.glyph_end {
+                            ink[k].x = pen + (laid.glyphs[k].x - laid.glyphs[start].x);
+                            if k == start { x += advance; }
+                            else if ink[k].glyph == 0 { x += face.inline_advance(Some(style), 0) * style.font_size; }
+                        }
+                        if !reverse { x += gap; }
+                    }
+                    c.right = x;
+                }
+                right = left;
+            }
+            group = stop;
+        }
+        let mut width = x - trailing;
+        if let Some(marker) = suffix.first_mut() {
+            let start = line.last().map_or(first, |c| c.glyph_end);
+            let size = marker.right;
+            // An empty line has no directional run to align.
+            if count != 0 {
+                for g in &mut ink[start..end] { g.x -= size; }
+                marker.left = -size;
+                marker.right = 0.;
+            }
+            width += size;
+        }
+        widest = widest.max(width);
+        if rtl { row[0].bottom = x; }
+        first = end;
+    }
+    laid.width = widest;
+    if !rtl { return; }
+    first = 0;
+    for row in cells.chunk_by_mut(|a, b| a.top == b.top) {
+        let shift = if row[0].start == node.text.len() { 0. } else { widest - row[0].bottom };
+        row[0].bottom = row[0].top + height;
+        let end = row[row.len() - 1].glyph_end;
+        for g in &mut ink[first..end] { g.x += shift; }
+        for c in row { c.left += shift; c.right += shift; }
+        first = end;
+    }
+}
+
 // Trailing spaces are selectable to the left of an RTL line's origin.
 fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
     let trailing = node.text.len() - node.text.trim_end_matches(' ').len();
@@ -47,10 +150,6 @@ fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
 pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], space: f32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
     let text = node.text.as_bytes();
     let base = u8::from(inuit_text::starts_right(node.text));
-    let mut levels = Levels::new(node.text, base == 1);
-    for c in cells.iter_mut() {
-        c.level = levels.at(c.start);
-    }
     // Reverse nested level-2 runs first so the enclosing RTL reversal
     // restores the reading order of digits and Latin ligatures.
     for group in cells.chunk_by_mut(|a, b| (a.level == 0) == (b.level == 0)) {
@@ -68,7 +167,7 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
     for cluster in cells.chunk_by_mut(|a, b| a.glyph_end == b.glyph_end && text[a.start] != b' ' && text[b.start] != b' ') {
         let c = cluster[0];
         let count = cluster.len();
-        let width = c.right - c.left;
+        let width = c.right;
         if text[c.start] != b' ' {
             let source = &laid.glyphs[c.span..c.glyph_end];
             let mut pen = x;

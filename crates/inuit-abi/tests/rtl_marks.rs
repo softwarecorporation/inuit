@@ -163,6 +163,72 @@ fn kerning_across_attached_marks_stays_in_the_base_span() {
 }
 
 #[test]
+fn missing_dot_below_moves_and_wraps_with_the_linked_base() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    assert_eq!(Face::new(font, 0, 400).unwrap().glyph('\u{323}'), 0);
+    for clamp in [None, Some((13, 0)), Some((22, 1)), Some((15, 2))] {
+        let runs = Runs { weights: Some((700, 400)), widths: Some((75, 100)), ..Runs::default() };
+        check_font(font.to_vec(), &["אq\u{323}B", "אX\u{323}\u{301}B", "X\u{301}\u{323}Bא"], 12, 16, 0, clamp, runs);
+    }
+}
+
+#[test]
+fn mixed_links_share_the_exact_visual_edge() {
+    let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let geist = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+    check_edges(instrument, &[
+        ("אq\u{323}B", 32, 1, 0, [3, 5]), ("אx\u{350}B", 32, 1, 0, [3, 5]), ("אq\u{323} B", 13, 0, -6, [3, 5]),
+        ("אxB", 15, 2, 0, [2, 3]), ("אxB", 13, 0, -6, [2, 3]), ("אxB", 32, 1, -2, [2, 3]),
+    ]);
+    check_edges(geist, &[("q\u{323}אב", 64, 0, -6, [3, 5]), ("אxB", 13, 0, -2, [2, 3])]);
+    check_font(instrument.to_vec(), &["א x\u{301}B"], 12, 16, 0, None, Runs::default());
+}
+
+fn check_edges(font: &[u8], cases: &[(&str, u32, u32, i8, [usize; 2])]) {
+    let face = Face::new(font, 0, 400).unwrap();
+    let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+    let mut bytes = vec![0; 64 * 1024];
+    for &(text, width, clamp, gap, splits) in cases {
+        for split in splits {
+            let (a, b) = text.split_at(split);
+            let ir = serde_json::json!({"version":7,"root":[{"kind":"text","style":{
+                "width":width,"lineClamp":clamp,"fontSize":12,"lineHeight":16,"letterSpacing":gap},"parts":[
+                {"kind":"literal","value":a,"link":"one","onClick":"/one"},
+                {"kind":"literal","value":b,"link":"two","onClick":"/two"}]}]}).to_string();
+            let frame = host.frame(ir.as_bytes(), b"{}", 96., 192., 1.).unwrap();
+            let guest = layout(&frame.screen, 96., 192., &mut SingleFace(&face), &mut Scratch::new(&mut bytes)).unwrap();
+            let label = frame.layout.nodes[1];
+            for cell in label.cells() {
+                for edge in [label.text_origin.0 + cell.left, label.text_origin.0 + cell.right] {
+                    for x in [edge.next_down(), edge, edge.next_up()] {
+                        let hit = |laid| inuit_scene::link_at(&frame.screen, laid, 1, x, cell.top + 8.).map(|l| l.key);
+                        assert_eq!(hit(&guest), hit(&frame.layout), "{a}|{b} at {x}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn marked_field_midpoint_breaks_ties_by_source_byte() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let text = "אx\u{301}Bג";
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":20,"letterSpacing":-4}}]}"#;
+    let values = serde_json::json!({"s":text}).to_string();
+    let mut bytes = vec![0; 64 * 1024];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, Some(values.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 256., 40., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    let stops = inuit_text::shaping::stops_spaced(text, &inuit_text::shape(&face, &[], text, 20.), -4.);
+    for stop in stops {
+        assert_eq!(inuit_layout::field_position(text, field.cells(), 40., stop.byte).0, stop.x);
+    }
+    assert_eq!(inuit_layout::field_hit(text, field.cells(), 40., 6., 0.), 6);
+}
+
+#[test]
 fn focused_accents_keep_variable_advances_across_spaces() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let runs = Runs { weights: Some((700, 400)), widths: Some((75, 100)), ..Runs::default() };

@@ -1285,7 +1285,11 @@ it needs.
    [its cells](../../crates/inuit-text/src/tests.rs) consume the same bytes.
    Inline paint uses those positions so the next glyph keeps its own colour
    even if the boundary between two bindings moves on a cached frame.
-   Other missing nonspacing marks take no advance in layout or field replay.
+   Fields give missing nonspacing marks no advance. In an inline run with
+   font glyph classes, a missing mark keeps the missing glyph's width, but
+   wraps with its base and interrupts kerning. Mixed Hebrew links with
+   Latin accents add advances in visual order so a rounded edge belongs
+   to the same link as on the host.
    `inuit-text/build.rs` extracts those ranges from `unicode-bidi` at build
    time so the guest needs neither the allocator nor a second Unicode library.
    The same pass records changes of direction class for alignment and arrow

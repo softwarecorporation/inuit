@@ -226,8 +226,15 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // A single row with ink but no marker fit in full. Tab edges can still
     // split during replay, so keep the span estimate for clamped tabs.
     let fits = breaks == 0 && suffix == 0 && !laid.glyphs.is_empty();
+    // Without blanks, each ordinary cluster has ink to carry its advance.
+    // Leave LTR marker clipping on the logical replay path.
+    let dense = !ascii && (rtl || (suffix == 0 && text.contains(&0xd7)))
+        && !text.iter().any(|&b| matches!(b, b' ' | b'\t'));
+    let marked = (rtl || dense) && text.iter().any(|&b| matches!(b, 0xcc | 0xcd));
     let capacity = if !ascii && breaks == 0 && suffix != 0 && laid.glyphs.len() == suffix {
         1
+    } else if marked {
+        replay_chars(node.text).count().min(laid.glyphs.len() + text.iter().filter(|&&b| matches!(b, b' ' | b'\t')).count())
     } else if !ascii && (node.style.line_clamp == 0 || (fits && !text.contains(&b'\t'))) {
         let mut levels = rtl::Levels::new(node.text, rtl);
         let mut span = 0;
@@ -267,6 +274,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // Dropping the final gap makes the last blank a positive step even
     // when every preceding blank on its row went backwards.
     let finish_row = |last: &mut Cell, blanks: bool, pen: f32, end: f32| {
+        if marked { return; }
         if blanks && !ascii { last.left = last.left.min(pen); }
         last.right = end;
     };
@@ -311,6 +319,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         }
         // Snapshot glyphs already have visual positions. Rebuild the logical
         // pen from IDs so changing focus never mirrors the same run twice.
+        let mut missing = 0;
         let id = if blank {
             space
         } else {
@@ -329,7 +338,10 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
                     let count = inuit_text::attached_marks(face, &node.text[start..end]);
                     let stop = (index + count).min(visible);
                     attached |= stop > index;
-                    for mark in &mut ink[index..stop] { mark.x = left + (mark.x - glyph.x); }
+                    for mark in &mut ink[index..stop] {
+                        missing += usize::from(mark.glyph == 0);
+                        mark.x = left + (mark.x - glyph.x);
+                    }
                     index = stop;
                 }
             }
@@ -338,7 +350,12 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
         let mut level = if ascii { 0 } else { levels.at(start) };
         let mut advance = face.inline_advance(Some(run), id) * scale;
-        if id != 0 && (suffix == 0 || index < visible) && end < run.end
+        let nominal = advance;
+        if missing != 0 {
+            // .notdef participates in the grapheme width and interrupts kerning.
+            let step = face.inline_advance(Some(run), 0) * px;
+            for _ in 0..missing { advance += step; }
+        } else if id != 0 && (suffix == 0 || index < visible) && end < run.end
             && ch != '\t' && !matches!(chars.peek(), Some((_, '\t'))) {
             let next = if matches!(chars.peek(), Some((_, ' '))) { space } else {
                 glyphs.get(index).filter(|g| baseline == Some(g.baseline)).map_or(0, |g| g.glyph)
@@ -349,6 +366,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             }
         }
         let gap = if end < node.text.len() || suffix != 0 { run.letter_spacing } else { 0. };
+        if dense && !marked && let Some(ink) = &mut replay { ink[index - 1].x = advance; }
         row_end = left + advance;
         let right = if blank { left + (advance + gap) } else { row_end + gap };
         if blank && below && !wrap { level = u8::from(rtl); }
@@ -356,7 +374,10 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let split = !ascii && right < left && (starts_blank(start) || text.get(start.wrapping_sub(1)) == Some(&b'\t'));
         // Unlike earlier blanks, the final space never pays a tracking gap.
         let keep_edge = ascii || ch == '\t' || (blank && end == text.len());
-        if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level
+        if marked {
+            cells.push(scratch, Cell { start, end, top, bottom: top + height,
+                left: if missing == 0 { advance } else { nominal }, right: 0., level, span, glyph_end: index })?;
+        } else if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level
             && last.top == top && !split && (!keep_edge || left >= last.left) {
             last.end = end;
             // Only ASCII can widen the hit interval here. Bidi placement
@@ -392,17 +413,28 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let mark = glyphs[visible].glyph;
         let advance = face.advance(mark) * px;
         let step = if suffix == 1 { advance } else { advance + face.kerning(mark, mark) * px + node.style.letter_spacing };
+        if marked || dense { left = 0.; }
         for (i, g) in glyphs[visible..].iter_mut().enumerate() { g.x = left + i as f32 * step; }
         let end = node.text.len();
         cells.push(scratch, Cell { start: end, end, top, bottom: laid.height, left,
             right: left + (suffix - 1) as f32 * step + advance, level: u8::from(rtl), span: node.inline.len(), glyph_end: glyphs.len() })?;
+    }
+    if marked || dense {
+        rtl::visual_rows(face, node, laid, cells.as_mut_slice(), glyphs, rtl, marked);
+        laid.glyphs = glyphs;
+        inline_rows(face, node, laid, cells.as_mut_slice());
+        return Ok(cells.into_slice());
     }
     let mut ink = glyphs.iter_mut().enumerate().peekable();
     // Mirror each RTL interval as a unit, then keep its level-2 numbers
     // and Latin runs in reading order, even across a link boundary.
     for group in cells.as_mut_slice().chunk_by_mut(|a, b| a.top == b.top && (a.level == 0) == (b.level == 0)) {
         if empty_last && group[0].start == node.text.len() { break; }
-        let edge = if rtl { laid.width } else { group[0].left + group[group.len() - 1].right };
+        let (start, end) = (group[0].left, group[group.len() - 1].right);
+        let edge = if rtl { laid.width } else { start + end };
+        // Keep a shared link edge exact: (start + end) - end can round
+        // past the preceding cluster, leaving a gap at its final pen.
+        let mirror = |x| if !rtl && x == end { start } else if !rtl && x == start { end } else { edge - x };
         for run in group.chunk_by_mut(|a, b| a.level == b.level) {
             let reverse = run[0].level == 1;
             let shift = if run[0].level == 2 { edge - run[run.len() - 1].right - run[0].left } else { 0. };
@@ -435,7 +467,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
                     }
                     glyph.x = if reverse { edge - (glyph.x + face.inline_advance(style, glyph.glyph) * px) } else { glyph.x + shift };
                 }
-                (cell.left, cell.right) = if reverse { (edge - high, edge - low) }
+                (cell.left, cell.right) = if reverse { (mirror(high), mirror(low)) }
                     else { (low + shift, high + shift) };
             }
         }
@@ -522,6 +554,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut glyphs = laid.glyphs.iter().peekable();
     let mut triple = triple_at(face, node);
     let mut left = 0.;
+    let mut levels = rtl::Levels::new(node.text, mixed && inuit_text::starts_right(node.text));
     while let Some((start, ch)) = chars.next() {
         let first = laid.glyphs.len() - glyphs.len();
         let glyph = if matches!(ch, ' ' | '\t') { space } else {
@@ -538,7 +571,23 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         if !pair && ch.is_ascii_alphabetic() && end > start + 1 {
             for _ in 0..inuit_text::attached_marks(face, &node.text[start..end]) { glyphs.next(); }
         }
-        let right = if chars.peek().is_some_and(|&(_, c)| !matches!(c, ' ' | '\t')) && let Some(next) = glyphs.peek() {
+        let glyph_end = laid.glyphs.len() - glyphs.len();
+        let level = if mixed { levels.at(start) } else { 0 };
+        // Subtracting two rounded logical pens loses bits at a visual
+        // midpoint. Keep each mixed cluster's step until visual placement.
+        let right = if mixed {
+            let mut step = face.advance(glyph) * px;
+            if let Some(&(_, c)) = chars.peek() {
+                let next = if c == ' ' { space } else { glyphs.peek().map_or(0, |g| g.glyph) };
+                if glyph != 0 && next != 0 && levels.clone().at(end) == level {
+                    let kern = if ch == ' ' { face.kerning(space, next) }
+                        else { face.cluster_kerning(&laid.glyphs[first..glyph_end], next) };
+                    step += kern * px;
+                }
+                step += style.letter_spacing;
+            }
+            step
+        } else if chars.peek().is_some_and(|&(_, c)| !matches!(c, ' ' | '\t')) && let Some(next) = glyphs.peek() {
             next.x
         } else {
             let mut advance = face.advance(glyph) * if ch == '\t' { 4. } else { 1. } * px;
@@ -548,7 +597,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         // Single-line plain fields have no inline spans. Until reorder writes
         // visual cells, use that slot for the start of the logical ink range.
         let cell = Cell { start, end, top: 0., bottom: laid.height, left, right,
-            level: 0, span: if mixed { first } else { 0 }, glyph_end: laid.glyphs.len() - glyphs.len() };
+            level, span: if mixed { first } else { 0 }, glyph_end };
         if pair {
             let edge = |i| left + (right - left) * i as f32 / letters as f32;
             for i in 0..letters {
@@ -559,7 +608,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         } else {
             cells.push(scratch, cell)?;
         }
-        left = right;
+        if !mixed { left = right; }
     }
     if mixed { rtl::reorder(node, laid, cells.as_mut_slice(), face.advance(space) * px, scratch)?; }
     Ok(cells.into_slice())
@@ -1552,18 +1601,6 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         if !node.multiline && laid.height > inner_h + 0.5 {
             self.warn(index, WarningKind::TextTallerThanBox, scratch)?;
         }
-        let extra_x = inner_w - laid.width;
-        let extra_y = inner_h - laid.height;
-        let (offset_x, mut offset_y) = inuit_inaug::text_origin_of(extra_x, extra_y, align, rtl, node.multiline).unwrap_or_else(|| {
-            let x = match style.text_align {
-                Align::Center => extra_x.max(0.) / 2.,
-                Align::End if !rtl => extra_x.max(0.),
-                Align::Start | Align::Stretch if rtl => extra_x.max(0.),
-                _ => 0.,
-            };
-            let y = if style.text_align == Align::Center && !node.multiline { extra_y.max(0.) / 2. } else { 0. };
-            (x, y)
-        });
         // The caret of an input keeps the text in view: a text wider than the
         // field is shifted left so that the caret is at the right edge of the
         // field.
@@ -1588,7 +1625,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, Some(ink), scratch)?,
                 Some(face) if non_ascii && (linked || clamped || node.text.chars().any(|c| matches!(c, 'א'..='ת')))
-                    && (rtl::Levels::simple_label(node.text) || (rtl::Levels::marked_label(face, node.text)
+                    && (rtl::Levels::simple_label(node.text) || (rtl::Levels::marked_link(face, node.text)
                         && laid.glyphs.iter().all(|g| g.fallback == 0)))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, None, scratch)?,
@@ -1602,6 +1639,18 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 None => plain_field(self.text, &node, &laid, scratch)?,
             }
         } else { visual };
+        let extra_x = inner_w - laid.width;
+        let extra_y = inner_h - laid.height;
+        let (offset_x, mut offset_y) = inuit_inaug::text_origin_of(extra_x, extra_y, align, rtl, node.multiline).unwrap_or_else(|| {
+            let x = match style.text_align {
+                Align::Center => extra_x.max(0.) / 2.,
+                Align::End if !rtl => extra_x.max(0.),
+                Align::Start | Align::Stretch if rtl => extra_x.max(0.),
+                _ => 0.,
+            };
+            let y = if style.text_align == Align::Center && !node.multiline { extra_y.max(0.) / 2. } else { 0. };
+            (x, y)
+        });
         let bar_width = || inuit_core::math::round(self.screen.scale.max(1.0));
         if node.multiline && let Some(held) = node.caret {
             let cells = if plain_cells.is_empty() { laid.cells() } else { plain_cells };

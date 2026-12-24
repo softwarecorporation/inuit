@@ -25,10 +25,19 @@ impl<'a> Levels<'a> {
             || matches!(c, ' ' | '\t' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ')
     }
 
-    // Only Latin bases can carry accents in mixed ink replay. A missing
-    // or spacing mark needs full cells and possibly a different face.
+    // Fields keep missing marks at the base's insertion point. Inline
+    // shaping with glyph classes instead gives .notdef its own advance.
     #[doc(hidden)]
     pub fn marked_label(face: &super::Face<'_>, text: &str) -> bool {
+        Self::marked(face, text, false)
+    }
+
+    #[doc(hidden)]
+    pub fn marked_link(face: &super::Face<'_>, text: &str) -> bool {
+        Self::marked(face, text, face.face.tables().gdef.is_some_and(|g| g.has_glyph_classes()))
+    }
+
+    fn marked(face: &super::Face<'_>, text: &str, missing: bool) -> bool {
         let mut latin = false;
         let mut hebrew = false;
         for c in text.chars() {
@@ -40,7 +49,7 @@ impl<'a> Levels<'a> {
         hebrew && super::plain_chars(face, text, &[], false).all(|(_, _, c, _)| {
             if !matches!(c, '\u{300}'..='\u{36f}') { return true; }
             let id = face.glyph(c);
-            id != 0 && (face.advance(id) == 0. || face.is_mark(id))
+            if id == 0 { missing } else { face.advance(id) == 0. || face.is_mark(id) }
         })
     }
 

@@ -445,6 +445,15 @@ impl<'a> Face<'a> {
         self.varied_metric(s, left, Some(right))
     }
 
+    #[doc(hidden)]
+    pub fn cluster_kerning(&self, ink: &[Placed], next: u16) -> f32 {
+        let Some((base, marks)) = ink.split_first() else { return 0. };
+        if marks.is_empty() { return self.kerning(base.glyph, next); }
+        if !marks.iter().all(|m| self.is_mark(m.glyph)) { return 0.; }
+        self.kerning.gpos.and_then(|gpos| gpos_adjustment(&self.face, &gpos,
+            GlyphId(base.glyph), GlyphId(next), true)).unwrap_or(0) as f32 * self.per_unit
+    }
+
     /// How far a glyph moves from where the advance of the glyph before it
     /// ends, in ems. A positive value moves the glyphs apart and a negative
     /// one brings them closer, as the kerning of `To` does.
@@ -990,8 +999,7 @@ fn plain_run<'a>(
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
-    let check_boundaries = (spans.len() > 1 || !sizes.is_empty() || reader.is_some()
-        || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.))
+    let check_boundaries = (!spans.is_empty() || spacing != 0.)
         && !text.is_ascii() && !Levels::simple_label(text);
     let mut join = true;
     let mut runs = spans.iter().peekable();
@@ -1295,7 +1303,7 @@ fn plain_spans<'a>(
 ) -> Result<TextLayout<'a>, Full> {
     let rtl_inline = !spans.is_empty() && starts_right(text);
     let rtl_pairs = rtl_inline && (text.contains("ff") || text.contains("fi") || text.contains("fl"))
-        && (Levels::simple_label(text) || Levels::marked_label(face, text));
+        && (Levels::simple_label(text) || Levels::marked_link(face, text));
     // The host shapes each span before wrapping, even when separate letters
     // would fit on one line and the ligature needs another.
     // Only mixed-size labels need a size per cluster after wrapping. Keep
@@ -1489,7 +1497,17 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         // A line that exceeds its room by less than [`FITS`] still fits: the
         // room is often the text's own width come back through the layout
         // engine, a rounding step smaller.
-        if item.advance > 0. && pen + item.advance > max_width + FITS && index > line_start {
+        // A missing accent can have a positive advance. Fit the grapheme
+        // once, even when it is wider than an empty line.
+        let inside = index > line_start && shaped.as_slice()[index - 1].after == BreakAfter::InsideCluster;
+        let mut advance = item.advance;
+        if !inside && item.after == BreakAfter::InsideCluster {
+            for next in &shaped.as_slice()[index + 1..] {
+                advance += next.advance;
+                if next.after != BreakAfter::InsideCluster { break; }
+            }
+        }
+        if !inside && advance > 0. && pen + advance > max_width + FITS && index > line_start {
             if line == last_line { break; }
             if item.space && ink > 0. && shaped.as_slice().get(index + 1).is_some_and(|next| !next.newline) {
                 // Break after the separator, not before it. Its advance is
@@ -1511,8 +1529,10 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
                     let last = &shaped.as_slice()[index - 1];
                     let advance = line_end(index - 1, last);
                     let (edge, fits) = inuit_inaug::line_end_of(last.x, advance, 0., 0., max_width + FITS);
-                    if fits || index == line_start + 1 { ink = edge; break; }
-                    index -= 1;
+                    let mut base = index - 1;
+                    while base > line_start && shaped.as_slice()[base - 1].after == BreakAfter::InsideCluster { base -= 1; }
+                    if fits || base == line_start { ink = edge; break; }
+                    index = base;
                 }
             }
             // Replay from the new origin: even on an empty row the moved

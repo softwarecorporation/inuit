@@ -451,8 +451,9 @@ fn link_lines(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32) 
         && (laid.plain_cells.is_empty() || a.level == b.level)).filter_map(move |row| {
         let first = row.first()?;
         let span = node.inline.get(run(first)).filter(|s| s.focused && alpha(s.color) != 0)?;
-        // A negative advance can put the last pen inside an earlier cell.
-        let (start, end) = if span.letter_spacing < 0. {
+        // Negative advances can move the pen backwards. Plain RTL cells
+        // also run backwards because the guest keeps them in source order.
+        let (start, end) = if span.letter_spacing < 0. || (!laid.plain_cells.is_empty() && first.level == 1) {
             row.iter().filter(|c| c.right > c.left).map(|c| (c.left, c.right))
                 .reduce(|(a, b), (l, r)| (a.min(l), b.max(r)))?
         } else { (first.left, row.last()?.right) };
