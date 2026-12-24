@@ -19,6 +19,16 @@ unsafe fn valid_text<'a>(text: *const u8, len: usize) -> &'a str {
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_utf8_trim_start(text: *const u8, len: usize) -> usize {
+    len - unsafe { valid_text(text, len) }.trim_start().len()
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_utf8_trim_end(text: *const u8, len: usize) -> usize {
+    unsafe { valid_text(text, len) }.trim_end().len()
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn inuit_utf8_find(text: *const u8, len: usize, ascii: usize) -> usize {
     unsafe { valid_text(text, len) }.bytes().position(|byte| byte == ascii as u8).unwrap_or(len)
 }

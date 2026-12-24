@@ -662,10 +662,11 @@ For the three kinds of address, `inuit-binding-parse-step` writes
 the length of the name through `name-len`: the name starts at the first byte of
 the step and is empty for a position on its own. For a name with a position, and
 for a position on its own, it writes the position through `position`. When the
-step is not an address it writes nothing. `inuit-binding-is-path` leaves
-whitespace at either end of the text out, as `trim` does in the Rust, and says
-yes only when every step is an address. The file names the 25 characters that are
-whitespace in Unicode. A position must fit the target's `usize`. Before each
+step is not an address it writes nothing. `inuit-binding-is-path` calls
+[Rust core](../../crates/inuit-inaug/utf8.rs) for the byte boundaries after
+`trim_start` and `trim_end`, then finds each dot with the same byte search
+as the action reader. Inauguration rejects empty paths, trailing dots and
+any step that is not an address. A position must fit the target's `usize`. Before each
 digit the reader checks whether the prefix exceeds `usize::MAX / 10`. At
 that limit the final digit can be at most five on both 32- and 64-bit targets.
 

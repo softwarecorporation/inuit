@@ -83,126 +83,26 @@ fn binding-step(text: Int, len: Int, name-len: Int, position: Int) -> Int {
   return 1;
 }
 
-// The length in bytes of the character of whitespace that starts at `at`, or
-// 0 when the character there is not one. These are the 25 characters that are
-// whitespace in Unicode: U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680,
-// U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000. The text is
-// UTF-8, so the bytes of a character are all inside it.
-fn binding-space(text: Int, at: Int) -> Int {
-  let lead = load8(text + at);
-  if (lead >= 9 && lead <= 13) || lead == 32 {
-    return 1;
-  }
-  if lead == 194 {
-    let second = load8(text + at + 1);
-    if second == 133 || second == 160 {
-      return 2;
-    }
-    return 0;
-  }
-  if lead == 225 {
-    if load8(text + at + 1) == 154 && load8(text + at + 2) == 128 {
-      return 3;
-    }
-    return 0;
-  }
-  if lead == 226 {
-    let second = load8(text + at + 1);
-    let third = load8(text + at + 2);
-    if second == 128 {
-      if third >= 128 && third <= 138 {
-        return 3;
-      }
-      if third == 168 || third == 169 || third == 175 {
-        return 3;
-      }
-    }
-    if second == 129 && third == 159 {
-      return 3;
-    }
-    return 0;
-  }
-  if lead == 227 {
-    if load8(text + at + 1) == 128 && load8(text + at + 2) == 128 {
-      return 3;
-    }
-  }
-  return 0;
-}
+// Rust core supplies Unicode boundaries as byte offsets in the lent span.
+extern c fn inuit_utf8_trim_start(text: Int, len: Int) -> Int;
+extern c fn inuit_utf8_trim_end(text: Int, len: Int) -> Int;
+extern c fn inuit_utf8_find(text: Int, len: Int, ascii: Int) -> Int;
 
 // True when the `len` bytes at `text` are a plain path: names joined by dots,
 // where a name may be followed by a position in brackets, and a step may be a
 // position on its own, as in `items.0`. Whitespace at either end is ignored.
 fn inuit-binding-is-path(text: Int, len: Int) -> Int {
-  // Whitespace at the start is left out.
-  let start = 0;
-  let trimming = 1;
-  while trimming == 1 {
-    let size = 0;
-    if start < len {
-      size = binding-space(text, start);
-    }
-    if size == 0 {
-      trimming = 0;
-    } else {
-      start = start + size;
-    }
+  let at = inuit_utf8_trim_start(text, len);
+  let end = at + inuit_utf8_trim_end(text + at, len - at);
+  while at < end {
+    let size = inuit_utf8_find(text + at, end - at, 46);
+    if binding-step(text + at, size, 0, 0) == 0 { return 0; }
+    at = at + size;
+    if at == end { return 1; }
+    at = at + 1;
   }
-
-  // Whitespace at the end is left out, character by character.
-  let end = len;
-  let trimming = 1;
-  while trimming == 1 {
-    let size = 0;
-    if end > start {
-      // The first byte of the last character lies before its continuation
-      // bytes, which run from 0x80 to 0xBF.
-      let last = end - 1;
-      let seeking = 1;
-      while seeking == 1 {
-        if (load8(text + last) & 192) == 128 {
-          last = last - 1;
-        } else {
-          seeking = 0;
-        }
-      }
-      size = binding-space(text, last);
-      if size != 0 {
-        end = last;
-      }
-    }
-    if size == 0 {
-      trimming = 0;
-    }
-  }
-
-  // Every step between two dots must be an address.
-  let at = start;
-  let more = 1;
-  while more == 1 {
-    // The step runs from `at` to the next dot or to the end.
-    let stop = at;
-    let seeking = 1;
-    while seeking == 1 {
-      if stop >= end {
-        seeking = 0;
-      } else if load8(text + stop) == 46 {
-        seeking = 0;
-      } else {
-        stop = stop + 1;
-      }
-    }
-    // No word is lent for a name or a position: only the answer is wanted.
-    if binding-step(text + at, stop - at, 0, 0) == 0 {
-      return 0;
-    }
-    if stop >= end {
-      more = 0;
-    } else {
-      at = stop + 1;
-    }
-  }
-  return 1;
+  // Empty path or trailing dot.
+  return 0;
 }
 
 // Reads the `len` bytes at `text` as one step of a binding, as `parse_step` does
@@ -248,7 +148,6 @@ fn inuit-binding-prefix(old: Int, before: Int, data: Int, after: Int) -> Int {
 
 // The system C library on a host, compiler-builtins in the guest.
 extern c fn memcmp(left: Int, right: Int, count: Int) -> Int;
-extern c fn inuit_utf8_find(text: Int, len: Int, ascii: Int) -> Int;
 extern c fn inuit_valid_utf8(text: Int, len: Int) -> Int;
 
 // The suffix starts at the closing quote. Return the byte count before it,
