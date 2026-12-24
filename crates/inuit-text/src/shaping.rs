@@ -550,7 +550,7 @@ fn place<'a, 't>(
                 spacing: tracking(c),
                 space: matches!(part, " " | "\t"),
                 newline: part.ends_with('\n'),
-                soft: matches!(part, "\"" | "," | ":" | "-" | "/"),
+                after: if matches!(part, "\"" | "," | ":" | "-" | "/") { super::BreakAfter::Soft } else { super::BreakAfter::Normal },
                 ..Shaped::default()
             },
         )?;

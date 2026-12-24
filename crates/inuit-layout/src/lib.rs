@@ -164,8 +164,8 @@ fn triple_at<'a>(face: &'a inuit_text::Face<'_>, node: &'a Node<'_>) -> impl FnM
     }
 }
 
-// Both replay paths check composition first. Keep a single stop at the base
-// and let the next source offset include the accent in its byte range.
+// Keep a single stop at the base. Fields require full composition;
+// inline replay also moves any remaining marks with their base.
 fn replay_chars(text: &str) -> impl Iterator<Item = (usize, char)> + Clone + '_ {
     text.char_indices().filter(|&(_, c)| !matches!(c, '\u{300}'..='\u{36f}'))
 }
@@ -257,6 +257,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let last_ink = if laid.lines == node.style.line_clamp { node.text.trim_end_matches([' ', '\t']).len() } else { 0 };
     let blank_clamp = ascii_ink == Some(0) && glyphs.is_empty() && laid.lines == node.style.line_clamp;
     let mut chars = replay_chars(node.text).peekable();
+    let mut attached = false;
     let (mut span, mut index, mut left) = (0, 0, 0.);
     let mut triple = triple_at(face, node);
     let mut levels = rtl::Levels::new(node.text, rtl);
@@ -320,6 +321,17 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             if ch == 'f' && glyph.glyph != f {
                 chars.next();
                 if triple(start, glyph.glyph)? { chars.next(); }
+            } else if !ascii && ch.is_ascii_alphabetic() && let Some(ink) = &mut replay {
+                let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
+                if end > start + 1 {
+                    // Cached ink is already visual. Restore each attachment
+                    // relative to the base, never relative to the row origin.
+                    let count = inuit_text::attached_marks(face, &node.text[start..end]);
+                    let stop = (index + count).min(visible);
+                    attached |= stop > index;
+                    for mark in &mut ink[index..stop] { mark.x = left + (mark.x - glyph.x); }
+                    index = stop;
+                }
             }
             glyph.glyph
         };
@@ -402,6 +414,12 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 let tight = !ascii && style.is_some_and(|s| s.letter_spacing < 0.);
                 let (mut low, mut high) = (cell.left, cell.right);
                 while let Some((_, glyph)) = ink.next_if(|(i, _)| *i < cell.glyph_end) {
+                    // An attachment's ink is not the next pen edge.
+                    if attached && tight && !reverse {
+                        while let Some((_, mark)) = ink.next_if(|(i, g)| *i < cell.glyph_end && face.inline_advance(style, g.glyph) == 0.) {
+                            mark.x += shift;
+                        }
+                    }
                     if tight {
                         let next = if let Some((_, g)) = ink.peek().filter(|(i, _)| *i < cell.glyph_end) {
                             g.x
@@ -1557,7 +1575,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, Some(ink), scratch)?,
                 Some(face) if non_ascii && (linked || clamped || node.text.chars().any(|c| matches!(c, 'א'..='ת')))
-                    && (rtl::Levels::simple_label(node.text) || rtl::Levels::composed_label(face, node.text))
+                    && (rtl::Levels::simple_label(node.text) || (rtl::Levels::marked_label(face, node.text)
+                        && laid.glyphs.iter().all(|g| g.fallback == 0)))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, None, scratch)?,
                 _ if !pairs && !node.multiline && !linked && !split_accent && !accents() => visual,

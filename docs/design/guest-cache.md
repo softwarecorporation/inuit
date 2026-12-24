@@ -92,8 +92,13 @@ they have no glyphs, then orders the ink and underlines within each row.
 [Combining accents](../../crates/inuit-abi/tests/rtl_marks.rs#L47) belong
 to the base letter's span even if a link ends between them. In mixed Hebrew
 and Latin links, replay counts the pair as one glyph only when the font
-can compose it. Separate marks still use the full cluster layout. The guest reads
-variable anchor offsets for both the base and mark. Focus replay measures
+can compose it. Zero-width marks in the same face travel with the base
+through reordering and clipping. A missing or spacing mark still needs the
+full cluster layout. For Latin capitals the guest can apply a `ccmp` class
+rule that substitutes a single mark based on preceding glyphs in that cluster.
+If a base and a preceding mark both supply an anchor, the later positioning
+lookup wins. The guest reads variable anchor offsets for both the base and
+mark. Focus replay measures
 spaces using the same font coordinates as the label, so a condensed space
 does not extend the underline into its neighbour. It keeps those coordinates
 across line breaks. A right-to-left mark separates Latin kerning pairs

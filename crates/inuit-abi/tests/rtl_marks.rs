@@ -50,6 +50,9 @@ fn inline_tracking_follows_the_previous_cluster_across_focus_and_wraps() {
             check_inline_labels(&["א\t1", "אi\t1", "א.\tA", "Aא\tא", "1i\tא"], 12, 16, 0, clamp, Some((gap, gap)));
             check_inline_labels(&["אe\u{301}", "e\u{301}אב", "אA\u{301}ב", "c\u{327}אב", "אe\u{301}   "],
                 12, 16, 0, clamp, Some((gap, gap)));
+            check_inline_labels(&["אM\u{301}", "אx\u{301}fi", "x\u{301}\u{323}אב", "אe\u{301}\u{327}", "אx\u{301}\u{302}", "x\u{301}אבA"],
+                12, 16, 0, clamp, Some((gap, gap)));
+            check_inline_labels(&["אW\u{302}\u{301}W", "אX\u{301}", "X\u{323}\u{301}אב"], 12, 16, 0, clamp, Some((gap, gap)));
         }
     }
 }
@@ -269,6 +272,22 @@ fn check_font(font: Vec<u8>, labels: &[&str], size: u8, height: u8, spacing: u8,
             if step != 0 { assert_eq!(cache.measured, 0, "focus or replay: {data}"); }
         }
     }
+}
+
+#[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn plain_accents_follow_their_base_even_after_a_repeated_pair() {
+    let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
+    let data = std::fs::read(path).unwrap();
+    let face = Face::new(&data, 0, 400).unwrap();
+    let text = "X\u{301}X\u{301}x\u{301}x\u{301}X\u{323}\u{301}";
+    let ir = serde_json::json!({"version":7,"root":[{"kind":"text","content":text}]}).to_string();
+    let mut bytes = vec![0; 64 * 1024];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir.as_bytes(), None, 1., scratch).unwrap();
+    let guest = layout(&screen, 256., 40., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    let host = layout_styled(&face, &[], text, &screen.nodes[1].style, 256., scratch).unwrap();
+    assert_eq!(guest.text.unwrap().glyphs, host.glyphs);
 }
 
 #[test]

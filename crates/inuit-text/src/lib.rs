@@ -454,14 +454,14 @@ impl<'a> Face<'a> {
     }
 
     #[inline(never)]
-    fn varied_mark(&self, span: &Inline<'_>, parent: Placed, mark: u16, px: f32, stacked: bool) -> Option<(f32, f32)> {
+    fn varied_mark(&self, span: &Inline<'_>, parent: Placed, mark: u16, px: f32, stacked: bool) -> Option<(u16, (f32, f32))> {
         let mut reader = self.face.clone();
         let _ = reader.set_variation(WEIGHT, f32::from(span.font_weight));
         Face::set_axes(&mut reader, self.axes, span.axes);
         self.mark_origin(&reader, parent, mark, px, stacked, false)
     }
 
-    fn mark_origin(&self, reader: &ttf_parser::Face<'_>, parent: Placed, mark: u16, px: f32, stacked: bool, hebrew: bool) -> Option<(f32, f32)> {
+    fn mark_origin(&self, reader: &ttf_parser::Face<'_>, parent: Placed, mark: u16, px: f32, stacked: bool, hebrew: bool) -> Option<(u16, (f32, f32))> {
         let gpos = self.kerning.gpos.as_ref()?;
         let tag = ttf_parser::Tag::from_bytes(if stacked { b"mkmk" } else { b"mark" });
         for index in positioning_language(gpos, hebrew)?.feature_indices {
@@ -490,12 +490,12 @@ impl<'a> Face<'a> {
                         }
                         value
                     };
-                    return Some(inuit_inaug::mark_origin_of(
+                    return Some((index, inuit_inaug::mark_origin_of(
                         (parent.x, parent.baseline),
                         (coordinate(to.x, to.x_device), coordinate(to.y, to.y_device)),
                         (coordinate(from.x, from.x_device), coordinate(from.y, from.y_device)),
                         self.per_unit * px,
-                    ));
+                    )));
                 }
             }
         }
@@ -536,7 +536,7 @@ impl<'a> Face<'a> {
             mark.baseline = letter.baseline;
             for (parent, stacked) in [(previous, true), (Some(base), false)] {
                 if let Some(parent) = parent
-                    && let Some(origin) = self.mark_origin(&self.face, parent, mark.glyph, px, stacked, true) {
+                    && let Some((_, origin)) = self.mark_origin(&self.face, parent, mark.glyph, px, stacked, true) {
                     (mark.x, mark.baseline) = origin;
                     break;
                 }
@@ -715,6 +715,9 @@ impl<'a> TextLayout<'a> {
 /// text: the last letter must not move to a new line for that.
 const FITS: f32 = 0.01;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum BreakAfter { #[default] Normal, Soft, InsideCluster }
+
 /// One character after shaping.
 #[derive(Clone, Copy, Debug, Default)]
 struct Shaped {
@@ -727,8 +730,7 @@ struct Shaped {
     space: bool,
     /// A control keeps a source position but never paints the font's .notdef.
     control: bool,
-    /// A line may end after this character when a word is too long for a line.
-    soft: bool,
+    after: BreakAfter,
     /// A line always ends after this character.
     newline: bool,
 }
@@ -792,13 +794,13 @@ use plain_lines as layout_lines;
 
 // Canonical Latin-1 and Latin Extended-A pairs, grouped by mark. Generated
 // offline with Python's unicodedata: for each c in U+00C0..U+017F
-// (all Unicode for the cedilla and ogonek) with
+// (all Unicode for the acute, cedilla and ogonek) with
 // NFD(c) = ASCII base + mark and NFC(NFD(c)) = c, append base then c.
 #[doc(hidden)]
 pub fn latin_pair(base: char, mark: char) -> Option<char> {
     let pairs = match mark {
         '\u{300}' => "AÀEÈIÌOÒUÙaàeèiìoòuù",
-        '\u{301}' => "AÁEÉIÍOÓUÚYÝaáeéiíoóuúyýCĆcćLĹlĺNŃnńRŔrŕSŚsśZŹzź",
+        '\u{301}' => "AÁaáCĆcćEÉeéGǴgǵIÍiíKḰkḱLĹlĺMḾmḿNŃnńOÓoóPṔpṕRŔrŕSŚsśUÚuúWẂwẃYÝyýZŹzź",
         '\u{302}' => "AÂEÊIÎOÔUÛaâeêiîoôuûCĈcĉGĜgĝHĤhĥJĴjĵSŜsŝWŴwŵYŶyŷ",
         '\u{303}' => "AÃNÑOÕaãnñoõIĨiĩUŨuũ",
         '\u{304}' => "AĀaāEĒeēIĪiīOŌoōUŪuū",
@@ -813,6 +815,52 @@ pub fn latin_pair(base: char, mark: char) -> Option<char> {
         _ => return None,
     };
     pairs.split_once(base)?.1.chars().next()
+}
+
+// Some Latin fonts use ccmp to choose a different accent over capitals.
+// Only handle class rules replacing this mark from preceding glyphs in
+// the same cluster. Neither the source range nor the glyph count changes.
+#[inline(never)]
+fn contextual_mark(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId) -> Option<u16> {
+    use ttf_parser::{gsub::{SingleSubstitution, SubstitutionSubtable}, opentype_layout::ChainedContextLookup};
+    let table = face.face.tables().gsub.as_ref()?;
+    let script = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn"))?;
+    for index in script.default_language?.feature_indices {
+        let feature = table.features.get(index)?;
+        if feature.tag != ttf_parser::Tag::from_bytes(b"ccmp") { continue; }
+        for index in feature.lookup_indices {
+            let lookup = table.lookups.get(index)?;
+            if lookup.flags.0 != 0 { continue; }
+            for sub in lookup.subtables.into_iter::<SubstitutionSubtable>() {
+                let SubstitutionSubtable::ChainContext(ChainedContextLookup::Format2 {
+                    coverage, backtrack_classes, input_classes, sets, ..
+                }) = sub else { continue };
+                if !coverage.contains(mark) { continue; }
+                let Some(rules) = sets.get(input_classes.get(mark)) else { continue };
+                for rule in rules {
+                    if rule.backtrack.is_empty() || !rule.input.is_empty() || !rule.lookahead.is_empty() || rule.lookups.len() != 1
+                        || usize::from(rule.backtrack.len()) > cluster.len()
+                        || !rule.backtrack.into_iter().zip(cluster.iter().rev()).all(|(class, g)| {
+                            g.fallback == 0 && backtrack_classes.get(GlyphId(g.glyph)) == class
+                        }) { continue; }
+                    let record = rule.lookups.get(0)?;
+                    if record.sequence_index != 0 { continue; }
+                    let single = table.lookups.get(record.lookup_list_index)?;
+                    if single.flags.0 != 0 { continue; }
+                    for sub in single.subtables.into_iter::<SubstitutionSubtable>() {
+                        match sub {
+                            SubstitutionSubtable::Single(SingleSubstitution::Format1 { coverage, delta }) if coverage.contains(mark) =>
+                                return Some(mark.0.wrapping_add_signed(delta)),
+                            SubstitutionSubtable::Single(SingleSubstitution::Format2 { coverage, substitutes })
+                                if let Some(at) = coverage.get(mark) => return Some(substitutes.get(at)?.0),
+                            _ => (),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 // A presentation form in the cmap alone does not enable a ligature.
@@ -901,6 +949,12 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
     })
 }
 
+// Count only marks left after the same composition used by plain_run.
+#[doc(hidden)]
+pub fn attached_marks(face: &Face<'_>, cluster: &str) -> usize {
+    plain_chars(face, cluster, &[], false).skip(1).count()
+}
+
 // Directional controls and the non-joiner have no ink or advance.
 fn directional_control(ch: char) -> bool {
     matches!(ch, '\u{61c}' | '\u{200c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -937,6 +991,8 @@ fn plain_run<'a>(
     let mut levels = (!spans.is_empty() && !text.is_ascii() && text.chars().any(|c| matches!(c, 'א'..='ת')))
         .then(|| Levels::new(text, starts_right(text)));
     let mut previous = 0;
+    let mut latin_base = None;
+    let mut last_pair = None;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
         if boundary {
             while runs.next_if(|s| s.end <= start).is_some() { join = false; }
@@ -948,6 +1004,7 @@ fn plain_run<'a>(
         }
         boundary = !check_boundaries || inuit_core::edit::grapheme_boundary(text, end) == end;
         if directional_control(ch) {
+            latin_base = None;
             // An RTL mark splits the host's Latin shaping run without adding ink.
             if !spans.is_empty() && ch == '\u{200f}' { join = false; }
             continue;
@@ -962,6 +1019,24 @@ fn plain_run<'a>(
         let space = ch == ' ' || tab;
         let control = ch.is_control() && !newline && !space;
         let mut glyph = if newline || control { 0 } else if space { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
+        if !matches!(ch, '\u{300}'..='\u{36f}') {
+            latin_base = (glyph != 0 && text.as_bytes().get(start).is_some_and(u8::is_ascii_alphabetic)).then_some(shaped.len());
+        } else if glyph == 0 {
+            latin_base = None;
+        } else if let Some(cluster @ [base, ..]) = latin_base.and_then(|at| shaped.as_slice().get(at..)) {
+            // Within one face the first mark depends only on the base and
+            // mark IDs. Stacked rules can inspect the whole preceding cluster.
+            let key = (base.glyph, glyph);
+            if cluster.len() == 1 && let Some((previous, id)) = last_pair && previous == key {
+                glyph = id;
+            } else {
+                if let Some(id) = contextual_mark(face, cluster, GlyphId(glyph))
+                    && id != 0 && id < face.face.number_of_glyphs() && face.advance(id) == 0. {
+                    glyph = id;
+                }
+                if cluster.len() == 1 { last_pair = Some((key, glyph)); }
+            }
+        }
         let mut source = face;
         let mut fallback = 0;
         if glyph == 0 && !ch.is_control() {
@@ -1005,9 +1080,11 @@ fn plain_run<'a>(
         join = !tab;
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
-        let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
+        let after = if !boundary { BreakAfter::InsideCluster }
+            else if matches!(ch, '"' | ',' | ':' | '-' | '/') { BreakAfter::Soft }
+            else { BreakAfter::Normal };
         let spacing = if boundary { runs.peek().map_or(spacing, |s| s.letter_spacing) } else { 0. };
-        shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, control, soft, newline, ..Shaped::default() })?;
+        shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, control, after, newline, ..Shaped::default() })?;
     }
     Ok(shaped)
 }
@@ -1189,7 +1266,7 @@ fn plain_spans<'a>(
 ) -> Result<TextLayout<'a>, Full> {
     let rtl_inline = !spans.is_empty() && starts_right(text);
     let rtl_pairs = rtl_inline && (text.contains("ff") || text.contains("fi") || text.contains("fl"))
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת'));
+        && (Levels::simple_label(text) || Levels::marked_label(face, text));
     // The host shapes each span before wrapping, even when separate letters
     // would fit on one line and the ligature needs another.
     // Only mixed-size labels need a size per cluster after wrapping. Keep
@@ -1271,17 +1348,17 @@ fn plain_spans<'a>(
                     spans.get(spans.partition_point(|s| s.end <= base)).filter(|s| source.overrides(s))
                 })
             };
-            // A missing stack anchor still allows attachment to the original base.
-            for (parent, stacked) in [(mark, true), (base, false)] {
-                let Some(parent) = parent else { continue };
-                let origin = match span {
+            // GPOS applies lookups in index order. A later base anchor can
+            // replace an earlier mark-to-mark attachment, or vice versa.
+            let origin = [(mark, true), (base, false)].into_iter().filter_map(|(parent, stacked)| {
+                let parent = parent?;
+                match span {
                     Some(s) => source.varied_mark(s, parent, item.glyph, px, stacked),
                     None => source.mark_origin(&source.face, parent, item.glyph, px, stacked, false),
-                };
-                if let Some(origin) = origin {
-                    (placed.x, placed.baseline) = origin;
-                    break;
                 }
+            }).max_by_key(|&(index, _)| index);
+            if let Some((_, origin)) = origin {
+                (placed.x, placed.baseline) = origin;
             }
             mark = Some(placed);
         } else if item.glyph != 0 {
@@ -1330,7 +1407,7 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         }
         piece += gap + item.advance;
         gap = item.spacing;
-        if item.soft {
+        if item.after == BreakAfter::Soft {
             min_width = min_width.max(piece);
             piece = 0.0;
             gap = 0.;
@@ -1421,7 +1498,7 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         } else {
             ink = pen + item.advance;
             pen = ink + item.spacing;
-            if item.soft {
+            if item.after == BreakAfter::Soft {
                 cut = Some(index + 1);
             }
         }
@@ -1447,11 +1524,15 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         // Fill the last line up to the marker, even if wrapping moved the
         // next word whole. Replace the last kept glyph's old pair adjustment.
         let mut x = 0.0;
+        let mut inside = false;
         for (i, item) in last.iter_mut().enumerate() {
-            if item.newline || x + width > max_width + FITS { break; }
+            // The final mark carries the cluster's tracking, which can pull
+            // the marker back into the available width.
+            if item.newline || (!inside && x + width > max_width + FITS) { break; }
             item.line = line;
             item.x = x;
-            if !item.space {
+            inside = item.after == BreakAfter::InsideCluster;
+            if !item.space && !inside {
                 let next = x + item.advance + item.spacing;
                 if next + width > max_width + FITS { break; }
                 visible = before.len() + i + 1;
@@ -1460,7 +1541,7 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         }
         if width <= max_width + FITS {
             while let Some(item) = last.get(..visible - before.len()).and_then(|row| row.last()) {
-                if !item.space {
+                if !item.space && item.after != BreakAfter::InsideCluster {
                     let advance = line_end(visible - 1, item);
                     let (end, fits) = inuit_inaug::line_end_of(item.x, advance, item.spacing, width, max_width + FITS);
                     if fits {

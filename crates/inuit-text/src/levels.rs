@@ -25,12 +25,23 @@ impl<'a> Levels<'a> {
             || matches!(c, ' ' | '\t' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ')
     }
 
-    // Replay can skip a Latin accent only if this font actually composed
-    // it. A missing precomposed glyph or a second mark needs full cells.
+    // Only Latin bases can carry accents in mixed ink replay. A missing
+    // or spacing mark needs full cells and possibly a different face.
     #[doc(hidden)]
-    pub fn composed_label(face: &super::Face<'_>, text: &str) -> bool {
-        text.chars().any(|c| matches!(c, 'א'..='ת'))
-            && super::plain_chars(face, text, &[], false).all(|(_, _, c, _)| Self::simple_char(c))
+    pub fn marked_label(face: &super::Face<'_>, text: &str) -> bool {
+        let mut latin = false;
+        let mut hebrew = false;
+        for c in text.chars() {
+            if matches!(c, '\u{300}'..='\u{36f}') && latin { continue; }
+            if !Self::simple_char(c) { return false; }
+            latin = c.is_ascii_alphabetic();
+            hebrew |= matches!(c, 'א'..='ת');
+        }
+        hebrew && super::plain_chars(face, text, &[], false).all(|(_, _, c, _)| {
+            if !matches!(c, '\u{300}'..='\u{36f}') { return true; }
+            let id = face.glyph(c);
+            id != 0 && face.advance(id) == 0.
+        })
     }
 
     pub fn new(text: &'a str, base: bool) -> Self {
