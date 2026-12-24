@@ -157,6 +157,8 @@ unsafe extern "C" {
     safe fn row_shift(caret: usize, anchor: usize, start: usize, end: usize, line: usize, height: usize) -> usize;
     #[link_name = "inuit-layout-grid-lines"]
     fn grid_lines(start: isize, end: isize, start_span: isize, end_span: isize, out: *mut isize) -> isize;
+    #[link_name = "inuit-layout-grid-flow"]
+    fn grid_flow(count: usize, span: isize, columns: isize, rows: isize, out: *mut isize) -> usize;
     #[link_name = "inuit-layout-grid-contribution"]
     safe fn grid_contribution(size: usize, gaps: usize, gap: usize, used: usize, fractions: usize, autos: usize) -> usize;
     #[link_name = "inuit-layout-grid-space"]
@@ -237,6 +239,22 @@ pub fn grid_space_of(
 #[doc(hidden)]
 #[cfg(not(inauguration_layout))]
 pub fn grid_space_of(_: [f32; 5], _: Option<f32>, _: Option<f32>, _: bool) -> Option<(f32, Option<f32>, f32)> {
+    None
+}
+
+#[doc(hidden)]
+#[cfg(inauguration_layout)]
+pub fn grid_flow_of(count: usize, span: i32, columns: i32, rows: i32) -> Option<(usize, i32, i32)> {
+    layout()?;
+    let mut out = [0isize; 2];
+    // SAFETY: grid-flow writes at most two words and keeps no pointer.
+    let across = unsafe { grid_flow(count, span as isize, columns as isize, rows as isize, out.as_mut_ptr()) };
+    (across != 0).then_some((across, out[0] as i32, out[1] as i32))
+}
+
+#[doc(hidden)]
+#[cfg(not(inauguration_layout))]
+pub fn grid_flow_of(_: usize, _: i32, _: i32, _: i32) -> Option<(usize, i32, i32)> {
     None
 }
 

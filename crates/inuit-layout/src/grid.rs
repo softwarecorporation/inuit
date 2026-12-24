@@ -52,7 +52,7 @@ pub(super) fn template<'a>(node: &Node<'a>) -> Option<(Template<'a>, Template<'a
 
 const AUTO: i32 = i32::MIN;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Lines {
     start: i32,
     span: i32,
@@ -137,7 +137,7 @@ impl Lines {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Area {
     col: Lines,
     row: Lines,
@@ -150,9 +150,26 @@ fn collision(areas: &[Area], candidate: Area) -> Option<Area> {
         .find(|a| a.col.overlaps(candidate.col) && a.row.overlaps(candidate.row))
 }
 
+fn place(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
+    if let Some(&first) = areas.first()
+        && first.col.start == AUTO && first.row.start == AUTO && first.row.span == 1
+        && areas.iter().all(|a| *a == first)
+        && let Some((across, width, height)) = inuit_inaug::grid_flow_of(areas.len(), first.col.span, cols, rows)
+    {
+        for (y, row) in areas.chunks_mut(across).enumerate() {
+            for (x, a) in row.iter_mut().enumerate() {
+                a.col.start = x as i32 * first.col.span;
+                a.row.start = y as i32;
+            }
+        }
+        return Ok(Area { col: Lines { start: 0, span: width }, row: Lines { start: 0, span: height } });
+    }
+    place_general(areas, cols, rows)
+}
+
 // Unplaced ranges start at AUTO, outside every possible signed Crepus line.
 // A collision skips directly to the far edge of the occupying range.
-fn place(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
+fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
     let first = |s: Lines| if s.start == AUTO { 0 } else { s.start };
     let left = areas.iter().map(|a| first(a.col)).min().unwrap_or(0).min(0);
     let top = areas.iter().map(|a| first(a.row)).min().unwrap_or(0).min(0);
@@ -533,6 +550,29 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 #[cfg(test)]
 #[path = "../tests/common/grid_space.rs"]
 mod space_cases;
+
+#[test]
+fn uniform_flow_matches_the_occupancy_pass() {
+    if inuit_inaug::layout().is_none() {
+        return;
+    }
+    for count in [1, 2, 5, 12, 13, 200] {
+        for span in [1, 2, 3, 17, 65535] {
+            let cell = Area { col: Lines { start: AUTO, span }, row: Lines { start: AUTO, span: 1 } };
+            for cols in [0, 1, 5, 12, 65535] {
+                for rows in [0, 2, 256] {
+                    let mut actual = vec![cell; count];
+                    let mut expected = actual.clone();
+                    let bounds = place_general(&mut expected, cols, rows).unwrap();
+                    let plan = inuit_inaug::grid_flow_of(count, span, cols, rows).unwrap();
+                    assert_eq!(plan, ((bounds.col.span / span) as usize, bounds.col.span, bounds.row.span));
+                    assert!(place(&mut actual, cols, rows).unwrap() == bounds);
+                    assert!(actual == expected, "{count} cells spanning {span} in {cols} by {rows}");
+                }
+            }
+        }
+    }
+}
 
 #[test]
 fn grid_contribution_matches_rust() {

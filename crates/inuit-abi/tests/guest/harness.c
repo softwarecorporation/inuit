@@ -1248,6 +1248,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*align_child)(Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-align");
     Word (*clipped)(Word, const Word *, const Word *, Word *) = load(object, "inuit-layout-clipped");
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
+    Word (*grid_flow)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-flow");
     Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
     Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
     Style *gap_points = load(object, "inuit-style-gap-points");
@@ -1440,6 +1441,22 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, LAYOUT, differed);
     printf("%u stack gap cases.\n", stacks);
     printf("%zu additional grid line cases and %u differed.\n", grid_count, grid_differed);
+    const struct { Word count, span, cols, rows, across, width, height; } flows[] = {
+        {200, 1, 12, 0, 12, 12, 17},
+        {5, 2, 5, 0, 2, 5, 3},
+        {4, 3, 6, 7, 2, 6, 7},
+        {2, 17, 12, 0, 1, 17, 2},
+        {1, 65535, 0, 0, 1, 65535, 1},
+        {2147483647, 1, 1, 0, 1, 1, 2147483647},
+        {2147483648, 1, 1, 0, 0, MARK, MARK},
+    };
+    for (size_t i = 0; i < sizeof flows / sizeof flows[0]; ++i) {
+        Word out[4] = {MARK, MARK, MARK, MARK};
+        Word across = grid_flow(flows[i].count, flows[i].span, flows[i].cols, flows[i].rows, out + 1);
+        if (out[0] != MARK || out[3] != MARK) fail("grid flow wrote outside the two lent words");
+        if (across != flows[i].across || out[1] != flows[i].width || out[2] != flows[i].height)
+            fail("grid flow returned the wrong row capacity or grid bounds");
+    }
     return differed || grid_differed;
 }
 

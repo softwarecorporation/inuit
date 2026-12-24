@@ -383,6 +383,22 @@ fn inuit-layout-grid-space(rigid-bits: Int, auto-bits: Int, weight-bits: Int, un
   return spare.to_bits();
 }
 
+// Automatic cells one row tall with a common span need no collision search.
+// A span wider than the template adds implicit columns. A partial last row
+// still counts, and unused explicit rows stay in the grid.
+fn inuit-layout-grid-flow(count: Int, span: Int, columns: Int, rows: Int, out: Int) -> Int {
+  if span <= 0 || count <= 0 { return 0; }
+  let width = columns;
+  if width < span { width = span; }
+  let across = width / span;
+  let height = 1 + (count - 1) / across;
+  if height < rows { height = rows; }
+  if height > 2147483647 { return 0; }
+  out[0] = width;
+  out[1] = height;
+  return across;
+}
+
 // Grid lines are zero based. Negative lines precede the explicit grid.
 // An automatic start stays unresolved until the occupancy pass.
 fn inuit-layout-grid-lines(start: Int, end: Int, start-span: Int, end-span: Int, out: Int) -> Int {
