@@ -1217,6 +1217,7 @@ impl<'f> BorrowedHost<'f> {
             tried_emoji: &mut self.tried_emoji,
             owned: &mut self.owned,
             held: screen.images,
+            next_inline: 0,
             pictures: &mut self.pictures,
             next_picture: 0,
             scale,
@@ -1270,7 +1271,7 @@ impl<'f> BorrowedHost<'f> {
         });
         let records = inuit_scene::viewport_record_buffer_cached(&screen, &layout, scratch, &runs)?;
         let mut images = pages(screen.images, &self.pictures);
-        let mut pictures = Pictures { held: screen.images, read: &self.pictures, next: 0 };
+        let mut pictures = Pictures { held: screen.images, next_inline: 0, read: &self.pictures, next: 0 };
         let mut masks = masks::prepare(&mut self.atlas, &screen, &layout);
         let count = if let Some((_, memo, starts, pending)) = update {
             inuit_scene::build_viewport_cached(&screen, &layout, &mut masks, &mut pictures, scratch, records, &runs, starts,
@@ -1326,6 +1327,7 @@ impl<'f> BorrowedHost<'f> {
 /// read beside the screen. Every picture is a page, numbered in this order.
 struct Pictures<'p, 'a> {
     held: &'a [ScreenImage<'a>],
+    next_inline: usize,
     read: &'p [(String, inuit_image::Image)],
     next: usize,
 }
@@ -1342,14 +1344,24 @@ fn picture_index(read: &[(String, inuit_image::Image)], next: &mut usize, name: 
     Some(index)
 }
 
-fn inline_picture(held: &[ScreenImage<'_>], name: &str) -> Option<(u32, u32, u32)> {
-    let (position, image) = held.iter().enumerate().find(|(_, image)| core::ptr::eq(image.name, name))?;
+fn inline_picture(held: &[ScreenImage<'_>], next: &mut usize, name: &str) -> Option<(u32, u32, u32)> {
+    // Layout can probe one node repeatedly before moving to the next picture.
+    let matches = |image: &ScreenImage<'_>| core::ptr::eq(image.name, name);
+    let position = if *next != 0 && held.get(*next - 1).is_some_and(matches) {
+        *next - 1
+    } else if held.get(*next).is_some_and(matches) {
+        *next
+    } else {
+        held.iter().position(matches)?
+    };
+    *next = position + 1;
+    let image = held.get(position)?;
     Some((position as u32, image.width, image.height))
 }
 
 impl ImageSource for Pictures<'_, '_> {
     fn image(&mut self, name: &str) -> Option<(u32, u32, u32)> {
-        if let Some(image) = inline_picture(self.held, name) { return Some(image); }
+        if let Some(image) = inline_picture(self.held, &mut self.next_inline, name) { return Some(image); }
         let position = picture_index(self.read, &mut self.next, name)?;
         let read = &self.read[position].1;
         Some((self.held.len() as u32 + position as u32, read.width, read.height))
@@ -1454,6 +1466,7 @@ struct Measurer<'h, 'f> {
     tried_emoji: &'h mut bool,
     owned: &'h mut Vec<FontBytes>,
     held: &'h [ScreenImage<'h>],
+    next_inline: usize,
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
     next_picture: usize,
     scale: f32,
@@ -1501,7 +1514,7 @@ impl TextMeasurer for Measurer<'_, '_> {
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
-        if let Some((_, width, height)) = inline_picture(self.held, name) {
+        if let Some((_, width, height)) = inline_picture(self.held, &mut self.next_inline, name) {
             return Some((width as f32, height as f32));
         }
         let (width, height) = picture(self.pictures, &mut self.next_picture, self.folder, name, self.scale)?;

@@ -253,6 +253,28 @@ fn inline_pictures_follow_their_rows_on_host_and_cached_guest() {
 }
 
 #[test]
+fn inline_pictures_can_paint_out_of_lowering_order() {
+    // Siblings are stored together, so the blue picture is visited before
+    // the red one inside the nested stack, even though red was read first.
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"start","children":[
+        {"kind":"stack","axis":"row","children":[{"kind":"image","srcBind":"red"}]},
+        {"kind":"image","srcBind":"blue"}
+    ]}]}"#;
+    let data = br#"{"red":{"width":2,"height":1,"rgba":[255,0,0,255,255,0,0,255]},
+        "blue":{"width":1,"height":1,"rgba":[0,0,255,255]}}"#;
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host.frame(ir, data, 160., 140., 1.).unwrap();
+    let mut f = Fixture::new(512 * 1024);
+    let req = RenderRequest { view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
+        context: data.as_ptr(), context_len: data.len() as u32, ..f.request() };
+    // SAFETY: the documents and fixture buffers are disjoint and live through the call.
+    assert_eq!(unsafe { inuit_render(&req, &mut RenderReport::default()) }, OK);
+    let red = [0, 0, 255, 255];
+    assert_eq!([0, 1, 2, 3].map(|x| pixel(&f.pixels, x, 0)), [red, red, [255, 0, 0, 255], [255; 4]]);
+    assert!(inuit::software(&frame) == f.pixels);
+}
+
+#[test]
 fn inline_bindings_and_files_can_share_a_name() {
     // The context also reads a filename from the first node's srcBind.
     // Give both readers the same buffer to exercise that exact alias.

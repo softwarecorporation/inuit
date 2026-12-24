@@ -629,7 +629,7 @@ fn place<'a, T>(request: &RenderRequest, report: &mut RenderReport, scratch: &mu
         Err(FontError::BadFont) => return Err(BAD_FONT),
     };
     let view = inuit_core::Screen { images: &[], ..*screen };
-    let mut measure = WithPictures(&mut SingleFace(&face), Held(screen.images));
+    let mut measure = WithPictures(&mut SingleFace(&face), Held(screen.images, 0));
     let laid = layout(&view, width, height, &mut measure, scratch)
         .map_err(|full| no_room(full, report))?;
     report.warnings = (screen.warnings.len() + laid.warnings.len()) as u32;
@@ -641,7 +641,7 @@ fn prepare<T>(request: &RenderRequest, report: &mut RenderReport, with: impl FnO
         let (width, height) = (request.width * request.scale, request.height * request.scale);
         let records = record_buffer(screen, laid, scratch).map_err(|full| no_room(full, report))?;
         let pictures = pages(screen.images, scratch, report)?;
-        let mut held = Held(screen.images);
+        let mut held = Held(screen.images, 0);
         let mut local = ScratchMasks::new(face, scratch).map_err(|full| no_room(full, report))?;
         let count = build(screen, laid, &mut local, &mut held, scratch, records)
             .map_err(|full| no_room(full, report))?;
@@ -856,8 +856,8 @@ fn pages<'a>(images: &'a [inuit_core::tree::Image<'a>], scratch: &mut Scratch<'a
     scratch.init_with(images.len(), |at| RgbaPage { width: images[at].width, height: images[at].height, pixels: images[at].pixels }).map_err(|full| no_room(full, report))
 }
 
-/// Names the pictures the context holds by their position.
-struct Held<'a>(&'a [inuit_core::tree::Image<'a>]);
+/// Pictures in lowering order and the next position expected in this pass.
+struct Held<'a>(&'a [inuit_core::tree::Image<'a>], usize);
 
 // Use the same source as drawing, bypassing public layout's lookup by value.
 struct WithPictures<'a, T>(&'a mut T, Held<'a>);
@@ -887,7 +887,17 @@ impl<T: TextMeasurer> TextMeasurer for WithPictures<'_, T> {
 
 impl ImageSource for Held<'_> {
     fn image(&mut self, name: &str) -> Option<(u32, u32, u32)> {
-        let (position, found) = self.0.iter().enumerate().find(|(_, held)| core::ptr::eq(held.name, name))?;
+        let Held(held, next) = self;
+        let matches = |image: &inuit_core::tree::Image<'_>| core::ptr::eq(image.name, name);
+        let position = if *next != 0 && held.get(*next - 1).is_some_and(matches) {
+            *next - 1
+        } else if held.get(*next).is_some_and(matches) {
+            *next
+        } else {
+            held.iter().position(matches)?
+        };
+        *next = position + 1;
+        let found = held.get(position)?;
         Some((position as u32, found.width, found.height))
     }
 }

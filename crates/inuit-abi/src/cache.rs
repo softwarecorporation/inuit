@@ -208,7 +208,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     let paths = ScratchVec::with_capacity(scratch, 0).map_err(|e| no_room(e, report))?;
     let mut text = Text { face: &face, store: &mut store, paths };
     let view = Screen { images: &[], ..screen };
-    let mut measure = WithPictures(&mut text, Held(screen.images));
+    let mut measure = WithPictures(&mut text, Held(screen.images, 0));
     let laid = layout_cached(&view, req.width * req.scale, req.height * req.scale, &mut measure, scratch, memo, prior)
         .map_err(|e| no_room(e, report))?;
     let out = record_buffer(&screen, &laid, scratch).map_err(|e| no_room(e, report))?;
@@ -226,7 +226,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
         }
         runs
     } else { &mut [][..] };
-    let n = build_cached(&screen, &laid, &mut text, &mut Held(screen.images), scratch, out, runs, starts)
+    let n = build_cached(&screen, &laid, &mut text, &mut Held(screen.images, 0), scratch, out, runs, starts)
         .map_err(|e| no_room(e, report))?;
     let paths = text.paths.into_slice();
     let pictures = pages(screen.images, scratch, report)?;
