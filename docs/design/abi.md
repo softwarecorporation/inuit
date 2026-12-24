@@ -586,10 +586,20 @@ itself for the children of a node, so a screen nested more deeply needs more
 stack, and no more than that limit allows. The face of a font alone takes
 6,784 bytes of that.
 
-The x86_64 renderer does its floating point in software and its stack has not
-been measured. Lend it 64 KiB until it has been measured in the guest where it
-runs. `cargo run --release -p inuit-abi --example stack -- <bytes> [levels]`
-measures it again on a host. Append `controls` after `levels` to run just
+Lend the freestanding x86_64 renderer 64 KiB of stack. It does floating point
+in software. In a QEMU release build with rustc 1.100.1 and Inauguration
+0.9.322, drawing a picture inside 22 clipped columns on a 128 × 24 screen
+touched 52,744 bytes for `inuit_render`, 53,576 for a cold `inuit_render_cached` and 15,552
+for a matching warm call. The cold call previously touched 63,880 bytes.
+Placement now borrows each node's style and keeps text layout in a separate
+function so its temporaries occupy the stack only at a text or input leaf.
+With `Test` as the text leaf, the cold call fell from 74,112 to 64,048 bytes.
+The 22-level auto grid also reached 64,048, leaving 1,488 bytes of headroom.
+These are observed writes with the input, working memory and cache outside
+the stack, not upper bounds for other screens or builds.
+
+`cargo run --release -p inuit-abi --example stack -- <bytes> [levels]`
+measures the host separately. Append `controls` after `levels` to run just
 the two control queries. On arm64 macOS with rustc 1.98.1, both `20480 0
 controls` (controls, scene and keycap fixtures) and `20480 22 controls`
 passed. Both overflowed at 16,384. These are requested thread stack sizes,
@@ -604,8 +614,7 @@ draws through Inauguration when its library is linked, the same screens needed
 from 1,376 to 1,792 bytes, because it calls other code where it computed
 before. With `INUIT_INAUGURATION=off` it needed 20,480 and 36,864 bytes. So a
 guest that draws with the Rust lends at least 36,864 bytes for such a screen,
-and one that draws through Inauguration 53,248. Nothing has been measured in a
-guest.
+and one that draws through Inauguration 53,248.
 
 ## Working memory
 

@@ -1379,7 +1379,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             entry.replay = Replay::None;
             entry.warnings = [None; 2];
         }
-        let style = node.style;
+        let style = &node.style;
         let fixed_width = match width {
             Constraint::Fixed(value) => Some(value),
             _ => None,
@@ -1389,7 +1389,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             _ => None,
         };
         let (limit_width, limit_height) = (limit_through(width), limit_through(height));
-        let leaf = |(w, h)| final_box(&style, x, y, w, h);
+        let leaf = |(w, h)| final_box(style, x, y, w, h);
         let rect = match node.kind {
             Kind::Text | Kind::Input => leaf(self.text(node, index, fixed_width, fixed_height, limit_width, limit_height, x, y, scratch)?),
             Kind::Spacer => leaf((
@@ -1431,6 +1431,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     }
 
     /// Lays out a text node.
+    // Keep leaf temporaries out of every recursive placement frame on the guest.
+    #[cfg_attr(target_os = "none", inline(never))]
     fn text(
         &mut self,
         node: &Node<'p>,
@@ -1860,8 +1862,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         clip: Option<Rect>,
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
-        let style = node.style;
-        let padding = inset(&style);
+        let style = &node.style;
+        let padding = inset(style);
         let axis = node.axis;
         let row = axis == Axis::Row;
         let spacing = stack_gaps_through(&node, self.screen.scale);
@@ -1879,7 +1881,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let stack_w = width.map(|value| (value - padding.horizontal()).max(0.0));
         let stack_h = height.map(|value| (value - padding.vertical()).max(0.0));
         if style.overlay {
-            let rect = final_box(&style, x, y, width.or(fixed_through(style.width)).unwrap_or(0.),
+            let rect = final_box(style, x, y, width.or(fixed_through(style.width)).unwrap_or(0.),
                 height.or(fixed_through(style.height)).unwrap_or(0.));
             let (w, h) = (rect.w, rect.h);
             if self.measuring { return Ok((w, h)); }
@@ -2123,7 +2125,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             width.filter(|_| style.width != Size::Fit).unwrap_or(w),
             height.filter(|_| style.height != Size::Fit).unwrap_or(h),
         );
-        let rect = final_box(&style, x, y, w, h);
+        let rect = final_box(style, x, y, w, h);
         let main = if scrollable {
             let room = if row { rect.w - padding.horizontal() } else { rect.h - padding.vertical() };
             room.max(0.0)
