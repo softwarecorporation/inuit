@@ -177,6 +177,12 @@ fn companion_pixels_and_input() {
             let actual = screenshot(wayland, width, height, scale);
             assert_eq!(actual.len(), expected.len());
             if actual == expected {
+                if !wayland {
+                    // A matching crop of the root alone cannot rule out a larger stale client.
+                    let client = run("import", &["-window", "Inuit sample", "-depth", "8", "rgb:-"]);
+                    assert_eq!(client.len(), expected.len(), "wrong X11 client size at {width}x{height}");
+                    assert!(client == expected, "X11 client differs from root at {width}x{height}");
+                }
                 eprintln!("{width}x{height} at {scale}x: all RGB bytes match");
                 break center;
             }
@@ -199,6 +205,17 @@ fn companion_pixels_and_input() {
         run("swaymsg", &["output", "HEADLESS-1", "mode", "450x1000", "scale", "1.25"]);
         (compare(450, 1000, 1.25), 1.25)
     } else {
+        // Queue each burst on one connection without waiting for intermediate paints.
+        // With Xvfb's 65535-word limit the last PutImage bands have 45 and 163 rows.
+        for (width, height) in [(359, 773), (387, 839)] {
+            run("xdotool", &[
+                "search", "--name", "Inuit sample",
+                "windowsize", "381", "821",
+                "windowsize", "333", "751",
+                "windowsize", &width.to_string(), &height.to_string(),
+            ]);
+            compare(width, height, 1.);
+        }
         run("xdotool", &["search", "--name", "Inuit sample", "windowsize", "360", "800"]);
         (compare(360, 800, 1.), 1.)
     };

@@ -47,6 +47,11 @@ pub(super) fn extent((w, h): (u32, u32), scale: f32) -> io::Result<(u32, u32)> {
 }
 
 impl Host {
+    #[cfg(test)]
+    pub(super) fn software(frames: Box<dyn Frames>) -> Self {
+        Self { size: (1, 1), title: String::new(), input: vec![], capture: None, frames, gpu: None }
+    }
+
     pub fn capturing_key(&self) -> bool {
         self.capture.as_ref().is_some_and(|flag| flag.get())
     }

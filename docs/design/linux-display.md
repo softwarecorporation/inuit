@@ -311,13 +311,17 @@ If negotiation or import fails, use the host copy.
   pixels, not presentation. Run `cargo test -p inuit-gpu --lib kms` for flip
   logic without display hardware. Check that tests actually ran.
 - `cargo test -p inuit-window --lib linux::` runs the wire and input fixtures
-  without a display. Manual checks still include fractional scaling on
+  without a display. On Linux a [socket peer](../../crates/inuit-window/src/linux/wayland/desktop/tests.rs)
+  withholds a callback and releases each buffer separately during resize.
+  Manual checks still include fractional scaling on
   a physical output, and obscuring and revealing a window.
 - The [Linux CI step](../../.github/workflows/ci.yml) runs the [companion test](../../crates/inuit-window/tests/linux/main.rs)
   on private 390 × 844 displays. Xvfb and headless Sway each show a software
   frame. A second Xvfb run requires Vulkan. Each compares every displayed RGB
   byte with its offscreen reference before and after a live resize to 360 × 800
   points (450 × 1000 pixels at 125% on Sway, 360 × 800 pixels on X11).
+  X11 also compares the entire client after resize bursts ending at 359 × 773
+  and 387 × 839, including the last partial image band.
   The test clicks the second action (`choose:1`) at the new scale,
   then sends Down and `a`. Sway gets its keyboard from a nested X11 output;
   the window and screen capture use only its headless Wayland output.

@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 mod repeat;
+#[cfg(test)]
+mod tests;
 
 const DISPLAY: u32 = 1;
 const REGISTRY: u32 = 2;
@@ -246,8 +248,11 @@ impl Buffer {
     }
 }
 
-pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()> {
-    let mut c = Connection::connect(display)?;
+pub(in crate::linux) fn run(host: Host, display: OsString) -> io::Result<()> {
+    run_connected(host, Connection::connect(display)?)
+}
+
+fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
     let compositor = c.bind("wl_compositor", 4)?;
     let shm = c.bind("wl_shm", 1)?;
     let wm = c.bind("xdg_wm_base", 1)?;
