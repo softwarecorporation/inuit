@@ -159,6 +159,36 @@ fn zero_width_space_keeps_a_stop_and_tracking_without_missing_ink() {
 }
 
 #[test]
+fn separated_gaps_restore_the_pair_before_an_ellipsis_only_row() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let text = "A\u{200b}V\u{200b}A";
+    let a = face.glyph('A');
+    let v = face.glyph('V');
+    for spacing in [-2., 0., 2.] {
+        let style = Style { font_size: 20., letter_spacing: spacing, line_clamp: 2, ..Style::plain_text(1.) };
+        let mut bytes = [0; 8192];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let wide = plain_cells(&face, text, &style, 120., scratch).unwrap();
+        for (i, first, second) in [(0, a, v), (2, v, a)] {
+            let advance = face.advance(first) * 20. + face.kerning(first, second) * 20.;
+            assert_eq!(wide[i + 1].left, wide[i].left + advance + spacing);
+            assert_eq!(wide[i + 2].left, wide[i + 1].left + spacing);
+        }
+        let narrow = plain_cells(&face, text, &style, 20., scratch).unwrap();
+        let [letter, gap] = narrow else { panic!("{narrow:?}") };
+        assert_eq!(letter.right, face.advance(a) * 20. + spacing);
+        assert_eq!((gap.left, gap.right, gap.end), (letter.right, letter.right, 4));
+    }
+
+    // Here the gap itself moves to the marker row. Keep its tracking only.
+    let style = Style { font_size: 20., letter_spacing: 2., line_clamp: 2, ..Style::plain_text(1.) };
+    let mut bytes = [0; 8192];
+    let cells = plain_cells(&face, "W\u{200b}a\u{200b}V", &style, 25., &mut Scratch::new(&mut bytes)).unwrap();
+    let [letter, gap] = cells else { panic!("{cells:?}") };
+    assert_eq!((gap.top, gap.left, gap.right), (letter.bottom, 0., style.letter_spacing));
+}
+
+#[test]
 fn plain_directional_controls_follow_line_breaks_without_moving_marks() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     let style = Style { font_size: 20., line_height: Some(24.), ..Style::plain_text(1.) };

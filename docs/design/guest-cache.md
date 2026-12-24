@@ -126,11 +126,12 @@ In plain ASCII text interrupted only by runs of two or more joiners, the
 last joiner in each run also stays blank when no pair kern or potential
 ligature crosses a run.
 
-In otherwise ASCII text, one [zero-width space](../../crates/inuit-text/src/tests.rs)
-keeps a blank glyph slot and a separate caret stop. It adds only letter
-spacing. Letters kern across it and recover their own advances when the pair
-wraps. Potential ligatures (`ff`, `fi`, `fj`, `fl`, `tt`) still need the
-host's cluster boundaries and do not use this path.
+In otherwise ASCII text, each [zero-width space](../../crates/inuit-text/src/tests.rs)
+keeps a blank glyph slot and a separate caret stop. Letters kern across it
+and recover their own advances when the pair wraps. The gap adds only
+tracking, and no width at the end of a row before an ellipsis-only row.
+Adjacent gaps and potential ligatures across a gap (`ff`, `fi`, `fj`, `fl`,
+`tt`) still need the host's cluster boundaries and do not use this path.
 
 For fields and focused links, `plain_cells` counts Unicode scalars rather
 than UTF-8 bytes. Without a line limit it borrows the output buffer for

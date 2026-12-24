@@ -1442,19 +1442,16 @@ pub fn accent_cells(text: &str, glyphs: usize) -> bool {
     glyphs > ink
 }
 
-fn potential_ligature(left: u8, right: u8) -> bool {
-    matches!((left, right), (b'f', b'f' | b'i' | b'j' | b'l') | (b't', b't'))
-}
-
-// A run of joiners can end with a blank slot if neither neighbour needs
-// reshaping across it. Leave isolated joiners and mixed scripts alone.
-fn plain_joiner_runs(face: &Face<'_>, mut text: &str) -> bool {
-    while let Some((before, rest)) = text.split_once('\u{200d}') {
-        if !before.is_ascii() || !rest.starts_with('\u{200d}') { return false; }
-        text = rest.trim_start_matches('\u{200d}');
+// Only separated spaces or repeated joiners can use blank slots throughout
+// a Latin run. Spaces replay pair kerning; joiners need an unkerned pair.
+fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
+    let joiner = control == '\u{200d}';
+    while let Some((before, rest)) = text.split_once(control) {
+        if !before.is_ascii() || rest.starts_with(control) != joiner { return false; }
+        text = rest.trim_start_matches(control);
         if let (Some(&a), Some(&b)) = (before.as_bytes().last(), text.as_bytes().first())
-            && (potential_ligature(a, b)
-                || face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
+            && (matches!((a, b), (b'f', b'f' | b'i' | b'j' | b'l') | (b't', b't'))
+                || joiner && face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
             return false;
         }
     }
@@ -1492,8 +1489,7 @@ fn plain_run<'a>(
     let mut previous = (0, false);
     let mut latin_base = None;
     let mut last_pair = None;
-    let mut isolated_gap = None;
-    let mut plain_joiners = None;
+    let mut blank_slots = None;
     let mut across_gap = false;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
         if boundary {
@@ -1522,13 +1518,10 @@ fn plain_run<'a>(
         let control = ch.is_control() && !newline && !space;
         // A repeated run also needs a blank slot for its final joiner.
         let repeated = ch == '\u{200d}' && boundary && spans.is_empty() && fallbacks.is_empty()
-            && text[..start].ends_with('\u{200d}') && *plain_joiners.get_or_insert_with(|| plain_joiner_runs(face, text));
+            && text[..start].ends_with('\u{200d}') && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch));
         let joiner = (ch == '\u{200d}' && !boundary) || repeated || ch == '\u{fe0f}';
-        // A ligature across a gap needs cluster replay, not an extra stop.
         let gap = ch == '\u{200b}' && spans.is_empty()
-            && *isolated_gap.get_or_insert_with(|| text[..start].is_ascii() && text[end..].is_ascii())
-            && !text.as_bytes()[..start].last().zip(text.as_bytes().get(end))
-                .is_some_and(|(&a, &b)| potential_ligature(a, b));
+            && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch));
         let blank = joiner || gap;
         let mut glyph = if newline || control { 0 } else if space || blank { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
         if matches!(ch, 'i' | 'j') && glyph != 0
@@ -1833,6 +1826,10 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
         let right = visible.get(i + 1).filter(|next| next.line == item.line)
             .map_or_else(|| match broken.suffix {
                 Some(marker) if item.line == broken.line => marker.left,
+                // The nominal blank width only decides whether the pair fits.
+                // After a wrap the gap ends at the restored pen, even if the
+                // next row contains only the ellipsis.
+                _ if item.after == BreakAfter::KernedZeroWidthSpace => item.x,
                 _ if (inline || i + 1 == visible.len()) && item.line < broken.line && !item.space && !item.newline =>
                     item.x + unkerned(face, px, item, i, sizes, advances),
                 _ => item.x + item.advance,
@@ -2007,8 +2004,10 @@ struct Broken {
 // After a break the host reshapes the last cluster without its neighbour.
 // A mark without an anchor sits at the base's restored pen.
 fn restore_mark_pen(row: &mut [Shaped], start: usize, line_end: &mut dyn FnMut(usize, &Shaped) -> f32) -> Option<f32> {
-    if let [prefix @ .., base, space] = row && space.after == BreakAfter::KernedZeroWidthSpace {
-        space.x = base.x + line_end(start + prefix.len(), base) + base.spacing;
+    if let Some((space, before)) = row.split_last_mut() && space.after == BreakAfter::KernedZeroWidthSpace {
+        if let Some(base) = before.last() {
+            space.x = base.x + line_end(start + before.len() - 1, base) + base.spacing;
+        }
         return Some(space.x);
     }
     if row.last()?.after != BreakAfter::KernedMark { return None; }
