@@ -421,8 +421,29 @@ gradle -p examples/phone/android :app:assembleDebug
   same audits passed, and edits survived a move between fields. Both
   screens drew a 343 × 844 point view into a 686 × 1688 pixel Metal texture.
   The simulator checks the accessibility tree, not spoken VoiceOver output.
-- **iOS, on a phone.** The host app was linked but not run on a physical
-  phone. The software keyboard and composition on a phone remain untested.
+- **iOS, on a phone.** At revision `27ac2bd`, an instrumented copy of the
+  host was built in release mode for `aarch64-apple-ios`, signed and run on a
+  physical phone. The host reported that the previous companion fixture attached and
+  its initial data returned `0`. The probe found a Metal device and a
+  1050 × 2532 pixel drawable, reported `1` when it set the same data again,
+  and enumerated 12 accessibility controls. Programmatically calling
+  `accessibilityActivate()` on the first control returned `false`; calling it
+  on the first row's button returned `true` and the host received the
+  `choose:0` event for `items[0]`. This was not a touch test, and it did not
+  verify the software keyboard, text entry or composition.
+
+  To run the probe on current data, use a temporary copy of the iOS host
+  and, after `inuit_ios_set_data` in `ScreenViewController.viewDidLoad`,
+  schedule a main-queue callback two seconds later. Find the holder in the
+  controller view's subviews and its child with a `CAMetalLayer`; report the
+  layer's device and drawable size. Set the same screen data again, enumerate
+  the holder's `accessibilityElements` and their labels, then call
+  `accessibilityActivate()` on the first control and on the first row's
+  button (`Lake trail day_hike`). Log the return values and the host's event callback;
+  exit after allowing the callback to run. Build the iOS library and the host
+  for a physical device in release mode, sign with your own development team,
+  install and launch it on a phone, and inspect its console output. The probe
+  is temporary instrumentation, not a test in the checked-in host.
 - **Android, on the emulator.** `libinuit_android.so` for arm64-v8a was built
   with the NDK, and the host app under `examples/phone/android` ran on an
   Android 15 emulator with software graphics. The host drew `.inui` files in
