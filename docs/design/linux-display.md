@@ -103,6 +103,9 @@ window. Left and right Shift share one state. Caps Lock stays a toggle. The
 another output and checks that the screen receives Shift up before the next
 letter. The [Xvfb test](../../crates/inuit-window/tests/x11.rs)
 switches from US international to plain US and then French in one window.
+X11 also releases held modifiers once on focus loss and ignores late drag
+and button-up events from the interrupted press. A temporary keyboard grab
+leaves the pointer press intact, unlike an actual change of focus.
 
 Wayland binds the first `wl_seat` up to version 5. If it disappears, the
 client cancels the press and repeat, releases held modifiers and binds the

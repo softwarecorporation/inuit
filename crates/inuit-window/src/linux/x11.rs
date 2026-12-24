@@ -258,7 +258,7 @@ impl Setup {
 enum Event {
     Input(Input),
     Key(u32, bool, u32),
-    FocusOut,
+    FocusOut { temporary: bool },
     MappingChanged,
     Mapping(u8, u32),
     Resize(u32, u32),
@@ -286,7 +286,9 @@ fn event(bytes: &[u8; 32], close: &Close) -> Event {
         6 if state & 256 != 0 => Event::Input(Input::Drag(x, y)),
         6 | 7 => Event::Input(Input::Hover(Some((x, y)))),
         8 => Event::Input(Input::Hover(None)),
-        10 if word(bytes, 4) == close.window => Event::FocusOut,
+        // NotifyGrab and NotifyUngrab redirect keys without changing the
+        // actual focus. NotifyWhileGrabbed is a real focus change.
+        10 if word(bytes, 4) == close.window => Event::FocusOut { temporary: matches!(bytes[8], 1 | 2) },
         34 if bytes[4] == 1 => Event::MappingChanged,
         12 if half(bytes, 16) == 0 => Event::Expose,
         17 if word(bytes, 8) == close.window => Event::Close,
@@ -340,6 +342,7 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
     let server = setup(&mut input, screen)?;
     let close = server.open(&mut input, &mut out, host.size, &host.title)?;
     let mut keyboard = keyboard::Keyboard::new(server.keys);
+    let mut pointer_down = false;
     // Open requests the first map. Keep events behind each mapping change in
     // wire order, including focus loss and pointer input interleaved with keys.
     let mut waiting_for_map = true;
@@ -374,9 +377,24 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
                     host.size = (w, h);
                     dirty = true;
                 }
-                Event::Input(action) => host.input.push(action),
+                Event::Input(action) => {
+                    match action {
+                        Input::PressDown(..) => pointer_down = true,
+                        Input::Drag(..) | Input::PressUp(..) if !pointer_down => continue,
+                        Input::PressUp(..) => pointer_down = false,
+                        _ => {}
+                    }
+                    host.input.push(action);
+                }
                 Event::Key(code, pressed, state) => keyboard.key(&mut host, code, pressed, state),
-                Event::FocusOut => keyboard.reset(),
+                Event::FocusOut { temporary } => {
+                    keyboard.focus_out(&mut host.input);
+                    // X11's implicit pointer grab can outlive keyboard focus.
+                    if pointer_down && !temporary {
+                        pointer_down = false;
+                        host.input.push(Input::Hover(None));
+                    }
+                }
                 Event::MappingChanged => {
                     server.keyboard_mapping(&mut out)?;
                     waiting_for_map = true;

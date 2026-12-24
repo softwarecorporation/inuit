@@ -1,4 +1,5 @@
 use super::{invalid, word};
+use crate::{Input, Key};
 use crate::linux::{Host, compose::Pending};
 use std::io::{self, Read};
 
@@ -6,11 +7,12 @@ pub(super) struct Keyboard {
     keys: [u8; 2],
     symbols: [[u32; 2]; 256],
     pending: Pending,
+    held: Vec<(u32, &'static str)>,
 }
 
 impl Keyboard {
     pub(super) fn new(keys: [u8; 2]) -> Self {
-        Self { keys, symbols: [[0; 2]; 256], pending: Pending::None }
+        Self { keys, symbols: [[0; 2]; 256], pending: Pending::None, held: vec![] }
     }
 
     pub(super) fn mapping(&mut self, input: &mut impl Read, columns: u8, count: u32) -> io::Result<()> {
@@ -26,22 +28,41 @@ impl Keyboard {
             let shift = if columns > 1 { word(row, 4) } else { 0 };
             let symbols = [plain, if shift == 0 { plain } else { shift }];
             if self.symbols[usize::from(code)] != symbols {
-                self.reset();
+                self.pending.reset();
                 self.symbols[usize::from(code)] = symbols;
             }
         }
         Ok(())
     }
 
-    pub(super) fn reset(&mut self) {
+    pub(super) fn focus_out(&mut self, input: &mut Vec<Input>) {
         self.pending.reset();
+        while let Some((_, modifier)) = self.held.pop() {
+            self.held.retain(|&(_, name)| name != modifier);
+            input.push(Input::Key(Key::Modifier { modifier, pressed: false }));
+        }
     }
 
     pub(super) fn key(&mut self, host: &mut Host, code: u32, pressed: bool, mods: u32) {
         let [plain, shifted] = self.symbols[code as usize + 8];
         let caps = mods & 2 != 0 && (97..=122).contains(&plain) && shifted == plain - 32;
         let sym = if (mods & 1 != 0) ^ caps { shifted } else { plain };
+        let start = host.input.len();
         self.pending.key(host, code, pressed, mods, sym);
+        // Left and right keys share one logical modifier. Track only delivered
+        // transitions, not the X11 mask, which includes toggles and AltGr.
+        if let [Input::Key(Key::Modifier { modifier, .. })] = host.input[start..]
+            && modifier != "caps-lock"
+        {
+            let was_down = self.held.iter().any(|&(_, name)| name == modifier);
+            self.held.retain(|&(key, _)| key != code);
+            if pressed {
+                self.held.push((code, modifier));
+            }
+            if was_down == self.held.iter().any(|&(_, name)| name == modifier) {
+                host.input.pop();
+            }
+        }
     }
 }
 

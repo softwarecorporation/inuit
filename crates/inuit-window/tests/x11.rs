@@ -16,7 +16,7 @@ impl Frames for Probe {
         draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
     ) -> Result<(), String> {
         for event in input {
-            if !matches!(event, Input::Hover(_)) {
+            if !matches!(event, Input::Hover(Some(_))) {
                 self.0.send(event.clone()).unwrap();
             }
             if *event == Input::Key(Key::Up) {
@@ -50,6 +50,14 @@ fn composed_text_and_focus_loss() {
     run("xdotool key Multi_key o BackSpace a dead_acute shift+e dead_acute");
     // 1 is PointerRoot. The pointer is outside our 64×64 window.
     run(&format!("xdotool windowfocus 1 windowfocus {id} key e dead_acute ctrl+a e"));
+    // Release Shift elsewhere. A pointer grab can still deliver motion and
+    // button-up to the original window after focus moves away and back.
+    run(&format!("xdotool keydown Shift_L windowfocus 1 keyup Shift_L windowfocus {id} key a"));
+    // Both Shift keys represent one modifier. Their late releases after
+    // refocus must not deliver a second logical release.
+    run(&format!("xdotool keydown Shift_L keydown Shift_R mousemove --window {id} 12 20 mousedown 1"));
+    run(&format!("xdotool windowfocus 0 windowfocus {id} keyup Shift_R keyup Shift_L"));
+    run(&format!("xdotool mousemove --window {id} 13 21 mouseup 1 click 1 key b"));
     run("setxkbmap -layout us -variant basic");
     run("xdotool key apostrophe e Up");
     let mut events = Vec::new();
@@ -81,6 +89,16 @@ fn composed_text_and_focus_loss() {
             Input::Key(Key::SelectAll),
             Input::Key(Key::Modifier { modifier: "ctrl", pressed: false }),
             Input::Text("e".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+            Input::Text("a".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::PressDown(12., 20.),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+            Input::Hover(None),
+            Input::PressDown(13., 21.),
+            Input::PressUp(13., 21.),
+            Input::Text("b".into()),
             Input::Text("'".into()),
             Input::Text("e".into()),
             Input::Key(Key::Up),

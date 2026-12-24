@@ -112,6 +112,18 @@ fn put_image_preserves_each_pixel_across_partial_rows_and_full_row_bands() {
 }
 
 #[test]
+fn keyboard_grabs_are_temporary_but_focus_changes_during_a_grab_are_not() {
+    let close = Close { window: 1, protocols: 2, delete: 3 };
+    let mut msg = [0; 32];
+    msg[0] = 10;
+    msg[4] = 1;
+    for (mode, temporary) in [(0, false), (1, true), (2, true), (3, false)] {
+        msg[8] = mode;
+        assert_eq!(event(&msg, &close), Event::FocusOut { temporary });
+    }
+}
+
+#[test]
 fn core_events_keep_signed_coordinates_button_state_and_evdev_modifiers() {
     let close = Close { window: 1, protocols: 2, delete: 3 };
     let decode = |kind, detail, state: u16| {
