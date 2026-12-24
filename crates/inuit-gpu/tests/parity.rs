@@ -166,17 +166,18 @@ fn vulkan_blends_clipped_pages_over_a_border() {
         op: op::BLIT,
         rect: [3., 3., 5., 1.],
         clip: [4., 3., 4., 1.],
-        detail: [0., 0., 5., 1.],
-        extra: 0,
+        detail: [1., 0., 5., 1.],
+        extra: 2,
         ..rect
     };
+    let idle = MaskPage { width: 1, height: 1, pixels: &[0] };
     let source = Source {
         records: &[rect, image, mask],
-        masks: &[MaskPage {
-            width: 5,
+        masks: &[idle, idle, MaskPage {
+            width: 6,
             height: 1,
-            pixels: &[255, 120, 0, 211, 255],
-        }],
+            pixels: &[0, 255, 120, 0, 211, 255],
+        }, idle],
         marks: &[],
         pictures: &[RgbaPage {
             width: 2,
