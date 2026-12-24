@@ -10,6 +10,31 @@ use serde_json::Value;
 const GEIST: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 
 #[test]
+fn shared_variable_face_shapes_edits_like_a_fresh_face() {
+    use inuit_core::tree::FontAxes;
+
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<Face<'_>>();
+    let bytes = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let axes = FontAxes { width: Some(75 << 16), ..Default::default() };
+    let new_face = || Face::with_axes(bytes, 0, 700, axes).unwrap();
+    let face = new_face();
+    std::thread::scope(|scope| {
+        for px in [12., 27.] {
+            let face = &face;
+            scope.spawn(move || {
+                for text in ["A000", "123", "AV office", "אב", "B000"] {
+                    let edited = inuit_text::shape(face, &[], text, px);
+                    let fresh = inuit_text::shape(&new_face(), &[], text, px);
+                    let metrics = |g: &inuit_text::shaping::Glyph| (g.id, g.advance, g.dx, g.dy);
+                    assert!(edited.glyphs.iter().map(metrics).eq(fresh.glyphs.iter().map(metrics)), "{text}");
+                }
+            });
+        }
+    });
+}
+
+#[test]
 fn clamped_text_fits_without_placing_the_hidden_paragraph() {
     let face = Face::new(GEIST, 0, 400).unwrap();
     let text = format!("One\nTwo\n{}", "W".repeat(1024));

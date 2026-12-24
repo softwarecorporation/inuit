@@ -1,7 +1,7 @@
 # Third-party code
 
 Every crate that Cargo builds with Inuit is listed here with the licence its
-manifest declares, as read from `cargo metadata` on 2026-12-23. `scripts/third_party.py`
+manifest declares, as read from `cargo metadata` on 2026-12-24. `scripts/third_party.py`
 rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-abi`, `inuit-android`, `inuit-anim`, `inuit-core`, `inuit-crepus`, `inuit-gpu`, `inuit-host`, `inuit-image`, `inuit-inaug`, `inuit-ios`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`, `inuit-window`)
 are under the ISC licence, as `LICENSE` in the root of the repository says.
 
@@ -75,7 +75,7 @@ whose licence is none of the four would be listed at the end.
 | `objc2-quartz-core` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-ios |
 | `objc2-ui-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | inuit-ios |
 | `object` | 0.39.1 | Apache-2.0 OR MIT | through ar_archive_writer |
-| `once_cell` | 1.21.4 | MIT OR Apache-2.0 | through read-fonts |
+| `once_cell` | 1.21.4 | MIT OR Apache-2.0 | inuit-text |
 | `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT | through tracing |
 | `pp-rs` | 0.2.1 | BSD-3-Clause | through naga |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | through jni-macros |

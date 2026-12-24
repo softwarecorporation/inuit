@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 inuit-inaug = { path = "../inuit-inaug" }
 harfrust = { version = "0.12", optional = true, default-features = false, features = ["libm"] }
+once_cell = { version = "1.21", optional = true, default-features = false, features = ["alloc"] }
 unicode-bidi = { version = "0.3.18", optional = true, default-features = false, features = ["hardcoded-data"] }
 unicode-script = { version = "0.5.9", optional = true, default-features = false }
 unicode-segmentation = { version = "1.14", optional = true, default-features = false }
@@ -20,7 +21,7 @@ ttf-parser = { version = "0.25.1", default-features = false, features = ["no-std
 # brings masks that were made beforehand.
 # Some variable fonts (Roboto Flex) exceed the 32-tuple stack outline limit.
 atlas = ["dep:inuit-image", "dep:miniz_oxide", "shaping", "ttf-parser/gvar-alloc"]
-shaping = ["dep:harfrust", "dep:unicode-bidi", "dep:unicode-script", "dep:unicode-segmentation"]
+shaping = ["dep:harfrust", "dep:once_cell", "dep:unicode-bidi", "dep:unicode-script", "dep:unicode-segmentation"]
 
 [build-dependencies]
 unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
