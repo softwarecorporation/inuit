@@ -163,6 +163,15 @@ fn mixed_field_moves_the_whole_accent_cluster_past_missing_hebrew() {
     assert_eq!((base.glyph, missing.glyph), (face.glyph('x'), 0));
     assert_eq!((acute.glyph, circumflex.glyph), (face.glyph('\u{301}'), face.glyph('\u{302}')));
     assert_eq!(base.x, 0.);
+
+    let data = r#"{"s":"אa\u05b0"}"#;
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 96., 32., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    let [latin, hebrew] = field.cells() else { panic!("a missing mark must not add a caret stop") };
+    assert_eq!((latin.start, latin.end, latin.glyph_end, hebrew.start), (2, 5, 2, 0));
+    let [base, mark, alef] = field.text.unwrap().glyphs else { panic!("lost missing mark") };
+    assert_eq!((base.glyph, mark.glyph, alef.glyph), (face.glyph('a'), 0, 0));
+    assert_eq!(latin.right, mark.x + face.advance(0) * screen.nodes[1].style.font_size);
 }
 
 #[test]

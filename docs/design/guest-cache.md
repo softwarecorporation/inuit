@@ -104,7 +104,10 @@ does not extend the underline into its neighbour. It keeps those coordinates
 across line breaks. A right-to-left mark separates Latin kerning pairs
 without drawing ink. When a font supplies glyph classes but lacks a lower
 accent, the link reserves the missing glyph's width before the upper accent.
-Fields keep the original nonspacing insertion point.
+In mixed Hebrew fields, a single mark on a Latin letter travels with that
+letter. When the font supplies glyph classes but lacks the mark, its missing
+glyph adds width to the same cell without adding a caret stop. A Hebrew
+point after a Latin letter follows that letter's direction.
 A wrapped line ends at the last glyph's own advance,
 without the kerning adjustment for its former neighbour on the next line.
 

@@ -492,6 +492,13 @@ impl<'a> Face<'a> {
         self.face.tables().gdef.and_then(|g| g.glyph_class(GlyphId(glyph))) == Some(ttf_parser::gdef::GlyphClass::Mark)
     }
 
+    #[doc(hidden)]
+    pub fn field_mark_supported(&self, ch: char) -> bool {
+        let glyph = self.glyph(ch);
+        if glyph == 0 { self.face.tables().gdef.is_some_and(|g| g.has_glyph_classes()) }
+        else { self.advance(glyph) == 0. }
+    }
+
     // Keep the parser copy off the stack of ordinary labels. Only the
     // coordinates change; the parent's remembered pairs must stay untouched.
     fn span_reader(&self, span: &Inline<'_>) -> ttf_parser::Face<'a> {

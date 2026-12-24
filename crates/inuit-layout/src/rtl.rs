@@ -5,7 +5,12 @@ use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, 
 use inuit_text::{Cell, Face, Placed, TextLayout};
 
 #[derive(PartialEq, Eq)]
-pub(super) enum FieldRun { Simple, Mixed, Composed, Attached, Unsupported }
+pub(super) enum FieldRun { Simple, Mixed, Composed, Attached, SingleMark, Unsupported }
+
+pub(super) fn field_mark(ch: char) -> bool {
+    matches!(ch, '\u{300}'..='\u{36f}' | '\u{591}'..='\u{5bd}' | '\u{5bf}' | '\u{5c1}' | '\u{5c2}'
+        | '\u{5c4}' | '\u{5c5}' | '\u{5c7}')
+}
 
 // Layout and hit testing must agree on the alphabet handled by Levels.
 pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
@@ -13,6 +18,7 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
     let mut previous = ' ';
     let mut composed = false;
     let mut attached = false;
+    let mut stacked = false;
     for ch in text.chars() {
         match ch {
             ' ' | '0'..='9' => (),
@@ -22,14 +28,25 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
             // Layout checks the actual font. Hit testing already has its cells.
             '\u{300}'..='\u{36f}' if previous.is_ascii_alphabetic()
                 && face.map_or_else(|| inuit_text::latin_pair(previous, ch), |f| f.composed_pair(previous, ch)).is_some() => composed = true,
-            '\u{300}'..='\u{36f}' if previous.is_ascii_alphabetic() || matches!(previous, '\u{300}'..='\u{36f}') => attached = true,
+            _ if field_mark(ch) && previous.is_ascii_alphabetic() => attached = true,
+            '\u{300}'..='\u{36f}' if matches!(previous, '\u{300}'..='\u{36f}') => {
+                attached = true;
+                stacked = true;
+            }
             _ => return FieldRun::Unsupported,
         }
         previous = ch;
     }
     if attached {
-        return if hebrew && face.is_none_or(|f| Levels::marked_label(f, text)) { FieldRun::Attached }
-            else { FieldRun::Unsupported };
+        if !hebrew { return FieldRun::Unsupported; }
+        let Some(face) = face else { return FieldRun::Attached };
+        if Levels::marked_label(face, text) { return FieldRun::Attached; }
+        // A single mark can travel with its Latin base without reordering
+        // the cluster or reconstructing stacked mark positions.
+        if !stacked && text.chars().filter(|&ch| field_mark(ch)).all(|ch| face.field_mark_supported(ch)) {
+            return FieldRun::SingleMark;
+        }
+        return FieldRun::Unsupported;
     }
     if latin_or_separator && hebrew { FieldRun::Mixed }
     else if composed { FieldRun::Composed }
@@ -189,7 +206,7 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
     }
     // Host ink aligns to the nonnegative line width. Insertion stops
     // keep the signed pen even when negative tracking reverses the line.
-    if base == 1 && cells.len() == node.text.chars().count() {
+    if base == 1 {
         laid.width = x.max(0.);
         if x < 0. { for g in ink.as_mut_slice() { g.x -= x; } }
     }
@@ -214,8 +231,7 @@ pub(super) fn simple_cells(text: &str, glyphs: usize) -> Option<usize> {
         match ch {
             ' ' | '0'..='9' => attached = false,
             'א'..='ת' if !isolated => { hebrew = true; attached = true; }
-            '\u{300}'..='\u{36f}' | '\u{591}'..='\u{5bd}' | '\u{5bf}' | '\u{5c1}' | '\u{5c2}'
-                | '\u{5c4}' | '\u{5c5}' | '\u{5c7}' if attached => continue,
+            _ if attached && field_mark(ch) => continue,
             _ if !hebrew && !isolated && ch.is_alphabetic() => isolated = true,
             _ => return None,
         }

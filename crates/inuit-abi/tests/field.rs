@@ -80,6 +80,21 @@ fn mixed_fields_keep_missing_symbols_and_retreating_ink_aligned() {
 }
 
 #[test]
+fn mixed_fields_keep_a_missing_mark_inside_the_latin_cell() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let mut cases = Vec::new();
+    for text in ["אa\u{5b0}", "אa\u{350}", "אq\u{323}B", "a\u{5b0}א"] {
+        for caret in 0..=text.len() {
+            for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }
+        }
+    }
+    for spacing in [0., -4.] {
+        compare_font(font.to_vec(), &cases, spacing, None);
+        compare_font(font.to_vec(), &[("אa\u{5b0}", 5, 5)], spacing, Some([2, 5]));
+    }
+}
+
+#[test]
 fn missing_accent_advances_ink_without_splitting_the_field_grapheme() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     assert_eq!(inuit_text::Face::new(font, 0, 400).unwrap().glyph('\u{323}'), 0);

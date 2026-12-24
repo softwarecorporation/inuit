@@ -118,8 +118,8 @@ impl LayoutNode<'_> {
         let (x, y) = self.text_origin;
         if node.kind == Kind::Input && !node.multiline
             && let Some(last) = self.plain_cells.last() && last.right < 0.
-            && rtl::field_run(node.text, None) == rtl::FieldRun::Mixed
-            && inuit_text::starts_right(node.text) && self.plain_cells.len() == node.text.chars().count() {
+            && matches!(rtl::field_run(node.text, None), rtl::FieldRun::Mixed | rtl::FieldRun::Attached)
+            && inuit_text::starts_right(node.text) {
             return (x - last.right, y);
         }
         (x, y)
@@ -605,7 +605,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let space = face.glyph(' ');
     let f = face.glyph('f');
     let mixed = !node.text.is_ascii();
-    let mut chars = replay_chars(node.text).peekable();
+    let mut chars = node.text.char_indices().filter(|&(_, c)| !rtl::field_mark(c)).peekable();
     let count = if mixed { chars.clone().count() } else { node.text.len() };
     let mut cells = ScratchVec::with_capacity(scratch, count)?;
     let mut glyphs = laid.glyphs.iter().peekable();
@@ -613,8 +613,9 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut left = 0.;
     let mut levels = rtl::Levels::new(node.text, mixed && inuit_text::starts_right(node.text));
     // Currency and digits can inherit Hebrew while reading left to right.
-    // The script classifier only recognizes the simple label alphabet.
-    let script = mixed && rtl::Levels::simple_label(node.text);
+    // Attached marks never start a cell. Only pasted ligatures are outside
+    // the script classifier's alphabet at the remaining cell boundaries.
+    let script = mixed && !node.text.chars().any(|c| matches!(c, '\u{fb00}'..='\u{fb06}'));
     let direction = |levels: &mut rtl::Levels<'_>, at| if script {
         levels.inline_at(at, node.text.len())
     } else { (levels.at(at), false) };
@@ -628,12 +629,13 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             };
             ink.glyph
         };
-        let pair = (ch == 'f' && glyph != f && chars.next_if(|&(_, c)| matches!(c, 'f' | 'i' | 'l')).is_some())
+        let pair = (ch == 'f' && glyph != f && chars.next_if(|&(at, c)| at == start + 1 && matches!(c, 'f' | 'i' | 'l')).is_some())
             || (ch == 't' && glyph != face.glyph('t') && chars.next_if(|&(at, c)| at == start + 1 && c == 't').is_some());
         let letters = if pair && triple(start, glyph) { chars.next(); 3 } else if pair { 2 } else { 1 };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
-        if !pair && end > start + 1 && (ch.is_ascii_alphabetic() || face.expanded_accent(ch).is_some()) {
-            for _ in 0..inuit_text::attached_marks(face, &node.text[start..end]) { glyphs.next(); }
+        if end > start + letters && (ch.is_ascii_alphabetic() || face.expanded_accent(ch).is_some()) {
+            let last = start + letters - 1;
+            for _ in 0..inuit_text::attached_marks(face, &node.text[last..end]) { glyphs.next(); }
         }
         let glyph_end = laid.glyphs.len() - glyphs.len();
         let (level, hebrew) = if mixed { direction(&mut levels, start) } else { (0, false) };
@@ -641,6 +643,11 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         // midpoint. Keep each mixed cluster's step until visual placement.
         let right = if mixed {
             let mut step = face.advance(glyph) * px;
+            // With glyph classes a missing mark advances the cluster, but
+            // does not create another insertion point.
+            if glyph_end > first + 1 && laid.glyphs[first + 1].glyph == 0 {
+                step += face.advance(0) * px;
+            }
             if let Some(&(_, c)) = chars.peek() {
                 let next = if c == ' ' { space } else { glyphs.peek().map_or(0, |g| g.glyph) };
                 if glyph != 0 && next != 0 {
@@ -668,7 +675,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         if pair {
             let edge = |i| left + (right - left) * i as f32 / letters as f32;
             for i in 0..letters {
-                let mut part = Cell { start: start + i, end: start + i + 1, ..cell };
+                let mut part = Cell { start: start + i, end: if i + 1 == letters { end } else { start + i + 1 }, ..cell };
                 if !mixed { (part.left, part.right) = (edge(i), edge(i + 1)); }
                 cells.push(scratch, part)?;
             }
@@ -1576,8 +1583,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let rtl = (align != 1 || node.kind == Kind::Input) && inuit_text::starts_right(node.text);
         let single = single_line && node.inline.is_empty()
             && !node.text.is_ascii() && self.text.plain_face().is_some();
-        let mixed = single && style.line_clamp == 0 && matches!(rtl::field_run(node.text, self.text.plain_face()),
-            rtl::FieldRun::Mixed | rtl::FieldRun::Composed | rtl::FieldRun::Attached);
+        let run = if single && style.line_clamp == 0 { rtl::field_run(node.text, self.text.plain_face()) }
+            else { rtl::FieldRun::Unsupported };
+        let mixed = matches!(run, rtl::FieldRun::Mixed | rtl::FieldRun::Composed | rtl::FieldRun::Attached | rtl::FieldRun::SingleMark);
         let plain_rtl = single && (rtl || mixed);
         let accent = if single && !plain_rtl && style.line_clamp == 0 {
             self.text.plain_face().and_then(|face| missing_accent(face, node.text, &style))
@@ -1652,9 +1660,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 // field_run already rejects controls and unsupported marks.
                 // Missing spacing characters use this face's .notdef advance,
                 // which cannot describe ink from a fallback face.
-                if laid.glyphs.iter().any(|g| g.glyph == 0)
-                    && laid.glyphs.iter().any(|g| g.fallback != 0)
-                    && node.text.split(' ').any(|word| rtl::field_run(word, Some(face)) == rtl::FieldRun::Mixed) {
+                if laid.glyphs.iter().any(|g| g.fallback != 0)
+                    && (run == rtl::FieldRun::SingleMark || (laid.glyphs.iter().any(|g| g.glyph == 0)
+                        && node.text.split(' ').any(|word| rtl::field_run(word, Some(face)) == rtl::FieldRun::Mixed))) {
                     &[]
                 } else {
                     field_ink(face, node, &mut laid, scratch)?
