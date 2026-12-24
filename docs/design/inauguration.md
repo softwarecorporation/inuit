@@ -1996,8 +1996,13 @@ Mixed-direction single lines keep their separate visual stops.
 
 The [host and guest](../../crates/inuit-scene/src/transform.rs) map a tap
 into the text's coordinate system. When linked, `inuit-scene-cell-at` in
-[viewport.in](../../inaug/scene/viewport.in) walks the laid-out cells in
-visual order and returns the first match, or the cell count for a miss.
+[viewport.in](../../inaug/scene/viewport.in) returns the first matching cell
+in storage order, or the cell count for a miss. Host cells already follow
+visual order. For overlapping guest links with negative spacing, the scene
+checks the rest of the mirrored group in visual order. Embedded digits and
+Latin letters still read forward. Placement and measurement use the same
+direction boundaries, so a Latin letter never kerns with punctuation in a
+different directional run.
 It adds the text origin to both edges before comparing. Subtracting it from
 the pointer can round a tap on a shared edge into the preceding link.
 When a tap falls at or below a cell's bottom, the search skips adjacent

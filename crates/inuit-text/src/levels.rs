@@ -1,0 +1,55 @@
+// For Hebrew, Latin and decimal digits, a number after Hebrew belongs to
+// the RTL run but reads left to right (level 2). Spaces see that number as
+// right-facing context, not as a change of the last strong letter.
+#[derive(Clone)]
+pub struct Levels<'a> {
+    bytes: &'a [u8],
+    base: bool,
+    strong: bool,
+    right: bool,
+    in_neutrals: bool,
+    symbols_end: usize,
+    numeric_symbols: bool,
+}
+
+impl<'a> Levels<'a> {
+    pub fn new(text: &'a str, base: bool) -> Self {
+        Self { bytes: text.as_bytes(), base, strong: base, right: base,
+            in_neutrals: false, symbols_end: 0, numeric_symbols: false }
+    }
+
+    // Follow source order so each neutral sequence needs only one lookahead.
+    #[inline(never)]
+    pub fn at(&mut self, at: usize) -> u8 {
+        let bytes = self.bytes;
+        // Only Hebrew letters start with this byte in the accepted alphabet.
+        let hebrew = |byte: u8| byte == 0xd7;
+        // Only £, ₪, € and − have these leads in the accepted alphabet.
+        let punctuation = |b| matches!(b, b',' | b'.' | b'+' | b'-' | b'$' | b'%' | b'#' | 0xc2 | 0xe2);
+        let neutral = |b| matches!(b, b' ' | b'\t') || punctuation(b) || matches!(b, 0x80..=0xbf);
+        let Some((&byte, tail)) = bytes.get(at..).and_then(|s| s.split_first()) else {
+            return u8::from(self.base);
+        };
+        let number = if punctuation(byte) {
+            if at >= self.symbols_end {
+                let (len, joins) = inuit_inaug::number_run_of(bytes, at);
+                self.symbols_end = at + len;
+                self.numeric_symbols = joins;
+            }
+            self.numeric_symbols
+        } else { byte.is_ascii_digit() };
+        if !number && neutral(byte) {
+            if self.right != self.base && !self.in_neutrals {
+                let next = tail.iter().find(|&&b| !neutral(b));
+                self.right = next.map_or(self.base, |b| if b.is_ascii_digit() { self.strong } else { hebrew(*b) });
+            }
+            self.in_neutrals = true;
+        } else {
+            self.in_neutrals = false;
+            if !number { self.strong = hebrew(byte); }
+            self.right = self.strong;
+            if self.right && number { return 2; }
+        }
+        if self.right { 1 } else { 2 * u8::from(self.base) }
+    }
+}

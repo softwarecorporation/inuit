@@ -1488,13 +1488,17 @@ with sorted keys and a new `id` for each change.
   gives the ellipsis its own cell outside the links. A linked space or tab
   that wraps onto a blank row before the ellipsis still accepts taps on that
   row, as the [tap test](../../crates/inuit-abi/tests/action_at.rs) checks.
-  The last link keeps its
-  tracking gap but loses any kerning with the first hidden letter. A control
+  The last link keeps its tracking gap but loses any kerning with the first
+  hidden letter. A link still covers earlier letters when
+  negative spacing pulls punctuation back over them. Overlapping Hebrew links
+  take taps in visual order, keeping embedded digits in reading order. Tabs
+  separate kerning pairs and follow the surrounding text direction. A control
   before the ellipsis adds no missing-glyph width. On earlier lines the focus
   underline and tap area stop at the unkerned edge of the last letter, even
   when its former neighbour starts the next line. If negative tracking pulls
-  the ellipsis over an earlier link, both renderers clip the link's tap area
-  and underline at the start of the ellipsis.
+  the ellipsis over an earlier link, both renderers clip left-to-right links
+  at the marker. In right-to-left text the marker wins the tap, but the
+  underline still covers overlapping ink.
   When a long word breaks inside a kerned pair, the line breaker checks the
   final letter again without its neighbour. Inauguration adds the tracking gap
   only before a marker and tests the resulting width against the same rounded

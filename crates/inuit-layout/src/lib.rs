@@ -198,7 +198,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let face = styled.as_ref().unwrap_or(face);
     let rtl = inuit_text::starts_right(node.text);
     let px = node.style.font_size;
-    let mut gap = 0.;
+    let mut row_end = 0.;
     let space = face.glyph(' ');
     let f = face.glyph('f');
     let height = laid.height / laid.lines.max(1) as f32;
@@ -216,6 +216,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // Arena growth retains every previous buffer. Count runs before wrapping
     // and allow a split at each line break. Clamped text may hide most runs.
     let breaks = laid.lines.saturating_sub(1) as usize;
+    let starts_blank = |at: usize| at > 0 && blank(at) && !blank(at - 1);
     let capacity = if node.style.line_clamp == 0 && !ascii {
         let mut levels = rtl::Levels::new(node.text, rtl);
         let mut span = 0;
@@ -223,7 +224,11 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         node.text.char_indices().filter(|&(at, _)| {
             while node.inline.get(span).is_some_and(|s| s.end <= at) { span += 1; }
             let run = (span, levels.at(at));
-            previous.replace(run) != Some(run)
+            previous.replace(run) != Some(run) || (starts_blank(at) && at + 1 < text.len() && {
+                let style = &node.inline[span];
+                let scale = if text[at] == b'\t' { 4. } else { 1. };
+                style.letter_spacing < 0. && face.inline_advance(Some(style), space) * (scale * style.font_size) + style.letter_spacing < 0.
+            })
         }).count() + breaks
     } else {
         node.inline.len() + breaks + usize::from(suffix != 0)
@@ -268,7 +273,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         if index == visible && (suffix != 0 || start < last_ink)
             && (!blank || row_top + height * 1.5 > laid.height) { break; }
         if wrap {
-            if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= gap; }
+            if let Some(last) = cells.as_mut_slice().last_mut() { last.right = row_end; }
             top = row_top;
             baseline = None;
             left = 0.;
@@ -289,29 +294,45 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             glyph.glyph
         };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
+        let mut level = if ascii { 0 } else { levels.at(start) };
         let mut advance = face.inline_advance(Some(run), id) * scale;
-        if id != 0 && (suffix == 0 || index < visible) && end < run.end {
-            let next = if matches!(chars.peek(), Some((_, ' ' | '\t'))) { space } else {
+        if id != 0 && (suffix == 0 || index < visible) && end < run.end
+            && ch != '\t' && !matches!(chars.peek(), Some((_, '\t'))) {
+            let next = if matches!(chars.peek(), Some((_, ' '))) { space } else {
                 glyphs.get(index).filter(|g| baseline == Some(g.baseline)).map_or(0, |g| g.glyph)
             };
-            if next != 0 { advance += face.inline_kerning(Some(run), id, next) * px; }
+            if next != 0 {
+                let kern = face.inline_kerning(Some(run), id, next);
+                if kern != 0. && (ascii || levels.clone().at(end) == level) { advance += kern * px; }
+            }
         }
-        gap = if end < node.text.len() { run.letter_spacing } else { 0. };
-        let right = if blank { left + (advance + gap) } else { left + advance + gap };
-        let mut level = if ascii { 0 } else { levels.at(start) };
+        let gap = if end < node.text.len() { run.letter_spacing } else { 0. };
+        row_end = left + advance;
+        let right = if blank { left + (advance + gap) } else { row_end + gap };
         if blank && below && !wrap { level = u8::from(rtl); }
-        if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level && last.top == top {
+        // Blank steps have no glyph to recover their edges if the pen retreats.
+        let split = !ascii && right < left && (starts_blank(start) || text.get(start.wrapping_sub(1)) == Some(&b'\t'));
+        if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level
+            && last.top == top && !split && ((!ascii && ch != '\t') || left >= last.left) {
             last.end = end;
-            last.right = right;
+            // Only ASCII can widen the hit interval here. Bidi placement
+            // below still needs the logical pen to mirror the run.
+            if ascii {
+                row_end = row_end.max(last.right);
+                last.right = last.right.max(right);
+            } else {
+                last.right = right;
+            }
             last.glyph_end = index;
         } else {
             cells.push(scratch, Cell { start, end, top, bottom: top + height, left, right, level, span, glyph_end: index })?;
         }
+        if !ascii { row_end = right - gap; }
         left = right;
     }
     let empty_last = node.style.line_clamp != 0 && laid.height - height > top + height * 0.5;
     if empty_last {
-        if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= gap; }
+        if let Some(last) = cells.as_mut_slice().last_mut() { last.right = row_end; }
         top = laid.height - height;
         left = 0.;
     }
@@ -322,6 +343,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     if suffix != 0 {
         // Rebuild the marker's logical pen too: retained ink may already be
         // mirrored. A zero-length interval keeps it outside every link.
+        if ascii { inuit_text::stop_links_at_marker(cells.as_mut_slice(), top, left); }
         let mark = glyphs[visible].glyph;
         let advance = face.advance(mark) * px;
         let step = if suffix == 1 { advance } else { advance + face.kerning(mark, mark) * px + node.style.letter_spacing };
@@ -342,13 +364,35 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             for cell in run {
                 let style = node.inline.get(cell.span);
                 let px = style.map_or(px, |s| s.font_size);
+                // Only now are the run endpoints no longer needed for placement.
+                // A backwards step cannot erase an earlier part of the link.
+                let tight = !ascii && style.is_some_and(|s| s.letter_spacing < 0.);
+                let (mut low, mut high) = (cell.left, cell.right);
                 while let Some((_, glyph)) = ink.next_if(|(i, _)| *i < cell.glyph_end) {
+                    if tight {
+                        let next = if let Some((_, g)) = ink.peek().filter(|(i, _)| *i < cell.glyph_end) {
+                            g.x
+                        } else if blank(cell.end - 1) {
+                            // Trailing spaces have no glyph to record the pen after the ink.
+                            glyph.x + face.inline_advance(style, glyph.glyph) * px + node.inline[cell.span].letter_spacing
+                        } else { cell.right };
+                        if next > glyph.x {
+                            low = low.min(glyph.x);
+                            high = high.max(next);
+                        }
+                    }
                     glyph.x = if reverse { edge - (glyph.x + face.inline_advance(style, glyph.glyph) * px) } else { glyph.x + shift };
                 }
-                (cell.left, cell.right) = if reverse { (edge - cell.right, edge - cell.left) }
-                    else { (cell.left + shift, cell.right + shift) };
+                (cell.left, cell.right) = if reverse { (edge - high, edge - low) }
+                    else { (low + shift, high + shift) };
             }
         }
+    }
+    // Clip in visual coordinates. In RTL the marker comes first in hit
+    // order, but overlapping ink still contributes to the focus underline.
+    if !ascii && suffix != 0 && !rtl
+        && let Some((_, before)) = cells.as_mut_slice().split_last_mut() {
+        inuit_text::stop_links_at_marker(before, top, left);
     }
     laid.glyphs = glyphs;
     inline_rows(face, node, laid, cells.as_mut_slice());
@@ -1470,7 +1514,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     => mixed_ink(face, node, &mut laid, room, Some(ink), scratch)?,
                 Some(face) if non_ascii && (linked || clamped || node.text.chars().any(|c| matches!(c, 'א'..='ת')))
                     && node.text.chars().all(|c| c.is_ascii_alphanumeric()
-                    || matches!(c, ' ' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
+                    || matches!(c, ' ' | '\t' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, None, scratch)?,
                 _ if !pairs && !node.multiline && !linked && !split_accent && !accents() => visual,

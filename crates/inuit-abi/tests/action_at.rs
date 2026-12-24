@@ -91,6 +91,57 @@ fn linked_text_and_adjacent_edges_match_host_taps_before_focus() {
 }
 
 #[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn overlapping_rtl_links_follow_visual_order() {
+    let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
+    let font = std::fs::read(path).unwrap();
+    let mut host = Host::new(font.clone(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for (a, b, x, expected) in [
+        ("א", "i.", 16.5, "/two"), ("א.", "i", 16., "/two"),
+        ("אA.", ",", 12., "/one"), ("א1.", "1", 8.5, "/one"), ("א1.", "1", 8.75, "/two"),
+    ] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"text",
+            "style":{"width":20,"fontSize":12,"lineHeight":16,"letterSpacing":-4},"parts":[
+            {"kind":"literal","value":a,"link":"one","onClick":"/one"},
+            {"kind":"literal","value":b,"link":"two","onClick":"/two"}]}]}).to_string();
+        let req = RenderRequest { font: font.as_ptr(), font_len: font.len() as u32, ..request(&ir, b"{}", &mut scratch) };
+        let frame = host.frame(ir.as_bytes(), b"{}", req.width, req.height, 1.).unwrap();
+        assert_eq!(matches_host(&req, &frame, x, 8.)["event"], expected);
+    }
+}
+
+#[test]
+fn backwards_tracking_preserves_link_edges_and_excludes_the_marker() {
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for (tail, width, clamp) in [("i", 12, 0), ("Wide", 18, 1), (" Wi", 12, 2)] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"text",
+            "style":{"width":width,"fontSize":20,"letterSpacing":-5,"lineClamp":clamp},"parts":[
+            {"kind":"literal","value":"a.","link":"one","onClick":"/one"},
+            {"kind":"literal","value":tail,"link":"two","onClick":"/two"}]}]}).to_string();
+        let req = request(&ir, b"{}", &mut scratch);
+        let frame = host.frame(ir.as_bytes(), b"{}", req.width, req.height, 1.).unwrap();
+        let laid = frame.layout.nodes[1].text.unwrap();
+        if clamp == 1 {
+            let marker = laid.glyphs.last().unwrap().x;
+            assert_eq!(matches_host(&req, &frame, marker - 0.01, 13.)["event"], "/one");
+            assert_eq!(matches_host(&req, &frame, marker, 13.)["hit"], false);
+            continue;
+        }
+        let edge = laid.cells[0].right;
+        assert!(laid.cells[1].right < edge);
+        assert_eq!(matches_host(&req, &frame, 6., 13.)["event"], "/one");
+        assert_eq!(matches_host(&req, &frame, edge, 13.)["event"], "/two");
+        assert_eq!(matches_host(&req, &frame, laid.cells[2].right, 13.)["hit"], false);
+        if clamp == 2 {
+            assert_eq!(laid.lines, 2);
+            assert_eq!(matches_host(&req, &frame, 6., 39.)["hit"], false);
+        }
+    }
+}
+
+#[test]
 fn clamped_link_keeps_its_blank_row_but_not_the_ellipsis() {
     let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let ir = r#"{"version":7,"root":[{"kind":"text","style":{"width":12,"fontSize":20,"lineClamp":3},"parts":[

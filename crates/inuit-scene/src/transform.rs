@@ -155,12 +155,26 @@ pub fn link_at<'a>(screen: &Screen<'a>, layout: &Layout<'_>, hit: u32, x: f32, y
     let [x, y] = mapping(screen, layout, index)?.point(x, y);
     let laid = layout.nodes.get(index)?;
     let cells = laid.cells();
-    let cell = if let Some(native) = inuit_inaug::viewport() {
-        cells.get(native.cell_at(cells, laid.text_origin, [x, y])?)?
+    let (ox, oy) = laid.text_origin;
+    let contains = |c: &inuit_text::Cell| ox + c.left <= x && x < ox + c.right && oy + c.top <= y && y < oy + c.bottom;
+    let index = if let Some(native) = inuit_inaug::viewport() {
+        native.cell_at(cells, laid.text_origin, [x, y])?
     } else {
-        let (ox, oy) = laid.text_origin;
-        cells.iter().find(|c| ox + c.left <= x && x < ox + c.right && oy + c.top <= y && y < oy + c.bottom)?
+        cells.iter().position(contains)?
     };
+    let mut cell = &cells[index];
+    // SingleFace keeps source order for painting. Overlapping links in a
+    // mirrored group prefer the last run, but digits within it read forward.
+    if cell.level != 0 && !laid.plain_cells.is_empty() && node.inline.iter().any(|s| s.letter_spacing < 0.) {
+        let group = &cells[index..];
+        let len = group.iter().take_while(|c| c.level != 0 && c.top == cell.top).count();
+        for run in group[..len].chunk_by(|a, b| a.level == 2 && b.level == 2).rev() {
+            if let Some(hit) = run.iter().find(|c| contains(c)) {
+                cell = hit;
+                break;
+            }
+        }
+    }
     node.inline.get(cell.span)?.link
 }
 

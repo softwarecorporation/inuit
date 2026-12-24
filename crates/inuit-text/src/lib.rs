@@ -24,6 +24,10 @@ extern crate alloc;
 #[cfg(feature = "shaping")]
 pub mod shaping;
 
+mod levels;
+#[doc(hidden)]
+pub use levels::Levels;
+
 /// The first paragraph's start edge. This does not reorder the guest's glyphs.
 pub fn starts_right(text: &str) -> bool {
     #[cfg(feature = "shaping")]
@@ -928,6 +932,9 @@ fn plain_run<'a>(
     let mut runs = spans.iter().peekable();
     let mut boundary = true;
     let mut axes = face.axes;
+    let mut levels = (!spans.is_empty() && !text.is_ascii() && text.chars().any(|c| matches!(c, 'א'..='ת')))
+        .then(|| Levels::new(text, starts_right(text)));
+    let mut previous = 0;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
         if boundary {
             while runs.next_if(|s| s.end <= start).is_some() { join = false; }
@@ -978,8 +985,14 @@ fn plain_run<'a>(
             if tab { em * 4.0 * px } else { em * px }
         };
         if let Some(slot) = advances.get_mut(shaped.len()) { *slot = advance; }
-        // A pair adjustment names two glyphs in the same face.
-        if join && let Some(before) = shaped.as_mut_slice().last_mut()
+        // A pair adjustment cannot cross a directional run boundary.
+        if let Some(levels) = &mut levels {
+            let level = levels.at(start);
+            join &= previous == level;
+            previous = level;
+        }
+        // The host shapes a tab as its own control run, not as a kerned space.
+        if join && !tab && let Some(before) = shaped.as_mut_slice().last_mut()
             && before.fallback == fallback && before.glyph != 0 && glyph != 0
         {
             let kerning = if let Some(font) = reader.as_deref() {
@@ -987,7 +1000,7 @@ fn plain_run<'a>(
             } else { source.kerning(before.glyph, glyph) };
             before.advance += kerning * px;
         }
-        join = true;
+        join = !tab;
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let soft = matches!(ch, '"' | ',' | ':' | '-' | '/');
@@ -1101,7 +1114,8 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
 
 // Negative tracking on zero-width controls can pull the marker back over
 // earlier links. Clip the hit and focus bounds without moving the ink.
-fn stop_links_at_marker(cells: &mut [Cell], top: f32, left: f32) {
+#[doc(hidden)]
+pub fn stop_links_at_marker(cells: &mut [Cell], top: f32, left: f32) {
     for cell in cells.iter_mut().rev().take_while(|cell| cell.top == top) {
         cell.left = cell.left.min(left);
         cell.right = cell.right.min(left);

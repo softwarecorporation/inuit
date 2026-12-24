@@ -26,12 +26,23 @@ fn mixed_inline_labels_keep_span_colours_in_both_directions() {
 #[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn inline_tracking_follows_the_previous_cluster_across_focus_and_wraps() {
+    check_inline_labels(&["אAi.", "א.i", "אA.,", "אA.ב"], 12, 16, 0, Some((20, 0)), Some((-4, -4)));
+    for gap in [-4, -6] {
+        check_inline_labels(&["1 iא", "א .i"], 12, 16, 0, Some((40, 0)), Some((gap, gap)));
+    }
     check_inline_labels(&["e\u{301}abc", "A\u{301}B!"], 18, 22, 0, None, Some((3, -1)));
     for clamp in [None, Some((56, 1)), Some((36, 0))] {
         check_inline_labels(&["ABCD", "אבגד", "אב 12", "A B C", "1234", "fi five"], 18, 22, 0, clamp, Some((3, -1)));
     }
     for clamp in [None, Some((58, 1))] {
         check_inline_labels(&["Été café", "A\tBC D", "אב, 12.3"], 18, 22, 0, clamp, Some((3, -1)));
+    }
+    for gap in [0, -4, -6] {
+        check_inline_labels(&["א.iWWWWWWWWA", "א.iWWWWWWWW\tA", "Aא.WWWWWWWWA", "Aא.WWWWWWWW\tA"],
+            12, 16, 0, Some((16, 1)), Some((gap, gap)));
+        for clamp in [Some((40, 0)), Some((16, 1)), Some((12, 2))] {
+            check_inline_labels(&["א\t1", "אi\t1", "א.\tA", "Aא\tא", "1i\tא"], 12, 16, 0, clamp, Some((gap, gap)));
+        }
     }
 }
 

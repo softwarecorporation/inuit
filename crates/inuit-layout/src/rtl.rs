@@ -22,58 +22,7 @@ pub(super) fn field_run(text: &str) -> FieldRun {
     if latin_or_separator && hebrew { FieldRun::Mixed } else { FieldRun::Simple }
 }
 
-// For Hebrew, Latin and decimal digits, a number after Hebrew belongs to
-// the RTL run but reads left to right (level 2). Spaces see that number as
-// right-facing context, not as a change of the last strong letter.
-pub(super) struct Levels<'a> {
-    bytes: &'a [u8],
-    base: bool,
-    strong: bool,
-    right: bool,
-    in_neutrals: bool,
-    symbols_end: usize,
-    numeric_symbols: bool,
-}
-
-impl<'a> Levels<'a> {
-    pub(super) fn new(text: &'a str, base: bool) -> Self {
-        Self { bytes: text.as_bytes(), base, strong: base, right: base,
-            in_neutrals: false, symbols_end: 0, numeric_symbols: false }
-    }
-
-    // Share one direction walker between both label passes and field replay.
-    #[inline(never)]
-    pub(super) fn at(&mut self, at: usize) -> u8 {
-        let bytes = self.bytes;
-        // Only Hebrew letters start with this byte in the accepted alphabet.
-        let hebrew = |byte: u8| byte == "א".as_bytes()[0];
-        // Only £, ₪, € and − have these leads in the accepted alphabet.
-        let punctuation = |b| matches!(b, b',' | b'.' | b'+' | b'-' | b'$' | b'%' | b'#' | 0xc2 | 0xe2);
-        let neutral = |b| b == b' ' || punctuation(b) || matches!(b, 0x80..=0xbf);
-        let byte = bytes[at];
-        let number = if punctuation(byte) {
-            if at >= self.symbols_end {
-                let (len, joins) = inuit_inaug::number_run_of(bytes, at);
-                self.symbols_end = at + len;
-                self.numeric_symbols = joins;
-            }
-            self.numeric_symbols
-        } else { byte.is_ascii_digit() };
-        if !number && neutral(byte) {
-            if self.right != self.base && !self.in_neutrals {
-                let next = bytes[at..].iter().find(|&&b| !neutral(b));
-                self.right = next.map_or(self.base, |b| if b.is_ascii_digit() { self.strong } else { hebrew(*b) });
-            }
-            self.in_neutrals = true;
-        } else {
-            self.in_neutrals = false;
-            if !number { self.strong = hebrew(byte); }
-            self.right = self.strong;
-            if self.right && number { return 2; }
-        }
-        if self.right { 1 } else { 2 * u8::from(self.base) }
-    }
-}
+pub(super) use inuit_text::Levels;
 
 // Trailing spaces are selectable to the left of an RTL line's origin.
 fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
