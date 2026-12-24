@@ -70,6 +70,16 @@ typedef struct FocusReport {
     uint32_t code, node, needed, handled, id;
 } FocusReport;
 
+/* Absolute UTF-8 byte ranges in request->scratch, valid until scratch reuse.
+   Read only on success with handled == 1. A miss returns success with handled == 0. */
+typedef struct ActionReport {
+    uint32_t code, node, needed, handled;
+    uint32_t key_offset, key_len, path_offset, path_len, action_offset, action_len, used;
+} ActionReport;
+
+/* Resolve a tap in device pixels without changing focus or dispatching the event. */
+uint32_t inuit_action_at(const RenderRequest *request, ActionReport *out, const float point[2]);
+
 #define INUIT_ACCESSIBILITY (UINT32_C(1) << 31)
 /* IDs are node indices. Zero means no focus or, for scope, the whole screen.
    For accessibility pass focused | INUIT_ACCESSIBILITY to inuit_controls.

@@ -25,7 +25,7 @@ use inuit_core::tree::{Family, FontAxes, Kind, Role, Screen, Style};
 use inuit_core::ReadError;
 use inuit_layout::{Layout, LayoutNode, Memo};
 use inuit_core::tree::Image as ScreenImage;
-use inuit_scene::{DrawRecord, ImageSource};
+use inuit_scene::{DrawRecord, ImageSource, disabled as boxed};
 use inuit_text::RgbaPage;
 use inuit_soft::{paint_with_scratch, scratch_bytes, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
@@ -775,22 +775,6 @@ pub fn focused_press(frame: &Frame<'_>, fields: &Fields) -> Option<Value> {
     let node = frame.screen.nodes.iter().find(|node| node.path == path)?;
     (node.role == Role::Button && !node.disabled && !boxed(&frame.screen, node.parent) && node.is_pressable())
         .then(|| event_line(node))
-}
-
-/// Whether a control stands inside a box that is disabled, counting the boxes
-/// above it up to the root. A tap refuses such a control, and so does a press by
-/// its path, the keyboard and the list a screen reader reads.
-fn boxed(screen: &Screen<'_>, mut above: u32) -> bool {
-    loop {
-        let Some(node) = screen.nodes.get(above as usize) else { return false };
-        if node.disabled {
-            return true;
-        }
-        if node.parent == above {
-            return false;
-        }
-        above = node.parent;
-    }
 }
 
 /// A node of the screen as the last layout placed it.

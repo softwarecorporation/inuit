@@ -34,7 +34,7 @@ mod transform;
 mod viewport;
 
 pub use hidden::compact;
-pub use transform::{Map, local_hit, mapping, projected_rect, transformed};
+pub use transform::{Map, disabled, hit, link_at, local_hit, mapping, projected_rect, transformed};
 
 /// Space in points outside a keyboard target, including when scrolling to it.
 pub const FOCUS_WIDTH: f32 = 1.5;

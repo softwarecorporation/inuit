@@ -522,19 +522,20 @@ impl<'a> Screen<'a> {
             .map(|index| index as u32)
     }
 
-    /// The first pressable node at or above `index`.
+    /// The first pressable node at or above `index`, unless a parent disables it.
     pub fn pressable(&self, index: u32) -> Option<u32> {
         let mut at = index;
+        let mut target = None;
         loop {
             let node = self.node(at)?;
             if node.disabled {
                 return None;
             }
-            if node.is_pressable() {
-                return Some(at);
+            if target.is_none() && node.is_pressable() {
+                target = Some(at);
             }
             if at == ROOT {
-                return None;
+                return target;
             }
             at = node.parent;
         }

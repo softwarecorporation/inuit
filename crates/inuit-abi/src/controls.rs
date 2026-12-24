@@ -1,4 +1,4 @@
-//! Optional guest queries. Neither changes focus or dispatches events.
+//! Optional guest queries. None changes focus or dispatches events.
 use super::{INVALID, OK, RenderReport, RenderRequest, no_room, with_layout};
 use inuit_core::{
     Node, Role, Screen,
@@ -6,7 +6,7 @@ use inuit_core::{
     scratch::{Full, Scratch},
 };
 use inuit_layout::Layout;
-use inuit_scene::{clip_radii, inside_rounded};
+use inuit_scene::{clip_radii, disabled as boxed, inside_rounded};
 
 pub const CONTROL_VERSION: u32 = 1;
 pub const CONTROL_VERSION_V2: u32 = 2;
@@ -240,21 +240,6 @@ fn write_name(
     Ok(())
 }
 
-/// Whether a control stands inside a box that is disabled, counting the boxes
-/// above it up to the root, as a tap and a press by path refuse it on a host.
-fn boxed(screen: &Screen<'_>, mut above: u32) -> bool {
-    loop {
-        let Some(node) = screen.nodes.get(above as usize) else { return false };
-        if node.disabled {
-            return true;
-        }
-        if node.parent == above {
-            return false;
-        }
-        above = node.parent;
-    }
-}
-
 fn export(
     request: &RenderRequest,
     screen: &Screen<'_>,
@@ -392,6 +377,81 @@ pub unsafe extern "C" fn inuit_controls(
     )
     .err()
     .unwrap_or(OK);
+    out.node = report.node;
+    out.needed = report.needed;
+    out.code
+}
+
+/// UTF-8 byte ranges relative to the start of the request's scratch buffer.
+#[repr(C)]
+#[derive(Default)]
+pub struct ActionReport {
+    pub code: u32,
+    pub node: u32,
+    pub needed: u32,
+    pub handled: u32,
+    pub key_offset: u32,
+    pub key_len: u32,
+    pub path_offset: u32,
+    pub path_len: u32,
+    pub action_offset: u32,
+    pub action_len: u32,
+    pub used: u32,
+}
+
+/// Resolve a device-pixel tap without dispatching the action.
+/// # Safety
+/// As for [`inuit_controls`]. `point` lends two readable floats disjoint from output and scratch.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_action_at(
+    request: *const RenderRequest,
+    out: *mut ActionReport,
+    point: *const [f32; 2],
+) -> u32 {
+    // SAFETY: the caller guarantees validity for non-null pointers.
+    let (Some(request), Some(out)) = (unsafe { request.as_ref() }, unsafe { out.as_mut() }) else {
+        return INVALID;
+    };
+    *out = ActionReport::default();
+    // Keep floats in memory: the freestanding target passes them in integer registers.
+    // SAFETY: the caller lends both coordinates for the duration of the call.
+    let Some(&[x, y]) = (unsafe { point.as_ref() }) else {
+        out.code = INVALID;
+        return INVALID;
+    };
+    if !x.is_finite() || !y.is_finite() {
+        out.code = INVALID;
+        return INVALID;
+    }
+    let mut report = RenderReport::default();
+    let result = with_layout(request, &mut report, |scratch, screen, layout, _, report| {
+        let Some(hit) = inuit_scene::hit(screen, layout, x, y) else { return Ok(()) };
+        let (key, path, action) = if let Some(link) = inuit_scene::link_at(screen, layout, hit, x, y) {
+            (link.key, link.path, link.event)
+        } else if let Some(node) = screen.pressable(hit).and_then(|id| screen.node(id)) {
+            (node.key, node.path, node.event)
+        } else {
+            return Ok(());
+        };
+        let start = scratch.used();
+        let len = key.len().saturating_add(path.len()).saturating_add(action.len());
+        let bytes = scratch.alloc(len, 1).map_err(|full| no_room(full, report))?;
+        let (k, rest) = bytes.split_at_mut(key.len());
+        let (p, a) = rest.split_at_mut(path.len());
+        k.copy_from_slice(key.as_bytes());
+        p.copy_from_slice(path.as_bytes());
+        a.copy_from_slice(action.as_bytes());
+        out.handled = 1;
+        out.key_offset = start as u32;
+        out.key_len = key.len() as u32;
+        out.path_offset = out.key_offset + out.key_len;
+        out.path_len = path.len() as u32;
+        out.action_offset = out.path_offset + out.path_len;
+        out.action_len = action.len() as u32;
+        out.used = scratch.used() as u32;
+        Ok(())
+    });
+    out.code = result.err().unwrap_or(OK);
     out.node = report.node;
     out.needed = report.needed;
     out.code

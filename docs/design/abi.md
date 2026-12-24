@@ -26,6 +26,7 @@ the first argument in RDI, the second in RSI, and the code of the result in EAX.
 | `inuit_edit` | `EditRequest` | `EditReport` | Changes the text of one field as the keyboard would. |
 | `inuit_render_cached` | `RenderRequest` | `RenderReport` | Draws a screen as `inuit_render` does, and keeps what a later frame can use in a cache the caller owns, given in RDX. [`guest-cache.md`](guest-cache.md) describes it. |
 | `inuit_controls` | `RenderRequest` | `ControlExport` | Describes the controls. EDX holds the focused ID. |
+| `inuit_action_at` | `RenderRequest` | `ActionReport` | RDX points to the tap's x and y as two single-precision device coordinates. |
 | `inuit_focus_next` | `RenderRequest` | `FocusReport` | EDX holds the current ID, ECX the direction and R8D the scope. |
 | `inuit_key` | `KeyRequest` | `KeyReport` | Reports one key and edits at most one field. |
 
@@ -300,6 +301,23 @@ or the second argument of `inuit_paint`, before publishing offsets or touching
 pixels. An index outside the table returns `INVALID`. A short scratch buffer
 returns `NO_ROOM` and `needed` as for ordinary draws. The replay test in
 `crates/inuit-abi/tests/scene.rs` uses `examples/effects/clipped.v7.json`.
+
+## Tap actions
+
+`uint32_t inuit_action_at(const RenderRequest *request, ActionReport *out, const float point[2])`
+lays out the screen without drawing or dispatching. Use the same request and
+exclusive scratch as `inuit_controls`. Non-finite coordinates return `INVALID`.
+The viewport excludes its right and bottom edges. A miss returns `OK` with
+`handled` zero. An inline link wins over its enclosing button. A disabled
+ancestor suppresses both. The [tap tests](../../crates/inuit-abi/tests/action_at.rs)
+compare the key, path and resolved action with host events.
+
+The [44-byte report](../../crates/inuit-abi/include/inuit_controls.h) holds
+eleven `uint32_t` fields: `code`, refused `node`, `needed`, `handled`, then
+offset and byte length pairs for key, path and action, followed by `used`.
+Read the three UTF-8 strings only on `OK` with `handled` one. Offsets start
+at **scratch byte zero**, without a text table. Copy before reusing scratch.
+On `NO_ROOM` retry with at least `needed` bytes. No partial action is published.
 
 ## Controls and focus
 

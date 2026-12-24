@@ -42,6 +42,7 @@ the same row and prints:
 - [Use HTML, JSX, TSX, or Svelte](docs/design/frontends.md).
 - [Register a custom path control](docs/design/inauguration.md#custom-path-controls) with caller-owned state.
 - Embed Inuit with the [host C API](docs/design/hosted.md), [mobile libraries](docs/design/phones.md), or [freestanding guest API](docs/design/abi.md).
+- Resolve a tap on a button or inline link in a guest with [`inuit_action_at`](docs/design/abi.md#tap-actions).
 - Explore the [renderer architecture](docs/design/architecture.md), [Inauguration bindings](docs/design/inauguration.md), and [benchmarks](docs/benchmarks/renderers.md).
 
 [ISC licence](LICENSE) · [Third-party licences](THIRD_PARTY.md) · [Font licences](examples/fonts/README.md)

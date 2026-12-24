@@ -1,0 +1,255 @@
+use inuit::{Host, tap_line};
+use inuit_abi::*;
+use serde_json::Value;
+
+const FONT: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+const LINKS: &str = r#"{"version":7,"root":[{"kind":"text",
+    "style":{"id":"route","width":128,"fontSize":16,"lineHeight":20},"parts":[
+    {"kind":"literal","value":"See "},
+    {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+    {"kind":"expr","value":"b","link":"two","onClick":"/two"}]}]}"#;
+const DATA: &[u8] = br#"{"a":"East","b":"West"}"#;
+
+fn request(ir: &str, context: &[u8], scratch: &mut [u8]) -> RenderRequest {
+    RenderRequest {
+        view_ir: ir.as_ptr(),
+        view_ir_len: ir.len() as u32,
+        context: context.as_ptr(),
+        context_len: context.len() as u32,
+        width: 160.,
+        height: 120.,
+        scale: 1.,
+        font: FONT.as_ptr(),
+        font_len: FONT.len() as u32,
+        font_index: 0,
+        scratch: scratch.as_mut_ptr(),
+        scratch_len: scratch.len() as u32,
+        pixels: core::ptr::null_mut(),
+        stride: 0,
+    }
+}
+
+fn text(req: &RenderRequest, out: &ActionReport, offset: u32, len: u32) -> String {
+    let end = offset.checked_add(len).unwrap();
+    assert!(end <= out.used && out.used <= req.scratch_len);
+    // SAFETY: the absolute scratch range was checked and the caller owns it.
+    let bytes = unsafe { core::slice::from_raw_parts(req.scratch.add(offset as usize), len as usize) };
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+fn matches_host(req: &RenderRequest, frame: &inuit::Frame<'_>, x: f32, y: f32) -> Value {
+    let expected = tap_line(frame, x, y, Value::Null);
+    let mut out = ActionReport::default();
+    // SAFETY: each fixture keeps its inputs and exclusive scratch alive.
+    assert_eq!(unsafe { inuit_action_at(req, &mut out, &[x, y]) }, OK);
+    assert_eq!((out.code, out.needed), (OK, 0));
+    assert!(out.used <= req.scratch_len);
+    assert_eq!(out.handled, u32::from(expected["type"] == "event"));
+    if out.handled != 0 {
+        assert_eq!(
+            text(req, &out, out.key_offset, out.key_len),
+            expected["key"].as_str().unwrap()
+        );
+        assert_eq!(
+            text(req, &out, out.path_offset, out.path_len),
+            expected["path"].as_str().unwrap()
+        );
+        assert_eq!(
+            text(req, &out, out.action_offset, out.action_len),
+            expected["event"].as_str().unwrap()
+        );
+    } else {
+        assert_eq!((out.key_len, out.path_len, out.action_len), (0, 0, 0));
+    }
+    expected
+}
+
+#[test]
+fn linked_text_and_adjacent_edges_match_host_taps_before_focus() {
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for scale in [1., 1.25, 2.] {
+        let mut req = request(LINKS, DATA, &mut scratch);
+        req.scale = scale;
+        let frame = host
+            .frame(LINKS.as_bytes(), DATA, req.width, req.height, scale)
+            .unwrap();
+        let laid = &frame.layout.nodes[frame.screen.find("route").unwrap() as usize];
+        let (ox, oy) = laid.text_origin;
+        let west = laid.cells().iter().find(|c| c.span == 2).unwrap();
+        let edge = ox + west.left;
+        let y = oy + (west.top + west.bottom) / 2.;
+        for (x, event) in [(edge - 0.25, "/one"), (edge, "/two")] {
+            let answer = matches_host(&req, &frame, x, y);
+            assert_eq!(answer["event"], event);
+            assert_eq!(answer["key"], if event == "/one" { "one" } else { "two" });
+        }
+        for x in [ox + 1., ox + laid.cells().last().unwrap().right, 150. * scale] {
+            assert_eq!(matches_host(&req, &frame, x, y)["hit"], false);
+        }
+    }
+}
+
+#[test]
+fn every_wrapped_link_cell_keeps_the_same_action() {
+    let ir = LINKS.replace("\"width\":128", "\"width\":64");
+    let data = br#"{"a":"guide to night trains across the Alps","b":""}"#;
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for scale in [1., 2.] {
+        let mut req = request(&ir, data, &mut scratch);
+        req.scale = scale;
+        req.height = 240.;
+        let frame = host.frame(ir.as_bytes(), data, req.width, req.height, scale).unwrap();
+        let laid = &frame.layout.nodes[frame.screen.find("route").unwrap() as usize];
+        let (ox, oy) = laid.text_origin;
+        let mut rows = Vec::new();
+        for cell in laid.cells().iter().filter(|c| c.span == 1 && c.right > c.left) {
+            if !rows.contains(&cell.top) {
+                rows.push(cell.top);
+            }
+            let answer = matches_host(
+                &req,
+                &frame,
+                ox + (cell.left + cell.right) / 2.,
+                oy + (cell.top + cell.bottom) / 2.,
+            );
+            assert_eq!(answer["event"], "/one");
+            assert_eq!(answer["path"], "screen/route/one");
+        }
+        assert!(rows.len() >= 2);
+    }
+}
+
+#[test]
+fn disabled_text_and_disabled_ancestors_suppress_link_actions() {
+    let disabled = LINKS.replace("\"kind\":\"text\"", "\"kind\":\"text\",\"disabled\":true");
+    let boxed = format!(
+        r#"{{"version":7,"root":[{{"kind":"stack","axis":"column","disabled":true,"children":{}}}]}}"#,
+        serde_json::from_str::<Value>(LINKS).unwrap()["root"]
+    );
+    let mut scratch = vec![0; 128 * 1024];
+    for ir in [&disabled, &boxed] {
+        let req = request(ir, DATA, &mut scratch);
+        let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+        let frame = host
+            .frame(ir.as_bytes(), DATA, req.width, req.height, req.scale)
+            .unwrap();
+        let laid = &frame.layout.nodes[frame.screen.find("route").unwrap() as usize];
+        let (ox, oy) = laid.text_origin;
+        let cell = laid.cells().iter().find(|c| c.span == 1).unwrap();
+        assert_eq!(
+            matches_host(
+                &req,
+                &frame,
+                ox + (cell.left + cell.right) / 2.,
+                oy + (cell.top + cell.bottom) / 2.
+            )["hit"],
+            false
+        );
+    }
+}
+
+#[test]
+fn button_children_report_the_button_action_and_identity() {
+    let ir = r#"{"version":7,"root":[{"kind":"button","onClick":"open:7",
+        "style":{"id":"open","width":100,"height":40,"padding":0},"children":[
+        {"kind":"text","content":"Open","style":{"id":"label","fontSize":16}}]}]}"#;
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(ir, b"{}", &mut scratch);
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host
+        .frame(ir.as_bytes(), b"{}", req.width, req.height, req.scale)
+        .unwrap();
+    let child = frame.layout.nodes[frame.screen.find("label").unwrap() as usize].rect;
+    let answer = matches_host(&req, &frame, child.x + child.w / 2., child.y + child.h / 2.);
+    assert_eq!(
+        (
+            answer["key"].as_str(),
+            answer["path"].as_str(),
+            answer["event"].as_str()
+        ),
+        (Some("open"), Some("screen/open"), Some("open:7"))
+    );
+}
+
+#[test]
+fn viewport_edges_are_half_open_in_device_pixels() {
+    let ir = r#"{"version":7,"root":[{"kind":"button","onClick":"open",
+        "style":{"width":100,"height":100,"padding":0}}]}"#;
+    let mut scratch = vec![0; 128 * 1024];
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    for scale in [1., 1.25, 2.] {
+        let mut req = request(ir, b"{}", &mut scratch);
+        req.width = 64.;
+        req.height = 32.;
+        req.scale = scale;
+        let frame = host.frame(ir.as_bytes(), b"{}", req.width, req.height, scale).unwrap();
+        let (w, h) = (req.width * scale, req.height * scale);
+        for (x, y) in [(0., 0.), (w - 0.25, h - 0.25)] {
+            assert_eq!(matches_host(&req, &frame, x, y)["event"], "open");
+        }
+        for (x, y) in [(-0.25, 1.), (1., -0.25), (w, 1.), (1., h), (w + 1., h + 1.)] {
+            assert_eq!(matches_host(&req, &frame, x, y)["hit"], false);
+        }
+    }
+}
+
+#[test]
+fn short_scratch_reports_room_and_can_be_retried() {
+    let mut scratch = vec![0; 128 * 1024];
+    let mut req = request(LINKS, DATA, &mut scratch);
+    let mut out = ActionReport::default();
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host
+        .frame(LINKS.as_bytes(), DATA, req.width, req.height, req.scale)
+        .unwrap();
+    let laid = &frame.layout.nodes[frame.screen.find("route").unwrap() as usize];
+    let cell = laid.cells().iter().find(|c| c.span == 1).unwrap();
+    let (x, y) = (
+        laid.text_origin.0 + (cell.left + cell.right) / 2.,
+        laid.text_origin.1 + (cell.top + cell.bottom) / 2.,
+    );
+    // SAFETY: all lengths below fit the original exclusive scratch allocation.
+    unsafe {
+        assert_eq!(inuit_action_at(&req, &mut out, &[x, y]), OK);
+        assert_eq!(out.handled, 1);
+        let used = out.used;
+        req.scratch_len = used - 1;
+        assert_eq!(inuit_action_at(&req, &mut out, &[x, y]), NO_ROOM);
+        assert_eq!((out.code, out.needed, out.handled), (NO_ROOM, used, 0));
+        req.scratch_len = out.needed;
+        assert_eq!(inuit_action_at(&req, &mut out, &[x, y]), OK);
+        assert_eq!((out.used, out.handled), (used, 1));
+        assert_eq!(text(&req, &out, out.action_offset, out.action_len), "/one");
+        req.scratch_len = 1;
+        assert_eq!(inuit_action_at(&req, &mut out, &[x, y]), NO_ROOM);
+        assert!(out.needed > 1);
+        assert_eq!(out.handled, 0);
+    }
+}
+
+#[test]
+fn non_finite_coordinates_and_null_arguments_are_invalid() {
+    assert_eq!(core::mem::size_of::<ActionReport>(), 44);
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(LINKS, DATA, &mut scratch);
+    let mut out = ActionReport::default();
+    // SAFETY: the fixture owns every non-null buffer; nulls must be rejected.
+    unsafe {
+        for (x, y) in [
+            (f32::NAN, 1.),
+            (1., f32::NAN),
+            (f32::INFINITY, 1.),
+            (1., f32::INFINITY),
+            (f32::NEG_INFINITY, 1.),
+            (1., f32::NEG_INFINITY),
+        ] {
+            assert_eq!(inuit_action_at(&req, &mut out, &[x, y]), INVALID);
+            assert_eq!((out.code, out.handled), (INVALID, 0));
+        }
+        assert_eq!(inuit_action_at(core::ptr::null(), &mut out, &[1., 1.]), INVALID);
+        assert_eq!(inuit_action_at(&req, core::ptr::null_mut(), &[1., 1.]), INVALID);
+        assert_eq!(inuit_action_at(&req, &mut out, core::ptr::null()), INVALID);
+    }
+}

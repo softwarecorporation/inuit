@@ -158,6 +158,10 @@ fn a_control_inside_a_disabled_box_is_disabled_and_the_focus_skips_it() {
     // disabled itself.
     assert_eq!((open.flags & 2, locked.flags & 2, search.flags & 2), (2, 2, 0));
     assert_eq!(open.action_len, 0, "disabled ancestors suppress descendant actions");
+    let mut action = ActionReport::default();
+    // SAFETY: the fixture still owns the scratch and both records are copies.
+    assert_eq!(unsafe { inuit_action_at(&req, &mut action, &[open.x + open.w / 2., open.y + open.h / 2.]) }, OK);
+    assert_eq!(action.handled, 0);
     // The focus moves to the first control that can be used, which is the input.
     assert_eq!(step(&req, 0, 0, 0), search.id);
     assert_eq!(step(&req, search.id, 1, 0), 0, "nothing before the input can be used");

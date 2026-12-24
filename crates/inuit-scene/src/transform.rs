@@ -134,6 +134,41 @@ pub fn mapping(screen: &Screen<'_>, layout: &Layout<'_>, mut index: usize) -> Op
     map.inverse().map(|_| map)
 }
 
+/// The frontmost node under a device-pixel point, after transforms and clips.
+pub fn hit(screen: &Screen<'_>, layout: &Layout<'_>, x: f32, y: f32) -> Option<u32> {
+    if !Rect::new(0., 0., layout.width, layout.height).contains(x, y) { return None; }
+    layout.topmost(|i| {
+        let Some([x, y]) = local_hit(screen, layout, i, x, y) else { return false };
+        let r = layout.nodes[i].rect;
+        r.contains(x, y) && clip_radii(&screen.nodes[i]).is_none_or(|radii| {
+            inside_rounded([r.x, r.y, r.w, r.h], radii, x, y)
+        })
+    }).map(|i| i as u32)
+}
+
+/// Resolve a link on the node returned by `hit`. Add the origin before
+/// comparing so adjoining fractional edges round as they do in the painter.
+pub fn link_at<'a>(screen: &Screen<'a>, layout: &Layout<'_>, hit: u32, x: f32, y: f32) -> Option<&'a inuit_core::tree::Link<'a>> {
+    let index = hit as usize;
+    let node = screen.node(hit)?;
+    if node.inline.is_empty() || disabled(screen, hit) { return None; }
+    let [x, y] = mapping(screen, layout, index)?.point(x, y);
+    let laid = layout.nodes.get(index)?;
+    let (ox, oy) = laid.text_origin;
+    let cell = laid.cells().iter().find(|c| ox + c.left <= x && x < ox + c.right && oy + c.top <= y && y < oy + c.bottom)?;
+    node.inline.get(cell.span)?.link
+}
+
+/// True if this node or any enclosing group is disabled.
+pub fn disabled(screen: &Screen<'_>, mut id: u32) -> bool {
+    while let Some(node) = screen.node(id) {
+        if node.disabled { return true; }
+        if node.parent == id { break; }
+        id = node.parent;
+    }
+    false
+}
+
 /// Return the local pointer only when all enclosing clips admit it.
 pub fn local_hit(
     screen: &Screen<'_>,

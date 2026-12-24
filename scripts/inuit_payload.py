@@ -56,7 +56,7 @@ SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_DYNSYM = 2, 4, 8, 11
 # The functions a guest calls. Each must be in the payload, at the offset the
 # manifest names.
 ENTRIES = (b"inuit_render", b"inuit_export_scene", b"inuit_paint", b"inuit_edit", b"inuit_render_cached",
-           b"inuit_controls", b"inuit_focus_next", b"inuit_key", b"inuit_paint_with_scratch")
+           b"inuit_controls", b"inuit_focus_next", b"inuit_key", b"inuit_paint_with_scratch", b"inuit_action_at")
 
 # Names in Inauguration keep their hyphens, so an entry written there cannot be
 # `inuit_edit` in the image. The manifest names it as the guest knows it. When
@@ -255,7 +255,7 @@ def check(image, flat, manifest, compiler, out_dir):
         "sha256": hashlib.sha256(blob).hexdigest(),
         "alignment": 16,
         "entry": {name: address - start for name, address in sorted(entries.items())},
-        "calling_convention": "System V AMD64: RDI is the request, RSI is the report or the export, EAX is the code. For both paint calls RSI points to record count, unsupported kind or bytes needed. inuit_paint_with_scratch takes scratch in RDX and its byte length in ECX. For inuit_edit, RSI is the report. For inuit_render_cached, RSI is the report and RDX points to RenderCache. For inuit_controls, EDX is the focused ID. For inuit_focus_next, EDX is the current ID, ECX the direction and R8D the scope.",
+        "calling_convention": "System V AMD64: RDI is the request, RSI is the report or the export, EAX is the code. For both paint calls RSI points to record count, unsupported kind or bytes needed. inuit_paint_with_scratch takes scratch in RDX and its byte length in ECX. For inuit_edit, RSI is the report. For inuit_render_cached, RSI is the report and RDX points to RenderCache. For inuit_controls, EDX is the focused ID. For inuit_focus_next, EDX is the current ID, ECX the direction and R8D the scope. For inuit_action_at, RDX points to two f32 device coordinates (x, y).",
         "fixups": {
             "file": fixup_file,
             "count": len(fixups),

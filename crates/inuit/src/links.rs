@@ -17,14 +17,7 @@ pub(super) struct Part<'a> {
 
 impl<'a> Frame<'a> {
     pub(super) fn link_at(&self, hit: u32, x: f32, y: f32) -> Option<&'a Link<'a>> {
-        let index = hit as usize;
-        let node = &self.screen.nodes[index];
-        if node.inline.is_empty() || node.disabled || boxed(&self.screen, node.parent) { return None; }
-        let [x, y] = inuit_scene::mapping(&self.screen, &self.layout, index)?.point(x, y);
-        let laid = &self.layout.nodes[index];
-        let (ox, oy) = laid.text_origin;
-        let cell = laid.cells().iter().find(|c| ox + c.left <= x && x < ox + c.right && oy + c.top <= y && y < oy + c.bottom)?;
-        node.inline.get(cell.span)?.link
+        inuit_scene::link_at(&self.screen, &self.layout, hit, x, y)
     }
 
     pub(super) fn link_by_path(&self, path: &str, name: Option<&str>) -> Option<&'a Link<'a>> {

@@ -658,6 +658,10 @@ is read. A guest keeps the state of its fields itself, edits
 them with this function, and puts the state into the context before it calls
 `inuit_render` again. The request of `inuit_render` did not change.
 
+`inuit_action_at` shares the host's front-to-back hit test and inline cell
+lookup. It returns the resolved action without changing the control list,
+focus or pixels. [The guest](abi.md#tap-actions) decides whether to dispatch it.
+
 `inuit_controls` and `inuit_focus_next` share the render layout and stop
 before building the scene. Both walk child ranges in document order and
 climb parent links without recursion. The guest owns window focus, keyboard
