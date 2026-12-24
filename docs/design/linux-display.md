@@ -127,9 +127,17 @@ focus and zero rate.
 Other X11 groups and levels, system input methods, clipboard, reconnect and
 GPU memory export remain separate work.
 
-The host draws the borrowed records with [Vulkan](../../crates/inuit-gpu/src/vulkan.rs)
-and reads back tight BGRX rows. If initialization or rendering fails, it uses
-`inuit-soft` for that frame and the rest of the session. It polls for program
+Wayland and X11 use the first [Vulkan](../../crates/inuit-gpu/src/vulkan.rs)
+compute queue on a device that does not report `VK_PHYSICAL_DEVICE_TYPE_CPU`.
+They skip CPU drivers such as Lavapipe even when one appears before a GPU.
+The host reads back tight BGRX rows. If no eligible queue exists or initialization
+or rendering fails, the host uses `inuit-soft` for that frame and the rest of
+the session. GLES remains test-only. Explicit `Renderer::new()` calls still
+accept CPU devices. To check both paths, set `VK_DRIVER_FILES` to the Lavapipe
+ICD JSON alone and run `cargo test -p inuit-gpu --features vulkan --lib
+cpu_vulkan_is_explicit_only -- --ignored`.
+
+The host polls for program
 updates every 16 ms when idle. The [KMS module](../../crates/inuit-gpu/src/kms.rs)
 covers flip state and event decoding only. KMS and DMA-BUF below are proposals.
 

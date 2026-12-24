@@ -18,7 +18,7 @@ pub fn show(options: Options, mut frames: Box<dyn Frames>) -> Result<(), String>
         input: Vec::new(),
         capture: frames.key_capture(),
         frames,
-        gpu: inuit_gpu::Renderer::new().ok(),
+        gpu: inuit_gpu::Renderer::for_desktop(),
     };
     if let Some(display) = std::env::var_os("WAYLAND_DISPLAY") {
         super::wayland::run(host, display).map_err(|e| format!("Wayland: {e}"))

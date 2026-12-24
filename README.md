@@ -20,6 +20,9 @@ cargo run -p inuit --bin inuit -- window examples/companion/CompanionScreen.inui
 
 Click **Ridge map** to print a `choose:1` event in the terminal.
 
+On Linux, Wayland and X11 use [software drawing](docs/design/linux-display.md)
+when the only Vulkan compute device is a CPU driver such as Lavapipe.
+
 ## Replay a tap without a window
 
 ```sh

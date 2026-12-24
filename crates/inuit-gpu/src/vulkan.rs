@@ -314,7 +314,39 @@ fn error(e: vk::Result) -> String {
     format!("Vulkan: {e:?}")
 }
 
+fn compute_queue(
+    devices: Vec<vk::PhysicalDevice>,
+    families: impl Fn(vk::PhysicalDevice) -> Vec<vk::QueueFamilyProperties>,
+    accepts: &dyn Fn(vk::PhysicalDevice, u32) -> Result<bool>,
+) -> Option<(vk::PhysicalDevice, u32)> {
+    devices.into_iter().find_map(|device| {
+        families(device).iter().enumerate().find_map(|(i, family)| {
+            (family.queue_flags.contains(vk::QueueFlags::COMPUTE) && accepts(device, i as u32).unwrap_or(false))
+                .then_some((device, i as u32))
+        })
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_device(kind: vk::PhysicalDeviceType) -> bool {
+    kind != vk::PhysicalDeviceType::CPU
+}
+
 impl Renderer {
+    /// Internal to inuit-window. Explicit Vulkan callers may use CPU drivers.
+    #[cfg(target_os = "linux")]
+    #[doc(hidden)]
+    pub fn for_desktop() -> Option<Self> {
+        let instance = std::sync::Arc::new(Instance::with(&[]).ok()?);
+        // SAFETY: each candidate belongs to this instance. Checking its type
+        // needs no extensions. Skip CPU drivers before creating a device.
+        unsafe {
+            Self::on(instance.clone(), &|physical, _| {
+                Ok(desktop_device(instance.raw.get_physical_device_properties(physical).device_type))
+            }, &[]).ok()
+        }
+    }
+
     /// Load the system driver at run time so software drawing needs no loader.
     pub fn new() -> Result<Self> {
         // SAFETY: the instance has only the extensions the renderer names
@@ -335,21 +367,11 @@ impl Renderer {
         let api = &instance.raw;
         // SAFETY: the instance is alive for the call, and each device is one it enumerated.
         let (physical, family) = unsafe {
-            api.enumerate_physical_devices()
-            .map_err(error)?
-            .into_iter()
-            .find_map(|p| {
-                api.get_physical_device_queue_family_properties(p)
-                    .iter()
-                    .enumerate()
-                    .find_map(|(i, q)| {
-                        if !q.queue_flags.contains(vk::QueueFlags::COMPUTE) {
-                            return None;
-                        }
-                        presents(p, i as u32).unwrap_or(false).then_some((p, i as u32))
-                    })
-            })
-            .ok_or("no Vulkan compute queue")?
+            compute_queue(
+                api.enumerate_physical_devices().map_err(error)?,
+                |p| api.get_physical_device_queue_family_properties(p),
+                presents,
+            ).ok_or("no Vulkan compute queue")?
         };
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
@@ -820,6 +842,38 @@ mod tests {
     use super::*;
     use inuit_scene::DrawRecord;
     use inuit_text::{MaskPage, RgbaPage};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "set VK_DRIVER_FILES to the Lavapipe ICD only"]
+    fn cpu_vulkan_is_explicit_only() {
+        let renderer = Renderer::new().unwrap();
+        // SAFETY: the renderer owns the instance that selected this device.
+        let properties = unsafe { renderer._instance.raw.get_physical_device_properties(renderer.physical) };
+        assert_eq!(properties.device_type, vk::PhysicalDeviceType::CPU);
+        assert!(Renderer::for_desktop().is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn desktop_skips_cpu_queues_without_hiding_later_hardware() {
+        use vk::{Handle, PhysicalDeviceType as Kind, QueueFlags as Flags};
+        let [cpu, graphics, integrated, discrete, virtual_gpu] = [1, 2, 3, 4, 5].map(vk::PhysicalDevice::from_raw);
+        let kinds = [Kind::CPU, Kind::DISCRETE_GPU, Kind::INTEGRATED_GPU, Kind::DISCRETE_GPU, Kind::VIRTUAL_GPU];
+        let accepts = |p: vk::PhysicalDevice, _| Ok(desktop_device(kinds[p.as_raw() as usize - 1]));
+        let families = |p| {
+            let mut queues = vec![vk::QueueFamilyProperties::default().queue_flags(Flags::GRAPHICS)];
+            if p != graphics {
+                queues.push(vk::QueueFamilyProperties::default().queue_flags(Flags::COMPUTE));
+            }
+            queues
+        };
+        assert_eq!(compute_queue(vec![cpu, graphics], families, &accepts), None);
+        assert_eq!(compute_queue(vec![cpu, graphics, integrated, discrete], families, &accepts), Some((integrated, 1)));
+        assert_eq!(compute_queue(vec![discrete, cpu, integrated], families, &accepts), Some((discrete, 1)));
+        assert_eq!(compute_queue(vec![cpu, virtual_gpu], families, &accepts), Some((virtual_gpu, 1)));
+        assert_eq!(compute_queue(vec![cpu, discrete], families, &|_, _| Ok(true)), Some((cpu, 1)));
+    }
 
     fn blit(page: u32) -> DrawRecord {
         DrawRecord { op: op::BLIT, extra: page, ..DrawRecord::fill([0., 0., 1., 1.], [0., 0., 1., 1.], u32::MAX) }
