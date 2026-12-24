@@ -47,7 +47,10 @@ lld="$sysroot/lib/rustlib/$host/bin/rust-lld"
 # Keep the native functions for the manifest check without exporting their
 # internal names. The Cargo messages are no longer needed after out_dir_of.
 python3 scripts/inuit_payload.py --roots "$out_dir" > "$messages"
+# Space maps the flat image as a unit. No OS loader maps these ELF segments
+# separately, so keep cache-line alignment without page-sized gaps.
 "$lld" -flavor gnu -shared -o "$out/inuit-render.so" -z text --no-undefined \
+  -z max-page-size=64 -z common-page-size=64 \
   --gc-sections --version-script=scripts/inuit-payload.map "@$messages" \
   -Bsymbolic --build-id=none --whole-archive "$archive" --no-whole-archive
 python3 scripts/inuit_payload.py "$out/inuit-render.so" \

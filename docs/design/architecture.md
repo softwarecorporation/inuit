@@ -710,7 +710,15 @@ Inauguration names out of the dynamic symbol table. The build reads each
 native archive and passes its definitions to the linker as `--undefined`
 roots. This keeps even uncalled functions such as `inuit-clock-confirm`.
 The checker still verifies every definition in the regular symbol table
-and all nine guest entries. Always take offsets and fixups from the matching build.
+and all ten guest entries. Always take offsets and fixups from the matching build.
+
+The intermediate ELF is for the flat packager only. The linker uses 64-byte
+boundaries instead of reserving a 4 KiB page between loadable parts. Space
+still rounds the whole relocated image to 4 KiB before adding its font.
+Relinking the same `8652383` archive on Mac with Rust 1.98.1 took the flat
+image from 1,122,304 to 1,111,296 bytes and Space's boot record from
+1,183,744 to 1,175,552 bytes. Both builds kept 885 fixups and 236 native
+functions. This saves two boot pages, not renderer scratch memory.
 
 Relinking the same `a552903` archive on Mac with Rust 1.98.1 reduced the
 flat image from 1,126,400 to 1,114,112 bytes. Both links kept 232 native
