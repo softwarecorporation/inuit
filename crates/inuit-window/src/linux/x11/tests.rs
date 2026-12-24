@@ -171,8 +171,10 @@ fn core_events_keep_signed_coordinates_button_state_and_evdev_modifiers() {
     assert_eq!(decode(6, 0, 256), Event::Input(Input::Drag(-2., 10.)));
     assert_eq!(decode(5, 1, 256), Event::Input(Input::PressUp(-2., 10.)));
     assert_eq!(decode(8, 0, 0), Event::Input(Input::Hover(None)));
-    assert_eq!(decode(4, 5, 0), Event::Input(Input::Scroll { x: -2., y: 10., dx: 0., dy: 16. }));
-    assert_eq!(decode(5, 5, 0), Event::Ignore);
+    for (button, dx, dy) in [(4, 0., -16.), (5, 0., 16.), (6, -16., 0.), (7, 16., 0.)] {
+        assert_eq!(decode(4, button, 0), Event::Input(Input::Scroll { x: -2., y: 10., dx, dy }));
+        assert_eq!(decode(5, button, 0), Event::Ignore);
+    }
     assert_eq!(decode(2, 38, 5), Event::Key(30, true, 5));
     assert_eq!(decode(3, 38, 5), Event::Key(30, false, 5));
     assert_eq!(decode(12, 0, 0), Event::Expose);

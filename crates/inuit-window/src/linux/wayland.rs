@@ -112,11 +112,14 @@ impl Keyboard {
 struct Pointer {
     position: Option<(f32, f32)>,
     down: bool,
+    framed: bool,
+    scroll: Option<((f32, f32), [f32; 2])>,
 }
 
 impl Pointer {
     fn leave(&mut self) -> Option<Input> {
         self.down = false;
+        self.scroll = None;
         self.position.take().map(|_| Input::Hover(None))
     }
 
@@ -141,12 +144,21 @@ impl Pointer {
                 if self.down { Input::PressDown(x, y) } else { Input::PressUp(x, y) }
             }
             4 => {
-                let delta = fixed(2)?;
-                let (dx, dy) = if e.arg(1)? == 0 { (0., delta) } else { (delta, 0.) };
-                Input::Scroll { x, y, dx, dy }
+                // Wayland numbers vertical before horizontal. A diagonal
+                // gesture is one vector at the first axis event's position.
+                let (_, axes) = self.scroll.get_or_insert(((x, y), [0.; 2]));
+                *axes.get_mut(e.arg(1)? as usize).ok_or_else(malformed)? += fixed(2)?;
+                if self.framed { return Ok(None); }
+                return Ok(self.finish_scroll());
             }
+            5 => return Ok(self.finish_scroll()), // wl_pointer.frame since v5
             _ => return Ok(None),
         }))
+    }
+
+    fn finish_scroll(&mut self) -> Option<Input> {
+        let ((x, y), [dy, dx]) = self.scroll.take()?;
+        (dx != 0. || dy != 0.).then_some(Input::Scroll { x, y, dx, dy })
     }
 }
 

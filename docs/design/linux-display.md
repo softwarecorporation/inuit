@@ -86,6 +86,10 @@ The Linux implementation selects
 Wayland when `WAYLAND_DISPLAY` is set, otherwise local `DISPLAY`. Each host
 decodes wire events into ordered `Input` batches. As on macOS a click is
 press then release, positions are device pixels and wheel motion is in points.
+Positive wheel deltas move the viewport right or down. X11 buttons 4–7
+send one 16-point step per press. Wayland keeps fractional deltas and sums
+both axes into one vector per `wl_pointer.frame` (version 5). Older pointers
+send each axis immediately. A pointer leaving discards any unfinished vector.
 The [keyboard](../../crates/inuit-window/src/linux/keys.rs) keeps US evdev positions
 and conventional modifier bits for shortcuts and key capture. For text,
 [Wayland](../../crates/inuit-window/src/linux/wayland/desktop.rs) receives files

@@ -395,6 +395,7 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                 let caps = if removed { 0 } else { value };
                 if caps & 1 != 0 && mouse == 0 {
                     mouse = c.create(seat, 0, &[])?;
+                    pointer.framed = version >= 5;
                 } else if caps & 1 == 0 && mouse != 0 {
                     // A disconnected mouse need not send leave or button-up.
                     host.input.extend(pointer.leave());

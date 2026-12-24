@@ -157,6 +157,8 @@ fn seat_handoff_cancels_press_and_releases_shift_before_new_input() -> io::Resul
     peer.write_all(&message(keyboard, 4, &[3, 1, 0, 0, 0]))?;
     peer.write_all(&message(mouse, 0, &[4, surface, 12 * 256, 20 * 256]))?;
     peer.write_all(&message(mouse, 3, &[5, 6, 272, 1]))?;
+    // An unfinished v5 wheel frame must not leak into the next seat.
+    peer.write_all(&message(mouse, 4, &[6, 0, 256]))?;
     // Removing an inactive seat must not disturb Shift. The active seat
     // then vanishes without sending leave, capabilities or a key release.
     let mut args = vec![7];
@@ -189,6 +191,8 @@ fn seat_handoff_cancels_press_and_releases_shift_before_new_input() -> io::Resul
     peer.write_all(&message(pointer, 3, &[8, 9, 272, 0]))?;
     peer.write_all(&message(pointer, 3, &[9, 10, 272, 1]))?;
     peer.write_all(&message(pointer, 3, &[10, 11, 272, 0]))?;
+    // The replacement is v4: it never sends wl_pointer.frame.
+    peer.write_all(&message(pointer, 4, &[11, 1, 64]))?;
     peer.write_all(&message(new, 1, &[11, surface, 0]))?;
     peer.write_all(&message(new, 3, &[12, 13, 30, 1]))?;
     peer.write_all(&message(xdg, 0, &[7]))?;
@@ -198,7 +202,8 @@ fn seat_handoff_cancels_press_and_releases_shift_before_new_input() -> io::Resul
     assert_eq!(rx.try_recv().unwrap(), [
         shift(true), Input::Hover(Some((12., 20.))), Input::PressDown(12., 20.), Input::Text("A".into()),
         Input::Hover(None), shift(false), Input::Hover(Some((12., 20.))),
-        Input::PressDown(12., 20.), Input::PressUp(12., 20.), Input::Text("a".into()),
+        Input::PressDown(12., 20.), Input::PressUp(12., 20.),
+        Input::Scroll { x: 12., y: 20., dx: 0.25, dy: 0. }, Input::Text("a".into()),
     ]);
     Ok(())
 }
@@ -244,7 +249,15 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
             [
                 message(mouse, 0, &[1, surface, 12 * 256, 20 * 256]),
                 message(mouse, 3, &[2, 3, 272, 1]),
-                message(mouse, 4, &[4, 0, 3 * 256]),
+                message(mouse, 4, &[4, 0, 2 * 256]),
+                message(mouse, 4, &[4, 1, (-128i32) as u32]),
+                message(mouse, 4, &[4, 0, 256]),
+                message(mouse, 5, &[]),
+                // A second pointer frame in the same draw. axis_discrete
+                // describes the step, not an extra delta.
+                message(mouse, 8, &[0, (-1i32) as u32]),
+                message(mouse, 4, &[5, 0, (-2688i32) as u32]),
+                message(mouse, 5, &[]),
                 message(fractional, 0, &[150]),
                 message(mouse, 3, &[5, 6, 272, 0]),
             ]
@@ -260,7 +273,8 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
         [
             Input::Hover(Some((15., 25.))),
             Input::PressDown(15., 25.),
-            Input::Scroll { x: 15., y: 25., dx: 0., dy: 3. },
+            Input::Scroll { x: 15., y: 25., dx: -0.5, dy: 3. },
+            Input::Scroll { x: 15., y: 25., dx: 0., dy: -10.5 },
             Input::PressUp(15., 25.),
         ]
     );
