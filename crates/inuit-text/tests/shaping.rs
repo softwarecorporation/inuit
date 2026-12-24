@@ -20,14 +20,16 @@ fn shared_variable_face_shapes_edits_like_a_fresh_face() {
     let new_face = || Face::with_axes(bytes, 0, 700, axes).unwrap();
     let face = new_face();
     std::thread::scope(|scope| {
-        for px in [12., 27.] {
+        for (px, first) in [(12., "1000"), (27., "مرحبا 123 ABC"), (18., "שלום 123 ABC"), (16., "Ελλάδα")] {
             let face = &face;
             scope.spawn(move || {
-                for text in ["A000", "123", "AV office", "אב", "B000"] {
+                for text in [first, "A000", "123", "AV office", "אב", "مرحبا 124 ABC", "שלום 124 ABC", "B000", "Ελλάδα", "Привет"] {
                     let edited = inuit_text::shape(face, &[], text, px);
                     let fresh = inuit_text::shape(&new_face(), &[], text, px);
                     let metrics = |g: &inuit_text::shaping::Glyph| (g.id, g.advance, g.dx, g.dy);
                     assert!(edited.glyphs.iter().map(metrics).eq(fresh.glyphs.iter().map(metrics)), "{text}");
+                    let cluster = |c: &inuit_text::shaping::Cluster| (c.bytes.clone(), c.glyphs.clone(), c.advance);
+                    assert!(edited.clusters.iter().map(cluster).eq(fresh.clusters.iter().map(cluster)), "{text}");
                 }
             });
         }

@@ -15,6 +15,7 @@ pub(super) struct Font<'a> {
     data: ShaperData,
     instance: ShaperInstance,
     latin_ltr: OnceBox<ShapePlan>,
+    secondary: OnceBox<ShapePlan>,
 }
 
 impl<'a> Font<'a> {
@@ -23,7 +24,7 @@ impl<'a> Font<'a> {
         let data = ShaperData::new(&font);
         // Use the very same normalized coordinates as metrics and outlines, including avar.
         let instance = ShaperInstance::from_coords(&font, coords.iter().map(|c| NormalizedCoord::from_bits(c.get())));
-        Ok(Self { font, data, instance, latin_ltr: OnceBox::new() })
+        Ok(Self { font, data, instance, latin_ltr: OnceBox::new(), secondary: OnceBox::new() })
     }
 }
 
@@ -222,16 +223,20 @@ impl Runs {
         } else {
             Direction::LeftToRight
         });
-        if let Ok(script) = run.script.short_name().parse() {
+        let script = run.script.short_name().parse().ok();
+        if let Some(script) = script {
             buffer.set_script(script);
         }
-        // The face fixes the variation instance. All runs use the default
-        // language and features, so only script and direction can differ.
-        let plan = (buffer.script() == harfrust::script::LATIN && buffer.direction() == Direction::LeftToRight)
-            .then(|| font.latin_ltr.get_or_init(|| {
-                Box::new(ShapePlan::new(&shaper, buffer.direction(), Some(buffer.script()), None, &[]))
-            }));
-        let shaped = shaper.shape(buffer, ShapeOptions::default().plan(plan));
+        let direction = buffer.direction();
+        let slot = if script == Some(harfrust::script::LATIN) && direction == Direction::LeftToRight {
+            &font.latin_ltr
+        } else {
+            &font.secondary
+        };
+        // A different script or direction may already own the second slot.
+        let plan = slot.get_or_init(|| Box::new(ShapePlan::new(&shaper, direction, script, None, &[])));
+        let key = harfrust::ShapePlanKey::new(script, direction).instance(Some(&font.instance));
+        let shaped = shaper.shape(buffer, ShapeOptions::default().plan(key.matches(plan).then_some(plan)));
         let scale = face.scale(px);
         let first = self.clusters.len();
         for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {

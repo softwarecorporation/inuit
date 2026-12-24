@@ -471,8 +471,10 @@ forget every shaping, because a shaping is right only for the faces it was
 made with. For printable ASCII without fallback faces, the host gives HarfRust
 one left-to-right run. It skips script and direction segmentation but still
 shapes kerning and ligatures. Each face keeps the first left-to-right Latin
-plan for its own variation coordinates. Other scripts and directions still
-build a plan per run. Plain single-line ASCII fields use the same runs for insertion
+plan for its own variation coordinates. A second slot holds the first other
+plan. HarfRust checks the script, direction, language, features and variation
+selection before reuse. A miss builds a temporary plan without evicting either.
+Plain single-line ASCII fields use the same runs for insertion
 points and layout. Every ASCII byte boundary is a visual stop unless a
 carriage return and newline form one grapheme. Fields with carriage returns
 or non-ASCII text use the Unicode boundary and direction tables.
