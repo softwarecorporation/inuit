@@ -139,6 +139,18 @@ fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
 }
 
 #[test]
+fn fields_recognize_compositions_outside_plain_shaping() {
+    let face = font();
+    // Instrument Sans has both À and Ẁ. Only À belongs to plain shaping.
+    assert_ne!(face.glyph('Ẁ'), 0);
+    assert_eq!(face.composed_pair('W', '\u{300}'), None);
+    assert!(!field_pair_supported(Some(&face), 'W', '\u{300}'));
+    assert_eq!(face.composed_pair('A', '\u{300}'), Some('À'));
+    assert!(field_pair_supported(Some(&face), 'A', '\u{300}'));
+    assert!(field_pair_supported(Some(&face), 'q', '\u{300}'));
+}
+
+#[test]
 fn plain_composes_at_original_byte_offsets_with_or_without_the_mark_glyph() {
     // Limit the font's format 6 cmap to Latin-1, like a guest font subset.
     let original = font();

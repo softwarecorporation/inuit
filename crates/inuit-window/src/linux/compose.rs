@@ -115,3 +115,30 @@ impl Pending {
 fn accented(base: char, mark: char) -> String {
     compose(base, mark).map_or_else(|| format!("{base}{mark}"), String::from)
 }
+
+#[test]
+fn guest_latin_pairs_match_host_composition() {
+    // Isolate composition from contextual substitutions such as dotless i.
+    let mut bytes = include_bytes!("../../../../examples/fonts/Geist-Regular.ttf").to_vec();
+    let gsub = bytes[12..].chunks_exact_mut(16).find(|entry| &entry[..4] == b"GSUB").unwrap();
+    gsub[..4].copy_from_slice(b"NONE");
+    let face = inuit_text::Face::new(&bytes, 0, 400).unwrap();
+    let letters = ('A'..='Z').chain('a'..='z');
+    for mark in '\u{300}'..='\u{36f}' {
+        let known = letters.clone().any(|base| compose(base, mark).is_some());
+        for base in letters.clone() {
+            let expected = compose(base, mark);
+            assert_eq!(inuit_text::canonical_latin_pair(base, mark), expected, "{base} {mark:?}");
+            let plain = expected.filter(|&c| matches!(c, '\u{c0}'..='\u{17f}') || matches!(mark, '\u{301}' | '\u{327}' | '\u{328}'));
+            assert_eq!(inuit_text::latin_pair(base, mark), plain, "{base} {mark:?}");
+            let supported = known && (plain.is_some() || expected.is_none_or(|c| face.glyph(c) == 0));
+            assert_eq!(inuit_text::field_pair_supported(Some(&face), base, mark), supported, "{base} {mark:?}");
+            assert_eq!(inuit_text::field_pair_supported(None, base, mark), known, "{base} {mark:?}");
+            // The composed character is a value in the row, never a base.
+            if let Some(c) = expected {
+                assert_eq!(inuit_text::canonical_latin_pair(c, mark), None, "{c} {mark:?}");
+                assert!(!inuit_text::field_pair_supported(Some(&face), c, mark), "{c} {mark:?}");
+            }
+        }
+    }
+}

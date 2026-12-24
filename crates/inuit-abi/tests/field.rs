@@ -84,6 +84,7 @@ fn mixed_fields_distinguish_directional_marks_joiners_and_tabs() {
     let mut cases = Vec::new();
     for text in ["אa\u{200f}b", "אA\u{200e}V", "אA\u{200b}V", "אa\u{200d}B", "אf\u{200c}i", "אa\tB", "a\u{200f}bא",
         "אa\u{301}\u{200f}b", "אa\u{5b0}\u{200d}B", "אa\u{301}\u{200f}", "אa\u{5b0}\u{200d}",
+        "אa\u{200f}b\u{301}", "אa\u{5b0}\u{200d}B\u{301}", "אa\u{200d}q\u{323}", "אa\u{200b}i\u{308}",
         "אA\u{200b}\u{2060}V", "אA\u{200b}\u{200f}V", "אA\u{200d}\u{200c}V",
         "אa\u{200e}\u{200d}", "א\u{61c}\u{200d}B", "\u{200e}אa", "\u{200d}\u{200d}aא",
         "א\u{200b}a", "א\u{200d}b", "אa\u{200b}", "אa\u{200f}", "אa\u{200d}", "\u{200f}aא", "אa\u{61c}b"] {
@@ -93,6 +94,10 @@ fn mixed_fields_distinguish_directional_marks_joiners_and_tabs() {
     }
     for spacing in [2., -4.] { compare_font(FONT.to_vec(), &cases, spacing, None); }
     compare_font(FONT.to_vec(), &[("iM", 1, 0)], -8., None);
+    // The leading joiner retreats before the origin. The second control
+    // separates the marked final letter from the preceding Latin run.
+    let text = "\u{200d}אa\u{200f}b\u{301}";
+    compare_font(FONT.to_vec(), &[(text, 3, text.len()), (text, text.len(), 0)], -8., Some([0, text.len()]));
 }
 
 #[test]
@@ -138,6 +143,9 @@ fn mixed_pair_selections_follow_the_fonts_substitution_table() {
         compare_font(FONT.to_vec(), &cases, spacing, None);
         compare_font(instrument.to_vec(), &cases, spacing, None);
         compare_font(control.clone(), &cases, spacing, None);
+        // Without GSUB neither fi nor the dotless j can replace a marked base.
+        compare_font(control.clone(), &[("אf\u{200b}i\u{301}", 9, 2), ("אa\u{200d}j\u{301}", 9, 2)], spacing, None);
+        compare_font(instrument.to_vec(), &[("אa\u{200d}j\u{301}", 9, 2)], spacing, None);
     }
 }
 

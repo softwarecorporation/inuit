@@ -171,7 +171,13 @@ joiners on a letter stays in that letter's grapheme.
 
 Before an invisible control, a Latin letter at the start of the field or
 just after Hebrew can carry one composed or supported attached mark.
-This keeps the mark on its base without splitting a possible ligature.
+After a control, the final ASCII letter can carry a Hebrew point or a
+diacritic that canonically composes with at least one ASCII letter.
+The pair itself need not compose: a grave accent can attach to `q`.
+Fields share the plain shaper's Latin pair table. If the font has a composed glyph
+the plain shaper cannot reproduce, or a coverage-based `ccmp` rule
+replaces the base, the field keeps its old source order. The same
+applies if `liga` can absorb that letter across a transparent control.
 
 The field and plain shaper use the same Latin `liga` lookup. When a
 transparent control interrupts `ffi` or `ffl`, the field replays the font's

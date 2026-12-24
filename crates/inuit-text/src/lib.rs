@@ -499,6 +499,37 @@ impl<'a> Face<'a> {
         else { self.advance(glyph) == 0. }
     }
 
+    fn keeps_marked_base(&self, base: char, mark: char) -> bool {
+        use ttf_parser::{gsub::SubstitutionSubtable, opentype_layout::ChainedContextLookup};
+        let (base, mark) = (GlyphId(self.glyph(base)), GlyphId(self.glyph(mark)));
+        if mark.0 == 0 { return true; }
+        let Some(table) = self.face.tables().gsub.as_ref() else { return true };
+        let Some(lang) = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn")).and_then(|s| s.default_language) else { return true };
+        // contextual_glyph handles class-based rules, not coverage-based
+        // ones. A matching lookahead can replace the base with a dotless glyph.
+        for feature in lang.feature_indices.into_iter().filter_map(|i| table.features.get(i)) {
+            if feature.tag != ttf_parser::Tag::from_bytes(b"ccmp") { continue; }
+            for lookup in feature.lookup_indices.into_iter().filter_map(|i| table.lookups.get(i)) {
+                if let Some(set) = lookup.mark_filtering_set && self.is_mark(mark.0)
+                    && !self.face.tables().gdef.is_some_and(|g| g.is_mark_glyph(mark, Some(set))) { continue; }
+                for sub in lookup.subtables.into_iter::<SubstitutionSubtable>() {
+                    let SubstitutionSubtable::ChainContext(ChainedContextLookup::Format3 {
+                        coverage, lookahead_coverages, input_coverages, backtrack_coverages, lookups,
+                    }) = sub else { continue };
+                    if !coverage.contains(base) || !input_coverages.is_empty() || !backtrack_coverages.is_empty()
+                        || lookahead_coverages.len() != 1 || !lookahead_coverages.get(0).is_some_and(|c| c.contains(mark)) { continue; }
+                    for record in lookups {
+                        if record.sequence_index == 0 && let Some(target) = table.lookups.get(record.lookup_list_index)
+                            && target.subtables.into_iter::<SubstitutionSubtable>().any(|s| s.coverage().contains(base)) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
     // Keep the parser copy off the stack of ordinary labels. Only the
     // coordinates change; the parent's remembered pairs must stay untouched.
     fn span_reader(&self, span: &Inline<'_>) -> ttf_parser::Face<'a> {
@@ -950,30 +981,69 @@ use shaping::layout_lines;
 #[cfg(not(feature = "shaping"))]
 use plain_lines as layout_lines;
 
-// Canonical Latin-1 and Latin Extended-A pairs, grouped by mark. Generated
-// offline with Python's unicodedata: for each c in U+00C0..U+017F
-// (all Unicode for the acute, cedilla and ogonek) with
-// NFD(c) = ASCII base + mark and NFC(NFD(c)) = c, append base then c.
+// Plain shaping covers Latin-1 and Extended-A, plus every acute, cedilla
+// and ogonek. Fields also need to detect compositions outside that subset.
 #[doc(hidden)]
 pub fn latin_pair(base: char, mark: char) -> Option<char> {
+    canonical_latin_pair(base, mark).filter(|&c| plain_pair(c, mark))
+}
+
+#[doc(hidden)]
+pub fn canonical_latin_pair(base: char, mark: char) -> Option<char> {
+    if !base.is_ascii_alphabetic() { return None; }
     latin_pairs(mark)?.split_once(base)?.1.chars().next()
 }
 
+fn plain_pair(composed: char, mark: char) -> bool {
+    composed <= '\u{17f}' || matches!(mark, '\u{301}' | '\u{327}' | '\u{328}')
+}
+
+// Hit testing has cells but no face. Check the same repertoire there;
+// only layout needs to check the font's composition and substitutions.
+#[doc(hidden)]
+pub fn field_pair_supported(face: Option<&Face<'_>>, base: char, mark: char) -> bool {
+    if !base.is_ascii_alphabetic() { return false; }
+    if matches!(mark, '\u{300}'..='\u{36f}') {
+        // A known accent can also attach without composing (q + grave).
+        let Some(pairs) = latin_pairs(mark) else { return false };
+        if let Some(face) = face
+            && let Some(c) = pairs.split_once(base).and_then(|(_, tail)| tail.chars().next())
+            && face.glyph(c) != 0 {
+            return plain_pair(c, mark);
+        }
+    }
+    face.is_none_or(|f| f.keeps_marked_base(base, mark))
+}
+
+// Unicode 18 canonical pairs: for each ASCII letter and U+0300..U+036F,
+// append the letter and c when NFD(c) is that pair and NFC(pair) = c.
 fn latin_pairs(mark: char) -> Option<&'static str> {
     Some(match mark {
-        '\u{300}' => "AÀEÈIÌOÒUÙaàeèiìoòuù",
+        '\u{300}' => "AÀEÈIÌNǸOÒUÙWẀYỲaàeèiìnǹoòuùwẁyỳ",
         '\u{301}' => "AÁaáCĆcćEÉeéGǴgǵIÍiíKḰkḱLĹlĺMḾmḿNŃnńOÓoóPṔpṕRŔrŕSŚsśUÚuúWẂwẃYÝyýZŹzź",
-        '\u{302}' => "AÂEÊIÎOÔUÛaâeêiîoôuûCĈcĉGĜgĝHĤhĥJĴjĵSŜsŝWŴwŵYŶyŷ",
-        '\u{303}' => "AÃNÑOÕaãnñoõIĨiĩUŨuũ",
-        '\u{304}' => "AĀaāEĒeēIĪiīOŌoōUŪuū",
+        '\u{302}' => "AÂCĈEÊGĜHĤIÎJĴOÔSŜUÛWŴYŶZẐaâcĉeêgĝhĥiîjĵoôsŝuûwŵyŷzẑ",
+        '\u{303}' => "AÃEẼIĨNÑOÕUŨVṼYỸaãeẽiĩnñoõuũvṽyỹ",
+        '\u{304}' => "AĀEĒGḠIĪOŌUŪYȲaāeēgḡiīoōuūyȳ",
         '\u{306}' => "AĂaăEĔeĕGĞgğIĬiĭOŎoŏUŬuŭ",
-        '\u{307}' => "CĊcċEĖeėGĠgġIİZŻzż",
-        '\u{308}' => "AÄEËIÏOÖUÜaäeëiïoöuüyÿYŸ",
-        '\u{30a}' => "AÅaåUŮuů",
+        '\u{307}' => "AȦBḂCĊDḊEĖFḞGĠHḢIİMṀNṄOȮPṖRṘSṠTṪWẆXẊYẎZŻaȧbḃcċdḋeėfḟgġhḣmṁnṅoȯpṗrṙsṡtṫwẇxẋyẏzż",
+        '\u{308}' => "AÄEËHḦIÏOÖUÜWẄXẌYŸaäeëhḧiïoötẗuüwẅxẍyÿ",
+        '\u{309}' => "AẢEẺIỈOỎUỦYỶaảeẻiỉoỏuủyỷ",
+        '\u{30a}' => "AÅUŮaåuůwẘyẙ",
         '\u{30b}' => "OŐoőUŰuű",
-        '\u{30c}' => "CČcčDĎdďEĚeěLĽlľNŇnňRŘrřSŠsšTŤtťZŽzž",
+        '\u{30c}' => "AǍCČDĎEĚGǦHȞIǏKǨLĽNŇOǑRŘSŠTŤUǓZŽaǎcčdďeěgǧhȟiǐjǰkǩlľnňoǒrřsštťuǔzž",
+        '\u{30f}' => "AȀEȄIȈOȌRȐUȔaȁeȅiȉoȍrȑuȕ",
+        '\u{311}' => "AȂEȆIȊOȎRȒUȖaȃeȇiȋoȏrȓuȗ",
+        '\u{31b}' => "OƠUƯoơuư",
+        '\u{323}' => "AẠBḄDḌEẸHḤIỊKḲLḶMṂNṆOỌRṚSṢTṬUỤVṾWẈYỴZẒaạbḅdḍeẹhḥiịkḳlḷmṃnṇoọrṛsṣtṭuụvṿwẉyỵzẓ",
+        '\u{324}' => "UṲuṳ",
+        '\u{325}' => "AḀaḁ",
+        '\u{326}' => "SȘTȚsștț",
         '\u{327}' => "CÇcçDḐdḑEȨeȩGĢgģHḨhḩKĶkķLĻlļNŅnņRŖrŗSŞsşTŢtţ",
         '\u{328}' => "AĄaąEĘeęIĮiįOǪoǫUŲuų",
+        '\u{32d}' => "DḒEḘLḼNṊTṰUṶdḓeḙlḽnṋtṱuṷ",
+        '\u{32e}' => "HḪhḫ",
+        '\u{330}' => "EḚIḬUṴeḛiḭuṵ",
+        '\u{331}' => "BḆDḎKḴLḺNṈRṞTṮZẔbḇdḏhẖkḵlḻnṉrṟtṯzẕ",
         _ => return None,
     })
 }

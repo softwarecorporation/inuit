@@ -66,11 +66,23 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
         if !hebrew || !latin_or_separator || stacked { return FieldRun::Unsupported; }
         if attached || composed {
             if double { return FieldRun::Unsupported; }
-            // Replay a marked Latin base at a run start before a control.
-            // A preceding Latin letter could absorb the base into a ligature.
             for (at, mark) in text.char_indices().filter(|&(_, ch)| field_mark(ch)) {
-                if !text[..at].chars().rev().nth(1).is_none_or(|c| matches!(c, 'א'..='ת'))
-                    || !text[at + mark.len_utf8()..].chars().next().is_some_and(invisible) {
+                let mut before = text[..at].chars().rev();
+                let Some(base) = before.next() else { return FieldRun::Unsupported };
+                let previous = before.next();
+                let after = &text[at + mark.len_utf8()..];
+                if previous.is_none_or(|c| matches!(c, 'א'..='ת')) && after.starts_with(invisible) { continue; }
+                if !after.is_empty() || !previous.is_some_and(invisible) { return FieldRun::Unsupported; }
+                if !inuit_text::field_pair_supported(face, base, mark) { return FieldRun::Unsupported; }
+                let Some(face) = face else { continue };
+                // A transparent control can leave this base inside a pair or
+                // triple. Replay has no mark anchor for a ligature component.
+                if !previous.is_some_and(transparent) { continue; }
+                let mut letters = before.filter(|&c| !transparent(c));
+                let Some(second) = letters.next() else { continue };
+                let mut join = inuit_text::latin_ligatures(face);
+                if join(second, base, None).is_some()
+                    || letters.next().is_some_and(|first| matches!(join(first, second, Some(base)), Some((_, 3)))) {
                     return FieldRun::Unsupported;
                 }
             }
@@ -95,6 +107,18 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
 }
 
 pub(super) use inuit_text::Levels;
+
+#[test]
+fn trailing_field_marks_require_an_ascii_base_and_a_known_accent() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    for reader in [Some(&face), None] {
+        for text in ["אa\u{200d}À\u{300}", "אa\u{200d}ב\u{5b0}", "אa\u{200d}q\u{305}", "אa\u{200d}\u{200b}q\u{300}"] {
+            assert!(field_run(text, reader) == FieldRun::Unsupported, "{text:?}");
+        }
+        assert!(field_run("אa\u{200d}q\u{300}", reader) == FieldRun::Controls);
+    }
+}
 
 // A compact cell can cover many glyphs. Reuse the output pens for raw
 // advances, and keep the extent of positive steps if tracking retreats.
