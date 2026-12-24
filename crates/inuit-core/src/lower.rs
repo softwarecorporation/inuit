@@ -904,7 +904,8 @@ impl<'a> Lower<'a, '_> {
                     out.justify = Justify::Center;
                 }
                 if !disabled {
-                    out.event = self.event(node, scope, at, scratch)?;
+                    let handler = node.field("onClick").and_then(Json::str).unwrap_or("");
+                    out.event = self.event(handler, scope, at, scratch)?;
                 }
             }
             Kind::Image => {
@@ -1360,16 +1361,15 @@ impl<'a> Lower<'a, '_> {
         self.value_text(value, scratch)
     }
 
-    /// What a button reports when it is pressed, with each `{name}` replaced by
+    /// What a button or link reports when pressed, with each `{name}` replaced by
     /// the value it names.
     fn event(
         &mut self,
-        node: Json<'a>,
+        handler: &'a str,
         scope: Option<&Scope<'a, '_>>,
         at: u32,
         scratch: &mut Scratch<'a>,
     ) -> Result<&'a str, ReadError> {
-        let handler = node.field("onClick").and_then(Json::str).unwrap_or("");
         let repeat = core::ptr::eq(handler, self.action.handler);
         if handler.is_empty() || (repeat && self.action.holes[0].start == 0) { return Ok(handler); }
         self.action.handler = handler;
@@ -1436,6 +1436,8 @@ impl<'a> Lower<'a, '_> {
         self.direct = false;
         let mut out = ScratchVec::with_capacity(scratch, 0)?;
         let mut single = "";
+        // A styled anchor repeats its handler on every part in this scope.
+        let (mut last_handler, mut event) = ("", "");
         let mut inline = match target {
             Some(target) if parts.iter().any(|part| part.field("style").is_some() || part.field("link").is_some()) => {
                 Some((target, ScratchVec::<crate::tree::Inline>::with_capacity(scratch, parts.len())?))
@@ -1462,9 +1464,15 @@ impl<'a> Lower<'a, '_> {
             if let Some((target, runs)) = &mut inline && !text.is_empty() {
                 let source = part.field("style").unwrap_or(Json::Null);
                 let (_, named) = self.style(source, [None; 3], scope, at, Kind::Text, scratch)?;
-                let link = if let Some(key) = part.field("link").and_then(Json::str).filter(|s| !s.is_empty())
-                    && let event = self.event(*part, scope, at, scratch)? && !event.is_empty() {
-                    if let Some(previous) = runs.as_slice().last().and_then(|r| r.link)
+                let link = if let Some(key) = part.field("link").and_then(Json::str).filter(|s| !s.is_empty()) {
+                    let handler = part.field("onClick").and_then(Json::str).unwrap_or("");
+                    if handler != last_handler {
+                        event = self.event(handler, scope, at, scratch)?;
+                        last_handler = handler;
+                    }
+                    if event.is_empty() {
+                        None
+                    } else if let Some(previous) = runs.as_slice().last().and_then(|r| r.link)
                         && previous.key == key && previous.event == event {
                         Some(previous)
                     } else {
@@ -2469,6 +2477,29 @@ mod tests {
             let link = last.link.unwrap();
             assert_eq!((link.path, link.event), ("screen/line/more", "open:5"));
             if count > 1 { assert_eq!(line.inline[0].end, prefix.len()); }
+        }
+    }
+
+    #[test]
+    fn styled_links_share_actions_only_within_their_row() {
+        let ir = r#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemBody":[{"kind":"text","parts":[
+            {"kind":"literal","value":"Go","link":"a","onClick":"go:{item.id}"},
+            {"kind":"literal","value":"!","link":"a","onClick":"go:{item.id}","style":{"fontWeight":700}},
+            {"kind":"literal","value":"Again","link":"b","onClick":"go:{item.id}"},
+            {"kind":"literal","value":"None","link":"c"},
+            {"kind":"literal","value":"Back","link":"d","onClick":"back:{item.id}"}
+        ]}]}]}"#;
+        let screen = read(ir, r#"{"rows":[{"id":"雪"},{"id":"b"}]}"#, 1.);
+        for (line, id) in screen.nodes[1..].iter().zip(["雪", "b"]) {
+            let runs = line.inline;
+            let first = runs[0].link.unwrap();
+            assert_eq!(first.event, format!("go:{id}"));
+            assert_eq!(runs[1].link, Some(first));
+            let again = runs[2].link.unwrap();
+            assert_ne!(again.path, first.path);
+            assert_eq!(again.event, first.event);
+            assert!(runs[3].link.is_none());
+            assert_eq!(runs[4].link.unwrap().event, format!("back:{id}"));
         }
     }
 

@@ -48,6 +48,10 @@ joins the prefixes, values and final suffix in one allocation. A fourth
 substitution moves the pieces into a growing buffer without reading the model
 again. Braces inside the value stay literal in all cases.
 
+When one link spans several text styles, the reader resolves its repeated
+handler once per label. Two links with the same action still have separate
+paths. A new row resolves the action again against its own model values.
+
 The reader borrows a literal button label or the text of a single resolved
 part. For longer labels and actions, it appends each part in one copy and
 skips intermediate buffer sizes. Inline ranges count UTF-8 bytes after
