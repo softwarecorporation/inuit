@@ -836,8 +836,10 @@ order, skipping the clipping box and its descendants outside the arc. It
 uses the same geometry for taps, hovering, focus and wheel input. The raw
 layout hit test knows only the rectangular bounds.
 
-Screen readers and the accessibility tree report the bounds of the visible
-part of a control, even when no transform is present. A fully clipped row
+Screen readers and the accessibility tree report only the part of a control
+inside the viewport, even without a transform or a clipping ancestor.
+The [host and guest test](../../crates/inuit-abi/tests/controls.rs) checks
+partial and fully hidden rows at three scales. A fully clipped row
 keeps its place in reading order with a zero rectangle. The element tree
 still gives its full layout box. For inline links, clip each cell to the
 label and its ancestors before combining the visible cells. Otherwise a

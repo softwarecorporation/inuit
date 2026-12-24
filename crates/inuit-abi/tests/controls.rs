@@ -179,6 +179,32 @@ fn quarter_turn_swaps_axes_and_collapsed_controls_lose_focus() {
 }
 
 #[test]
+fn viewport_alone_clips_host_and_guest_reader_bounds() {
+    use inuit_window::Frames;
+    let ir = r#"{"version":7,"root":[
+        {"kind":"button","style":{"width":80,"height":40,"padding":0},"onClick":"first"},
+        {"kind":"button","style":{"width":80,"height":40,"padding":0},"onClick":"second"},
+        {"kind":"button","style":{"width":80,"height":40,"padding":0},"onClick":"third"}
+    ]}"#;
+    let mut scratch = vec![0; 128 * 1024];
+    let mut req = request(ir, &mut scratch);
+    req.width = 64.;
+    req.height = 54.;
+    let mut live = inuit::ScreenFrames::from_ir(inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), CONTEXT).unwrap();
+    for scale in [1., 1.25, 2.] {
+        req.scale = scale;
+        let (_, guest) = read(&req, 0);
+        live.frame(req.width, req.height, scale, &[], &mut |_| {}).unwrap();
+        assert_eq!(live.accessibility().len(), 3);
+        for (i, expected) in [[0., 0., 64., 40.], [0., 40., 64., 14.], [0.; 4]].into_iter().enumerate() {
+            let c = guest[i];
+            assert_eq!([c.x, c.y, c.w, c.h].map(|v| v / scale), expected, "guest {i}");
+            assert_eq!(live.accessibility()[i].rect, expected, "host {i}");
+        }
+    }
+}
+
+#[test]
 fn an_excluded_corner_has_no_geometry_or_focus() {
     let ir = r#"{"version":7,"root":[
         {"kind":"stack","axis":"column","style":{"width":100,"height":100,"cornerRadius":50,"overflowHidden":true},"children":[

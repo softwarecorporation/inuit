@@ -618,7 +618,13 @@ fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect) -> Rect {
     // A control's own clip constrains its contents, not its layout box.
     let parent = frame.screen.nodes[index].parent as usize;
     if frame.layout.nodes[parent].clip.is_none() && !inuit_scene::transformed(&frame.screen, index) {
-        return rect;
+        // Preserve fractional sizes without a right-minus-left round trip.
+        if !rect.is_empty() && rect.x >= 0. && rect.y >= 0.
+            && rect.right() <= frame.layout.width && rect.bottom() <= frame.layout.height {
+            return rect;
+        }
+        return rect.intersect(Rect::new(0., 0., frame.layout.width, frame.layout.height))
+            .unwrap_or(Rect::ZERO);
     }
     // Retain offscreen controls in reading order without a visible area.
     inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect).unwrap_or(Rect::ZERO)
