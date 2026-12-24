@@ -91,6 +91,25 @@ fn linked_text_and_adjacent_edges_match_host_taps_before_focus() {
 }
 
 #[test]
+fn clamped_link_keeps_its_blank_row_but_not_the_ellipsis() {
+    let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let ir = r#"{"version":7,"root":[{"kind":"text","style":{"width":12,"fontSize":20,"lineClamp":3},"parts":[
+        {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+        {"kind":"literal","value":"de"}]}]}"#;
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for data in [r#"{"a":"a  "}"#, r#"{"a":"a\t "}"#, r#"{"a":"a \t"}"#] {
+        let mut req = request(ir, data.as_bytes(), &mut scratch);
+        req.font = font.as_ptr();
+        req.font_len = font.len() as u32;
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), req.width, req.height, 1.).unwrap();
+        assert_eq!(matches_host(&req, &frame, 6., 13.)["event"], "/one");
+        assert_eq!(matches_host(&req, &frame, 6., 39.)["event"], "/one");
+        assert_eq!(matches_host(&req, &frame, 6., 65.)["hit"], false);
+    }
+}
+
+#[test]
 fn every_wrapped_link_cell_keeps_the_same_action() {
     let ir = LINKS.replace("\"width\":128", "\"width\":64");
     let data = br#"{"a":"guide to night trains across the Alps","b":""}"#;

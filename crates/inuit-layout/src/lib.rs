@@ -262,12 +262,14 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let separator = overflow && !after_separator && baseline.is_some() && chars.peek().is_some();
         let wrap = after_separator || if blank { overflow && !separator } else { below };
         after_separator = separator;
-        // A marker-only final row can follow a visible trailing space.
+        // Linked blanks can fill rows before the marker. Test their destination
+        // before moving the pen so the marker row stays outside the link.
+        let row_top = if wrap { top + height } else { top };
         if index == visible && (suffix != 0 || start < last_ink)
-            && (!blank || wrap || top + height * 1.5 > laid.height) { break; }
+            && (!blank || row_top + height * 1.5 > laid.height) { break; }
         if wrap {
             if let Some(last) = cells.as_mut_slice().last_mut() { last.right -= gap; }
-            top += height;
+            top = row_top;
             baseline = None;
             left = 0.;
         }

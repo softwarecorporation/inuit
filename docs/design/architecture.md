@@ -1473,7 +1473,10 @@ with sorted keys and a new `id` for each change.
   order as on the host. Each wrapped line uses the paragraph direction. The ellipsis
   takes the parent colour and no underline, even when it is all that fits.
   When replaying [plain linked text](../../crates/inuit-text/src/lib.rs), the guest
-  gives the ellipsis its own cell outside the links. The last link keeps its
+  gives the ellipsis its own cell outside the links. A linked space or tab
+  that wraps onto a blank row before the ellipsis still accepts taps on that
+  row, as the [tap test](../../crates/inuit-abi/tests/action_at.rs) checks.
+  The last link keeps its
   tracking gap but loses any kerning with the first hidden letter. A control
   before the ellipsis adds no missing-glyph width. On earlier lines the focus
   underline and tap area stop at the unkerned edge of the last letter, even
