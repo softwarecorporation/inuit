@@ -78,13 +78,15 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
                 }
                 if previous.is_none_or(|c| matches!(c, 'א'..='ת')) && after.starts_with(invisible) { continue; }
                 if !after.is_empty() || !previous.is_some_and(invisible) { return FieldRun::Unsupported; }
-                let supported = if double { inuit_text::terminal_pair_supported } else { inuit_text::field_pair_supported };
-                if !supported(face, base, mark) { return FieldRun::Unsupported; }
+                let mut letters = before.filter(|&c| !transparent(c));
+                if double {
+                    let preceding = previous.filter(|&c| transparent(c)).and_then(|_| letters.clone().next());
+                    if !inuit_text::terminal_pair_supported(face, preceding, base, mark) { return FieldRun::Unsupported; }
+                } else if !inuit_text::field_pair_supported(face, base, mark) { return FieldRun::Unsupported; }
                 let Some(face) = face else { continue };
                 // A transparent control can leave this base inside a pair or
                 // triple. Replay has no mark anchor for a ligature component.
                 if !previous.is_some_and(transparent) { continue; }
-                let mut letters = before.filter(|&c| !transparent(c));
                 let Some(second) = letters.next() else { continue };
                 let mut join = inuit_text::latin_ligatures(face);
                 if join(second, base, None).is_some()
@@ -120,13 +122,18 @@ fn trailing_field_marks_require_an_ascii_base_and_a_known_accent() {
     let face = Face::new(font, 0, 400).unwrap();
     for reader in [Some(&face), None] {
         for text in ["אa\u{200d}À\u{300}", "אa\u{200d}ב\u{5b0}", "אa\u{200d}q\u{305}",
-            "אf\u{301}\u{200d}\u{200b}i", "אa\u{200d}\u{200b}q\u{300}", "אa\u{200d}\u{200b}a\u{300}\u{301}",
+            "אf\u{301}\u{200d}\u{200b}i", "אa\u{200d}\u{200b}q\u{305}", "אa\u{200d}\u{200b}a\u{300}\u{301}",
             "אff\u{200b}\u{200e}i\u{301}", "אa\u{301}\u{200b}\u{200d}i\u{301}"] {
             assert!(field_run(text, reader) == FieldRun::Unsupported, "{text:?}");
         }
         assert!(field_run("אa\u{200d}q\u{300}", reader) == FieldRun::Controls);
         assert!(field_run("אa\u{200d}\u{200b}a\u{300}", reader) == FieldRun::Controls);
     }
+    let attached = "אa\u{200d}\u{200b}q\u{300}";
+    let regular = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    assert!(field_run(attached, Some(&face)) == FieldRun::Unsupported);
+    assert!(field_run(attached, Some(&regular)) == FieldRun::Controls);
+    assert!(field_run(attached, None) == FieldRun::Controls);
     assert!(field_run("אf\u{200d}\u{200b}i\u{301}", Some(&face)) == FieldRun::Unsupported);
     assert!(field_run("אf\u{200c}\u{200b}i\u{301}", Some(&face)) == FieldRun::Controls);
 }

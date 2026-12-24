@@ -1005,11 +1005,15 @@ fn plain_pair(composed: char, mark: char) -> bool {
     composed <= '\u{17f}' || matches!(mark, '\u{301}' | '\u{327}' | '\u{328}')
 }
 
-// A terminal accent after two controls must stay composed or expand back
-// into exactly the two source glyphs. An unrelated split is not intact.
+// A font can join across controls even for pairs outside the plain
+// shaper's repertoire (for example fj). Such marks need a ligature anchor.
 #[doc(hidden)]
-pub fn terminal_pair_supported(face: Option<&Face<'_>>, base: char, mark: char) -> bool {
-    let Some(pair) = latin_pair(base, mark) else { return false };
+pub fn terminal_pair_supported(face: Option<&Face<'_>>, preceding: Option<char>, base: char, mark: char) -> bool {
+    let Some(pair) = canonical_latin_pair(base, mark) else {
+        return field_pair_supported(face, base, mark) && face.is_none_or(|f| !f.is_variable()
+            && preceding.is_none_or(|ch| latin_ligature(f, ch, base, None).is_none()));
+    };
+    if !plain_pair(pair, mark) { return false; }
     let Some(face) = face else { return true };
     let glyph = face.glyph(pair);
     if glyph == 0 { return false; }

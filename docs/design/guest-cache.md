@@ -175,8 +175,10 @@ After a control, the final ASCII letter can carry a Hebrew point or a
 diacritic that canonically composes with at least one ASCII letter.
 The letter and mark need not compose: a grave accent can attach to `q`.
 With adjacent controls, only the final letter immediately after the pair
-can carry a mark. The font must compose them into one glyph or split
-that glyph back into exactly the original base and zero-advance mark.
+can carry a mark. A canonical pair must compose into one glyph or split
+back into exactly the original base and zero-advance mark. Static fonts
+also support uncomposed attachments unless the base can join a preceding
+letter across the controls, as in FreeSerif's `fj` ligature.
 The field must have no adjacent letters that the plain cache might join.
 Fields share the plain shaper's Latin pair table. If the font has a composed glyph
 the plain shaper cannot reproduce, or a coverage-based `ccmp` rule
