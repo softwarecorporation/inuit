@@ -122,6 +122,23 @@ fn plain_directional_controls_follow_line_breaks_without_moving_marks() {
 }
 
 #[test]
+fn a_marked_space_wraps_as_one_grapheme_instead_of_a_separator() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., line_height: Some(24.), ..Style::plain_text(1.) };
+    let mut bytes = [0; 8192];
+    let text = "x \u{301}W";
+    for (width, row) in [(1., 24.), (12., 24.), (24., 0.)] {
+        let scratch = &mut Scratch::new(&mut bytes);
+        let cells = plain_cells(&face, text, &style, width, scratch).unwrap();
+        let [x, space, mark, w] = cells else { panic!("{cells:?}") };
+        assert_eq!((x.top, space.top, mark.top, w.top), (0., row, row, row + 24.));
+        let laid = SingleFace(&face).measure_styled(text, &style, width, scratch).unwrap();
+        assert_eq!(laid.min_width, 36.);
+        assert_eq!(laid.glyphs.len(), 3);
+    }
+}
+
+#[test]
 fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
     let mono = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let face = Face::new(mono, 0, 400).unwrap();

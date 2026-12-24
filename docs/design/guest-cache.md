@@ -112,6 +112,9 @@ point after a Latin letter follows that letter's direction.
 Plain fields keep a letter and its combining marks on one row even when
 the letter alone exceeds the available width. [Vertical arrow tests](../../crates/inuit-abi/tests/keys.rs)
 check movement across that break with no tracking or inline spans.
+A [space carrying an accent](../../crates/inuit-text/src/tests.rs) stays
+with its mark. It counts toward the word's minimum width, even though only
+the accent paints. An ordinary space still ends the word.
 A wrapped line ends at the last glyph's own advance,
 without the kerning adjustment for its former neighbour on the next line.
 

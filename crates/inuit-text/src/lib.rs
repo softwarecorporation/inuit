@@ -964,6 +964,14 @@ struct Shaped {
     newline: bool,
 }
 
+impl Shaped {
+    // A space carrying a mark still has no ink of its own, but the
+    // grapheme cannot be left behind as trailing whitespace.
+    fn separator(&self) -> bool {
+        self.space && self.after != BreakAfter::InsideCluster
+    }
+}
+
 /// Lays out `text` in a font of `px` device pixels per em.
 ///
 /// A line is at most `max_width` device pixels wide, give or take a rounding
@@ -1937,7 +1945,7 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
     let mut piece = 0.0f32;
     let mut gap = 0.;
     for item in shaped.as_slice() {
-        if item.newline || item.space {
+        if item.newline || item.separator() {
             min_width = min_width.max(piece);
             piece = 0.0;
             gap = 0.;
@@ -1998,7 +2006,7 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         }
         if !inside && advance > 0. && pen + advance > max_width + FITS && index > line_start {
             if line == last_line { break; }
-            if item.space && ink > 0. && shaped.as_slice().get(index + 1).is_some_and(|next| !next.newline) {
+            if item.separator() && ink > 0. && shaped.as_slice().get(index + 1).is_some_and(|next| !next.newline) {
                 // Break after the separator, not before it. Its advance is
                 // trailing whitespace and must not indent the next line.
                 let separator = &mut shaped.as_mut_slice()[index];
@@ -2041,7 +2049,7 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         let item = &mut shaped.as_mut_slice()[index];
         item.x = pen;
         item.line = line;
-        if item.space {
+        if item.separator() {
             // The shaper advances blanks in one step. Rounding twice can
             // assign an exact link boundary to the preceding span.
             pen += item.advance + item.spacing;
