@@ -11,7 +11,7 @@ fn font() -> Face<'static> {
 fn mixed_inline_wraps_shaped_pairs_with_one_run_of_scratch() {
     let face = font();
     let text = "אב five";
-    let (fi, _) = latin_ligature(&face, 'i', None).unwrap();
+    let (fi, _) = latin_ligature(&face, 'f', 'i', None).unwrap();
     // At 51.5 px only a span boundary inside fi lets the letters fit on one line.
     for (room, end, lines, slots, glyph) in [(200., 7, 1, 6, fi), (51.5, 7, 2, 6, fi), (51.5, 6, 1, 7, face.glyph('f'))] {
         let first = Inline { end, family: Family::Sans, font_size: 16., font_weight: 400,

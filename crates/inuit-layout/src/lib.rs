@@ -207,6 +207,9 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut row_end = 0.;
     let space = face.glyph(' ');
     let f = face.glyph('f');
+    let joined = |at: usize, ch: char, glyph: u16| {
+        (ch == 'f' && glyph != f) || (ch == 't' && text[at..].starts_with(b"tt") && glyph != face.glyph('t'))
+    };
     let height = laid.height / laid.lines.max(1) as f32;
     let ascent = face.ascent() * px + (height - face.line_height() * px) * 0.5;
     let mut top = 0.;
@@ -328,7 +331,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             baseline = Some(glyph.baseline);
             if let Some(ink) = &mut replay { ink[index].x = left; }
             index += 1;
-            if ch == 'f' && glyph.glyph != f {
+            if joined(start, ch, glyph.glyph) {
                 chars.next();
                 if triple(start, glyph.glyph)? { chars.next(); }
             } else if !ascii && ch.is_ascii_alphabetic() && let Some(ink) = &mut replay {
@@ -349,22 +352,32 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             glyph.glyph
         };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
-        let (mut level, hebrew) = if ascii { (0, false) } else { levels.inline_at(start, run.end) };
-        // A wrapped line starting in RTL or across a kerned pair is shaped
-        // again. Leading numbers cannot inherit a script on the next row.
+        let (mut level, mut hebrew) = if ascii { (0, false) } else { levels.inline_at(start, run.end) };
+        // The host reshapes lines with an RTL edge or a split kerned pair.
+        // Leading digits then inherit only from their own row and span.
         if dense && !marked && breaks != 0 && (start == 0 || wrap) {
             let split_pair = wrap && !hebrew && index >= 2 && cells.as_slice().last().is_some_and(|c| c.span == span && c.level == level)
                 && face.inline_kerning(Some(run), glyphs[index - 2].glyph, id) != 0.;
-            script_limit = if split_pair || level == 1 {
+            script_limit = if split_pair || level == 1 || (wrap && ch.is_ascii_digit()) {
                 // Count the same source characters as replay, including ligatures.
                 let mut tail = chars.clone();
+                let mut last = start;
                 for g in glyphs[index..visible].iter().take_while(|g| Some(g.baseline) == baseline) {
-                    if let Some((at, 'f')) = tail.next() && g.glyph != f {
+                    let Some((at, ch)) = tail.next() else { break };
+                    last = at;
+                    if joined(at, ch, g.glyph) {
                         tail.next();
                         if triple(at, g.glyph)? { tail.next(); }
                     }
                 }
-                start..tail.next().map_or(text.len(), |(at, _)| at)
+                if split_pair || level == 1 || text[last] == 0xd7 {
+                    let stop = tail.next().map_or(text.len(), |(at, _)| at);
+                    if wrap && ch.is_ascii_digit() {
+                        levels.restart_script();
+                        hebrew = levels.inline_at(start, run.end.min(stop)).1;
+                    }
+                    start..stop
+                } else { 0..text.len() }
             } else { 0..text.len() };
         }
         let mut advance = face.inline_advance(Some(run), id) * scale;
@@ -530,7 +543,7 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
             start = node.text.len();
             end = start;
         } else if let Some(&(at, next)) = chars.peek() && at == end
-            && ch == 'f' && matches!(next, 'f' | 'i' | 'l')
+            && matches!((ch, next), ('f', 'f' | 'i' | 'l') | ('t', 't'))
             && glyph.glyph != face.glyph(ch) {
             chars.next();
             end += next.len_utf8();
@@ -586,7 +599,8 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             };
             ink.glyph
         };
-        let pair = ch == 'f' && glyph != f && chars.next_if(|&(_, c)| matches!(c, 'f' | 'i' | 'l')).is_some();
+        let pair = (ch == 'f' && glyph != f && chars.next_if(|&(_, c)| matches!(c, 'f' | 'i' | 'l')).is_some())
+            || (ch == 't' && glyph != face.glyph('t') && chars.next_if(|&(at, c)| at == start + 1 && c == 't').is_some());
         let letters = if pair && triple(start, glyph)? { chars.next(); 3 } else if pair { 2 } else { 1 };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
         if !pair && ch.is_ascii_alphabetic() && end > start + 1 {
@@ -1627,7 +1641,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // field.
         let (mut caret, mut shift) = (None, 0.0f32);
         let pairs = !self.measuring && (node.kind == Kind::Input || !node.inline.is_empty()) && visual.is_empty()
-            && self.text.plain_face().is_some() && (node.text.contains("ff") || node.text.contains("fi") || node.text.contains("fl"));
+            && self.text.plain_face().is_some() && inuit_text::has_latin_pair(node.text);
         let plain_cells = if !self.measuring && laid.cells().is_empty() && !node.text.is_empty() {
             let linked = node.inline.iter().any(|run| run.link.is_some());
             let non_ascii = !node.inline.is_empty() && !node.text.is_ascii();

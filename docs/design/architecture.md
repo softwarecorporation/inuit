@@ -1518,7 +1518,7 @@ with sorted keys and a new `id` for each change.
 - **A window without menus reads Command-A and Command-V itself.** AppKit finds
   those two in the Edit menu, which a window of Inuit has not, so the view takes
   them as select-all and paste after reporting their shortcut lines.
-- **Simple text layout** joins `ff`, `fi`, `fl`, `ffi` and `ffl` in the order
+- **Simple text layout** joins `ff`, `fi`, `fl`, `ffi`, `ffl` and `tt` in the order
   the font's default Latin or fallback script lists them in `liga`. Geist
   renders `ffi` as `ff` followed by `i`. Instrument Sans joins all three
   letters despite having no `ff` pair. A span boundary or non-joiner prevents
@@ -1604,6 +1604,8 @@ with sorted keys and a new `id` for each change.
   equal halves or thirds of a Latin ligature. Pair kerning prefers the Latin script before the default
   script and stops at span boundaries. A leading number can inherit Hebrew
   from the next letter in its span even though the digits run left to right.
+  When wrapping reshapes a line with a right-to-left edge, that search stays
+  inside the line. It counts both letters of a joined `tt` in the source.
   Focus underlines group adjacent cells in visual order after that choice.
   Guest snapshots keep the byte end,
   letter spacing and size of each span in 12 bytes. Moving a boundary through

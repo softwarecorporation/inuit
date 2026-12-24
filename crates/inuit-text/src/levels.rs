@@ -100,6 +100,12 @@ impl<'a> Levels<'a> {
         self.hebrew_source
     }
 
+    // Reshaping a line restarts its script, but keeps paragraph bidi levels.
+    #[doc(hidden)]
+    pub fn restart_script(&mut self) {
+        self.script_end = 0;
+    }
+
     // Follow source order so each neutral sequence needs only one lookahead.
     #[inline(never)]
     pub fn at(&mut self, at: usize) -> u8 {

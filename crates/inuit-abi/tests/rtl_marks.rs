@@ -3,6 +3,27 @@ use inuit_layout::layout;
 use inuit_text::{Face, SingleFace, layout_styled};
 
 #[test]
+fn geist_double_t_keeps_the_host_line_break_and_field_stops() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"text","content":"The little fox ran over the hill near a lake",
+        "style":{"fontSize":13.5,"lineHeight":17.25}},{"kind":"input","bind":"s"}]}"#;
+    let data = br##"{"s":"little","inuit":{"fields":{"#1":{"caret":3,"anchor":2}}}}"##;
+    let expected = host.frame(ir, data, 129.0625, 160., 1.).unwrap();
+    let mut bytes = vec![0; 128 * 1024];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, Some(data), 1., scratch).unwrap();
+    let actual = layout(&screen, 129.0625, 160., &mut SingleFace(&face), scratch).unwrap();
+    assert_eq!(expected.layout.nodes[1].text.unwrap().lines, 2);
+    assert_eq!(actual.nodes[1].rect, expected.layout.nodes[1].rect);
+    let field = actual.nodes[2];
+    assert_eq!(field.text.unwrap().glyphs.len(), 5);
+    assert_eq!(field.cells().len(), 6);
+    assert_eq!(field.caret.unwrap(), expected.layout.nodes[2].caret.unwrap());
+}
+
+#[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn mixed_inline_labels_keep_span_colours_in_both_directions() {
     let labels = ["AV אב", "אב AV", "A א B", "אבגד", "אב גד", "אבגד אבגד", "fi אב five", "א five", "אב five", "אב fly",
@@ -192,9 +213,17 @@ fn linked_numbers_inherit_script_inside_their_span() {
     // follow Latin, and the pair must retain its adjustment.
     check_edges(geist, &[("אA12בB", 64, 0, 0, [3, 5]), ("אA12בB", 15, 2, -2, [2, 3])]);
     check_edges(geist, &[("אffi12בB", 9, 0, -6, [4, 5])]);
+    // At 11 the joined tt precedes the digits on the same line. At 16
+    // the next line starts with 12 and ends with the Hebrew letter.
+    check_edges(geist, &[("אtt12בB", 11, 0, -6, [3, 4]), ("אtt12בB", 16, 0, -2, [2, 8])]);
+    for (width, gap) in [(11, -6), (16, -2), (20, 0)] {
+        check_font(geist.to_vec(), &["אtt12בB"], 12, 16, 0, Some((width, 0)), Runs {
+            gaps: Some((gap, gap)), ..Runs::default()
+        });
+    }
     check_font(geist.to_vec(), &["אA12בB", "A12ב", "א12A"], 12, 16, 0, Some((64, 0)), Runs::default());
     let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
-    check_font(instrument.to_vec(), &["אA1,2בB"], 12, 16, 0, Some((15, 2)), Runs {
+    check_font(instrument.to_vec(), &["אA1,2בB", "אtt12בB"], 12, 16, 0, Some((15, 2)), Runs {
         gaps: Some((-2, -2)), widths: Some((75, 100)), weights: Some((700, 400)), ..Runs::default()
     });
 }

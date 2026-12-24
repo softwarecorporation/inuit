@@ -745,7 +745,7 @@ impl<'a> TextLayout<'a> {
             if !text.is_ascii() || self.glyphs.len() != text.bytes().filter(|c| !matches!(c, b' ' | b'\t' | b'\n')).count() {
                 return None;
             }
-        } else if (!text.is_ascii() || text.contains("ff") || text.contains("fi") || text.contains("fl"))
+        } else if (!text.is_ascii() || has_latin_pair(text))
             && self.glyphs.len() != text.chars().filter(|&c| plain_ink(c)).count() {
             return None;
         }
@@ -918,13 +918,18 @@ fn contextual_mark(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId) -> Option
     None
 }
 
+/// Whether the plain shaper may join letters and need their source stops rebuilt.
+pub fn has_latin_pair(text: &str) -> bool {
+    text.contains("ff") || text.contains("fi") || text.contains("fl") || text.contains("tt")
+}
+
 // A presentation form in the cmap alone does not enable a ligature.
-fn latin_ligature(face: &Face<'_>, second: char, third: Option<char>) -> Option<(u16, usize)> {
+fn latin_ligature(face: &Face<'_>, leading: char, second: char, third: Option<char>) -> Option<(u16, usize)> {
     use ttf_parser::gsub::SubstitutionSubtable;
     let table = face.face.tables().gsub.as_ref()?;
     let script = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn"))
         .or_else(|| table.scripts.find(ttf_parser::Tag::from_bytes(b"DFLT")))?;
-    let first = GlyphId(face.glyph('f'));
+    let first = GlyphId(face.glyph(leading));
     let next = GlyphId(face.glyph(second));
     let last = third.map(|ch| GlyphId(face.glyph(ch))).filter(|id| id.0 != 0);
     if first.0 == 0 || next.0 == 0 { return None; }
@@ -956,7 +961,7 @@ fn latin_ligature(face: &Face<'_>, second: char, third: Option<char>) -> Option<
 fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bool) -> impl Iterator<Item = (usize, usize, char, Option<u16>)> {
     let mut chars = text.char_indices();
     let mut deferred = None;
-    let (mut ff, mut fi, mut fl, mut ffi, mut ffl) = (None, None, None, None, None);
+    let (mut ff, mut fi, mut fl, mut ffi, mut ffl, mut tt) = (None, None, None, None, None, None);
     core::iter::from_fn(move || {
         let (start, mut ch) = chars.next()?;
         if let Some(above) = deferred.take() { return Some((start, chars.offset(), above, None)); }
@@ -968,7 +973,8 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
             deferred = Some(ch);
             return Some((start, chars.offset(), below, None));
         }
-        if join_pairs && ch == 'f' && let Some(next @ ('f' | 'i' | 'l')) = chars.as_str().chars().next()
+        if join_pairs && matches!(ch, 'f' | 't') && let Some(next) = chars.as_str().chars().next()
+            && matches!((ch, next), ('f', 'f' | 'i' | 'l') | ('t', 't'))
             && spans.binary_search_by_key(&(start + 1), |span| span.end).is_err()
             && !chars.as_str().chars().nth(1).is_some_and(|c| matches!(c, '\u{300}'..='\u{36f}'))
         {
@@ -978,9 +984,9 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
             { Some(last) } else { None };
             let cached = match (next, third) {
                 ('f', Some('i')) => &mut ffi, ('f', Some('l')) => &mut ffl,
-                ('f', _) => &mut ff, ('i', _) => &mut fi, _ => &mut fl,
+                ('f', _) => &mut ff, ('i', _) => &mut fi, ('t', _) => &mut tt, _ => &mut fl,
             };
-            if let Some((glyph, len)) = *cached.get_or_insert_with(|| latin_ligature(face, next, third)) {
+            if let Some((glyph, len)) = *cached.get_or_insert_with(|| latin_ligature(face, ch, next, third)) {
                 chars.nth(len - 2);
                 return Some((start, chars.offset(), ch, Some(glyph)));
             }
@@ -1351,7 +1357,7 @@ fn plain_spans<'a>(
     height: Option<f32>, clamp: u32, spans: &[Inline<'_>], scratch: &mut Scratch<'a>,
 ) -> Result<TextLayout<'a>, Full> {
     let rtl_inline = !spans.is_empty() && starts_right(text);
-    let rtl_pairs = rtl_inline && (text.contains("ff") || text.contains("fi") || text.contains("fl"))
+    let rtl_pairs = rtl_inline && has_latin_pair(text)
         && (Levels::simple_label(text) || Levels::marked_link(face, text));
     // The host shapes each span before wrapping, even when separate letters
     // would fit on one line and the ligature needs another.

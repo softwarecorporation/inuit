@@ -383,7 +383,7 @@ fn restore<'a, 'b: 'a>(
             if !node.multiline && !highlights && node.caret == was.input.caret && !node.inline.iter().any(|run| run.focused) {
                 // Even without focus, the clamp marker needs a cell outside the links.
                 if node.inline.is_empty() || !(node.style.line_clamp != 0
-                    || node.text.contains("ff") || node.text.contains("fi") || node.text.contains("fl")
+                    || inuit_text::has_latin_pair(node.text)
                     || (!node.text.is_ascii() && node.text.chars().any(|c| matches!(c, '\u{300}'..='\u{36f}' | 'א'..='ת')))) { continue; }
             }
             memo[i].invalidate_caret();
