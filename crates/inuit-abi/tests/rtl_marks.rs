@@ -260,6 +260,50 @@ fn terminal_overlines_use_the_base_class_and_keep_the_default_width() {
 }
 
 #[test]
+fn a_dot_below_an_unanchored_ligature_uses_the_advanced_pen() {
+    let original = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = Face::new(original, 0, 400).unwrap();
+    let (f, j) = (face.glyph('f'), face.glyph('j'));
+    let record = original[12..].chunks_exact(16).find(|r| &r[..4] == b"GSUB").unwrap();
+    let at = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":11,"letterSpacing":-4}}]}"#;
+    // Model FreeSerif's ffj before fj. A has a dot anchor; the operators do not.
+    for (triple, rules, supported) in [(face.glyph('='), 2, true), (face.glyph('A'), 2, false), (face.glyph('='), 1, false)] {
+        let words = [
+            1, 0, 10, 30, 44, 1, 0x6c61, 0x746e, 8, 4, 0, 0, 0xffff, 1, 0,
+            1, 0x6c69, 0x6761, 8, 0, 1, 0, 1, 4,
+            4, 0, 1, 8, 1, 28, 1, 8, rules, 6, 14, triple, 3, f, j, face.glyph('+'), 2, j, 1, 1, f,
+        ];
+        let mut font = original.to_vec();
+        for (word, slot) in words.into_iter().zip(font[at..].chunks_exact_mut(2)) { slot.copy_from_slice(&word.to_be_bytes()); }
+        let reader = Face::new(&font, 0, 400).unwrap();
+        for prefix in ["אf", "אff", "אf\u{200d}f"] {
+            if rules == 1 && prefix == "אf" { continue; }
+            let text = format!("{prefix}\u{2060}\u{200e}j\u{323}");
+            let runs = inuit_text::shape(&reader, &[], &text, 11.);
+            if rules == 1 { assert!(runs.glyphs.iter().any(|g| g.id == triple)); }
+            let data = serde_json::json!({"s":text}).to_string();
+            let mut bytes = vec![0; 64 * 1024];
+            let mem = &mut Scratch::new(&mut bytes);
+            let screen = read_view_ir(ir, Some(data.as_bytes()), 1., mem).unwrap();
+            let field = layout(&screen, 256., 40., &mut SingleFace(&reader), mem).unwrap().nodes[1];
+            assert_eq!(field.cells().iter().any(|cell| cell.level != 0), supported, "{text}");
+            if !supported { continue; }
+            let ink = field.text.unwrap().glyphs;
+            assert_eq!(ink[0].glyph, if prefix == "אf" { face.glyph('+') } else { triple });
+            assert_eq!(ink[1].glyph, face.glyph('\u{323}'));
+            assert_eq!(ink[1].x, ink[0].x + reader.advance(ink[0].glyph) * 11.);
+            assert_eq!(ink[1].baseline, ink[0].baseline);
+            let stops = inuit_text::shaping::stops_spaced(&text, &runs, -4.);
+            assert_eq!(field.cells().len() + 1, stops.len());
+            for stop in stops {
+                assert_eq!(inuit_layout::field_position(&text, field.cells(), 40., stop.byte).0, stop.x);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_reexpanded_accent_after_two_controls_keeps_one_field_stop() {
     let font = split_accent_font('é', 'e', '\u{301}');
     let mut spacing = font.clone();
@@ -458,6 +502,9 @@ fn terminal_marks_keep_raster_columns_and_cluster_stops() {
         (instrument, "אa\u{200b}\u{200d}E\u{303}", 600, 2), (instrument, "אf\u{2060}\u{200e}g\u{301}", 600, 2),
         (instrument, "אa\u{200b}\u{200d}q\u{5b0}", 600, -4), (geist, "אf\u{2060}\u{200e}a\u{5b8}", 600, 2),
         (instrument, "אa\u{200d}q\u{305}", 600, 2), (geist, "אa\u{200b}\u{200d}q\u{33f}", 600, -4),
+        // Instrument joins ffi. Geist prefers ff, leaving i with the missing mark.
+        (instrument, "אff\u{200d}\u{200b}i\u{305}", 600, -8), (geist, "אff\u{200d}\u{200b}i\u{305}", 600, 2),
+        (regular, "אff\u{2060}\u{200e}i\u{305}", 400, -4), (regular, "אfff\u{2060}\u{200e}i\u{305}", 400, -4),
         (geist, "אa\u{200b}\u{200d}y\u{309}", 600, 2),
         (geist, "אf\u{2060}\u{200e}i\u{301}", 600, 2), (instrument, "אf\u{2060}\u{200e}l\u{30c}", 600, -4),
         (geist, "אff\u{2060}\u{200e}i\u{301}", 600, -8), (instrument, "אffi\u{2060}\u{200e}l\u{30c}", 600, 2),

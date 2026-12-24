@@ -89,11 +89,14 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
                 let Some(face) = face else { continue };
                 // A transparent control can leave this base inside a pair or
                 // triple. Replay has no mark anchor for a ligature component.
-                if !previous.is_some_and(transparent) { continue; }
+                if !previous.is_some_and(transparent) || (base == 'j' && !double) { continue; }
                 let Some(second) = letters.next() else { continue };
                 let mut join = inuit_text::latin_ligatures(face);
-                if join(second, base, None).is_some()
+                let pair = join(second, base, None).is_some();
+                if pair
                     || letters.next().is_some_and(|first| matches!(join(first, second, Some(base)), Some((_, 3)))) {
+                    // A triple alone did not pass the pair's attachment checks.
+                    if double && pair && matches!((base, mark), ('j', '\u{323}') | ('i', '\u{305}')) { continue; }
                     // An intact composition has already passed the ligature
                     // check with its actual glyph. For example, f + í is not fi.
                     if double && inuit_text::terminal_pair_glyph(face, base, mark).is_some() { continue; }
@@ -145,7 +148,8 @@ fn trailing_field_marks_keep_missing_accents_but_exclude_canonical_replacements(
     assert!(field_run(attached, Some(&regular)) == FieldRun::Controls);
     assert!(field_run(attached, None) == FieldRun::Controls);
     assert!(field_run("אf\u{200d}\u{200b}i\u{301}", Some(&face)) == FieldRun::Controls);
-    assert!(field_run("אf\u{200d}\u{200b}i\u{305}", Some(&face)) == FieldRun::Unsupported);
+    assert!(field_run("אf\u{200d}\u{200b}i\u{305}", Some(&face)) == FieldRun::Controls);
+    assert!(field_run("אf\u{200d}i\u{305}", Some(&face)) == FieldRun::Unsupported);
     assert!(field_run("אf\u{200c}\u{200b}i\u{301}", Some(&face)) == FieldRun::Controls);
 }
 
@@ -273,6 +277,8 @@ fn replay_mark(face: &Face<'_>, text: &str, start: usize) -> bool {
     if !base.is_ascii_alphabetic() || text[..start].chars().rev().take_while(|&ch| invisible(ch)).count() != 2 { return false; }
     if face.is_variable() { return true; }
     let Some(mark) = text[start + 1..].chars().next() else { return false };
+    // When ff wins over ffi the missing overline still advances from i.
+    if mark == '\u{305}' && face.glyph(mark) == 0 { return true; }
     let Some(pair) = inuit_text::canonical_latin_pair(base as char, mark) else { return false };
     inuit_text::latin_pair(base as char, mark).is_none() || face.glyph(pair) == 0
 }
@@ -312,9 +318,10 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
             if rtl { pen += gap; }
             next = pen + c.left;
             if !rtl { next += gap; }
+            let substitution = if count > 1 { joined(c.start) } else { None };
             for (i, mut glyph) in source.iter().copied().enumerate() {
                 // The substitution can span more than one source grapheme.
-                if count > 1 && let Some((_, id)) = joined(c.start) {
+                if let Some((_, id)) = substitution {
                     glyph.glyph = id;
                 } else if let Some((at, id)) = composition && at == c.start {
                     glyph.glyph = id;
@@ -334,6 +341,13 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
                     glyph.x = pen + (glyph.x - source[0].x);
                 }
                 ink.push(scratch, glyph)?;
+                if i == 0 && substitution.is_some_and(|(limit, _)| limit == text.len())
+                    && let Some(mark @ ('\u{323}' | '\u{305}')) = node.text.chars().next_back() {
+                    glyph.x = pen + face.advance(glyph.glyph) * px;
+                    glyph.glyph = face.glyph(mark);
+                    if glyph.glyph == 0 { next = glyph.x + face.advance(0) * px; }
+                    ink.push(scratch, glyph)?;
+                }
             }
         }
         visual = next;

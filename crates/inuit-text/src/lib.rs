@@ -1070,8 +1070,24 @@ fn terminal_accent_supported(face: &Face<'_>, preceding: Option<char>, ch: char)
     face.field_mark_supported(mark) && preceding.is_none_or(|left| latin_ligature(face, left, base, None).is_none())
 }
 
-// A font can join across controls even for pairs outside the plain
-// shaper's repertoire (for example fj). Such marks need a ligature anchor.
+// Both the pair and the triple must leave the mark at the advanced pen.
+// An earlier ff can leave just the pair.
+fn unanchored_mark(face: &Face<'_>, glyph: u16, mark: char) -> bool {
+    let id = face.glyph(mark);
+    let Some(gpos) = face.kerning.gpos.as_ref() else { return false };
+    if glyph == 0 || glyph >= face.face.number_of_glyphs() { return false; }
+    // FreeSerif classifies its overline as a base. Require the default
+    // width for the ligature, not the narrow form selected after i alone.
+    if mark == '\u{305}' {
+        if face.field_overline(glyph, id) != Some(id) { return false; }
+    } else if id == 0 || face.advance(id) != 0. || !face.is_mark(id)
+        || face.mark_offset(&face.face, glyph, id, false, false).is_some() { return false; }
+    !gpos.lookups.into_iter().any(|lookup| lookup.subtables.into_iter::<PositioningSubtable>().any(|table| {
+        matches!(table, PositioningSubtable::MarkToLigature(pair) if pair.ligature_coverage.contains(GlyphId(glyph))
+            && pair.mark_coverage.contains(GlyphId(id)))
+    }))
+}
+
 #[doc(hidden)]
 pub fn terminal_pair_supported(face: Option<&Face<'_>>, preceding: Option<char>, base: char, mark: char) -> bool {
     let pair = canonical_latin_pair(base, mark);
@@ -1083,6 +1099,14 @@ pub fn terminal_pair_supported(face: Option<&Face<'_>>, preceding: Option<char>,
         if face.is_variable() && ((!matches!(mark, '\u{300}'..='\u{36f}') && face.glyph(mark) != 0)
             || face.kerning.gpos.as_ref().is_none_or(|t| t.variations.is_some())
             || face.face.tables().gsub.as_ref().is_some_and(|t| t.variations.is_some())) { return false; }
+        if preceding == Some('f') && matches!((base, mark), ('j', '\u{323}') | ('i', '\u{305}'))
+            && let Some((id, _)) = latin_ligature(face, 'f', base, None) {
+            if mark == '\u{305}' && face.glyph(mark) == 0 { return face.field_mark_supported(mark); }
+            return !face.is_variable() && face.keeps_marked_base(base, mark)
+                && contextual_glyph(face, &[], GlyphId(face.glyph(base)), Some(GlyphId(face.glyph(mark))), b"ccmp").is_none()
+                && unanchored_mark(face, id, mark)
+                && matches!(latin_ligature(face, 'f', 'f', Some(base)), Some((id, 3)) if unanchored_mark(face, id, mark));
+        }
         return field_pair_supported(Some(face), base, mark)
             && preceding.is_none_or(|ch| latin_ligature(face, ch, base, None).is_none());
     };
@@ -1253,6 +1277,7 @@ pub fn latin_ligatures<'a>(face: &'a Face<'_>) -> impl FnMut(char, char, Option<
     let (mut ff, mut fi, mut fl, mut ffi, mut ffl, mut tt) = (None, None, None, None, None, None);
     move |first, second, third| {
         let cached = match (first, second, third) {
+            ('f', 'j', _) | ('f', 'f', Some('j')) => return latin_ligature(face, first, second, third),
             ('f', 'f', Some('i')) => &mut ffi, ('f', 'f', Some('l')) => &mut ffl,
             ('f', 'f', _) => &mut ff, ('f', 'i', _) => &mut fi, ('f', 'l', _) => &mut fl, ('t', 't', _) => &mut tt,
             _ => return None,

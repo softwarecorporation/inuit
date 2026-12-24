@@ -182,7 +182,7 @@ A mapped U+0305 can draw back from the pen after the final letter.
 FreeSerif selects the overline width with a Latin `locl` rule on the
 preceding base class. Unlisted classes keep the original glyph. This
 path requires a static font with GPOS, no matching anchor on the result,
-zero advance before and after substitution and no intervening ligature.
+zero advance before and after substitution.
 With adjacent controls, only the final letter immediately after the pair
 can carry a mark. A mapped composition must stay intact or split back
 into exactly the original base and zero-advance mark. The field can
@@ -192,8 +192,16 @@ use an intact composition outside the plain repertoire
 checks ligatures against the surviving glyph: `f` followed by `í` across
 transparent controls need not join as `fi`. In a variable font this
 requires an intact accent that no Latin composition lookup can split.
-Uncomposed attachments cannot join a preceding letter across the controls, as in
-FreeSerif's `fj` ligature. Variable fonts need a fixed set of substitution
+An uncomposed mark normally prevents a join across controls. A final `j`
+with a dot below can join as `fj` or `ffj` after two transparent controls
+when a static font supplies both ligatures and neither anchors the dot.
+The zero-advance dot stays at the pen after the ligature, as in FreeSerif.
+An overline after `i` can use the same pen when both `fi` and `ffi`
+keep its default width without an anchor. If the font lacks the overline,
+the missing glyph advances the pen without adding a stop. The font can
+prefer `ff` to `ffi`, leaving the mark on a separate `i` cell. A triple
+without its corresponding pair cannot use this replay.
+Variable fonts need a fixed set of substitution
 and positioning lookups. A mapped mark must be Latin. A missing Hebrew
 point uses the missing glyph's advance without adding a caret stop.
 The guest rounds the difference between varied anchors once.

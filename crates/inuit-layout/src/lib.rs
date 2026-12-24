@@ -635,18 +635,21 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
     let mut glyphs = laid.glyphs.iter().peekable();
     let mut triple = inuit_text::triple_at(face, node.text);
     let mut ligature = inuit_text::latin_ligatures(face);
+    let marked = node.text.strip_suffix("j\u{323}").or_else(|| node.text.strip_suffix("i\u{305}"))
+        .filter(|s| s.chars().rev().take_while(|&c| rtl::transparent(c)).count() == 2).map(str::len);
     let mut joined = |at: usize| {
         if !replay { return None; }
         let mut tail = node.text.get(at..)?.char_indices().filter(|&(_, c)| !rtl::transparent(c));
         let (_, first) = tail.next()?;
         let (second_at, second) = tail.next()?;
-        if composed(at + second_at).is_some() { return None; }
+        if composed(at + second_at).is_some() || (second == 'j' && marked != Some(at + second_at)) { return None; }
         let third = if second == 'f' {
-            tail.next().filter(|&(offset, c)| matches!(c, 'i' | 'l') && composed(at + offset).is_none())
+            tail.next().filter(|&(offset, c)| marked == Some(at + offset)
+                || (matches!(c, 'i' | 'l') && composed(at + offset).is_none()))
         } else { None };
         let (id, len) = ligature(first, second, third.map(|(_, c)| c))?;
         let last = if len == 3 { third?.0 } else { second_at };
-        Some((at + last + 1, id))
+        Some((if marked == Some(at + last) { node.text.len() } else { at + last + 1 }, id))
     };
     let mut left = 0.;
     let rtl = mixed && inuit_text::starts_right(node.text);
@@ -725,7 +728,9 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
             let mut step = face.advance(glyph) * if ch == '\t' { 4. } else { 1. } * px;
             // With glyph classes a missing mark advances the cluster, but
             // does not create another insertion point.
-            if glyph_end > first + 1 && laid.glyphs[first + 1].glyph == 0 {
+            if (glyph_end > first + 1 && laid.glyphs[first + 1].glyph == 0)
+                || (across.is_some() && end == node.text.len() && marked.is_some()
+                    && node.text.ends_with('\u{305}') && face.glyph('\u{305}') == 0) {
                 step += face.advance(0) * px;
             }
             if chars.peek().is_some() {
@@ -769,6 +774,7 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
         if across.is_some() {
             let mut from = start;
             for (offset, c) in node.text[start..end].char_indices().skip(1) {
+                if rtl::field_mark(c) { continue; }
                 if matches!(c, '\u{200c}' | '\u{200d}') && !inuit_core::edit::is_grapheme_boundary(node.text, start + offset) { continue; }
                 cells.push(scratch, Cell { start: from, end: start + offset, ..cell })?;
                 from = start + offset;
