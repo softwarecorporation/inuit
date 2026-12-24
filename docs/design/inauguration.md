@@ -1943,6 +1943,18 @@ the library is absent or `Way::Rust` is selected. The linked test and guest
 kind 26 share [the same cases](../../crates/inuit-scene/tests/common/viewport.rs),
 including the bits of both intersections. A miss leaves the output untouched.
 
+### Multiline fields compare pens on the nearest rows
+
+[Field hit testing](../../crates/inuit-layout/src/lib.rs) includes the final
+insertion point, even on an empty row after a newline. When the outer cell
+tops differ, `inuit-scene-field-rows` in [viewport.in](../../inaug/scene/viewport.in)
+compares the target with that final row and each run of identical tops. It
+returns two indices into the existing cells, covering every tied nearest row.
+The final comparison still checks row distance before horizontal distance
+and byte offset, since a farther row can sit between two equally close rows.
+Without the library, or when the outer tops match, it compares all cells.
+Mixed-direction single lines keep their separate visual stops.
+
 ### Inline links share one visual cell search
 
 The [host and guest](../../crates/inuit-scene/src/transform.rs) map a tap

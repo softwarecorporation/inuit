@@ -512,18 +512,30 @@ pub fn field_position(text: &str, cells: &[Cell], line: f32, byte: usize) -> (f3
 
 /// Pick a row first, then the nearest insertion point on that row.
 pub fn field_hit(text: &str, cells: &[Cell], line: f32, x: f32, top: f32) -> usize {
+    // Absolute distances have a clear sign bit, so their bits sort in the
+    // same order as total_cmp. Break a distance tie by logical byte offset.
+    let column = |pen: f32, byte| ((pen - x).abs().to_bits(), byte);
     if mixed_line(text, cells) {
-        return rtl::stops(cells).map(|(c, pen)| (c.start, pen)).chain([(text.len(), rtl::end_pen(cells))])
-            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()).then_with(|| a.0.cmp(&b.0)))
-            .map_or(0, |p| p.0);
+        let mut best = column(rtl::end_pen(cells), text.len());
+        for (cell, pen) in rtl::stops(cells) {
+            best = best.min(column(pen, cell.start));
+        }
+        return best.1;
     }
     let (end, bottom) = field_position(text, cells, line, text.len());
-    cells.iter().map(|c| (c.start, if c.level % 2 == 0 { c.left } else { c.right }, c.top))
-        .chain([(text.len(), end, bottom)])
-        .min_by(|a, b| (a.2 - top).abs().total_cmp(&(b.2 - top).abs())
-            .then_with(|| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
-            .then_with(|| a.0.cmp(&b.0)))
-        .map_or(0, |p| inuit_core::edit::grapheme_boundary(text, p.0))
+    // Equal outer rows are a hint to skip narrowing, not an ordering guarantee.
+    let cells = if cells.first().zip(cells.last()).is_some_and(|(a, b)| a.top != b.top)
+        && let Some(native) = inuit_inaug::viewport() {
+        native.field_rows(cells, top, bottom)
+    } else { cells };
+    let row = |y: f32| (y - top).abs().to_bits();
+    let mut best = (row(bottom), column(end, text.len()));
+    for cell in cells {
+        let pen = if cell.level % 2 == 0 { cell.left } else { cell.right };
+        best = best.min((row(cell.top), column(pen, cell.start)));
+    }
+    let (_, (_, byte)) = best;
+    inuit_core::edit::grapheme_boundary(text, byte)
 }
 
 /// What a node does that a person may not expect.

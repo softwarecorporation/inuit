@@ -3,6 +3,33 @@ import "./edge.in";
 struct ClipPoint { f32 x; f32 y }
 struct ClipBox { f32 x; f32 y; f32 width; f32 height }
 
+// Keep every row tied for the nearest insertion point. The rows need not
+// be sorted. The caller compares pen distances within the returned span.
+fn inuit-scene-field-rows(tops: Int, count: Int, stride: Int, target: Int, terminal: Int, span: Int) -> void {
+  let y = f32_from_bits(target);
+  let nearest = (f32_from_bits(terminal) - y).to_bits() & 0x7fffffff;
+  let first = count;
+  let last = count;
+  let index = 0;
+  while index < count {
+    let start = index;
+    let top = load32(tops + index * stride);
+    index = index + 1;
+    while index < count {
+      if load32(tops + index * stride) != top { break; }
+      index = index + 1;
+    }
+    let distance = (f32_from_bits(top) - y).to_bits() & 0x7fffffff;
+    if distance <= nearest {
+      if distance < nearest || first == count { first = start; }
+      last = index;
+      nearest = distance;
+    }
+  }
+  span[0] = first;
+  span[1] = last;
+}
+
 // Walk in visual order. Translate the edges, not the pointer: at fractional
 // origins subtraction can move a shared edge into the preceding link.
 fn inuit-scene-cell-at(edges: Int, count: Int, stride: Int, query: Int) -> Int {

@@ -18,6 +18,7 @@ pub struct Cell {
 }
 
 pub struct Viewport {
+    field_rows: unsafe extern "C" fn(*const u8, usize, usize, usize, usize, *mut usize),
     cell_at: unsafe extern "C" fn(*const u8, usize, usize, *const f32) -> usize,
     scroll_interior:
         unsafe extern "C" fn(*const f32, *const f32, isize, isize, *mut isize) -> usize,
@@ -31,6 +32,8 @@ pub struct Viewport {
 #[cfg(inauguration_viewport)]
 pub fn viewport() -> Option<&'static Viewport> {
     unsafe extern "C" {
+        #[link_name = "inuit-scene-field-rows"]
+        fn field_rows(tops: *const u8, count: usize, stride: usize, target: usize, terminal: usize, span: *mut usize);
         #[link_name = "inuit-scene-cell-at"]
         fn cell_at(edges: *const u8, count: usize, stride: usize, query: *const f32) -> usize;
         #[link_name = "inuit-scene-scroll-interior"]
@@ -64,6 +67,7 @@ pub fn viewport() -> Option<&'static Viewport> {
         ) -> usize;
     }
     static VIEWPORT: Viewport = Viewport {
+        field_rows,
         cell_at,
         scroll_interior,
         clip_row,
@@ -85,6 +89,16 @@ fn bits(value: f32) -> usize {
 }
 
 impl Viewport {
+    /// Span covering all rows tied for the nearest insertion point.
+    pub fn field_rows<'a>(&self, cells: &'a [Cell], top: f32, terminal: f32) -> &'a [Cell] {
+        let tops = cells.as_ptr().cast::<u8>().wrapping_add(core::mem::offset_of!(Cell, top));
+        let mut span = [0; 2];
+        // SAFETY: each repr(C) cell lends one f32 at top. The two returned
+        // indices occupy separate native words, even for an empty slice.
+        unsafe { (self.field_rows)(tops, cells.len(), size_of::<Cell>(), bits(top), bits(terminal), span.as_mut_ptr()) };
+        cells.get(span[0]..span[1]).unwrap_or(cells)
+    }
+
     /// First visual cell containing the point, including left and top edges only.
     pub fn cell_at(&self, cells: &[Cell], (ox, oy): (f32, f32), [x, y]: [f32; 2]) -> Option<usize> {
         let query = [ox, oy, x, y];
