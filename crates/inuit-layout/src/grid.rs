@@ -262,6 +262,23 @@ impl Track {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Tables<'a> {
+    areas: &'a mut [Area],
+    cols: &'a mut [Track],
+    rows: &'a mut [Track],
+}
+
+fn table<'s, 'a, T: Copy>(storage: &'s mut &'a mut [T], len: usize, initial: T, scratch: &mut Scratch<'a>) -> Result<&'s mut [T], Full> {
+    if storage.len() < len {
+        *storage = scratch.filled(len, initial)?;
+        return Ok(storage);
+    }
+    let (items, _) = storage.split_at_mut(len);
+    items.fill(initial);
+    Ok(items)
+}
+
 struct Tracks<'a> {
     items: &'a mut [Track],
     start: i32,
@@ -269,8 +286,7 @@ struct Tracks<'a> {
 }
 
 impl<'a> Tracks<'a> {
-    fn new(t: Template<'_>, bounds: Lines, gap: f32, scale: f32, scratch: &mut Scratch<'a>) -> Result<Self, Full> {
-        let items = scratch.filled(bounds.span as usize, Track::AUTO)?;
+    fn new(t: Template<'_>, bounds: Lines, gap: f32, scale: f32, items: &'a mut [Track]) -> Self {
         let explicit = items.iter_mut().skip((-bounds.start) as usize).take(t.count as usize);
         if let Some(list) = t.list {
             for (item, token) in explicit.zip(list.split('_')) {
@@ -281,11 +297,11 @@ impl<'a> Tracks<'a> {
                 item.weight = 1.;
             }
         }
-        Ok(Self {
+        Self {
             items,
             start: bounds.start,
             gap,
-        })
+        }
     }
 
     fn range(&self, lines: Lines) -> core::ops::Range<usize> {
@@ -416,15 +432,20 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             style.max_height = style.min_height;
             fixed.1 = Some((style.min_height - pad.vertical()).max(0.));
         }
-        let areas = scratch.filled(node.children().len(), Area::default())?;
+        // Nested grids need separate tables while these are live. Return them only
+        // after the last child, without rewinding cached text in the same arena.
+        let mut tables = core::mem::take(&mut self.grid_tables);
+        let areas = table(&mut tables.areas, node.children().len(), Area::default(), scratch)?;
         for (i, a) in node.children().zip(areas.iter_mut()) {
             let Some(child) = self.node(i) else { continue };
             a.col = Lines::read(child, "col-", template.0.count);
             a.row = Lines::read(child, "row-", template.1.count);
         }
         let bounds = place(areas, template.0.count, template.1.count)?;
-        let mut cols = Tracks::new(template.0, bounds.col, gap.0, self.screen.scale, scratch)?;
-        let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, scratch)?;
+        let columns = table(&mut tables.cols, bounds.col.span as usize, Track::AUTO, scratch)?;
+        let rows = table(&mut tables.rows, bounds.row.span as usize, Track::AUTO, scratch)?;
+        let mut cols = Tracks::new(template.0, bounds.col, gap.0, self.screen.scale, columns);
+        let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, rows);
         let cells = node.children().zip(areas.iter());
         if fixed.0.is_none() || cols.items.iter().any(|t| t.weight < 0.) {
             for (i, a) in cells
@@ -466,6 +487,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         );
         let size = (rect.w, rect.h);
         if self.measuring {
+            self.grid_tables = tables;
             return Ok(size);
         }
         if !node.style.clip && (w + pad.horizontal() > size.0 + 0.5 || h + pad.vertical() > size.1 + 0.5) {
@@ -503,6 +525,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 scratch,
             )?;
         }
+        self.grid_tables = tables;
         Ok(size)
     }
 }

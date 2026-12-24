@@ -846,10 +846,13 @@ plus alignment and the usual child measurements. It checks occupied ranges
 instead of allocating a row-by-column bitmap. Definite cells reserve space
 first, then cells tied to rows, then a forward cursor fills holes ahead of
 it in row order. Extra tracks size to content. Layout resolves columns before
-measuring wrapped text for row heights. All tables live in the caller's
-`Scratch` until reset. A short buffer returns `Full { needed }`.
+measuring wrapped text for row heights. Within a layout pass, the next grid
+can reuse the last completed grid's area, column and row tables. Each table
+grows only when too short. Nested grids borrow separate tables while their
+parent still uses its own. No probe rewinds the caller's `Scratch`, which
+also holds cached glyphs. A short buffer returns `Full { needed }`.
 
-For [200 cells in 12 columns](../../crates/inuit/tests/grid.rs) at 600 × 400, the tables cost 3,432 bytes per pass. The freestanding x86_64 release payload under Rosetta used 479,528 scratch bytes for the whole uncached `inuit_export_scene` call and took 527 µs (median of five 301-call medians, range 501–557 µs, all 200 rectangles checked each time).
+For [200 cells in 12 columns](../../crates/inuit/tests/grid.rs) at 600 × 400, measurement and placement share 3,432 bytes of tables. Before reuse, the freestanding x86_64 release payload under Rosetta used 479,528 scratch bytes for the whole uncached `inuit_export_scene` call and took 527 µs (median of five 301-call medians, range 501–557 µs, all 200 rectangles checked each time).
 
 ## One interface over Metal, Vulkan and the processor
 

@@ -756,7 +756,8 @@ fn layout_from<'a>(
     // layout on every container would exhaust the arena on long lists.
     let texts = scratch.init_with(count, |_| None)?;
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
-    let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, flex: &mut [], warnings: &mut warnings, text, measuring: false, memo, previous, borrowed };
+    let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, flex: &mut [], grid_tables: grid::Tables::default(),
+        warnings: &mut warnings, text, measuring: false, memo, previous, borrowed };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
     let paint_indices = if tree_order(screen.nodes) {
@@ -941,6 +942,7 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     texts: &'p mut [Option<&'a mut [Option<(f32, TextLayout<'a>)>]>],
     /// A distribution finishes before placement recurses, so all stacks can share these triples.
     flex: &'a mut [[usize; 3]],
+    grid_tables: grid::Tables<'a>,
     memo: &'p mut [Memo],
     previous: &'p [LayoutNode<'p>],
     borrowed: &'p [LayoutNode<'a>],

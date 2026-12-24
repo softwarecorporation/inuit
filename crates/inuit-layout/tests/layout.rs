@@ -305,6 +305,26 @@ fn grid_measures_content_rows_at_the_final_column_width() {
 }
 
 #[test]
+fn repeated_grid_probes_need_only_one_column_table() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let measure = |cols: usize, capacity: usize| {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column",
+            "children":[{{"kind":"stack","axis":"column","style":{{"classes":["grid","grid-cols-{cols}"]}},
+            "children":[{{"kind":"spacer","style":{{"height":4}}}}]}}]}}]}}"#);
+        let mut input = [0; 16384];
+        let screen = read_view_ir(ir.as_bytes(), None, 1., &mut Scratch::new(&mut input)).unwrap();
+        let mut memory = vec![0; capacity];
+        let mut scratch = Scratch::new(&mut memory);
+        let laid = layout(&screen, 4096., 100., &mut SingleFace(&face), &mut scratch)?;
+        assert_eq!(laid.nodes[3].rect.w, 4096. / cols as f32);
+        Ok::<_, inuit_core::scratch::Full>(scratch.used())
+    };
+    let budget = measure(8, 65536).unwrap() + (2048 - 8) * 8;
+    assert_eq!(measure(2048, budget - 1).unwrap_err().needed, budget);
+    assert_eq!(measure(2048, budget).unwrap(), budget);
+}
+
+#[test]
 fn grid_reports_the_track_loan_instead_of_truncating_the_template() {
     let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column",
         "style":{"classes":["grid","grid-cols-65535"]},"children":[{"kind":"spacer"}]}]}"#;
