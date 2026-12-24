@@ -72,6 +72,17 @@ fn cell_at_matches_translated_half_open_visual_cells() {
     }
     assert_eq!(native.cell_at(&[], origin, [0., 0.]), None);
 
+    // A marker and the preceding ink can differ by one representable step.
+    let bottom = 7. * 24.1_f32;
+    let row = [
+        cell(0, [0., 5., 144., bottom]),
+        cell(1, [0., 5., 140., bottom]),
+        cell(2, [0., 5., 144., bottom.next_up()]),
+        cell(3, [0., 5., 144., bottom]),
+    ];
+    assert_eq!(native.cell_at(&row, (0., 0.), [2., bottom]), Some(2));
+    assert_eq!(native.cell_at(&row, (0., 0.), [2., bottom.next_up()]), None);
+
     let fractional = [cell(90, [0.1, 0.2, 0.1, 0.2])];
     // Subtracting 0.3 rounds below both edges, on either axis.
     for (point, expected) in [

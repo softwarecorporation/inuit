@@ -15,8 +15,16 @@ fn inuit-scene-cell-at(edges: Int, count: Int, stride: Int, query: Int) -> Int {
     let cell = edges + index * stride;
     if x < ox + f32_from_bits(load32(cell + 4)) {
       if ox + f32_from_bits(load32(cell)) <= x {
-        if oy + f32_from_bits(load32(cell + 8)) <= y && y < oy + f32_from_bits(load32(cell + 12)) {
-          return index;
+        let bottom = load32(cell + 12);
+        if y < oy + f32_from_bits(bottom) {
+          if oy + f32_from_bits(load32(cell + 8)) <= y { return index; }
+        } else {
+          // Skip only identical missed bottoms. A clamp marker can round
+          // differently from its row, and later rows can overlap it.
+          while index + 1 < count {
+            if load32(edges + (index + 1) * stride + 12) != bottom { break; }
+            index = index + 1;
+          }
         }
       }
     }

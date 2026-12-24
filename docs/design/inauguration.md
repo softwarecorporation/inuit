@@ -1951,6 +1951,10 @@ into the text's coordinate system. When linked, `inuit-scene-cell-at` in
 visual order and returns the first match, or the cell count for a miss.
 It adds the text origin to both edges before comparing. Subtracting it from
 the pointer can round a tap on a shared edge into the preceding link.
+When a tap falls at or below a cell's bottom, the search skips adjacent
+cells with the same bottom bits. It resumes at the first different bottom,
+even within a row: the clamp marker uses total height, which can round
+differently from adding the row heights. The search requires no sorted edges.
 
 The [binding](../../crates/inuit-inaug/src/viewport.rs) borrows the first
 cell's left edge and the stride of the existing `inuit_text::Cell` array.
