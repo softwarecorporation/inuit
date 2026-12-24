@@ -125,7 +125,7 @@ Joined emoji, skin tones and pairs of regional indicators share
 [one caret interval per grapheme](../../crates/inuit-layout/tests/audit_space_wrap.rs).
 In plain ASCII text interrupted only by runs of two or more joiners, letters
 kern across the blank slots. When the pair wraps, the joiners stay with the
-first letter at its restored pen. Potential ligatures and kerned pairs with
+first letter at its restored pen. Font ligatures and kerned pairs with
 nonletters still exclude the run.
 
 In otherwise ASCII text, each [zero-width space](../../crates/inuit-text/src/tests.rs)
@@ -138,8 +138,10 @@ tracking again. Inauguration tests whether the next letter fits alone or
 with its neighbour. With zero or negative tracking a shorter run cannot
 bring the letter closer. The breaker copies only full rows before the line
 limit and leaves the final row for ordinary wrapping. It needs no
-extra scratch. Kerned nonletter pairs across multiple gaps and potential
-ligatures (`ff`, `fi`, `fj`, `fl`, `tt`) still need the host's cluster boundaries.
+extra scratch. Kerned nonletter pairs across multiple gaps and ligatures
+still need the host's cluster boundaries. The guest checks the face before
+excluding a pair: Geist Mono leaves `fi` separate, while Instrument Sans
+can form `ffi` even though it has no `ff` ligature.
 
 For fields and focused links, `plain_cells` counts Unicode scalars rather
 than UTF-8 bytes. Without a line limit it borrows the output buffer for

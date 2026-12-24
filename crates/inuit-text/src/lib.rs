@@ -1446,12 +1446,13 @@ pub fn accent_cells(text: &str, glyphs: usize) -> bool {
 // A ligature needs the host's cluster boundaries instead.
 fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
     let joiner = control == '\u{200d}';
+    let mut ligature = latin_ligatures(face);
     while let Some((before, rest)) = text.split_once(control) {
         let repeated = rest.starts_with(control);
         if !before.is_ascii() || joiner && !repeated { return false; }
         text = rest.trim_start_matches(control);
         if let (Some(&a), Some(&b)) = (before.as_bytes().last(), text.as_bytes().first())
-            && (matches!((a, b), (b'f', b'f' | b'i' | b'j' | b'l') | (b't', b't'))
+            && (ligature(a as char, b as char, text.as_bytes().get(1).copied().map(char::from)).is_some()
                 || repeated && !(a.is_ascii_alphabetic() && b.is_ascii_alphabetic())
                     && face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
             return false;

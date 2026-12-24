@@ -135,6 +135,19 @@ fn repeated_joiners_keep_one_stop_without_advancing_the_pen() {
 }
 
 #[test]
+fn a_gap_between_unligated_letters_keeps_its_stop_without_forcing_a_wrap() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., ..Style::plain_text(1.) };
+    for text in ["f\u{200b}i", "t\u{200b}t"] {
+        let mut bytes = [0; 8192];
+        let cells = plain_cells(&face, text, &style, 24., &mut Scratch::new(&mut bytes)).unwrap();
+        let [_, gap, last] = cells else { panic!("{cells:?}") };
+        assert_eq!((gap.start, gap.end, gap.left, gap.right), (1, 4, 12., 12.));
+        assert_eq!((last.left, last.right, last.top), (12., 24., 0.));
+    }
+}
+
+#[test]
 fn adjacent_zero_width_spaces_keep_individual_stops_and_tracking() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     for spacing in [-2., 0., 2.] {
