@@ -945,7 +945,7 @@ impl<'a> TextLayout<'a> {
 const FITS: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum BreakAfter { #[default] Normal, Soft, InsideCluster, KernedMark }
+enum BreakAfter { #[default] Normal, Soft, InsideCluster, KernedMark, KernedZeroWidthSpace }
 
 /// One character after shaping.
 #[derive(Clone, Copy, Debug, Default)]
@@ -1473,6 +1473,8 @@ fn plain_run<'a>(
     let mut previous = (0, false);
     let mut latin_base = None;
     let mut last_pair = None;
+    let mut isolated_gap = None;
+    let mut across_gap = false;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
         if boundary {
             while runs.next_if(|s| s.end <= start).is_some() { join = false; }
@@ -1500,7 +1502,13 @@ fn plain_run<'a>(
         let control = ch.is_control() && !newline && !space;
         // Keep blank slots for internal joiners and emoji presentation selectors.
         let joiner = (ch == '\u{200d}' && !boundary) || ch == '\u{fe0f}';
-        let mut glyph = if newline || control { 0 } else if space || joiner { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
+        // A ligature across a gap needs cluster replay, not an extra stop.
+        let gap = ch == '\u{200b}' && spans.is_empty()
+            && *isolated_gap.get_or_insert_with(|| text[..start].is_ascii() && text[end..].is_ascii())
+            && !matches!((text.as_bytes()[..start].last(), text.as_bytes().get(end)),
+                (Some(b'f'), Some(b'f' | b'i' | b'j' | b'l')) | (Some(b't'), Some(b't')));
+        let blank = joiner || gap;
+        let mut glyph = if newline || control { 0 } else if space || blank { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
         if matches!(ch, 'i' | 'j') && glyph != 0
             && let Some(accent @ '\u{300}'..='\u{36f}') = text[end..].chars().next()
             && let next = face.glyph(accent) && next != 0
@@ -1544,7 +1552,7 @@ fn plain_run<'a>(
         static MARKS: &[u32] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
         let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1
             && (spans.is_empty() || !source.face.tables().gdef.is_some_and(|g| g.has_glyph_classes()));
-        let advance = if newline || control || missing_mark || joiner
+        let advance = if newline || control || missing_mark || blank
             || (matches!(ch, '\u{300}'..='\u{36f}') && glyph != 0 && source.is_mark(glyph)) {
             0.0
         } else {
@@ -1562,7 +1570,7 @@ fn plain_run<'a>(
             previous = current;
         }
         // The host shapes a tab as its own control run, not as a kerned space.
-        if join && !tab && !joiner && let Some(before) = shaped.as_mut_slice().last_mut()
+        if join && !tab && !blank && let Some(before) = shaped.as_mut_slice().last_mut()
             && before.fallback == fallback && before.glyph != 0 && glyph != 0
         {
             let kerning = if let Some(font) = reader.as_deref() {
@@ -1588,7 +1596,17 @@ fn plain_run<'a>(
                 }
             }
         }
-        join = !tab && !joiner;
+        if across_gap && ch.is_ascii_alphabetic() && fallback == 0
+            && let [.., base, space] = shaped.as_mut_slice()
+            && base.fallback == 0 && base.after == BreakAfter::Normal {
+            let adjustment = face.kerning(base.glyph, glyph);
+            if adjustment != 0. {
+                base.advance += adjustment * px;
+                space.after = BreakAfter::KernedZeroWidthSpace;
+            }
+        }
+        across_gap = gap && text.as_bytes()[..start].last().is_some_and(u8::is_ascii_alphabetic);
+        join = !tab && !blank;
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let after = if !boundary { BreakAfter::InsideCluster }
@@ -1783,7 +1801,10 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
 
 fn unkerned(face: &Face<'_>, px: f32, last: &Shaped, i: usize, sizes: &[f32], advances: &[f32]) -> f32 {
     advances.get(i).copied().unwrap_or_else(|| {
-        if last.advance == 0. { 0. } else { face.advance(last.glyph) * sizes.get(i).copied().unwrap_or(px) }
+        // At an unsafe break the host checks the blank's nominal width
+        // before reshaping the row without the pair adjustment.
+        if last.advance == 0. && last.after != BreakAfter::KernedZeroWidthSpace { 0. }
+        else { face.advance(last.glyph) * sizes.get(i).copied().unwrap_or(px) }
     })
 }
 
@@ -1941,6 +1962,10 @@ struct Broken {
 // After a break the host reshapes the last cluster without its neighbour.
 // A mark without an anchor sits at the base's restored pen.
 fn restore_mark_pen(row: &mut [Shaped], start: usize, line_end: &mut dyn FnMut(usize, &Shaped) -> f32) -> Option<f32> {
+    if let [prefix @ .., base, space] = row && space.after == BreakAfter::KernedZeroWidthSpace {
+        space.x = base.x + line_end(start + prefix.len(), base) + base.spacing;
+        return Some(space.x);
+    }
     if row.last()?.after != BreakAfter::KernedMark { return None; }
     let mut at = row.len() - 1;
     while at > 0 && row[at - 1].after == BreakAfter::InsideCluster { at -= 1; }
@@ -2047,6 +2072,10 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
             }
             // Replay from the new origin: even on an empty row the moved
             // word and the letter that triggered the break may not fit.
+            if shaped.as_slice().get(index).is_some_and(|gap| gap.after == BreakAfter::KernedZeroWidthSpace) {
+                let base = &mut shaped.as_mut_slice()[index - 1];
+                base.advance = line_end(index - 1, base);
+            }
             if let Some(edge) = restore_mark_pen(&mut shaped.as_mut_slice()[line_start..index], line_start, line_end) {
                 ink = edge;
             }

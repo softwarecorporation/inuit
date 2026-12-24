@@ -123,14 +123,20 @@ the emoji presentation selector keep blank glyph slots without adding width.
 A following accent [cannot attach across a blank slot](../../crates/inuit-text/src/tests.rs).
 Joined emoji, including skin tones, share [one caret interval](../../crates/inuit-layout/tests/audit_space_wrap.rs).
 
+In otherwise ASCII text, one [zero-width space](../../crates/inuit-text/src/tests.rs)
+keeps a blank glyph slot and a separate caret stop. It adds only letter
+spacing. Letters kern across it and recover their own advances when the pair
+wraps. Potential ligatures (`ff`, `fi`, `fj`, `fl`, `tt`) still need the
+host's cluster boundaries and do not use this path.
+
 For fields and focused links, `plain_cells` counts Unicode scalars rather
 than UTF-8 bytes. Without a line limit it borrows the output buffer for
 shaping, saves two pen positions and a line number per scalar, then writes
 the cells over the temporary shapes. With a line limit it allocates cells
 only for visible text. The last field stop includes the spacing before an
-ellipsis, but the ellipsis has no stop of its own. When the final row has no visible letters, the last
-cell on the preceding row keeps its own advance, without kerning against
-the hidden text. The [scratch test](../../crates/inuit-text/src/tests.rs)
+ellipsis, but the ellipsis has no stop of its own. When the final row has no
+visible letters, the last cell on the preceding row keeps its own advance,
+without kerning against the hidden text. The [scratch test](../../crates/inuit-text/src/tests.rs)
 compares both paths when the limit hides nothing and checks a one-line budget.
 
 In a [single-line field](../../crates/inuit-abi/tests/field.rs#L47), a Latin

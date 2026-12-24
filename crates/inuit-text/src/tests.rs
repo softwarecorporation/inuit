@@ -122,6 +122,30 @@ fn plain_directional_controls_preserve_tracking_and_ink_indices() {
 }
 
 #[test]
+fn zero_width_space_keeps_a_stop_and_tracking_without_missing_ink() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let text = "a\u{200b}b";
+    assert_eq!(face.glyph('\u{200b}'), 0);
+    let a = face.glyph('a');
+    let kern = face.kerning(a, face.glyph('b')) * 20.;
+    assert!(kern < 0.);
+    for spacing in [-2., 0., 2.] {
+        let style = Style { font_size: 20., letter_spacing: spacing, ..Style::plain_text(1.) };
+        let mut bytes = [0; 8192];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let laid = SingleFace(&face).measure_styled(text, &style, 120., scratch).unwrap();
+        assert_eq!(laid.glyphs[1].glyph, face.glyph(' '));
+        let cells = plain_cells(&face, text, &style, 120., scratch).unwrap();
+        let left = face.advance(a) * 20. + kern + spacing;
+        assert_eq!((cells[1].start, cells[1].end), (1, 4));
+        assert_eq!((cells[1].left, cells[1].right, cells[2].left), (left, left + spacing, left + spacing));
+        let wrapped = plain_cells(&face, text, &style, 15., scratch).unwrap();
+        assert_eq!(wrapped[1].top, if spacing < 0. { 0. } else { wrapped[0].bottom });
+        assert_eq!(wrapped[0].right, face.advance(a) * 20. + spacing.min(0.));
+    }
+}
+
+#[test]
 fn plain_directional_controls_follow_line_breaks_without_moving_marks() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     let style = Style { font_size: 20., line_height: Some(24.), ..Style::plain_text(1.) };
