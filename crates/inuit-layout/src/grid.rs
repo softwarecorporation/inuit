@@ -333,6 +333,12 @@ impl<'a> Tracks<'a> {
         (lines.start - self.start) as usize..(lines.end() - self.start) as usize
     }
 
+    // Pixel tracks cannot grow. Check the actual tracks, including implicit autos,
+    // once per axis and still measure children for their cached text and scratch.
+    fn can_grow(&self) -> bool {
+        self.items.iter().any(|t| t.weight != 0.)
+    }
+
     fn contribute(&mut self, lines: Lines, size: f32) {
         let range = self.range(lines);
         let Some(items) = self.items.get_mut(range) else { return };
@@ -473,6 +479,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, rows);
         let cells = node.children().zip(areas.iter());
         if fixed.0.is_none() || cols.items.iter().any(|t| t.weight < 0.) {
+            let can_grow = fixed.0.is_some() || cols.can_grow();
             for (i, a) in cells
                 .clone()
                 .filter(|(_, a)| a.col.span == 1)
@@ -483,7 +490,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     Size::Points(n) => clamp(n, child.style.min_width, child.style.max_width),
                     _ => self.measure(i, Constraint::Content, Constraint::Content, scratch)?.0,
                 };
-                cols.contribute(a.col, width + child.style.margin.horizontal());
+                if can_grow {
+                    cols.contribute(a.col, width + child.style.margin.horizontal());
+                }
             }
         }
         let w = cols.resolve(fixed.0, limit.0, style.min_width - pad.horizontal(), true);
@@ -492,6 +501,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             Self::offer(child.style.width, true, room, room, child.style.margin.horizontal())
         };
         if fixed.1.is_none() || rows.items.iter().any(|t| t.weight < 0.) {
+            let can_grow = fixed.1.is_some() || rows.can_grow();
             for (i, a) in cells
                 .clone()
                 .filter(|(_, a)| a.row.span == 1)
@@ -502,7 +512,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     Size::Points(n) => clamp(n, child.style.min_height, child.style.max_height),
                     _ => self.measure(i, width(child, a), Constraint::Content, scratch)?.1,
                 };
-                rows.contribute(a.row, height + child.style.margin.vertical());
+                if can_grow {
+                    rows.contribute(a.row, height + child.style.margin.vertical());
+                }
             }
         }
         let h = rows.resolve(fixed.1, limit.1, style.min_height - pad.vertical(), false);

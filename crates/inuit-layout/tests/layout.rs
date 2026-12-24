@@ -280,6 +280,21 @@ fn grid_normalizes_reversed_equal_and_end_anchored_lines() {
 }
 
 #[test]
+fn pixel_templates_still_size_implicit_tracks_from_spanning_children() {
+    for (tracks, expected) in [("20px_5px", (25., 25.)), ("20px", (37., 29.)), ("20px_auto", (37., 29.))] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column","style":{{"classes":["grid","grid-cols-1"]}},
+            "children":[{{"kind":"stack","axis":"column","style":{{"width":-2,"height":-2,
+                "classes":["grid","grid-cols-[{tracks}]","grid-rows-[{tracks}]"]}},
+                "children":[{{"kind":"spacer","style":{{"width":37,"height":29,"classes":["col-span-2","row-span-2"]}}}}]}}]}}]}}"#);
+        let (_, layout) = laid(&ir, "{}", 120., 100.);
+        let grid = layout.nodes[2].rect;
+        let child = layout.nodes[3].rect;
+        assert_eq!((grid.w, grid.h), expected, "{tracks}");
+        assert_eq!((child.w, child.h), (37., 29.));
+    }
+}
+
+#[test]
 fn intrinsic_grid_distributes_its_minimum_inside_padding() {
     let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"classes":["grid","grid-cols-1"]},
         "children":[{"kind":"stack","axis":"column","style":{"width":-2,"height":-2,"minWidth":112,"minHeight":72,

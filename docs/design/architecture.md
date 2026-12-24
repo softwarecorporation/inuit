@@ -831,6 +831,8 @@ grid's end. A span includes the gaps inside it. In a bracketed list like
 `grid-cols-[80px_auto_2fr_1fr]`, fixed tracks scale once, auto tracks take
 content and the fractions share the remainder. An auto track counts a child's
 fixed size after applying its minimum and maximum, then adds the margins.
+An axis made entirely of pixel tracks still measures children for text layout
+but skips summing each child's span. Implicit tracks count as auto tracks.
 An intrinsic grid distributes its minimum inside borders and padding before
 measuring wrapped text. The same rule applies to rows after measuring text.
 When a grid's minimum exceeds its maximum on an axis, the minimum sets
