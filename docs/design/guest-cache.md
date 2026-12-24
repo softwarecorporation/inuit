@@ -158,6 +158,12 @@ font gives them zero advance. If negative tracking takes the final RTL pen
 past the origin, ink aligns to a line of width zero. Insertion stops keep
 the signed pen positions for typing and selection.
 
+In mixed Hebrew and Latin fields, a tab advances four spaces and breaks
+kerning. Between ASCII letters, a right-to-left mark starts a separate
+directional run. A left-to-right mark or zero-width space keeps its own
+stop without breaking kerning. Joiners stay in the preceding grapheme.
+The guest skips the invisible glyphs without losing their source offsets.
+
 When a mixed word falls back to source order, the host replay uses the
 same [plain glyph positions](../../crates/inuit-text/src/lib.rs) as the guest.
 The layout's cells distinguish shaped text from a plain replay. Enabling

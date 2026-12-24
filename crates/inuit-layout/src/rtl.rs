@@ -5,7 +5,11 @@ use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, 
 use inuit_text::{Cell, Face, Placed, TextLayout};
 
 #[derive(PartialEq, Eq)]
-pub(super) enum FieldRun { Simple, Mixed, Composed, Attached, SingleMark, Unsupported }
+pub(super) enum FieldRun { Simple, Mixed, Composed, Attached, SingleMark, Controls, Unsupported }
+
+pub(super) fn invisible(ch: char) -> bool {
+    matches!(ch, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}')
+}
 
 pub(super) fn field_mark(ch: char) -> bool {
     matches!(ch, '\u{300}'..='\u{36f}' | '\u{591}'..='\u{5bd}' | '\u{5bf}' | '\u{5c1}' | '\u{5c2}'
@@ -19,9 +23,22 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
     let mut composed = false;
     let mut attached = false;
     let mut stacked = false;
-    for ch in text.chars() {
+    let mut controls = false;
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
         match ch {
             ' ' | '0'..='9' => (),
+            '\t' => controls = true,
+            _ if invisible(ch) => {
+                // Within Latin text the surrounding level is known. Leave
+                // embeddings and substitutions across a joiner to shaping.
+                let Some(next) = chars.as_str().as_bytes().first().copied() else { return FieldRun::Unsupported };
+                if !previous.is_ascii_alphabetic() || !next.is_ascii_alphabetic()
+                    || (!matches!(ch, '\u{200f}' | '\u{200c}') && matches!((previous, next), ('f', b'f' | b'i' | b'l') | ('t', b't'))) {
+                    return FieldRun::Unsupported;
+                }
+                controls = true;
+            }
             ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'a'..='z' | 'A'..='Z'
                 | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ' | '\u{fb00}'..='\u{fb06}' => latin_or_separator = true,
             'א'..='ת' => hebrew = true,
@@ -36,6 +53,10 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
             _ => return FieldRun::Unsupported,
         }
         previous = ch;
+    }
+    if controls {
+        return if hebrew && latin_or_separator && !attached && !composed { FieldRun::Controls }
+            else { FieldRun::Unsupported };
     }
     if attached {
         if !hebrew { return FieldRun::Unsupported; }
@@ -160,8 +181,8 @@ pub(super) fn visual_rows(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayou
 
 // Trailing spaces are selectable to the left of an RTL line's origin.
 fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
-    let trailing = node.text.len() - node.text.trim_end_matches(' ').len();
-    -(trailing as f32 * (space + node.style.letter_spacing))
+    -node.text.bytes().rev().take_while(|b| matches!(b, b' ' | b'\t'))
+        .map(|b| space * if b == b'\t' { 4. } else { 1. } + node.style.letter_spacing).sum::<f32>()
 }
 
 pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], space: f32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
@@ -181,11 +202,11 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
     let mut x = if base == 1 { rtl_origin(node, space) } else { 0. };
     // Divide a ligature at its visual origin. Moving already rounded thirds
     // separately can put a midpoint click on the wrong side of a stop.
-    for cluster in cells.chunk_by_mut(|a, b| a.glyph_end == b.glyph_end && text[a.start] != b' ' && text[b.start] != b' ') {
+    for cluster in cells.chunk_by_mut(|a, b| a.glyph_end == b.glyph_end && a.span < a.glyph_end && b.span < b.glyph_end) {
         let c = cluster[0];
         let count = cluster.len();
         let width = c.right;
-        if text[c.start] != b' ' {
+        if c.span < c.glyph_end {
             let source = &laid.glyphs[c.span..c.glyph_end];
             let mut pen = x;
             if c.level == 1 && c.end < text.len() { pen += node.style.letter_spacing; }

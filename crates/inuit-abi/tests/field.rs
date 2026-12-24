@@ -80,6 +80,17 @@ fn mixed_fields_keep_missing_symbols_and_retreating_ink_aligned() {
 }
 
 #[test]
+fn mixed_fields_distinguish_directional_marks_joiners_and_tabs() {
+    let mut cases = Vec::new();
+    for text in ["אa\u{200f}b", "אA\u{200e}V", "אA\u{200b}V", "אa\u{200d}B", "אf\u{200c}i", "אa\tB", "a\u{200f}bא"] {
+        for caret in 0..=text.len() {
+            for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }
+        }
+    }
+    for spacing in [2., -4.] { compare_font(FONT.to_vec(), &cases, spacing, None); }
+}
+
+#[test]
 fn mixed_fields_keep_a_missing_mark_inside_the_latin_cell() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let mut cases = Vec::new();
