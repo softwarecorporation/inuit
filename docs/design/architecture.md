@@ -17,6 +17,17 @@ guest cells also bypass replay. The snapshot never borrows JSON or the last
 frame's arena. See [the cost of replaying styled text](../benchmarks/renderers.md#replaying-styled-text).
 The host caches decoded images by name. A [change of folder](../../crates/inuit/tests/image_href.rs)
 or scale clears that cache before the next layout resolves relative names.
+After a successful layout, the host budgets 4 MiB for file entries, names
+and decoded pixels. It keeps every file in the layout, even when clipped
+or over budget, then keeps earlier pages that fit. A failed measurement
+discards only the files it appended to the cache. Paint resolves
+picture names after this pass, so page numbers belong to one frame only.
+
+Hidden subtrees do not participate in layout. Their files can stay cached
+even across an empty screen, but pressure can evict them. A name that
+returns after eviction reads the file again. A cached name keeps its old
+pixels even if the file changes on disk.
+
 For inline RGBA pictures, the host and guest use the resolved binding address
 for both layout and drawing. In a loop, `row.photo` can name `rows[0].photo`
 and `rows[1].photo` on successive turns. The node's `src` and its inline

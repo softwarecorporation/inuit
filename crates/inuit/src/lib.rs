@@ -415,7 +415,7 @@ pub struct Frame<'a> {
     /// into it. A backend keeps a page it has already given to a graphics
     /// processor while its mark stays the same.
     pub marks: Vec<u64>,
-    /// The pages of the pictures the frame draws.
+    /// Picture page numbers are local to this frame's records.
     pub images: Vec<RgbaPage<'a>>,
 }
 
@@ -1247,6 +1247,7 @@ impl<'f> BorrowedHost<'f> {
         let mut rebound: &[Memo] = &[];
         // Resolve inline pictures and files together in Measurer::image_size.
         let view = Screen { images: &[], ..screen };
+        let saved_pages = measurer.pictures.len();
         let layout = if let Some(cache) = cache {
             cache.prepare(&screen, width, height, reused, measurer.shaped);
             let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
@@ -1254,14 +1255,17 @@ impl<'f> BorrowedHost<'f> {
                 plain_cells: &old.plain_cells,
                 ..old.layout
             }).collect();
-            let layout = inuit_layout::layout_cached_borrowed(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous)?;
+            let layout = inuit_layout::layout_cached_borrowed(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous);
             if reused { rebound = &cache.memo; }
             update = Some((&cache.nodes, &cache.memo, &mut cache.starts, &mut cache.pending));
             layout
         } else {
-            inuit_layout::layout(&view, width * scale, height * scale, &mut measurer, scratch)?
-        };
+            inuit_layout::layout(&view, width * scale, height * scale, &mut measurer, scratch)
+        }.inspect_err(|_| measurer.pictures.truncate(saved_pages))?;
         let input_stops = measurer.input_stops;
+        // Only a successful layout can release old files. Paint resolves image
+        // nodes by name after compaction, even when other runs are replayed.
+        trim_pictures(&mut self.pictures, &screen);
         let runs: Vec<_> = update.as_ref().map_or_else(Vec::new, |(nodes, memo, _, _)| {
             nodes.iter().zip(memo.iter()).map(|(old, memo)| {
                 // Only direct edits prove that an empty run still has the
@@ -1321,6 +1325,32 @@ impl<'f> BorrowedHost<'f> {
         }
         Ok(frame)
     }
+}
+
+fn trim_pictures(files: &mut Vec<(String, inuit_image::Image)>, screen: &Screen<'_>) {
+    const BUDGET: usize = 4 * 1024 * 1024;
+    let bytes = |entry: &(String, inuit_image::Image)| {
+        std::mem::size_of_val(entry) + entry.0.capacity() + entry.1.pixels.capacity()
+    };
+    if files.iter().map(bytes).sum::<usize>() <= BUDGET { return; }
+
+    // Include clipped and reused nodes, not just calls to image_size or visible draws.
+    let mut next = 0;
+    let names = screen.nodes.iter()
+        .filter(move |n| n.kind == Kind::Image && inline_picture(screen.images, &mut next, n.src).is_none())
+        .map(|n| n.src);
+    // A large list still in decode order has no spare pages to evict.
+    if names.clone().eq(files.iter().map(|(name, _)| name.as_str())) { return; }
+    let current: std::collections::HashSet<_> = names.collect();
+    let live = files.iter().filter(|(name, _)| current.contains(name.as_str())).map(bytes).sum();
+    let mut spare = BUDGET.saturating_sub(live);
+    // Keep earlier pages in spare space so a loop just over budget still gets hits.
+    files.retain(|entry| {
+        if current.contains(entry.0.as_str()) { return true; }
+        if bytes(entry) > spare { return false; }
+        spare -= bytes(entry);
+        true
+    });
 }
 
 /// The pictures a frame draws: the pixels the context holds, then the files

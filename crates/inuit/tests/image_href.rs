@@ -64,6 +64,66 @@ fn retained_files_can_repeat_and_change_order() {
 }
 
 #[test]
+fn retained_files_follow_compaction_even_when_clipped() {
+    let root = std::env::temp_dir().join(format!("inuit-pages-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let write = |name: &str, color: &str| {
+        std::fs::write(root.join(name), format!(r#"<svg width="768" height="768"><rect width="768" height="768" fill="{color}"/></svg>"#)).unwrap();
+    };
+    write("a.svg", "red");
+    write("b.svg", "blue");
+    write("c.svg", "green");
+    let mut h = host();
+    h.set_folder(&root);
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"row","children":[
+        {"kind":"image","srcBind":"a","style":{"width":8,"height":8,"flexShrink":0}},
+        {"kind":"image","srcBind":"b","style":{"width":8,"height":8,"marginLeft":4,"flexShrink":0}}
+    ]}]}"#;
+    let ab = br#"{"a":"a.svg","b":"b.svg"}"#;
+    let cb = br#"{"a":"c.svg","b":"b.svg"}"#;
+    let mut live = inuit::ScreenFrames::from_ir(h, ir.to_vec(), ab).unwrap();
+    let mut draw = |data: &[u8], width, pages: &[u32]| {
+        live.handle().set_data(data).unwrap();
+        let mut pixels = Vec::new();
+        live.show(&[], width, 8., 1., &mut |frame| {
+            let actual: Vec<_> = frame.records.iter().filter(|r| r.operation() == inuit_scene::op::IMAGE).map(|r| r.extra).collect();
+            assert_eq!(actual, pages);
+            assert_eq!(frame.images.len(), 2);
+            pixels = software(frame);
+        }).unwrap();
+        pixels
+    };
+    let first = draw(ab, 20., &[0, 1]);
+    assert_eq!(&first[48..52], &[255, 0, 0, 255]);
+    draw(ab, 8., &[0]);
+    write("b.svg", "red");
+    draw(cb, 8., &[1]);
+    draw(cb, 8., &[1]);
+    let changed = draw(cb, 20., &[1, 0]);
+    assert_ne!(first[..4], changed[..4]);
+    assert_eq!(first[48..52], changed[48..52]);
+    assert!(changed == draw(cb, 20., &[1, 0]));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failed_measurement_keeps_only_previously_cached_files() {
+    let mut host = Host::with_room(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0, 65536).unwrap();
+    host.set_folder(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/pictures"));
+    let ir = br#"{"version":7,"root":[{"kind":"image","srcBind":"photo"},{"kind":"text","bind":"label"}]}"#;
+    let first = br#"{"photo":"noon-1.png","label":""}"#;
+    let original = software(&host.frame(ir, first, 128., 64., 1.).unwrap());
+    for name in ["adam7.png", "sixteen.png"] {
+        let data = serde_json::json!({"photo":name, "label":"hello ".repeat(600)}).to_string();
+        assert!(matches!(host.frame(ir, data.as_bytes(), 128., 64., 1.), Err(inuit::FrameError::Full(_))));
+    }
+    // Inspect the cache before drawing the original name could reload it.
+    let empty = host.frame(br#"{"version":7,"root":[]}"#, b"{}", 128., 64., 1.).unwrap();
+    assert_eq!(empty.images.len(), 1);
+    assert!(software(&host.frame(ir, first, 128., 64., 1.).unwrap()) == original);
+}
+
+#[test]
 fn changing_folder_reloads_the_same_relative_picture() {
     let ir = lower_for_inuit("image href=\"noon.svg\" w-[24px] h-[24px]").unwrap();
     let mut live = host();
