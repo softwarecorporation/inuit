@@ -473,16 +473,29 @@ the arena holds what the reading of the string left, and its error is the error
 of that string. Each string is read with every size of arena that matters: one
 byte too small for each block its bytes need, exactly enough for each, and more.
 
-The test compares 1,299,689 cases and finds no difference. Every byte is tried
+The reader skips four bytes at a time until a word might contain a control
+byte, a backslash or a quote. It then reads individual bytes through the end
+of the string, so errors still identify the exact byte. It loads only whole
+words inside the input and still validates the complete UTF-8 string.
+
+On an M5 Pro, reading all 39 keys and string values in the previous companion
+context took 1.16 µs of thread CPU
+time, down from 1.82 µs at `c91e3b17`. Each of ten alternating rounds read
+the strings 30,000 times at their original offsets and checked each borrowed
+address, length and closing position. The timer included UTF-8 validation
+but excluded finding the opening quotes, object parsing and rendering.
+Two-byte strings in isolation slowed from 16.1 to 18.7 ns.
+
+The test compares 1,301,741 cases and finds no difference. Every byte is tried
 on its own, in a document and inside a string, and after a backslash. Two bytes
 are tried from every lead byte of UTF-8 that matters, and three and four bytes
 at every edge of UTF-8, well formed and not. Every character that `\u` can
 name is tried, all 65,536, alone and before a low surrogate; every high and low
 half is tried with everything that may follow it; and every text of up to four
 bytes from eight is tried inside a string. Strings of every length around each
-size of block are tried, and 60,000 strings from a fixed seed. Of the cases,
-71,485 read a string, 37,290 give a fault of the document, 426,158 give a
-malformed string and 764,756 find the arena full. Each case demands the same
+size of block are tried, and 60,000 strings from a fixed seed. Each possible
+byte also appears in each of the four positions after a 32-byte prefix,
+with and without trailing input. Each case demands the same
 code, the same byte that the result names, every byte of the string, the same
 place for the string and the same bytes in the whole arena afterwards. Without
 the library the test prints one line and passes.
@@ -496,7 +509,7 @@ reads a case of this piece in its kind 7: the document, the bytes of the
 arena before the call, the blocks to take first, and what the Rust gave. The
 guest's object includes the arena through `json.in` → `list.in` → `scratch.in`.
 The harness uses those functions to set up the arena. One case in sixteen
-is read, which keeps the file of cases small: 81,231 cases, with no difference
+is read, which keeps the file of cases small: 81,359 cases, with no difference
 in the code, in the place of the string, in the byte the result names, in the
 bytes handed out or in any byte of the arena.
 

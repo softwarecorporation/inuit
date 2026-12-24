@@ -95,6 +95,17 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
   let pos = start;
   let escaped = 0;
   let closed = 0;
+  // A control byte borrows on subtraction of 32. XOR makes a quote or
+  // backslash zero so it borrows on subtraction of one. Ignore high bytes:
+  // UTF-8 validation still sees them. Resolve the first flagged word below.
+  while len - pos >= 4 {
+    let word = load32(source + pos);
+    let quote = word ^ 0x22222222;
+    let slash = word ^ 0x5c5c5c5c;
+    let flags = (word - 0x20202020) | (quote - 0x01010101) | (slash - 0x01010101);
+    if (flags & (-1 ^ word) & 0x80808080) != 0 { break; }
+    pos = pos + 4;
+  }
   while closed == 0 {
     if pos >= len {
       after[0] = pos;

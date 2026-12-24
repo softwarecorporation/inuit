@@ -331,6 +331,21 @@ pub fn for_each(mut visit: impl FnMut(&Case<'_>)) -> usize {
         }
     });
 
+    // Put each byte in each lane after a plain prefix, with and without
+    // enough trailing bytes for another complete word.
+    reader.run(&[Form::Alone], few, |give| {
+        for byte in 0..=255u8 {
+            for lane in 0..4 {
+                let mut text = vec![b'a'; 1 + 32 + lane];
+                text[0] = b'"';
+                text.push(byte);
+                give(text.clone());
+                text.extend_from_slice(b"nabc\"");
+                give(text);
+            }
+        }
+    });
+
     inuit_inaug::choose(inuit_inaug::Way::Built);
     reader.cases
 }
