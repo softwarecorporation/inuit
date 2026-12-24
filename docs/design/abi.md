@@ -355,9 +355,12 @@ clip and report the enclosing whole pixels. If none survive, the control has
 zero bounds, lacks the visible flag and cannot receive focus. Rectangular
 clips alone preserve fractional bounds.
 
-The [control reader](../../crates/inuit-abi/src/controls.rs) intersects each
-row with the same [Inauguration span](../../inaug/scene/viewport.in) as the
-software painter. It falls back to point tests when the library is absent
+The [control reader](../../crates/inuit-abi/src/controls.rs) counts records
+without computing their bounds. When writing a record it finds the first
+visible row from the top, then scans from the bottom. Once it has both
+vertical limits and has seen the full clipped width, no remaining row can
+enlarge the box. Each row uses the same [Inauguration span](../../inaug/scene/viewport.in)
+as the software painter. It falls back to point tests when the library is absent
 or the span cannot represent a corner precisely. A [nested clipping test](../../crates/inuit-abi/tests/controls.rs)
 checks the resulting boxes against individual pixel centres at four scales.
 

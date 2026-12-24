@@ -140,7 +140,10 @@ fn visible_bounds(
     let y1 = edge(rect.bottom()).min(viewport.h as u32);
     let (mut left, mut right, mut top, mut bottom) = (x1, x0, y1, y0);
     let native = inuit_inaug::viewport();
-    'row: for y in y0..y1 {
+    let mut rows = y0..y1;
+    // Once both outside rows and the full width are accounted for, no
+    // interior pixel can enlarge the bounds, even with overlapping clips.
+    'row: while let Some(y) = if top == y1 { rows.next() } else { rows.next_back() } {
         let (mut start, mut end) = (x0, x1);
         for (r, radii) in clips.clone() {
             if start >= end {
@@ -176,8 +179,12 @@ fn visible_bounds(
         if start < end {
             left = left.min(start);
             right = right.max(end);
-            top = top.min(y);
-            bottom = y + 1;
+            bottom = bottom.max(y + 1);
+            if top == y1 {
+                top = y;
+            } else if left == x0 && right == x1 {
+                break;
+            }
         }
     }
     (left < right).then(|| {
@@ -186,33 +193,29 @@ fn visible_bounds(
 }
 
 fn controls<'a>(
-    request: &RenderRequest,
     screen: &'a Screen<'_>,
-    layout: &Layout<'_>,
     scope: u32,
     accessibility: bool,
-) -> impl Iterator<Item = (u32, &'a Node<'a>, Option<Rect>)> {
-    let viewport = Rect::new(0.0, 0.0, request.width * request.scale, request.height * request.scale);
-    subtree(screen, scope, accessibility).filter_map(move |(id, node)| {
+) -> impl Iterator<Item = (u32, &'a Node<'a>)> {
+    subtree(screen, scope, accessibility).filter(move |(_, node)| {
         match node.role {
-            Role::Button | Role::Input => {}
-            Role::Text if accessibility => {}
-            Role::Image if accessibility && !node.name.trim().is_empty() => {}
-            Role::Group if accessibility && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty()) => {}
-            _ => return None,
+            Role::Button | Role::Input => true,
+            Role::Text => accessibility,
+            Role::Image => accessibility && !node.name.trim().is_empty(),
+            Role::Group => accessibility && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty()),
+            _ => false,
         }
-        let placed = layout.nodes.get(id as usize)?;
-        if inuit_scene::transformed(screen, id as usize) {
-            let rect = inuit_scene::projected_rect(screen, layout, id as usize, placed.rect);
-            return Some((id, node, rect));
-        }
-        let rect = placed
-            .rect
-            .intersect(placed.clip.unwrap_or(viewport))
-            .and_then(|r| r.intersect(viewport))
-            .and_then(|r| visible_bounds(screen, layout, node.parent, r, viewport));
-        Some((id, node, rect))
     })
+}
+
+fn control_bounds(request: &RenderRequest, screen: &Screen<'_>, layout: &Layout<'_>, id: u32) -> Option<Rect> {
+    let placed = layout.nodes.get(id as usize)?;
+    if inuit_scene::transformed(screen, id as usize) {
+        return inuit_scene::projected_rect(screen, layout, id as usize, placed.rect);
+    }
+    let viewport = Rect::new(0.0, 0.0, request.width * request.scale, request.height * request.scale);
+    let rect = placed.rect.intersect(placed.clip.unwrap_or(viewport))?.intersect(viewport)?;
+    visible_bounds(screen, layout, screen.nodes[id as usize].parent, rect, viewport)
 }
 
 fn write_name(
@@ -249,7 +252,7 @@ fn export(
     out: &mut ControlExport,
 ) -> Result<(), Full> {
     let v2 = out.version == CONTROL_VERSION_V2;
-    let entries = || controls(request, screen, layout, 0, v2);
+    let entries = || controls(screen, 0, v2);
     let count = entries().count();
     enum Slot<'a> {
         V1(&'a mut ControlRecord),
@@ -263,7 +266,8 @@ fn export(
     out.text_offset = scratch.used() as u32;
     out.record_offset = out.text_offset - count as u32 * out.record_size;
     let slots = legacy.iter_mut().map(Slot::V1).chain(extended.iter_mut().map(Slot::V2));
-    for (slot, (id, node, rect)) in slots.zip(entries()) {
+    for (slot, (id, node)) in slots.zip(entries()) {
+        let rect = control_bounds(request, screen, layout, id);
         let path_offset = scratch.used() as u32 - out.text_offset;
         scratch.put_str(node.path)?;
         let key_offset = scratch.used() as u32 - out.text_offset;
@@ -484,14 +488,16 @@ pub unsafe extern "C" fn inuit_focus_next(
         }
         let mut previous = 0;
         let mut seen = current == 0;
-        for (id, node, rect) in controls(request, screen, layout, scope, false) {
+        for (id, node) in controls(screen, scope, false) {
             if id == current {
                 if direction == 1 {
                     return Ok(previous);
                 }
                 seen = true;
-            } else if !node.disabled && !boxed(screen, node.parent) && rect.is_some() {
-                if direction == 0 && seen {
+            } else if (seen || direction == 1) && !node.disabled && !boxed(screen, node.parent)
+                && control_bounds(request, screen, layout, id).is_some()
+            {
+                if direction == 0 {
                     return Ok(id);
                 }
                 previous = id;
