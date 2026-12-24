@@ -1764,10 +1764,11 @@ A wider placement in that window invalidates it.
 For grids of at least 64 cells with reservations, `inuit-layout-grid-sparse`
 can place the remaining automatic cells without scanning every child per
 opening. Reservations must be ordered by starting row in either direction,
-the grid must fit in 64 columns and each remaining cell must be one row tall
-with an automatic column. A word holds the blocked columns until a reservation
+the grid must fit in 128 columns and each remaining cell must be one row tall
+with an automatic column. Two words hold the blocked columns until a reservation
 starts or ends. Only a failed search from the left edge can skip all rows up
-to that change. Rust handles other shapes and smaller grids.
+to that change. For other shapes and smaller grids the Rust cursor skips
+expired placements at the front and trailing cells with no live reservation.
 
 When auto tracks have several multi-track span lengths, `inuit-layout-grid-order`
 orders the borrowed child indices by span length and then source position.

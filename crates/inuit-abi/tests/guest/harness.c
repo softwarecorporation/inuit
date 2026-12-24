@@ -1530,13 +1530,24 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     };
     int32_t expected_sparse[7][4];
     memcpy(expected_sparse, sparse, sizeof sparse);
-    if (grid_sparse(sparse[1], 5, -2, -2, 63, 0) != -2 || memcmp(sparse, expected_sparse, sizeof sparse))
-        fail("sparse search changed a grid wider than a word");
+    if (grid_sparse(sparse[1], 5, -2, -2, 127, 0) != -2 || memcmp(sparse, expected_sparse, sizeof sparse))
+        fail("sparse search changed a grid wider than two words");
     expected_sparse[2][0] = expected_sparse[4][0] = -2;
     expected_sparse[2][2] = 31998;
     expected_sparse[4][2] = 31999;
     if (grid_sparse(sparse[1], 5, -2, -2, 62, 0) != 32000 || memcmp(sparse, expected_sparse, sizeof sparse))
         fail("sparse grid misplaced a cell or changed a reservation or guard");
+    // Overlapping reservations cross the word boundary. Bit 127 forces a wrap.
+    int32_t wide[][4] = {
+        {60, 5, 0, 2}, {INT32_MIN, 61, INT32_MIN, 1}, {64, 6, 0, 3}, {INT32_MIN, 2, INT32_MIN, 1},
+        {INT32_MIN, 53, INT32_MIN, 1}, {125, 1, 0, 1}, {INT32_MIN, 1, INT32_MIN, 1},
+    };
+    const int32_t placed[][4] = {
+        {60, 5, 0, 2}, {-2, 61, 0, 1}, {64, 6, 0, 3}, {70, 2, 0, 1},
+        {72, 53, 0, 1}, {125, 1, 0, 1}, {-2, 1, 1, 1},
+    };
+    if (grid_sparse(wide[0], 7, -2, 0, 126, 0) != 3 || memcmp(wide, placed, sizeof wide))
+        fail("sparse search lost a blocker across the word boundary");
     int32_t wall[] = {0, 1, 0, INT32_MAX, INT32_MIN, 1, INT32_MIN, 1};
     if (grid_sparse(wall, 2, 0, 0, 1, 0) != -1 || wall[6] != INT32_MIN) fail("sparse grid row overflow");
     return differed || grid_differed;

@@ -142,7 +142,7 @@ fn collision(areas: &[Area], candidate: Area) -> Option<Area> {
     areas
         .iter()
         .copied()
-        .find(|a| a.col.overlaps(candidate.col) && a.row.overlaps(candidate.row))
+        .find(|a| a.row.overlaps(candidate.row) && a.col.overlaps(candidate.col))
 }
 
 fn place(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
@@ -256,16 +256,27 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
     }
     let (mut x, mut y) = (left, top);
     let mut bottom = rows;
+    let mut first_live = 0;
+    let mut reserved = areas.len();
     for i in 0..areas.len() {
         let Some(mut a) = areas.get(i).copied() else { continue };
         if a.row.start == AUTO {
+            // The cursor never moves up. Discard expired placements at the
+            // front, and search ahead only through the last live reservation.
+            while first_live < i && areas[first_live].row.end() <= y {
+                first_live += 1;
+            }
+            while reserved > i && (areas[reserved - 1].row.start == AUTO || areas[reserved - 1].row.end() <= y) {
+                reserved -= 1;
+            }
+            let blockers = &areas[first_live..reserved.max(i)];
             if a.col.start != AUTO {
                 if a.col.start < x {
                     y = y.checked_add(1).ok_or(too_many)?;
                 }
                 x = a.col.start;
                 a.row.start = y;
-                while let Some(other) = collision(areas, a) {
+                while let Some(other) = collision(blockers, a) {
                     a.row.start = other.row.end();
                     a.row.start.checked_add(a.row.span).ok_or(too_many)?;
                 }
@@ -284,7 +295,7 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
                     if !occupied_ahead {
                         break;
                     }
-                    let Some(other) = collision(areas, a) else { break };
+                    let Some(other) = collision(blockers, a) else { break };
                     // Only a search from the left proves the whole row blocked.
                     // Its collisions persist until the first blocker ends.
                     if x == left || (other.col.start == left && other.col.end() == right) {
@@ -763,6 +774,30 @@ fn sparse_grid_reuses_tall_reservations_until_they_end() {
         }
     }
     assert!(placed.next().is_none());
+}
+
+#[test]
+fn wide_sparse_batches_match_the_rust_cursor_across_word_edges() {
+    if inuit_inaug::layout().is_none() { return; }
+    let cell = |x, w, y, h| Area { col: Lines { start: x, span: w }, row: Lines { start: y, span: h } };
+    for columns in [64, 65, 66, 97, 127, 128] {
+        for width in [1, 2, 31, 63, 64, columns] {
+            // Below the 64-cell dispatch threshold place_general uses the Rust search.
+            let mut areas = [cell(AUTO, width, AUTO, 1); 39];
+            areas[1] = cell(columns - 4, 1, 4, 1);
+            areas[9] = cell(60, (columns - 63).min(5), 0, 3);
+            areas[12] = cell(58, 3, 0, 2);
+            areas[36] = cell(-3, 4, -2, 3);
+            for _ in 0..2 {
+                let mut expected = areas;
+                let bounds = place_general(&mut expected, columns - 3, 0).unwrap();
+                let mut actual = areas;
+                assert_eq!(place_sparse(&mut actual, -3, -2, columns - 3, 0), Some(bounds.row.end()));
+                assert!(actual == expected, "{columns} columns, width {width}");
+                areas.reverse();
+            }
+        }
+    }
 }
 
 #[test]
