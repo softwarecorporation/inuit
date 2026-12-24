@@ -118,6 +118,9 @@ impl LayoutNode<'_> {
         let (x, y) = self.text_origin;
         if node.kind == Kind::Input && !node.multiline
             && let Some(last) = self.plain_cells.last() && last.right < 0.
+            // Only visual replay shifts the ink when tracking retreats. A
+            // font that rejected a join left the cells in logical order.
+            && self.plain_cells.iter().any(|c| c.level != 0)
             && matches!(rtl::field_run(node.text, None), rtl::FieldRun::Mixed | rtl::FieldRun::Attached | rtl::FieldRun::Controls)
             && inuit_text::starts_right(node.text) {
             return (x - last.right, y);

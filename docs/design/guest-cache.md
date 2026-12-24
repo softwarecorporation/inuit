@@ -206,7 +206,11 @@ the base cannot join across the controls. Both glyphs share one source
 cell. In a variable font the guest accepts a final Latin letter only as
 one mapped glyph, without GSUB feature variations, Latin `ccmp` coverage
 on that glyph or a ligature across the controls.
-The field must have no adjacent letters that the plain cache might join.
+This precomposed case excludes earlier pairs that the plain cache might
+join. A separate final mark allows earlier pairs: replay splits cached
+ligatures before checking whether they can join the accented letter.
+If the font rejects replay, the cells stay in source order and negative
+tracking must not shift the selection as though the ink had reversed.
 Other fields share the plain shaper's Latin pair table. If the font has a
 composed glyph the plain shaper cannot reproduce, or a coverage-based `ccmp` rule
 replaces the base, the field keeps its old source order. The same

@@ -130,6 +130,7 @@ fn mixed_pair_selections_follow_the_fonts_substitution_table() {
         "אf\u{200d}f", "אf\u{200b}l", "אt\u{200e}t", "אf\u{200c}f", "אf\u{200f}l", "אt\tt",
         "אffi f\u{200b}l", "אffl f\u{200d}f", "אf\u{200b}fi", "אff\u{200d}l", "אf\u{200d}f\u{200d}i",
         "אf\u{200b}\u{200d}fi", "אff\u{200d}\u{200d}l", "אf\u{feff}\u{200c}i",
+        "אff\u{2060}\u{200e}i\u{301}", "אffi\u{200b}\u{200d}l\u{30c}",
         "אf\u{200b}ff\u{200b}l", "אt\u{200b}tt", "אf\u{200c}fi"] {
         for caret in 0..=text.len() {
             for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }

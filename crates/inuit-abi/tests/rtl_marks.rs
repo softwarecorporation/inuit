@@ -460,6 +460,7 @@ fn terminal_marks_keep_raster_columns_and_cluster_stops() {
         (instrument, "אa\u{200d}q\u{305}", 600, 2), (geist, "אa\u{200b}\u{200d}q\u{33f}", 600, -4),
         (geist, "אa\u{200b}\u{200d}y\u{309}", 600, 2),
         (geist, "אf\u{2060}\u{200e}i\u{301}", 600, 2), (instrument, "אf\u{2060}\u{200e}l\u{30c}", 600, -4),
+        (geist, "אff\u{2060}\u{200e}i\u{301}", 600, -8), (instrument, "אffi\u{2060}\u{200e}l\u{30c}", 600, 2),
         // The static face maps ỷ, lacks ǵ, and does not join f with í.
         (regular, "אa\u{200b}\u{200d}y\u{309}", 400, 2), (regular, "אa\u{200b}\u{200d}g\u{301}", 400, 2),
         (regular, "אf\u{2060}\u{200e}i\u{301}", 400, 2), (split.as_slice(), "אa\u{200b}\u{200d}A\u{309}", 400, 2)] {
