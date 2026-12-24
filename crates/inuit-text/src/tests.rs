@@ -156,6 +156,8 @@ fn a_ligature_across_joiners_wraps_as_one_glyph_with_a_stop_per_letter() {
     let face = font();
     let style = Style { font_size: 20., letter_spacing: 2., line_clamp: 2, ..Style::plain_text(1.) };
     for (text, plain, stops) in [("f\u{200d}\u{200d}i", "fi", &[0, 7, 8][..]),
+                                 ("fi\u{200d}", "fi", &[0, 1, 5][..]),
+                                 ("f\u{200d}fi\u{200d}\u{200d}", "ffi", &[0, 4, 5, 12][..]),
                                  ("f\u{200d}f\u{200d}\u{200d}i", "ffi", &[0, 4, 11, 12][..])] {
         let mut bytes = [0; 8192];
         let mut scratch = Scratch::new(&mut bytes);

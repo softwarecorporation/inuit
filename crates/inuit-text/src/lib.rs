@@ -1359,8 +1359,8 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
         // A whole-run ligature cannot break at a joiner. With neighbouring
         // glyphs, wrapping can change the substitution or its kerning.
         if start == 0 && join_pairs && spans.is_empty() && matches!(ch, 'f' | 't')
-            && (chars.as_str().starts_with('\u{200d}') || chars.as_str().starts_with("f\u{200d}"))
-            && !text.ends_with('\u{200d}') {
+            && (chars.as_str().starts_with('\u{200d}') || chars.as_str().starts_with("f\u{200d}")
+                || text.ends_with('\u{200d}')) {
             let mut letters = chars.as_str().chars().filter(|&c| c != '\u{200d}');
             if let Some(next) = letters.next() && let third = letters.next()
                 && third.is_none_or(|c| matches!(c, 'i' | 'j' | 'l')) && letters.next().is_none()

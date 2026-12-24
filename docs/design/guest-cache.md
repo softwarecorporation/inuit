@@ -132,8 +132,9 @@ graphemes, they [split the cluster's advance](../../crates/inuit-text/src/tests.
 without adding tracking or allowing a line break between them. The guest
 uses the editor's Unicode boundary tables to recognise this case.
 When the font joins the whole plain run into one Latin ligature, it wraps
-as one glyph. Each letter keeps a share of its advance and any following
-joiners belong to that letter's byte range. A partial substitution still
+as one glyph. Each letter keeps a share of its advance. Joiners belong to
+the preceding letter's byte range, even after the last letter of the
+ligature, without adding a blank glyph. A partial substitution still
 uses the ordinary path because a break can change the neighbouring kern.
 
 In otherwise ASCII text, each [zero-width space](../../crates/inuit-text/src/tests.rs)
