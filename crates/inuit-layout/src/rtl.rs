@@ -399,12 +399,13 @@ pub(super) fn simple_cells(text: &str, glyphs: usize) -> Option<usize> {
 
 // Plain Hebrew letters each occupy two source bytes and one glyph. The
 // measured baselines already give us the breaks, even on overwide rows.
-pub(super) fn hebrew_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-    if laid.glyphs.iter().any(|g| g.fallback != 0) { return Ok(&[]); }
+// None asks the caller for ordinary cells. An ellipsis alone has Some(&[]).
+pub(super) fn hebrew_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<Option<&'a [Cell]>, Full> {
+    if laid.glyphs.iter().any(|g| g.fallback != 0) { return Ok(None); }
     let style = &node.style;
     let marker = if style.line_clamp == 0 { None } else {
         let id = face.glyph('…');
-        if id == 0 { return Ok(&[]); }
+        if id == 0 { return Ok(None); }
         laid.glyphs.last().filter(|g| g.glyph == id)
     };
     let styled = face.varied(style.font_weight, style.axes);
@@ -460,7 +461,7 @@ pub(super) fn hebrew_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextL
     }
     laid.width = widest;
     laid.glyphs = ink;
-    Ok(cells.into_slice())
+    Ok(Some(cells.into_slice()))
 }
 
 pub(super) fn place<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, cell_count: usize, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {

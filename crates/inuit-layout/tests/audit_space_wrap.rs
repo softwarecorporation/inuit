@@ -304,6 +304,21 @@ fn joined_fields_wrap_at_the_same_byte_with_and_without_a_line_limit() {
 }
 
 #[test]
+fn an_ellipsis_only_field_fits_without_reshaping_the_hidden_word() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":12,"height":32,"fontSize":20,"padding":0,"lineClamp":1}}]}"#;
+    let data = format!(r#"{{"s":"{}"}}"#, "א".repeat(1024));
+    let mut input = [0; 16384];
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., &mut Scratch::new(&mut input)).unwrap();
+    let mut bytes = [0; 32768];
+    let field = layout(&screen, 12., 32., &mut SingleFace(&face), &mut Scratch::new(&mut bytes)).unwrap().nodes[1];
+    assert!(field.cells().is_empty());
+    let [marker] = field.text.unwrap().glyphs else { panic!("expected only the marker") };
+    assert_eq!(marker.glyph, face.glyph('…'));
+}
+
+#[test]
 fn multiline_hebrew_reverses_each_row_and_excludes_the_marker() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     for (text, width, starts) in [("אבג", 25, &[2, 0, 4][..]), ("אבגדהוז", 20, &[2, 0][..])] {

@@ -1780,7 +1780,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
                 }
             } else if hebrew_rows {
-                rtl::hebrew_rows(face, node, &mut laid, scratch)?
+                match rtl::hebrew_rows(face, node, &mut laid, scratch)? {
+                    Some(cells) => cells,
+                    None => inuit_text::plain_cells(face, node.text, &style, room, scratch)?,
+                }
             } else if mixed {
                 // field_run already rejects unsupported controls and marks.
                 // Missing spacing characters use this face's .notdef advance,
@@ -1838,7 +1841,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     || held.marked.is_some_and(|(a, b)| at_mark(a) || at_mark(b))
             });
             match self.text.plain_face() {
-                _ if hebrew_rows && !visual.is_empty() => visual,
+                _ if hebrew_rows => visual,
                 Some(face) if node.multiline && let Some(span) = &accent => {
                     let cells = inuit_text::plain_inline_cells(face, node.text, &style, core::slice::from_ref(span), room, scratch)?;
                     // The inline ellipsis has no source bytes and is not a field stop.
