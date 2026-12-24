@@ -1456,31 +1456,49 @@ pub fn accent_cells(text: &str, glyphs: usize) -> bool {
     glyphs > ink
 }
 
+// HarfRust keeps a pictograph after ZWJ in the same shaping cluster even
+// when editing sees a new grapheme. Test GB11 with a pictographic prefix
+// so we use the editor's Unicode tables without copying them into the guest.
+fn joined_picture(rest: &str) -> bool {
+    let Some(ch) = rest.chars().next() else { return false };
+    if ch.is_ascii() { return false; }
+    const PREFIX: &str = "👩\u{200d}";
+    let mut probe = [0; PREFIX.len() + 4];
+    probe[..PREFIX.len()].copy_from_slice(PREFIX.as_bytes());
+    let len = PREFIX.len() + ch.encode_utf8(&mut probe[PREFIX.len()..]).len();
+    core::str::from_utf8(&probe[..len]).is_ok_and(|s| !inuit_core::edit::is_grapheme_boundary(s, PREFIX.len()))
+}
+
 // Runs of zero-width spaces or joiners can replay letter kerning.
 // A ligature needs the host's cluster boundaries instead.
 fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
+    // Mixed-direction replay resolves joiners together with its visual runs.
+    if control == '\u{200d}' && text.chars().any(|c| matches!(c, 'א'..='ת') || directional_control(c)) {
+        return false;
+    }
     let mut ligature = latin_ligatures(face);
     while let Some((before, rest)) = text.split_once(control) {
         let repeated = rest.starts_with(control);
-        if !before.is_ascii() { return false; }
+        if control == '\u{200b}' && !before.is_ascii() { return false; }
         text = rest.trim_start_matches(control);
         if control == '\u{200d}' && !repeated {
-            // A single joiner extends the preceding cell. A ligature already
-            // divides that cell's tracking among several source letters.
-            if before.as_bytes().last().is_some_and(|a| !a.is_ascii_alphabetic())
-                || text.as_bytes().first().is_some_and(|b| !b.is_ascii_alphabetic())
-                || matches!(before.as_bytes(), [.., a, b] if ligature(*a as char, *b as char, None).is_some()) {
+            // Punctuation can introduce a soft break. A preceding ligature
+            // already divides its tracking among several source letters.
+            if before.as_bytes().last().is_some_and(|a| a.is_ascii() && !a.is_ascii_alphabetic())
+                || text.as_bytes().first().is_some_and(|b| b.is_ascii() && !b.is_ascii_alphabetic())
+                || matches!(before.as_bytes(), [.., a, b] if a.is_ascii() && b.is_ascii() && ligature(*a as char, *b as char, None).is_some()) {
                 return false;
             }
         }
         if let (Some(&a), Some(&b)) = (before.as_bytes().last(), text.as_bytes().first())
+            && a.is_ascii() && b.is_ascii()
             && (ligature(a as char, b as char, text.as_bytes().get(1).copied().map(char::from)).is_some()
                 || repeated && !(a.is_ascii_alphabetic() && b.is_ascii_alphabetic())
                     && face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
             return false;
         }
     }
-    text.is_ascii()
+    control == '\u{200d}' || text.is_ascii()
 }
 
 // Only a variable single-face paragraph with overrides needs another reader.
@@ -1515,6 +1533,7 @@ fn plain_run<'a>(
     let mut latin_base = None;
     let mut last_pair = None;
     let mut blank_slots = None;
+    let mut joiner_slots = None;
     let mut gap_base = None;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
         if boundary {
@@ -1543,7 +1562,8 @@ fn plain_run<'a>(
         let control = ch.is_control() && !newline && !space;
         // A joiner at a cluster boundary still needs a blank glyph slot.
         let joiner = ch == '\u{200d}' && (!boundary || spans.is_empty() && fallbacks.is_empty()
-            && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch))) || ch == '\u{fe0f}';
+            && *joiner_slots.get_or_insert_with(|| plain_blanks(face, text, ch))) || ch == '\u{fe0f}';
+        if boundary && ch == '\u{200d}' && joiner && joined_picture(&text[end..]) { boundary = false; }
         let gap = ch == '\u{200b}' && spans.is_empty()
             && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch));
         let blank = joiner || gap;
@@ -1743,7 +1763,8 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
     let mut glyph_end = 0;
     let mut stop = (0., 0., 0);
     let mut joined = false;
-    let mut blank_slots = None;
+    let mut joiner_slots = None;
+    let mut picture_start = None;
     let mut rtl_marks = None;
     for (start, end, ch, pair) in plain_chars(face, text, spans, true) {
         // Restore the original byte range without consuming ink or a tracking gap.
@@ -1780,9 +1801,10 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         // An internal joiner and its continuation share the preceding insertion point.
         let continuation = joined;
         joined = ch == '\u{200d}' && !inuit_core::edit::is_grapheme_boundary(text, end);
+        let blank_joiner = ch == '\u{200d}' && !joined && spans.is_empty()
+            && *joiner_slots.get_or_insert_with(|| plain_blanks(face, text, ch));
         if let Some(base) = cells.as_mut_slice().last_mut()
-            && (continuation || ((joined || (ch == '\u{200d}' && spans.is_empty()
-                && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch)))
+            && (continuation || ((joined || blank_joiner
                 || matches!(ch, '\u{fe0f}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}'))
                 && !inuit_core::edit::is_grapheme_boundary(text, start))
                 || (matches!(ch, '\u{300}'..='\u{36f}') && (base.start == start
@@ -1790,22 +1812,35 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
             base.end = end;
             base.glyph_end = glyph_end;
             base.right = right;
-            continue;
-        }
-        let top = line as f32 * height;
-        while spans.get(span).is_some_and(|s| s.end <= start) { span += 1; }
-        let cell = Cell { start, end, top, bottom: top + height, left, right, level: 0, span, glyph_end };
-        if let Some((_, letters)) = pair {
-            // The host divides the cluster, including its tracking gap, among its letters.
-            let edge = |i| left + (right - left) * i as f32 / letters as f32;
-            let mut at = start;
-            for i in 0..letters {
-                let next = end - text[at + 1..end].trim_start_matches('\u{200d}').len();
-                cells.push(scratch, Cell { start: at, end: next, left: edge(i), right: edge(i + 1), ..cell })?;
-                at = next;
-            }
         } else {
-            cells.push(scratch, cell)?;
+            let top = line as f32 * height;
+            while spans.get(span).is_some_and(|s| s.end <= start) { span += 1; }
+            let cell = Cell { start, end, top, bottom: top + height, left, right, level: 0, span, glyph_end };
+            if let Some((_, letters)) = pair {
+                // The host divides the cluster, including its tracking gap, among its letters.
+                let edge = |i| left + (right - left) * i as f32 / letters as f32;
+                let mut at = start;
+                for i in 0..letters {
+                    let next = end - text[at + 1..end].trim_start_matches('\u{200d}').len();
+                    cells.push(scratch, Cell { start: at, end: next, left: edge(i), right: edge(i + 1), ..cell })?;
+                    at = next;
+                }
+            } else {
+                cells.push(scratch, cell)?;
+            }
+        }
+        if blank_joiner && joined_picture(&text[end..]) {
+            picture_start.get_or_insert(cells.len() - 1);
+        } else if let Some(first) = picture_start && inuit_core::edit::is_grapheme_boundary(text, end) {
+            let cluster = &mut cells.as_mut_slice()[first..];
+            let origin = cluster[0].left;
+            let count = cluster.len() as f32;
+            for (i, cell) in cluster.iter_mut().enumerate() {
+                cell.left = origin + (right - origin) * i as f32 / count;
+                cell.right = origin + (right - origin) * (i + 1) as f32 / count;
+                cell.glyph_end = glyph_end;
+            }
+            picture_start = None;
         }
     }
     if let Some(Marker { left, width, glyphs, .. }) = marker {

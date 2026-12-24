@@ -125,9 +125,12 @@ Joined emoji, skin tones and pairs of regional indicators share
 [one caret interval per grapheme](../../crates/inuit-layout/tests/audit_space_wrap.rs).
 In otherwise ASCII text, letters kern across one or more joiners. When the
 pair wraps, the joiners stay with the first letter at its restored pen.
-A single joiner shares that letter's caret interval. Nonletter neighbours
-or a ligature ending at the joiner exclude single joiners from this path.
-Kerned pairs with nonletters and ligatures across the gap skip blank replay.
+A joiner at the end of a plain single-face grapheme keeps its blank glyph
+slot even after an accented letter or a missing picture. HarfRust groups
+a joiner with a following pictograph for shaping. If the editor sees two
+graphemes, they [split the cluster's advance](../../crates/inuit-text/src/tests.rs)
+without adding tracking or allowing a line break between them. The guest
+uses the editor's Unicode boundary tables to recognise this case.
 When the font joins the whole plain run into one Latin ligature, it wraps
 as one glyph. Each letter keeps a share of its advance and any following
 joiners belong to that letter's byte range. A partial substitution still
