@@ -331,6 +331,32 @@ fn pixel_templates_still_size_implicit_tracks_from_spanning_children() {
 }
 
 #[test]
+fn overlapping_auto_spans_share_one_base_size_in_a_nested_grid() {
+    let first = r#"{"kind":"spacer","style":{"width":80,"height":120,"classes":["col-start-1","col-end-3","row-start-1","row-end-3"]}}"#;
+    let second = r#"{"kind":"spacer","style":{"width":120,"height":80,"classes":["col-start-2","col-end-4","row-start-2","row-end-4"]}}"#;
+    for (a, b) in [(first, second), (second, first)] {
+        for (request, extra) in [(0, 0.), (190, 10.)] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"overlay","style":{{"width":240,"height":240}},"children":[
+                {{"kind":"stack","axis":"column","style":{{"classes":["grid","grid-cols-[auto]","grid-rows-[auto]"]}},"children":[
+                    {{"kind":"stack","axis":"column","style":{{"width":-2,"height":-2,"classes":["grid","grid-cols-[auto_auto_auto]","grid-rows-[auto_auto_auto]"]}},
+                     "children":[{{"kind":"spacer","style":{{"width":{request},"height":{request},"classes":["col-start-1","col-end-4","row-start-1","row-end-4"]}}}},
+                        {a},{b},{{"kind":"spacer","style":{{"classes":["col-start-2","row-start-2"]}}}}]}}
+                ]}}
+            ]}}]}}"#);
+            let (_, layout) = laid(&ir, "{}", 240., 240.);
+            // The two spans propose 40 and 60 for the middle track. The longer
+            // span shares only its remaining shortfall across all three tracks.
+            let extent = 160. + 3. * extra;
+            for node in &layout.nodes[2..=3] {
+                assert_eq!((node.rect.w, node.rect.h), (extent, extent));
+            }
+            let middle = layout.nodes[7].rect;
+            assert_eq!((middle.x, middle.y, middle.w, middle.h), (40. + extra, 60. + extra, 60. + extra, 60. + extra));
+        }
+    }
+}
+
+#[test]
 fn intrinsic_grid_counts_spanning_auto_content_before_sharing_the_remainder() {
     let long = r#"{"kind":"spacer","style":{"width":60,"height":60,"classes":["col-start-1","row-start-1","col-end-4","row-end-4"]}}"#;
     let short = r#"{"kind":"spacer","style":{"width":20,"height":20,"classes":["col-start-1","row-start-1","col-end-3","row-end-3"]}}"#;
@@ -399,6 +425,35 @@ fn grid_measures_content_rows_at_the_final_column_width() {
         assert_eq!(actual.glyphs, expected.glyphs);
         assert!((layout.nodes[4].rect.y - expected.height - 4.).abs() < 0.01);
     }
+}
+
+#[test]
+fn grid_reuses_the_span_index_for_both_axes() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let measure = |varied: bool, capacity: usize| {
+        let mut ir = String::from(r#"{"version":7,"root":[{"kind":"stack","axis":"column",
+            "style":{"classes":["grid","grid-cols-[auto]","grid-rows-[auto]"]},"children":["#);
+        for length in (2..=65).rev() {
+            let end = if varied { length + 1 } else { 66 };
+            ir.push_str(&format!(r#"{{"kind":"spacer","style":{{"width":64,"height":64,
+                "classes":["col-start-{end}","col-end-1","row-start-1","row-end-{end}"]}}}},"#));
+        }
+        ir.push_str(r#"{"kind":"spacer","style":{"classes":["col-start-66","row-start-66"]}}]}]}"#);
+        let mut input = vec![0; 512 * 1024];
+        let screen = read_view_ir(ir.as_bytes(), None, 1., &mut Scratch::new(&mut input)).unwrap();
+        let mut memory = vec![0; capacity];
+        let mut scratch = Scratch::new(&mut memory);
+        let result = layout(&screen, 130., 130., &mut SingleFace(&face), &mut scratch)?;
+        if varied {
+            // The shortest span takes 64 points. All 66 autos share the remaining 66.
+            let last = result.nodes.last().unwrap().rect;
+            assert_eq!((last.x, last.y, last.w, last.h), (129., 129., 1., 1.));
+        }
+        Ok::<_, inuit_core::scratch::Full>(scratch.used())
+    };
+    let budget = measure(false, 65536).unwrap() + 64 * 4;
+    assert_eq!(measure(true, budget - 1).unwrap_err().needed, budget);
+    assert_eq!(measure(true, budget).unwrap(), budget);
 }
 
 #[test]

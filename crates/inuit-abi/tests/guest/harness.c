@@ -1250,6 +1250,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
     Word (*grid_flow)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-flow");
     Word (*grid_rows)(int32_t *, Word, int64_t) = load(object, "inuit-layout-grid-rows");
+    Word (*grid_order)(const int32_t *, uint32_t *, Word, Word) = load(object, "inuit-layout-grid-order");
     int64_t (*grid_sparse)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t) = load(object, "inuit-layout-grid-sparse");
     Word (*grid_single)(Word, Word, Word) = load(object, "inuit-layout-grid-single");
     Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
@@ -1464,6 +1465,14 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         if (out[0] != MARK || out[3] != MARK) fail("grid flow wrote outside the two lent words");
         if (across != flows[i].across || out[1] != flows[i].width || out[2] != flows[i].height)
             fail("grid flow returned the wrong row capacity or grid bounds");
+    }
+    // Source indices break span ties, even when presented in reverse order.
+    const int32_t spans[][4] = {{0, 3, 0, 8}, {0, 1, 0, 1}, {0, 2, 0, 8}, {0, 3, 0, 5}, {0, 2, 0, 2}};
+    const uint32_t sorted[][6] = {{99, 2, 4, 0, 3, 98}, {99, 4, 3, 0, 2, 98}};
+    for (Word rows = 0; rows < 2; ++rows) {
+        uint32_t order[] = {99, 4, 3, 2, 0, 98};
+        grid_order(spans[0], order + 1, 4, rows);
+        if (memcmp(order, sorted[rows], sizeof order)) fail("grid order changed a guard or sorted the wrong index");
     }
     // A literal first-fit search, one column at a time, against reversed
     // reservations. Compare every field, including untouched automatic rows.

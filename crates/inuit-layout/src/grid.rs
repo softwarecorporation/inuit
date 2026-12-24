@@ -343,6 +343,7 @@ pub(super) struct Tables<'a> {
     areas: &'a mut [Area],
     cols: &'a mut [Track],
     rows: &'a mut [Track],
+    order: &'a mut [u32],
 }
 
 fn table<'s, 'a, T: Copy>(storage: &'s mut &'a mut [T], len: usize, initial: T, scratch: &mut Scratch<'a>) -> Result<&'s mut [T], Full> {
@@ -362,7 +363,32 @@ struct Tracks<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Pass { Single, Spans, WithoutFractions, WithFractions }
+enum Pass<'a> {
+    Single { prepare_auto: bool },
+    Spans,
+    Auto { indices: &'a [u32], defer_fractions: bool },
+    WithFractions,
+}
+
+impl Pass<'_> {
+    // An empty index list means the whole axis shares a single span length.
+    // Only an indexed group of one can apply its growth immediately.
+    fn batches_growth(self) -> bool {
+        matches!(self, Pass::Auto { indices, .. } if indices.len() != 1)
+    }
+
+    fn cells<'a>(self, areas: &'a [Area], first: u32) -> impl Iterator<Item = (u32, &'a Area)> {
+        let indices = match self {
+            Pass::Auto { indices, .. } => indices,
+            _ => &[],
+        };
+        let count = if indices.is_empty() { areas.len() } else { indices.len() };
+        (0..count).map(move |i| {
+            let offset = if indices.is_empty() { i } else { indices[i] as usize };
+            (first + offset as u32, &areas[offset])
+        })
+    }
+}
 
 impl<'a> Tracks<'a> {
     fn new(t: Template<'_>, bounds: Lines, gap: f32, scale: f32, items: &'a mut [Track]) -> Self {
@@ -395,24 +421,76 @@ impl<'a> Tracks<'a> {
 
     // A fraction claims only the space left after all auto tracks have grown.
     // On fixed axes resolve ignores the intrinsic sizes of fractions.
-    fn passes(&self, fixed: Option<f32>) -> &'static [Pass] {
-        if fixed.is_none() && self.items.iter().any(|t| t.weight < 0.) && self.items.iter().any(|t| t.weight > 0.) {
-            &[Pass::Single, Pass::WithoutFractions, Pass::WithFractions]
-        } else {
-            &[Pass::Single, Pass::Spans]
-        }
+    fn passes<'s, 'b>(
+        &self, fixed: Option<f32>, areas: &'s [Area], rows: bool,
+        storage: &'s mut &'b mut [u32], scratch: &mut Scratch<'b>,
+    ) -> Result<impl Iterator<Item = Pass<'s>> + use<'s>, Full> {
+        let auto = self.items.iter().any(|t| t.weight < 0.);
+        let defer_fractions = auto && fixed.is_none() && self.items.iter().any(|t| t.weight > 0.);
+        let lines = move |a: &Area| if rows { a.row } else { a.col };
+        let spans = areas.iter().enumerate().filter(|(_, a)| lines(a).span > 1);
+        let length = move |i: u32| lines(&areas[i as usize]).span;
+        let mut rest = spans.clone();
+        let first = rest.next().map(|(_, a)| lines(a).span);
+        // Keep the common single-length path allocation-free. Only the indices
+        // move: placement and later painting still use the original cell order.
+        let order: &[u32] = if auto && rest.any(|(_, a)| Some(lines(a).span) != first) {
+            let order = table(storage, spans.clone().count(), 0, scratch)?;
+            for (slot, (i, _)) in order.iter_mut().zip(spans) { *slot = i as u32; }
+            inuit_inaug::grid_cells::sort_spans(areas, order, rows);
+            order
+        } else { &[] };
+        let unsorted = (first.is_some() && order.is_empty()).then_some(if auto {
+            Pass::Auto { indices: &[], defer_fractions }
+        } else { Pass::Spans });
+        let groups = order.chunk_by(move |&a, &b| length(a) == length(b))
+            .map(move |indices| Pass::Auto { indices, defer_fractions });
+        let single = Pass::Single { prepare_auto: auto && first.is_some() };
+        Ok(core::iter::once(single).chain(unsorted).chain(groups)
+            .chain((first.is_some() && defer_fractions).then_some(Pass::WithFractions)))
     }
 
     fn accepts(&self, pass: Pass, lines: Lines) -> bool {
         match pass {
-            Pass::Single => lines.span == 1,
+            Pass::Single { .. } => lines.span == 1,
             Pass::Spans => lines.span > 1,
-            Pass::WithoutFractions | Pass::WithFractions => lines.span > 1 &&
-                self.items[self.range(lines)].iter().any(|t| t.weight > 0.) == matches!(pass, Pass::WithFractions),
+            Pass::Auto { defer_fractions, .. } => lines.span > 1 &&
+                (!defer_fractions || !self.items[self.range(lines)].iter().any(|t| t.weight > 0.)),
+            Pass::WithFractions => lines.span > 1 && self.items[self.range(lines)].iter().any(|t| t.weight > 0.),
         }
     }
 
-    fn contribute(&mut self, lines: Lines, size: f32) {
+    // Lend the auto marker to this batch. Negative zero means no proposed
+    // growth, distinct from the positive zero of a pixel track.
+    fn finish_pass(&mut self, pass: Pass, areas: &[Area], lines: fn(&Area) -> Lines) {
+        let indices = match pass {
+            Pass::Single { prepare_auto: true } => {
+                for t in self.items.iter_mut().filter(|t| t.weight < 0.) { t.weight = -0.; }
+                return;
+            }
+            Pass::Auto { indices, .. } if pass.batches_growth() => indices,
+            _ => return,
+        };
+        let commit = |items: &mut [Track]| {
+            for t in items.iter_mut().filter(|t| t.weight < 0.) {
+                t.size -= t.weight;
+                t.weight = -0.;
+            }
+        };
+        // Clearing the proposal makes a second visit to an overlap a no-op.
+        if let Some(&first) = indices.first()
+            && indices.len().saturating_mul(lines(&areas[first as usize]).span as usize) < self.items.len()
+        {
+            for &i in indices {
+                let range = self.range(lines(&areas[i as usize]));
+                commit(&mut self.items[range]);
+            }
+        } else {
+            commit(self.items);
+        }
+    }
+
+    fn contribute(&mut self, lines: Lines, size: f32, pass: Pass) {
         let range = self.range(lines);
         let Some(items) = self.items.get_mut(range) else { return };
         if let [track] = items && self.gap.is_finite()
@@ -427,17 +505,25 @@ impl<'a> Tracks<'a> {
                 weight += f64::from(t.weight);
             } else {
                 used += t.size;
-                autos += usize::from(t.weight < 0.);
+                autos += usize::from(t.weight.is_sign_negative());
             }
         }
         let values = [size, gaps(items.len()), self.gap, used];
         let extra = inuit_inaug::grid_contribution_of(values, weight > 0., autos)
             .unwrap_or_else(|| grid_contribution(values, weight > 0., autos));
-        for t in items {
-            if t.weight > 0. {
+        if weight > 0. {
+            for t in items.iter_mut().filter(|t| t.weight > 0.) {
                 t.size = t.size.max((f64::from(extra) * f64::from(t.weight) / weight) as f32);
-            } else if weight == 0. && t.weight < 0. {
-                t.size += extra;
+            }
+        } else if extra > 0. {
+            if pass.batches_growth() {
+                for t in items.iter_mut().filter(|t| t.weight.is_sign_negative()) {
+                    t.weight = t.weight.min(-extra);
+                }
+            } else {
+                for t in items.iter_mut().filter(|t| t.weight.is_sign_negative()) {
+                    t.size += extra;
+                }
             }
         }
     }
@@ -452,7 +538,7 @@ impl<'a> Tracks<'a> {
                 if fixed.is_none() {
                     unit = unit.max(f64::from(t.size) / f64::from(t.weight));
                 }
-            } else if t.weight < 0. {
+            } else if t.weight.is_sign_negative() {
                 auto += t.size;
                 count += 1;
             } else {
@@ -470,7 +556,7 @@ impl<'a> Tracks<'a> {
         for t in self.items.iter_mut() {
             if t.weight > 0. {
                 t.size = (f64::from(spare) * f64::from(t.weight) / weight) as f32;
-            } else if t.weight < 0. {
+            } else if t.weight.is_sign_negative() {
                 if let Some(ratio) = shrink {
                     t.size *= ratio;
                 } else if weight == 0. {
@@ -556,8 +642,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let cells = node.children().zip(areas.iter());
         if fixed.0.is_none() || cols.items.iter().any(|t| t.weight < 0.) {
             let can_grow = fixed.0.is_some() || cols.can_grow();
-            for &pass in cols.passes(fixed.0) {
-                for (i, a) in cells.clone() {
+            for pass in cols.passes(fixed.0, areas, false, &mut tables.order, scratch)? {
+                for (i, a) in pass.cells(areas, node.first_child) {
                     if !cols.accepts(pass, a.col) { continue; }
                     let Some(child) = self.node(i) else { continue };
                     let width = match child.style.width {
@@ -565,9 +651,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         _ => self.measure(i, Constraint::Content, Constraint::Content, scratch)?.0,
                     };
                     if can_grow {
-                        cols.contribute(a.col, width + child.style.margin.horizontal());
+                        cols.contribute(a.col, width + child.style.margin.horizontal(), pass);
                     }
                 }
+                cols.finish_pass(pass, areas, |a| a.col);
             }
         }
         let w = cols.resolve(fixed.0, limit.0, style.min_width - pad.horizontal(), true);
@@ -577,8 +664,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         };
         if fixed.1.is_none() || rows.items.iter().any(|t| t.weight < 0.) {
             let can_grow = fixed.1.is_some() || rows.can_grow();
-            for &pass in rows.passes(fixed.1) {
-                for (i, a) in cells.clone() {
+            for pass in rows.passes(fixed.1, areas, true, &mut tables.order, scratch)? {
+                for (i, a) in pass.cells(areas, node.first_child) {
                     if !rows.accepts(pass, a.row) { continue; }
                     let Some(child) = self.node(i) else { continue };
                     let height = match child.style.height {
@@ -586,9 +673,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         _ => self.measure(i, width(child, a), Constraint::Content, scratch)?.1,
                     };
                     if can_grow {
-                        rows.contribute(a.row, height + child.style.margin.vertical());
+                        rows.contribute(a.row, height + child.style.margin.vertical(), pass);
                     }
                 }
+                rows.finish_pass(pass, areas, |a| a.row);
             }
         }
         let h = rows.resolve(fixed.1, limit.1, style.min_height - pad.vertical(), false);
@@ -766,11 +854,34 @@ fn uniform_flow_matches_the_occupancy_pass() {
 }
 
 #[test]
+fn span_order_matches_length_then_source_on_both_axes() {
+    let areas: Vec<_> = (0..4096).map(|i| Area {
+        col: Lines { start: -i, span: 2 + (i * 73) % 101 },
+        row: Lines { start: i, span: i32::MAX - (i * 31) % 127 },
+    }).collect();
+    for rows in [false, true] {
+        for count in [0, 1, 2, 3, 31, 32, 33, 255, 2048] {
+            let mut indices: Vec<u32> = (0..count).rev().map(|i| i * 2 + 1).collect();
+            let mut expected = indices.clone();
+            expected.sort_by_key(|&i| {
+                let a = areas[i as usize];
+                (if rows { a.row.span } else { a.col.span }, i)
+            });
+            for reverse in [false, false, true] {
+                if reverse { indices.reverse(); }
+                inuit_inaug::grid_cells::sort_spans(&areas, &mut indices, rows);
+                assert_eq!(indices, expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn grid_single_track() {
     space_cases::singles(|size, weight, request, expected| {
         let mut items = [Track { size, weight }];
         let mut tracks = Tracks { items: &mut items, start: -1, gap: 3.5 };
-        tracks.contribute(Lines { start: -1, span: 1 }, request);
+        tracks.contribute(Lines { start: -1, span: 1 }, request, Pass::Single { prepare_auto: false });
         assert_eq!(items[0].size.to_bits(), expected.to_bits(), "{size}, {weight}, {request}");
     });
 }

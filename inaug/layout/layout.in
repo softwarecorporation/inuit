@@ -420,6 +420,81 @@ fn grid-line(at: Int) -> Int {
   return (load32(at) ^ 2147483648) - 2147483648;
 }
 
+// The high word is a positive span, the low word the source position.
+fn grid-order-key(spans: Int, index: Int) -> Int {
+  return (load32(spans + index * 16) << 32) | index;
+}
+
+// Move the larger child into the hole until the saved index fits.
+fn grid-sift(spans: Int, order: Int, count: Int, hole: Int, index: Int) -> Int {
+  let key = grid-order-key(spans, index);
+  let child = hole * 2 + 1;
+  while child < count {
+    let next = load32(order + child * 4);
+    let larger = grid-order-key(spans, next);
+    if child + 1 < count {
+      let right = load32(order + child * 4 + 4);
+      let other = grid-order-key(spans, right);
+      if other > larger {
+        child = child + 1;
+        next = right;
+        larger = other;
+      }
+    }
+    if key >= larger { break; }
+    store32(order + hole * 4, next);
+    hole = child;
+    child = hole * 2 + 1;
+  }
+  store32(order + hole * 4, index);
+  return 0;
+}
+
+// Already ordered and reversed spans need only a linear walk. Otherwise
+// move each maximum to the back without recursion or a second table.
+fn inuit-layout-grid-order(areas: Int, order: Int, count: Int, rows: Int) -> Int {
+  if count < 2 { return 0; }
+  let spans = areas + 4 + rows * 8;
+  let previous = grid-order-key(spans, load32(order));
+  let ascending = 1;
+  let descending = 1;
+  let i = 1;
+  while i < count {
+    let key = grid-order-key(spans, load32(order + i * 4));
+    if key < previous { ascending = 0; }
+    if key > previous { descending = 0; }
+    if ascending + descending == 0 { break; }
+    previous = key;
+    i = i + 1;
+  }
+  if ascending != 0 { return 0; }
+  if descending != 0 {
+    let lo = order;
+    let hi = order + (count - 1) * 4;
+    while lo < hi {
+      let saved = load32(lo);
+      store32(lo, load32(hi));
+      store32(hi, saved);
+      lo = lo + 4;
+      hi = hi - 4;
+    }
+    return 0;
+  }
+  let parent = count >> 1;
+  while parent > 0 {
+    parent = parent - 1;
+    grid-sift(spans, order, count, parent, load32(order + parent * 4));
+  }
+  let end = count;
+  while end > 1 {
+    end = end - 1;
+    let last = load32(order + end * 4);
+    store32(order + end * 4, load32(order));
+    grid-sift(spans, order, end, 0, last);
+  }
+  return 0;
+}
+
 // Each bit rules out one starting column. A blocker [x,end) rules out
 // [x - width + 1,end), so the first zero bit gives the first opening even
 // when reservations come in reverse order. Once full, extend the covered

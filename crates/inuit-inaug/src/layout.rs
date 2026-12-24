@@ -161,6 +161,8 @@ unsafe extern "C" {
     fn grid_flow(count: usize, span: isize, columns: isize, rows: isize, out: *mut isize) -> usize;
     #[link_name = "inuit-layout-grid-rows"]
     fn grid_rows(areas: *mut grid_cells::Area, count: usize, left: isize) -> usize;
+    #[link_name = "inuit-layout-grid-order"]
+    fn grid_order(areas: *const grid_cells::Area, order: *mut u32, count: usize, rows: usize) -> usize;
     #[link_name = "inuit-layout-grid-sparse"]
     fn grid_sparse(areas: *mut grid_cells::Area, count: usize, left: isize, top: isize, right: isize, rows: isize) -> isize;
     #[link_name = "inuit-layout-grid-single"]
@@ -195,6 +197,21 @@ pub mod grid_cells {
     pub struct Area {
         pub col: Lines,
         pub row: Lines,
+    }
+
+    pub fn sort_spans(areas: &[Area], order: &mut [u32], rows: bool) {
+        #[cfg(inauguration_layout)]
+        if super::layout().is_some() {
+            assert!(order.iter().all(|&i| (i as usize) < areas.len()));
+            // SAFETY: each checked index selects one four-i32 area. The heap
+            // only permutes these indices within the exclusive order slice.
+            unsafe { super::grid_order(areas.as_ptr(), order.as_mut_ptr(), order.len(), rows.into()) };
+            return;
+        }
+        order.sort_unstable_by_key(|&i| {
+            let a = areas[i as usize];
+            (if rows { a.row.span } else { a.col.span }, i)
+        });
     }
 
     #[cfg(inauguration_layout)]

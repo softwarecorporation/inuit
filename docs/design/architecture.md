@@ -870,6 +870,9 @@ content and the fractions share the remainder. An auto track counts a child's
 fixed size after applying its minimum and maximum, then adds the margins.
 An axis made entirely of pixel tracks still measures children for text layout
 but skips summing each child's span. Implicit tracks count as auto tracks.
+Auto tracks grow in order of increasing span length. Children of the same
+span length see the same starting sizes. Each auto track takes the largest
+increase requested for it in that group, even where the children overlap.
 On a content-sized axis, spans without fractions grow the auto tracks before
 spans with fractions claim the remaining space, regardless of child order.
 An intrinsic grid distributes its minimum inside borders and padding before
@@ -883,7 +886,13 @@ are outside this subset.
 
 For each grid probe or placement, layout borrows 16 bytes per child for two
 half-open line ranges and 8 bytes per column and row for position and size,
-plus alignment and the usual child measurements. It checks occupied ranges
+plus alignment and the usual child measurements. When an axis has auto tracks
+and several different multi-track span lengths, layout sorts a four-byte
+index per spanning child by length and source position. The axes reuse that
+table when it fits. A length with just one child updates its tracks directly;
+other groups apply growth over the covered ranges or the whole axis, whichever
+takes fewer visits. This avoids rescanning every child and track for each
+distinct length. It checks occupied ranges
 instead of allocating a row-by-column bitmap. Definite cells reserve space
 first, then cells tied to rows, then a forward cursor fills holes ahead of
 it in row order. When all fixed row ranges overlap and the row-locked cells
