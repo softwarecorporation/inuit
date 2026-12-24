@@ -22,6 +22,7 @@ struct Connection {
     socket: UnixStream,
     files: VecDeque<File>,
     globals: HashMap<String, (u32, u32)>,
+    seats: VecDeque<(u32, u32)>,
     next: u32,
     recycled: Vec<u32>,
 }
@@ -74,6 +75,7 @@ impl Connection {
             socket: UnixStream::connect(path)?,
             files: VecDeque::new(),
             globals: HashMap::new(),
+            seats: VecDeque::new(),
             next: 4,
             recycled: vec![],
         };
@@ -84,7 +86,15 @@ impl Connection {
             match (e.id, e.op) {
                 (REGISTRY, 0) => {
                     let (interface, name, version) = e.global()?;
-                    c.globals.entry(interface).or_insert((name, version));
+                    if interface == "wl_seat" {
+                        c.seats.push_back((name, version));
+                    } else {
+                        c.globals.entry(interface).or_insert((name, version));
+                    }
+                }
+                (REGISTRY, 1) => {
+                    let removed = e.arg(0)?;
+                    c.seats.retain(|&(name, _)| name != removed);
                 }
                 (SYNC, 0) => return Ok(c),
                 _ => {}
@@ -110,6 +120,18 @@ impl Connection {
             .get(interface)
             .filter(|(_, v)| *v >= version)
             .ok_or_else(|| io::Error::other(format!("missing {interface} version {version}")))?;
+        self.bind_named(interface, name, version)
+    }
+
+    fn bind_seat(&mut self) -> io::Result<u32> {
+        // One active seat. Keep other advertised seats in order for failover.
+        match self.seats.front().copied() {
+            Some((name, version)) => self.bind_named("wl_seat", name, version.min(5)),
+            None => Ok(0),
+        }
+    }
+
+    fn bind_named(&mut self, interface: &str, name: u32, version: u32) -> io::Result<u32> {
         let id = self.id();
         let mut args = vec![name];
         args.extend(string(interface)?);
@@ -268,11 +290,7 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
         } else {
             (0, 0)
         };
-    // wl_keyboard inherits the seat version. Version 4 adds repeat_info.
-    let seat = match c.globals.get("wl_seat") {
-        Some(&(_, version)) => c.bind("wl_seat", version.min(4))?,
-        None => 0,
-    };
+    let mut seat = c.bind_seat()?;
     c.send(surface, 6, &[])?; // initial empty commit
 
     let mut slots: [Option<Buffer>; 2] = [None, None];
@@ -350,14 +368,31 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                 scale = e.arg(0)? as f32 / 120.;
                 reconfigure = true;
             }
-            (id, 0) if id == seat => {
-                let caps = e.arg(0)?;
+            (REGISTRY, 0) => {
+                let (interface, name, version) = e.global()?;
+                if interface == "wl_seat" {
+                    c.seats.push_back((name, version));
+                    if seat == 0 {
+                        seat = c.bind_seat()?;
+                    }
+                }
+            }
+            (id, op) if (id, op) == (REGISTRY, 1) || (id, op) == (seat, 0) => {
+                // A seat can disappear without a final capabilities or leave event.
+                let removed = e.id == REGISTRY;
+                let value = e.arg(0)?;
+                let Some(&(name, version)) = c.seats.front() else { continue };
+                if removed && value != name {
+                    c.seats.retain(|&(id, _)| id != value);
+                    continue;
+                }
+                let caps = if removed { 0 } else { value };
                 if caps & 1 != 0 && mouse == 0 {
                     mouse = c.create(seat, 0, &[])?;
                 } else if caps & 1 == 0 && mouse != 0 {
                     // A disconnected mouse need not send leave or button-up.
                     host.input.extend(pointer.leave());
-                    if c.globals["wl_seat"].1 >= 3 {
+                    if version >= 3 {
                         c.send(mouse, 1, &[])?; // wl_pointer.release
                         mouse = 0;
                     }
@@ -365,14 +400,25 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                 if caps & 2 != 0 && keyboard == 0 {
                     keyboard = c.create(seat, 1, &[])?;
                 } else if caps & 2 == 0 && keyboard != 0 {
-                    if c.globals["wl_seat"].1 >= 3 {
+                    if version >= 3 {
                         c.send(keyboard, 0, &[])?; // wl_keyboard.release
                         keyboard = 0;
                     }
                     repeat = repeat::Repeat::default();
                     held.leave(&mut host.input);
                     keys = Keyboard::default();
+                    if removed || keyboard == 0 {
+                        layout = None;
+                    }
                     compose.reset();
+                }
+                if removed {
+                    if version >= 5 {
+                        c.send(seat, 3, &[])?; // wl_seat.release
+                    }
+                    (mouse, keyboard) = (0, 0);
+                    c.seats.pop_front();
+                    seat = c.bind_seat()?;
                 }
             }
             (id, _) if id == mouse => {

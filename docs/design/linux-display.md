@@ -104,7 +104,13 @@ another output and checks that the screen receives Shift up before the next
 letter. The [Xvfb test](../../crates/inuit-window/tests/x11.rs)
 switches from US international to plain US and then French in one window.
 
-Wayland binds `wl_seat` up to version 4 and uses `wl_keyboard.repeat_info`
+Wayland binds the first `wl_seat` up to version 5. If it disappears, the
+client cancels the press and repeat, releases held modifiers and binds the
+next advertised seat, even if the first sent no leave event. The
+[socket test](../../crates/inuit-window/src/linux/wayland/desktop/tests.rs)
+checks that the replacement inherits neither Shift nor an unfinished click.
+
+Wayland uses `wl_keyboard.repeat_info`
 for the delay in milliseconds and rate in keys per second. A zero rate or
 missing repeat settings disable repeat. The [timer](../../crates/inuit-window/src/linux/wayland/desktop/repeat.rs)
 tracks the most recent repeatable XKB key and looks up its symbol with the

@@ -34,9 +34,19 @@ impl crate::Frames for Animated {
     }
 }
 
-#[test]
-fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<()> {
-    use Request::*;
+struct Session {
+    peer: UnixStream,
+    client: std::thread::JoinHandle<io::Result<()>>,
+    rx: std::sync::mpsc::Receiver<Vec<Input>>,
+    wm: u32,
+    seat: u32,
+    surface: u32,
+    top: u32,
+    xdg: u32,
+    fractional: u32,
+}
+
+fn session(seats: VecDeque<(u32, u32)>) -> io::Result<Session> {
     let (socket, mut peer) = UnixStream::pair()?;
     let (tx, rx) = std::sync::mpsc::channel();
     // Deadlock guard only. Pongs, not timeouts, delimit the observed requests.
@@ -49,10 +59,10 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
                 ("wl_compositor".into(), (1, 4)),
                 ("wl_shm".into(), (2, 1)),
                 ("xdg_wm_base".into(), (3, 1)),
-                ("wl_seat".into(), (4, 4)),
                 ("wp_viewporter".into(), (5, 1)),
                 ("wp_fractional_scale_manager_v1".into(), (6, 1)),
             ]),
+            seats,
             next: 4,
             recycled: vec![],
         };
@@ -75,6 +85,70 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
             _ => {}
         }
     };
+    Ok(Session { peer, client, rx, wm, seat, surface, top, xdg, fractional })
+}
+
+#[test]
+fn seat_handoff_cancels_press_and_releases_shift_before_new_input() -> io::Result<()> {
+    let Session { mut peer, client, rx, wm, seat, surface, top, xdg, .. } = session([(4, 5), (8, 4)].into())?;
+    peer.write_all(&message(seat, 0, &[3]))?;
+    let mouse = Event::read(&mut peer)?.arg(0)?;
+    let keyboard = Event::read(&mut peer)?.arg(0)?;
+    peer.write_all(&message(keyboard, 1, &[1, surface, 0]))?;
+    peer.write_all(&message(keyboard, 3, &[2, 3, 42, 1]))?;
+    peer.write_all(&message(keyboard, 4, &[3, 1, 0, 0, 0]))?;
+    peer.write_all(&message(mouse, 0, &[4, surface, 12 * 256, 20 * 256]))?;
+    peer.write_all(&message(mouse, 3, &[5, 6, 272, 1]))?;
+    // Removing an inactive seat must not disturb Shift. The active seat
+    // then vanishes without sending leave, capabilities or a key release.
+    let mut args = vec![7];
+    args.extend(string("wl_seat")?);
+    args.push(4);
+    peer.write_all(&message(REGISTRY, 0, &args))?;
+    peer.write_all(&message(REGISTRY, 1, &[7]))?;
+    peer.write_all(&message(keyboard, 3, &[6, 7, 30, 1]))?;
+    peer.write_all(&message(wm, 0, &[10]))?;
+    let pong = Event::read(&mut peer)?;
+    assert_eq!((pong.id, pong.op), (wm, 3));
+    peer.write_all(&message(REGISTRY, 1, &[4]))?;
+    peer.write_all(&message(wm, 0, &[11]))?;
+    let release = Event::read(&mut peer)?;
+    assert_eq!((release.id, release.op), (mouse, 1));
+    let release = Event::read(&mut peer)?;
+    assert_eq!((release.id, release.op), (keyboard, 0));
+    let release = Event::read(&mut peer)?;
+    assert_eq!((release.id, release.op), (seat, 3));
+    let bind = Event::read(&mut peer)?;
+    assert_eq!((bind.id, bind.op, bind.arg(0)?), (REGISTRY, 0, 8));
+    let replacement = *bind.words.last().unwrap();
+    let pong = Event::read(&mut peer)?;
+    assert_eq!((pong.id, pong.op), (wm, 3));
+    peer.write_all(&message(replacement, 0, &[3]))?;
+    let pointer = Event::read(&mut peer)?.arg(0)?;
+    let new = Event::read(&mut peer)?.arg(0)?;
+    // Re-enter at the same point. An unmatched release cannot finish the old press.
+    peer.write_all(&message(pointer, 0, &[7, surface, 12 * 256, 20 * 256]))?;
+    peer.write_all(&message(pointer, 3, &[8, 9, 272, 0]))?;
+    peer.write_all(&message(pointer, 3, &[9, 10, 272, 1]))?;
+    peer.write_all(&message(pointer, 3, &[10, 11, 272, 0]))?;
+    peer.write_all(&message(new, 1, &[11, surface, 0]))?;
+    peer.write_all(&message(new, 3, &[12, 13, 30, 1]))?;
+    peer.write_all(&message(xdg, 0, &[7]))?;
+    peer.write_all(&message(top, 1, &[]))?;
+    client.join().unwrap()?;
+    let shift = |pressed| Input::Key(Key::Modifier { modifier: "shift", pressed });
+    assert_eq!(rx.try_recv().unwrap(), [
+        shift(true), Input::Hover(Some((12., 20.))), Input::PressDown(12., 20.), Input::Text("A".into()),
+        Input::Hover(None), shift(false), Input::Hover(Some((12., 20.))),
+        Input::PressDown(12., 20.), Input::PressUp(12., 20.), Input::Text("a".into()),
+    ]);
+    Ok(())
+}
+
+#[test]
+fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<()> {
+    use Request::*;
+    let Session { mut peer, client, rx, wm, seat, surface, top, xdg, fractional } = session([(4, 5)].into())?;
     peer.write_all(&message(seat, 0, &[1]))?;
     let mouse = Event::read(&mut peer)?.arg(0)?;
     let mut step = |events: Vec<u8>| -> io::Result<Vec<Request>> {
