@@ -36,7 +36,7 @@ fn mixed_fields_match_the_host_at_run_boundaries() {
         "אב 12.3 A", "A אב 1,234", "אב, A", "A, אב", "אב 12.3", "אב.גד",
         "אב -12.3 A", "A אב +42", "אב 4-5", "אב $12.30", "A אב 20% B", "אב #42", "A אב $$12%% B",
         "אב ₪12.30", "A אב 12€ B", "אב £$2%", "אב 4−5", "A אב −12", "אב ₪ € A",
-        "א1oﬃ", "ﬀ אב 1", "אב ﬂ 12", "ﬃאבﬄ", "A אב ﬃ"] {
+        "א1oﬃ", "ﬀ אב 1", "אב ﬂ 12", "ﬃאבﬄ", "A אב ﬃ", "אA\u{200b}f\u{200b}i"] {
         for caret in s.char_indices().map(|(i, _)| i).chain([s.len()]) {
             for anchor in [0, caret, s.len()] { cases.push((s, caret, anchor)); }
         }
@@ -90,6 +90,26 @@ fn mixed_fields_distinguish_directional_marks_joiners_and_tabs() {
     }
     for spacing in [2., -4.] { compare_font(FONT.to_vec(), &cases, spacing, None); }
     compare_font(FONT.to_vec(), &[("\u{200e}אa", 3, 0)], 2., None);
+}
+
+#[test]
+fn mixed_pair_selections_follow_the_fonts_substitution_table() {
+    let mut cases = Vec::new();
+    for text in ["אf\u{200b}i", "אf\u{200d}i", "אf\u{200e}i", "אf\u{200c}i", "אf\u{200f}i", "אf\ti",
+        "אf\u{200d}f", "אf\u{200b}l", "אt\u{200e}t", "אf\u{200c}f", "אf\u{200f}l", "אt\tt",
+        "אffi f\u{200b}l", "אffl f\u{200d}f"] {
+        for caret in 0..=text.len() {
+            for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }
+        }
+    }
+    // Keep the presentation glyph in cmap, but disable the liga lookup.
+    let mut control = FONT.to_vec();
+    let gsub = control[12..].chunks_exact_mut(16).find(|entry| &entry[..4] == b"GSUB").unwrap();
+    gsub[..4].copy_from_slice(b"NONE");
+    for spacing in [2., -4.] {
+        compare_font(FONT.to_vec(), &cases, spacing, None);
+        compare_font(control.clone(), &cases, spacing, None);
+    }
 }
 
 #[test]

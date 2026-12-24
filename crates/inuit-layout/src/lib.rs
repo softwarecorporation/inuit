@@ -610,6 +610,13 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut cells = ScratchVec::with_capacity(scratch, count)?;
     let mut glyphs = laid.glyphs.iter().peekable();
     let mut triple = inuit_text::triple_at(face, node.text);
+    let mut pairs = inuit_text::pair_glyphs(face);
+    let mut joined = |at: usize| {
+        let mut tail = node.text.get(at..)?.chars();
+        let first = tail.next()?;
+        let control = tail.next().filter(|&c| rtl::transparent(c))?;
+        pairs(first, tail.next()?).map(|id| (control, id))
+    };
     let mut left = 0.;
     let rtl = mixed && inuit_text::starts_right(node.text);
     let mut levels = rtl::Levels::new(node.text, rtl);
@@ -654,6 +661,14 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             for _ in 0..inuit_text::attached_marks(face, &node.text[last..end]) { glyphs.next(); }
         }
         let glyph_end = laid.glyphs.len() - glyphs.len();
+        // Keep the first ink slot for the substitute. Skip the placeholder
+        // (if present) and second letter without changing the cached ink.
+        let across = if mixed && matches!(ch, 'f' | 't') { joined(start) } else { None };
+        let (glyph, end) = if let Some((control, id)) = across {
+            chars.nth(1);
+            glyphs.nth(usize::from(inuit_text::plain_ink(control)));
+            (id, chars.peek().map_or(node.text.len(), |&(at, _)| at))
+        } else { (glyph, end) };
         // Joiners belong to the preceding grapheme, unlike a zero-width space.
         let end = if let Some((at, joiner)) = chars.next_if(|&(_, c)| matches!(c, '\u{200c}' | '\u{200d}')) {
             if inuit_text::plain_ink(joiner) { glyphs.next(); }
@@ -670,14 +685,15 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 step += face.advance(0) * px;
             }
             if let Some(&(_, c)) = chars.peek() {
+                let next_at = if rtl::invisible(c) { end + c.len_utf8() } else { end };
                 let next = if ch == '\t' || matches!(c, '\t' | '\u{61c}' | '\u{200f}') { 0 }
                     else if c == ' ' { space }
+                    else if matches!(node.text.as_bytes().get(next_at), Some(b'f' | b't')) && let Some((_, id)) = joined(next_at) { id }
                     else if rtl::invisible(c) { glyphs.clone().nth(usize::from(inuit_text::plain_ink(c))).map_or(0, |g| g.glyph) }
                     else { glyphs.peek().map_or(0, |g| g.glyph) };
                 if glyph != 0 && next != 0 {
-                    let kern = if ch == ' ' { face.kerning(space, next) }
+                    let kern = if ch == ' ' || across.is_some() { face.kerning(glyph, next) }
                         else { face.cluster_kerning(&laid.glyphs[first..glyph_end], next) };
-                    let next_at = if rtl::invisible(c) { end + c.len_utf8() } else { end };
                     if kern != 0. && direction(&mut levels.clone(), next_at) == (level, hebrew)
                         && (!hebrew || face.hebrew_kerning()) {
                         step += kern * px;
@@ -697,7 +713,14 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         // visual cells, use that slot for the start of the logical ink range.
         let cell = Cell { start, end, top: 0., bottom: laid.height, left, right,
             level, span: if mixed { first } else { 0 }, glyph_end };
-        if pair {
+        if let Some((control, _)) = across {
+            let i = start + 1 + control.len_utf8();
+            if control != '\u{200d}' {
+                cells.push(scratch, Cell { end: start + 1, ..cell })?;
+            }
+            cells.push(scratch, Cell { start: if control == '\u{200d}' { start } else { start + 1 }, end: i, ..cell })?;
+            cells.push(scratch, Cell { start: i, ..cell })?;
+        } else if pair {
             let edge = |i| left + (right - left) * i as f32 / letters as f32;
             for i in 0..letters {
                 let mut part = Cell { start: start + i, end: if i + 1 == letters { end } else { start + i + 1 }, ..cell };
@@ -709,7 +732,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         }
         if !mixed { left = right; }
     }
-    if mixed { rtl::reorder(node, laid, cells.as_mut_slice(), face.advance(space) * px, scratch)?; }
+    if mixed { rtl::reorder(node, laid, cells.as_mut_slice(), face.advance(space) * px, joined, scratch)?; }
     Ok(cells.into_slice())
 }
 

@@ -1044,7 +1044,20 @@ pub fn triple_at<'a>(face: &'a Face<'_>, text: &'a str) -> impl FnMut(usize, u16
     }
 }
 
-// A presentation form in the cmap alone does not enable a ligature.
+// Mixed fields can join a pair after the plain ink cache. Remember failed
+// lookups too: a presentation form in cmap alone does not enable a pair.
+#[doc(hidden)]
+pub fn pair_glyphs<'a>(face: &'a Face<'_>) -> impl FnMut(char, char) -> Option<u16> + 'a {
+    let (mut ff, mut fi, mut fl, mut tt) = (None, None, None, None);
+    move |first, second| {
+        let cached = match (first, second) {
+            ('f', 'f') => &mut ff, ('f', 'i') => &mut fi, ('f', 'l') => &mut fl, ('t', 't') => &mut tt,
+            _ => return None,
+        };
+        *cached.get_or_insert_with(|| latin_ligature(face, first, second, None).map(|(id, _)| id))
+    }
+}
+
 fn latin_ligature(face: &Face<'_>, leading: char, second: char, third: Option<char>) -> Option<(u16, usize)> {
     use ttf_parser::gsub::SubstitutionSubtable;
     let table = face.face.tables().gsub.as_ref()?;

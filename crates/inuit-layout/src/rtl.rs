@@ -11,6 +11,10 @@ pub(super) fn invisible(ch: char) -> bool {
     matches!(ch, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}')
 }
 
+pub(super) fn transparent(ch: char) -> bool {
+    matches!(ch, '\u{200b}' | '\u{200d}' | '\u{200e}' | '\u{2060}' | '\u{feff}')
+}
+
 pub(super) fn field_mark(ch: char) -> bool {
     matches!(ch, '\u{300}'..='\u{36f}' | '\u{591}'..='\u{5bd}' | '\u{5bf}' | '\u{5c1}' | '\u{5c2}'
         | '\u{5c4}' | '\u{5c5}' | '\u{5c7}')
@@ -30,13 +34,16 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
             '\t' => controls = true,
             _ if invisible(ch) => {
                 // A strong letter or paragraph edge fixes the adjacent level.
-                // Leave neutral sequences and cross-control ligatures to shaping.
+                // Leave neutral sequences and competing ff/ffi substitutions to shaping.
                 let next = text[at + ch.len_utf8()..].chars().next();
                 let letter = |c: char| c.is_ascii_alphabetic() || matches!(c, 'א'..='ת');
                 if (at != 0 && !letter(previous)) || !next.is_none_or(letter) { return FieldRun::Unsupported; }
-                if !matches!(ch, '\u{61c}' | '\u{200f}' | '\u{200c}')
-                    && matches!((previous, next), ('f', Some('f' | 'i' | 'l')) | ('t', Some('t'))) {
-                    return FieldRun::Unsupported;
+                if transparent(ch) && matches!((previous, next), ('f', Some('f' | 'i' | 'l')) | ('t', Some('t'))) {
+                    let before = text[..at - 1].chars().rev().find(|&c| !transparent(c));
+                    let after = text[at + ch.len_utf8() + 1..].chars().find(|&c| !transparent(c));
+                    if before == Some(previous) || matches!((next, after), (Some('f'), Some('f' | 'i' | 'l')) | (Some('t'), Some('t'))) {
+                        return FieldRun::Unsupported;
+                    }
                 }
                 controls = true;
             }
@@ -186,7 +193,8 @@ fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
         .map(|b| space * if b == b'\t' { 4. } else { 1. } + node.style.letter_spacing).sum::<f32>()
 }
 
-pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], space: f32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], space: f32,
+    mut joined: impl FnMut(usize) -> Option<(char, u16)>, scratch: &mut Scratch<'a>) -> Result<(), Full> {
     let text = node.text.as_bytes();
     let base = u8::from(inuit_text::starts_right(node.text));
     // Reverse nested level-2 runs first so the enclosing RTL reversal
@@ -212,6 +220,10 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
             let mut pen = x;
             if c.level == 1 && c.end < text.len() { pen += node.style.letter_spacing; }
             for mut glyph in source.iter().copied() {
+                // A non-adjacent pair was joined after the plain glyph cache.
+                if count > 1 && let Some((_, id)) = joined(c.start) {
+                    glyph.glyph = id;
+                }
                 glyph.x = pen + (glyph.x - source[0].x);
                 ink.push(scratch, glyph)?;
             }
