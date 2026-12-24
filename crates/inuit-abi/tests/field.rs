@@ -97,7 +97,8 @@ fn mixed_pair_selections_follow_the_fonts_substitution_table() {
     let mut cases = Vec::new();
     for text in ["אf\u{200b}i", "אf\u{200d}i", "אf\u{200e}i", "אf\u{200c}i", "אf\u{200f}i", "אf\ti",
         "אf\u{200d}f", "אf\u{200b}l", "אt\u{200e}t", "אf\u{200c}f", "אf\u{200f}l", "אt\tt",
-        "אffi f\u{200b}l", "אffl f\u{200d}f"] {
+        "אffi f\u{200b}l", "אffl f\u{200d}f", "אf\u{200b}fi", "אff\u{200d}l", "אf\u{200d}f\u{200d}i",
+        "אf\u{200b}ff\u{200b}l", "אt\u{200b}tt", "אf\u{200c}fi"] {
         for caret in 0..=text.len() {
             for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }
         }
@@ -106,8 +107,11 @@ fn mixed_pair_selections_follow_the_fonts_substitution_table() {
     let mut control = FONT.to_vec();
     let gsub = control[12..].chunks_exact_mut(16).find(|entry| &entry[..4] == b"GSUB").unwrap();
     gsub[..4].copy_from_slice(b"NONE");
+    // Geist prefers ff plus i. Instrument Sans takes all three letters.
+    let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     for spacing in [2., -4.] {
         compare_font(FONT.to_vec(), &cases, spacing, None);
+        compare_font(instrument.to_vec(), &cases, spacing, None);
         compare_font(control.clone(), &cases, spacing, None);
     }
 }

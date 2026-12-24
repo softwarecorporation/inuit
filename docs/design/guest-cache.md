@@ -164,12 +164,12 @@ own direction. A zero-width space inherits the previous cell's direction,
 or the paragraph direction at the start. Joiners stay in the preceding
 grapheme. A final invisible cell has a stop but no extra letter spacing.
 
-The font's Latin `liga` lookup decides whether `ff`, `fi`, `fl` or `tt` join
-across a transparent control. The guest only joins isolated pairs here, so
-it cannot consume a letter from a competing `ffi` or `ffl` substitution.
-A zero-width joiner leaves two selectable graphemes;
-a zero-width space or left-to-right mark leaves three. A non-joiner, tab
-or change of direction prevents the substitution.
+The field and plain shaper use the same Latin `liga` lookup. When a
+transparent control interrupts `ffi` or `ffl`, the field replays the font's
+rules in order, even if the cache already joined two adjacent letters.
+Geist chooses `ff` followed by `i`; Instrument Sans joins all three.
+Each source grapheme keeps a selectable share of the resulting glyph.
+A non-joiner, tab or change of direction prevents a substitution across it.
 
 When a mixed word falls back to source order, the host replay uses the
 same [plain glyph positions](../../crates/inuit-text/src/lib.rs) as the guest.

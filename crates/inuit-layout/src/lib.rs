@@ -598,24 +598,45 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
 // A single line already has every ink pen, including kerning and tracking.
 // Recover only the blanks missing from the glyph cache and the final advance.
 fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    if face.is_variable() { varied_field(face, node, laid, scratch) }
+    else { field_replay(face, node, laid, scratch) }
+}
+
+// Keep the temporary Face off the fixed-font guest stack.
+#[inline(never)]
+fn varied_field<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let style = &node.style;
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
+    field_replay(face, node, laid, scratch)
+}
+
+#[inline(never)]
+fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let style = &node.style;
     let px = style.font_size;
     let space = face.glyph(' ');
     let f = face.glyph('f');
     let mixed = !node.text.is_ascii();
+    let replay = mixed && node.text.chars().any(rtl::transparent);
+    if replay && inuit_text::has_latin_pair(node.text) {
+        laid.glyphs = inuit_text::unjoined_ink(face, node.text, laid.glyphs, scratch)?;
+    }
     let mut chars = node.text.char_indices().filter(|&(_, c)| !rtl::field_mark(c)).peekable();
     let count = if mixed { chars.clone().count() } else { node.text.len() };
     let mut cells = ScratchVec::with_capacity(scratch, count)?;
     let mut glyphs = laid.glyphs.iter().peekable();
     let mut triple = inuit_text::triple_at(face, node.text);
-    let mut pairs = inuit_text::pair_glyphs(face);
+    let mut ligature = inuit_text::latin_ligatures(face);
     let mut joined = |at: usize| {
-        let mut tail = node.text.get(at..)?.chars();
-        let first = tail.next()?;
-        let control = tail.next().filter(|&c| rtl::transparent(c))?;
-        pairs(first, tail.next()?).map(|id| (control, id))
+        if !replay { return None; }
+        let mut tail = node.text.get(at..)?.char_indices().filter(|&(_, c)| !rtl::transparent(c));
+        let (_, first) = tail.next()?;
+        let (second_at, second) = tail.next()?;
+        let third = if second == 'f' { tail.next().filter(|&(_, c)| matches!(c, 'i' | 'l')) } else { None };
+        let (id, len) = ligature(first, second, third.map(|(_, c)| c))?;
+        let last = if len == 3 { third?.0 } else { second_at };
+        Some((at + last + 1, id))
     };
     let mut left = 0.;
     let rtl = mixed && inuit_text::starts_right(node.text);
@@ -661,13 +682,14 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             for _ in 0..inuit_text::attached_marks(face, &node.text[last..end]) { glyphs.next(); }
         }
         let glyph_end = laid.glyphs.len() - glyphs.len();
-        // Keep the first ink slot for the substitute. Skip the placeholder
-        // (if present) and second letter without changing the cached ink.
-        let across = if mixed && matches!(ch, 'f' | 't') { joined(start) } else { None };
-        let (glyph, end) = if let Some((control, id)) = across {
-            chars.nth(1);
-            glyphs.nth(usize::from(inuit_text::plain_ink(control)));
-            (id, chars.peek().map_or(node.text.len(), |&(at, _)| at))
+        // Only the first slot paints. Consume the exact source range chosen
+        // by the font, including any transparent placeholders inside it.
+        let across = if matches!(ch, 'f' | 't') { joined(start) } else { None };
+        let (glyph, end) = if let Some((limit, id)) = across {
+            while let Some((_, c)) = chars.next_if(|&(at, _)| at < limit) {
+                if inuit_text::plain_ink(c) { glyphs.next(); }
+            }
+            (id, limit)
         } else { (glyph, end) };
         // Joiners belong to the preceding grapheme, unlike a zero-width space.
         let end = if let Some((at, joiner)) = chars.next_if(|&(_, c)| matches!(c, '\u{200c}' | '\u{200d}')) {
@@ -713,13 +735,14 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         // visual cells, use that slot for the start of the logical ink range.
         let cell = Cell { start, end, top: 0., bottom: laid.height, left, right,
             level, span: if mixed { first } else { 0 }, glyph_end };
-        if let Some((control, _)) = across {
-            let i = start + 1 + control.len_utf8();
-            if control != '\u{200d}' {
-                cells.push(scratch, Cell { end: start + 1, ..cell })?;
+        if across.is_some() {
+            let mut from = start;
+            for (offset, c) in node.text[start..end].char_indices().skip(1) {
+                if matches!(c, '\u{200c}' | '\u{200d}') { continue; }
+                cells.push(scratch, Cell { start: from, end: start + offset, ..cell })?;
+                from = start + offset;
             }
-            cells.push(scratch, Cell { start: if control == '\u{200d}' { start } else { start + 1 }, end: i, ..cell })?;
-            cells.push(scratch, Cell { start: i, ..cell })?;
+            cells.push(scratch, Cell { start: from, ..cell })?;
         } else if pair {
             let edge = |i| left + (right - left) * i as f32 / letters as f32;
             for i in 0..letters {

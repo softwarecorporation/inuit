@@ -1044,21 +1044,21 @@ pub fn triple_at<'a>(face: &'a Face<'_>, text: &'a str) -> impl FnMut(usize, u16
     }
 }
 
-// Mixed fields can join a pair after the plain ink cache. Remember failed
-// lookups too: a presentation form in cmap alone does not enable a pair.
+// Keep the table's choice of pair or triple, including failed lookups.
 #[doc(hidden)]
-pub fn pair_glyphs<'a>(face: &'a Face<'_>) -> impl FnMut(char, char) -> Option<u16> + 'a {
-    let (mut ff, mut fi, mut fl, mut tt) = (None, None, None, None);
-    move |first, second| {
-        let cached = match (first, second) {
-            ('f', 'f') => &mut ff, ('f', 'i') => &mut fi, ('f', 'l') => &mut fl, ('t', 't') => &mut tt,
+pub fn latin_ligatures<'a>(face: &'a Face<'_>) -> impl FnMut(char, char, Option<char>) -> Option<(u16, u8)> + 'a {
+    let (mut ff, mut fi, mut fl, mut ffi, mut ffl, mut tt) = (None, None, None, None, None, None);
+    move |first, second, third| {
+        let cached = match (first, second, third) {
+            ('f', 'f', Some('i')) => &mut ffi, ('f', 'f', Some('l')) => &mut ffl,
+            ('f', 'f', _) => &mut ff, ('f', 'i', _) => &mut fi, ('f', 'l', _) => &mut fl, ('t', 't', _) => &mut tt,
             _ => return None,
         };
-        *cached.get_or_insert_with(|| latin_ligature(face, first, second, None).map(|(id, _)| id))
+        *cached.get_or_insert_with(|| latin_ligature(face, first, second, third))
     }
 }
 
-fn latin_ligature(face: &Face<'_>, leading: char, second: char, third: Option<char>) -> Option<(u16, usize)> {
+fn latin_ligature(face: &Face<'_>, leading: char, second: char, third: Option<char>) -> Option<(u16, u8)> {
     use ttf_parser::gsub::SubstitutionSubtable;
     let table = face.face.tables().gsub.as_ref()?;
     let script = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn"))
@@ -1102,7 +1102,7 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
     let mut deferred = None;
     let mut expanded = None;
     let mut last_pair = None;
-    let (mut ff, mut fi, mut fl, mut ffi, mut ffl, mut tt) = (None, None, None, None, None, None);
+    let mut ligature = latin_ligatures(face);
     core::iter::from_fn(move || {
         if let Some((start, mark)) = expanded.take() { return Some((start, chars.offset(), mark, None)); }
         let (start, mut ch) = chars.next()?;
@@ -1129,12 +1129,8 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
                 && spans.binary_search_by_key(&(start + 2), |span| span.end).is_err()
                 && !chars.as_str().chars().nth(2).is_some_and(|c| matches!(c, '\u{300}'..='\u{36f}'))
             { Some(last) } else { None };
-            let cached = match (next, third) {
-                ('f', Some('i')) => &mut ffi, ('f', Some('l')) => &mut ffl,
-                ('f', _) => &mut ff, ('i', _) => &mut fi, ('t', _) => &mut tt, _ => &mut fl,
-            };
-            if let Some((glyph, len)) = *cached.get_or_insert_with(|| latin_ligature(face, ch, next, third)) {
-                chars.nth(len - 2);
+            if let Some((glyph, len)) = ligature(ch, next, third) {
+                chars.nth(usize::from(len - 2));
                 return Some((start, chars.offset(), ch, Some(glyph)));
             }
         }
@@ -1162,6 +1158,25 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
         }
         Some((start, chars.offset(), ch, None))
     })
+}
+
+// A cached fi may have to split when a preceding f joins across a control.
+// Preserve every other cached glyph, including expanded accents.
+#[doc(hidden)]
+#[inline(never)]
+pub fn unjoined_ink<'a>(face: &Face<'_>, text: &str, glyphs: &'a [Placed], scratch: &mut Scratch<'a>) -> Result<&'a [Placed], Full> {
+    let slots = plain_slots(face, text) - text.chars().filter(|&c| !plain_ink(c)).count();
+    if slots == glyphs.len() { return Ok(glyphs); }
+    let mut ink = ScratchVec::with_capacity(scratch, slots)?;
+    let mut source = glyphs.iter();
+    for (start, end, ch, pair) in plain_chars(face, text, &[], true) {
+        if !plain_ink(ch) { continue; }
+        let Some(&glyph) = source.next() else { return Ok(glyphs) };
+        if pair.is_some() {
+            for c in text[start..end].chars() { ink.push(scratch, Placed { glyph: face.glyph(c), ..glyph })?; }
+        } else { ink.push(scratch, glyph)?; }
+    }
+    Ok(ink.into_slice())
 }
 
 // Count only marks left after the same composition used by plain_run.

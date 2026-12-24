@@ -581,6 +581,7 @@ fn compare_clicks(face: &Face<'_>, spacing: f32) {
         "א\u{200b}a", "א\u{200d}b", "א\u{200f}a", "אa\u{61c}b",
         "אf\u{200b}i", "אf\u{200d}i", "אf\u{200e}i", "אf\u{200f}i", "אf\ti",
         "אf\u{200d}f", "אf\u{200b}l", "אt\u{200e}t", "אf\u{200c}f", "אffi f\u{200b}l",
+        "אf\u{200b}fi", "אff\u{200d}l", "אf\u{200b}f\u{200b}i", "אf\u{200b}ff\u{200b}l",
         "אe\u{301}", "e\u{301}אב", "אéב", "e\u{301}אבe\u{301}", "Ae\u{301}B",
         "א1oﬃ", "ﬀ אב 1", "אב ﬂ 12", "ﬃאבﬄ", "A אב ﬃ"] {
         let values = serde_json::json!({"s":text}).to_string();
