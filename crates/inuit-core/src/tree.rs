@@ -168,6 +168,42 @@ pub struct Image<'a> {
     pub pixels: &'a [u8],
 }
 
+/// Layout may revisit a picture before advancing. Only the same borrowed
+/// slice identifies a binding: a filename can have identical text.
+#[doc(hidden)]
+#[inline]
+pub fn inline_picture(held: &[Image<'_>], next: &mut usize, name: &str) -> Option<(u32, u32, u32)> {
+    let matches = |image: &Image<'_>| core::ptr::eq(image.name, name);
+    let position = if *next != 0 && held.get(*next - 1).is_some_and(matches) {
+        *next - 1
+    } else if held.get(*next).is_some_and(matches) {
+        *next
+    } else {
+        held.iter().position(matches)?
+    };
+    let image = held.get(position)?;
+    *next = position + 1;
+    Some((position as u32, image.width, image.height))
+}
+
+#[test]
+fn inline_picture_checks_slice_identity_and_hint_bounds() {
+    let name = String::from("row.photo");
+    let file = name.clone();
+    let picture = Image { name: &name, width: 1, height: 2, pixels: &[0; 8] };
+    let images = [Image { name: &name[..3], ..picture }, picture, picture];
+    for (mut next, index) in [(0, 1), (1, 1), (2, 1), (3, 2), (4, 1), (usize::MAX, 1)] {
+        let original = next;
+        assert_eq!(inline_picture(&[], &mut next, &name), None);
+        assert_eq!(inline_picture(&images, &mut next, &file), None);
+        assert_eq!(next, original);
+        assert_eq!(inline_picture(&images, &mut next, &name), Some((index, 1, 2)));
+        assert_eq!(next, index as usize + 1);
+        assert_eq!(inline_picture(&images, &mut next, &name[..3]), Some((0, 1, 2)));
+        assert_eq!(next, 1);
+    }
+}
+
 /// A size along one axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Size {

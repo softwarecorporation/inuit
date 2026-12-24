@@ -22,8 +22,9 @@ for both layout and drawing. In a loop, `row.photo` can name `rows[0].photo`
 and `rows[1].photo` on successive turns. The node's `src` and its inline
 picture's `name` borrow the same slice. The host and guest resolve sizes
 through `image_size` using the same slice identity as drawing, so a file
-with the same spelling still resolves separately. Each pass checks the last
-inline picture and the next one before scanning for an out-of-order source.
+with the same spelling still resolves separately. Both use `inuit-core`'s
+`inline_picture` with a separate hint per pass. It checks the last picture
+and the next one before scanning for an out-of-order source.
 Public layout still matches caller-supplied pictures by name, even across
 independent copies.
 

@@ -887,18 +887,7 @@ impl<T: TextMeasurer> TextMeasurer for WithPictures<'_, T> {
 
 impl ImageSource for Held<'_> {
     fn image(&mut self, name: &str) -> Option<(u32, u32, u32)> {
-        let Held(held, next) = self;
-        let matches = |image: &inuit_core::tree::Image<'_>| core::ptr::eq(image.name, name);
-        let position = if *next != 0 && held.get(*next - 1).is_some_and(matches) {
-            *next - 1
-        } else if held.get(*next).is_some_and(matches) {
-            *next
-        } else {
-            held.iter().position(matches)?
-        };
-        *next = position + 1;
-        let found = held.get(position)?;
-        Some((position as u32, found.width, found.height))
+        inuit_core::tree::inline_picture(self.0, &mut self.1, name)
     }
 }
 

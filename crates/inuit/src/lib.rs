@@ -24,7 +24,7 @@ use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::{Family, FontAxes, Kind, Role, Screen, Style};
 use inuit_core::ReadError;
 use inuit_layout::{Layout, LayoutNode, Memo};
-use inuit_core::tree::Image as ScreenImage;
+use inuit_core::tree::{Image as ScreenImage, inline_picture};
 use inuit_scene::{DrawRecord, ImageSource, disabled as boxed};
 use inuit_text::RgbaPage;
 use inuit_soft::{paint_with_scratch, scratch_bytes, Target};
@@ -1342,21 +1342,6 @@ fn picture_index(read: &[(String, inuit_image::Image)], next: &mut usize, name: 
     };
     *next = index + 1;
     Some(index)
-}
-
-fn inline_picture(held: &[ScreenImage<'_>], next: &mut usize, name: &str) -> Option<(u32, u32, u32)> {
-    // Layout can probe one node repeatedly before moving to the next picture.
-    let matches = |image: &ScreenImage<'_>| core::ptr::eq(image.name, name);
-    let position = if *next != 0 && held.get(*next - 1).is_some_and(matches) {
-        *next - 1
-    } else if held.get(*next).is_some_and(matches) {
-        *next
-    } else {
-        held.iter().position(matches)?
-    };
-    *next = position + 1;
-    let image = held.get(position)?;
-    Some((position as u32, image.width, image.height))
 }
 
 impl ImageSource for Pictures<'_, '_> {
