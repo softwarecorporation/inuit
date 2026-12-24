@@ -137,12 +137,14 @@ fn missing_hebrew_keeps_visual_stops_in_mixed_words_and_separate_runs() {
     let ink = field.text.unwrap().glyphs;
     assert_eq!((ink[0].glyph, ink[1].glyph), (face.glyph('a'), face.glyph('b')));
 
-    // This face also lacks the currency sign. Keep the plain replay.
+    // The two missing spacing characters still have distinct byte ranges.
     let face = Face::new(include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf"), 0, 400).unwrap();
     let screen = read_view_ir(ir, Some(r#"{"s":"א₪a"}"#.as_bytes()), 1., scratch).unwrap();
     let field = layout(&screen, 96., 32., &mut SingleFace(&face), scratch).unwrap().nodes[1];
-    assert!(field.cells().is_empty());
-    assert_eq!(field.text.unwrap().glyphs[2].glyph, face.glyph('a'));
+    let [a, shekel, alef] = field.cells() else { panic!("expected three visual cells") };
+    assert_eq!((a.start, shekel.start, shekel.end, alef.start), (5, 2, 5, 0));
+    let ink = field.text.unwrap().glyphs;
+    assert_eq!((ink[0].glyph, ink[1].glyph, ink[2].glyph), (face.glyph('a'), 0, 0));
 }
 
 #[test]

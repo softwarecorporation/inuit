@@ -70,6 +70,16 @@ fn missing_hebrew_matches_the_host_during_typing_and_selection() {
 }
 
 #[test]
+fn mixed_fields_keep_missing_symbols_and_retreating_ink_aligned() {
+    let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    for (font, text, spacing) in [(instrument.as_slice(), "א₪a", -4.), (instrument.as_slice(), "א₪12.3", 0.),
+        (FONT, "אב fi", -12.), (FONT, "א₪12", -1.)] {
+        let cases: Vec<_> = (0..=text.len()).flat_map(|caret| (0..=text.len()).map(move |anchor| (text, caret, anchor))).collect();
+        compare_font(font.to_vec(), &cases, spacing, None);
+    }
+}
+
+#[test]
 fn missing_accent_advances_ink_without_splitting_the_field_grapheme() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     assert_eq!(inuit_text::Face::new(font, 0, 400).unwrap().glyph('\u{323}'), 0);

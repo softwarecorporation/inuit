@@ -187,6 +187,12 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
         }
         x = left;
     }
+    // Host ink aligns to the nonnegative line width. Insertion stops
+    // keep the signed pen even when negative tracking reverses the line.
+    if base == 1 && cells.len() == node.text.chars().count() {
+        laid.width = x.max(0.);
+        if x < 0. { for g in ink.as_mut_slice() { g.x -= x; } }
+    }
     laid.glyphs = ink.into_slice();
     Ok(())
 }

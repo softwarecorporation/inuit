@@ -404,7 +404,7 @@ fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool
             range.end = move_grapheme(&field, Move::Forward, false).selection.caret;
         }
     }
-    let (x, y) = laid.text_origin;
+    let (x, y) = laid.selection_origin(node);
     let selected = move |c: &inuit_text::Cell| !range.is_empty() && c.start < range.end && c.end > range.start;
     let covered = selected.clone();
     laid.cells().chunk_by(move |a, b| {

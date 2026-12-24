@@ -1605,9 +1605,9 @@ with sorted keys and a new `id` for each change.
   exactly between two stops picks the earlier source byte, as on the host.
   The [field tests](../../crates/inuit-abi/tests/field.rs) compare selection
   pixels and the [stop tests](../../crates/inuit-abi/tests/rtl_marks.rs)
-  check clicks against the shaped text. When only Hebrew letters are missing,
-  each keeps its visual cell and the font's missing-glyph advance. Other missing
-  glyphs in mixed words still use source order for plain measurements.
+  check clicks against the shaped text. In a supported single-face run,
+  missing spacing characters such as `א` and `₪` keep separate visual cells
+  with the font's missing-glyph advance. Combining marks stay with their base.
   Spaces at either end or between unlike scripts follow the
   paragraph direction. Trailing spaces stay selectable outside the ink width.
   Each cell keeps its source byte range for clicks and selections, including
