@@ -1499,6 +1499,10 @@ with sorted keys and a new `id` for each change.
   gives the ellipsis its own cell outside the links. A linked space or tab
   that wraps onto a blank row before the ellipsis still accepts taps on that
   row, as the [tap test](../../crates/inuit-abi/tests/action_at.rs) checks.
+  When even the ellipsis cannot fit, the hidden row has no tap target.
+  A measurer that reports glyphs without cells still gets insertion stops
+  for visible spaces. Layout distinguishes the two cases by measuring a
+  space and a letter together with the first span's style.
   The last link keeps its tracking gap but loses any kerning with the first
   hidden letter. A link still covers earlier letters when
   negative spacing pulls punctuation back over them. Overlapping Hebrew links

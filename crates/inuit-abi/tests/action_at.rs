@@ -142,6 +142,33 @@ fn backwards_tracking_preserves_link_edges_and_excludes_the_marker() {
 }
 
 #[test]
+fn hidden_leading_blanks_do_not_activate_a_link_when_the_marker_cannot_fit() {
+    let ir = r#"{"version":7,"root":[{"kind":"text","style":{"width":10,"fontSize":20,"lineClamp":1},"parts":[
+        {"kind":"expr","value":"a","link":"one","onClick":"/one"},
+        {"kind":"literal","value":"Wide"}]}]}"#;
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for data in [r#"{"a":" "}"#, r#"{"a":"\t"}"#, r#"{"a":" \t"}"#] {
+        let req = request(ir, data.as_bytes(), &mut scratch);
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), req.width, req.height, 1.).unwrap();
+        assert!(frame.layout.nodes[1].text.unwrap().glyphs.is_empty());
+        assert_eq!(matches_host(&req, &frame, 1., 10.)["hit"], false);
+    }
+}
+
+#[test]
+fn blank_only_link_keeps_whole_rows_before_an_empty_clamp() {
+    let ir = r#"{"version":7,"root":[{"kind":"text","style":{"width":10,"fontSize":20,"lineHeight":26,"lineClamp":2},"parts":[
+        {"kind":"literal","value":" \t ","link":"one","onClick":"/one"}]}]}"#;
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(ir, b"{}", &mut scratch);
+    let frame = host.frame(ir.as_bytes(), b"{}", req.width, req.height, 1.).unwrap();
+    assert_eq!(matches_host(&req, &frame, 1., 13.)["event"], "/one");
+    assert_eq!(matches_host(&req, &frame, 1., 39.)["hit"], false);
+}
+
+#[test]
 fn clamped_link_keeps_its_blank_row_but_not_the_ellipsis() {
     let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let ir = r#"{"version":7,"root":[{"kind":"text","style":{"width":12,"fontSize":20,"lineClamp":3},"parts":[

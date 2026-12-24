@@ -632,6 +632,36 @@ fn a_text_keeps_one_copy_of_its_glyphs_however_deep_it_lies() {
 }
 
 #[test]
+fn clamped_blank_link_keeps_custom_measurer_stops() {
+    use inuit_layout::{Memo, layout_cached};
+    struct GlyphsOnly<'a>(SingleFace<'a, 'a>);
+    impl inuit_text::TextMeasurer for GlyphsOnly<'_> {
+        fn measure<'a>(
+            &mut self, text: &str, px: f32, weight: u16, family: inuit_core::tree::Family, room: f32, scratch: &mut Scratch<'a>,
+        ) -> Result<inuit_text::TextLayout<'a>, inuit_core::scratch::Full> {
+            self.0.measure(text, px, weight, family, room, scratch)
+        }
+    }
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"text","style":{"lineClamp":1},"parts":[
+        {"kind":"literal","value":" \t","link":"one","onClick":"/one"}]}]}"#;
+    let mut bytes = vec![0; 128 * 1024];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, None, 1., scratch).unwrap();
+    let mut text = GlyphsOnly(SingleFace(&face));
+    let mut memo = vec![Memo::default(); screen.nodes.len()];
+    let first = layout_cached(&screen, 160., 100., &mut text, scratch, &mut memo, &[]).unwrap();
+    let next = layout_cached(&screen, 160., 100., &mut text, scratch, &mut memo, first.nodes).unwrap();
+    for frame in [first, next] {
+        let cells = frame.nodes[1].cells();
+        assert_eq!(cells.len(), 2);
+        assert!(cells[0].right > 0.);
+        assert_eq!(cells[1].right, 5. * cells[0].right);
+    }
+}
+
+#[test]
 fn path_measurement_supplies_only_missing_dimensions() {
     struct Trace;
     impl inuit_text::TextMeasurer for Trace {

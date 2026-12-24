@@ -249,27 +249,43 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // If even the marker did not fit, distinguish hidden ink from ordinary
     // trailing spaces on a line which reached the limit without truncation.
     let last_ink = if laid.lines == node.style.line_clamp { node.text.trim_end_matches([' ', '\t']).len() } else { 0 };
+    let blank_clamp = ascii_ink == Some(0) && glyphs.is_empty() && laid.lines == node.style.line_clamp;
     let mut chars = node.text.char_indices().peekable();
     let (mut span, mut index, mut left) = (0, 0, 0.);
     let mut triple = triple_at(face, node);
     let mut levels = rtl::Levels::new(node.text, rtl);
     let mut baseline = None;
     let mut after_separator = false;
+    let mut previous_left = 0.;
+    // Dropping the final gap makes the last blank a positive step even
+    // when every preceding blank on its row went backwards.
+    let finish_row = |last: &mut Cell, blanks: bool, pen: f32, end: f32| {
+        if blanks && !ascii { last.left = last.left.min(pen); }
+        last.right = end;
+    };
     while let Some((start, ch)) = chars.next() {
         while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
         let run = &node.inline[span];
-        // Cached baselines keep the word breaks. Spaces have no ink and
-        // can overflow onto a line of their own.
+        // A wrap places its first character in the same iteration. Only
+        // the first source character starts without a preceding cell;
+        // negative tracking can take a nonempty row back past zero.
         let next_baseline = glyphs.get(index).map(|g| g.baseline);
         let below = laid.lines > 1 && next_baseline.is_some_and(|y| match baseline {
             Some(current) => y != current,
-            None => left > 0. && y > top + ascent + height * 0.5,
+            None => start != 0 && y > top + ascent + height * 0.5,
         });
         let blank = matches!(ch, ' ' | '\t');
         let px = run.font_size;
         let scale = if ch == '\t' { 4. * px } else { px };
-        let overflow = blank && laid.lines > 1 && left > 0.
+        let overflow = blank && (laid.lines > 1 || blank_clamp) && start != 0
             && left + face.inline_advance(Some(run), space) * scale > room + 0.01;
+        // With no room for a marker, an overflowing final row of blanks
+        // has no visible prefix. Keep only the earlier rows of the link.
+        if blank_clamp && overflow && top + height * 1.5 > laid.height {
+            let keep = cells.as_slice().partition_point(|cell| cell.top < top);
+            inline_rows(face, node, laid, &mut cells.as_mut_slice()[..keep]);
+            return Ok(&cells.into_slice()[..keep]);
+        }
         // Match break_lines: the first overflowing separator after ink ends
         // its row. Any further blanks start on the next row, like the glyphs.
         let separator = overflow && !after_separator && baseline.is_some() && chars.peek().is_some();
@@ -281,7 +297,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         if index == visible && (suffix != 0 || start < last_ink)
             && (!blank || row_top + height * 1.5 > laid.height) { break; }
         if wrap {
-            if let Some(last) = cells.as_mut_slice().last_mut() { last.right = row_end; }
+            if let Some(last) = cells.as_mut_slice().last_mut() { finish_row(last, baseline.is_none(), previous_left, row_end); }
             top = row_top;
             baseline = None;
             left = 0.;
@@ -314,7 +330,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 if kern != 0. && (ascii || levels.clone().at(end) == level) { advance += kern * px; }
             }
         }
-        let gap = if end < node.text.len() { run.letter_spacing } else { 0. };
+        let gap = if end < node.text.len() || suffix != 0 { run.letter_spacing } else { 0. };
         row_end = left + advance;
         let right = if blank { left + (advance + gap) } else { row_end + gap };
         if blank && below && !wrap { level = u8::from(rtl); }
@@ -336,11 +352,12 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             cells.push(scratch, Cell { start, end, top, bottom: top + height, left, right, level, span, glyph_end: index })?;
         }
         if !ascii { row_end = right - gap; }
+        previous_left = left;
         left = right;
     }
     let empty_last = node.style.line_clamp != 0 && laid.height - height > top + height * 0.5;
     if empty_last {
-        if let Some(last) = cells.as_mut_slice().last_mut() { last.right = row_end; }
+        if let Some(last) = cells.as_mut_slice().last_mut() { finish_row(last, baseline.is_none(), previous_left, row_end); }
         top = laid.height - height;
         left = 0.;
     }
@@ -517,7 +534,16 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
 /// Recover the plain measurer's line positions from its placed glyphs. It
 /// omits spaces and breaks; probe the advance only where no next pen exists.
 fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-    let probe = fonts.measure_styled(" x", &node.style, f32::INFINITY, scratch)?;
+    let probe = if node.style.line_clamp != 0 && laid.glyphs.is_empty() && let Some(first) = node.inline.first() {
+        // An inline shaper that supplies cells intentionally left this row
+        // empty. Glyph-only measurers still need stops for visible blanks.
+        let inline = &[inuit_core::tree::Inline { end: 2, ..*first }];
+        let probe = fonts.measure_inline(&Node { text: " x", inline, ..*node }, f32::INFINITY, scratch)?;
+        if !probe.cells().is_empty() { return Ok(&[]); }
+        probe
+    } else {
+        fonts.measure_styled(" x", &node.style, f32::INFINITY, scratch)?
+    };
     let Some(sample) = probe.glyphs.first() else { return Ok(&[]) };
     let line = probe.height;
     let mut cells = ScratchVec::with_capacity(scratch, node.text.chars().count())?;

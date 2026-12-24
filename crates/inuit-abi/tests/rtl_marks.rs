@@ -38,6 +38,12 @@ fn inline_tracking_follows_the_previous_cluster_across_focus_and_wraps() {
         check_inline_labels(&["Été café", "A\tBC D", "אב, 12.3"], 18, 22, 0, clamp, Some((3, -1)));
     }
     for gap in [0, -4, -6] {
+        for clamp in [Some((10, 1)), Some((10, 2)), Some((64, 1))] {
+            check_inline_labels(&["  ", " \t ", "\t\t"], 12, 16, 0, clamp, Some((gap, gap)));
+        }
+        check_inline_labels(&[" AאAאAאAא", "\tא1א1א1א1", " \tAאAאAאAא"], 12, 16, 0, Some((10, 1)), Some((gap, gap)));
+        check_inline_labels(&["\tא1א1א1א1", " \tAאAאAאAא"], 12, 14, 0, Some((12, 1)), Some((gap, gap)));
+        check_inline_labels(&[" \tא1א1א1א1", "  א1א1א1א1"], 12, 16, 0, Some((12, 2)), Some((gap, gap)));
         check_inline_labels(&["א.iWWWWWWWWA", "א.iWWWWWWWW\tA", "Aא.WWWWWWWWA", "Aא.WWWWWWWW\tA"],
             12, 16, 0, Some((16, 1)), Some((gap, gap)));
         for clamp in [Some((40, 0)), Some((16, 1)), Some((12, 2))] {
