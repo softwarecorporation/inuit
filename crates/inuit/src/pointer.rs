@@ -258,8 +258,10 @@ impl Pointer {
     }
 
     pub fn reveal_focus(&mut self, frame: &Frame<'_>, scale: f32, index: u32, path: Option<&str>) {
-        let target = frame.reading_parts(index as usize).and_then(|parts| parts.into_iter()
-            .find(|part| Some(part.path.as_str()) == path).map(|part| part.rect))
+        let mut bounds = crate::links::Bounds::default();
+        let target = frame.reading_parts(index as usize, &mut bounds)
+            .and_then(|mut parts| parts.find(|part| Some(part.path.as_str()) == path))
+            .map(|part| part.rect)
             .unwrap_or(frame.layout.nodes[index as usize].rect);
         self.reveal_rect(frame, scale, index, target, inuit_scene::FOCUS_WIDTH);
     }

@@ -15,6 +15,14 @@ pub(super) struct Part<'a> {
     pub rect: Rect,
 }
 
+/// Visual cells may arrive out of reading order. Reuse one map and one
+/// set of bounds across a walk, without keeping the largest row alive.
+#[derive(Default)]
+pub(super) struct Bounds {
+    spans: Vec<usize>,
+    rects: Vec<Rect>,
+}
+
 impl<'a> Frame<'a> {
     pub(super) fn link_at(&self, hit: u32, x: f32, y: f32) -> Option<&'a Link<'a>> {
         inuit_scene::link_at(&self.screen, &self.layout, hit, x, y)
@@ -36,13 +44,13 @@ impl<'a> Frame<'a> {
     }
 
     /// Keep local cells for focus reveal, including those outside the scroll view.
-    pub(super) fn reading_parts(&self, index: usize) -> Option<Vec<Part<'a>>> {
-        self.parts(index, Some)
+    pub(super) fn reading_parts(&self, index: usize, bounds: &mut Bounds) -> Option<impl Iterator<Item = Part<'a>>> {
+        self.parts(index, bounds, Some)
     }
 
     /// Clip before taking the union: a hidden line can be wider than the visible one.
-    pub(super) fn visible_parts(&self, index: usize) -> Option<Vec<Part<'a>>> {
-        self.parts(index, |cell| {
+    pub(super) fn visible_parts(&self, index: usize, bounds: &mut Bounds) -> Option<impl Iterator<Item = Part<'a>>> {
+        self.parts(index, bounds, move |cell| {
             let local = if self.screen.nodes[index].style.clip {
                 cell.intersect(self.layout.nodes[index].rect)?
             } else { cell };
@@ -62,25 +70,23 @@ impl<'a> Frame<'a> {
         }))
     }
 
-    fn parts(&self, index: usize, project: impl Fn(Rect) -> Option<Rect>) -> Option<Vec<Part<'a>>> {
+    fn parts(&self, index: usize, bounds: &mut Bounds, project: impl Fn(Rect) -> Option<Rect>) -> Option<impl Iterator<Item = Part<'a>>> {
         let groups = self.reading_groups(index)?;
         let node = &self.screen.nodes[index];
-        let mut parts = Vec::new();
-        let mut spans = Vec::with_capacity(node.inline.len());
-        for (start, group, text) in groups {
-            let link = group[0].link;
-            spans.resize(spans.len() + group.len(), parts.len());
-            parts.push(Part {
-                path: link.map_or_else(|| format!("{}/#text:{start}", node.path), |l| l.path.to_owned()),
-                text, link, focused: group[0].focused, rect: Rect::ZERO,
-            });
+        let Bounds { spans, rects } = bounds;
+        spans.clear();
+        spans.reserve(node.inline.len());
+        rects.clear();
+        for (_, group, _) in groups.clone() {
+            spans.resize(spans.len() + group.len(), rects.len());
+            rects.push(Rect::ZERO);
         }
         let laid = &self.layout.nodes[index];
         let (x, y) = laid.text_origin;
         for c in laid.cells() {
             // The clamp marker belongs to the paragraph, not a source span.
             let Some(&part) = spans.get(c.span) else { continue };
-            let rect = &mut parts[part].rect;
+            let rect = &mut rects[part];
             let cell = Rect::new(x + c.left, y + c.top, c.right - c.left, c.bottom - c.top);
             let Some(cell) = project(cell) else { continue };
             if cell.is_empty() { continue; }
@@ -89,6 +95,12 @@ impl<'a> Frame<'a> {
             let top = rect.y.min(cell.y);
             *rect = Rect::new(left, top, rect.right().max(cell.right()) - left, rect.bottom().max(cell.bottom()) - top);
         }
-        Some(parts)
+        Some(groups.zip(rects.iter()).map(move |((start, group, text), &rect)| {
+            let link = group[0].link;
+            Part {
+                path: link.map_or_else(|| format!("{}/#text:{start}", node.path), |l| l.path.to_owned()),
+                text, link, focused: group[0].focused, rect,
+            }
+        }))
     }
 }

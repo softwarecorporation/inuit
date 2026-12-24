@@ -52,6 +52,9 @@ The reader checks each row's keys once for all its spoken parts. It borrows
 the keys while matching actions in order and copies them only for new
 entries. At the first mismatch it indexes the remaining old entries.
 Removed actions expire even if the same item returns later.
+For inline links, each reader walk reuses a span map and rectangles across
+rows. It collects bounds in visual cell order and emits controls in spoken
+order. Focus and activation look up the spoken group directly.
 When scrolling moves a clipped stack, layout replays its local offsets and
 updates its descendants' rectangles, clips and warnings in order. It does
 not estimate row heights or drop offscreen controls. The scene saves runs

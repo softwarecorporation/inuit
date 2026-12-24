@@ -715,8 +715,9 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         })
         .collect();
     let mut accessibility = Vec::new();
+    let mut bounds = links::Bounds::default();
     visit(&frame.screen, 0, &mut |index, node| {
-        if let Some(parts) = frame.visible_parts(index) {
+        if let Some(parts) = frame.visible_parts(index, &mut bounds) {
             for part in parts {
                 accessibility.push(json!({
                     "path": part.path, "key": part.link.map_or(node.key, |l| l.key),
@@ -1995,8 +1996,9 @@ mod live {
                     let path = ids.target(id).and_then(|(index, part)| {
                         let node = &frame.screen.nodes[index];
                         if node.disabled || boxed(&frame.screen, node.parent) { return None; }
-                        if let Some(parts) = frame.reading_parts(index) {
-                            return Some(parts[part].link?.path);
+                        if let Some(mut groups) = frame.reading_groups(index) {
+                            let (_, group, _) = groups.nth(part)?;
+                            return Some(group[0].link?.path);
                         }
                         Some(node.path)
                     });
@@ -2022,8 +2024,10 @@ mod live {
                     let node = if let Activation::Row(id) = activation {
                         let Some((index, part)) = ids.target(*id) else { continue };
                         let node = &frame.screen.nodes[index];
-                        if let Some(parts) = frame.reading_parts(index) {
-                            if !node.disabled && !boxed(&frame.screen, node.parent) && let Some(link) = parts[part].link {
+                        if let Some(mut groups) = frame.reading_groups(index) {
+                            if !node.disabled && !boxed(&frame.screen, node.parent)
+                                && let Some((_, group, _)) = groups.nth(part)
+                                && let Some(link) = group[0].link {
                                 (self.event)(&links::event(link).to_string());
                             }
                             continue;
@@ -2151,9 +2155,10 @@ mod live {
                 }
                 self.keyboard_pressable = false;
                 let mut next_control = 0;
+                let mut bounds = links::Bounds::default();
                 visit(&frame.screen, 0, &mut |index, node| {
-                    if let Some(parts) = frame.visible_parts(index) {
-                        for (i, part) in parts.into_iter().enumerate() {
+                    if let Some(parts) = frame.visible_parts(index, &mut bounds) {
+                        for (i, part) in parts.enumerate() {
                             let rect = part.rect;
                             let mut semantics = inuit_window::Semantics::default();
                             let row_id = ids.id(index, i);
@@ -2232,6 +2237,7 @@ mod live {
                         self.row_ids[slot] = row_id;
                     }
                 });
+                drop(bounds);
                 if let Some(placed) = self.layout.as_mut() {
                     // Every node is given, in the order a reader meets them.
                     let mut nodes = Vec::with_capacity(frame.screen.nodes.len());
