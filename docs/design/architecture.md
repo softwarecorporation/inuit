@@ -48,6 +48,9 @@ the node count. A cold frame hands its buffer to the retained tree, and a
 resize with the same node count reuses that buffer for the new placements.
 When a long list shrinks, the host releases excess layout, reader, control
 and redraw storage. It keeps small buffers and ordinary growth room.
+The reader reuses matching actions in order and indexes only the remaining
+old entries at the first mismatch. Removed actions expire
+even if the same item returns later.
 When scrolling moves a clipped stack, layout replays its local offsets and
 updates its descendants' rectangles, clips and warnings in order. It does
 not estimate row heights or drop offscreen controls. The scene saves runs
@@ -626,6 +629,10 @@ Inside a keyed row, [focus and retained actions](../../crates/inuit/tests/access
 follow an inline link by its key, spoken name and event. An empty sibling
 can appear before it without taking focus. If the link itself disappears,
 another link with the same name and event cannot take its queued press.
+If separate anchors in one text share all three values, only an unchanged
+redraw can identify them by position. A data change retires their actions
+if either the old or the new text has that ambiguity. Adjacent styled runs
+of one anchor still count as one link.
 
 Every node of a screen has a key and a path of its own. A node with an `id`
 has it for its key. An unnamed child is `#` and its place among the children

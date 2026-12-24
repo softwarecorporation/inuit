@@ -111,10 +111,21 @@ fn a_reader_action_follows_the_row_instead_of_its_old_index() {
     app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
     assert_eq!(events.borrow()[0]["event"], "open:7");
     assert_eq!(events.borrow()[0]["path"], "screen/rows[1]");
+    // Leave the first row in place and move the action within the suffix.
+    let expanded = br#"{"rows":[{"id":9,"name":"B"},{"id":3,"name":"C"},{"id":7,"name":"A"}]}"#;
+    app.handle().set_data(expanded).unwrap();
+    press();
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    assert_eq!(events.borrow()[1]["path"], "screen/rows[2]");
+    events.take();
     app.handle().set_data(br#"{"rows":[{"id":9,"name":"B"}]}"#).unwrap();
     press();
     app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
-    assert_eq!(events.borrow().len(), 1);
+    // Restoring the same identity must not revive the retired action.
+    app.handle().set_data(expanded).unwrap();
+    press();
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    assert!(events.borrow().is_empty());
 }
 
 #[test]
@@ -268,6 +279,46 @@ fn retained_links_follow_the_anchor_not_its_visible_position() {
         for event in events { assert_eq!(event["path"], "screen/groups[0].rows[0]/right"); }
         assert!(!app.accessibility()[0].focused);
         if survives { assert!(app.accessibility()[1].focused); }
+    }
+}
+
+#[test]
+fn indistinguishable_links_keep_actions_only_on_unchanged_redraws() {
+    use inuit_window::Frames;
+    use std::{cell::Cell, rc::Rc};
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"row","itemBody":[
+        {"kind":"text","parts":[
+            {"kind":"expr","value":"row.left","link":"x","onClick":"go"},
+            {"kind":"literal","value":" / "},
+            {"kind":"expr","value":"row.right","link":"x","onClick":"go"}]}]}]}"#;
+    let data = |left, right, version| json!({"rows":[{"id":1,"left":left,"right":right}],"version":version}).to_string();
+    let both = data("Open", "Open", 0);
+    for (before, after, expected) in [
+        (both.clone(), data("Open", "", 1), 0),
+        (both.clone(), data("", "Open", 1), 0),
+        (data("Open", "", 0), both.clone(), 0),
+        (data("", "Open", 0), both.clone(), 0),
+        (both.clone(), data("Open", "Open", 1), 0),
+        (data("Other", "Open", 0), data("", "Open", 1), 1),
+    ] {
+        let hits = Rc::new(Cell::new(0));
+        let log = hits.clone();
+        let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), before.as_bytes()).unwrap()
+            .on_event(move |_| log.set(log.get() + 1));
+        app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+        let actions: Vec<_> = app.accessibility().iter().enumerate().filter(|(_, c)| c.name == "Open")
+            .map(|(i, c)| (i, app.reader_key(i).into_owned(), c.activate.clone())).collect();
+        assert_eq!(actions.len(), if before == both { 2 } else { 1 });
+        for (_, _, press) in &actions { press(); }
+        app.frame(301., 180., 1., &[], &mut |_| {}).unwrap();
+        assert_eq!(hits.replace(0), actions.len());
+        for (i, key, press) in &actions {
+            assert_eq!(app.reader_key(*i).as_ref(), key);
+            press();
+        }
+        app.handle().set_data(after.as_bytes()).unwrap();
+        app.frame(301., 180., 1., &[], &mut |_| {}).unwrap();
+        assert_eq!(hits.get(), expected, "{before} -> {after}");
     }
 }
 

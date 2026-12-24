@@ -13,6 +13,7 @@ enum Item {
 #[derive(Hash, Eq, PartialEq)]
 enum Part {
     Link(Box<str>),
+    RepeatedLink(usize),
     Position(usize),
 }
 
@@ -96,15 +97,17 @@ impl Readers {
             }
             return self;
         };
-        let mut previous: HashMap<_, _> = self.last.drain(..).map(|e| (e.identity, e.id)).collect();
-        if rows.len() > self.last.capacity() { self.last.reserve(rows.len().next_power_of_two()); }
+        let mut previous = HashMap::new();
+        let mut offset = 0;
+        if rows.len() > self.last.capacity() { self.last.reserve(rows.len().next_power_of_two() - self.last.len()); }
         self.first.clear();
         if !rows.is_empty() { self.first.resize(frame.screen.nodes.len(), usize::MAX); }
         let mut lists = HashMap::new();
+        let mut repeated = HashMap::new();
         for &Row { index, template, items } in rows {
             let node = &frame.screen.nodes[index];
-            self.first[index] = self.last.len();
-            let mut add = |part, name: String, link: Option<&inuit_core::tree::Link<'_>>| {
+            self.first[index] = offset;
+            let mut add = |target: Part, name: String, event: &str| {
                 let mut keyed = 0;
                 let items: Vec<_> = items.iter().map(|&(list, position)| {
                     let keys = lists.entry(list).or_insert_with(|| keys(data, list).unwrap_or_default());
@@ -113,23 +116,54 @@ impl Readers {
                         None => Item::Position(position),
                     }
                 }).collect();
-                let keep = inuit_inaug::reader_keep(changed, items.len(), keyed);
-                let (target, event) = match link {
-                    Some(link) => (Part::Link(link.key.into()), link.event),
-                    None => (Part::Position(part), node.event),
-                };
+                // A repeated anchor has a position only within unchanged data.
+                // Its distinct variant also prevents a match in either direction
+                // when a unique anchor becomes ambiguous or vice versa.
+                let keep = inuit_inaug::reader_keep(changed, items.len(), keyed)
+                    && !(changed && matches!(target, Part::RepeatedLink(_)));
+                let at = offset;
+                offset += 1;
+                if let Some(old) = self.last.get_mut(at) {
+                    let prior = &old.identity;
+                    if keep && prior.part == target && prior.template == template
+                        && prior.items == items && prior.name == name && prior.event.as_ref() == event {
+                        old.index = index;
+                        return;
+                    }
+                    // Only the unmatched suffix can still lend an action.
+                    previous.extend(self.last.drain(at..).map(|e| (e.identity, e.id)));
+                }
                 let identity = Identity { template: template.to_vec(), items, part: target, name, event: event.into() };
                 let id = previous.remove(&identity).filter(|_| keep).unwrap_or_else(|| { self.next += 1; self.next });
                 self.last.push(Entry { index, identity, keyed, id });
             };
             if let Some(groups) = frame.reading_groups(index) {
+                // Count spoken groups, not the styled runs of one anchor.
+                repeated.clear();
+                if node.inline.len() > 1 {
+                    for (_, group, text) in groups.clone() {
+                        if let Some(link) = group[0].link {
+                            repeated.entry((link.key, text, link.event)).and_modify(|v| *v = true).or_insert(false);
+                        }
+                    }
+                }
                 for (i, (_, group, text)) in groups.enumerate() {
-                    add(i, text.into(), group[0].link);
+                    if let Some(link) = group[0].link {
+                        let part = if repeated.get(&(link.key, text, link.event)) == Some(&true) {
+                            Part::RepeatedLink(i)
+                        } else {
+                            Part::Link(link.key.into())
+                        };
+                        add(part, text.into(), link.event);
+                    } else {
+                        add(Part::Position(i), text.into(), node.event);
+                    }
                 }
             } else {
-                add(0, super::label_of(&frame.screen, index), None);
+                add(Part::Position(0), super::label_of(&frame.screen, index), node.event);
             }
         }
+        self.last.truncate(offset);
         super::trim_tree_buffer(&mut self.last);
         super::trim_tree_buffer(&mut self.first);
         self

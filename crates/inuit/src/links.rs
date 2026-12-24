@@ -51,7 +51,7 @@ impl<'a> Frame<'a> {
     }
 
     /// Row identity needs the same spoken groups as the reader, without paths or bounds.
-    pub(super) fn reading_groups(&self, index: usize) -> Option<impl Iterator<Item = (usize, &'a [Inline<'a>], &'a str)>> {
+    pub(super) fn reading_groups(&self, index: usize) -> Option<impl Iterator<Item = (usize, &'a [Inline<'a>], &'a str)> + Clone> {
         let node = &self.screen.nodes[index];
         if !node.inline.iter().any(|r| r.link.is_some()) { return None; }
         Some(node.inline.chunk_by(|a, b| a.link == b.link).scan(0, move |offset, group| {
