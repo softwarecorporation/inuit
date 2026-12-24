@@ -252,6 +252,38 @@ fn grid_normalizes_reversed_equal_and_end_anchored_lines() {
 }
 
 #[test]
+fn intrinsic_grid_distributes_its_minimum_inside_padding() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"classes":["grid","grid-cols-1"]},
+        "children":[{"kind":"stack","axis":"column","style":{"width":-2,"height":-2,"minWidth":112,"minHeight":72,
+            "padding":4,"classes":["grid","grid-cols-[1fr_3fr]","grid-rows-[auto_auto]","gap-x-1","gap-y-2"]},
+            "children":[{"kind":"spacer","style":{"width":20,"height":8,"classes":["col-span-2"]}},
+                        {"kind":"spacer"},{"kind":"spacer"}]}]}]}"#;
+    let (_, layout) = laid(ir, "{}", 180., 120.);
+    let grid = layout.nodes[2].rect;
+    assert_eq!((grid.w, grid.h), (112., 72.));
+    // 100 points split 1:3. Each row gains half the 48 points left after content and gap.
+    let last = layout.nodes[5].rect;
+    assert_eq!((last.x, last.y, last.w, last.h), (33., 44., 75., 24.));
+}
+
+#[test]
+fn grid_minimum_overrides_a_smaller_maximum_for_box_and_tracks() {
+    for size in [-2, -1, 64, 180] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column","style":{{"classes":["grid","grid-cols-1"]}},
+            "children":[{{"kind":"stack","axis":"column","style":{{"width":{size},"height":{size},
+                "minWidth":136,"maxWidth":104,"minHeight":96,"maxHeight":72,
+                "paddingLeft":3,"paddingRight":9,"paddingTop":5,"paddingBottom":11,
+                "classes":["grid","grid-cols-2","grid-rows-2","gap-x-1","gap-y-2"]}},
+                "children":[{{"kind":"spacer","style":{{"classes":["col-start-2","row-start-2"]}}}}]}}]}}]}}"#);
+        let (_, layout) = laid(&ir, "{}", 200., 160.);
+        let grid = layout.nodes[2].rect;
+        let cell = layout.nodes[3].rect;
+        assert_eq!((grid.w, grid.h), (136., 96.));
+        assert_eq!((cell.x, cell.y, cell.w, cell.h), (67., 49., 60., 36.));
+    }
+}
+
+#[test]
 fn grid_measures_content_rows_at_the_final_column_width() {
     let text = r#"{"kind":"text","content":"The long journey home across the frozen sea","style":{"fontSize":16}}"#;
     let grid = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"column",

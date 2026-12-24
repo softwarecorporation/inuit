@@ -316,7 +316,7 @@ impl<'a> Tracks<'a> {
         }
     }
 
-    fn resolve(&mut self, fixed: Option<f32>, limit: Option<f32>, wrap: bool) -> f32 {
+    fn resolve(&mut self, fixed: Option<f32>, limit: Option<f32>, minimum: f32, wrap: bool) -> f32 {
         let mut rigid = gaps(self.items.len()) * self.gap;
         let (mut auto, mut count, mut weight, mut unit) = (0., 0usize, 0f64, 0f64);
         for t in self.items.iter() {
@@ -336,7 +336,13 @@ impl<'a> Tracks<'a> {
         // Send one combined fraction: its length can fit in f32 even when
         // the sum of weights or the length of a single unit cannot.
         let fractions = if weight > 0. { 1. } else { 0. };
-        let totals = [rigid, auto, fractions, (unit * weight) as f32, count as f32];
+        let flexible = (unit * weight) as f32;
+        let totals = [rigid, auto, fractions, flexible, count as f32];
+        // A minimum that enlarges the box must also enlarge its tracks before text wraps.
+        let fixed = fixed.or_else(|| {
+            (minimum > 0. && (rigid + auto + flexible < minimum || limit.is_some_and(|n| n < minimum)))
+                .then_some(minimum)
+        });
         let (spare, shrink, extra) = inuit_inaug::grid_space_of(totals, fixed, limit, wrap)
             .unwrap_or_else(|| grid_space(totals, fixed, limit, wrap));
         let mut offset = 0.;
@@ -391,7 +397,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         node: &Node<'p>,
         index: u32,
         template: (Template<'_>, Template<'_>),
-        fixed: (Option<f32>, Option<f32>),
+        mut fixed: (Option<f32>, Option<f32>),
         limit: (Option<f32>, Option<f32>),
         gap: (f32, f32),
         x: f32,
@@ -399,6 +405,17 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         clip: Option<Rect>,
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
+        let mut style = node.style;
+        let pad = inset(&style);
+        // A conflicting minimum wins for both the outer box and its inner tracks.
+        if style.min_width > style.max_width {
+            style.max_width = style.min_width;
+            fixed.0 = Some((style.min_width - pad.horizontal()).max(0.));
+        }
+        if style.min_height > style.max_height {
+            style.max_height = style.min_height;
+            fixed.1 = Some((style.min_height - pad.vertical()).max(0.));
+        }
         let areas = scratch.filled(node.children().len(), Area::default())?;
         for (i, a) in node.children().zip(areas.iter_mut()) {
             let Some(child) = self.node(i) else { continue };
@@ -423,7 +440,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 cols.contribute(a.col, width + child.style.margin.horizontal());
             }
         }
-        let w = cols.resolve(fixed.0, limit.0, true);
+        let w = cols.resolve(fixed.0, limit.0, style.min_width - pad.horizontal(), true);
         let width = |child: &Node<'_>, a: &Area| {
             let room = Some(cols.area(a.col).1);
             Self::offer(child.style.width, true, room, room, child.style.margin.horizontal())
@@ -442,11 +459,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 rows.contribute(a.row, height + child.style.margin.vertical());
             }
         }
-        let h = rows.resolve(fixed.1, limit.1, false);
-        let pad = inset(&node.style);
-        let rect = final_box(&node.style, x, y,
-            sized(node.style.width, fixed.0, limit.0, w) + pad.horizontal(),
-            sized(node.style.height, fixed.1, limit.1, h) + pad.vertical(),
+        let h = rows.resolve(fixed.1, limit.1, style.min_height - pad.vertical(), false);
+        let rect = final_box(&style, x, y,
+            sized(style.width, fixed.0, limit.0, w) + pad.horizontal(),
+            sized(style.height, fixed.1, limit.1, h) + pad.vertical(),
         );
         let size = (rect.w, rect.h);
         if self.measuring {
