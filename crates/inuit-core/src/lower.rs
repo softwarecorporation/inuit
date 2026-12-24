@@ -1368,7 +1368,11 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<&'a str, ReadError> {
         let handler = node.field("onClick").and_then(Json::str).unwrap_or("");
-        let mut out = None;
+        // Three prefix/value pairs and the final suffix fit one native join.
+        const PAIR_SLOTS: usize = 3 * 2;
+        let mut pieces = [""; PAIR_SLOTS + 1];
+        let mut count = 0;
+        let mut out = ScratchVec::with_capacity(scratch, 0)?;
         let mut rest = handler;
         while let Some((prefix, after)) = rest.split_once('{') {
             let (name, tail) = after.split_once('}').ok_or_else(|| unsupported_expression(at, handler))?;
@@ -1376,17 +1380,25 @@ impl<'a> Lower<'a, '_> {
             // A live frame also exposes the resolved event to its caller.
             if self.live && matches!(value, Json::Str(_)) { self.direct = false; }
             let text = self.value_text(value, scratch)?;
-            let bytes = match &mut out {
-                Some(bytes) => bytes,
-                None if prefix.is_empty() && tail.is_empty() => return Ok(text),
-                None if !tail.contains('{') => return Ok(concat_through(scratch, &[prefix, text, tail])?),
-                None => out.insert(ScratchVec::new(scratch)?),
-            };
-            push(bytes, prefix, scratch)?;
-            push(bytes, text, scratch)?;
+            if count == 0 && prefix.is_empty() && tail.is_empty() { return Ok(text); }
+            if count < PAIR_SLOTS {
+                pieces[count] = prefix;
+                pieces[count + 1] = text;
+            } else {
+                if count == PAIR_SLOTS {
+                    for piece in &pieces[..PAIR_SLOTS] { push(&mut out, piece, scratch)?; }
+                }
+                push(&mut out, prefix, scratch)?;
+                push(&mut out, text, scratch)?;
+            }
+            count += 2;
             rest = tail;
         }
-        let Some(mut out) = out else { return Ok(handler) };
+        if count == 0 { return Ok(handler); }
+        if count <= PAIR_SLOTS {
+            pieces[count] = rest;
+            return Ok(concat_through(scratch, &pieces[..=count])?);
+        }
         push(&mut out, rest, scratch)?;
         Ok(core::str::from_utf8(out.into_slice()).unwrap_or(""))
     }
@@ -2801,13 +2813,17 @@ mod tests {
         let ir = r#"{"version":7,"root":[
             {"kind":"button","onClick":"{ action }"},
             {"kind":"button","onClick":"open:{action}:now"},
-            {"kind":"button","onClick":"{empty}{action}{id}:done"}
+            {"kind":"button","onClick":"{empty}{action}{id}:done"},
+            {"kind":"button","onClick":"{empty}{empty}{empty}{action}:{id}:done"},
+            {"kind":"button","onClick":"a:{id}/{action}/{empty}/{id}:end"}
         ]}"#;
         let screen = read(ir, r#"{"empty":"","action":"臺北/{id}","id":42}"#, 1.0);
         let mut buttons = screen.nodes.iter().filter(|n| n.kind == Kind::Button).map(|n| n.event);
         assert_eq!(buttons.next(), Some("臺北/{id}"));
         assert_eq!(buttons.next(), Some("open:臺北/{id}:now"));
         assert_eq!(buttons.next(), Some("臺北/{id}42:done"));
+        assert_eq!(buttons.next(), Some("臺北/{id}:42:done"));
+        assert_eq!(buttons.next(), Some("a:42/臺北/{id}//42:end"));
     }
 
     #[test]

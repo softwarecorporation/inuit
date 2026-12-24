@@ -39,10 +39,11 @@ presses both quoted forms of the model binding, replaces the action before
 release and checks that only a fresh tap delivers the new action.
 
 The [View IR reader](../../crates/inuit-core/src/lower.rs) borrows a
-whole action string from the model. For one substitution with surrounding
-text, such as `open:{item.id}`, [Inauguration](../../inaug/data/address.in)
-joins the prefix, value and suffix in one allocation. Multiple substitutions
-share a growing buffer. Braces inside the value stay literal in all cases.
+whole action string from the model. For up to three substitutions, such as
+`open:{item.id}/{item.slug}`, [Inauguration](../../inaug/data/address.in)
+joins the prefixes, values and final suffix in one allocation. A fourth
+substitution moves the pieces into a growing buffer without reading the model
+again. Braces inside the value stay literal in all cases.
 
 The reader borrows a literal button label or the text of a single resolved
 part. For longer labels and actions, it appends each part in one copy and
