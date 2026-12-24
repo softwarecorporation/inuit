@@ -87,6 +87,36 @@ fn fields_keep_defaults_separate_from_writable_paths() {
 }
 
 #[test]
+fn colon_attributes_have_the_same_diagnostics_in_both_grammars() {
+    for (tag, attrs, message) in [
+        (
+            "input",
+            r#":placeholder="One" :placeholder="Two""#,
+            "duplicate input attribute placeholder",
+        ),
+        (
+            "textarea",
+            ":required={first} required={second}",
+            "duplicate textarea attribute required",
+        ),
+        (
+            "input",
+            "disabled={first} :disabled={second}",
+            "duplicate input attribute disabled",
+        ),
+        ("form", r#":action="/save""#, "form attribute action"),
+    ] {
+        let error = |source: String| lower_for_inuit(&source).unwrap_err().to_string();
+        let jsx = error(format!("<{tag} {attrs} />"));
+        assert!(jsx.contains(message), "{jsx}");
+        assert_eq!(error(format!("{tag} {attrs}")), jsx);
+    }
+    let field = root(r#"input :placeholder="{hint}" placeholder:text-[#ffaabb]"#);
+    assert_eq!(field["label"], "{hint}");
+    assert_eq!(field["placeholderColor"], "#ffaabb");
+}
+
+#[test]
 fn unsupported_web_behavior_is_named_instead_of_discarded() {
     for (source, name) in [
         (r#"<form action="/save"/>"#, "action"),

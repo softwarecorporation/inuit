@@ -1095,7 +1095,10 @@ it needs.
    to that side alone: it takes room there and is drawn there. A border named
    for every side after it, as `border` does, sets every side.
    An empty input shows its placeholder also when the lowering keeps a
-   placeholder bound to the data as the label of the field. A colour the
+   placeholder bound to the data as the label of the field. The indented
+   parser can store `:placeholder` with utility classes. Both template forms
+   [check it alongside ordinary attributes](../../crates/inuit-crepus/tests/web_elements.rs)
+   so a second placeholder cannot silently override the first. A colour the
    template names for the placeholder, as `placeholder:text-[#a6adc8]` does,
    is kept as `placeholderColor` and drawn with it. A placeholder that names
    no colour is drawn in the colour of the text at half its strength.

@@ -31,8 +31,17 @@ pub(super) fn validate(element: &Element, inline: bool) -> Result<(), LowerError
         }
     }
     let mut seen = std::collections::HashSet::new();
-    for binding in &element.bindings {
-        let prop = binding.prop.trim_start_matches(':');
+    // The indented parser can leave :name=value in classes. Validate these
+    // alongside bindings, without treating placeholder:text-* as a property.
+    let attributes = element.classes.iter().filter_map(|class| {
+        class
+            .strip_prefix(':')?
+            .split_once('=')
+            .map(|(name, _)| name)
+    });
+    let bindings = element.bindings.iter().map(|binding| binding.prop.as_str());
+    for name in bindings.chain(attributes) {
+        let prop = name.trim_start_matches(':');
         let supported = match prop {
             "aria-label" | "ariaLabel" => !inline || tag == "a",
             "role" | "aria-invalid" | "ariaInvalid" | "invalid" | "required" => !inline,
