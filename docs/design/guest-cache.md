@@ -123,10 +123,11 @@ the emoji presentation selector keep blank glyph slots without adding width.
 A following accent [cannot attach across a blank slot](../../crates/inuit-text/src/tests.rs).
 Joined emoji, skin tones and pairs of regional indicators share
 [one caret interval per grapheme](../../crates/inuit-layout/tests/audit_space_wrap.rs).
-In plain ASCII text interrupted only by runs of two or more joiners, letters
-kern across the blank slots. When the pair wraps, the joiners stay with the
-first letter at its restored pen. Font ligatures and kerned pairs with
-nonletters still exclude the run.
+In otherwise ASCII text, letters kern across one or more joiners. When the
+pair wraps, the joiners stay with the first letter at its restored pen.
+A single joiner shares that letter's caret interval. Nonletter neighbours
+or a ligature ending at the joiner exclude single joiners from this path.
+A ligature across the gap or a kerned pair with nonletters excludes any run.
 
 In otherwise ASCII text, each [zero-width space](../../crates/inuit-text/src/tests.rs)
 keeps a blank glyph slot and a separate caret stop. Letters kern across it

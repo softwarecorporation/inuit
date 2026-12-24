@@ -1445,12 +1445,20 @@ pub fn accent_cells(text: &str, glyphs: usize) -> bool {
 // Runs of zero-width spaces or joiners can replay letter kerning.
 // A ligature needs the host's cluster boundaries instead.
 fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
-    let joiner = control == '\u{200d}';
     let mut ligature = latin_ligatures(face);
     while let Some((before, rest)) = text.split_once(control) {
         let repeated = rest.starts_with(control);
-        if !before.is_ascii() || joiner && !repeated { return false; }
+        if !before.is_ascii() { return false; }
         text = rest.trim_start_matches(control);
+        if control == '\u{200d}' && !repeated {
+            // A single joiner extends the preceding cell. A ligature already
+            // divides that cell's tracking among several source letters.
+            if before.as_bytes().last().is_some_and(|a| !a.is_ascii_alphabetic())
+                || text.as_bytes().first().is_some_and(|b| !b.is_ascii_alphabetic())
+                || matches!(before.as_bytes(), [.., a, b] if ligature(*a as char, *b as char, None).is_some()) {
+                return false;
+            }
+        }
         if let (Some(&a), Some(&b)) = (before.as_bytes().last(), text.as_bytes().first())
             && (ligature(a as char, b as char, text.as_bytes().get(1).copied().map(char::from)).is_some()
                 || repeated && !(a.is_ascii_alphabetic() && b.is_ascii_alphabetic())
@@ -1519,10 +1527,9 @@ fn plain_run<'a>(
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
         let control = ch.is_control() && !newline && !space;
-        // A repeated run also needs a blank slot for its final joiner.
-        let repeated = ch == '\u{200d}' && boundary && spans.is_empty() && fallbacks.is_empty()
-            && text[..start].ends_with('\u{200d}') && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch));
-        let joiner = (ch == '\u{200d}' && !boundary) || repeated || ch == '\u{fe0f}';
+        // A joiner at a cluster boundary still needs a blank glyph slot.
+        let joiner = ch == '\u{200d}' && (!boundary || spans.is_empty() && fallbacks.is_empty()
+            && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch))) || ch == '\u{fe0f}';
         let gap = ch == '\u{200b}' && spans.is_empty()
             && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch));
         let blank = joiner || gap;
@@ -1722,6 +1729,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
     let mut glyph_end = 0;
     let mut stop = (0., 0., 0);
     let mut joined = false;
+    let mut blank_slots = None;
     let mut rtl_marks = None;
     for (start, end, ch, pair) in plain_chars(face, text, spans, true) {
         // Restore the original byte range without consuming ink or a tracking gap.
@@ -1759,7 +1767,9 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         let continuation = joined;
         joined = ch == '\u{200d}' && !inuit_core::edit::is_grapheme_boundary(text, end);
         if let Some(base) = cells.as_mut_slice().last_mut()
-            && (continuation || ((joined || matches!(ch, '\u{fe0f}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}'))
+            && (continuation || ((joined || (ch == '\u{200d}' && spans.is_empty()
+                && *blank_slots.get_or_insert_with(|| plain_blanks(face, text, ch)))
+                || matches!(ch, '\u{fe0f}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}'))
                 && !inuit_core::edit::is_grapheme_boundary(text, start))
                 || (matches!(ch, '\u{300}'..='\u{36f}') && (base.start == start
                     || (!spans.is_empty() && !inuit_core::edit::is_grapheme_boundary(text, start))))) {
