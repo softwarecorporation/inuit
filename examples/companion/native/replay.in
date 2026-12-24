@@ -1,0 +1,76 @@
+// Hosted replay using the Rust package's existing inuit_host.h interface.
+extern c fn inuit_host_replay(request: Int, report: Int) -> Int;
+extern c fn calloc(count: Int, size: Int) -> Int;
+extern c fn free(data: Int) -> void;
+extern c fn read(fd: Int, data: Int, size: Int) -> Int;
+extern c fn write(fd: Int, data: Int, size: Int) -> Int;
+
+// Leave one byte for detecting an oversized input instead of rendering a prefix.
+fn receive(fd: Int, span: Int, data: Int, capacity: Int) -> Int {
+  let used = 0;
+  while used < capacity {
+    let remaining = capacity - used;
+    let n = read(fd, data + used, remaining);
+    if n < 0 { return 0; }
+    if n == 0 {
+      span[0] = data;
+      span[1] = used;
+      return used;
+    }
+    used = used + n;
+  }
+  return 0;
+}
+
+fn write-all(fd: Int, data: Int, len: Int) -> Int {
+  while len > 0 {
+    let n = write(fd, data, len);
+    if n <= 0 { return 1; }
+    data = data + n;
+    len = len - n;
+  }
+  return 0;
+}
+
+fn replay(request: Int, report: Int, input: Int) -> Int {
+  request[0] = 1;
+  if receive(3, request + 8, input, 65536) == 0 { return 11; }
+  if receive(4, request + 24, input + 65536, 65536) == 0 { return 12; }
+  if receive(5, request + 56, input + 131072, 1048576) == 0 { return 13; }
+  if receive(0, request + 216, input + 1179648, 65536) == 0 { return 14; }
+  // Two little-endian f32 fields per word: 390 x 844, then scale 2 and padding.
+  request[19] = 0x4453000043c30000;
+  request[20] = 0x40000000;
+
+  // The C return is uint32_t. Only its low word is defined.
+  let code = inuit_host_replay(request, report) & 0xffffffff;
+  if code != 4 { return 15; }
+  let png = report[1];
+  let tree = report[2];
+  let events = report[4];
+  let output = calloc(1, png + tree + events);
+  if output == 0 { return 16; }
+  request[21] = output;
+  request[22] = png;
+  request[23] = output + png;
+  request[24] = tree;
+  request[29] = output + png + tree;
+  request[30] = events;
+  code = inuit_host_replay(request, report) & 0xffffffff;
+  if code == 0 {
+    code = write-all(6, output, report[1]);
+    if code == 0 { code = write-all(7, output + png, report[2]); }
+    if code == 0 { code = write-all(1, output + png + tree, report[4]); }
+  }
+  free(output);
+  return code;
+}
+
+fn main() -> Int {
+  // A 248-byte request, a 40-byte report and four input buffers.
+  let storage = calloc(1, 288 + 1245184);
+  if storage == 0 { return 10; }
+  let result = replay(storage, storage + 248, storage + 288);
+  free(storage);
+  return result;
+}

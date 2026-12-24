@@ -1,0 +1,7 @@
+name: companion
+version: 0.1.0
+dependencies:
+  inuit-host:
+    kind: rust
+    version: =0.1.0
+    source: path:../../../crates/inuit-host
