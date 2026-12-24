@@ -220,6 +220,39 @@ fn an_excluded_corner_has_no_geometry_or_focus() {
     assert!(visible.x > 0. && visible.w < 200.);
 }
 
+#[test]
+fn rounded_reader_rows_match_the_pixel_centres_inside_both_clips() {
+    let ir = r#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"width":40,"height":40,"cornerRadius":20,"overflowHidden":true},"children":[
+            {"kind":"stack","axis":"column","style":{"width":30,"height":30,"cornerRadius":15,"overflowHidden":true},"children":[
+                {"kind":"button","style":{"width":30,"height":6,"padding":0},"onClick":"first"},
+                {"kind":"button","style":{"width":30,"height":18,"padding":0},"onClick":"second"},
+                {"kind":"button","style":{"width":30,"height":6,"padding":0},"onClick":"third"}]}]}
+    ]}"#;
+    let mut scratch = vec![0; 128 * 1024];
+    let mut req = request(ir, &mut scratch);
+    for scale in [1., 1.25, 1.5, 2.] {
+        req.scale = scale;
+        let (_, buttons) = read(&req, 0);
+        for (button, (start, end)) in buttons.into_iter().zip([(0., 6.), (6., 24.), (24., 30.)]) {
+            let mut bounds = [60, 60, 0, 0];
+            for y in 0..60 {
+                let cy = y as f32 + 0.5;
+                if !(start * scale..end * scale).contains(&cy) { continue; }
+                for x in 0..60 {
+                    let cx = x as f32 + 0.5;
+                    if [15. * scale, 20. * scale].into_iter().all(|r| (cx - r).powi(2) + (cy - r).powi(2) <= r * r) {
+                        let [l, t, r, b] = bounds;
+                        bounds = [l.min(x), t.min(y), r.max(x + 1), b.max(y + 1)];
+                    }
+                }
+            }
+            let [l, t, r, b] = bounds.map(|v| v as f32);
+            assert_eq!([button.x, button.y, button.w, button.h], [l, t, r - l, b - t], "scale {scale}");
+        }
+    }
+}
+
 fn accessibility<const N: usize>(req: &RenderRequest) -> (ControlExport, [ControlRecordV2; N]) {
     let mut out = ControlExport::default();
     // SAFETY: the caller keeps the fixture and exclusive scratch alive.

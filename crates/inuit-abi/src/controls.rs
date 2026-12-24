@@ -139,15 +139,27 @@ fn visible_bounds(
     let y0 = edge(rect.y);
     let y1 = edge(rect.bottom()).min(viewport.h as u32);
     let (mut left, mut right, mut top, mut bottom) = (x1, x0, y1, y0);
-    for y in y0..y1 {
+    let native = inuit_inaug::viewport();
+    'row: for y in y0..y1 {
         let (mut start, mut end) = (x0, x1);
         for (r, radii) in clips.clone() {
             if start >= end {
                 break;
             }
-            let inside = |x: u32| {
-                inside_rounded([r.x, r.y, r.w, r.h], radii, x as f32 + 0.5, y as f32 + 0.5)
-            };
+            let bounds = [r.x, r.y, r.w, r.h];
+            let cy = y as f32 + 0.5;
+            if let Some(native) = native {
+                let mut span = [start as usize, end as usize];
+                match native.clip_row(bounds, radii, cy, &mut span) {
+                    Some(false) => continue 'row,
+                    Some(true) => {
+                        [start, end] = span.map(|x| x as u32);
+                        continue;
+                    }
+                    None => {}
+                }
+            }
+            let inside = |x: u32| inside_rounded(bounds, radii, x as f32 + 0.5, cy);
             // Membership is monotone on either side of the clip's midpoint.
             let split = edge(r.x + r.w * 0.5).clamp(start, end);
             let mut hi = split;

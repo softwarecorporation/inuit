@@ -337,6 +337,12 @@ clip and report the enclosing whole pixels. If none survive, the control has
 zero bounds, lacks the visible flag and cannot receive focus. Rectangular
 clips alone preserve fractional bounds.
 
+The [control reader](../../crates/inuit-abi/src/controls.rs) intersects each
+row with the same [Inauguration span](../../inaug/scene/viewport.in) as the
+software painter. It falls back to point tests when the library is absent
+or the span cannot represent a corner precisely. A [nested clipping test](../../crates/inuit-abi/tests/controls.rs)
+checks the resulting boxes against individual pixel centres at four scales.
+
 The default v1 export lists buttons and inputs only. All structures
 align to 4 bytes. All fields are `uint32_t` except
 the four `float` coordinates. Offsets and lengths count bytes.
