@@ -10,6 +10,27 @@ use serde_json::Value;
 const GEIST: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 
 #[test]
+fn a_separator_that_does_not_fit_stays_with_the_previous_word() {
+    let primary = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = Face::new(primary, 0, 400).unwrap();
+    let other = [Face::new(GEIST, 0, 400).unwrap()];
+    let room = face.advance(face.glyph('W')) * 32.;
+    let mut arena = [0; 8192];
+    let scratch = &mut Scratch::new(&mut arena);
+    // Only the fallback covers both q and the combining dot below.
+    let text = "W q\u{323}";
+    let runs = inuit_text::shape(&face, &other, text, 32.);
+    assert_eq!(stops(text, &runs).iter().map(|s| s.byte).collect::<Vec<_>>(), [0, 1, 2, 5]);
+    let wrapped = layout_with_fallbacks(&face, &other, text, 32., room, scratch).unwrap();
+    let explicit = layout_with_fallbacks(&face, &other, "W\nq\u{323}", 32., room, scratch).unwrap();
+    assert_eq!(wrapped.lines, 2);
+    assert!(wrapped.glyphs[1..].iter().all(|g| g.fallback == 1));
+    assert_eq!(wrapped.glyphs, explicit.glyphs);
+    let wide = layout(&face, "W W", 32., room, scratch).unwrap();
+    assert_eq!(wide.lines, 2);
+}
+
+#[test]
 fn shared_variable_face_shapes_edits_like_a_fresh_face() {
     use inuit_core::tree::FontAxes;
 

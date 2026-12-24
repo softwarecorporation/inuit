@@ -1357,7 +1357,14 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
         // engine, a rounding step smaller.
         if item.advance > 0. && pen + item.advance > max_width + FITS && index > line_start {
             if line == last_line { break; }
-            if word_start > line_start {
+            if item.space && ink > 0. && shaped.as_slice().get(index + 1).is_some_and(|next| !next.newline) {
+                // Break after the separator, not before it. Its advance is
+                // trailing whitespace and must not indent the next line.
+                let separator = &mut shaped.as_mut_slice()[index];
+                separator.x = pen;
+                separator.line = line;
+                index += 1;
+            } else if word_start > line_start {
                 // The word moves to the next line whole, and the space before
                 // it stays behind on the line above.
                 index = word_start;

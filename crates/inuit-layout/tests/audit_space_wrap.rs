@@ -177,6 +177,27 @@ fn plain_pens_match_prefix_widths_across_utf8_and_blanks() {
 }
 
 #[test]
+fn a_link_after_a_full_row_starts_at_its_first_glyph() {
+    let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    for separator in [" ", "  ", "\\t"] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"text","style":{{"fontSize":20,"width":36}},"parts":[
+            {{"kind":"literal","value":"abc{separator}"}},
+            {{"kind":"literal","value":"d","link":"next","onClick":"/next"}}]}}]}}"#);
+        let mut bytes = vec![0; 64 * 1024];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir.as_bytes(), None, 1., scratch).unwrap();
+        let placed = layout(&screen, 36., 120., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+        let text = placed.text.unwrap();
+        assert_eq!(text.lines, 2);
+        let link = placed.cells().last().unwrap();
+        assert_eq!(link.span, 1);
+        assert_eq!(link.left, text.glyphs[3].x, "{separator:?}: {:?}", placed.cells());
+        assert_eq!(link.top, text.height / 2.);
+    }
+}
+
+#[test]
 fn plain_field_cells_follow_wrapped_spaces() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
         "style":{"width":6,"height":100,"padding":0,"fontSize":20}}]}"#;

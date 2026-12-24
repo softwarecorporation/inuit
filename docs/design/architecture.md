@@ -1283,6 +1283,8 @@ it needs.
    opacity, Inauguration scales the alpha bytes in a frame-local copy.
    Repeated glyphs at the same opacity share that copy even if their text
    colours differ. Both painters draw the image without tinting it.
+   When a space or tab between words overflows the line, it ends that line
+   without indenting the next word, even when the two words use different faces.
    `inuit-text` borrows the faces. A placed glyph carries its fallback number
    (zero for the main face) into the atlas key, since two faces can assign the
    same number to different glyphs. The single-font guest keeps zero and its

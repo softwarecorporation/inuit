@@ -241,6 +241,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut triple = triple_at(face, node);
     let mut levels = rtl::Levels::new(node.text, rtl);
     let mut baseline = None;
+    let mut after_separator = false;
     while let Some((start, ch)) = chars.next() {
         while node.inline.get(span).is_some_and(|s| s.end <= start) { span += 1; }
         let run = &node.inline[span];
@@ -254,9 +255,13 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let blank = matches!(ch, ' ' | '\t');
         let px = run.font_size;
         let scale = if ch == '\t' { 4. * px } else { px };
-        let wrap = if blank {
-            laid.lines > 1 && left > 0. && left + face.inline_advance(Some(run), space) * scale > room + 0.01
-        } else { below };
+        let overflow = blank && laid.lines > 1 && left > 0.
+            && left + face.inline_advance(Some(run), space) * scale > room + 0.01;
+        // Match break_lines: the first overflowing separator after ink ends
+        // its row. Any further blanks start on the next row, like the glyphs.
+        let separator = overflow && !after_separator && baseline.is_some() && chars.peek().is_some();
+        let wrap = after_separator || if blank { overflow && !separator } else { below };
+        after_separator = separator;
         // A marker-only final row can follow a visible trailing space.
         if index == visible && (suffix != 0 || start < last_ink)
             && (!blank || wrap || top + height * 1.5 > laid.height) { break; }
