@@ -1695,9 +1695,19 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
     let mut glyph_end = 0;
     let mut stop = (0., 0., 0);
     let mut joined = false;
+    let mut rtl_marks = None;
     for (start, end, ch, pair) in plain_chars(face, text, spans, true) {
         // Restore the original byte range without consuming ink or a tracking gap.
         let (left, right, line) = if directional_control(ch) {
+            if ch == '\u{200f}' && spans.is_empty() && text.as_bytes()[..start].last().is_some_and(u8::is_ascii_alphabetic) {
+                let rest = text[end..].trim_start_matches(|c| matches!(c, '\u{300}'..='\u{36f}'));
+                let limit = text.len() - rest.len();
+                if limit > end && rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    && text[end..limit].chars().all(|c| face.glyph(c) != 0) {
+                    rtl_marks = Some((start, end, limit, glyph_end));
+                    continue;
+                }
+            }
             stop
         } else {
             let Some(pen) = pens.next() else { break };
@@ -1705,6 +1715,19 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         };
         stop = if ch == '\n' { (0., 0., line + 1) } else { (right, right, line) };
         if plain_ink(ch) { glyph_end += 1; }
+        if let Some((control, accents, limit, before)) = rtl_marks {
+            // The RTL mark and the accent cluster share one tracking interval
+            // in reverse. Only the final accent carries it; clamping can hide both.
+            if end < limit { continue; }
+            rtl_marks = None;
+            let top = line as f32 * height;
+            let middle = left + (right - left) * 0.5;
+            let mark = Cell { start: control, end: accents, top, bottom: top + height,
+                left: right, right: middle, level: 0, span, glyph_end: before };
+            cells.push(scratch, mark)?;
+            cells.push(scratch, Cell { start: accents, end, left: middle, right: left, glyph_end, ..mark })?;
+            continue;
+        }
         // An internal joiner and its continuation share the preceding insertion point.
         let continuation = joined;
         joined = ch == '\u{200d}' && !inuit_core::edit::is_grapheme_boundary(text, end);

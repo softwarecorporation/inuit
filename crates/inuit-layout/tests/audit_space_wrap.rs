@@ -236,6 +236,41 @@ fn a_link_after_a_full_row_starts_at_its_first_glyph() {
 }
 
 #[test]
+fn rtl_mark_and_accents_share_tracking_in_reverse_order() {
+    use inuit_layout::{field_hit, field_position};
+    let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    for text in ["x\u{200f}\u{301}W", "x\u{200f}\u{301}\u{308}W"] {
+        for letter_spacing in [-2., 2.] {
+            for line_clamp in [0, 2] {
+                let style = inuit_core::tree::Style { font_size: 20., letter_spacing, line_clamp,
+                    ..inuit_core::tree::Style::plain_text(1.) };
+                let mut bytes = [0; 8192];
+                let scratch = &mut Scratch::new(&mut bytes);
+                let cells = inuit_text::plain_cells(&face, text, &style, 128., scratch).unwrap();
+                let line = cells[0].bottom;
+                let edge = 12. + 2. * letter_spacing;
+                let middle = edge - letter_spacing / 2.;
+                assert_eq!(field_position(text, cells, line, 1), (edge, 0.));
+                assert_eq!(field_position(text, cells, line, 4), (middle, 0.));
+                assert_eq!(field_hit(text, cells, line, middle, 0.), 4);
+                assert_eq!(field_hit(text, cells, line, edge, 0.), 1);
+
+                let cells = inuit_text::plain_cells(&face, text, &style, 1., scratch).unwrap();
+                if line_clamp == 0 {
+                    assert_eq!(field_position(text, cells, line, 1), (0., line));
+                    assert_eq!(field_hit(text, cells, line, 0., line), 1);
+                    assert_eq!(field_position(text, cells, line, text.len() - 1), (0., 2. * line));
+                } else {
+                    assert_eq!(cells.last().unwrap().end, 1);
+                    assert_eq!(field_position(text, cells, line, 1), (12., 0.));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn joined_fields_wrap_at_the_same_byte_with_and_without_a_line_limit() {
     let mono = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");

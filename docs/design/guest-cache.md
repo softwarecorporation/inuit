@@ -151,6 +151,12 @@ advance. Measurement and caret replay use the same span and available width.
 The accent stays with its base, and a clamped ellipsis adds no caret stop.
 Plain text without a span still gives a missing nonspacing mark zero advance.
 
+Between ASCII letters in plain text, a right-to-left mark followed by one
+or more supported combining accents (U+0300 through U+036F) shares the
+accents’ tracking interval. The mark starts at the far edge and the accents
+start halfway back, even with negative tracking. The mark wraps with the
+accents and adds no stop when the line limit hides them.
+
 For a single-line field, the plain measurer can resume at the last placed
 glyph and advance over trailing spaces and tabs. It still probes the prefix
 when there is no reliable glyph position, for example after composition.
