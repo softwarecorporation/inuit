@@ -126,14 +126,21 @@ fn guest_latin_pairs_match_host_composition() {
     let letters = ('A'..='Z').chain('a'..='z');
     for mark in '\u{300}'..='\u{36f}' {
         let known = letters.clone().any(|base| compose(base, mark).is_some());
+        // Hit testing has no font. Layout admits a noncomposing mark in
+        // this range only when the font has no glyph for it.
+        let allow_missing = mark < '\u{340}';
         for base in letters.clone() {
             let expected = compose(base, mark);
             assert_eq!(inuit_text::canonical_latin_pair(base, mark), expected, "{base} {mark:?}");
             let plain = expected.filter(|&c| matches!(c, '\u{c0}'..='\u{17f}') || matches!(mark, '\u{301}' | '\u{327}' | '\u{328}'));
             assert_eq!(inuit_text::latin_pair(base, mark), plain, "{base} {mark:?}");
-            let supported = known && (plain.is_some() || expected.is_none_or(|c| face.glyph(c) == 0));
+            let supported = if known {
+                plain.is_some() || expected.is_none_or(|c| face.glyph(c) == 0)
+            } else {
+                allow_missing && face.glyph(mark) == 0
+            };
             assert_eq!(inuit_text::field_pair_supported(Some(&face), base, mark), supported, "{base} {mark:?}");
-            assert_eq!(inuit_text::field_pair_supported(None, base, mark), known, "{base} {mark:?}");
+            assert_eq!(inuit_text::field_pair_supported(None, base, mark), known || allow_missing, "{base} {mark:?}");
             // The composed character is a value in the row, never a base.
             if let Some(c) = expected {
                 assert_eq!(inuit_text::canonical_latin_pair(c, mark), None, "{c} {mark:?}");
