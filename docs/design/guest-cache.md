@@ -126,7 +126,9 @@ For fields and focused links, `plain_cells` counts Unicode scalars rather
 than UTF-8 bytes. Without a line limit it borrows the output buffer for
 shaping, saves two pen positions and a line number per scalar, then writes
 the cells over the temporary shapes. With a line limit it allocates cells
-only for visible text. The [scratch test](../../crates/inuit-text/src/tests.rs)
+only for visible text. When the final row has no visible letters, the last
+cell on the preceding row keeps its own advance, without kerning against
+the hidden text. The [scratch test](../../crates/inuit-text/src/tests.rs)
 compares both paths when the limit hides nothing and checks a one-line budget.
 
 In a [single-line field](../../crates/inuit-abi/tests/field.rs#L47), a Latin

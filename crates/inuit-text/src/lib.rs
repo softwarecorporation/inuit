@@ -1770,7 +1770,7 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
         let right = visible.get(i + 1).filter(|next| next.line == item.line)
             .map_or_else(|| match marker {
                 Some(marker) if item.line == broken.line => marker.left,
-                _ if inline && item.line < broken.line && !item.space && !item.newline =>
+                _ if (inline || i + 1 == visible.len()) && item.line < broken.line && !item.space && !item.newline =>
                     item.x + unkerned(face, px, item, i, sizes, advances),
                 _ => item.x + item.advance,
             }, |next| next.x);

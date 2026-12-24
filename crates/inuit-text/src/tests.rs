@@ -306,6 +306,16 @@ fn plain_marks_stack_from_the_last_origin_and_stop_at_a_newline() {
 }
 
 #[test]
+fn a_hidden_row_cannot_kern_the_last_visible_field_cell() {
+    let face = font();
+    let style = Style { font_size: 20., line_clamp: 2, ..Style::plain_text(1.) };
+    let mut bytes = [0; 4096];
+    let cells = plain_cells(&face, "x-\u{301}W", &style, 10., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(cells.len(), 1);
+    assert_eq!(cells[0].right, face.advance(face.glyph('x')) * style.font_size);
+}
+
+#[test]
 fn plain_cells_fit_a_compact_replay_and_clamping_keeps_only_visible_cells() {
     let face = font();
     let text = "Café\tword/word e\u{301}\n".repeat(128);
