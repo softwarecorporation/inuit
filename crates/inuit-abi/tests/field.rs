@@ -85,15 +85,35 @@ fn mixed_fields_distinguish_directional_marks_joiners_and_tabs() {
     for text in ["אa\u{200f}b", "אA\u{200e}V", "אA\u{200b}V", "אa\u{200d}B", "אf\u{200c}i", "אa\tB", "a\u{200f}bא",
         "אa\u{301}\u{200f}b", "אa\u{5b0}\u{200d}B", "אa\u{301}\u{200f}", "אa\u{5b0}\u{200d}",
         "אA\u{200b}\u{2060}V", "אA\u{200b}\u{200f}V", "אA\u{200d}\u{200c}V",
-        "אa\u{200e}\u{200d}", "א\u{61c}\u{200d}B",
+        "אa\u{200e}\u{200d}", "א\u{61c}\u{200d}B", "\u{200e}אa", "\u{200d}\u{200d}aא",
         "א\u{200b}a", "א\u{200d}b", "אa\u{200b}", "אa\u{200f}", "אa\u{200d}", "\u{200f}aא", "אa\u{61c}b"] {
         for caret in 0..=text.len() {
             for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }
         }
     }
     for spacing in [2., -4.] { compare_font(FONT.to_vec(), &cases, spacing, None); }
-    // With negative spacing the first stop after a leading joiner is offscreen.
-    compare_font(FONT.to_vec(), &[("\u{200e}אa", 3, 0), ("\u{200d}\u{200d}aא", 6, 0)], 2., None);
+    compare_font(FONT.to_vec(), &[("iM", 1, 0)], -8., None);
+}
+
+#[test]
+fn a_retreating_caret_uses_left_padding_before_moving_the_field() {
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let data = serde_json::json!({"s":"\u{200d}\u{200d}aא","inuit":{"fields":{"#0":{"caret":6,"anchor":0,"marked":[0,6]}}}}).to_string();
+    for scale in [1., 2.] {
+        for (left, origin) in [(0, 4.), (2, 4.), (6, 6.)] {
+            let ir = serde_json::json!({"version":7,"root":[{"kind":"input","bind":"s","style":{
+                "width":96,"height":32,"padding":0,"paddingLeft":left,"letterSpacing":-4
+            }}]}).to_string();
+            let frame = host.frame(ir.as_bytes(), data.as_bytes(), 96., 32., scale).unwrap();
+            let field = frame.layout.nodes[1];
+            let bar = field.caret.unwrap();
+            let x = (origin - 4.) * scale;
+            assert_eq!(field.text_origin.0, origin * scale);
+            assert_eq!(bar.anchor_x, origin * scale);
+            assert_eq!(bar.marked, Some((x, origin * scale)));
+            assert_eq!(inuit::caret_rect(&frame).map(|(x, _, w, _)| (x, w)), Some((x, scale)));
+        }
+    }
 }
 
 #[test]

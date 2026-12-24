@@ -1840,7 +1840,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let bar_width = || inuit_core::math::round(self.screen.scale.max(1.0));
         if node.multiline && let Some(held) = node.caret {
             let cells = if plain_cells.is_empty() { laid.cells() } else { plain_cells };
-            let line = laid.height / laid.lines.max(1) as f32;
+            // Dividing a rounded paragraph height can lose the row's last bit.
+            let line = cells.first().map_or_else(|| laid.height / laid.lines.max(1) as f32, |c| c.bottom - c.top);
             // Inset the bar without moving or rewrapping the other rows.
             let right = (w - padding.left - bar_width()).max(0.) - offset_x;
             let position = |byte| {
@@ -1855,8 +1856,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 let last = row.max(anchor_row).max(marked.0).max(marked.1);
                 (last + line - inner_h).max(0.).min(row)
             });
-            let top = y + padding.top + offset_y + row;
-            caret = Some(Caret { x: cx, anchor_x, top, bottom: top + line, marked: None });
+            // Translate both row edges like the selection and preedit cells.
+            // Adding the line height after scrolling can round a pixel short.
+            let origin = y + padding.top + offset_y;
+            caret = Some(Caret { x: cx, anchor_x, top: origin + row, bottom: origin + (row + line), marked: None });
         } else if node.kind == Kind::Text && let Some(held) = node.caret
             && let Some((cx, top, bottom)) = laid.caret_at(held.selection.caret)
         {
@@ -1874,11 +1877,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     self.pen_after(index, &node, &laid, at, scratch)
                 };
                 let caret_x = position(held.selection.caret)?;
-                // The scene draws the bar to the right of the pen. Let it use
-                // the right padding first, then scroll the remaining width.
+                // Negative tracking can move the pen before the text origin.
+                // Use the padding on either side before scrolling the field.
                 let bar = bar_width();
                 let pen = offset_x + caret_x;
-                shift = inuit_inaug::caret_shift_of(pen, inner_w, padding.right, bar).unwrap_or_else(|| {
+                shift = inuit_inaug::field_shift_of(pen, inner_w, padding.left, padding.right, bar).unwrap_or_else(|| {
+                    if pen < 0. { return (pen + padding.left).min(0.); }
                     let room = inner_w - (bar - padding.right).max(0.0);
                     (pen - room.max(0.0)).max(0.0)
                 });

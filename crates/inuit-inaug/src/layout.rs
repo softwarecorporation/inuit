@@ -154,7 +154,7 @@ unsafe extern "C" {
     #[link_name = "inuit-layout-text-origin"]
     fn text_origin(horizontal: usize, vertical: usize, align: usize, rtl: usize, multiline: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-caret-shift"]
-    safe fn caret_shift(pen: usize, width: usize, padding: usize, bar: usize) -> usize;
+    safe fn caret_shift(pen: usize, width: usize, left: usize, right: usize, bar: usize) -> usize;
     #[link_name = "inuit-layout-row-shift"]
     safe fn row_shift(caret: usize, anchor: usize, start: usize, end: usize, line: usize, height: usize) -> usize;
     #[link_name = "inuit-layout-grid-lines"]
@@ -581,16 +581,21 @@ pub fn text_origin_of(_: f32, _: f32, _: u8, _: bool, _: bool) -> Option<(f32, f
     None
 }
 
-/// Horizontal displacement in device pixels for a single-line field.
-#[cfg(inauguration_layout)]
+/// Right-edge displacement for callers without a left clip.
 pub fn caret_shift_of(pen: f32, width: f32, padding: f32, bar: f32) -> Option<f32> {
+    field_shift_of(pen, width, f32::INFINITY, padding, bar)
+}
+
+/// Signed scroll in device pixels, after consuming the field's padding.
+#[cfg(inauguration_layout)]
+pub fn field_shift_of(pen: f32, width: f32, left: f32, right: f32, bar: f32) -> Option<f32> {
     layout()?;
     let bits = |v: f32| v.to_bits() as usize;
-    Some(f32::from_bits(caret_shift(bits(pen), bits(width), bits(padding), bits(bar)) as u32))
+    Some(f32::from_bits(caret_shift(bits(pen), bits(width), bits(left), bits(right), bits(bar)) as u32))
 }
 
 #[cfg(not(inauguration_layout))]
-pub fn caret_shift_of(_: f32, _: f32, _: f32, _: f32) -> Option<f32> {
+pub fn field_shift_of(_: f32, _: f32, _: f32, _: f32, _: f32) -> Option<f32> {
     None
 }
 

@@ -337,11 +337,13 @@ fn inuit-layout-text-origin(horizontal: Int, vertical: Int, align: Int, rtl: Int
   return 1;
 }
 
-// The bar starts at the pen. Use right padding before moving the text.
-fn inuit-layout-caret-shift(pen: Int, width: Int, padding: Int, bar: Int) -> Int {
-  let inset = (f32_from_bits(bar) - f32_from_bits(padding)).max(0.0);
+// The bar extends right from the pen. Only its starting edge can retreat.
+fn inuit-layout-caret-shift(pen: Int, width: Int, left: Int, right: Int, bar: Int) -> Int {
+  let x = f32_from_bits(pen);
+  if x < 0.0 { return (x + f32_from_bits(left)).min(0.0).to_bits(); }
+  let inset = (f32_from_bits(bar) - f32_from_bits(right)).max(0.0);
   let room = (f32_from_bits(width) - inset).max(0.0);
-  return (f32_from_bits(pen) - room).max(0.0).to_bits();
+  return (x - room).max(0.0).to_bits();
 }
 
 // Reveal the selection and preedit together, without scrolling the active

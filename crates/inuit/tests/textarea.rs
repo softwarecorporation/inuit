@@ -105,6 +105,26 @@ fn composition_and_selection_draw_each_visible_row() {
 }
 
 #[test]
+fn scrolled_fractional_row_aligns_the_caret_and_preedit_underline() {
+    let mut host = host();
+    for (line, height, rows, at) in [(13.3, 32., 8, 14), (12.1, 39., 6, 6)] {
+        let ir = json!({"version":7,"root":[{"kind":"input","bind":"notes","multiline":true,
+            "style":{"width":96,"height":height,"padding":0.5,"fontSize":11,"lineHeight":line}}]}).to_string();
+        let data = json!({"notes":"M\n".repeat(rows - 1) + "M",
+            "inuit":{"fields":{"#0":{"caret":at,"anchor":at,"marked":[at,at + 1]}}}}).to_string();
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 96., 80., 1.).unwrap();
+        let (x, y, _, h) = inuit::caret_rect(&frame).unwrap();
+        let color = frame.screen.nodes[1].style.color;
+        let underline = frame.records.iter().find(|r| r.color == color && r.rect[3] == 1. && r.rect[2] > 1.).unwrap();
+        assert_eq!(underline.rect[1] + underline.rect[3], height);
+        assert_eq!(y + h, height);
+        let mut fields = Fields::new();
+        fields.focus(&frame, x, y + h / 2.);
+        assert_eq!(fields.field().unwrap().caret, at);
+    }
+}
+
+#[test]
 fn arrows_and_deletions_cross_whole_visible_characters() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"notes"}]}"#;
     let mut host = host();

@@ -1823,7 +1823,7 @@ Rust and the guest repeats the [same cases](../../crates/inuit-layout/tests/comm
 | `inuit-layout-gaps` | how many children | How many gaps lie between them. |
 | `inuit-layout-justify` | room, occupied length before gaps, minimum gap, child count and justification | First child offset and gap for a stack or one wrapped line. Space-between keeps the minimum gap on overflow and leaves a lone child at the start. |
 | `inuit-layout-text-origin` | spare width and height, alignment, paragraph direction and multiline flag | Horizontal and vertical offsets before scrolling. Logical start and end reverse for right-to-left paragraphs. Centred multiline fields still start on the first row. |
-| `inuit-layout-caret-shift` | aligned pen position, inner width, right padding and bar width in device pixels | How far to scroll a single-line input to keep the bar visible. |
+| `inuit-layout-caret-shift` | aligned pen position, inner width, left and right padding and bar width in device pixels | Signed scroll to keep a single-line caret visible, including when negative tracking moves it left of the field. |
 | `inuit-layout-row-shift` | caret, anchor and both marked row tops, line height and inner height | Scroll to show the lowest row without hiding the active end of a backward selection. |
 | `inuit-layout-grid-lines` | two signed lines (`i32::MIN` for automatic) and their spans | First line and number of tracks. |
 | `inuit-layout-grid-flow` | cell count, common span, explicit column and row counts | Cells per row and final column and row counts, or zero without writing on overflow. |
@@ -1867,7 +1867,7 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 617,970 cases include six NaN bounds, 84,144 stack gaps, 525 single-line caret positions,
+The 619,786 cases include six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
 1,152 multiline shifts, 240 text origins, 4,320 justification cases,
 1,152 cross-axis constraints with independent fixed sizes and limits and
 480 offsets for rows and columns with unequal margins and overflowing children.
@@ -1875,8 +1875,8 @@ The harness guards both ends of the offset and gap pair. The origin reference mi
 the column index for right-to-left text and checks both offsets as `f32`
 bits, including fractional and negative spare room. The row reference computes the overflow of each
 endpoint separately, including fractional lines and zero-height fields. The
-caret reference computes the rightmost pen position from the outer edge,
-independently of the inset used by Inauguration.
+caret reference clamps the pen between the two outer edges and measures
+the difference, independently of the insets used by Inauguration.
 Swapping the two axes in a control run caused 15,237 mismatches.
 
 ```sh

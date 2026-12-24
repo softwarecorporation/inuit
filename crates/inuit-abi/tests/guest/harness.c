@@ -1244,7 +1244,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*height_of)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-height-of");
     Word (*limit_of)(Word, Word, Word *) = load(object, "inuit-layout-limit-of");
     Count *gaps = load(object, "inuit-layout-gaps");
-    Word (*caret_shift)(Word, Word, Word, Word) = load(object, "inuit-layout-caret-shift");
+    Word (*caret_shift)(Word, Word, Word, Word, Word) = load(object, "inuit-layout-caret-shift");
     Word (*row_shift)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-row-shift");
     Word (*text_origin)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-text-origin");
     Word (*inline_row)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-inline-row");
@@ -1353,7 +1353,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             got[2] = out[1];
             if (out[3] != MARK) fail("stack gaps wrote beyond the three lent words");
             break;
-        case 11: got[0] = caret_shift(in[0], in[1], in[2], in[3]); break;
+        case 11: got[0] = caret_shift(in[0], in[1], in[2], in[3], in[4]); break;
         case 12: got[0] = row_shift(in[0], in[1], in[2], in[3], in[4], in[5]); break;
         case 13:
             text_origin(in[0], in[1], in[2], in[3], in[4], out);

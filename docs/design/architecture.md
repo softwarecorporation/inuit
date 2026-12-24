@@ -419,9 +419,13 @@ for `Frames::field`. A position inside a character is the start of that
 character. A selection that stays inside the text an input method is composing
 keeps the composition, and one outside it ends the composition.
 Single-line inputs scroll far enough to show the full caret. The bar can use
-the right padding, so a padded field keeps its text in place when it fits.
+either side's padding before the text moves. If negative letter spacing puts
+the pen past the left edge, the text, selection and marked range move right
+together until the bar reaches that edge.
 When a multiline row fills the field, only the bar moves inside the edge.
-The line breaks and the other rows stay in place.
+The line breaks and the other rows stay in place. Vertical scrolling moves
+both edges of the caret with the row before rounding to device pixels, so
+the caret and preedit underline share the same bottom edge.
 
 A frame applies its inputs when it is drawn. The keyboard of a phone asks for
 the text of a field as soon as it has given new text, so a view that cannot
