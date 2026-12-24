@@ -525,24 +525,28 @@ fn mapped_samples(record: &DrawRecord, table: &[DrawRecord], region: Region, map
 
 // Intersect the rounded parents once per row. A precision fallback still
 // needs to test only the parents not yet included in the span.
+fn clip_span(native: &inuit_inaug::Viewport, table: &[DrawRecord], mut index: u32, cy: f32, mut span: [usize; 2]) -> Option<([usize; 2], u32)> {
+    while index != 0 {
+        let slot = table.get(index as usize - 1)?;
+        if slot.extra >= index { return None; }
+        match native.clip_row(slot.rect, slot.clip, cy, &mut span) {
+            Some(true) => index = slot.extra,
+            Some(false) => return None,
+            None => break,
+        }
+    }
+    Some((span, index))
+}
+
 fn clipped_rows(record: &DrawRecord, table: &[DrawRecord], (x0, y0, x1, y1): Region,
                 native: &inuit_inaug::Viewport, mut draw: impl FnMut(i32, i32, f32, f32)) {
     let [l, t, w, h] = record.clip;
     let clip = Rect::new(l, t, w, h);
-    'row: for py in y0..y1 {
+    for py in y0..y1 {
         let cy = py as f32 + 0.5;
-        let mut span = [x0 as usize, x1 as usize];
-        let mut index = record.clip_index();
-        while index != 0 {
-            let Some(slot) = table.get(index as usize - 1) else { return };
-            if slot.extra >= index { return; }
-            match native.clip_row(slot.rect, slot.clip, cy, &mut span) {
-                Some(true) => index = slot.extra,
-                Some(false) => continue 'row,
-                None => break,
-            }
-        }
-        for px in span[0] as i32..span[1] as i32 {
+        let span = [x0 as usize, x1 as usize];
+        let Some(([start, end], index)) = clip_span(native, table, record.clip_index(), cy, span) else { continue };
+        for px in start as i32..end as i32 {
             let cx = px as f32 + 0.5;
             if clip.contains(cx, cy) && (index == 0 || inuit_scene::inside_clips(table, index, cx, cy)) {
                 draw(px, py, cx, cy);
@@ -737,6 +741,41 @@ fn paint_blit(record: &DrawRecord, table: &[DrawRecord], page: MaskPage<'_>, str
     }
 }
 
+// Keep the column buffer off the guest stack when drawing small icons or partial edges.
+#[inline(never)]
+fn picture_rows(record: &DrawRecord, table: &[DrawRecord], image: RgbaPage<'_>, stride: usize,
+                (x0, y0, x1, y1): Region, target: &mut Surface<'_>, native: &inuit_inaug::Viewport) {
+    let [left, top, width, height] = record.rect;
+    let [from_x, from_y, source_width, source_height] = record.detail;
+    let mut columns = [0.; 64];
+    for first in (x0..x1).step_by(columns.len()) {
+        let count = columns.len().min((x1 - first) as usize);
+        let (block, _) = columns.split_at_mut(count);
+        native.picture_columns([left, width, from_x, source_width], first as usize, block);
+        for py in y0..y1 {
+            let cy = py as f32 + 0.5;
+            let span = [first as usize, first as usize + count];
+            let Some(([start, end], index)) = clip_span(native, table, record.clip_index(), cy, span) else { continue };
+            let y = (from_y + (cy - top) / height * source_height) as i32;
+            if y < 0 || y as u32 >= image.height { continue; }
+            let Some(row) = (y as usize).checked_mul(stride).and_then(|at| image.pixels.get(at..)) else { continue };
+            let (pixels, _) = row.as_chunks::<4>();
+            let samples = (start as i32..end as i32).zip(block.iter().skip(start - first as usize));
+            let draw = |(px, &x): (i32, &f32)| {
+                let x = x as i32;
+                if x >= 0 && (x as u32) < image.width && let Some(&rgba) = pixels.get(x as usize) {
+                    blend(target, px, py, u32::from_be_bytes(rgba), 255);
+                }
+            };
+            if index == 0 {
+                samples.for_each(draw);
+            } else {
+                samples.filter(|&(px, _)| inuit_scene::inside_clips(table, index, px as f32 + 0.5, cy)).for_each(draw);
+            }
+        }
+    }
+}
+
 /// Copies a picture into a rectangle. The nearest pixel of the picture is
 /// taken for each pixel of the screen.
 fn paint_image(record: &DrawRecord, table: &[DrawRecord], image: RgbaPage<'_>, stride: usize, region: Region, target: &mut Surface<'_>) {
@@ -751,31 +790,18 @@ fn paint_image(record: &DrawRecord, table: &[DrawRecord], image: RgbaPage<'_>, s
     // For a square-cornered picture both coverage and the rectangular clip
     // hold throughout if they hold at opposite extremes. Keep partial edges
     // on the point sampler and never reorder overlapping target rows.
+    let [l, t, w, h] = record.clip;
     let solid = |x: i32, y: i32| {
         let [cx, cy] = sample(None, x, y);
-        inside(record, table, cx, cy) && edge(cx, cy, record.rect, [0.; 4], 0.) == 255
+        Rect::new(l, t, w, h).contains(cx, cy) && edge(cx, cy, record.rect, [0.; 4], 0.) == 255
     };
-    if map.is_none() && record.border == 0. && record.clip_index() == 0
+    if map.is_none() && record.border == 0.
         && x1.saturating_sub(x0) >= 32 && y1.saturating_sub(y0) >= 8 && x1 <= 1 << 23
         && target.stride / 4 >= (x1 - x0) as usize
         && solid(x0, y0) && solid(x1 - 1, y1 - 1)
         && let Some(native) = inuit_inaug::viewport()
     {
-        let mut columns = [0.; 128];
-        for first in (x0..x1).step_by(columns.len()) {
-            let count = columns.len().min((x1 - first) as usize);
-            let (span, _) = columns.split_at_mut(count);
-            native.picture_columns([left, width, from_x, source_width], first as usize, span);
-            for py in y0..y1 {
-                let y = from_y + (py as f32 + 0.5 - top) / height * source_height;
-                for (px, &x) in (first..x1).zip(span.iter()) {
-                    if let Some(rgba) = pixel(image.pixels, image.width, image.height, stride, x as i32, y as i32) {
-                        blend(target, px, py, u32::from_be_bytes(rgba), 255);
-                    }
-                }
-            }
-        }
-        return;
+        return picture_rows(record, table, image, stride, (x0, y0, x1, y1), target, native);
     }
     for py in y0..y1 {
         for px in x0..x1 {

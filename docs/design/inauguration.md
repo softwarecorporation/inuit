@@ -2047,13 +2047,14 @@ covers overlaps, empty input and fractional boundaries on both axes.
 
 ### Picture rows share source columns
 
-For an untransformed picture with square corners and a rectangular clip,
-the software painter checks both extreme pixel centres for full coverage.
+For an untransformed picture with square corners, the software painter
+checks both extreme pixel centres for full coverage and rectangular clipping.
 When at least 32 columns and eight rows are visible, `inuit-scene-picture-columns`
-maps up to 128 centres at a time into the source picture. Rows reuse those
-512 bytes on the stack. Clipping changes the first column, never the origin
-or the order of the floating-point operations. Partial edges, rounded clips
-and builds without the binding keep the point sampler.
+maps up to 64 centres at a time into the source picture. Rows reuse those
+256 bytes on the stack. Rounded parents narrow each block with the same
+row spans as rectangles. Clipping changes the first column, never the origin
+or the order of the floating-point operations. Pictures with partial edges
+and builds without the binding keep the point sampler and skip the buffer.
 
 ### Rounded clips use points for hits and spans for paint
 

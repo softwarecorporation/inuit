@@ -264,17 +264,23 @@ fn downscaling_keeps_source_centres_across_clips_and_column_blocks() {
         (0..768).flat_map(move |x| [x as u8, (x >> 8) as u8, y, 255])
     }).collect();
     let image = inuit_text::RgbaPage { width: 768, height: 32, pixels: &source };
-    for (left, right) in [(3, 274), (16, 261)] {
+    let parents = [
+        DrawRecord::rounded_clip([4., 1., 260., 10.], [5., 2., 4., 0.], 0),
+        DrawRecord::rounded_clip([65.25, 1., 139., 9.5], [2., 5., 0., 3.], 1),
+    ];
+    for (left, right, depth) in [(3, 274, 0), (16, 261, 0), (3, 274, 1), (3, 274, 2)] {
+        record.op = op::IMAGE | (depth << 8);
         record.clip = [left as f32, 1., (right - left) as f32, 10.];
         let mut pixels = vec![9; 280 * 12 * 4];
-        paint(&[record], &[], &[image], &mut Target { pixels: &mut pixels, stride: 280 * 4, width: 276, height: 12 });
+        paint(&[record, parents[0], parents[1]], &[], &[image], &mut Target { pixels: &mut pixels, stride: 280 * 4, width: 276, height: 12 });
         for y in 0..12 {
             for x in 0..280 {
-                let expected = if (left..right).contains(&x) && (1..11).contains(&y) {
+                let visible = inuit_scene::inside_clips(&parents, depth, x as f32 + 0.5, y as f32 + 0.5);
+                let expected = if visible && (left..right).contains(&x) && (1..11).contains(&y) {
                     let column = (1.25 + (x as f32 - 2.5) / 271. * 765.5) as u16;
                     [3 * y as u8, (column >> 8) as u8, column as u8, 255]
                 } else { [9; 4] };
-                assert_eq!(at(&pixels, 280, x, y), expected, "at {x},{y} with clip {left}..{right}");
+                assert_eq!(at(&pixels, 280, x, y), expected, "at {x},{y} with clip {left}..{right}, depth {depth}");
             }
         }
     }
