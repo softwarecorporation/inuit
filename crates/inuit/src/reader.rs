@@ -97,6 +97,7 @@ impl Readers {
             return self;
         };
         let mut previous: HashMap<_, _> = self.last.drain(..).map(|e| (e.identity, e.id)).collect();
+        if rows.len() > self.last.capacity() { self.last.reserve(rows.len().next_power_of_two()); }
         self.first.clear();
         if !rows.is_empty() { self.first.resize(frame.screen.nodes.len(), usize::MAX); }
         let mut lists = HashMap::new();
@@ -129,6 +130,8 @@ impl Readers {
                 add(0, super::label_of(&frame.screen, index), None);
             }
         }
+        super::trim_tree_buffer(&mut self.last);
+        super::trim_tree_buffer(&mut self.first);
         self
     }
 }

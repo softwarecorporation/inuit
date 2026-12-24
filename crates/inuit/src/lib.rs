@@ -189,6 +189,14 @@ fn retained_bytes<T>(items: &Vec<T>) -> usize {
     items.capacity() * size_of::<T>()
 }
 
+// A short list should not keep a previous long list's buffers. Leave
+// room for ordinary growth and avoid reallocating small tables.
+fn trim_tree_buffer<T>(items: &mut Vec<T>) {
+    if items.len() < items.capacity() / 4 && retained_bytes(items) >= 16 * 1024 {
+        items.shrink_to_fit();
+    }
+}
+
 impl Shaping {
     fn matches(&self, text: &str, style: &Style) -> bool {
         self.px.to_bits() == style.font_size.to_bits() && self.bucket == style.font_weight && self.family == style.family
@@ -938,6 +946,8 @@ impl Retained {
             self.memo.clear();
             self.memo.resize_with(count, Memo::default);
             self.starts.resize(count, 0);
+            trim_tree_buffer(&mut self.memo);
+            trim_tree_buffer(&mut self.starts);
             return;
         }
         // Parents precede children. Invalidate the path, not sibling rows.
@@ -2239,6 +2249,11 @@ mod live {
                     && !frame.screen.nodes.iter().any(|n| matches!(n.kind, Kind::Image | Kind::Input)) {
                     self.redraw.extend_from_slice(frame.records);
                 }
+                if frame.rebound.is_empty() {
+                    trim_tree_buffer(&mut self.controls);
+                    trim_tree_buffer(&mut self.row_ids);
+                    if !hovered { trim_tree_buffer(&mut self.redraw); }
+                }
                 draw(&frame);
                 if let Some(cache) = &mut self.retained {
                     cache.install();
@@ -2622,6 +2637,16 @@ mod live {
             let bytes = serde_json::to_vec(&context).unwrap();
             for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
             compare(&mut live, &mut full, &[], (390., 844., 2.));
+            // Drop the loop, then grow it again after a rejected update.
+            context["items"] = json!([]);
+            let empty = serde_json::to_vec(&context).unwrap();
+            for update in [&empty, &data] {
+                for view in [&live, &full] {
+                    assert!(view.handle().set_data(update).unwrap());
+                    assert!(view.handle().set_data(b"[").is_err());
+                }
+                compare(&mut live, &mut full, &[], (390., 844., 2.));
+            }
         }
 
         #[test]

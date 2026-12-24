@@ -46,6 +46,8 @@ nodes. Unchanged branches lend their glyphs and cells until the frame ends.
 The host stages changed nodes until those borrows end. Staging grows up to
 the node count. A cold frame hands its buffer to the retained tree, and a
 resize with the same node count reuses that buffer for the new placements.
+When a long list shrinks, the host releases excess layout, reader, control
+and redraw storage. It keeps small buffers and ordinary growth room.
 When scrolling moves a clipped stack, layout replays its local offsets and
 updates its descendants' rectangles, clips and warnings in order. It does
 not estimate row heights or drop offscreen controls. The scene saves runs
