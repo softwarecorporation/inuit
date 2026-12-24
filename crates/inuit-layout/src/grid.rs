@@ -174,21 +174,57 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
     let left = areas.iter().map(|a| first(a.col)).min().unwrap_or(0).min(0);
     let top = areas.iter().map(|a| first(a.row)).min().unwrap_or(0).min(0);
     let too_many = Full { needed: usize::MAX };
-    let mut previous: Option<Area> = None;
+    let mut recent: [Option<Area>; 2] = [None; 2];
     for i in 0..areas.len() {
         let Some(mut a) = areas.get(i).copied() else { continue };
         if a.row.start == AUTO || a.col.start != AUTO {
             continue;
         }
-        // A gap rejected by the previous cell on these rows cannot fit a wider cell.
-        a.col.start = previous.filter(|p| p.row == a.row && p.col.span <= a.col.span)
-            .map_or(left, |p| p.col.end());
-        a.col.start.checked_add(a.col.span).ok_or(too_many)?;
-        while let Some(other) = collision(areas, a) {
-            a.col.start = other.col.end();
-            a.col.start.checked_add(a.col.span).ok_or(too_many)?;
+        // A rejected gap cannot fit a wider cell on the same rows. Keep both
+        // cursors when narrow cells fill holes behind alternating wide cells.
+        a.col.start = recent.iter().flatten()
+            .filter(|p| p.row == a.row && p.col.span <= a.col.span)
+            .map(|p| p.col.end()).max().unwrap_or(left);
+        let mut remaining = &areas[..];
+        loop {
+            let mut blocked = 0u64;
+            let mut next = a.col.start;
+            let mut skipped = i32::MAX;
+            let mut resume = remaining.len();
+            for (index, other) in remaining.iter().enumerate() {
+                let end = other.col.end();
+                if end <= a.col.start || !other.row.overlaps(a.row) {
+                    continue;
+                }
+                if blocked == u64::MAX && other.col.start < next.saturating_add(a.col.span) {
+                    next = next.max(end);
+                    continue;
+                }
+                // A blocker rules out every start in [start - span + 1, end).
+                // Merge those intervals in one word, regardless of source order.
+                let lo = other.col.start.saturating_sub(a.col.end()).saturating_add(1).max(0);
+                if lo < 64 {
+                    let hi = end.saturating_sub(a.col.start).min(64);
+                    blocked |= (u64::MAX << lo) & (u64::MAX >> (64 - hi));
+                    next = next.max(end);
+                } else {
+                    skipped = skipped.min(other.col.start);
+                    resume = resume.min(index);
+                }
+            }
+            if blocked != u64::MAX {
+                a.col.start = a.col.start.checked_add(blocked.trailing_ones() as i32).ok_or(too_many)?;
+                break;
+            }
+            a.col.start = next;
+            // Only earlier ranges beyond the window can still block this start.
+            if a.col.end() <= skipped {
+                break;
+            }
+            remaining = &remaining[resume..];
         }
-        previous = Some(a);
+        a.col.start.checked_add(a.col.span).ok_or(too_many)?;
+        recent = [Some(a), recent[0]];
         if let Some(slot) = areas.get_mut(i) {
             *slot = a;
         }

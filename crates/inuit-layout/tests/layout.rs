@@ -140,14 +140,31 @@ fn grid_reserves_later_cells_before_placing_rows_and_auto_spans() {
 #[test]
 fn grid_revisits_short_gaps_for_narrower_row_items() {
     let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
-        "style":{"classes":["grid","grid-cols-4","grid-rows-1"]},"children":[
+        "style":{"classes":["grid","grid-cols-8","grid-rows-1"]},"children":[
           {"kind":"spacer","style":{"classes":["row-start-1","col-span-2"]}},
           {"kind":"spacer","style":{"classes":["row-start-1"]}},
-          {"kind":"spacer","style":{"classes":["row-start-1","col-start-2"]}}
+          {"kind":"spacer","style":{"classes":["row-start-1","col-span-2"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1","col-start-2"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1","col-start-4"]}},
+          {"kind":"spacer","style":{"classes":["row-start--2","col-start--6"]}}
         ]}]}"#;
     let (_, layout) = laid(ir, "{}", 80., 20.);
-    assert_eq!(layout.nodes[2].rect.x, 40.);
-    assert_eq!(layout.nodes[3].rect.x, 0.);
+    assert_eq!([2, 3, 4, 5, 6, 7, 8].map(|i| layout.nodes[i].rect.x), [40., 0., 60., 20., 10., 30., 30.]);
+}
+
+#[test]
+fn grid_rechecks_reversed_reservations_across_multiple_windows() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-577","grid-rows-1"]},"children":[
+          {"kind":"spacer","style":{"classes":["row-start-1","col-span-129"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1","col-span-128"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1","col-start-385","col-end-449"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1","col-start-193","col-end-257"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1","col-start-1","col-end-65"]}}
+        ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 577., 10.);
+    assert_eq!([2, 3].map(|i| layout.nodes[i].rect.x), [448., 64.]);
 }
 
 #[test]
