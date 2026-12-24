@@ -361,6 +361,9 @@ struct Tracks<'a> {
     gap: f32,
 }
 
+#[derive(Clone, Copy)]
+enum Pass { Single, Spans, WithoutFractions, WithFractions }
+
 impl<'a> Tracks<'a> {
     fn new(t: Template<'_>, bounds: Lines, gap: f32, scale: f32, items: &'a mut [Track]) -> Self {
         let explicit = items.iter_mut().skip((-bounds.start) as usize).take(t.count as usize);
@@ -388,6 +391,25 @@ impl<'a> Tracks<'a> {
     // once per axis and still measure children for their cached text and scratch.
     fn can_grow(&self) -> bool {
         self.items.iter().any(|t| t.weight != 0.)
+    }
+
+    // A fraction claims only the space left after all auto tracks have grown.
+    // On fixed axes resolve ignores the intrinsic sizes of fractions.
+    fn passes(&self, fixed: Option<f32>) -> &'static [Pass] {
+        if fixed.is_none() && self.items.iter().any(|t| t.weight < 0.) && self.items.iter().any(|t| t.weight > 0.) {
+            &[Pass::Single, Pass::WithoutFractions, Pass::WithFractions]
+        } else {
+            &[Pass::Single, Pass::Spans]
+        }
+    }
+
+    fn accepts(&self, pass: Pass, lines: Lines) -> bool {
+        match pass {
+            Pass::Single => lines.span == 1,
+            Pass::Spans => lines.span > 1,
+            Pass::WithoutFractions | Pass::WithFractions => lines.span > 1 &&
+                self.items[self.range(lines)].iter().any(|t| t.weight > 0.) == matches!(pass, Pass::WithFractions),
+        }
     }
 
     fn contribute(&mut self, lines: Lines, size: f32) {
@@ -534,18 +556,17 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let cells = node.children().zip(areas.iter());
         if fixed.0.is_none() || cols.items.iter().any(|t| t.weight < 0.) {
             let can_grow = fixed.0.is_some() || cols.can_grow();
-            for (i, a) in cells
-                .clone()
-                .filter(|(_, a)| a.col.span == 1)
-                .chain(cells.clone().filter(|(_, a)| a.col.span > 1))
-            {
-                let Some(child) = self.node(i) else { continue };
-                let width = match child.style.width {
-                    Size::Points(n) => clamp(n, child.style.min_width, child.style.max_width),
-                    _ => self.measure(i, Constraint::Content, Constraint::Content, scratch)?.0,
-                };
-                if can_grow {
-                    cols.contribute(a.col, width + child.style.margin.horizontal());
+            for &pass in cols.passes(fixed.0) {
+                for (i, a) in cells.clone() {
+                    if !cols.accepts(pass, a.col) { continue; }
+                    let Some(child) = self.node(i) else { continue };
+                    let width = match child.style.width {
+                        Size::Points(n) => clamp(n, child.style.min_width, child.style.max_width),
+                        _ => self.measure(i, Constraint::Content, Constraint::Content, scratch)?.0,
+                    };
+                    if can_grow {
+                        cols.contribute(a.col, width + child.style.margin.horizontal());
+                    }
                 }
             }
         }
@@ -556,18 +577,17 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         };
         if fixed.1.is_none() || rows.items.iter().any(|t| t.weight < 0.) {
             let can_grow = fixed.1.is_some() || rows.can_grow();
-            for (i, a) in cells
-                .clone()
-                .filter(|(_, a)| a.row.span == 1)
-                .chain(cells.clone().filter(|(_, a)| a.row.span > 1))
-            {
-                let Some(child) = self.node(i) else { continue };
-                let height = match child.style.height {
-                    Size::Points(n) => clamp(n, child.style.min_height, child.style.max_height),
-                    _ => self.measure(i, width(child, a), Constraint::Content, scratch)?.1,
-                };
-                if can_grow {
-                    rows.contribute(a.row, height + child.style.margin.vertical());
+            for &pass in rows.passes(fixed.1) {
+                for (i, a) in cells.clone() {
+                    if !rows.accepts(pass, a.row) { continue; }
+                    let Some(child) = self.node(i) else { continue };
+                    let height = match child.style.height {
+                        Size::Points(n) => clamp(n, child.style.min_height, child.style.max_height),
+                        _ => self.measure(i, width(child, a), Constraint::Content, scratch)?.1,
+                    };
+                    if can_grow {
+                        rows.contribute(a.row, height + child.style.margin.vertical());
+                    }
                 }
             }
         }

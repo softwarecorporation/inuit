@@ -331,6 +331,24 @@ fn pixel_templates_still_size_implicit_tracks_from_spanning_children() {
 }
 
 #[test]
+fn intrinsic_grid_counts_spanning_auto_content_before_sharing_the_remainder() {
+    let long = r#"{"kind":"spacer","style":{"width":60,"height":60,"classes":["col-start-1","row-start-1","col-end-4","row-end-4"]}}"#;
+    let short = r#"{"kind":"spacer","style":{"width":20,"height":20,"classes":["col-start-1","row-start-1","col-end-3","row-end-3"]}}"#;
+    for (first, second) in [(long, short), (short, long)] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"overlay","style":{{"width":200,"height":200}},"children":[
+            {{"kind":"stack","axis":"column","style":{{"classes":["grid","grid-cols-[auto_auto_1fr_1fr]","grid-rows-[auto_auto_1fr_1fr]"]}},
+             "children":[{first},{second},{{"kind":"spacer","style":{{"classes":["col-start-4","row-start-4"]}}}}]}}
+        ]}}]}}"#);
+        let (_, layout) = laid(&ir, "{}", 200., 200.);
+        // The first two tracks cover 20 points. Each fraction needs only 60 - 20.
+        let grid = layout.nodes[2].rect;
+        let last = layout.nodes[5].rect;
+        assert_eq!((grid.w, grid.h), (100., 100.));
+        assert_eq!((last.x, last.y, last.w, last.h), (60., 60., 40., 40.));
+    }
+}
+
+#[test]
 fn intrinsic_grid_distributes_its_minimum_inside_padding() {
     let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"classes":["grid","grid-cols-1"]},
         "children":[{"kind":"stack","axis":"column","style":{"width":-2,"height":-2,"minWidth":112,"minHeight":72,

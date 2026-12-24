@@ -870,6 +870,8 @@ content and the fractions share the remainder. An auto track counts a child's
 fixed size after applying its minimum and maximum, then adds the margins.
 An axis made entirely of pixel tracks still measures children for text layout
 but skips summing each child's span. Implicit tracks count as auto tracks.
+On a content-sized axis, spans without fractions grow the auto tracks before
+spans with fractions claim the remaining space, regardless of child order.
 An intrinsic grid distributes its minimum inside borders and padding before
 measuring wrapped text. The same rule applies to rows after measuring text.
 When a grid's minimum exceeds its maximum on an axis, the minimum sets
