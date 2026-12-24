@@ -1011,7 +1011,24 @@ fn plain_pair(composed: char, mark: char) -> bool {
 pub fn terminal_expansion_supported(face: Option<&Face<'_>>, preceding: Option<char>, ch: char) -> bool {
     if !matches!(ch, 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ſ') { return false; }
     let Some(face) = face else { return true };
-    if face.is_variable() { return false; }
+    if face.is_variable() {
+        // Admission runs before the field selects its axes. Only replay an
+        // intact glyph, never an axis-dependent split or attachment.
+        let glyph = GlyphId(face.glyph(ch));
+        if glyph.0 == 0 || preceding.is_some_and(|left| latin_ligature(face, left, ch, None).is_some()) { return false; }
+        let Some(table) = face.face.tables().gsub.as_ref() else { return true };
+        if table.variations.is_some() { return false; }
+        let Some(lang) = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn")).and_then(|s| s.default_language) else { return false };
+        for index in lang.feature_indices {
+            let Some(feature) = table.features.get(index) else { return false };
+            if feature.tag != ttf_parser::Tag::from_bytes(b"ccmp") { continue; }
+            for index in feature.lookup_indices {
+                let Some(lookup) = table.lookups.get(index) else { return false };
+                if lookup.subtables.into_iter::<ttf_parser::gsub::SubstitutionSubtable>().any(|s| s.coverage().contains(glyph)) { return false; }
+            }
+        }
+        return true;
+    }
     let Some((base, mark)) = face.expanded_accent(ch) else { return false };
     face.field_mark_supported(mark) && preceding.is_none_or(|left| latin_ligature(face, left, base, None).is_none())
 }

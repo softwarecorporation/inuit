@@ -182,7 +182,9 @@ letter across the controls, as in FreeSerif's `fj` ligature.
 The last letter may itself be precomposed in Latin-1 or Extended-A if a
 static font splits it into its exact ASCII base and zero-advance mark and
 the base cannot join across the controls. Both glyphs share one source
-cell.
+cell. In a variable font the guest accepts a final Latin letter only as
+one mapped glyph, without GSUB feature variations, Latin `ccmp` coverage
+on that glyph or a ligature across the controls.
 The field must have no adjacent letters that the plain cache might join.
 Fields share the plain shaper's Latin pair table. If the font has a composed glyph
 the plain shaper cannot reproduce, or a coverage-based `ccmp` rule

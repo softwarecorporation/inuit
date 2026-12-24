@@ -251,6 +251,32 @@ fn terminal_expansions_require_a_final_latin_letter_and_an_exact_split() {
 }
 
 #[test]
+fn intact_variable_letters_after_two_controls_keep_their_visual_stops() {
+    for font in [include_bytes!("../../../examples/fonts/Geist[wght].ttf").as_slice(),
+        include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf").as_slice()] {
+        let face = Face::new(font, 0, 400).unwrap();
+        for (weight, width) in [(400, 100), (600, 83)] {
+            let ir = serde_json::json!({"version":7,"root":[{"kind":"input","bind":"s",
+                "style":{"fontSize":11,"letterSpacing":-4,"fontWeight":weight,"fontWidth":width}}]}).to_string();
+            for text in ["אa\u{200b}\u{200d}é", "אa\u{feff}\u{200b}Ů", "א\u{2060}\u{200e}é"] {
+                let data = serde_json::json!({"s":text}).to_string();
+                let mut bytes = vec![0; 64 * 1024];
+                let mem = &mut Scratch::new(&mut bytes);
+                let screen = read_view_ir(ir.as_bytes(), Some(data.as_bytes()), 1., mem).unwrap();
+                let field = layout(&screen, 256., 40., &mut SingleFace(&face), mem).unwrap().nodes[1];
+                let styled = Face::with_axes(font, 0, weight, screen.nodes[1].style.axes).unwrap();
+                let runs = inuit_text::shape(&styled, &[], text, 11.);
+                let stops = inuit_text::shaping::stops_spaced(text, &runs, -4.);
+                assert_eq!(field.cells().len() + 1, stops.len(), "{text:?}");
+                for stop in stops {
+                    assert_eq!(inuit_layout::field_position(text, field.cells(), 40., stop.byte).0, stop.x);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn latin_composition_follows_the_fonts_final_substitution() {
     use inuit_text::TextMeasurer;
     let font = split_accent_font('é', 'e', '\u{301}');
