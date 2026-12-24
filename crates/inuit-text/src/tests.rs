@@ -135,6 +135,21 @@ fn repeated_joiners_keep_one_stop_without_advancing_the_pen() {
 }
 
 #[test]
+fn adjacent_zero_width_spaces_keep_individual_stops_and_tracking() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    for spacing in [-2., 0., 2.] {
+        let style = Style { font_size: 20., letter_spacing: spacing, ..Style::plain_text(1.) };
+        let mut bytes = [0; 8192];
+        let text = "a\u{200b}\u{200b}b";
+        let cells = plain_cells(&face, text, &style, 48., &mut Scratch::new(&mut bytes)).unwrap();
+        let [a, first, second, b] = cells else { panic!("{cells:?}") };
+        assert_eq!((first.start, second.start, b.start), (1, 4, 7));
+        assert_eq!((a.right, first.right, second.right), (12. + spacing, 12. + 2. * spacing, 12. + 3. * spacing));
+        assert_eq!(b.left, second.right);
+    }
+}
+
+#[test]
 fn zero_width_space_keeps_a_stop_and_tracking_without_missing_ink() {
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let text = "a\u{200b}b";

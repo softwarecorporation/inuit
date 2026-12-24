@@ -1442,16 +1442,17 @@ pub fn accent_cells(text: &str, glyphs: usize) -> bool {
     glyphs > ink
 }
 
-// Only separated spaces or repeated joiners can use blank slots throughout
-// a Latin run. Spaces replay pair kerning; joiners need an unkerned pair.
+// A single zero-width space replays pair kerning. Repeated blanks can
+// keep their separate slots only when the surrounding pair is unkerned.
 fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
     let joiner = control == '\u{200d}';
     while let Some((before, rest)) = text.split_once(control) {
-        if !before.is_ascii() || rest.starts_with(control) != joiner { return false; }
+        let repeated = rest.starts_with(control);
+        if !before.is_ascii() || joiner && !repeated { return false; }
         text = rest.trim_start_matches(control);
         if let (Some(&a), Some(&b)) = (before.as_bytes().last(), text.as_bytes().first())
             && (matches!((a, b), (b'f', b'f' | b'i' | b'j' | b'l') | (b't', b't'))
-                || joiner && face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
+                || repeated && face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
             return false;
         }
     }

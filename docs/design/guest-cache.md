@@ -130,8 +130,9 @@ In otherwise ASCII text, each [zero-width space](../../crates/inuit-text/src/tes
 keeps a blank glyph slot and a separate caret stop. Letters kern across it
 and recover their own advances when the pair wraps. The gap adds only
 tracking, and no width at the end of a row before an ellipsis-only row.
-Adjacent gaps and potential ligatures across a gap (`ff`, `fi`, `fj`, `fl`,
-`tt`) still need the host's cluster boundaries and do not use this path.
+Adjacent gaps keep individual stops when the surrounding letters do not
+kern. A kerned pair across multiple gaps or a potential ligature across any
+gap (`ff`, `fi`, `fj`, `fl`, `tt`) still needs the host's cluster boundaries.
 
 For fields and focused links, `plain_cells` counts Unicode scalars rather
 than UTF-8 bytes. Without a line limit it borrows the output buffer for
