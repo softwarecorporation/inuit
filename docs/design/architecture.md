@@ -49,7 +49,8 @@ resize with the same node count reuses that buffer for the new placements.
 When a long list shrinks, the host releases excess layout, reader, control
 and redraw storage. It keeps small buffers and ordinary growth room.
 The reader checks each row's keys once for all its spoken parts. It borrows
-the keys while matching actions in order. A label or event edit at the same
+the keys for both ordered and reordered matches. Only new identities copy
+the template and keys into fixed-size slices. A label or event edit at the same
 position gets a fresh number in place. When links might trade places or a
 row moves, the reader indexes the remaining actions with one slot per action.
 A match takes the old identity and number once. The reader writes both

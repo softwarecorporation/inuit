@@ -6,10 +6,20 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 
-#[derive(Hash, Eq, PartialEq)]
-enum Item {
-    Key(&'static str, Value),
+#[derive(Hash)]
+enum Item<T> {
+    Key(&'static str, T),
     Position(usize),
+}
+
+impl PartialEq<Item<&Value>> for Item<Value> {
+    fn eq(&self, other: &Item<&Value>) -> bool {
+        match (self, other) {
+            (Item::Key(a, x), Item::Key(b, y)) => a == b && x == *y,
+            (Item::Position(a), Item::Position(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Hash, Eq, PartialEq)]
@@ -19,13 +29,29 @@ enum Part {
     Position(usize),
 }
 
-#[derive(Hash, Eq, PartialEq)]
 struct Identity {
-    template: Vec<u32>,
-    items: Vec<Item>,
+    template: Box<[u32]>,
+    items: Box<[Item<Value>]>,
     part: Part,
     name: String,
     event: Box<str>,
+}
+
+// Hash the same fields for stored actions and borrowed probes. Only a miss
+// needs to own the row's keys, template and event.
+#[derive(Hash)]
+struct Key<'a, T> {
+    template: &'a [u32],
+    items: &'a [Item<T>],
+    part: &'a Part,
+    name: &'a str,
+    event: &'a str,
+}
+
+impl Identity {
+    fn same_target(&self, key: &Key<'_, &Value>) -> bool {
+        &self.part == key.part && self.template.as_ref() == key.template && self.items.as_ref() == key.items
+    }
 }
 
 struct Entry {
@@ -54,18 +80,21 @@ impl Suffix {
         let mut slots = Vec::with_capacity(old.len());
         slots.resize_with(old.len(), || Slot { head: usize::MAX, next: usize::MAX, action: None });
         for (i, entry) in old.enumerate() {
-            let bucket = hash.hash_one(&entry.identity) as usize % slots.len();
+            let Identity { template, items, part, name, event } = &entry.identity;
+            let bucket = hash.hash_one(Key { template, items, part, name, event }) as usize % slots.len();
             slots[i].next = std::mem::replace(&mut slots[bucket].head, i);
             slots[i].action = Some((entry.identity, entry.id));
         }
         Self { hash, slots }
     }
 
-    fn take(&mut self, identity: &Identity) -> Option<(Identity, u64)> {
-        let bucket = self.hash.hash_one(identity) as usize % self.slots.len();
+    fn take(&mut self, key: &Key<'_, &Value>) -> Option<(Identity, u64)> {
+        let bucket = self.hash.hash_one(key) as usize % self.slots.len();
         let mut i = self.slots[bucket].head;
         while let Some(slot) = self.slots.get_mut(i) {
-            if slot.action.as_ref().is_some_and(|(old, _)| old == identity) {
+            if slot.action.as_ref().is_some_and(|(old, _)| {
+                old.same_target(key) && old.name == key.name && old.event.as_ref() == key.event
+            }) {
                 return slot.action.take();
             }
             i = slot.next;
@@ -138,7 +167,6 @@ impl Readers {
             return self;
         };
         let mut previous = None;
-        let mut probe = (Vec::new(), Vec::new());
         let mut offset = 0;
         if rows.len() > self.last.capacity() { self.last.reserve(rows.len().next_power_of_two() - self.last.len()); }
         self.first.clear();
@@ -157,7 +185,7 @@ impl Readers {
                 let keys = lists.entry(list).or_insert_with(|| keys(data, list).unwrap_or_default());
                 let key = keys.get(position).copied().flatten();
                 keyed += usize::from(key.is_some());
-                scope.push((position, key));
+                scope.push(key.map_or(Item::Position(position), |(field, value)| Item::Key(field, value)));
             }
             let retention = inuit_inaug::reader_retention(changed, items.len(), keyed);
             let mut add = |target: Part, name: String, event: &str| {
@@ -167,13 +195,10 @@ impl Readers {
                 };
                 let at = offset;
                 offset += 1;
+                let key = Key { template, items: &scope, part: &target, name: &name, event };
                 if let [old, rest @ ..] = &mut self.last[at..] {
                     let prior = &mut old.identity;
-                    if prior.part == target && prior.template == template && prior.items.len() == scope.len()
-                        && prior.items.iter().zip(&scope).all(|(old, &(position, key))| match old {
-                            Item::Key(field, value) => key == Some((*field, value)),
-                            Item::Position(i) => key.is_none() && *i == position,
-                        }) {
+                    if prior.same_target(&key) {
                         let same_event = prior.event.as_ref() == event;
                         if keep && same_event && prior.name == name {
                             old.index = index;
@@ -194,21 +219,14 @@ impl Readers {
                     // Only the unmatched suffix can still lend an action.
                     previous = Some(Suffix::new(self.last.drain(at..)));
                 }
-                let (mut items, mut path) = std::mem::take(&mut probe);
-                items.clear();
-                items.reserve_exact(scope.len());
-                items.extend(scope.iter().map(|&(position, key)| match key {
-                    Some((field, value)) => Item::Key(field, value.clone()),
-                    None => Item::Position(position),
-                }));
-                path.clear();
-                path.reserve_exact(template.len());
-                path.extend_from_slice(template);
-                let identity = Identity { template: path, items, part: target, name, event: event.into() };
-                let (identity, id) = if keep && let Some(action) = previous.as_mut().and_then(|old| old.take(&identity)) {
-                    probe = (identity.items, identity.template);
+                let (identity, id) = if keep && let Some(action) = previous.as_mut().and_then(|old| old.take(&key)) {
                     action
                 } else {
+                    let items = scope.iter().map(|item| match *item {
+                        Item::Key(field, value) => Item::Key(field, value.clone()),
+                        Item::Position(position) => Item::Position(position),
+                    }).collect();
+                    let identity = Identity { template: template.into(), items, part: target, name, event: event.into() };
                     self.next += 1;
                     (identity, self.next)
                 };
