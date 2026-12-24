@@ -460,7 +460,7 @@ impl<'a> Lower<'a, '_> {
     ///
     /// `index` is the node's place among `siblings`, the children it is read
     /// with. `turn` is the turn of a loop that stands over the node.
-    /// `named` is the key a conditional over the node chose for it, which
+    /// `named` is the key a conditional or loop chose for the node, which
     /// comes before the name the node would otherwise take, and after an `id`
     /// of its own.
     #[allow(clippy::too_many_arguments)]
@@ -573,6 +573,9 @@ impl<'a> Lower<'a, '_> {
                 (Some(_), Some(outer)) => concat_through(scratch, &[outer.path, ".", bind])?,
                 _ => bind,
             };
+            // A conditional can expand into several keys. Let it choose its
+            // own names even when it is the only child in the template.
+            let reuse = body.len() == 1 && named == list && body[0].field("kind").and_then(Json::str) != Some("if");
             for (position, item) in items.iter().enumerate() {
                 let path = item_address_through(scratch, list, position)?;
                 #[cfg(not(target_os = "none"))]
@@ -585,8 +588,10 @@ impl<'a> Lower<'a, '_> {
                     items,
                 };
                 let turn = Turn { list: named, position, alone: body.len() == 1 };
+                // Nested arrays use a dot for the model and brackets for the key.
+                let key = (reuse && path.ends_with(']')).then_some(path);
                 for (index, child) in body.iter().enumerate() {
-                    self.node(*child, Some(&scope), parent, depth + 1, index as u32, Some(turn), None, body, scratch)?;
+                    self.node(*child, Some(&scope), parent, depth + 1, index as u32, Some(turn), key, body, scratch)?;
                 }
             }
             return Ok(());

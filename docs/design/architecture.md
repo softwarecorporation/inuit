@@ -566,7 +566,10 @@ ignores disabled and missing controls and uses the pointer's event format.
 Every node of a screen has a key and a path of its own. A node with an `id`
 has it for its key. An unnamed child is `#` and its place among the children
 it is read with, as `#1` is. The only child of a `forEach` body takes the name
-of the item of its turn, as `rows[1]` is. When the body has several children,
+of the item of its turn, as `rows[1]` is. The reader reuses the model address
+when it already spells that key. In [nested arrays](../../crates/inuit/tests/paths.rs),
+`rows[0][1]` names the control and `rows[0].1` names the value it edits.
+When the body has several children,
 each is named from the item and its own place, as `rows[1].#0` is. A
 conditional leaves its children where it stood, and each takes the name of a
 direct child at its place in the branch. When a sibling has that name, or the

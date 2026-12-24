@@ -91,6 +91,15 @@ fn a_loop_in_the_body_of_another_loop_names_its_items_from_where_its_list_lies()
             ("groups[1].tags[1]".to_owned(), "screen/#0/groups[1].tags[1]".to_owned()),
         ]
     );
+    // The second cell writes to rows[0].1 but still takes a bracketed key.
+    let template = "div\n  for row in {rows}\n    for cell in {row}\n      input bind=cell\n";
+    assert_eq!(
+        own(template, br#"{"rows":[["a","b"]]}"#),
+        [
+            ("rows[0][0]".to_owned(), "screen/#0/rows[0][0]".to_owned()),
+            ("rows[0][1]".to_owned(), "screen/#0/rows[0][1]".to_owned()),
+        ]
+    );
     // A list of the context itself, inside a loop, is named from the item of
     // the outer loop.
     let template = "div\n  for group in {groups}\n    for word in {words}\n      span\n        \"{word}\"\n";
