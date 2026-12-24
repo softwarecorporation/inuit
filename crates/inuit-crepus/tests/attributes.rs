@@ -23,6 +23,8 @@ fn image_href_uses_the_existing_source_fields() {
             for source in [
                 format!("<{tag} href={{{path}}} />"),
                 format!("{tag} href={{{path}}}"),
+                format!("<{tag} :href={{{path}}} />"),
+                format!("{tag} :href={{{path}}}"),
             ] {
                 let image = root(&source);
                 assert_eq!(image["srcBind"], path, "{source}");
@@ -35,6 +37,8 @@ fn image_href_uses_the_existing_source_fields() {
         r#"<img href="other" src="first" />"#,
         r#"img src={first} href="other""#,
         r#"image :src="{first}" href={photo}"#,
+        r#"image src={first} :href={photo}"#,
+        r#"<image :href={first} src={photo} />"#,
         r#"image href={photo} src="first""#,
     ] {
         assert!(lower_for_inuit(source).is_err(), "{source}");

@@ -1,0 +1,2 @@
+a :href="/read/{item.id}/{item.slug}"
+  "Read"

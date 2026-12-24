@@ -1,0 +1,4 @@
+<for let="row" in={rows}>
+  <BoundChoice :caption="Choose" :entry={row}><span>{row.name}</span></BoundChoice>
+  <Title :item={row} :role="heading" :aria-label={row.name} />
+</for>

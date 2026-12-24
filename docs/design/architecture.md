@@ -1053,7 +1053,10 @@ it needs.
    An expression of the component that names none of its props keeps reading
    the context of the screen, as it does without the component. A component
    can forward literals and paths through either an include or a component
-   tag. A default `slot` keeps the caller's bindings even when the component
+   tag. In both grammars `:item={row}` on a component tag forwards the same
+   row as `item={row}`, including into `:href` action holes. `role` and
+   `aria-label` describe the expanded roots rather than naming props.
+   A default `slot` keeps the caller's bindings even when the component
    declares a loop with the same name. Inuit rejects children without a slot,
    literals where a native attribute needs a path, and include cycles.
    A prop used only in ignored metadata, such as `value` on a `span`, is

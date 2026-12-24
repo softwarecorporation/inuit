@@ -209,7 +209,7 @@ fn component_links_resolve_again_when_the_row_changes() {
         }).collect::<Vec<_>>();
         app.frame(190., 160., 2., &taps, &mut |_| {}).unwrap();
         let lines = events.take();
-        assert_eq!(lines.len(), 2);
+        assert_eq!(lines.len(), 3);
         assert!(lines.iter().all(|line| line["event"] == expected), "{lines:?}");
     }
 }

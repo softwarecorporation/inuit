@@ -33,12 +33,7 @@ pub(super) fn validate(element: &Element, inline: bool) -> Result<(), LowerError
     let mut seen = std::collections::HashSet::new();
     // The indented parser can leave :name=value in classes. Validate these
     // alongside bindings, without treating placeholder:text-* as a property.
-    let attributes = element.classes.iter().filter_map(|class| {
-        class
-            .strip_prefix(':')?
-            .split_once('=')
-            .map(|(name, _)| name)
-    });
+    let attributes = element.classes.iter().filter_map(|class| super::colon_attribute(class).map(|(name, _)| name));
     let bindings = element.bindings.iter().map(|binding| binding.prop.as_str());
     for name in bindings.chain(attributes) {
         let prop = name.trim_start_matches(':');

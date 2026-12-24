@@ -189,7 +189,7 @@ impl Lower {
         // out of that pass until the reader knows which row it is drawing.
         let mut sizes = Vec::new();
         let mut classes = String::new();
-        for class in &element.classes {
+        for class in style_classes(element) {
             if let Some(size) = bound_size(class) {
                 sizes.push(size);
             } else {
@@ -356,7 +356,7 @@ impl Lower {
     /// The attributes of the tag are the props of the component. A class, an
     /// id or a handler on the tag has no meaning yet and is refused by name.
     fn component_tag(&mut self, tag: &str, element: &Element) -> Result<Vec<Value>, LowerError> {
-        if !element.classes.is_empty() || !element.conditional_classes.is_empty() {
+        if !element.conditional_classes.is_empty() {
             return Err(LowerError::Unsupported(format!("a class on the component {tag}")));
         }
         if element.id.is_some() {
@@ -365,12 +365,21 @@ impl Lower {
         if !element.event_handlers.is_empty() {
             return Err(LowerError::Unsupported(format!("a handler on the component {tag}")));
         }
-        let props = element
-            .bindings
-            .iter()
-            .filter(|binding| !matches!(binding.prop.trim_start_matches(':'), "role" | "aria-label" | "ariaLabel"))
-            .map(|binding| (binding.prop.clone(), binding.value.clone()))
-            .collect::<Vec<_>>();
+        let mut props = Vec::new();
+        let mut add = |name: &str, value: &str| {
+            if !matches!(name, "role" | "aria-label" | "ariaLabel") {
+                props.push((name.to_owned(), value.to_owned()));
+            }
+        };
+        for binding in &element.bindings {
+            add(binding.prop.trim_start_matches(':'), &binding.value);
+        }
+        for class in &element.classes {
+            let Some((name, value)) = colon_attribute(class) else {
+                return Err(LowerError::Unsupported(format!("a class on the component {tag}")));
+            };
+            add(name, value);
+        }
         self.component(&format!("{tag}.crepus"), &props, &element.children)
     }
 
@@ -618,7 +627,7 @@ impl Lower {
                 Node::Element(inner) if TEXT_TAGS.contains(&inner.tag.as_str()) => {
                     web::validate(inner, true)?;
                     let tag = if inner.tag == "a" { "span" } else { &inner.tag };
-                    let known = self.ask(tag, &inner.classes.join(" "));
+                    let known = self.ask(tag, &style_classes(inner).collect::<Vec<_>>().join(" "));
                     let mut nested = style.clone();
                     for field in ["fontWeight", "fontFamily", "fontSize", "foregroundColor",
                         "fontWidth", "fontSlant", "fontOpticalSizing", "italic", "letterSpacing"] {
@@ -742,17 +751,26 @@ fn text_part(part: &TextPart) -> Value {
 
 fn image_source(element: &Element) -> Result<(&str, bool), LowerError> {
     let mut sources = element.bindings.iter()
-        .filter(|b| b.matches_prop("src") || b.matches_prop("href") || b.prop == ":src")
+        .filter(|b| b.matches_prop("src") || b.matches_prop("href") || matches!(b.prop.as_str(), ":src" | ":href"))
         .map(|b| (b.value.as_str(), b.origin == BindingOrigin::Literal))
         .chain(element.classes.iter().filter_map(|class| {
             let (key, value) = class.split_once('=')?;
-            (key.trim_start_matches(':') == "src" || key == "href").then_some((value, false))
+            matches!(key.trim_start_matches(':'), "src" | "href").then_some((value, false))
         }));
     let first = sources.next().unwrap_or(("", true));
     if sources.next().is_some() {
         return Err(LowerError::Template("an image takes only one source (src or href)".into()));
     }
     Ok(first)
+}
+
+// The indented parser stores :name=value alongside ordinary classes.
+fn colon_attribute(class: &str) -> Option<(&str, &str)> {
+    class.strip_prefix(':')?.split_once('=')
+}
+
+fn style_classes(element: &Element) -> impl Iterator<Item = &str> {
+    element.classes.iter().map(String::as_str).filter(|class| colon_attribute(class).is_none())
 }
 
 fn raw_attribute<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
@@ -940,12 +958,13 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                     let mut path = path.to_string();
                     rewrite(props, &mut path, "size")?;
                     *class = format!("{axis}-[{{{path}}}px]");
-                } else if let Some((key, value)) = class.split_once('=')
-                    && key.starts_with(':') && reads(key) && let Some(path) = expression(value)
-                {
-                    let mut path = path.to_string();
-                    rewrite(props, &mut path, "attribute")?;
-                    *class = format!("{key}=\"{{{path}}}\"");
+                } else if let Some((key, value)) = colon_attribute(class) && reads(key) {
+                    if let Some(path) = expression(value) {
+                        let forwarded = scope.forward(props, path, Some(&element.tag))?;
+                        *class = format!(":{key}={forwarded}");
+                    } else if element.tag == "a" && key == "href" {
+                        rewrite_action(props, class)?;
+                    }
                 }
             }
             for handler in &mut element.event_handlers {

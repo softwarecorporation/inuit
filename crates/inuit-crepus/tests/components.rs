@@ -90,6 +90,7 @@ fn conditional_row_actions_use_the_callers_paths_in_both_syntaxes() {
     let body = &ir["root"][0]["itemBody"];
     assert_eq!(body[0], body[1]);
     assert_eq!(body[0]["condition"], "row.ready");
+    assert_eq!(body[2], body[0]["thenChildren"][0]);
     assert_eq!(body[0]["elseChildren"][0]["onClick"], "retry:{row.id}");
     assert_eq!(
         body[0]["thenChildren"][0]["parts"][0]["onClick"],
@@ -165,6 +166,22 @@ fn nested_tags_and_includes_forward_literal_and_path_props_with_the_slot() {
             let expected: Value = serde_json::from_str(&control).unwrap();
             assert_eq!(choice, &expected["root"][0]["itemBody"][0], "{syntax}");
         }
+    }
+}
+
+#[test]
+fn colon_props_forward_the_callers_row_and_keep_accessibility_on_the_root() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slots");
+    let expected = lower_for_inuit_at(&dir.join("nested-indent.inui")).unwrap();
+    let expected: Value = serde_json::from_str(&expected).unwrap();
+    for syntax in ["indent", "jsx"] {
+        let ir = lower_for_inuit_at(&dir.join(format!("bound-{syntax}.inui"))).unwrap();
+        let tree: Value = serde_json::from_str(&ir).unwrap();
+        let body = &tree["root"][0]["itemBody"];
+        assert_eq!(body[0], expected["root"][0]["itemBody"][0]);
+        assert_eq!(body[1]["bind"], "row.title");
+        assert_eq!(body[1]["role"], "heading");
+        assert_eq!(body[1]["style"]["ariaLabel"], "{row.name}");
     }
 }
 
