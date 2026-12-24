@@ -174,16 +174,21 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
     let left = areas.iter().map(|a| first(a.col)).min().unwrap_or(0).min(0);
     let top = areas.iter().map(|a| first(a.row)).min().unwrap_or(0).min(0);
     let too_many = Full { needed: usize::MAX };
+    let mut previous: Option<Area> = None;
     for i in 0..areas.len() {
         let Some(mut a) = areas.get(i).copied() else { continue };
         if a.row.start == AUTO || a.col.start != AUTO {
             continue;
         }
-        a.col.start = left;
+        // A gap rejected by the previous cell on these rows cannot fit a wider cell.
+        a.col.start = previous.filter(|p| p.row == a.row && p.col.span <= a.col.span)
+            .map_or(left, |p| p.col.end());
+        a.col.start.checked_add(a.col.span).ok_or(too_many)?;
         while let Some(other) = collision(areas, a) {
             a.col.start = other.col.end();
             a.col.start.checked_add(a.col.span).ok_or(too_many)?;
         }
+        previous = Some(a);
         if let Some(slot) = areas.get_mut(i) {
             *slot = a;
         }
@@ -215,10 +220,11 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
                 }
                 y = a.row.start;
             } else {
+                let mut blocked_until = None;
                 loop {
                     if x > right - a.col.span {
                         x = left;
-                        y = y.checked_add(1).ok_or(too_many)?;
+                        y = blocked_until.take().or_else(|| y.checked_add(1)).ok_or(too_many)?;
                     }
                     a.col.start = x;
                     a.row.start = y;
@@ -228,12 +234,14 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
                         break;
                     }
                     let Some(other) = collision(areas, a) else { break };
-                    if other.col.start == left && other.col.end() == right {
-                        x = left;
-                        y = other.row.end();
-                    } else {
-                        x = other.col.end();
+                    // Only a search from the left proves the whole row blocked.
+                    // Its collisions persist until the first blocker ends.
+                    if x == left || (other.col.start == left && other.col.end() == right) {
+                        blocked_until = Some(other.row.end());
+                    } else if let Some(end) = &mut blocked_until {
+                        *end = (*end).min(other.row.end());
                     }
+                    x = other.col.end();
                 }
                 x = a.col.end();
             }

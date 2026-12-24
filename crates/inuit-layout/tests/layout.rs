@@ -119,6 +119,34 @@ fn grid_reserves_later_cells_before_placing_rows_and_auto_spans() {
 }
 
 #[test]
+fn grid_revisits_short_gaps_for_narrower_row_items() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-4","grid-rows-1"]},"children":[
+          {"kind":"spacer","style":{"classes":["row-start-1","col-span-2"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1"]}},
+          {"kind":"spacer","style":{"classes":["row-start-1","col-start-2"]}}
+        ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 80., 20.);
+    assert_eq!(layout.nodes[2].rect.x, 40.);
+    assert_eq!(layout.nodes[3].rect.x, 0.);
+}
+
+#[test]
+fn grid_resumes_at_first_opening_then_wraps_after_a_partial_row() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-2","grid-rows-5"]},"children":[
+          {"kind":"spacer"},{"kind":"spacer"},
+          {"kind":"spacer","style":{"classes":["col-start-1","row-start-1","row-end-3"]}},
+          {"kind":"spacer","style":{"classes":["col-start-2","row-start-1","row-end-5"]}}
+        ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 40., 100.);
+    for (i, y) in [(2, 40.), (3, 60.)] {
+        let r = layout.nodes[i].rect;
+        assert_eq!((r.x, r.y), (0., y));
+    }
+}
+
+#[test]
 fn grid_stretches_auto_but_only_limits_fit_to_the_cell() {
     let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column",
         "style":{"classes":["grid","grid-cols-3","grid-rows-1"]},"children":[

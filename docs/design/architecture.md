@@ -845,7 +845,10 @@ half-open line ranges and 8 bytes per column and row for position and size,
 plus alignment and the usual child measurements. It checks occupied ranges
 instead of allocating a row-by-column bitmap. Definite cells reserve space
 first, then cells tied to rows, then a forward cursor fills holes ahead of
-it in row order. Extra tracks size to content. Layout resolves columns before
+it in row order. A cell tied to the same rows as its predecessor can resume
+at that cell's end if it is at least as wide. Narrower cells revisit gaps.
+When a search from the left finds no opening, it resumes at the first row
+where one of the blocking cells ends. Extra tracks size to content. Layout resolves columns before
 measuring wrapped text for row heights. Within a layout pass, the next grid
 can reuse the last completed grid's area, column and row tables. Each table
 grows only when too short. Nested grids borrow separate tables while their
