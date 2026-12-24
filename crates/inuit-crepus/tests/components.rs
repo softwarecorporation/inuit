@@ -111,6 +111,15 @@ fn a_field_name_or_a_handler_prefix_is_not_a_prop() {
 }
 
 #[test]
+fn ignored_field_metadata_does_not_consume_a_component_prop() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/props");
+    for file in ["tag.inui", "include.inui"] {
+        let error = lower_for_inuit_at(&dir.join(file)).unwrap_err();
+        assert!(error.to_string().contains("Badge.crepus: unknown prop `caption`"), "{error}");
+    }
+}
+
+#[test]
 fn forwarded_slots_keep_the_callers_loop_and_props() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slots");
     let nested = lower_for_inuit_at(&dir.join("rows.inui")).unwrap();

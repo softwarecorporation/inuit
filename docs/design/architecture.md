@@ -1052,6 +1052,8 @@ it needs.
    tag. A default `slot` keeps the caller's bindings even when the component
    declares a loop with the same name. Inuit rejects children without a slot,
    literals where a native attribute needs a path, and include cycles.
+   A prop used only in ignored metadata, such as `value` on a `span`, is
+   [unknown in both forms](../../crates/inuit-crepus/tests/components.rs).
    Lowering one file is
    `lower_for_inuit_at`; `lower_for_inuit` lowers a bare source and refuses an
    include, because there is no file to look beside.

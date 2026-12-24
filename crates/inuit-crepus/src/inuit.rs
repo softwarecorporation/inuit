@@ -645,23 +645,28 @@ fn native_element(tag: &str) -> bool {
         "img" | "image" | "hr" | "br" | "spacer" | "divider")
 }
 
+// Prop binding and metadata emission must agree on what the native element reads.
+fn ignores_metadata(tag: &str, name: &str) -> bool {
+    match name.trim_start_matches(':') {
+        "alt" => !matches!(tag, "img" | "image"),
+        "for" | "htmlFor" => tag != "label",
+        "name" | "formName" | "type" | "inputType" | "min" | "formMin" | "max" | "formMax"
+        | "step" | "formStep" | "value" | "formValue" => !matches!(tag, "input" | "textfield" | "textinput" | "textarea"),
+        "required" | "aria-invalid" | "ariaInvalid" | "invalid" => !native_element(tag) || matches!(tag, "spacer" | "divider"),
+        _ => false,
+    }
+}
+
 // Native puts form metadata on the style and alt on the image. Like label,
 // a bound value keeps its braces until the reader knows the current row.
 fn accessibility(element: &Element, node: &mut Value) {
     let tag = element.tag.as_str();
-    let field = matches!(tag, "input" | "textfield" | "textinput" | "textarea");
     for (name, key) in [("aria-label", "ariaLabel"), ("role", "role"), ("alt", "alt"),
         ("name", "formName"), ("type", "inputType"),
         ("for", "htmlFor"), ("required", "required"), ("aria-invalid", "invalid"),
         ("min", "formMin"), ("max", "formMax"), ("step", "formStep"), ("value", "formValue")]
     {
-        match key {
-            "alt" if !matches!(tag, "img" | "image") => continue,
-            "htmlFor" if tag != "label" => continue,
-            "formName" | "inputType" | "formMin" | "formMax" | "formStep" | "formValue" if !field => continue,
-            "required" | "invalid" if !native_element(tag) || matches!(tag, "spacer" | "divider") => continue,
-            _ => {}
-        }
+        if ignores_metadata(tag, key) { continue; }
         let Some(raw) = raw_attribute(element, name).or_else(|| raw_attribute(element, key))
             .or_else(|| if key == "invalid" { raw_attribute(element, "ariaInvalid") } else { None }) else { continue };
         let value = if matches!(key, "required" | "invalid") {
@@ -920,7 +925,10 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                 .collect::<Result<Vec<_>, _>>()?,
         )),
         Node::Element(mut element) => {
+            // A nested component can consume names such as `value` as ordinary props.
+            let reads = |name: &str| !ignores_metadata(&element.tag, name) || !native_element(&element.tag);
             for binding in &mut element.bindings {
+                if !reads(&binding.prop) { continue; }
                 if let Some(path) = expression(&binding.value) {
                     binding.value = scope.forward(props, path, Some(&element.tag))?;
                 } else if element.tag == "a" && binding.prop.trim_start_matches(':') == "href" {
@@ -933,7 +941,7 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                     rewrite(props, &mut path, "size")?;
                     *class = format!("{axis}-[{{{path}}}px]");
                 } else if let Some((key, value)) = class.split_once('=')
-                    && key.starts_with(':') && let Some(path) = expression(value)
+                    && key.starts_with(':') && reads(key) && let Some(path) = expression(value)
                 {
                     let mut path = path.to_string();
                     rewrite(props, &mut path, "attribute")?;
