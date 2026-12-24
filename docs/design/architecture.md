@@ -545,6 +545,11 @@ previous frame, changed pages or more than 16 regions require a full draw.
 Even when nothing changes, one unblended image quad copies the picture to the
 new drawable. The layer's framebuffer-only textures cannot take a blit.
 
+For pages without an atlas mark, Metal compares a hash of the page bytes
+and the dimensions. It reads complete eight-byte words directly and pads
+only a final partial word. A pixel edit can invalidate the texture even
+when the draw records have not changed.
+
 A frame drawn whole is cleared to the colour of its first record when that
 record paints the whole target in one plain colour: a rectangle with square
 corners, no border and a colour that is not translucent, covering the whole
@@ -1051,8 +1056,8 @@ order. That keeps clipping, border composition and integer blending in the
 per-record synchronization. The cost grows with pixels times records. The
 input, pages and BGRX output must fit one host-visible, coherent storage
 buffer. Vulkan validates every page but copies pixels only for masks and
-pictures the draws reference. Its directory lists masks through the highest
-valid mask reference, then all picture slots. Unused entries stay zero so
+pictures the draws reference. Its directory lists masks, then pictures,
+each through the highest valid reference of that kind. Gaps stay zero so
 page numbers remain stable. The host caches and Metal textures keep their
 usual lifetimes. A shader-to-host barrier and a queue wait precede readback. This is
 a synchronous path for pictures, not a window swapchain.

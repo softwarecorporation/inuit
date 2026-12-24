@@ -73,8 +73,7 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     let mut capacity = u64::from(limit / 4).checked_sub(count + 3).ok_or(TOO_LARGE)?;
     let effects = 7 + draws.len() * 16;
     let table = 7 + source.records.len() * 16;
-    let fixed = table + source.pictures.len() * 3;
-    if fixed as u64 > capacity {
+    if table as u64 > capacity {
         return Err(TOO_LARGE.into());
     }
     // Pause just before each filtered END. The next paint dispatch resumes
@@ -87,15 +86,18 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     let mut saved = 0;
     let mut mask_count = 0;
     let mut sparse = false;
-    let mut dense_pictures = 0;
+    let mut picture_count = 0;
     for (i, draw) in draws.iter().enumerate() {
         match draw.operation() {
-            // Keep page numbers intact. The shader skips out-of-range BLITs.
+            // Keep page numbers intact. The shader skips out-of-range pages.
             op::BLIT if (draw.extra as usize) < source.masks.len() => {
                 sparse |= draw.extra as usize > mask_count;
                 mask_count = mask_count.max(draw.extra as usize + 1);
             }
-            op::IMAGE if draw.extra as usize == dense_pictures => dense_pictures += 1,
+            op::IMAGE if (draw.extra as usize) < source.pictures.len() => {
+                sparse |= draw.extra as usize > picture_count;
+                picture_count = picture_count.max(draw.extra as usize + 1);
+            }
             op::BEGIN => {
                 begins[depth] = 7 + i as u32 * 16;
                 depth += 1;
@@ -144,15 +146,15 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     };
     capacity = capacity.checked_sub(scratch).ok_or(TOO_LARGE)?;
     let capacity = capacity as usize;
-    let data = fixed + mask_count * 3;
+    let data = table + (mask_count + picture_count) * 3;
     if data > capacity {
         return Err(TOO_LARGE.into());
     }
     // In-order draws prove the pages are dense without allocating flags.
     // Decoded pictures may remain in the host long after their last draw.
     let mut used = Vec::new();
-    if sparse || dense_pictures < source.pictures.len() {
-        used.resize(mask_count + source.pictures.len(), false);
+    if sparse {
+        used.resize(mask_count + picture_count, false);
         let (masks, pictures) = used.split_at_mut(mask_count);
         for draw in draws {
             let slot = match draw.operation() {
@@ -169,8 +171,12 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     if unused.iter().any(|p| u64::from(p.width) * u64::from(p.height) > p.pixels.len() as u64) {
         return Err("truncated Vulkan page".into());
     }
+    let (pictures, unused) = source.pictures.split_at(picture_count);
+    if unused.iter().any(|p| u64::from(p.width) * u64::from(p.height) > (p.pixels.len() / 4) as u64) {
+        return Err("truncated Vulkan page".into());
+    }
     let masks = masks.iter().map(|p| (p.width, p.height, p.pixels, true));
-    let pictures = source.pictures.iter().map(|p| (p.width, p.height, p.pixels, false));
+    let pictures = pictures.iter().map(|p| (p.width, p.height, p.pixels, false));
     let pages = masks.chain(pictures);
     // Check the borrowed pages before reserving their combined storage.
     let mut end = data;
@@ -196,7 +202,7 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
         height,
         table as u32,
         mask_count as u32,
-        source.pictures.len() as u32,
+        picture_count as u32,
         0,
         effects as u32,
     ]);
@@ -936,26 +942,28 @@ mod tests {
         let page = RgbaPage { width: 1, height: 1, pixels: &[1, 2, 3, 4] };
         let last = RgbaPage { pixels: &[5, 6, 7, 8], ..page };
         let masks = [MaskPage { width: 1, height: 1, pixels: &[9] }];
-        for (records, pixels) in [
-            (&[blit(0)][..], &[][..]),
-            (&[blit(0), image(0)][..], &[0x01020304][..]),
-            (&[image(2), blit(0), image(2), image(u32::MAX)][..], &[0x05060708][..]),
-            (&[image(2), image(0), blit(0)][..], &[0x01020304, 0x05060708][..]),
+        for (records, count, pixels) in [
+            (&[blit(0)][..], 0, &[][..]),
+            (&[blit(0), image(0), image(u32::MAX)][..], 1, &[0x01020304][..]),
+            (&[image(2), blit(0), image(2), image(u32::MAX)][..], 3, &[0x05060708][..]),
+            (&[image(2), image(0), blit(0)][..], 3, &[0x01020304, 0x05060708][..]),
         ] {
             let source = Source { records, masks: &masks, pictures: &[page, page, last], marks: &[] };
             let table = 7 + records.len() * 16;
-            let data = table + 12;
+            let data = table + 3 * (1 + count);
             let limit = ((data + 1 + pixels.len() + 3 + 1) * 4) as u32;
             let words = pack(&source, output, limit).unwrap().words;
-            assert_eq!(&words[3..5], &[1, 3]);
+            assert_eq!(&words[3..5], &[1, count as u32]);
             assert_eq!(words[data], 9);
             assert_eq!(&words[data + 1..words.len() - 3], pixels);
-            assert_eq!(&words[table + 6..table + 9], &[0; 3]);
+            if count == 3 { assert_eq!(&words[table + 6..table + 9], &[0; 3]); }
             assert!(pack(&source, output, limit - 1).is_err());
         }
         let short = RgbaPage { pixels: &[1, 2, 3], ..page };
         let source = Source { records: &[image(2)], masks: &[], pictures: &[page, short, last], marks: &[] };
         assert_eq!(pack(&source, output, u32::MAX).err().as_deref(), Some("truncated Vulkan page"));
+        let tail = Source { records: &[image(0)], ..source };
+        assert_eq!(pack(&tail, output, u32::MAX).err().as_deref(), Some("truncated Vulkan page"));
     }
 
     #[test]

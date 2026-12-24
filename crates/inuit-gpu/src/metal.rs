@@ -641,9 +641,14 @@ impl Renderer {
 /// match would show a stale picture.
 fn mark(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for word in bytes.chunks(8) {
+    let (words, tail) = bytes.as_chunks::<8>();
+    for word in words {
+        hash ^= u64::from_le_bytes(*word);
+        hash = hash.wrapping_mul(0x1000_0000_01b3);
+    }
+    if !tail.is_empty() {
         let mut part = [0u8; 8];
-        part[..word.len()].copy_from_slice(word);
+        part[..tail.len()].copy_from_slice(tail);
         hash ^= u64::from_le_bytes(part);
         hash = hash.wrapping_mul(0x1000_0000_01b3);
     }
