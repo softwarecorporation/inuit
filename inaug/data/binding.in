@@ -179,6 +179,28 @@ fn inuit-binding-loop(text: Int, len: Int, iter: Int, enumerate: Int, pairs: Int
   return end;
 }
 
+// Only the value half of each generated pair leads back to a model row.
+// A decimal step equals one exactly when it is zeros followed by a single 1.
+fn inuit-binding-values(text: Int, len: Int, pairs: Int) -> Int {
+  let at = 0;
+  let depth = 0;
+  while depth < pairs {
+    if depth != 0 { at = at + 1; }
+    while at < len {
+      if load8(text + at) != 48 { break; }
+      at = at + 1;
+    }
+    if at >= len { return -1; }
+    if load8(text + at) != 49 { return -1; }
+    at = at + 1;
+    if at < len {
+      if load8(text + at) != 46 { return -1; }
+    }
+    depth = depth + 1;
+  }
+  return at;
+}
+
 // The suffix starts at the closing quote. Return the byte count before it,
 // or zero when the change needs a full JSON read.
 fn inuit-binding-replacement(suffix: Int, tail: Int, data: Int, remaining: Int) -> Int {

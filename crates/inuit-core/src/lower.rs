@@ -1259,15 +1259,14 @@ impl<'a> Lower<'a, '_> {
         let Some(item) = scope.holding(name) else { return Ok(binding) };
         // Each enumerate() wraps the original value in [position, value].
         // Neither the pair nor its generated position is writable.
-        for _ in 0..item.enumerations {
-            if let Some(position) = index.take() {
-                if position != 1 { return Ok(""); }
-            } else {
-                let Some(tail) = rest else { return Ok("") };
-                let (step, next) = tail.split_once('.').map_or((tail, None), |(s, n)| (s, Some(n)));
-                if parse_step_through(step) != Some(("", Some(1))) { return Ok(""); }
-                rest = next;
-            }
+        let mut pairs = item.enumerations;
+        if pairs != 0 && let Some(position) = index.take() {
+            if position != 1 { return Ok(""); }
+            pairs -= 1;
+        }
+        if pairs != 0 {
+            let Some(suffix) = value_suffix_through(rest.unwrap_or_default(), pairs) else { return Ok("") };
+            rest = suffix.strip_prefix('.');
         }
         let path = match index {
             Some(position) => item_address_through(scratch, item.path, position)?,
@@ -2325,6 +2324,17 @@ pub fn name_without_one<'a>(
 fn parse_step_through(step: &str) -> Option<(&str, Option<usize>)> {
     inuit_inaug::binding()
         .map_or_else(|| parse_step(step), |inaug| inaug.parse_step_of(step))
+}
+
+fn value_suffix_through(mut text: &str, pairs: usize) -> Option<&str> {
+    if let Some(binding) = inuit_inaug::binding() { return binding.value_suffix(text, pairs); }
+    for depth in 0..pairs {
+        if depth != 0 { text = text.strip_prefix('.')?; }
+        let step = text.split_once('.').map_or(text, |(step, _)| step);
+        if numeric_step(step) != Some(1) { return None; }
+        text = &text[step.len()..];
+    }
+    Some(text)
 }
 
 /// Peel the calls that preserve row positions, counting generated pairs.

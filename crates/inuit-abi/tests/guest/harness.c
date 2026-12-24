@@ -564,6 +564,46 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
     size_t depth = 0;
     if (loop(nested, sizeof nested - 1, method, enumerate, &depth) != 12 || depth != 2)
         fail("enumeration crossed a derived list");
+    typedef size_t BindingValues(Bytes, size_t, size_t);
+    BindingValues *values = (BindingValues *)load(object, "inuit-binding-values");
+    // Stop before the next dot, even when its suffix is not a value step.
+    // Slide the length through leading zeros, digits and separators at each depth.
+    const uint8_t value_chain[] = "001.01.1.tail";
+    const size_t value_ends[] = {0, 3, 6, 8};
+    for (size_t n = 0; n < sizeof value_chain; ++n) {
+        for (size_t pairs = 0; pairs <= 4; ++pairs) {
+            size_t expected = pairs < 4 && n >= value_ends[pairs] ? value_ends[pairs] : SIZE_MAX;
+            if (values(value_chain, n, pairs) != expected) fail("wrong binding values truncation");
+        }
+    }
+    const struct {
+        const char *text;
+        size_t len, pairs, expected;
+    } value_cases[] = {
+        {"junk", 4, 0, 0},
+        {"1", 1, 1, 1},
+        {"1.", 2, 1, 1},
+        {"1.1", 3, 2, 3},
+        {"1.1.", 4, 2, 3},
+        {"", 0, 1, SIZE_MAX},
+        {".1", 2, 1, SIZE_MAX},
+        {"0", 1, 1, SIZE_MAX},
+        {"2", 1, 1, SIZE_MAX},
+        {"10", 2, 1, SIZE_MAX},
+        {"1x.1", 4, 1, SIZE_MAX},
+        {"1\0.1", 4, 1, SIZE_MAX},
+        {"1.", 2, 2, SIZE_MAX},
+        {"1..1", 4, 2, SIZE_MAX},
+        {"1.0", 3, 2, SIZE_MAX},
+        {"1.2", 3, 2, SIZE_MAX},
+        {"1.10", 4, 2, SIZE_MAX},
+        {"1.1x", 4, 2, SIZE_MAX},
+        {"1.1.", 4, 3, SIZE_MAX},
+    };
+    for (size_t i = 0; i < sizeof value_cases / sizeof value_cases[0]; ++i) {
+        if (values((Bytes)value_cases[i].text, value_cases[i].len, value_cases[i].pairs) !=
+            value_cases[i].expected) fail("wrong binding values");
+    }
     // Slide both ends across a stray close, a zero, adjacent holes and an unmatched open.
     const uint8_t action[] = "}\0{one}{}{two}tail{";
     for (size_t start = 0; start < sizeof action; ++start) {

@@ -21,6 +21,7 @@ pub type Parsing = unsafe extern "C" fn(
 
 /// The functions of `inaug/data/binding.in`, each with the C calling convention.
 pub struct Binding {
+    values: unsafe extern "C" fn(*const u8, usize, usize) -> usize,
     loop_source: unsafe extern "C" fn(*const u8, usize, *const u8, *const u8, *mut usize) -> usize,
     list_source: unsafe extern "C" fn(*const u8, usize, *const u8) -> usize,
     hole: unsafe extern "C" fn(*const u8, usize, *mut usize) -> usize,
@@ -35,6 +36,13 @@ pub struct Binding {
 }
 
 impl Binding {
+    /// The suffix after selecting the original value of each enumerated pair.
+    pub fn value_suffix<'a>(&self, text: &'a str, pairs: usize) -> Option<&'a str> {
+        // SAFETY: the scanner reads only the borrowed span.
+        let end = unsafe { (self.values)(text.as_ptr(), text.len(), pairs) };
+        text.get(end..)
+    }
+
     /// The position-preserving list expression and the number of index pairs around each item.
     pub fn loop_source<'a>(&self, text: &'a str) -> (&'a str, usize) {
         let mut pairs = 0;
@@ -108,6 +116,8 @@ impl Binding {
 #[cfg(inauguration_binding)]
 pub fn binding() -> Option<&'static Binding> {
     unsafe extern "C" {
+        #[link_name = "inuit-binding-values"]
+        fn values(text: *const u8, len: usize, pairs: usize) -> usize;
         #[link_name = "inuit-binding-loop"]
         fn loop_source(text: *const u8, len: usize, iter: *const u8, enumerate: *const u8, pairs: *mut usize) -> usize;
         #[link_name = "inuit-binding-list-source"]
@@ -131,6 +141,7 @@ pub fn binding() -> Option<&'static Binding> {
         fn is_path(text: *const u8, len: usize) -> usize;
     }
     static BINDING: Binding = Binding {
+        values,
         loop_source,
         list_source,
         hole,
