@@ -4,7 +4,7 @@ use super::{DrawRecord, Full, MaskSource, Rect, Scratch, op, round};
 pub use inuit_inaug::PathCommand as Command;
 use inuit_text::MaskPage;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Paint {
     NonZero,
     EvenOdd,
@@ -46,17 +46,33 @@ pub(super) fn image_paint(node: &super::Node<'_>, scale: f32) -> Paint {
     stroke.unwrap_or(fill)
 }
 
-pub(super) fn image<'a>(
-    commands: &[Command],
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Coverage<'a> {
+    size: [i32; 2],
+    paint: Paint,
+    commands: &'a [Command],
+}
+
+pub(super) fn image<'a, 's>(
+    commands: &'s [Command],
     paint: Paint,
     rect: Rect,
     color: u32,
     masks: &mut impl MaskSource<'a>,
     scratch: &mut Scratch<'a>,
+    recent: &mut [Option<(Coverage<'s>, u32)>; 2],
 ) -> Result<DrawRecord, Full> {
     // No path coordinate can reach beyond 4096 device pixels. A larger
     // layout box therefore needs no coverage beyond that point.
     let [w, h] = [rect.w, rect.h].map(|n| round(n).clamp(1., 4096.) as i32);
+    // Page numbers live only for this emission. Position, clip and ink
+    // belong to the individual draw, not to the coverage it samples.
+    let key = Coverage { size: [w, h], paint, commands };
+    let window = [0, 0, w, h];
+    let placed = [round(rect.x), round(rect.y), w as f32, h as f32];
+    if let Some(&(_, page)) = recent.iter().flatten().find(|(held, _)| *held == key) {
+        return Ok(DrawRecord { rect: placed, ..blit(window, page, color) });
+    }
     let capacity = inuit_inaug::path_edge_room(commands).unwrap_or_else(|| {
         commands.iter().map(|cmd| match cmd.words()[0] {
             2 | 3 => 16,
@@ -65,10 +81,11 @@ pub(super) fn image<'a>(
     });
     let edges = scratch.filled(capacity, [0i64; 4])?;
     let pixels = scratch.alloc((w * h) as usize, 1)?;
-    let (mut draw, page) = rasterize(commands, paint, [0, 0, w, h], 0, color, edges, pixels)
+    let (mut draw, page) = rasterize(commands, paint, window, 0, color, edges, pixels)
         .map_err(|_| Full { needed: usize::MAX })?;
     draw.extra = masks.install_path(page, scratch)?;
-    draw.rect = [round(rect.x), round(rect.y), w as f32, h as f32];
+    *recent = [Some((key, draw.extra)), recent[0]];
+    draw.rect = placed;
     Ok(draw)
 }
 
@@ -104,25 +121,28 @@ pub fn rasterize<'a>(
         Some(4) => return Err(Error::WorkLimit),
         _ => return Err(Error::Invalid),
     }
-    let rect = window.map(|n| n as f32);
-    let record = DrawRecord {
-        op: op::BLIT,
-        color,
-        rect,
-        clip: rect,
-        detail: [0., 0., w as f32, h as f32],
-        extra: page,
-        border: 0.,
-    };
     let pixels = pixels.get(..(w * h) as usize).ok_or(Error::PixelsFull)?;
     Ok((
-        record,
+        blit(window, page, color),
         MaskPage {
             width: w as u32,
             height: h as u32,
             pixels,
         },
     ))
+}
+
+fn blit(window: [i32; 4], page: u32, color: u32) -> DrawRecord {
+    let rect = window.map(|n| n as f32);
+    DrawRecord {
+        op: op::BLIT,
+        color,
+        rect,
+        clip: rect,
+        detail: [0., 0., rect[2], rect[3]],
+        extra: page,
+        border: 0.,
+    }
 }
 
 // Rust fallback and differential reference. Evaluate Béziers with de Casteljau
@@ -169,7 +189,7 @@ fn reference(
         if charged > edges.len() {
             return Err(Error::EdgesFull);
         }
-        edges[n] = [x, y, u, v];
+        *edges.get_mut(n).ok_or(Error::EdgesFull)? = [x, y, u, v];
         n += 1;
         Ok::<_, Error>(())
     };
@@ -240,7 +260,7 @@ fn reference(
     if out.is_empty() {
         return Ok(());
     }
-    let edges = &mut edges[..n];
+    let edges = edges.get_mut(..n).ok_or(Error::EdgesFull)?;
     for (row, line) in out.chunks_exact_mut(w as usize).enumerate() {
         let y = 4 * (top + row as i64) + 1;
         // Both sample heights share one active prefix. Edge order does not
@@ -249,7 +269,7 @@ fn reference(
         let high = y + 2 + mode.max(0);
         let mut active = 0;
         for i in 0..n {
-            let [_, b, _, d] = edges[i];
+            let &[_, b, _, d] = edges.get(i).ok_or(Error::EdgesFull)?;
             if b.max(d) >= low && b.min(d) <= high {
                 if active != i {
                     edges.swap(active, i);
@@ -257,7 +277,7 @@ fn reference(
                 active += 1;
             }
         }
-        let edges = &edges[..active];
+        let edges = edges.get(..active).ok_or(Error::EdgesFull)?;
         for (col, pixel) in line.iter_mut().enumerate() {
             let x = 4 * (left + col as i64) + 1;
             let hits = [(0, 0), (2, 0), (0, 2), (2, 2)]

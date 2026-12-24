@@ -1941,7 +1941,10 @@ checks the command words against the Rust fallback at signed half ties,
 adjacent fractional scales and the device limit. Invalid scales fail even
 for a close command, which has no coordinates to draw.
 
-Hosts reuse dedicated atlas slots and change the upload mark when coverage
+Within one scene build, images reuse either of the last two installed path
+masks when their scaled commands, paint and rounded mask dimensions match.
+Each draw retains its own position, clip and colour. Hosts reuse dedicated
+atlas slots and change the upload mark when coverage
 changes. The guest keeps coverage in frame scratch and invalidates old path
 draws on a rebuild. The [image tests](../../crates/inuit/tests/image_href.rs)
 and [cache tests](../../crates/inuit-abi/tests/cache.rs) change geometry without

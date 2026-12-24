@@ -172,6 +172,32 @@ fn equal_bounds_do_not_hide_changed_coverage() {
 }
 
 #[test]
+fn retained_paths_share_coverage_but_keep_their_own_ink_and_position() {
+    let source = "hstack
+  image href={a} w-6 h-6 text-[#ff0000]
+  image href={b} w-6 h-6
+  image href={a} w-6 h-6 text-[#0000ff]
+  image href={a} w-6 h-6 [stroke-width:2px]
+  image href={a} w-6 h-6 [stroke-width:4px]
+  image href={a} w-6 h-5 [stroke-width:4px]";
+    let first = br#"{"a":"path:v1:M 0 0 L 20 0 L 0 20 Z","b":"path:v1:M 0 0 L 20 0 L 20 20 Z"}"#;
+    let changed = br#"{"a":"path:v1:M 0 0 L 20 0 L 20 20 Z","b":"path:v1:M 0 0 L 20 0 L 20 20 Z"}"#;
+    let mut live = inuit::ScreenFrames::new(host(), source, first).unwrap();
+    for data in [first.as_slice(), changed.as_slice(), first.as_slice()] {
+        live.handle().set_data(data).unwrap();
+        live.show(&[], 144., 24., 1., &mut |frame| {
+            let pages: Vec<_> = frame.records.iter().filter(|r| r.operation() == inuit_scene::op::BLIT)
+                .map(|r| r.extra).collect();
+            assert_eq!(pages, if data == first { [0, 1, 0, 2, 3, 4] } else { [0, 0, 0, 1, 2, 3] });
+            let pixels = software(frame);
+            let at = |x: usize| &pixels[(8 * 144 + x) * 4..(8 * 144 + x + 1) * 4];
+            assert_eq!(at(2), if data == first { [0, 0, 255, 255] } else { [255; 4] });
+            assert_eq!(at(50), if data == first { [255, 0, 0, 255] } else { [255; 4] });
+        }).unwrap();
+    }
+}
+
+#[test]
 fn path_classes_select_fill_or_scaled_round_stroke() {
     let mut host = host();
     let data = br#"{"icon":"path:v1:M 2 2 L 18 2 L 18 18 L 2 18 Z M 7 7 L 13 7 L 13 13 L 7 13 Z"}"#;

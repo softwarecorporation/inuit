@@ -766,6 +766,7 @@ fn emit<'a, const VIEWPORT: bool>(
     // repeated line then needs no atlas probes, even far outside the view.
     let mut font = None;
     let mut recent = [None; 32];
+    let mut recent_paths = [None; 2];
     for (index, leaving) in inuit_layout::paint_order(screen.nodes, grouped) {
         if let Some(skip) = collapsed {
             if leaving && index == skip { collapsed = None; }
@@ -962,7 +963,7 @@ fn emit<'a, const VIEWPORT: bool>(
                 let commands = screen.paths.binary_search_by_key(&(index as u32), |p| p.0)
                     .ok().and_then(|i| screen.paths.get(i)).ok_or(Full { needed: usize::MAX })?.1;
                 let paint = path::image_paint(node, screen.scale);
-                let draw = path::image(commands, paint, rect, style.color, masks, scratch)?;
+                let draw = path::image(commands, paint, rect, style.color, masks, scratch, &mut recent_paths)?;
                 push(DrawRecord { clip, ..draw })?;
             } else if let Some((page, width, height)) = images.image(node.src) {
                 push(place_through(node.style.fit, rect, width.max(1) as f32, height.max(1) as f32, clip, page, node.style.corner_radius))?;
