@@ -122,6 +122,19 @@ fn plain_directional_controls_preserve_tracking_and_ink_indices() {
 }
 
 #[test]
+fn repeated_joiners_keep_one_stop_without_advancing_the_pen() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., ..Style::plain_text(1.) };
+    for text in ["a\u{200d}\u{200d}b", "a\u{200d}\u{200d}\u{200d}b"] {
+        let mut bytes = [0; 8192];
+        let cells = plain_cells(&face, text, &style, 24., &mut Scratch::new(&mut bytes)).unwrap();
+        assert_eq!(cells.len(), 2);
+        assert_eq!((cells[0].end, cells[1].start), (text.len() - 1, text.len() - 1));
+        assert_eq!((cells[0].right, cells[1].left, cells[1].top), (12., 12., 0.));
+    }
+}
+
+#[test]
 fn zero_width_space_keeps_a_stop_and_tracking_without_missing_ink() {
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let text = "a\u{200b}b";

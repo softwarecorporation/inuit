@@ -1442,6 +1442,25 @@ pub fn accent_cells(text: &str, glyphs: usize) -> bool {
     glyphs > ink
 }
 
+fn potential_ligature(left: u8, right: u8) -> bool {
+    matches!((left, right), (b'f', b'f' | b'i' | b'j' | b'l') | (b't', b't'))
+}
+
+// A run of joiners can end with a blank slot if neither neighbour needs
+// reshaping across it. Leave isolated joiners and mixed scripts alone.
+fn plain_joiner_runs(face: &Face<'_>, mut text: &str) -> bool {
+    while let Some((before, rest)) = text.split_once('\u{200d}') {
+        if !before.is_ascii() || !rest.starts_with('\u{200d}') { return false; }
+        text = rest.trim_start_matches('\u{200d}');
+        if let (Some(&a), Some(&b)) = (before.as_bytes().last(), text.as_bytes().first())
+            && (potential_ligature(a, b)
+                || face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
+            return false;
+        }
+    }
+    text.is_ascii()
+}
+
 // Only a variable single-face paragraph with overrides needs another reader.
 // Keep that copy off the stack of ordinary text and fields.
 #[inline(never)]
@@ -1474,6 +1493,7 @@ fn plain_run<'a>(
     let mut latin_base = None;
     let mut last_pair = None;
     let mut isolated_gap = None;
+    let mut plain_joiners = None;
     let mut across_gap = false;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
         if boundary {
@@ -1500,13 +1520,15 @@ fn plain_run<'a>(
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
         let control = ch.is_control() && !newline && !space;
-        // Keep blank slots for internal joiners and emoji presentation selectors.
-        let joiner = (ch == '\u{200d}' && !boundary) || ch == '\u{fe0f}';
+        // A repeated run also needs a blank slot for its final joiner.
+        let repeated = ch == '\u{200d}' && boundary && spans.is_empty() && fallbacks.is_empty()
+            && text[..start].ends_with('\u{200d}') && *plain_joiners.get_or_insert_with(|| plain_joiner_runs(face, text));
+        let joiner = (ch == '\u{200d}' && !boundary) || repeated || ch == '\u{fe0f}';
         // A ligature across a gap needs cluster replay, not an extra stop.
         let gap = ch == '\u{200b}' && spans.is_empty()
             && *isolated_gap.get_or_insert_with(|| text[..start].is_ascii() && text[end..].is_ascii())
-            && !matches!((text.as_bytes()[..start].last(), text.as_bytes().get(end)),
-                (Some(b'f'), Some(b'f' | b'i' | b'j' | b'l')) | (Some(b't'), Some(b't')));
+            && !text.as_bytes()[..start].last().zip(text.as_bytes().get(end))
+                .is_some_and(|(&a, &b)| potential_ligature(a, b));
         let blank = joiner || gap;
         let mut glyph = if newline || control { 0 } else if space || blank { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
         if matches!(ch, 'i' | 'j') && glyph != 0
