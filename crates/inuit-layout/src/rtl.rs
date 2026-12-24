@@ -397,6 +397,72 @@ pub(super) fn simple_cells(text: &str, glyphs: usize) -> Option<usize> {
     ((hebrew || isolated) && ink == glyphs).then_some(cells)
 }
 
+// Plain Hebrew letters each occupy two source bytes and one glyph. The
+// measured baselines already give us the breaks, even on overwide rows.
+pub(super) fn hebrew_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    if laid.glyphs.iter().any(|g| g.fallback != 0) { return Ok(&[]); }
+    let style = &node.style;
+    let marker = if style.line_clamp == 0 { None } else {
+        let id = face.glyph('…');
+        if id == 0 { return Ok(&[]); }
+        laid.glyphs.last().filter(|g| g.glyph == id)
+    };
+    let styled = face.varied(style.font_weight, style.axes);
+    let face = styled.as_ref().unwrap_or(face);
+    let line = style.line_height.unwrap_or(face.line_height() * style.font_size);
+    let ink = scratch.put_slice_mut(laid.glyphs)?;
+    let mut cells = ScratchVec::with_capacity(scratch, ink.len())?;
+    let mut widest = 0f32;
+    for (i, row) in ink.chunk_by_mut(|a, b| a.baseline == b.baseline).enumerate() {
+        let top = i as f32 * line;
+        let suffix = marker.filter(|m| m.baseline == row[0].baseline);
+        let end = cells.len() + row.len();
+        row.reverse();
+        let width = suffix.map_or(0., |mark| face.advance(mark.glyph) * style.font_size);
+        if suffix.is_some() {
+            // An ellipsis alone has no directional run or caret interval.
+            if row.len() == 1 {
+                row[0].x = 0.;
+                widest = widest.max(width);
+                break;
+            }
+            row[0].x = -width;
+            cells.push(scratch, Cell { start: node.text.len(), end: node.text.len(), left: -width, right: 0.,
+                top, bottom: top + line, level: 1, glyph_end: cells.len() + 1, span: 0 })?;
+        }
+        let mut x = 0.;
+        for (j, glyph) in row.iter_mut().enumerate().skip(usize::from(suffix.is_some())) {
+            let start = (end - j - 1) * 2;
+            let left = x;
+            let gap = if j == 0 { 0. } else { style.letter_spacing };
+            let advance = face.advance(glyph.glyph) * style.font_size;
+            // Host cells add the tracked advance in one step. The glyph
+            // pen adds the gap first, which can round differently.
+            let right = left + (advance + gap);
+            x += gap;
+            glyph.x = x;
+            x += advance;
+            cells.push(scratch, Cell { start, end: start + 2, left, right, top, bottom: top + line,
+                level: 1, glyph_end: cells.len() + 1, span: 0 })?;
+        }
+        cells.as_mut_slice()[end - 1].bottom = x;
+        widest = widest.max(x + width);
+    }
+    for row in cells.as_mut_slice().chunk_by_mut(|a, b| a.top == b.top) {
+        let last = row.last_mut().unwrap();
+        let shift = widest - last.bottom;
+        last.bottom = last.top + line;
+        for cell in row {
+            ink[cell.glyph_end - 1].x += shift;
+            cell.left += shift;
+            cell.right += shift;
+        }
+    }
+    laid.width = widest;
+    laid.glyphs = ink;
+    Ok(cells.into_slice())
+}
+
 pub(super) fn place<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, cell_count: usize, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let text = node.text;
     let style = &node.style;

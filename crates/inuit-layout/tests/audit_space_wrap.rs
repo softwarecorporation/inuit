@@ -304,6 +304,31 @@ fn joined_fields_wrap_at_the_same_byte_with_and_without_a_line_limit() {
 }
 
 #[test]
+fn multiline_hebrew_reverses_each_row_and_excludes_the_marker() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    for (text, width, starts) in [("אבג", 25, &[2, 0, 4][..]), ("אבגדהוז", 20, &[2, 0][..])] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"input","bind":"s","multiline":true,
+            "style":{{"width":{width},"height":100,"fontSize":20,"padding":0,"lineClamp":2}}}}]}}"#);
+        let mut bytes = [0; 32768];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let data = format!(r#"{{"s":"{text}"}}"#);
+        let screen = read_view_ir(ir.as_bytes(), Some(data.as_bytes()), 1., scratch).unwrap();
+        let field = layout(&screen, width as f32, 100., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+        let cells = field.cells();
+        assert_eq!(cells.iter().map(|c| c.start).collect::<Vec<_>>(), starts);
+        let laid = field.text.unwrap();
+        assert_eq!(inuit_layout::field_hit(text, cells, cells[0].bottom, laid.width, 0.), 0);
+        if width == 25 {
+            assert_eq!(cells[2].right, laid.width);
+            assert_eq!(inuit_layout::field_hit(text, cells, cells[0].bottom, laid.width, cells[2].top), 4);
+        } else {
+            assert_eq!(laid.glyphs[2].glyph, face.glyph('…'));
+            assert_eq!(laid.glyphs[2].x, 0.);
+        }
+    }
+}
+
+#[test]
 fn multiline_missing_accent_wraps_with_its_base_without_an_ellipsis_stop() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let face = Face::new(font, 0, 400).unwrap();

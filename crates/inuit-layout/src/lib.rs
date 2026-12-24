@@ -1703,7 +1703,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let run = if single && style.line_clamp == 0 { rtl::field_run(node.text, self.text.plain_face()) }
             else { rtl::FieldRun::Unsupported };
         let mixed = !matches!(run, rtl::FieldRun::Simple | rtl::FieldRun::Unsupported);
-        let plain_rtl = single && (rtl || mixed);
+        let hebrew_rows = !self.measuring && rtl && node.multiline && node.kind == Kind::Input && node.inline.is_empty()
+            && self.text.plain_face().is_some()
+            && node.text.chars().all(|ch| matches!(ch, 'א'..='ת'));
+        let plain_rtl = (single && (rtl || mixed)) || hebrew_rows;
         let accent = if (single && !plain_rtl && style.line_clamp == 0)
             || (node.multiline && node.kind == Kind::Input && node.inline.is_empty() && !node.text.is_ascii()) {
             self.text.plain_face().and_then(|face| missing_accent(face, node.text, &style, node.multiline))
@@ -1766,7 +1769,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         };
         let visual = if let Some((_, cells)) = placed {
             cells
-        } else if plain_rtl && laid.lines == 1 && laid.cells().is_empty() && let Some(face) = self.text.plain_face() {
+        } else if plain_rtl && (laid.lines == 1 || hebrew_rows) && laid.cells().is_empty() && let Some(face) = self.text.plain_face() {
             // Previous frames already have visual glyphs. Measurements from
             // the guest's font cache are still in logical order.
             if old.is_some() {
@@ -1774,6 +1777,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     Some(saved) => saved.plain_cells,
                     None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
                 }
+            } else if hebrew_rows {
+                rtl::hebrew_rows(face, node, &mut laid, scratch)?
             } else if mixed {
                 // field_run already rejects unsupported controls and marks.
                 // Missing spacing characters use this face's .notdef advance,
@@ -1831,6 +1836,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     || held.marked.is_some_and(|(a, b)| at_mark(a) || at_mark(b))
             });
             match self.text.plain_face() {
+                _ if hebrew_rows && !visual.is_empty() => visual,
                 Some(face) if node.multiline && let Some(span) = &accent => {
                     let cells = inuit_text::plain_inline_cells(face, node.text, &style, core::slice::from_ref(span), room, scratch)?;
                     // The inline ellipsis has no source bytes and is not a field stop.
