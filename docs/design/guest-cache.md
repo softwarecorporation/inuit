@@ -184,8 +184,9 @@ the field can use an intact composition outside the plain repertoire
 attachments cannot join a preceding letter across the controls, as in
 FreeSerif's `fj` ligature. Variable fonts need a Latin combining mark and
 a fixed set of substitution and positioning lookups. The guest rounds
-the difference between varied anchors once. It paints the mark from the
-pen after the base, but uses the whole cluster advance for caret stops.
+the difference between varied anchors once. Inauguration places the mark
+from the pen after the base, subtracting the base advance in font units
+before scaling. Caret stops use the whole cluster advance.
 The last letter may itself be precomposed in Latin-1 or Extended-A if a
 static font splits it into its exact ASCII base and zero-advance mark and
 the base cannot join across the controls. Both glyphs share one source

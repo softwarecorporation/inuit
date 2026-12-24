@@ -670,7 +670,7 @@ impl<'a> Face<'a> {
         let pen = x + units * self.per_unit * px;
         if mark == 0 { return pen; }
         let Some((_, (dx, _))) = self.mark_offset(&self.face, base, mark, false, false) else { return pen };
-        pen + (dx - units) * self.scale(px)
+        inuit_inaug::mark_origin_of((pen, 0.), (dx, 0.), (units, 0.), self.scale(px)).0
     }
 
     fn mark_offset(&self, reader: &ttf_parser::Face<'_>, parent: u16, mark: u16, stacked: bool, hebrew: bool) -> Option<(u16, (f32, f32))> {
