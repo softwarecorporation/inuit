@@ -283,6 +283,32 @@ fn retained_links_follow_the_anchor_not_its_visible_position() {
 }
 
 #[test]
+fn reordered_links_distinguish_key_types_and_retire_removed_actions() {
+    use inuit_window::Frames;
+    use std::{cell::RefCell, rc::Rc};
+
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"row","itemBody":[
+        {"kind":"text","parts":[{"kind":"literal","value":"A","link":"a","onClick":"go"},
+        {"kind":"literal","value":"B","link":"b","onClick":"go"}]}]}]}"#;
+    let data = br#"{"rows":[{"id":0},{"id":1},{"id":"1"},{"key":1},{"id":2}]}"#;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = events.clone();
+    let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), data).unwrap()
+        .on_event(move |s| sink.borrow_mut().push(serde_json::from_str::<Value>(s).unwrap()["path"].clone()));
+    app.frame(320., 240., 1., &[], &mut |_| {}).unwrap();
+    let presses: Vec<_> = app.accessibility().iter().skip(1).step_by(2).map(|c| c.activate.clone()).collect();
+    for press in &presses { press(); }
+    app.handle().set_data(br#"{"rows":[{"id":0},{"key":1},{"id":3},{"id":1},{"id":"1"}]}"#).unwrap();
+    app.frame(320., 240., 1., &[], &mut |_| {}).unwrap();
+    assert_eq!(events.take(), ["screen/rows[0]/b", "screen/rows[3]/b", "screen/rows[4]/b", "screen/rows[1]/b"]);
+    app.handle().set_data(data).unwrap();
+    app.frame(320., 240., 1., &[], &mut |_| {}).unwrap();
+    presses[4]();
+    app.frame(320., 240., 1., &[], &mut |_| {}).unwrap();
+    assert!(events.take().is_empty());
+}
+
+#[test]
 fn indistinguishable_links_keep_actions_only_on_unchanged_redraws() {
     use inuit_window::Frames;
     use std::{cell::Cell, rc::Rc};

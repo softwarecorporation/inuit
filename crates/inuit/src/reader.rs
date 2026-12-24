@@ -3,6 +3,7 @@
 use inuit_core::tree::Row;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 
 #[derive(Hash, Eq, PartialEq)]
 enum Item {
@@ -31,6 +32,45 @@ struct Entry {
     identity: Identity,
     keyed: usize,
     id: u64,
+}
+
+// One slot per old action, with no empty identity-sized buckets. The head
+// for bucket i shares storage with the i-th action, whatever its hash.
+struct Slot {
+    head: usize,
+    next: usize,
+    action: Option<(Identity, u64)>,
+}
+
+struct Suffix {
+    hash: RandomState,
+    slots: Vec<Slot>,
+}
+
+impl Suffix {
+    fn new(old: std::vec::Drain<'_, Entry>) -> Self {
+        let hash = RandomState::new();
+        let mut slots = Vec::with_capacity(old.len());
+        slots.resize_with(old.len(), || Slot { head: usize::MAX, next: usize::MAX, action: None });
+        for (i, entry) in old.enumerate() {
+            let bucket = hash.hash_one(&entry.identity) as usize % slots.len();
+            slots[i].next = std::mem::replace(&mut slots[bucket].head, i);
+            slots[i].action = Some((entry.identity, entry.id));
+        }
+        Self { hash, slots }
+    }
+
+    fn take(&mut self, identity: &Identity) -> Option<(Identity, u64)> {
+        let bucket = self.hash.hash_one(identity) as usize % self.slots.len();
+        let mut i = self.slots[bucket].head;
+        while let Some(slot) = self.slots.get_mut(i) {
+            if slot.action.as_ref().is_some_and(|(old, _)| old == identity) {
+                return slot.action.take();
+            }
+            i = slot.next;
+        }
+        None
+    }
 }
 
 #[derive(Default)]
@@ -96,7 +136,8 @@ impl Readers {
             }
             return self;
         };
-        let mut previous = HashMap::new();
+        let mut previous = None;
+        let mut probe = (Vec::new(), Vec::new());
         let mut offset = 0;
         if rows.len() > self.last.capacity() { self.last.reserve(rows.len().next_power_of_two() - self.last.len()); }
         self.first.clear();
@@ -137,14 +178,26 @@ impl Readers {
                         return;
                     }
                     // Only the unmatched suffix can still lend an action.
-                    previous.extend(self.last.drain(at..).map(|e| (e.identity, e.id)));
+                    previous = Some(Suffix::new(self.last.drain(at..)));
                 }
-                let items = scope.iter().map(|&(position, key)| match key {
+                let (mut items, mut path) = std::mem::take(&mut probe);
+                items.clear();
+                items.reserve_exact(scope.len());
+                items.extend(scope.iter().map(|&(position, key)| match key {
                     Some((field, value)) => Item::Key(field, value.clone()),
                     None => Item::Position(position),
-                }).collect();
-                let identity = Identity { template: template.to_vec(), items, part: target, name, event: event.into() };
-                let id = previous.remove(&identity).filter(|_| keep).unwrap_or_else(|| { self.next += 1; self.next });
+                }));
+                path.clear();
+                path.reserve_exact(template.len());
+                path.extend_from_slice(template);
+                let identity = Identity { template: path, items, part: target, name, event: event.into() };
+                let (identity, id) = if keep && let Some(action) = previous.as_mut().and_then(|old| old.take(&identity)) {
+                    probe = (identity.items, identity.template);
+                    action
+                } else {
+                    self.next += 1;
+                    (identity, self.next)
+                };
                 self.last.push(Entry { index, identity, keyed, id });
             };
             if let Some(groups) = frame.reading_groups(index) {
