@@ -454,7 +454,9 @@ fn host(
                     .classes
                     .extend(classes.split_whitespace().map(str::to_owned))
             }
-            ("onClick", Value::String(handler)) if tag == "button" && valid_id(&handler) => {
+            ("onClick", Value::String(handler))
+                if matches!(tag, "button" | "a") && valid_id(&handler) =>
+            {
                 element.event_handlers.push(EventHandler {
                     event: "click".into(),
                     handler,

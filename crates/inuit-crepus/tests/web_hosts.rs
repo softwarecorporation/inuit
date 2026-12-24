@@ -109,6 +109,18 @@ fn semantic_containers_and_links_match_native_elements() {
 }
 
 #[test]
+fn named_link_actions_follow_each_row_and_override_href() {
+    let body = r#"<div>{p.rows.map(row => <p key={row.id}><a href="/fallback" onClick={row.action}><strong>Open</strong></a></p>)}</div>"#;
+    let data = json!({"rows":[{"id":"a","action":"pick_a"},{"id":"b","action":"pick_b"}]});
+    let ir: Value = serde_json::from_str(&snapshots(body, &data)).unwrap();
+    for (index, action) in ["pick_a", "pick_b"].into_iter().enumerate() {
+        assert_eq!(ir["root"][0]["children"][index]["parts"][0]["onClick"], action);
+    }
+    let link = r#"<a onClick="open">Open</a>"#;
+    assert_eq!(snapshots(link, &json!({})), lower_for_inuit(link).unwrap());
+}
+
+#[test]
 fn svelte_keeps_paths_while_html_booleans_use_presence() {
     for source in [
         r#"<input value={row.count} name={row.key} placeholder={row.hint} min={low} max={high} step={step} disabled={busy} required={needed} aria-label={label} aria-invalid={bad} />"#,

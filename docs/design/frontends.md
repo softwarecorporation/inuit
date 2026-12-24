@@ -84,7 +84,8 @@ check field metadata, tap targets and screen-reader activation.
 `export default function` receives JSON props. Components can compose children,
 spread objects, use fragments, render boolean `&&` children and map arrays
 with explicit keys. As in JSX, use `className`, supported style objects and
-named `onClick` actions. Call `render` again on the parsed component when the
+named `onClick` actions on buttons and links. A link's named action takes
+precedence over `href`, including inside a mapped row. Call `render` again when the
 program changes props. The resulting IR is a snapshot, not a React runtime.
 
 Children and `value`, `min`, `max` and `step` accept JSON number literals
