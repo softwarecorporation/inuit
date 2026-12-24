@@ -1066,7 +1066,6 @@ pub fn terminal_pair_supported(face: Option<&Face<'_>>, preceding: Option<char>,
     let Some(face) = face else { return field_pair_supported(None, base, mark) };
     let mapped = pair.map(|c| (c, face.glyph(c)));
     let Some((pair, glyph)) = mapped.filter(|&(_, id)| id != 0) else {
-        if pair.is_some() && !face.is_variable() { return false; }
         // Eligibility is checked before the style selects its axes. A
         // variation can move an anchor but must not change the lookup set.
         if face.is_variable() && ((!matches!(mark, '\u{300}'..='\u{36f}') && face.glyph(mark) != 0)
@@ -1075,14 +1074,24 @@ pub fn terminal_pair_supported(face: Option<&Face<'_>>, preceding: Option<char>,
         return field_pair_supported(Some(face), base, mark)
             && preceding.is_none_or(|ch| latin_ligature(face, ch, base, None).is_none());
     };
-    if !plain_pair(pair, mark) {
-        return face.is_variable() && terminal_accent_supported(face, preceding, pair);
+    if face.is_variable() && !plain_pair(pair, mark) {
+        return terminal_accent_supported(face, preceding, pair);
     }
     match face.expansion(pair, GlyphId(glyph)) {
-        None => true,
+        None => face.is_variable() || preceding.is_none_or(|ch| latin_ligature(face, ch, pair, None).is_none()),
         Some(AccentSplit::Canonical(a, b)) => (a, b) == (base, mark) && face.field_mark_supported(mark),
         Some(AccentSplit::Other) => false,
     }
+}
+
+// Return the glyph that replaces the base during field replay. A static
+// font can undo composition in ccmp, leaving both logical slots intact.
+#[doc(hidden)]
+pub fn terminal_pair_glyph(face: &Face<'_>, base: char, mark: char) -> Option<u16> {
+    let pair = canonical_latin_pair(base, mark)?;
+    if face.is_variable() && plain_pair(pair, mark) { return None; }
+    let glyph = face.glyph(pair);
+    (glyph != 0 && (face.is_variable() || face.expansion(pair, GlyphId(glyph)).is_none())).then_some(glyph)
 }
 
 // Hit testing has cells but no face. Check the same repertoire there;

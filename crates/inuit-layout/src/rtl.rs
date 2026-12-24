@@ -97,6 +97,9 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
                 let mut join = inuit_text::latin_ligatures(face);
                 if join(second, base, None).is_some()
                     || letters.next().is_some_and(|first| matches!(join(first, second, Some(base)), Some((_, 3)))) {
+                    // An intact composition has already passed the ligature
+                    // check with its actual glyph. For example, f + í is not fi.
+                    if double && !face.is_variable() && inuit_text::terminal_pair_glyph(face, base, mark).is_some() { continue; }
                     return FieldRun::Unsupported;
                 }
             }
@@ -260,11 +263,19 @@ pub(super) fn terminal_composition(face: &Face<'_>, text: &str) -> Option<(usize
     let mut tail = text.char_indices().rev();
     let (_, mark @ '\u{300}'..='\u{36f}') = tail.next()? else { return None };
     let (at, base) = tail.next()?;
-    if !face.is_variable() || !invisible(tail.next()?.1) || !invisible(tail.next()?.1) { return None; }
-    let pair = inuit_text::canonical_latin_pair(base, mark)?;
-    if inuit_text::latin_pair(base, mark).is_some() { return None; }
-    let glyph = face.glyph(pair);
-    (glyph != 0).then_some((at, glyph))
+    if !invisible(tail.next()?.1) || !invisible(tail.next()?.1) { return None; }
+    Some((at, inuit_text::terminal_pair_glyph(face, base, mark)?))
+}
+
+// A newly admitted split needs its mark positioned from the visual pen.
+// Keep the cached placement for static splits already handled by plain shaping.
+fn replay_mark(face: &Face<'_>, text: &str, start: usize) -> bool {
+    let base = text.as_bytes()[start];
+    if !base.is_ascii_alphabetic() || text[..start].chars().rev().take_while(|&ch| invisible(ch)).count() != 2 { return false; }
+    if face.is_variable() { return true; }
+    let Some(mark) = text[start + 1..].chars().next() else { return false };
+    let Some(pair) = inuit_text::canonical_latin_pair(base as char, mark) else { return false };
+    inuit_text::latin_pair(base as char, mark).is_none() || face.glyph(pair) == 0
 }
 
 pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], face: &Face<'_>,
@@ -304,8 +315,7 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
                 } else if let Some((at, id)) = composition && at == c.start {
                     glyph.glyph = id;
                 }
-                if i == 1 && source.len() == 2 && c.end == text.len() && text[c.start].is_ascii_alphabetic()
-                    && face.is_variable() && node.text[..c.start].chars().rev().take_while(|&ch| invisible(ch)).count() == 2 {
+                if i == 1 && source.len() == 2 && c.end == text.len() && replay_mark(face, node.text, c.start) {
                     glyph.x = face.field_mark_x(source[0].glyph, glyph.glyph, pen, px);
                     // The missing mark advances ink separately, but insertion
                     // stops use the sum of both advances as one cluster.

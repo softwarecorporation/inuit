@@ -637,7 +637,10 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
         let mut tail = node.text.get(at..)?.char_indices().filter(|&(_, c)| !rtl::transparent(c));
         let (_, first) = tail.next()?;
         let (second_at, second) = tail.next()?;
-        let third = if second == 'f' { tail.next().filter(|&(_, c)| matches!(c, 'i' | 'l')) } else { None };
+        if composed(at + second_at).is_some() { return None; }
+        let third = if second == 'f' {
+            tail.next().filter(|&(offset, c)| matches!(c, 'i' | 'l') && composed(at + offset).is_none())
+        } else { None };
         let (id, len) = ligature(first, second, third.map(|(_, c)| c))?;
         let last = if len == 3 { third?.0 } else { second_at };
         Some((at + last + 1, id))

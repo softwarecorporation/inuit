@@ -180,11 +180,13 @@ glyph stays in the letter's cell. This stops before U+0340, which can
 normalize to a grave accent that the font does supply.
 With adjacent controls, only the final letter immediately after the pair
 can carry a mark. A mapped composition must stay intact or split back
-into exactly the original base and zero-advance mark. In a variable font,
-the field can use an intact composition outside the plain repertoire
+into exactly the original base and zero-advance mark. The field can
+use an intact composition outside the plain repertoire
 (Geist's `ỷ`) or attach the mark when the composition is missing
-(Instrument Sans's `E` plus tilde). Both keep one source cell. Uncomposed
-attachments cannot join a preceding letter across the controls, as in
+(Instrument Sans's `E` plus tilde). Both keep one source cell. In a
+static font, the field checks ligatures against the surviving glyph:
+`f` followed by `í` across transparent controls need not join as `fi`.
+Uncomposed attachments cannot join a preceding letter across the controls, as in
 FreeSerif's `fj` ligature. Variable fonts need a fixed set of substitution
 and positioning lookups. A mapped mark must be Latin. A missing Hebrew
 point uses the missing glyph's advance without adding a caret stop.
