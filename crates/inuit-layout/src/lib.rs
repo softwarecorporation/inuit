@@ -659,9 +659,21 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
                 '\u{200e}' => 2 * u8::from(rtl),
                 _ => cells.as_slice().last().map_or(u8::from(rtl), |c: &Cell| c.level),
             };
+            let mut end = start + ch.len_utf8();
+            // After a control, ZWJ shares its shaping cluster but keeps a
+            // separate grapheme stop. Two leading joiners form one grapheme.
+            let leading_joiner = matches!(ch, '\u{200c}' | '\u{200d}');
+            let second = chars.next_if(|&(_, c)| c == '\u{200d}' || (leading_joiner && c == '\u{200c}'));
+            if let Some((_, c)) = second {
+                if inuit_text::plain_ink(c) { glyphs.next(); }
+                end += c.len_utf8();
+            }
             let gap = if chars.peek().is_some() { style.letter_spacing } else { 0. };
-            cells.push(scratch, Cell { start, end: start + ch.len_utf8(), top: 0., bottom: laid.height,
-                left: 0., right: gap, level, span: at, glyph_end: at })?;
+            let cell = Cell { start, end, top: 0., bottom: laid.height, left: 0., right: gap, level, span: at, glyph_end: at };
+            if let Some((mid, _)) = second && !leading_joiner {
+                cells.push(scratch, Cell { end: mid, ..cell })?;
+                cells.push(scratch, Cell { start: mid, ..cell })?;
+            } else { cells.push(scratch, cell)?; }
             continue;
         }
         let first = laid.glyphs.len() - glyphs.len();
@@ -685,17 +697,17 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
         // Only the first slot paints. Consume the exact source range chosen
         // by the font, including any transparent placeholders inside it.
         let across = if matches!(ch, 'f' | 't') { joined(start) } else { None };
-        let (glyph, end) = if let Some((limit, id)) = across {
+        let (glyph, mut end) = if let Some((limit, id)) = across {
             while let Some((_, c)) = chars.next_if(|&(at, _)| at < limit) {
                 if inuit_text::plain_ink(c) { glyphs.next(); }
             }
             (id, limit)
         } else { (glyph, end) };
         // Joiners belong to the preceding grapheme, unlike a zero-width space.
-        let end = if let Some((at, joiner)) = chars.next_if(|&(_, c)| matches!(c, '\u{200c}' | '\u{200d}')) {
+        while let Some((at, joiner)) = chars.next_if(|&(_, c)| matches!(c, '\u{200c}' | '\u{200d}')) {
             if inuit_text::plain_ink(joiner) { glyphs.next(); }
-            at + joiner.len_utf8()
-        } else { end };
+            end = at + joiner.len_utf8();
+        }
         let (level, hebrew) = if mixed { direction(&mut levels, start) } else { (0, false) };
         // Subtracting two rounded logical pens loses bits at a visual
         // midpoint. Keep each mixed cluster's step until visual placement.
@@ -706,20 +718,26 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
             if glyph_end > first + 1 && laid.glyphs[first + 1].glyph == 0 {
                 step += face.advance(0) * px;
             }
-            if let Some(&(_, c)) = chars.peek() {
-                let next_at = if rtl::invisible(c) { end + c.len_utf8() } else { end };
-                let next = if ch == '\t' || matches!(c, '\t' | '\u{61c}' | '\u{200f}') { 0 }
-                    else if c == ' ' { space }
-                    else if matches!(node.text.as_bytes().get(next_at), Some(b'f' | b't')) && let Some((_, id)) = joined(next_at) { id }
-                    else if rtl::invisible(c) { glyphs.clone().nth(usize::from(inuit_text::plain_ink(c))).map_or(0, |g| g.glyph) }
-                    else { glyphs.peek().map_or(0, |g| g.glyph) };
-                if glyph != 0 && next != 0 {
+            if chars.peek().is_some() {
+                let mut following = glyphs.clone();
+                // Skip the control placeholders in lockstep with the text.
+                for (next_at, c) in chars.clone() {
+                    if ch == '\t' || glyph == 0 || matches!(c, '\t' | '\u{61c}' | '\u{200f}') { break; }
+                    if rtl::invisible(c) {
+                        if inuit_text::plain_ink(c) { following.next(); }
+                        continue;
+                    }
+                    let next = if c == ' ' { space }
+                        else if matches!(c, 'f' | 't') && let Some((_, id)) = joined(next_at) { id }
+                        else { following.next().map_or(0, |g| g.glyph) };
+                    if next == 0 { break; }
                     let kern = if ch == ' ' || across.is_some() { face.kerning(glyph, next) }
                         else { face.cluster_kerning(&laid.glyphs[first..glyph_end], next) };
                     if kern != 0. && direction(&mut levels.clone(), next_at) == (level, hebrew)
                         && (!hebrew || face.hebrew_kerning()) {
                         step += kern * px;
                     }
+                    break;
                 }
                 step += style.letter_spacing;
             }
@@ -738,7 +756,7 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
         if across.is_some() {
             let mut from = start;
             for (offset, c) in node.text[start..end].char_indices().skip(1) {
-                if matches!(c, '\u{200c}' | '\u{200d}') { continue; }
+                if matches!(c, '\u{200c}' | '\u{200d}') && !inuit_core::edit::is_grapheme_boundary(node.text, start + offset) { continue; }
                 cells.push(scratch, Cell { start: from, end: start + offset, ..cell })?;
                 from = start + offset;
             }

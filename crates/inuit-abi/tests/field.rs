@@ -84,13 +84,16 @@ fn mixed_fields_distinguish_directional_marks_joiners_and_tabs() {
     let mut cases = Vec::new();
     for text in ["אa\u{200f}b", "אA\u{200e}V", "אA\u{200b}V", "אa\u{200d}B", "אf\u{200c}i", "אa\tB", "a\u{200f}bא",
         "אa\u{301}\u{200f}b", "אa\u{5b0}\u{200d}B", "אa\u{301}\u{200f}", "אa\u{5b0}\u{200d}",
+        "אA\u{200b}\u{2060}V", "אA\u{200b}\u{200f}V", "אA\u{200d}\u{200c}V",
+        "אa\u{200e}\u{200d}", "א\u{61c}\u{200d}B",
         "א\u{200b}a", "א\u{200d}b", "אa\u{200b}", "אa\u{200f}", "אa\u{200d}", "\u{200f}aא", "אa\u{61c}b"] {
         for caret in 0..=text.len() {
             for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }
         }
     }
     for spacing in [2., -4.] { compare_font(FONT.to_vec(), &cases, spacing, None); }
-    compare_font(FONT.to_vec(), &[("\u{200e}אa", 3, 0)], 2., None);
+    // With negative spacing the first stop after a leading joiner is offscreen.
+    compare_font(FONT.to_vec(), &[("\u{200e}אa", 3, 0), ("\u{200d}\u{200d}aא", 6, 0)], 2., None);
 }
 
 #[test]
@@ -99,6 +102,7 @@ fn mixed_pair_selections_follow_the_fonts_substitution_table() {
     for text in ["אf\u{200b}i", "אf\u{200d}i", "אf\u{200e}i", "אf\u{200c}i", "אf\u{200f}i", "אf\ti",
         "אf\u{200d}f", "אf\u{200b}l", "אt\u{200e}t", "אf\u{200c}f", "אf\u{200f}l", "אt\tt",
         "אffi f\u{200b}l", "אffl f\u{200d}f", "אf\u{200b}fi", "אff\u{200d}l", "אf\u{200d}f\u{200d}i",
+        "אf\u{200b}\u{200d}fi", "אff\u{200d}\u{200d}l", "אf\u{feff}\u{200c}i",
         "אf\u{200b}ff\u{200b}l", "אt\u{200b}tt", "אf\u{200c}fi"] {
         for caret in 0..=text.len() {
             for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }

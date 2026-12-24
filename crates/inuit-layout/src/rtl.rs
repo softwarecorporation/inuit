@@ -28,6 +28,7 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
     let mut attached = false;
     let mut stacked = false;
     let mut controls = false;
+    let mut double = false;
     for (at, ch) in text.char_indices() {
         match ch {
             ' ' | '0'..='9' => (),
@@ -36,7 +37,13 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
                 // A strong letter or paragraph edge fixes the adjacent level.
                 let next = text[at + ch.len_utf8()..].chars().next();
                 let letter = |c: char| c.is_ascii_alphabetic() || matches!(c, 'א'..='ת');
-                if (at != 0 && !letter(previous) && !field_mark(previous)) || !next.is_none_or(letter) { return FieldRun::Unsupported; }
+                if invisible(previous) {
+                    if !next.is_none_or(letter) { return FieldRun::Unsupported; }
+                    double = true;
+                } else if (at != 0 && !letter(previous) && !field_mark(previous))
+                    || !next.is_none_or(|c| letter(c) || invisible(c)) {
+                    return FieldRun::Unsupported;
+                }
                 controls = true;
             }
             ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'a'..='z' | 'A'..='Z'
@@ -58,6 +65,7 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
     if controls {
         if !hebrew || !latin_or_separator || stacked { return FieldRun::Unsupported; }
         if attached || composed {
+            if double { return FieldRun::Unsupported; }
             // Replay a marked Latin base at a run start before a control.
             // A preceding Latin letter could absorb the base into a ligature.
             for (at, mark) in text.char_indices().filter(|&(_, ch)| field_mark(ch)) {
@@ -213,9 +221,10 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
 
     let mut ink = ScratchVec::with_capacity(scratch, laid.glyphs.len())?;
     let mut x = if base == 1 { rtl_origin(node, space) } else { 0. };
-    // Divide a ligature at its visual origin. Moving already rounded thirds
-    // separately can put a midpoint click on the wrong side of a stop.
-    for cluster in cells.chunk_by_mut(|a, b| a.glyph_end == b.glyph_end && a.span < a.glyph_end && b.span < b.glyph_end) {
+    // Divide a ligature or a control plus ZWJ at its visual origin. Adding
+    // rounded shares separately can move a midpoint click across a stop.
+    for cluster in cells.chunk_by_mut(|a, b| a.glyph_end == b.glyph_end && a.span == b.span
+        && (a.span < a.glyph_end || node.text[a.start.max(b.start)..].starts_with('\u{200d}'))) {
         let c = cluster[0];
         let count = cluster.len();
         let width = c.right;
