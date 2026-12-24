@@ -846,10 +846,16 @@ fn mixed_line(text: &str, cells: &[Cell]) -> bool {
 /// leaves an empty row with no cell to supply that edge.
 pub fn field_position(text: &str, cells: &[Cell], line: f32, byte: usize) -> (f32, f32) {
     if mixed_line(text, cells) { return (rtl::pen(cells, byte), 0.); }
-    if let Some(c) = cells.iter().find(|c| c.start <= byte && byte < c.end) {
+    if byte < text.len() && let Some(c) = cells.iter().find(|c| c.start <= byte && byte < c.end) {
         return (if c.level % 2 == 0 { c.left } else { c.right }, c.top);
     }
-    let Some(last) = cells.iter().max_by_key(|c| c.end) else { return (0., 0.) };
+    field_end(text, cells, line)
+}
+
+fn field_end(text: &str, cells: &[Cell], line: f32) -> (f32, f32) {
+    // The last visual cell usually ends the text, even across soft wraps.
+    let last = cells.last().filter(|c| c.end == text.len()).or_else(|| cells.iter().max_by_key(|c| c.end));
+    let Some(last) = last else { return (0., 0.) };
     if text.ends_with('\n') { return (0., last.top + line); }
     (if last.level % 2 == 0 { last.right } else { last.left }, last.top)
 }
@@ -866,7 +872,7 @@ pub fn field_hit(text: &str, cells: &[Cell], line: f32, x: f32, top: f32) -> usi
         }
         return best.1;
     }
-    let (end, bottom) = field_position(text, cells, line, text.len());
+    let (end, bottom) = field_end(text, cells, line);
     // Equal outer rows are a hint to skip narrowing, not an ordering guarantee.
     let cells = if cells.first().zip(cells.last()).is_some_and(|(a, b)| a.top != b.top)
         && let Some(native) = inuit_inaug::viewport() {
