@@ -87,6 +87,7 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     let mut saved = 0;
     let mut mask_count = 0;
     let mut sparse = false;
+    let mut dense_pictures = 0;
     for (i, draw) in draws.iter().enumerate() {
         match draw.operation() {
             // Keep page numbers intact. The shader skips out-of-range BLITs.
@@ -94,6 +95,7 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
                 sparse |= draw.extra as usize > mask_count;
                 mask_count = mask_count.max(draw.extra as usize + 1);
             }
+            op::IMAGE if draw.extra as usize == dense_pictures => dense_pictures += 1,
             op::BEGIN => {
                 begins[depth] = 7 + i as u32 * 16;
                 depth += 1;
@@ -146,13 +148,19 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     if data > capacity {
         return Err(TOO_LARGE.into());
     }
-    // First uses in page order prove the prefix is dense. Only a jump
-    // needs a second pass: later draws may fill in any of the gaps.
+    // In-order draws prove the pages are dense without allocating flags.
+    // Decoded pictures may remain in the host long after their last draw.
     let mut used = Vec::new();
-    if sparse {
-        used.resize(mask_count, false);
+    if sparse || dense_pictures < source.pictures.len() {
+        used.resize(mask_count + source.pictures.len(), false);
+        let (masks, pictures) = used.split_at_mut(mask_count);
         for draw in draws {
-            if draw.operation() == op::BLIT && let Some(slot) = used.get_mut(draw.extra as usize) {
+            let slot = match draw.operation() {
+                op::BLIT => masks.get_mut(draw.extra as usize),
+                op::IMAGE => pictures.get_mut(draw.extra as usize),
+                _ => continue,
+            };
+            if let Some(slot) = slot {
                 *slot = true;
             }
         }
@@ -168,18 +176,16 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     let mut end = data;
     for (i, (w, h, bytes, mask)) in pages.clone().enumerate() {
         let pixels = u64::from(w) * u64::from(h);
-        if used.get(i) == Some(&false) {
-            if pixels > bytes.len() as u64 {
-                return Err("truncated Vulkan page".into());
-            }
-            continue;
-        }
-        let len = if mask { pixels.div_ceil(4) } else { pixels };
+        let len = match (used.get(i), mask) {
+            (Some(false), _) => 0,
+            (_, true) => pixels.div_ceil(4),
+            (_, false) => pixels,
+        };
         if len > (capacity - end) as u64 {
             return Err(TOO_LARGE.into());
         }
-        let required = pixels as usize * if mask { 1 } else { 4 };
-        if bytes.len() < required {
+        let available = if mask { bytes.len() } else { bytes.len() / 4 };
+        if pixels > available as u64 {
             return Err("truncated Vulkan page".into());
         }
         end += len as usize;
@@ -835,12 +841,12 @@ mod tests {
         let clipped = DrawRecord { op: op::BLIT | (1 << 8), ..blit(2) };
         for (records, expected, pixels) in [
             (&[rect, image][..], 0, &[][..]),
-            (&[begin, effect, DrawRecord::end(), gradient][..], 0, &[][..]),
-            (&[blit(u32::MAX)][..], 0, &[][..]),
+            (&[begin, effect, image, DrawRecord::end(), gradient][..], 0, &[][..]),
+            (&[blit(u32::MAX), image][..], 0, &[][..]),
             (&[blit(0), rect, image][..], 1, &[1][..]),
             (&[clipped, blit(0), image, clip][..], 3, &[1, 3][..]),
             (&[blit(3), image, blit(3), blit(u32::MAX)][..], 4, &[4][..]),
-            (&[blit(2), blit(0), blit(1)][..], 3, &[1, 2, 3][..]),
+            (&[blit(2), blit(0), blit(1), image][..], 3, &[1, 2, 3][..]),
         ] {
             let source = Source { records, masks: &masks, pictures: &pictures, marks: &[] };
             let table = 7 + records.len() * 16;
@@ -867,6 +873,35 @@ mod tests {
         assert_eq!(pack(&source, output, u32::MAX).err().as_deref(), Some("truncated Vulkan page"));
         let gap = Source { records: &[blit(2)], masks: &[masks[0], short, masks[2]], ..source };
         assert_eq!(pack(&gap, output, u32::MAX).err().as_deref(), Some("truncated Vulkan page"));
+    }
+
+    #[test]
+    fn retained_pictures_keep_their_slots_but_only_drawn_pixels_take_space() {
+        let output = Output { width: 1, height: 1, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
+        let image = |page| DrawRecord { op: op::IMAGE, ..blit(page) };
+        let page = RgbaPage { width: 1, height: 1, pixels: &[1, 2, 3, 4] };
+        let last = RgbaPage { pixels: &[5, 6, 7, 8], ..page };
+        let masks = [MaskPage { width: 1, height: 1, pixels: &[9] }];
+        for (records, pixels) in [
+            (&[blit(0)][..], &[][..]),
+            (&[blit(0), image(0)][..], &[0x01020304][..]),
+            (&[image(2), blit(0), image(2), image(u32::MAX)][..], &[0x05060708][..]),
+            (&[image(2), image(0), blit(0)][..], &[0x01020304, 0x05060708][..]),
+        ] {
+            let source = Source { records, masks: &masks, pictures: &[page, page, last], marks: &[] };
+            let table = 7 + records.len() * 16;
+            let data = table + 12;
+            let limit = ((data + 1 + pixels.len() + 3 + 1) * 4) as u32;
+            let words = pack(&source, output, limit).unwrap().words;
+            assert_eq!(&words[3..5], &[1, 3]);
+            assert_eq!(words[data], 9);
+            assert_eq!(&words[data + 1..words.len() - 3], pixels);
+            assert_eq!(&words[table + 6..table + 9], &[0; 3]);
+            assert!(pack(&source, output, limit - 1).is_err());
+        }
+        let short = RgbaPage { pixels: &[1, 2, 3], ..page };
+        let source = Source { records: &[image(2)], masks: &[], pictures: &[page, short, last], marks: &[] };
+        assert_eq!(pack(&source, output, u32::MAX).err().as_deref(), Some("truncated Vulkan page"));
     }
 
     #[test]
@@ -1017,32 +1052,32 @@ mod tests {
             pixels: &[10, 20, 30, 40],
         };
         let source = Source {
-            records: &[blit(0)],
+            records: &[blit(0), DrawRecord { op: op::IMAGE, ..blit(0) }],
             masks: &[mask],
             pictures: &[image],
             marks: &[],
         };
-        // Seven header words, one draw, two directory entries, three data words, three
+        // Seven header words, two draws, two directory entries, three data words, three
         // addressing words and two pixels.
         let output = Output { width: 2, height: 1, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
-        let words = pack(&source, output, 148).unwrap().words;
-        assert_eq!(&words[5..7], &[32, 23]);
+        let words = pack(&source, output, 212).unwrap().words;
+        assert_eq!(&words[5..7], &[48, 39]);
         assert_eq!(
-            &words[23..],
-            &[5, 1, 29, 1, 1, 31, 0x04030201, 5, 0x0a141e28, 0, 1, 2]
+            &words[39..],
+            &[5, 1, 45, 1, 1, 47, 0x04030201, 5, 0x0a141e28, 0, 1, 2]
         );
-        assert!(pack(&source, output, 147).is_err());
+        assert!(pack(&source, output, 211).is_err());
         assert!(pack(&source, Output { width: u32::MAX, height: u32::MAX, ..output }, u32::MAX).is_err());
         let truncated = Source {
             masks: &[MaskPage { width: 6, ..mask }],
             ..source
         };
-        assert!(pack(&truncated, output, 148).is_err());
+        assert!(pack(&truncated, output, 212).is_err());
         let short_image = Source {
             pictures: &[RgbaPage { pixels: &[10, 20, 30], ..image }],
             ..source
         };
-        assert!(pack(&short_image, output, 148).is_err());
+        assert!(pack(&short_image, output, 212).is_err());
     }
 
     #[test]
@@ -1051,13 +1086,13 @@ mod tests {
         let bytes = &[1, 2, 3, 4, 5, 6, 7, 8, 255];
         for (width, last) in [(5, 5), (6, 0x0605), (7, 0x070605), (8, 0x08070605)] {
             let source = Source {
-                records: &[blit(0)],
+                records: &[blit(0), DrawRecord { op: op::IMAGE, ..blit(0) }],
                 masks: &[MaskPage { width, height: 1, pixels: bytes }],
                 pictures: &[RgbaPage { width: 1, height: 1, pixels: bytes }],
                 marks: &[],
             };
-            let frame = pack(&source, output, 144).unwrap();
-            assert_eq!(&frame.words[29..], &[0x04030201, last, 0x01020304, 0, 1, 1]);
+            let frame = pack(&source, output, 208).unwrap();
+            assert_eq!(&frame.words[45..], &[0x04030201, last, 0x01020304, 0, 1, 1]);
         }
     }
 }

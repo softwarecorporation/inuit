@@ -159,7 +159,7 @@ fn vulkan_blends_clipped_pages_over_a_border() {
         op: op::IMAGE,
         rect: [1., 1., 9., 5.],
         detail: [0., 0., 2., 1.],
-        extra: 0,
+        extra: 1,
         ..rect
     };
     let mask = DrawRecord {
@@ -171,6 +171,7 @@ fn vulkan_blends_clipped_pages_over_a_border() {
         ..rect
     };
     let idle = MaskPage { width: 1, height: 1, pixels: &[0] };
+    let unused = RgbaPage { width: 1, height: 1, pixels: &[0; 4] };
     let source = Source {
         records: &[rect, image, mask],
         masks: &[idle, idle, MaskPage {
@@ -179,11 +180,11 @@ fn vulkan_blends_clipped_pages_over_a_border() {
             pixels: &[0, 255, 120, 0, 211, 255],
         }, idle],
         marks: &[],
-        pictures: &[RgbaPage {
+        pictures: &[unused, RgbaPage {
             width: 2,
             height: 1,
             pixels: &[1, 100, 200, 255, 0, 250, 127, 119],
-        }],
+        }, unused],
     };
     let mut expected = [0; 11 * 7 * 4];
     inuit_soft::paint(
