@@ -2015,7 +2015,9 @@ changing the image box.
 [`reader.in`](../../inaug/accessibility/reader.in) marks both sides of a duplicate key and
 decides whether a matching action survives a data change. The [host](../../crates/inuit/src/reader.rs)
 supplies the first sibling index of each typed key, including siblings that
-drew nothing. It keeps handles only for the current tree. [The tests](../../crates/inuit/tests/accessibility.rs#L68-L119)
+drew nothing. Inauguration replaces each index with its uniqueness flag
+after reading it. A duplicate clears only an earlier slot, so the two lists
+share storage. The host keeps handles only for the current tree. [The tests](../../crates/inuit/tests/accessibility.rs#L68-L119)
 cover reordered, replaced and nested rows.
 
 ### Viewport visibility

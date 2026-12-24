@@ -56,11 +56,10 @@ fn keys<'a>(data: &'a Value, list: &str) -> Option<Vec<Option<(&'static str, &'a
             (v.is_i64() || v.is_u64() || v.as_str().is_some_and(|s| !s.is_empty())).then_some((field, v))
         })
     }).collect();
-    let first: Vec<_> = keys.iter().enumerate().map(|(i, key)| {
+    let mut unique: Vec<_> = keys.iter().enumerate().map(|(i, key)| {
         key.map_or(rows.len(), |k| *seen.entry(k).or_insert(i))
     }).collect();
-    let mut unique = vec![0; rows.len()];
-    inuit_inaug::reader_unique(&first, &mut unique);
+    inuit_inaug::reader_unique_in_place(&mut unique);
     Some(keys.into_iter().zip(unique).map(|(key, valid)| key.filter(|_| valid == 1)).collect())
 }
 
@@ -104,35 +103,46 @@ impl Readers {
         if !rows.is_empty() { self.first.resize(frame.screen.nodes.len(), usize::MAX); }
         let mut lists = HashMap::new();
         let mut repeated = HashMap::new();
+        let mut scope = Vec::new();
         for &Row { index, template, items } in rows {
             let node = &frame.screen.nodes[index];
             self.first[index] = offset;
+            // All spoken parts share the row's scope. Borrow the keys until
+            // we know the previous entry cannot be used in place.
+            scope.clear();
+            let mut keyed = 0;
+            for &(list, position) in items {
+                let keys = lists.entry(list).or_insert_with(|| keys(data, list).unwrap_or_default());
+                let key = keys.get(position).copied().flatten();
+                keyed += usize::from(key.is_some());
+                scope.push((position, key));
+            }
+            let eligible = inuit_inaug::reader_keep(changed, items.len(), keyed);
             let mut add = |target: Part, name: String, event: &str| {
-                let mut keyed = 0;
-                let items: Vec<_> = items.iter().map(|&(list, position)| {
-                    let keys = lists.entry(list).or_insert_with(|| keys(data, list).unwrap_or_default());
-                    match keys.get(position).copied().flatten() {
-                        Some((field, value)) => { keyed += 1; Item::Key(field, value.clone()) }
-                        None => Item::Position(position),
-                    }
-                }).collect();
                 // A repeated anchor has a position only within unchanged data.
                 // Its distinct variant also prevents a match in either direction
                 // when a unique anchor becomes ambiguous or vice versa.
-                let keep = inuit_inaug::reader_keep(changed, items.len(), keyed)
-                    && !(changed && matches!(target, Part::RepeatedLink(_)));
+                let keep = eligible && !(changed && matches!(target, Part::RepeatedLink(_)));
                 let at = offset;
                 offset += 1;
                 if let Some(old) = self.last.get_mut(at) {
                     let prior = &old.identity;
-                    if keep && prior.part == target && prior.template == template
-                        && prior.items == items && prior.name == name && prior.event.as_ref() == event {
+                    if keep && prior.part == target && prior.template == template && prior.name == name
+                        && prior.event.as_ref() == event && prior.items.len() == scope.len()
+                        && prior.items.iter().zip(&scope).all(|(old, &(position, key))| match old {
+                            Item::Key(field, value) => key == Some((*field, value)),
+                            Item::Position(i) => key.is_none() && *i == position,
+                        }) {
                         old.index = index;
                         return;
                     }
                     // Only the unmatched suffix can still lend an action.
                     previous.extend(self.last.drain(at..).map(|e| (e.identity, e.id)));
                 }
+                let items = scope.iter().map(|&(position, key)| match key {
+                    Some((field, value)) => Item::Key(field, value.clone()),
+                    None => Item::Position(position),
+                }).collect();
                 let identity = Identity { template: template.to_vec(), items, part: target, name, event: event.into() };
                 let id = previous.remove(&identity).filter(|_| keep).unwrap_or_else(|| { self.next += 1; self.next });
                 self.last.push(Entry { index, identity, keyed, id });

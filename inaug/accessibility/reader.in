@@ -1,6 +1,8 @@
 // Each entry names the first sibling with the same typed data key, or
 // count for a missing key. Mark both sides of every collision, even when
 // only one sibling draws a control. Never turn the first match into a key.
+// first and unique may share storage: read each slot before changing it,
+// and only revisit slots strictly behind the cursor.
 fn inuit-reader-unique(first: Int, count: Int, unique: Int) -> Int {
   let i = 0;
   while i < count {

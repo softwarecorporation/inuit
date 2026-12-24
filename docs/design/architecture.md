@@ -48,9 +48,10 @@ the node count. A cold frame hands its buffer to the retained tree, and a
 resize with the same node count reuses that buffer for the new placements.
 When a long list shrinks, the host releases excess layout, reader, control
 and redraw storage. It keeps small buffers and ordinary growth room.
-The reader reuses matching actions in order and indexes only the remaining
-old entries at the first mismatch. Removed actions expire
-even if the same item returns later.
+The reader checks each row's keys once for all its spoken parts. It borrows
+the keys while matching actions in order and copies them only for new
+entries. At the first mismatch it indexes the remaining old entries.
+Removed actions expire even if the same item returns later.
 When scrolling moves a clipped stack, layout replays its local offsets and
 updates its descendants' rectangles, clips and warnings in order. It does
 not estimate row heights or drop offscreen controls. The scene saves runs
