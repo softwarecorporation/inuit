@@ -558,13 +558,20 @@ impl<'a> Lower<'a, '_> {
             // keys then name the list by where it lies in the context, as
             // `groups[1].tags[0]` does, or by the item of the outer loop when
             // the list is the context's own.
-            let named = match turn {
-                None => bind,
-                Some(_) if list != source => list,
-                Some(_) => match scope.map(|scope| scope.path) {
-                    Some(outer) => concat_through(scratch, &[outer, ".", bind])?,
-                    None => bind,
-                },
+            let named = match (turn, scope) {
+                // A shared middle list has one model address but several
+                // visible copies. Carry its display name into the next loop.
+                (Some(turn), Some(outer)) if outer.parent.is_some() => {
+                    let key = unnamed_through(scratch, 0, Some(Turn { alone: true, ..turn }))?;
+                    match list.strip_prefix(outer.path) {
+                        Some("") => key,
+                        Some(rest) if rest.starts_with('.') => concat_through(scratch, &[key, rest])?,
+                        _ => concat_through(scratch, &[key, ".", bind])?,
+                    }
+                }
+                (Some(_), Some(_)) if list != source => list,
+                (Some(_), Some(outer)) => concat_through(scratch, &[outer.path, ".", bind])?,
+                _ => bind,
             };
             for (position, item) in items.iter().enumerate() {
                 let path = item_address_through(scratch, list, position)?;

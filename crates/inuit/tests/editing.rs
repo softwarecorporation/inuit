@@ -105,6 +105,28 @@ fn a_shared_list_inside_two_rows_has_distinct_focus_paths() {
 }
 
 #[test]
+fn a_shared_middle_loop_keeps_the_outer_focus_path() {
+    let mut host = host();
+    let data = br#"{"rows":[1,2],"groups":[{"tags":["a"]}],"tags":["b"]}"#;
+    for (list, binding) in [("group.tags", "groups[0].tags[0]"), ("tags", "tags[0]")] {
+        let ir = json!({"version":7,"root":[{
+            "kind":"forEach", "bind":"rows", "itemBody":[{
+                "kind":"forEach", "bind":"groups", "itemName":"group", "itemBody":[{
+                    "kind":"forEach", "bind":list, "itemBody":[{"kind":"input", "bind":"item"}]
+                }]
+            }]
+        }]}).to_string();
+        let frame = host.frame(ir.as_bytes(), data, 300., 160., 1.).unwrap();
+        let [_, first, second] = frame.screen.nodes else { panic!("expected two fields") };
+        assert_eq!((first.bind, second.bind), (binding, binding));
+        let mut fields = Fields::new();
+        assert!(fields.focus_key(&frame, second.key).unwrap());
+        assert_ne!(fields.focused_path(), Some(first.path), "{list}");
+        assert_eq!(fields.focused_path(), Some(second.path));
+    }
+}
+
+#[test]
 fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
     let mut frame_host = host();
     // An input in a loop is bound to the item of its turn, as `item.label` is.

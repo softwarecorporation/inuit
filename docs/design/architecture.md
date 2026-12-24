@@ -578,7 +578,10 @@ start from that name, as `#1.#0.#0` does. A loop that is read in the
 body of another loop lands under a parent that every turn of the outer loop
 shares, so its items are named from where its list lies in the context, as
 `groups[1].tags[0]` is, or from the item of the outer loop when the list is the
-context's own. A path joins the keys from the root with `/`.
+context's own. If two rows display the same middle list, the next loop keeps
+the outer row in its focus path. For example, `rows[1].groups[0].tags[0]`
+and `rows[0].groups[0].tags[0]` both edit `groups[0].tags[0]` but take focus
+separately. A path joins the keys from the root with `/`.
 
 ### Pointer input
 
