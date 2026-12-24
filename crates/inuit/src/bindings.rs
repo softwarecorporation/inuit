@@ -2,7 +2,7 @@
 //! layout inputs as offsets, never references into the previous frame.
 use super::{Full, Kind, Saved, Scratch, Screen};
 use inuit_core::{Node, json::Json, tree::Row};
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 
 pub(super) struct Bindings {
     context: Vec<u8>,
@@ -29,6 +29,9 @@ impl Bindings {
             Some(start..strings.len())
         };
         let mut classes = Vec::new();
+        // A single iteration can have many controls but no repeated template.
+        let repeat = scopes.iter().any(|row| row.items.iter().any(|&(_, position)| position != 0));
+        let mut spans = BTreeMap::<_, Range<usize>>::new();
         let mut names = Vec::with_capacity(screen.nodes.len());
         let mut text = Vec::with_capacity(screen.nodes.len());
         let mut key_bindings = Vec::new();
@@ -37,11 +40,23 @@ impl Bindings {
             if n.semantics.is_some() || !n.inline.is_empty() || n.focused || n.pressed
                 || n.name != n.text
                 || matches!(n.kind, Kind::Input | Kind::Image) { return None; }
-            let first = classes.len();
-            for c in n.classes {
-                if classes.len() >= budget / size_of::<Json>() { return None; }
-                classes.push(store(c.str()?)?);
-            }
+            // Loop iterations share their template's class slice. Its address
+            // identifies it only during capture; retain just the offset range.
+            let source = std::ptr::from_ref(n.classes);
+            let span = if n.classes.is_empty() {
+                0..0
+            } else if let Some(span) = spans.get(&source) {
+                span.clone()
+            } else {
+                let first = classes.len();
+                for c in n.classes {
+                    if classes.len() >= budget / size_of::<Json>() { return None; }
+                    classes.push(store(c.str()?)?);
+                }
+                let span = first..classes.len();
+                if repeat { spans.insert(source, span.clone()); }
+                span
+            };
             let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
             let bound = !n.text.is_empty() && offset < context.len();
             // frame_context serializes compact JSON. Rebind can only replace
@@ -50,7 +65,7 @@ impl Bindings {
                 key_bindings.push(index);
             }
             text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
-            names.push([store(n.key)?, store(n.path)?, store(n.event)?, store(if bound { "" } else { n.text })?, first..classes.len()]);
+            names.push([store(n.key)?, store(n.path)?, store(n.event)?, store(if bound { "" } else { n.text })?, span]);
         }
         // A string edit cannot change an unbound key. Only screens that
         // display a key as text need scope addresses on a direct rebind.
@@ -87,9 +102,8 @@ impl Bindings {
             let text = if len == 0 { &strings[literal.clone()] } else {
                 std::str::from_utf8(&context[at..at + len]).expect("a complete JSON string")
             };
-            let input = saved[i].input;
             Node { text, name: text, key: &strings[key.clone()],
-                path: &strings[path.clone()], event: &strings[event.clone()], classes: &classes[span.clone()], ..input }
+                path: &strings[path.clone()], event: &strings[event.clone()], classes: &classes[span.clone()], ..saved[i].input }
         })?;
         let screen = Screen { nodes, scale, warnings: &[], images: &[], paths: &[] };
         if self.key_bindings.iter().all(|&i| nodes[i].text == saved[i].text) {

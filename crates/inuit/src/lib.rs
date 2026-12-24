@@ -2595,6 +2595,56 @@ mod live {
         }
 
         #[test]
+        fn oversized_loop_bindings_fall_back_to_the_full_reader() {
+            // Displaying a key saves each row's scope, including the list
+            // name. The full reader only needs the original name once.
+            let list = "x".repeat(8192);
+            let label = json!({"kind":"text", "bind":"item.id", "content":"",
+                "style":{"classes":["text-sm"]}});
+            let ir = json!({"version":7,"root":[{"kind":"forEach","bind":list,
+                "itemName":"item","itemBody":[label]}]});
+            let mut context = json!({(list.clone()):vec![json!({"id":"A"}); 16]});
+            let make = || {
+                let host = Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+                ScreenFrames::from_ir(host, serde_json::to_vec(&ir).unwrap(), &serde_json::to_vec(&context).unwrap()).unwrap()
+            };
+            let (mut live, mut full) = (make(), make());
+            let size = (200., 240., 1.);
+            compare(&mut live, &mut full, &[], size);
+            assert!(live.retained.as_ref().unwrap().bindings.is_none());
+            context[&list][1]["id"] = "B".into();
+            let data = serde_json::to_vec(&context).unwrap();
+            for view in [&live, &full] { assert!(view.handle().set_data(&data).unwrap()); }
+            assert!(!compare_edit(&mut live, &mut full, &[], size).1);
+        }
+
+        #[test]
+        fn repeated_classes_follow_keyed_rows_after_structural_edits() {
+            let template = include_str!("../../../examples/companion/CompanionScreen.inui");
+            let data = include_bytes!("../../../examples/companion/context.json");
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (390., 844., 1.);
+            compare(&mut live, &mut full, &[], size);
+            for step in 0..4 {
+                let rows = context["items"].as_array_mut().unwrap();
+                match step {
+                    0 => rows.insert(1, json!({"id": 42, "label": "New", "tag": "open"})),
+                    1 => rows.swap(0, 3),
+                    2 => { rows.remove(1); }
+                    _ => rows[0]["label"] = "A \"quote\" and a \\slash".into(),
+                }
+                for direct in [false, true] {
+                    if direct { context["items"][1]["tag"] = format!("tag{step}").into(); }
+                    let bytes = serde_json::to_vec(&context).unwrap();
+                    for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
+                    let (_, hit) = compare_edit(&mut live, &mut full, &[], size);
+                    assert_eq!(hit, direct && inuit_inaug::binding().is_some(), "step {step}");
+                }
+            }
+        }
+
+        #[test]
         fn retained_inline_layout_tracks_style_boundaries_when_words_stay_the_same() {
             let template = "p #title\n  span font-bold\n    \"{first}\"\n  \"{last}\"\n";
             let data = br#"{"first":"Night","last":" train"}"#;

@@ -515,7 +515,12 @@ Each frame still builds its own map for clicks and caret
 placement. When a label or field changes text or style, or disappears, the
 host drops its old shaping even when the whole screen was rebound.
 Unchanged rows still own their laid-out glyphs. An identical redraw reuses
-the last binding offsets without looking for an edit.
+the last binding offsets without looking for an edit. When loop scopes
+show a second iteration, the host indexes shared template class lists
+during capture and rebuilds each list once on a direct edit. Keys, paths
+and events remain separate for every row. The full reader's scratch use
+limits the scratch required to rebind, not the host's heap. If the saved
+data would need more scratch, the next edit uses the full reader.
 The texts, the shapings and their lines take at most eight megabytes
 in a host, with one entry more; when they would take more, the host forgets
 every shaping. The guest keeps no such cache, since it has no memory of its own
