@@ -82,12 +82,14 @@ fn mixed_fields_keep_missing_symbols_and_retreating_ink_aligned() {
 #[test]
 fn mixed_fields_distinguish_directional_marks_joiners_and_tabs() {
     let mut cases = Vec::new();
-    for text in ["אa\u{200f}b", "אA\u{200e}V", "אA\u{200b}V", "אa\u{200d}B", "אf\u{200c}i", "אa\tB", "a\u{200f}bא"] {
+    for text in ["אa\u{200f}b", "אA\u{200e}V", "אA\u{200b}V", "אa\u{200d}B", "אf\u{200c}i", "אa\tB", "a\u{200f}bא",
+        "א\u{200b}a", "א\u{200d}b", "אa\u{200b}", "אa\u{200f}", "אa\u{200d}", "\u{200f}aא", "אa\u{61c}b"] {
         for caret in 0..=text.len() {
             for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }
         }
     }
     for spacing in [2., -4.] { compare_font(FONT.to_vec(), &cases, spacing, None); }
+    compare_font(FONT.to_vec(), &[("\u{200e}אa", 3, 0)], 2., None);
 }
 
 #[test]

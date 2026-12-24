@@ -626,9 +626,14 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             // ignorables can leave a placeholder in the plain glyph cache.
             if inuit_text::plain_ink(ch) { glyphs.next(); }
             let at = laid.glyphs.len() - glyphs.len();
-            let level = if ch == '\u{200f}' { 1 } else { 2 * u8::from(rtl) };
+            let level = match ch {
+                '\u{61c}' | '\u{200f}' => 1,
+                '\u{200e}' => 2 * u8::from(rtl),
+                _ => cells.as_slice().last().map_or(u8::from(rtl), |c: &Cell| c.level),
+            };
+            let gap = if chars.peek().is_some() { style.letter_spacing } else { 0. };
             cells.push(scratch, Cell { start, end: start + ch.len_utf8(), top: 0., bottom: laid.height,
-                left: 0., right: style.letter_spacing, level, span: at, glyph_end: at })?;
+                left: 0., right: gap, level, span: at, glyph_end: at })?;
             continue;
         }
         let first = laid.glyphs.len() - glyphs.len();
@@ -665,14 +670,15 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 step += face.advance(0) * px;
             }
             if let Some(&(_, c)) = chars.peek() {
-                let next = if ch == '\t' || matches!(c, '\t' | '\u{200f}') { 0 }
+                let next = if ch == '\t' || matches!(c, '\t' | '\u{61c}' | '\u{200f}') { 0 }
                     else if c == ' ' { space }
                     else if rtl::invisible(c) { glyphs.clone().nth(usize::from(inuit_text::plain_ink(c))).map_or(0, |g| g.glyph) }
                     else { glyphs.peek().map_or(0, |g| g.glyph) };
                 if glyph != 0 && next != 0 {
                     let kern = if ch == ' ' { face.kerning(space, next) }
                         else { face.cluster_kerning(&laid.glyphs[first..glyph_end], next) };
-                    if kern != 0. && (rtl::invisible(c) || direction(&mut levels.clone(), end) == (level, hebrew))
+                    let next_at = if rtl::invisible(c) { end + c.len_utf8() } else { end };
+                    if kern != 0. && direction(&mut levels.clone(), next_at) == (level, hebrew)
                         && (!hebrew || face.hebrew_kerning()) {
                         step += kern * px;
                     }

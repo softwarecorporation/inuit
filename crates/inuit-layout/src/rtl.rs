@@ -8,7 +8,7 @@ use inuit_text::{Cell, Face, Placed, TextLayout};
 pub(super) enum FieldRun { Simple, Mixed, Composed, Attached, SingleMark, Controls, Unsupported }
 
 pub(super) fn invisible(ch: char) -> bool {
-    matches!(ch, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}')
+    matches!(ch, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}')
 }
 
 pub(super) fn field_mark(ch: char) -> bool {
@@ -24,17 +24,18 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
     let mut attached = false;
     let mut stacked = false;
     let mut controls = false;
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
+    for (at, ch) in text.char_indices() {
         match ch {
             ' ' | '0'..='9' => (),
             '\t' => controls = true,
             _ if invisible(ch) => {
-                // Within Latin text the surrounding level is known. Leave
-                // embeddings and substitutions across a joiner to shaping.
-                let Some(next) = chars.as_str().as_bytes().first().copied() else { return FieldRun::Unsupported };
-                if !previous.is_ascii_alphabetic() || !next.is_ascii_alphabetic()
-                    || (!matches!(ch, '\u{200f}' | '\u{200c}') && matches!((previous, next), ('f', b'f' | b'i' | b'l') | ('t', b't'))) {
+                // A strong letter or paragraph edge fixes the adjacent level.
+                // Leave neutral sequences and cross-control ligatures to shaping.
+                let next = text[at + ch.len_utf8()..].chars().next();
+                let letter = |c: char| c.is_ascii_alphabetic() || matches!(c, 'א'..='ת');
+                if (at != 0 && !letter(previous)) || !next.is_none_or(letter) { return FieldRun::Unsupported; }
+                if !matches!(ch, '\u{61c}' | '\u{200f}' | '\u{200c}')
+                    && matches!((previous, next), ('f', Some('f' | 'i' | 'l')) | ('t', Some('t'))) {
                     return FieldRun::Unsupported;
                 }
                 controls = true;
