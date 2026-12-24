@@ -62,21 +62,24 @@ fn requests(mut wire: &[u8]) -> Vec<&[u8]> {
 #[test]
 fn register_delete_and_titles_before_mapping_then_accept_only_our_close() {
     let server = setup(&mut &reply()[..], 0).unwrap();
-    let mut atoms = [0; 128];
-    for (id, chunk) in (80..).zip(atoms.chunks_exact_mut(32)) {
+    let mut atoms = [0; 160];
+    for (id, chunk) in (80..).zip(atoms[..128].chunks_exact_mut(32)) {
         chunk[0] = 1;
         chunk[8] = id;
     }
+    atoms[128] = 1; // QueryExtension: XKEYBOARD absent
     let mut wire = Vec::new();
-    let close = server.open(&mut &atoms[..], &mut wire, (300, 200), "Aé").unwrap();
+    let (close, xkb) = server.open(&mut &atoms[..], &mut wire, (300, 200), "Aé").unwrap();
+    assert_eq!(xkb, None);
     let sent = requests(&wire);
-    assert_eq!(sent.iter().map(|r| r[0]).collect::<Vec<_>>(), [16, 16, 16, 16, 1, 55, 18, 18, 18, 101, 8]);
-    assert_eq!(sent[9], [101, 0, 2, 0, 8, 248, 0, 0]);
+    assert_eq!(sent.iter().map(|r| r[0]).collect::<Vec<_>>(), [16, 16, 16, 16, 98, 1, 55, 18, 18, 18, 101, 8]);
+    assert_eq!(&sent[4][8..17], b"XKEYBOARD");
+    assert_eq!(sent[10], [101, 0, 2, 0, 8, 248, 0, 0]);
     assert_eq!(&sent[1][8..], b"WM_DELETE_WINDOW");
-    assert_eq!(word(sent[4], 32), 0x22807f);
-    assert_eq!(word(sent[6], 24), 81);
-    assert_eq!(&sent[7][24..], b"A\xe9\0\0");
-    assert_eq!(&sent[8][24..], b"A\xc3\xa9\0");
+    assert_eq!(word(sent[5], 32), 0x22807f);
+    assert_eq!(word(sent[7], 24), 81);
+    assert_eq!(&sent[8][24..], b"A\xe9\0\0");
+    assert_eq!(&sent[9][24..], b"A\xc3\xa9\0");
     let mut msg = [0; 32];
     msg[..16].copy_from_slice(&[161, 32, 0, 0, 65, 0, 0, 0, 80, 0, 0, 0, 81, 0, 0, 0]);
     assert_eq!(event(&msg, &close), Event::Close);

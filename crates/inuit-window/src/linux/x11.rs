@@ -165,10 +165,23 @@ struct Close {
     delete: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Xkb {
+    opcode: u8,
+    event: u8,
+}
+
 impl Setup {
-    fn keyboard_mapping(&self, out: &mut impl Write) -> io::Result<()> {
-        let [first, last] = self.keys;
-        self.request(out, 101, &[], &[first, last - first + 1])?;
+    fn keyboard_mapping(&self, out: &mut impl Write, xkb: Option<Xkb>) -> io::Result<()> {
+        if let Some(xkb) = xkb {
+            // XkbGetMap: core keyboard, all key types and symbols.
+            let mut request = [0; 28];
+            request[..8].copy_from_slice(&[xkb.opcode, 8, 7, 0, 0, 1, 3, 0]);
+            out.write_all(&request)?;
+        } else {
+            let [first, last] = self.keys;
+            self.request(out, 101, &[], &[first, last - first + 1])?;
+        }
         out.flush()
     }
 
@@ -185,28 +198,39 @@ impl Setup {
         out.write_all(&[0; 3][..data.len().next_multiple_of(4) - data.len()])
     }
 
-    fn open(&self, input: &mut impl Read, out: &mut impl Write, size: (u32, u32), title: &str) -> io::Result<Close> {
+    fn open(&self, input: &mut impl Read, out: &mut impl Write, size: (u32, u32), title: &str) -> io::Result<(Close, Option<Xkb>)> {
         let dims = dimensions(size)?;
-        // Intern before selecting events: the only replies are the four atoms.
-        let mut atom = |name: &str| -> io::Result<u32> {
-            self.request(out, 16, &[name.len() as u32], name.as_bytes())?;
+        // Only fixed-size replies before selecting window events.
+        let mut query = |opcode, arg, data: &[u8]| {
+            self.request(out, opcode, &[arg], data)?;
             out.flush()?;
             loop {
                 let reply = packet(input)?;
                 if reply[0] == 1 && word(&reply, 4) == 0 {
-                    return Ok(word(&reply, 8));
+                    return Ok(reply);
                 }
                 if reply[0] != 34 {
                     // MappingNotify may arrive unsolicited.
-                    return Err(invalid("unexpected X11 InternAtom reply"));
+                    return Err(invalid("unexpected X11 setup reply"));
                 }
             }
         };
+        let mut atom = |name: &str| query(16, name.len() as u32, name.as_bytes()).map(|r| word(&r, 8));
         let window = self.window;
         let protocols = atom("WM_PROTOCOLS")?;
         let delete = atom("WM_DELETE_WINDOW")?;
         let net_name = atom("_NET_WM_NAME")?;
         let utf8 = atom("UTF8_STRING")?;
+        // XKB-aware clients receive the effective group in core key events.
+        let extension = query(98, 9, b"XKEYBOARD")?;
+        let xkb = if extension[8] != 0 && query(extension[9], 1, &[])?[1] != 0 {
+            // XkbUseExtension 1.0 replaces core map notifications. Select
+            // NewKeyboardNotify and MapNotify on the core keyboard (0x100).
+            out.write_all(&[extension[9], 1, 4, 0, 0, 1, 3, 0, 0, 0, 3, 0, 255, 0, 255, 0])?;
+            Some(Xkb { opcode: extension[9], event: extension[10] })
+        } else {
+            None
+        };
         // Key, button, crossing, pointer motion, Exposure, StructureNotify and FocusChange.
         let events = 0x7f | (1 << 15) | (1 << 17) | (1 << 21);
         self.request(out, 1, &[window, self.root, 0, dims, 1 << 16, 0, 1 << 11, events], &[])?;
@@ -216,10 +240,10 @@ impl Setup {
         let legacy: Vec<u8> = title.chars().map(|c| u8::try_from(c).unwrap_or(b'?')).collect();
         self.request(out, 18, &[window, 39, 31, 8, legacy.len() as u32], &legacy)?;
         self.request(out, 18, &[window, net_name, utf8, 8, title.len() as u32], title.as_bytes())?;
-        self.keyboard_mapping(out)?;
+        self.keyboard_mapping(out, xkb)?;
         self.request(out, 8, &[window], &[])?;
         out.flush()?;
-        Ok(Close { window, protocols, delete })
+        Ok((Close { window, protocols, delete }, xkb))
     }
 
     fn present(&self, out: &mut impl Write, size: (u32, u32), pixels: &[u8]) -> io::Result<()> {
@@ -260,7 +284,7 @@ enum Event {
     Key(u32, bool, u32),
     FocusOut { temporary: bool },
     MappingChanged,
-    Mapping(u8, u32),
+    Mapping([u8; 32]),
     Resize(u32, u32),
     Expose,
     Close,
@@ -274,7 +298,7 @@ fn event(bytes: &[u8; 32], close: &Close) -> Event {
     let x = half(bytes, 24) as i16 as f32;
     let y = half(bytes, 26) as i16 as f32;
     match kind {
-        1 if bytes[0] == 1 => Event::Mapping(detail, word(bytes, 4)),
+        1 if bytes[0] == 1 => Event::Mapping(*bytes),
         2 | 3 if detail >= 8 => Event::Key(u32::from(detail - 8), kind == 2, state),
         4 if detail == 1 => Event::Input(Input::PressDown(x, y)),
         5 if detail == 1 => Event::Input(Input::PressUp(x, y)),
@@ -340,7 +364,7 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
     hello(&mut out, authority(number)?.as_deref())?;
     out.flush()?;
     let server = setup(&mut input, screen)?;
-    let close = server.open(&mut input, &mut out, host.size, &host.title)?;
+    let (close, xkb) = server.open(&mut input, &mut out, host.size, &host.title)?;
     let mut keyboard = keyboard::Keyboard::new(server.keys);
     let mut pointer_down = false;
     // Open requests the first map. Keep events behind each mapping change in
@@ -362,11 +386,20 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
                 if input.buffer().is_empty() && (index != 0 || !super::readable(&socket, None)?) {
                     break;
                 }
-                event(&packet(&mut input)?, &close)
+                let bytes = packet(&mut input)?;
+                if xkb.is_some_and(|xkb| bytes[0] == xkb.event && bytes[1] <= 1) {
+                    Event::MappingChanged
+                } else {
+                    event(&bytes, &close)
+                }
             };
             match next {
-                Event::Mapping(columns, count) => {
-                    keyboard.mapping(&mut input, columns, count)?;
+                Event::Mapping(header) => {
+                    if xkb.is_some() {
+                        keyboard.xkb_mapping(&mut input, &header)?;
+                    } else {
+                        keyboard.mapping(&mut input, header[1], word(&header, 4))?;
+                    }
                     waiting_for_map = false;
                 }
                 _ if waiting_for_map => deferred.push_back(next),
@@ -396,7 +429,7 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
                     }
                 }
                 Event::MappingChanged => {
-                    server.keyboard_mapping(&mut out)?;
+                    server.keyboard_mapping(&mut out, xkb)?;
                     waiting_for_map = true;
                 }
                 _ => {}

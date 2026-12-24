@@ -93,7 +93,14 @@ in order with `recvmsg` and reads the compositor's `wl_keyboard.keymap` with
 `nativelite-xkb`, a Rust parser with no system library requirement. It looks up
 evdev code + 8 with the current modifier mask and layout group. Without an XKB
 map it falls back to US positions. [X11](../../crates/inuit-window/src/linux/x11/keyboard.rs)
-reads the first two columns of `GetKeyboardMapping` and refreshes them on `MappingNotify`.
+negotiates XKB 1.0 so each core key event identifies its active layout group.
+`XkbGetMap` supplies each key's groups, symbols and modifier masks. This
+distinguishes the third and fourth groups from extra levels such as AltGr,
+which the core columns alone cannot do. XKB map and keyboard notifications
+refresh the lookup. The client bounds the reply by the declared type, key
+and symbol counts before allocation, then checks that each group's key type
+fits its symbol row. Without XKB the client uses the first plain and Shift
+pair from `GetKeyboardMapping` and refreshes on core `MappingNotify`.
 Both [compose](../../crates/inuit-window/src/linux/compose.rs) thirteen dead accents
 and a small set of Compose pairs. Focus loss and layout changes clear pending
 composition. On `wl_keyboard.leave`, Wayland sends the screen a release for
@@ -103,6 +110,11 @@ window. Left and right Shift share one state. Caps Lock stays a toggle. The
 another output and checks that the screen receives Shift up before the next
 letter. The [Xvfb test](../../crates/inuit-window/tests/x11.rs)
 switches from US international to plain US and then French in one window.
+With Caps Lock on, the US Q key changes from `Q` to `A` as the map changes
+to French. Shift reverses it to `a`.
+In a US/French/German/Spanish map it checks `;`, `m`, `ö` and `ñ` on one
+physical key. French AltGr and Shift+AltGr give `æ` and `Æ` on the US Q key.
+Releasing Menu with a pending French accent restores US `q` and `2`.
 X11 also releases held modifiers once on focus loss and ignores late drag
 and button-up events from the interrupted press. A temporary keyboard grab
 leaves the pointer press intact, unlike an actual change of focus.
@@ -124,7 +136,7 @@ and waits for a free frame before generating another tick. It processes up to
 256 queued events first so a release can cancel a late tick without letting
 continuous pointer motion starve a held key. The Sway test checks release,
 focus and zero rate.
-Other X11 groups and levels, system input methods, clipboard, reconnect and
+System input methods, clipboard, reconnect and
 GPU memory export remain separate work.
 
 Wayland and X11 use the first [Vulkan](../../crates/inuit-gpu/src/vulkan.rs)

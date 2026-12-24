@@ -59,19 +59,32 @@ fn composed_text_and_focus_loss() {
     run(&format!("xdotool windowfocus 0 windowfocus {id} keyup Shift_R keyup Shift_L"));
     run(&format!("xdotool mousemove --window {id} 13 21 mouseup 1 click 1 key b"));
     run("setxkbmap -layout us -variant basic");
-    run("xdotool key apostrophe e Up");
+    run("xdotool key apostrophe e Caps_Lock 24 Up");
     let mut events = Vec::new();
-    while events.last() != Some(&Input::Key(Key::Up)) {
+    let mut receive_through = |end| loop {
         events.push(rx.recv_timeout(Duration::from_secs(5)).unwrap());
-    }
-    // Hold the frame until MappingNotify and the AZERTY keys are already queued.
+        if events.last() == Some(&end) {
+            break;
+        }
+    };
+    receive_through(Input::Key(Key::Up));
+    // Hold the frame until the remap and the AZERTY keys are already queued.
     run("setxkbmap -layout fr -variant basic");
-    // AZERTY puts 'a' on the physical US 'q' key.
-    run("xdotool key --delay 0 a shift+a Down");
+    // Caps Lock stays on across the remap. US Q becomes AZERTY A, and
+    // Shift reverses the case. Release the lock before testing AltGr.
+    run("xdotool key --delay 0 24 shift+24 Caps_Lock 24 Up");
     resume.send(()).unwrap();
-    while events.last() != Some(&Input::Key(Key::Down)) {
-        events.push(rx.recv_timeout(Duration::from_secs(5)).unwrap());
-    }
+    receive_through(Input::Key(Key::Up));
+    // Hold Menu (135) for French. Q (24) and 2 (11) change groups without
+    // a remap. The French dead circumflex (34) must not follow us back to US.
+    run("setxkbmap -layout us,fr,de,es -variant basic,basic,basic,basic -option grp:menu_switch -option lv3:ralt_switch");
+    run("xdotool key 24 11 keydown 135 key 24 shift+24 11 shift+11 34 keyup 135 key 24 11");
+    // AC10 (47) gives ; m ö ñ across the four groups. In French, Right
+    // Alt (108) selects levels three and four of Q, not an Alt shortcut.
+    run("xdotool key 47 keydown 135 key 47 keydown 108 key 24 shift+24 keyup 108 keyup 135");
+    run("xdotool key odiaeresis shift+odiaeresis ntilde shift+ntilde 47 Down");
+    resume.send(()).unwrap();
+    receive_through(Input::Key(Key::Down));
     assert!(window.join().unwrap().unwrap_err().contains("end of script"));
     assert_eq!(
         events,
@@ -101,11 +114,43 @@ fn composed_text_and_focus_loss() {
             Input::Text("b".into()),
             Input::Text("'".into()),
             Input::Text("e".into()),
+            Input::Key(Key::Modifier { modifier: "caps-lock", pressed: true }),
+            Input::Text("Q".into()),
             Input::Key(Key::Up),
+            Input::Text("A".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Text("a".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+            Input::Key(Key::Modifier { modifier: "caps-lock", pressed: false }),
+            Input::Text("a".into()),
+            Input::Key(Key::Up),
+            Input::Text("q".into()),
+            Input::Text("2".into()),
             Input::Text("a".into()),
             Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
             Input::Text("A".into()),
             Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+            Input::Text("é".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Text("2".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+            Input::Text("q".into()),
+            Input::Text("2".into()),
+            Input::Text(";".into()),
+            Input::Text("m".into()),
+            Input::Text("æ".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Text("Æ".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+            Input::Text("ö".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Text("Ö".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+            Input::Text("ñ".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: true }),
+            Input::Text("Ñ".into()),
+            Input::Key(Key::Modifier { modifier: "shift", pressed: false }),
+            Input::Text(";".into()),
             Input::Key(Key::Down),
         ]
     );
