@@ -295,9 +295,15 @@ impl<'a> Tracks<'a> {
     fn contribute(&mut self, lines: Lines, size: f32) {
         let range = self.range(lines);
         let Some(items) = self.items.get_mut(range) else { return };
-        let weight: f64 = items.iter().map(|t| f64::from(t.weight.max(0.))).sum();
-        let autos = items.iter().filter(|t| t.weight < 0.).count();
-        let used: f32 = items.iter().filter(|t| t.weight <= 0.).map(|t| t.size).sum();
+        let (mut weight, mut autos, mut used) = (0f64, 0usize, 0f32);
+        for t in items.iter() {
+            if t.weight > 0. {
+                weight += f64::from(t.weight);
+            } else {
+                used += t.size;
+                autos += usize::from(t.weight < 0.);
+            }
+        }
         let values = [size, gaps(items.len()), self.gap, used];
         let extra = inuit_inaug::grid_contribution_of(values, weight > 0., autos)
             .unwrap_or_else(|| grid_contribution(values, weight > 0., autos));
