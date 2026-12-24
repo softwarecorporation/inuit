@@ -159,7 +159,7 @@ def check(image, flat, manifest, compiler, out_dir):
                 fail("a relocation section is not made of whole entries")
             for at in range(section[4], section[4] + section[5], 24):
                 offset, info, addend = struct.unpack_from("<QQq", data, at)
-                if info & 0xffffffff == 8:  # R_X86_64_RELATIVE
+                if info == 8:  # R_X86_64_RELATIVE, symbol index zero
                     fixups.append((offset, addend))
                 else:
                     fail(f"a relocation of another kind at {offset:#x} needs a symbol from outside")
@@ -238,7 +238,19 @@ def check(image, flat, manifest, compiler, out_dir):
     # The fixups as plain pairs: the offset in the payload, and the value the
     # packager adds the base to.
     fixup_file = flat.rsplit("/", 1)[-1].rsplit(".", 1)[0] + ".fixups"
-    table = b"".join(struct.pack("<Qq", offset - start, addend) for offset, addend in sorted(fixups))
+    table = bytearray()
+    previous = None
+    for address, addend in sorted(fixups):
+        if not start <= address <= end - 8:
+            fail(f"fixup word outside payload: {address:#x}")
+        if (address - start) % 8:
+            fail(f"fixup word is not aligned: {address:#x}")
+        if address == previous:
+            fail(f"duplicate fixup at {address:#x}")
+        if not 0 <= addend < len(blob):
+            fail(f"fixup addend outside payload: {addend:#x}")
+        table += struct.pack("<Qq", address - start, addend)
+        previous = address
     description = {
         "format": "inuit payload 1",
         "scene": {"plain": 1, "with_effects": 2, "with_clips": 3, "with_groups": 4, "with_transforms": 5,
@@ -646,6 +658,23 @@ def test_nothing_is_written_while_a_rule_is_broken():
         published = [Path(path).read_bytes() for path in (flat, fixups, manifest)]
         write(image, image_holding(["inuit-soft-add"]))
         refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), "soft-width")
+        # Append a relocation section outside the fixture's one loadable part.
+        original = image_holding(SOFT)
+        for relocations, reason in [
+            ([(0, 8, 0), (0, 8, 1)], "duplicate"),
+            ([(1, 8, 0)], "aligned"),
+            ([(len(original) & ~7, 8, 0)], "outside"),
+            ([(0, 8, -1)], "addend"),
+            ([(0, 8, len(original))], "addend"),
+            ([(0, (1 << 32) | 8, 0)], "symbol"),
+        ]:
+            data = bytearray(original)
+            struct.pack_into("<H", data, 60, u16(data, 60) + 1)
+            data += struct.pack("<IIQQQQIIQQ", 0, SHT_RELA, 0, 0, len(data) + 64, 24 * len(relocations), 0, 0, 8, 24)
+            for offset, info, addend in relocations:
+                data += struct.pack("<QQq", 0x1000 + offset, info, addend)
+            write(image, data)
+            refused(lambda: check(image, flat, manifest, "rustc 1.98.1", out_dir), reason)
         assert [Path(path).read_bytes() for path in (flat, fixups, manifest)] == published, "a refused image replaced the payload accepted before it"
 
 

@@ -648,10 +648,13 @@ undefined symbol. It is not free of relocations, though. Rust keeps tables of
 pointers in its data. The manifest gives each build's entry offsets and the
 count of words to set to the payload's base address plus an addend. It names
 a file of pairs for the packager to apply where the payload is bound.
+Before replacing a good build, Inuit checks that each fixup names no symbol,
+targets a distinct aligned eight-byte word inside the payload and points
+back into the image after relocation. Space checks the pairs again on load.
 After that every byte of the payload can be read-only: the manifest of the
 payload built on 2026-12-21 counts no byte that is written at run time.
 
-Seven functions form the interface of a guest, and [`abi.md`](abi.md) publishes
+Ten functions form the interface of a guest, and [`abi.md`](abi.md) publishes
 it: the version, the size and the place of every field, the stack a guest must
 lend, and the working memory the screens need. One of them, `inuit_render`, takes
 a structure in the layout of a C structure: the View IR and the JSON object that
