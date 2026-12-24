@@ -658,12 +658,33 @@ impl<'a> Face<'a> {
     }
 
     fn mark_origin(&self, reader: &ttf_parser::Face<'_>, parent: Placed, mark: u16, px: f32, stacked: bool, hebrew: bool) -> Option<(u16, (f32, f32))> {
+        let (index, offset) = self.mark_offset(reader, parent.glyph, mark, stacked, hebrew)?;
+        Some((index, inuit_inaug::mark_origin_of((parent.x, parent.baseline), offset, (0., 0.), self.scale(px))))
+    }
+
+    // HarfRust positions the mark relative to the pen after the base. Moving
+    // an already rounded logical position can change the raster column.
+    #[doc(hidden)]
+    pub fn field_mark_x(&self, base: u16, mark: u16, x: f32, px: f32) -> f32 {
+        let units = f32::from(self.face.glyph_hor_advance(GlyphId(base)).unwrap_or(0));
+        let pen = x + units * self.per_unit * px;
+        if mark == 0 { return pen; }
+        let Some((_, (dx, _))) = self.mark_offset(&self.face, base, mark, false, false) else { return pen };
+        pen + (dx - units) * self.scale(px)
+    }
+
+    fn mark_offset(&self, reader: &ttf_parser::Face<'_>, parent: u16, mark: u16, stacked: bool, hebrew: bool) -> Option<(u16, (f32, f32))> {
         let gpos = self.kerning.gpos.as_ref()?;
         let tag = ttf_parser::Tag::from_bytes(if stacked { b"mkmk" } else { b"mark" });
+        // The first matching subtable wins within a lookup, but a later
+        // lookup can replace that attachment even in the same feature.
+        let mut result = None;
         for index in positioning_language(gpos, hebrew)?.feature_indices {
             let Some(feature) = gpos.features.get(index) else { continue };
             if feature.tag != tag { continue; }
-            for index in feature.lookup_indices {
+            for i in (0..feature.lookup_indices.len()).rev() {
+                let Some(index) = feature.lookup_indices.get(i) else { continue };
+                if result.is_some_and(|(previous, _)| previous >= index) { continue; }
                 let Some(lookup) = gpos.lookups.get(index) else { continue };
                 for table in lookup.subtables.into_iter::<PositioningSubtable>() {
                     let (children, parents, marks, anchors) = match table {
@@ -674,7 +695,7 @@ impl<'a> Face<'a> {
                         _ => continue,
                     };
                     let Some(m) = children.get(GlyphId(mark)) else { continue };
-                    let Some(b) = parents.get(GlyphId(parent.glyph)) else { continue };
+                    let Some(b) = parents.get(GlyphId(parent)) else { continue };
                     let Some((class, from)) = marks.get(m) else { continue };
                     let Some(to) = anchors.get(b, class) else { continue };
                     let coordinate = |value: i16, device| {
@@ -682,20 +703,20 @@ impl<'a> Face<'a> {
                         if let Some(ttf_parser::gpos::Device::Variation(v)) = device
                             && let Some(gdef) = reader.tables().gdef
                             && let Some(delta) = gdef.glyph_variation_delta(v.outer_index, v.inner_index, reader.variation_coordinates()) {
-                            value += inuit_core::math::round(delta);
+                            value += delta;
                         }
                         value
                     };
-                    return Some((index, inuit_inaug::mark_origin_of(
-                        (parent.x, parent.baseline),
-                        (coordinate(to.x, to.x_device), coordinate(to.y, to.y_device)),
-                        (coordinate(from.x, from.x_device), coordinate(from.y, from.y_device)),
-                        self.per_unit * px,
+                    // Keep both variation deltas fractional until subtraction.
+                    result = Some((index, (
+                        inuit_core::math::round(coordinate(to.x, to.x_device) - coordinate(from.x, from.x_device)),
+                        inuit_core::math::round(coordinate(to.y, to.y_device) - coordinate(from.y, from.y_device)),
                     )));
+                    break;
                 }
             }
         }
-        None
+        result
     }
 
     /// Position a single Hebrew field cluster in visual order. Keep the plain
@@ -1011,6 +1032,10 @@ fn plain_pair(composed: char, mark: char) -> bool {
 pub fn terminal_expansion_supported(face: Option<&Face<'_>>, preceding: Option<char>, ch: char) -> bool {
     if !matches!(ch, 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ſ') { return false; }
     let Some(face) = face else { return true };
+    terminal_accent_supported(face, preceding, ch)
+}
+
+fn terminal_accent_supported(face: &Face<'_>, preceding: Option<char>, ch: char) -> bool {
     if face.is_variable() {
         // Admission runs before the field selects its axes. Only replay an
         // intact glyph, never an axis-dependent split or attachment.
@@ -1037,14 +1062,22 @@ pub fn terminal_expansion_supported(face: Option<&Face<'_>>, preceding: Option<c
 // shaper's repertoire (for example fj). Such marks need a ligature anchor.
 #[doc(hidden)]
 pub fn terminal_pair_supported(face: Option<&Face<'_>>, preceding: Option<char>, base: char, mark: char) -> bool {
-    let Some(pair) = canonical_latin_pair(base, mark) else {
-        return field_pair_supported(face, base, mark) && face.is_none_or(|f| !f.is_variable()
-            && preceding.is_none_or(|ch| latin_ligature(f, ch, base, None).is_none()));
+    let pair = canonical_latin_pair(base, mark);
+    let Some(face) = face else { return field_pair_supported(None, base, mark) };
+    let mapped = pair.map(|c| (c, face.glyph(c)));
+    let Some((pair, glyph)) = mapped.filter(|&(_, id)| id != 0) else {
+        if pair.is_some() && !face.is_variable() { return false; }
+        // Eligibility is checked before the style selects its axes. A
+        // variation can move an anchor but must not change the lookup set.
+        if face.is_variable() && (!matches!(mark, '\u{300}'..='\u{36f}')
+            || face.kerning.gpos.as_ref().is_none_or(|t| t.variations.is_some())
+            || face.face.tables().gsub.as_ref().is_some_and(|t| t.variations.is_some())) { return false; }
+        return field_pair_supported(Some(face), base, mark)
+            && preceding.is_none_or(|ch| latin_ligature(face, ch, base, None).is_none());
     };
-    if !plain_pair(pair, mark) { return false; }
-    let Some(face) = face else { return true };
-    let glyph = face.glyph(pair);
-    if glyph == 0 { return false; }
+    if !plain_pair(pair, mark) {
+        return face.is_variable() && terminal_accent_supported(face, preceding, pair);
+    }
     match face.expansion(pair, GlyphId(glyph)) {
         None => true,
         Some(AccentSplit::Canonical(a, b)) => (a, b) == (base, mark) && face.field_mark_supported(mark),

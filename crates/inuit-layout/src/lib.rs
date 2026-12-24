@@ -622,6 +622,10 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
     if replay && inuit_text::has_latin_pair(node.text) {
         laid.glyphs = inuit_text::unjoined_ink(face, node.text, laid.glyphs, scratch)?;
     }
+    // An admitted final composition outside the plain repertoire still
+    // occupies two logical slots. Collapse it before looking ahead for kern.
+    let composition = rtl::terminal_composition(face, node.text);
+    let composed = |at| composition.filter(|&(start, _)| start == at).map(|(_, id)| id);
     let mut chars = node.text.char_indices().filter(|&(_, c)| !rtl::field_mark(c)).peekable();
     let count = if mixed { chars.clone().count() } else { node.text.len() };
     let mut cells = ScratchVec::with_capacity(scratch, count)?;
@@ -683,13 +687,13 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
             let Some(ink) = glyphs.next() else {
                 return inuit_text::plain_cells(face, node.text, style, f32::INFINITY, scratch);
             };
-            ink.glyph
+            composed(start).unwrap_or(ink.glyph)
         };
         let pair = (ch == 'f' && glyph != f && chars.next_if(|&(at, c)| at == start + 1 && matches!(c, 'f' | 'i' | 'l')).is_some())
             || (ch == 't' && glyph != face.glyph('t') && chars.next_if(|&(at, c)| at == start + 1 && c == 't').is_some());
         let letters = if pair && triple(start, glyph) { chars.next(); 3 } else if pair { 2 } else { 1 };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
-        if end > start + letters && (ch.is_ascii_alphabetic() || face.expanded_accent(ch).is_some()) {
+        if end > start + letters && composed(start).is_none() && (ch.is_ascii_alphabetic() || face.expanded_accent(ch).is_some()) {
             let last = start + letters - 1;
             for _ in 0..inuit_text::attached_marks(face, &node.text[last..end]) { glyphs.next(); }
         }
@@ -728,6 +732,7 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
                         continue;
                     }
                     let next = if c == ' ' { space }
+                        else if let Some(id) = composed(next_at) { id }
                         else if matches!(c, 'f' | 't') && let Some((_, id)) = joined(next_at) { id }
                         else { following.next().map_or(0, |g| g.glyph) };
                     if next == 0 { break; }
@@ -773,7 +778,7 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
         }
         if !mixed { left = right; }
     }
-    if mixed { rtl::reorder(node, laid, cells.as_mut_slice(), face.advance(space) * px, joined, scratch)?; }
+    if mixed { rtl::reorder(node, laid, cells.as_mut_slice(), face, joined, composition, scratch)?; }
     Ok(cells.into_slice())
 }
 

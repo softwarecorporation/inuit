@@ -139,6 +139,42 @@ fn plain_marks_follow_the_wrapped_base_without_moving_the_pen() {
 }
 
 #[test]
+fn marks_use_the_first_matching_subtable_in_the_last_matching_lookup() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let gpos = face.face.raw_face().table_records.into_iter()
+        .find(|r| r.tag == ttf_parser::Tag::from_bytes(b"GPOS")).unwrap();
+    let subtable = |x| [
+        1, 12, 18, 1, 24, 36, // MarkBasePos format 1
+        1, 1, face.glyph('\u{301}'), 1, 1, face.glyph('q'),
+        1, 0, 6, 1, 0, 0, // mark at (0, 0)
+        1, 4, 1, x, 0, // base at (x, 0)
+    ];
+    for (count, first, second, expected) in [(1, 0, 1, 2.), (2, 0, 1, 6.), (2, 1, 0, 6.)] {
+        let mut words = vec![
+            1, 0, 10, 30, 46, // GPOS header
+            1, 0x6c61, 0x746e, 8, 4, 0, 0, 0xffff, 1, 0, // latn
+            1, 0x6d61, 0x726b, 8, 0, count, first, second, // mark feature
+            2, 6, 108, 4, 0, 2, 10, 56, // lookup 0, two subtables
+        ];
+        words.extend(subtable(100));
+        words.extend(subtable(200));
+        words.extend([4, 0, 2, 10, 56]);
+        words.extend(subtable(300));
+        words.extend(subtable(400));
+        let mut data = font.to_vec();
+        for (word, slot) in words.into_iter().zip(data[gpos.offset as usize..].chunks_exact_mut(2)) {
+            slot.copy_from_slice(&word.to_be_bytes());
+        }
+        let reader = Face::new(&data, 0, 400).unwrap();
+        let mut bytes = [0; 4096];
+        let laid = reader.layout_spaced(&[], "q\u{301}", 20., 0., 100., &mut Scratch::new(&mut bytes)).unwrap();
+        let [base, mark] = laid.glyphs else { panic!("{:?}", laid.glyphs) };
+        assert!((mark.x - base.x - expected).abs() < 0.001, "{count} lookups: {mark:?}");
+    }
+}
+
+#[test]
 fn fields_recognize_compositions_outside_plain_shaping() {
     let face = font();
     // Instrument Sans has both À and Ẁ. Only À belongs to plain shaping.

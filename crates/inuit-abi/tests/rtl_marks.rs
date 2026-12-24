@@ -390,6 +390,37 @@ fn check_edges(font: &[u8], cases: &[(&str, u32, u32, i8, [usize; 2])]) {
 }
 
 #[test]
+fn terminal_variable_marks_keep_raster_columns_and_cluster_stops() {
+    let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf").as_slice();
+    let geist = include_bytes!("../../../examples/fonts/Geist[wght].ttf").as_slice();
+    // The mark in K-grave and the base in z-hook sit just below a half pixel.
+    for (font, text, weight, gap) in [(instrument, "אa\u{200f}\u{200c}K\u{300}", 600, -1),
+        (instrument, "אt\u{200b}\u{200d}z\u{309}", 400, -4), (instrument, "אt\u{2060}\u{200e}z\u{309}", 400, 2),
+        // Instrument lacks Ẽ and ǵ. Geist has ỷ even though plain shaping leaves it split.
+        (instrument, "אa\u{200b}\u{200d}E\u{303}", 600, 2), (instrument, "אf\u{2060}\u{200e}g\u{301}", 600, 2),
+        (geist, "אa\u{200b}\u{200d}y\u{309}", 600, 2)] {
+        let face = Face::new(font, 0, 400).unwrap();
+        let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"input","bind":"s","style":{
+            "width":128,"height":24,"fontWeight":weight,"fontWidth":83,"fontSize":11,"letterSpacing":gap,"lineHeight":12}}]}).to_string();
+        let data = serde_json::json!({"s":text}).to_string();
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 128., 32., 1.).unwrap();
+        let mut bytes = vec![0; 64 * 1024];
+        let guest = layout(&frame.screen, 128., 32., &mut SingleFace(&face), &mut Scratch::new(&mut bytes)).unwrap().nodes[1];
+        let expected = frame.layout.nodes[1];
+        assert_eq!(guest.text_origin, expected.text_origin);
+        let ink = |g: &inuit_text::Placed| (g.glyph, g.x, g.baseline);
+        assert!(guest.text.unwrap().glyphs.iter().map(ink).eq(expected.text.unwrap().glyphs.iter()
+            .filter(|g| g.glyph != face.glyph(' ')).map(ink)), "{text:?}");
+        let styled = Face::with_axes(font, 0, weight, frame.screen.nodes[1].style.axes).unwrap();
+        let runs = inuit_text::shape(&styled, &[], text, 11.);
+        for stop in inuit_text::shaping::stops_spaced(text, &runs, gap as f32) {
+            assert_eq!(inuit_layout::field_position(text, guest.cells(), 12., stop.byte).0, stop.x);
+        }
+    }
+}
+
+#[test]
 fn marked_field_midpoint_breaks_ties_by_source_byte() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let face = Face::new(font, 0, 400).unwrap();

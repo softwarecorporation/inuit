@@ -96,8 +96,9 @@ can compose it. Zero-width marks in the same face travel with the base
 through reordering and clipping. A missing or spacing mark still needs the
 full cluster layout. For Latin capitals the guest can apply a `ccmp` class
 rule that substitutes a single mark based on preceding glyphs in that cluster.
-If a base and a preceding mark both supply an anchor, the later positioning
-lookup wins. The guest reads variable anchor offsets for both the base and
+Within one positioning lookup, the first matching subtable wins. A later
+lookup can replace an earlier anchor, even for the same base and mark.
+The guest reads variable anchor offsets for both the base and
 mark. Focus replay measures
 spaces using the same font coordinates as the label, so a condensed space
 does not extend the underline into its neighbour. It keeps those coordinates
@@ -175,10 +176,16 @@ After a control, the final ASCII letter can carry a Hebrew point or a
 diacritic that canonically composes with at least one ASCII letter.
 The letter and mark need not compose: a grave accent can attach to `q`.
 With adjacent controls, only the final letter immediately after the pair
-can carry a mark. A canonical pair must compose into one glyph or split
-back into exactly the original base and zero-advance mark. Static fonts
-also support uncomposed attachments unless the base can join a preceding
-letter across the controls, as in FreeSerif's `fj` ligature.
+can carry a mark. A mapped composition must stay intact or split back
+into exactly the original base and zero-advance mark. In a variable font,
+the field can use an intact composition outside the plain repertoire
+(Geist's `ỷ`) or attach the mark when the composition is missing
+(Instrument Sans's `E` plus tilde). Both keep one source cell. Uncomposed
+attachments cannot join a preceding letter across the controls, as in
+FreeSerif's `fj` ligature. Variable fonts need a Latin combining mark and
+a fixed set of substitution and positioning lookups. The guest rounds
+the difference between varied anchors once. It paints the mark from the
+pen after the base, but uses the whole cluster advance for caret stops.
 The last letter may itself be precomposed in Latin-1 or Extended-A if a
 static font splits it into its exact ASCII base and zero-advance mark and
 the base cannot join across the controls. Both glyphs share one source
@@ -186,8 +193,8 @@ cell. In a variable font the guest accepts a final Latin letter only as
 one mapped glyph, without GSUB feature variations, Latin `ccmp` coverage
 on that glyph or a ligature across the controls.
 The field must have no adjacent letters that the plain cache might join.
-Fields share the plain shaper's Latin pair table. If the font has a composed glyph
-the plain shaper cannot reproduce, or a coverage-based `ccmp` rule
+Other fields share the plain shaper's Latin pair table. If the font has a
+composed glyph the plain shaper cannot reproduce, or a coverage-based `ccmp` rule
 replaces the base, the field keeps its old source order. The same
 applies if `liga` can absorb that letter across a transparent control.
 

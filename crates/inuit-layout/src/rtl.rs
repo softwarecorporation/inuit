@@ -137,7 +137,8 @@ fn trailing_field_marks_require_an_ascii_base_and_a_known_accent() {
     }
     let attached = "אa\u{200d}\u{200b}q\u{300}";
     let regular = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
-    assert!(field_run(attached, Some(&face)) == FieldRun::Unsupported);
+    assert!(field_run(attached, Some(&face)) == FieldRun::Controls);
+    assert!(field_run("אa\u{200d}\u{200b}q\u{5b0}", Some(&face)) == FieldRun::Unsupported);
     assert!(field_run(attached, Some(&regular)) == FieldRun::Controls);
     assert!(field_run(attached, None) == FieldRun::Controls);
     assert!(field_run("אf\u{200d}\u{200b}i\u{301}", Some(&face)) == FieldRun::Unsupported);
@@ -253,8 +254,19 @@ fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
         .map(|b| space * if b == b'\t' { 4. } else { 1. } + node.style.letter_spacing).sum::<f32>()
 }
 
-pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], space: f32,
-    mut joined: impl FnMut(usize) -> Option<(usize, u16)>, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+pub(super) fn terminal_composition(face: &Face<'_>, text: &str) -> Option<(usize, u16)> {
+    let mut tail = text.char_indices().rev();
+    let (_, mark @ '\u{300}'..='\u{36f}') = tail.next()? else { return None };
+    let (at, base) = tail.next()?;
+    if !face.is_variable() || !invisible(tail.next()?.1) || !invisible(tail.next()?.1) { return None; }
+    let pair = inuit_text::canonical_latin_pair(base, mark)?;
+    if inuit_text::latin_pair(base, mark).is_some() { return None; }
+    let glyph = face.glyph(pair);
+    (glyph != 0).then_some((at, glyph))
+}
+
+pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], face: &Face<'_>,
+    mut joined: impl FnMut(usize) -> Option<(usize, u16)>, composition: Option<(usize, u16)>, scratch: &mut Scratch<'a>) -> Result<(), Full> {
     let text = node.text.as_bytes();
     let base = u8::from(inuit_text::starts_right(node.text));
     // Reverse nested level-2 runs first so the enclosing RTL reversal
@@ -268,7 +280,9 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
     }
 
     let mut ink = ScratchVec::with_capacity(scratch, laid.glyphs.len())?;
-    let mut x = if base == 1 { rtl_origin(node, space) } else { 0. };
+    let px = node.style.font_size;
+    let mut x = if base == 1 { rtl_origin(node, face.advance(face.glyph(' ')) * px) } else { 0. };
+    let mut visual = x;
     // Divide a ligature or a control plus ZWJ at its visual origin. Adding
     // rounded shares separately can move a midpoint click across a stop.
     for cluster in cells.chunk_by_mut(|a, b| a.glyph_end == b.glyph_end && a.span == b.span
@@ -276,19 +290,31 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
         let c = cluster[0];
         let count = cluster.len();
         let width = c.right;
+        let mut next = visual + width;
         if c.span < c.glyph_end {
             let source = &laid.glyphs[c.span..c.glyph_end];
-            let mut pen = x;
+            let mut pen = visual;
             if c.level == 1 && c.end < text.len() { pen += node.style.letter_spacing; }
-            for mut glyph in source.iter().copied() {
+            for (i, mut glyph) in source.iter().copied().enumerate() {
                 // The substitution can span more than one source grapheme.
                 if count > 1 && let Some((_, id)) = joined(c.start) {
                     glyph.glyph = id;
+                } else if let Some((at, id)) = composition && at == c.start {
+                    glyph.glyph = id;
                 }
-                glyph.x = pen + (glyph.x - source[0].x);
+                if i == 1 && source.len() == 2 && c.end == text.len() && text[c.start].is_ascii_alphabetic()
+                    && face.is_variable() && node.text[..c.start].chars().rev().take_while(|&ch| invisible(ch)).count() == 2 {
+                    glyph.x = face.field_mark_x(source[0].glyph, glyph.glyph, pen, px);
+                    // The missing mark advances ink separately, but insertion
+                    // stops use the sum of both advances as one cluster.
+                    if glyph.glyph == 0 { next = glyph.x + face.advance(0) * px; }
+                } else {
+                    glyph.x = pen + (glyph.x - source[0].x);
+                }
                 ink.push(scratch, glyph)?;
             }
         }
+        visual = next;
         let mut left = x;
         for (i, cell) in cluster.iter_mut().enumerate() {
             cell.span = 0;
@@ -302,8 +328,8 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
     // Host ink aligns to the nonnegative line width. Insertion stops
     // keep the signed pen even when negative tracking reverses the line.
     if base == 1 {
-        laid.width = x.max(0.);
-        if x < 0. { for g in ink.as_mut_slice() { g.x -= x; } }
+        laid.width = visual.max(0.);
+        if visual < 0. { for g in ink.as_mut_slice() { g.x -= visual; } }
     }
     laid.glyphs = ink.into_slice();
     Ok(())
