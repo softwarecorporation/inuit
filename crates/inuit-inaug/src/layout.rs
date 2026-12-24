@@ -161,6 +161,8 @@ unsafe extern "C" {
     fn grid_flow(count: usize, span: isize, columns: isize, rows: isize, out: *mut isize) -> usize;
     #[link_name = "inuit-layout-grid-rows"]
     fn grid_rows(areas: *mut grid_cells::Area, count: usize, left: isize) -> usize;
+    #[link_name = "inuit-layout-grid-sparse"]
+    fn grid_sparse(areas: *mut grid_cells::Area, count: usize, left: isize, top: isize, right: isize, rows: isize) -> isize;
     #[link_name = "inuit-layout-grid-contribution"]
     safe fn grid_contribution(size: usize, gaps: usize, gap: usize, used: usize, fractions: usize, autos: usize) -> usize;
     #[link_name = "inuit-layout-grid-space"]
@@ -206,6 +208,20 @@ pub mod grid_cells {
 
     #[cfg(not(inauguration_layout))]
     pub fn place_rows(_: &mut [Area], _: i32) -> Option<bool> {
+        None
+    }
+
+    #[cfg(inauguration_layout)]
+    pub fn place_sparse(areas: &mut [Area], left: i32, top: i32, right: i32, rows: i32) -> Option<i32> {
+        super::layout()?;
+        // SAFETY: the helper only writes starts of records inside this exclusive slice.
+        let bottom = unsafe { super::grid_sparse(areas.as_mut_ptr(), areas.len(), left as isize,
+            top as isize, right as isize, rows as isize) };
+        (bottom != -2).then_some(bottom as i32)
+    }
+
+    #[cfg(not(inauguration_layout))]
+    pub fn place_sparse(_: &mut [Area], _: i32, _: i32, _: i32, _: i32) -> Option<i32> {
         None
     }
 }

@@ -1759,7 +1759,15 @@ ranges share a row and that cells needing a column have at most two distinct
 widths greater than one. Otherwise it leaves the table untouched for the Rust
 sweep. On a match it merges blocked starts in 64-column windows and keeps a
 cursor for each wider span. Single-column cells consume openings in order.
-A wider placement in that window invalidates it. Rust places automatic rows.
+A wider placement in that window invalidates it.
+
+For grids of at least 64 cells with reservations, `inuit-layout-grid-sparse`
+can place the remaining automatic cells without scanning every child per
+opening. Reservations must be ordered by starting row in either direction,
+the grid must fit in 64 columns and each remaining cell must be one row tall
+with an automatic column. A word holds the blocked columns until a reservation
+starts or ends. Only a failed search from the left edge can skip all rows up
+to that change. Rust handles other shapes and smaller grids.
 
 For each child, `inuit-layout-grid-contribution` subtracts the gaps and
 the space already occupied in its span. Fractional tracks claim the remainder
@@ -1791,6 +1799,7 @@ Rust and the guest repeats the [same cases](../../crates/inuit-layout/tests/comm
 | `inuit-layout-grid-lines` | two signed lines (`i32::MIN` for automatic) and their spans | First line and number of tracks. |
 | `inuit-layout-grid-flow` | cell count, common span, explicit column and row counts | Cells per row and final column and row counts, or zero without writing on overflow. |
 | `inuit-layout-grid-rows` | mutable area table, cell count, leftmost column | Writes only automatic column starts on definite rows. Returns 1 on success, 2 for Rust fallback without writing, or 0 for invalid spans, a reserved left edge or overflow. Only placement overflow can follow partial writes. |
+| `inuit-layout-grid-sparse` | mutable area table, count, left, top, right, explicit rows | Writes automatic starts and returns the bottom line, −2 for fallback without writes or −1 for invalid bounds or overflow. |
 | `inuit-layout-grid-contribution` | child size, gap count and length, occupied length, fraction flag and auto count | Total length for fractions or increase per auto track. |
 | `inuit-layout-grid-space` | rigid and automatic lengths, fraction weight and unit, auto count, fixed size, limit, inner minimum and wrap | Spare length, optional shrink ratio and extra per auto track. Absent lengths use `2^32`. |
 | `inuit-layout-clipped` | a clip, which may be absent, and the rectangle of a node | The part of the clip inside the rectangle, or an empty one at the corner of the clip. |

@@ -1,7 +1,7 @@
 //! Grid lines are zero based here. Line zero is the explicit grid's start,
 //! even when a negative placement creates implicit tracks before it.
 use super::*;
-use inuit_inaug::grid_cells::{Area, Lines, place_rows};
+use inuit_inaug::grid_cells::{Area, Lines, place_rows, place_sparse};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Template<'a> {
@@ -243,6 +243,16 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
             a.col.end()
         });
         occupied_ahead |= a.row.start != AUTO || a.row.span > 1 || a.col.start != AUTO;
+    }
+    // Below 64 cells the mask's preflight costs as much as the short scans.
+    if occupied_ahead && areas.len() >= 64 && areas.iter().any(|a| a.row.start == AUTO)
+        && let Some(bottom) = place_sparse(areas, left, top, right, rows)
+    {
+        if bottom < 0 { return Err(too_many); }
+        return Ok(Area {
+            col: Lines { start: left, span: right - left },
+            row: Lines { start: top, span: bottom.checked_sub(top).ok_or(too_many)? },
+        });
     }
     let (mut x, mut y) = (left, top);
     let mut bottom = rows;
@@ -608,6 +618,40 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 #[cfg(test)]
 #[path = "../tests/common/grid_space.rs"]
 mod space_cases;
+
+#[test]
+fn sparse_grid_reuses_tall_reservations_until_they_end() {
+    let cell = |x, y, height| Area {
+        col: Lines { start: x, span: 1 }, row: Lines { start: y, span: height },
+    };
+    let mut areas = [cell(AUTO, AUTO, 1); 66];
+    areas[7] = cell(1, 2, 14);
+    areas[41] = cell(-1, -2, 18);
+    let bounds = place_general(&mut areas, 3, 0).unwrap();
+    assert_eq!((bounds.col.start, bounds.col.span), (-1, 4));
+    assert_eq!((bounds.row.start, bounds.row.span), (-2, 24));
+    let mut placed = areas.iter().filter(|a| a.row.span == 1);
+    for row in -2..22 {
+        for col in -1..3 {
+            if row < 16 && (col == -1 || (col == 1 && row >= 2)) { continue; }
+            assert!(placed.next() == Some(&cell(col, row, 1)));
+        }
+    }
+    assert!(placed.next().is_none());
+}
+
+#[test]
+fn sparse_search_declines_unsupported_cells_before_writing() {
+    let cell = |x, y, height| Area {
+        col: Lines { start: x, span: 1 }, row: Lines { start: y, span: height },
+    };
+    for last in [cell(AUTO, AUTO, 2), cell(0, AUTO, 1), cell(1, 0, 1)] {
+        let mut areas = [cell(AUTO, AUTO, 1), cell(1, 0, 1), cell(0, 1, 1), last];
+        let original = areas;
+        assert_eq!(place_sparse(&mut areas, 0, 0, 2, 1), None);
+        assert!(areas == original);
+    }
+}
 
 #[test]
 fn row_search_matches_rust_when_wider_cells_fill_cached_openings() {

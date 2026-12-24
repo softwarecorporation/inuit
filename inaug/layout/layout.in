@@ -547,6 +547,109 @@ fn inuit-layout-grid-rows(areas: Int, count: Int, left: Int) -> Int {
   return 1;
 }
 
+// Automatic cells one row tall never obstruct a later cursor. Keep only the
+// fixed reservations in a word, valid until the next start or end row.
+// Return -2 before writing for unsupported shapes and -1 for overflow.
+fn inuit-layout-grid-sparse(areas: Int, count: Int, left: Int, top: Int, right: Int, rows: Int) -> Int {
+  let columns = right - left;
+  if columns < 1 || columns > 64 { return -2; }
+  if left == 0 - 2147483648 || top == 0 - 2147483648 || rows < 0 { return -1; }
+  let limit = areas + count * 16;
+  let first = limit;
+  let last = areas;
+  let previous = top;
+  let step = 0;
+  let bottom = rows;
+  let at = areas;
+  while at != limit {
+    let col = grid-line(at);
+    let width = grid-line(at + 4);
+    let row = grid-line(at + 8);
+    let height = grid-line(at + 12);
+    if width < 1 || width > columns || height < 1 { return -1; }
+    if row == 0 - 2147483648 {
+      if col != 0 - 2147483648 || height != 1 { return -2; }
+    } else {
+      if col < left || col + width > right || row < top || row + height > 2147483647 { return -1; }
+      if row + height > bottom { bottom = row + height; }
+      if first == limit { first = at; }
+      else if row != previous {
+        if step == 0 {
+          if row > previous { step = 16; } else { step = -16; }
+        } else if (row - previous) * step < 0 { return -2; }
+      }
+      previous = row;
+      last = at;
+    }
+    at = at + 16;
+  }
+  if first == limit { return -2; }
+  if step == 0 { step = 16; }
+  if step < 0 {
+    let tmp = first;
+    first = last;
+    last = tmp;
+  }
+  let x = 0;
+  let y = top;
+  let change = top;
+  let blocked = 0;
+  let cell = areas;
+  while cell != limit {
+    if load32(cell + 8) == 2147483648 {
+      let span = load32(cell + 4);
+      while true {
+        if y >= 2147483647 { return -1; }
+        if y == change {
+          change = 2147483647;
+          blocked = 0;
+          let p = first;
+          // Reservations are ordered in the scan direction. Retire an
+          // expired prefix and stop at the first future reservation.
+          while true {
+            let row = grid-line(p + 8);
+            if row > y {
+              if row < change { change = row; }
+              break;
+            }
+            let end = row + load32(p + 12);
+            if row != 0 - 2147483648 && end > y {
+              if end < change { change = end; }
+              let lo = grid-line(p) - left;
+              let hi = lo + load32(p + 4);
+              let mask = -1 << lo;
+              if hi < 64 { mask = mask & ((1 << hi) - 1); }
+              blocked = blocked | mask;
+            } else if first == p && p != last {
+              first = p + step;
+            }
+            if p == last { break; }
+            p = p + step;
+          }
+        }
+        let start = x;
+        if blocked != 0 {
+          let pos = x;
+          while x + span <= columns && pos < x + span {
+            if (blocked & (1 << pos)) != 0 { x = pos + 1; }
+            pos = pos + 1;
+          }
+        }
+        if x + span <= columns { break; }
+        // Only a full row search proves that no opening fits until change.
+        if start == 0 { y = change; } else { y = y + 1; }
+        x = 0;
+      }
+      store32(cell, left + x);
+      store32(cell + 8, y);
+      x = x + span;
+      if y + 1 > bottom { bottom = y + 1; }
+    }
+    cell = cell + 16;
+  }
+  return bottom;
+}
+
 // Grid lines are zero based. Negative lines precede the explicit grid.
 // An automatic start stays unresolved until the occupancy pass.
 fn inuit-layout-grid-lines(start: Int, end: Int, start-span: Int, end-span: Int, out: Int) -> Int {

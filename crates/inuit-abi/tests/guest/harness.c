@@ -1250,6 +1250,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
     Word (*grid_flow)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-flow");
     Word (*grid_rows)(int32_t *, Word, int64_t) = load(object, "inuit-layout-grid-rows");
+    int64_t (*grid_sparse)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t) = load(object, "inuit-layout-grid-sparse");
     Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
     Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
     Style *gap_points = load(object, "inuit-style-gap-points");
@@ -1498,6 +1499,23 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             fail("grid row preflight did not decline before writing");
     }
     printf("67 grid row checks matched, including overflow and both preflight exits.\n");
+    // Two reservations fill 32,000 rows. The last column stays occupied for
+    // one more row. Exercise both ends of the mask and a negative origin.
+    int32_t sparse[][4] = {
+        {1, 2, 3, 4}, {61, 1, 31998, 1}, {INT32_MIN, 63, INT32_MIN, 1},
+        {-2, 32, -2, 32000}, {INT32_MIN, 1, INT32_MIN, 1}, {30, 32, -2, 32000}, {5, 6, 7, 8},
+    };
+    int32_t expected_sparse[7][4];
+    memcpy(expected_sparse, sparse, sizeof sparse);
+    if (grid_sparse(sparse[1], 5, -2, -2, 63, 0) != -2 || memcmp(sparse, expected_sparse, sizeof sparse))
+        fail("sparse search changed a grid wider than a word");
+    expected_sparse[2][0] = expected_sparse[4][0] = -2;
+    expected_sparse[2][2] = 31998;
+    expected_sparse[4][2] = 31999;
+    if (grid_sparse(sparse[1], 5, -2, -2, 62, 0) != 32000 || memcmp(sparse, expected_sparse, sizeof sparse))
+        fail("sparse grid misplaced a cell or changed a reservation or guard");
+    int32_t wall[] = {0, 1, 0, INT32_MAX, INT32_MIN, 1, INT32_MIN, 1};
+    if (grid_sparse(wall, 2, 0, 0, 1, 0) != -1 || wall[6] != INT32_MIN) fail("sparse grid row overflow");
     return differed || grid_differed;
 }
 
