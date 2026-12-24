@@ -309,6 +309,44 @@ fn reordered_links_distinguish_key_types_and_retire_removed_actions() {
 }
 
 #[test]
+fn editing_a_link_retires_its_action_unless_it_moved_within_the_row() {
+    use inuit_window::Frames;
+    use std::{cell::RefCell, rc::Rc};
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"row","itemBody":[
+        {"kind":"text","parts":[
+            {"kind":"expr","value":"row.left","link":"x","onClick":"{row.action}"},
+            {"kind":"expr","value":"row.right","link":"x","onClick":"open"}]}]}]}"#;
+    let data = |left, action, right| json!({"rows":[{"id":1,"left":left,"action":action,"right":right}]}).to_string();
+    let one = data("Open", "open", "");
+    let two = data("Save", "save", "Open");
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), one.as_bytes()).unwrap()
+        .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    let original = app.reader_key(0).into_owned();
+    let press = app.accessibility()[0].activate.clone();
+    for (doc, part) in [(&two, 1), (&one, 0)] {
+        press();
+        app.handle().set_data(doc.as_bytes()).unwrap();
+        app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+        assert_eq!(app.reader_key(part), original);
+        assert_eq!(events.take()[0]["event"], "open");
+    }
+    for (name, action) in [("Next", "open"), ("Next", "save"), ("Open", "open")] {
+        let prior = app.reader_key(0).into_owned();
+        (app.accessibility()[0].activate)();
+        press();
+        app.handle().set_data(data(name, action, "").as_bytes()).unwrap();
+        app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+        assert_eq!(app.accessibility()[0].name, name);
+        assert_ne!(app.reader_key(0), prior);
+        assert_ne!(app.reader_key(0), original);
+        assert!(events.borrow().is_empty());
+    }
+}
+
+#[test]
 fn indistinguishable_links_keep_actions_only_on_unchanged_redraws() {
     use inuit_window::Frames;
     use std::{cell::Cell, rc::Rc};

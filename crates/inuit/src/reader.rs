@@ -166,16 +166,29 @@ impl Readers {
                 let keep = eligible && !(changed && matches!(target, Part::RepeatedLink(_)));
                 let at = offset;
                 offset += 1;
-                if let Some(old) = self.last.get_mut(at) {
-                    let prior = &old.identity;
-                    if keep && prior.part == target && prior.template == template && prior.name == name
-                        && prior.event.as_ref() == event && prior.items.len() == scope.len()
+                if let [old, rest @ ..] = &mut self.last[at..] {
+                    let prior = &mut old.identity;
+                    if prior.part == target && prior.template == template && prior.items.len() == scope.len()
                         && prior.items.iter().zip(&scope).all(|(old, &(position, key))| match old {
                             Item::Key(field, value) => key == Some((*field, value)),
                             Item::Position(i) => key.is_none() && *i == position,
                         }) {
-                        old.index = index;
-                        return;
+                        let same_event = prior.event.as_ref() == event;
+                        if keep && same_event && prior.name == name {
+                            old.index = index;
+                            return;
+                        }
+                        // Links sharing a key can trade places within a node.
+                        // Only retire in place if neither side can still move.
+                        if !matches!(target, Part::Link(_)) || (node.inline.len() == 1
+                            && rest.first().is_none_or(|next| next.index != old.index)) {
+                            old.index = index;
+                            prior.name = name;
+                            if !same_event { prior.event = event.into(); }
+                            self.next += 1;
+                            old.id = self.next;
+                            return;
+                        }
                     }
                     // Only the unmatched suffix can still lend an action.
                     previous = Some(Suffix::new(self.last.drain(at..)));
