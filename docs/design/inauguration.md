@@ -457,8 +457,10 @@ at `out` and one at `after`.
 A string with an escape is written to the arena as the Rust writes it. The
 Rust keeps its bytes in a list that starts with a block of four bytes, takes a
 block twice the size when the block is full and copies the bytes written so far
-into it, and the old block stays used. The function does the same at every
-byte, so the arena holds the same bytes when it returns. That holds when the
+into it, and the old block stays used. After an escape the reader waits for
+four ordinary bytes before scanning words again. This avoids testing the
+same escape in overlapping words. It copies four bytes together only when they fit
+in the current block. The arena holds the same bytes even when the
 string turns out to be malformed after some bytes were written, and when the
 arena runs out of room.
 
@@ -486,7 +488,17 @@ address, length and closing position. The timer included UTF-8 validation
 but excluded finding the opening quotes, object parsing and rendering.
 Two-byte strings in isolation slowed from 16.1 to 18.7 ns.
 
-The test compares 1,301,741 cases and finds no difference. Every byte is tried
+Resuming the word scan after escapes cut median Mac thread CPU time for a
+51,202-byte quoted string with 1,024 escaped newlines from 418 to 158 µs
+against `93fab361`. Eight alternating rounds each decoded it 64 times,
+checking the closing offset and length each time and the result bytes after
+each round. A string of 512 escaped newlines took 5.89 instead of 6.67 µs.
+The ranges for repeated Unicode escapes overlapped. The guest image grew
+by 384 bytes.
+
+The test compares 1,301,761 cases and finds no difference. An escaped string
+fills a 32-byte block exactly, then adds up to four bytes with and without
+room to grow. The check includes the byte after the block. Every byte is tried
 on its own, in a document and inside a string, and after a backslash. Two bytes
 are tried from every lead byte of UTF-8 that matters, and three and four bytes
 at every edge of UTF-8, well formed and not. Every character that `\u` can
@@ -509,7 +521,7 @@ reads a case of this piece in its kind 7: the document, the bytes of the
 arena before the call, the blocks to take first, and what the Rust gave. The
 guest's object includes the arena through `json.in` → `list.in` → `scratch.in`.
 The harness uses those functions to set up the arena. One case in sixteen
-is read, which keeps the file of cases small: 81,359 cases, with no difference
+is read, which keeps the file of cases small: 81,361 cases, with no difference
 in the code, in the place of the string, in the byte the result names, in the
 bytes handed out or in any byte of the arena.
 

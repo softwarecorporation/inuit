@@ -26,11 +26,6 @@ extern c fn memcpy(out: Int, text: Int, len: Int) -> Int;
 // is the size the arena needed, and `after[0]` is the position after the closing
 // quote.
 
-// The byte at `p`, which must lie inside memory the caller lent.
-fn json-byte-at(p: Int) -> Int {
-  return load8(p);
-}
-
 // The value of four hexadecimal digits at `pos` of the `len` bytes at `raw`,
 // or -1 when there are not four bytes there or one of them is not such a digit.
 fn json-hex4(raw: Int, len: Int, pos: Int) -> Int {
@@ -40,7 +35,7 @@ fn json-hex4(raw: Int, len: Int, pos: Int) -> Int {
   let value = 0;
   let at = pos;
   while at < pos + 4 {
-    let byte = json-byte-at(raw + at);
+    let byte = load8(raw + at);
     let digit = 0 - 1;
     if byte >= 48 && byte <= 57 {
       digit = byte - 48;
@@ -84,7 +79,7 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
     after[0] = at;
     return 1;
   }
-  if json-byte-at(source + at) != 34 {
+  if load8(source + at) != 34 {
     after[0] = at;
     return 1;
   }
@@ -95,23 +90,29 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
   let pos = start;
   let escaped = 0;
   let closed = 0;
-  // A control byte borrows on subtraction of 32. XOR makes a quote or
-  // backslash zero so it borrows on subtraction of one. Ignore high bytes:
-  // UTF-8 validation still sees them. Resolve the first flagged word below.
-  while len - pos >= 4 {
-    let word = load32(source + pos);
-    let quote = word ^ 0x22222222;
-    let slash = word ^ 0x5c5c5c5c;
-    let flags = (word - 0x20202020) | (quote - 0x01010101) | (slash - 0x01010101);
-    if (flags & (-1 ^ word) & 0x80808080) != 0 { break; }
-    pos = pos + 4;
-  }
+  let next = start;
   while closed == 0 {
+    // Resolve a flagged word one byte at a time instead of testing it again
+    // at each byte. After an escape, wait for four ordinary bytes.
+    if pos >= next {
+      // A control byte borrows on subtraction of 32. XOR makes a quote or
+      // backslash zero so it borrows on subtraction of one. UTF-8 validation
+      // still sees high bytes.
+      while len - pos >= 4 {
+        let word = load32(source + pos);
+        let quote = word ^ 0x22222222;
+        let slash = word ^ 0x5c5c5c5c;
+        let flags = (word - 0x20202020) | (quote - 0x01010101) | (slash - 0x01010101);
+        if (flags & (-1 ^ word) & 0x80808080) != 0 { break; }
+        pos = pos + 4;
+      }
+      next = pos + 4;
+    }
     if pos >= len {
       after[0] = pos;
       return 1;
     }
-    let byte = json-byte-at(source + pos);
+    let byte = load8(source + pos);
     if byte == 34 {
       closed = 1;
     } else if byte == 92 {
@@ -121,6 +122,7 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
         return 1;
       }
       pos = pos + 2;
+      next = pos + 4;
     } else if byte < 32 {
       // A control byte may not be in a string as it is.
       after[0] = pos;
@@ -154,8 +156,23 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
   let room = 4;
   let count = 0;
   pos = 0;
+  next = 4;
   while pos < raw-len {
-    let byte = json-byte-at(raw + pos);
+    // Copy whole words only within the current block. Growth and errors
+    // must leave exactly the same arena bytes as byte-at-a-time decoding.
+    if pos >= next {
+      while raw-len - pos >= 4 && room - count >= 4 {
+        let word = load32(raw + pos);
+        let slash = word ^ 0x5c5c5c5c;
+        if ((slash - 0x01010101) & (-1 ^ slash) & 0x80808080) != 0 { break; }
+        store32(block + count, word);
+        count = count + 4;
+        pos = pos + 4;
+      }
+      next = pos + 4;
+      if pos == raw-len { break; }
+    }
+    let byte = load8(raw + pos);
     if byte != 92 {
       if count == room {
         block = json-grow(arena, block, count, out);
@@ -168,8 +185,9 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
       count = count + 1;
       pos = pos + 1;
     } else {
-      let escaped = json-byte-at(raw + pos + 1);
+      let escaped = load8(raw + pos + 1);
       pos = pos + 2;
+      next = pos + 4;
       // Seven escapes stand for one byte each.
       let plain = 0 - 1;
       if escaped == 34 || escaped == 92 || escaped == 47 {
@@ -211,7 +229,7 @@ fn inuit-json-string(source: Int, len: Int, at: Int, arena: Int, after: Int, out
         if point >= 0xd800 && point < 0xdc00 {
           // A high surrogate is half of a character and must be followed by
           // a low one.
-          if pos + 2 > raw-len || json-byte-at(raw + pos) != 92 || json-byte-at(raw + pos + 1) != 117 {
+          if pos + 2 > raw-len || load8(raw + pos) != 92 || load8(raw + pos + 1) != 117 {
             after[0] = start + pos;
             return 2;
           }

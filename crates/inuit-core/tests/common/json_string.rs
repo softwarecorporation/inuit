@@ -346,6 +346,16 @@ pub fn for_each(mut visit: impl FnMut(&Case<'_>)) -> usize {
         }
     });
 
+    // The escape forces a copy. Distinct words fill the 32-byte block
+    // (60 bytes including earlier blocks). Keep a full guest sampling
+    // interval at or beyond that point, including failed and successful growth.
+    for tail in ["", "W", "WX", "WXY", "WXYZ"] {
+        let body = format!("\"abc\\n456789abcdef0123456789ABCDEF{tail}\"");
+        for room in [60, 63, 123, 124] {
+            reader.one(body.as_bytes(), Form::Alone, room);
+        }
+    }
+
     inuit_inaug::choose(inuit_inaug::Way::Built);
     reader.cases
 }
