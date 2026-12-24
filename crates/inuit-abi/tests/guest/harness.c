@@ -1267,6 +1267,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     int64_t (*grid_expiry)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t, Word *) = load(object, "inuit-layout-grid-expiry");
     Word (*grid_single)(Word, Word, Word) = load(object, "inuit-layout-grid-single");
     Word (*checkpoints)(uint32_t *, Word, Word, Word, Word) = load(object, "inuit-layout-grid-checkpoints");
+    Word (*grid_advance)(Word, Word, Word) = load(object, "inuit-layout-grid-advance");
     Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
     Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
     Style *gap_points = load(object, "inuit-style-gap-points");
@@ -1560,7 +1561,15 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         memcpy(&bits, &offset, 4);
         if (end != bits || tracks[0] != (uint32_t)MARK || tracks[1 + 2 * slots] != (uint32_t)MARK)
             fail("grid checkpoint tail or guard");
+        Word advanced = grid_advance(bits, gap_bits, n);
+        for (uint32_t i = 0; i < n; ++i) offset += gap;
+        memcpy(&bits, &offset, 4);
+        if (advanced != bits) fail("grid run rounding from checkpoint tail");
     }
+    if (grid_advance(0, 0, 0) != UINT64_C(0x100000000) ||
+        grid_advance(0x7f800000, 0, 1024) != UINT64_C(0x100000000) ||
+        grid_advance(0, 0xbf800000, 1024) != UINT64_C(0x100000000))
+        fail("unsupported grid run accepted");
     printf("9 grid checkpoint fills matched, including guard words and short loans.\n");
     // Two reservations fill 32,000 rows. The last column stays occupied for
     // one more row. Exercise both ends of the mask and a negative origin.

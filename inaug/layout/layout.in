@@ -421,9 +421,19 @@ fn inuit-layout-grid-checkpoints(out: Int, slots: Int, count: Int, size: Int, ga
   if count < 1 || count > 65535 || slots != (count + 63) / 64 { return 0x100000000; }
   let step = f32_from_bits(size) + f32_from_bits(gap);
   if step.to_bits() >= 0x7f800000 { return 0x100000000; }
-  let bits = 0;
+  return grid-steps(out, 0, count, size, 0, step.to_bits());
+}
+
+// A run starts at an existing offset. Its first checkpoint is beyond the
+// last iteration, so it needs no output buffer.
+fn inuit-layout-grid-advance(offset: Int, stride: Int, count: Int) -> Int {
+  if offset >= 0x7f800000 || stride >= 0x7f800000 || count < 1 || count > 0x7fffffff { return 0x100000000; }
+  return grid-steps(0, count, count, 0, offset, stride);
+}
+
+fn grid-steps(out: Int, next: Int, count: Int, size: Int, bits: Int, stride: Int) -> Int {
+  let step = f32_from_bits(stride);
   let i = 0;
-  let next = 0;
   while i < count {
     if i == next {
       store32(out, size);

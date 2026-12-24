@@ -724,6 +724,9 @@ fn run_length(cuts: &[i32], i: usize) -> usize {
 }
 
 fn advance(mut offset: f32, step: f32, count: usize) -> f32 {
+    if count >= 1024 && step != 0. && let Some(end) = inuit_inaug::grid_cells::advance(offset, step, count) {
+        return end;
+    }
     for _ in 0..count {
         let next = offset + step;
         if next == offset { return next; }
@@ -1137,6 +1140,21 @@ fn grid_checkpoints_match_each_rounded_step() {
             assert_eq!(end.to_bits(), offset.to_bits());
             for guard in [tracks[0], tracks[slots + 1]] {
                 assert_eq!((guard.size, guard.weight), (0., -1.));
+            }
+        }
+    }
+}
+
+#[test]
+fn grid_runs_match_each_rounded_step_from_nonzero_offsets() {
+    for count in [1023, 1024, 1025, 65536, 98303] {
+        for start in [0., f32::from_bits(1), 1., f32::from_bits(0x3f800001), 127.75, f32::MAX] {
+            for step in [0., f32::from_bits(1), f32::EPSILON / 2., 1.5 * f32::EPSILON, 0.1, f32::MAX] {
+                let expected = (0..count).fold(start, |x, _| x + step);
+                assert_eq!(advance(start, step, count).to_bits(), expected.to_bits());
+                if inuit_inaug::layout().is_some() {
+                    assert_eq!(inuit_inaug::grid_cells::advance(start, step, count), Some(expected));
+                }
             }
         }
     }

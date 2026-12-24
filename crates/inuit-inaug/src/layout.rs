@@ -174,6 +174,8 @@ unsafe extern "C" {
     safe fn grid_single(current: usize, weight: usize, request: usize) -> usize;
     #[link_name = "inuit-layout-grid-checkpoints"]
     fn grid_checkpoints(out: *mut grid_cells::Track, slots: usize, count: usize, size: usize, gap: usize) -> usize;
+    #[link_name = "inuit-layout-grid-advance"]
+    safe fn grid_advance(offset: usize, step: usize, count: usize) -> usize;
     #[link_name = "inuit-layout-grid-contribution"]
     safe fn grid_contribution(size: usize, gaps: usize, gap: usize, used: usize, fractions: usize, autos: usize) -> usize;
     #[link_name = "inuit-layout-grid-space"]
@@ -211,6 +213,16 @@ pub mod grid_cells {
 
     #[cfg(not(inauguration_layout))]
     pub fn checkpoints(_: &mut [Track], _: usize, _: f32, _: f32) -> Option<f32> { None }
+
+    #[cfg(inauguration_layout)]
+    pub fn advance(offset: f32, step: f32, count: usize) -> Option<f32> {
+        super::layout()?;
+        let bits = super::grid_advance(offset.to_bits() as usize, step.to_bits() as usize, count);
+        u32::try_from(bits).ok().map(f32::from_bits)
+    }
+
+    #[cfg(not(inauguration_layout))]
+    pub fn advance(_: f32, _: f32, _: usize) -> Option<f32> { None }
 
     #[repr(C)]
     #[derive(Clone, Copy, Default, PartialEq)]
