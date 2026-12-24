@@ -156,12 +156,11 @@ its new library cannot be put in the folder of the build, since an older
 library must not be linked in its place. The message names it and gives the
 reason.
 
-A file is left out too when the object that the compiler wrote for a target of
-ELF does not define, as a global symbol, a function that the binding of the
-file declares. The build reads the table of symbols of the object itself, with
-no tool of the system, and refuses a library in which a program could call
-nothing. So it is for `x86_64-unknown-linux-gnu` with the compiler at
-`60f62d6d`: that compiler writes an object whose only global symbol is `main`.
+A file is left out too when a function its binding declares is missing from
+the ELF object's global symbols or the Apple Silicon compiler's `__.SYMDEF SORTED`
+archive index. The build reads both formats without an external tool. Other
+archive formats still rely on the linker. For `x86_64-unknown-linux-gnu`, the
+compiler at `60f62d6d` writes an object whose only global symbol is `main`.
 With that revision the default build reports the missing function and falls
 back to Rust. With `f65ca486`, Linux links 22 sources in 15 libraries. The
 required build rejects either a missing compiler or a partial set of libraries.

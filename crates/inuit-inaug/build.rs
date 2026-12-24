@@ -16,8 +16,8 @@
 //! `INUIT_INAUGURATION` is `off`, when the compiler is not found, when it has
 //! no static library for the target, and when it is not of the generation the
 //! files need. A file is left out on its own when the compiler cannot build it,
-//! or when the object it wrote for a target of ELF defines none of the
-//! functions that the binding of the file declares, as a compiler for
+//! or when the ELF object or Apple archive lacks a function that the
+//! binding of the file declares, as a compiler for
 //! `x86_64-unknown-linux-gnu` once did. The build says which way it built, and
 //! writes the same to `inauguration.json` in the folder of the build. What
 //! the compiler says of a build it writes as JSON, which this script reads
@@ -446,27 +446,46 @@ fn declared(root: &Path, files: &[String]) -> Vec<String> {
     names
 }
 
-/// Checks that the object the compiler wrote for a target of ELF defines, as a
-/// global symbol, every function in `wanted`. A program can then call each of
-/// them through the binding. For `x86_64-unknown-linux-gnu` the compiler at
-/// `60f62d6d` wrote an object whose only global symbol is `main`: a program
-/// that linked its library could call none of its functions. Gives the first
-/// one that is missing. An archive, which is what the compiler writes for a
-/// target of Apple, is not read here.
+/// Check the symbols available to the linker before enabling the binding.
 fn exports(library: &Path, wanted: &[String]) -> Result<(), String> {
     let object = fs::read(library).map_err(|error| format!("its library could not be read: {error}"))?;
-    if wanted.is_empty() || object.starts_with(b"!<arch>\n") {
+    if wanted.is_empty() {
         return Ok(());
     }
-    let Some(symbols) = elf::symbols(&object) else {
+    let symbols = if object.starts_with(b"!<arch>\n__.SYMDEF SORTED") {
+        apple_symbols(&object).ok_or("the Apple archive has an invalid symbol index")?
+    } else if let Some(symbols) = elf::symbols(&object) {
+        symbols
+    } else {
         return Ok(());
     };
     match wanted.iter().find(|name| !symbols.contains(name)) {
-        Some(name) => Err(format!(
-            "the compiler wrote an object that does not define {name} as a global symbol, so a program could call none of its functions"
-        )),
+        Some(name) => Err(format!("the compiler's library does not define {name} as a global symbol")),
         None => Ok(()),
     }
+}
+
+/// The Apple Silicon compiler writes a 32-bit little-endian ranlib index
+/// as the first member. Only indexed names count, not strings in main.o.
+fn apple_symbols(archive: &[u8]) -> Option<Vec<String>> {
+    // The 8-byte archive signature precedes a 60-byte member header.
+    if archive.get(66..68)? != b"`\n" { return None; }
+    let size: usize = std::str::from_utf8(archive.get(56..66)?).ok()?.trim().parse().ok()?;
+    let index = archive.get(68..)?.get(..size)?;
+    let word = |bytes: &[u8]| Some(u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize);
+    let (entries, strings) = index.get(4..)?.split_at_checked(word(index)?)?;
+    let names = strings.get(4..)?.get(..word(strings)?)?;
+    let (entries, tail) = entries.as_chunks::<8>();
+    if !tail.is_empty() { return None; }
+    let mut symbols = Vec::new();
+    for entry in entries {
+        let name = names.get(word(entry)?..)?;
+        let end = name.iter().position(|&byte| byte == 0)?;
+        if let Some(symbol) = name[..end].strip_prefix(b"_") {
+            symbols.push(String::from_utf8_lossy(symbol).into_owned());
+        }
+    }
+    Some(symbols)
 }
 
 /// Compiles a file of Inauguration into a static library for a target, with
@@ -683,11 +702,34 @@ mod tests {
         // A function defined in another object is not exported by this one.
         let path = library(&object(&["inuit-paint-distance"], &[], &["inuit-paint-coverage"]), "elsewhere");
         assert!(exports(&path, &wanted).is_err());
-        // Nothing is asked of a library whose binding declares nothing, nor of an archive.
+        // Unknown formats and bindings without declarations are left alone.
         let path = library(b"!<arch>\nnot read", "archive");
         exports(&path, &wanted).unwrap();
         let path = library(&object(&["main"], &[], &[]), "nothing-wanted");
         exports(&path, &[]).unwrap();
+    }
+
+    #[test]
+    fn apple_archive_requires_the_declared_name_in_its_index() {
+        let mut bytes = b"!<arch>\n__.SYMDEF SORTED".to_vec();
+        bytes.resize(56, b' ');
+        bytes.extend_from_slice(b"32        `\n");
+        // One ranlib entry: name at 0, object at 100. Both names are in
+        // the string table but only the first is available to the linker.
+        for word in [8u32, 0, 100, 16] { bytes.extend(word.to_le_bytes()); }
+        bytes.extend_from_slice(b"_first\0_second\0\0");
+        let path = library(&bytes, "apple");
+        exports(&path, &["first".into()]).unwrap();
+        assert!(exports(&path, &["first".into(), "second".into()]).unwrap_err().contains("second"));
+        let short = library(&bytes[..99], "short-apple");
+        assert!(exports(&short, &["first".into()]).is_err());
+        for end in 0..bytes.len() { assert!(apple_symbols(&bytes[..end]).is_none()); }
+        // The string table cannot borrow bytes from the next member.
+        bytes[56..58].copy_from_slice(b"16");
+        assert!(apple_symbols(&bytes).is_none());
+        bytes[56..58].copy_from_slice(b"8 ");
+        bytes[68..76].fill(0);
+        assert!(exports(&library(&bytes, "empty-apple"), &["first".into()]).is_err());
     }
 
     /// The reasons for the files that were passed over are said beside their files.
