@@ -131,7 +131,10 @@ still send synthetic release/press pairs indistinguishable from separate taps.
 
 Wayland binds the first `wl_seat` up to version 5. If it disappears, the
 client cancels the press and repeat, releases held modifiers and binds the
-next advertised seat, even if the first sent no leave event. The
+next advertised seat, even if the first sent no leave event. A keymap still
+in flight for a retired keyboard consumes its own file descriptor so the
+replacement keyboard reads its own layout. The client keeps no retired
+keyboard IDs, even on versions 1 and 2 without `wl_keyboard.release`. The
 [socket test](../../crates/inuit-window/src/linux/wayland/desktop/tests.rs)
 checks that the replacement inherits neither Shift nor an unfinished click.
 

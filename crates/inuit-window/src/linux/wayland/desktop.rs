@@ -409,21 +409,21 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                 } else if caps & 2 == 0 && keyboard != 0 {
                     if version >= 3 {
                         c.send(keyboard, 0, &[])?; // wl_keyboard.release
+                    }
+                    if removed || version >= 3 {
                         keyboard = 0;
+                        layout = None;
                     }
                     repeat = repeat::Repeat::default();
                     held.leave(&mut host.input);
                     keys = Keyboard::default();
-                    if removed || keyboard == 0 {
-                        layout = None;
-                    }
                     compose.reset();
                 }
                 if removed {
                     if version >= 5 {
                         c.send(seat, 3, &[])?; // wl_seat.release
                     }
-                    (mouse, keyboard) = (0, 0);
+                    mouse = 0;
                     c.seats.pop_front();
                     seat = c.bind_seat()?;
                 }
@@ -473,6 +473,12 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                     repeat.cancel();
                     compose.reset();
                 }
+            }
+            // Of the interfaces we bind, only wl_keyboard.keymap has opcode
+            // zero and two words (format, size). Drain its file even after
+            // unplug: v1/v2 keyboards have no release or matching delete_id.
+            (_, 0) if e.words.len() == 2 => {
+                c.files.pop_front().ok_or_else(malformed)?;
             }
             (id, 0) => pace.done(id),
             _ => {}

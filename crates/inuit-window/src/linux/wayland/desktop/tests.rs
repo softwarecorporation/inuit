@@ -92,22 +92,27 @@ fn session_with_files(seats: VecDeque<(u32, u32)>, files: VecDeque<File>) -> io:
     Ok(Session { peer, client, rx, wm, seat, surface, top, xdg, fractional })
 }
 
-#[test]
-fn release_before_frame_callback_discards_overdue_repeat() -> io::Result<()> {
-    let map = b"xkb_keymap { xkb_keycodes { <AD01> = 24; <AD02> = 25; };
-        xkb_types { type \"ONE_LEVEL\" { modifiers = None; }; }; xkb_compatibility { };
-        xkb_symbols { key <AD01> { [ q ], repeat=yes }; key <AD02> { [ w ], repeat=yes }; }; };\0";
+const MAP: &[u8] = b"xkb_keymap { xkb_keycodes { <AD01> = 24; <AD02> = 25; };
+    xkb_types { type \"ONE_LEVEL\" { modifiers = None; }; }; xkb_compatibility { };
+    xkb_symbols { key <AD01> { [ q ], repeat=yes }; key <AD02> { [ w ], repeat=yes }; }; };\0";
+
+fn map_file(map: &[u8]) -> io::Result<File> {
     // SAFETY: the name is terminated and the new descriptor belongs to this test.
     let fd = unsafe { libc::memfd_create(c"keymap".as_ptr(), libc::MFD_CLOEXEC) };
     if fd < 0 { return Err(io::Error::last_os_error()); }
     let file = unsafe { File::from_raw_fd(fd) };
     file.write_all_at(map, 0)?;
+    Ok(file)
+}
+
+#[test]
+fn release_before_frame_callback_discards_overdue_repeat() -> io::Result<()> {
     let Session { mut peer, client, rx, seat, surface, top, xdg, .. } =
-        session_with_files([(4, 5)].into(), [file].into())?;
+        session_with_files([(4, 5)].into(), [map_file(MAP)?].into())?;
     peer.write_all(&message(seat, 0, &[3]))?;
     let mouse = Event::read(&mut peer)?.arg(0)?;
     let keyboard = Event::read(&mut peer)?.arg(0)?;
-    peer.write_all(&message(keyboard, 0, &[1, map.len() as u32]))?;
+    peer.write_all(&message(keyboard, 0, &[1, MAP.len() as u32]))?;
     peer.write_all(&message(keyboard, 5, &[10, 0]))?;
     peer.write_all(&message(keyboard, 1, &[1, surface, 0]))?;
     peer.write_all(&message(keyboard, 3, &[2, 3, 16, 1]))?;
@@ -147,6 +152,77 @@ fn release_before_frame_callback_discards_overdue_repeat() -> io::Result<()> {
 }
 
 #[test]
+fn unplug_discards_in_flight_keymap_and_overdue_repeat() -> io::Result<()> {
+    let fresh = std::str::from_utf8(MAP).unwrap().replace("[ q ]", "[ z ]");
+    let files = [map_file(MAP)?, map_file(MAP)?, map_file(fresh.as_bytes())?];
+    let Session { mut peer, client, rx, seat, surface, top, xdg, .. } =
+        session_with_files([(4, 5)].into(), files.into())?;
+    peer.write_all(&message(seat, 0, &[2]))?;
+    let old = Event::read(&mut peer)?.arg(0)?;
+    peer.write_all(&message(old, 0, &[1, MAP.len() as u32]))?;
+    peer.write_all(&message(old, 5, &[10, 0]))?;
+    peer.write_all(&message(old, 1, &[1, surface, 0]))?;
+    peer.write_all(&message(old, 3, &[2, 3, 16, 1]))?;
+    peer.write_all(&message(xdg, 0, &[4]))?;
+    let callback = loop {
+        let e = Event::read(&mut peer)?;
+        if e.id == surface && e.op == 3 { break e.arg(0)?; }
+    };
+    assert_eq!(rx.try_recv().unwrap(), [Input::Text("q".into())]);
+    // The server sent one last map before it received wl_keyboard.release.
+    peer.write_all(&message(seat, 0, &[0]))?;
+    peer.write_all(&message(old, 0, &[1, MAP.len() as u32]))?;
+    peer.write_all(&message(old, 3, &[5, 6, 17, 1]))?;
+    loop {
+        let e = Event::read(&mut peer)?;
+        if e.id == old && e.op == 0 { break; }
+    }
+    peer.write_all(&message(DISPLAY, 1, &[old]))?;
+    peer.write_all(&message(seat, 0, &[2]))?;
+    let new = Event::read(&mut peer)?.arg(0)?;
+    assert_eq!(new, old);
+    peer.write_all(&message(new, 0, &[1, fresh.len() as u32]))?;
+    peer.write_all(&message(new, 1, &[7, surface, 0]))?;
+    peer.write_all(&message(new, 3, &[8, 9, 16, 1]))?;
+    peer.write_all(&message(callback, 0, &[10]))?;
+    peer.write_all(&message(top, 1, &[]))?;
+    client.join().unwrap()?;
+    assert_eq!(rx.try_recv().unwrap(), [Input::Text("z".into())]);
+    Ok(())
+}
+
+#[test]
+fn legacy_keymap_can_arrive_after_several_seat_changes() -> io::Result<()> {
+    let fresh = std::str::from_utf8(MAP).unwrap().replace("[ q ]", "[ z ]");
+    let files = [map_file(MAP)?, map_file(fresh.as_bytes())?];
+    let Session { mut peer, client, rx, mut seat, surface, top, xdg, .. } =
+        session_with_files([(4, 1), (7, 2), (8, 5)].into(), files.into())?;
+    peer.write_all(&message(seat, 0, &[3]))?;
+    let pointer = Event::read(&mut peer)?.arg(0)?;
+    let old = Event::read(&mut peer)?.arg(0)?;
+    let mut keyboard = old;
+    for name in [4, 7] {
+        peer.write_all(&message(REGISTRY, 1, &[name]))?;
+        let bind = Event::read(&mut peer)?;
+        assert_eq!((bind.id, bind.op), (REGISTRY, 0));
+        seat = *bind.words.last().unwrap();
+        peer.write_all(&message(seat, 0, &[2]))?;
+        keyboard = Event::read(&mut peer)?.arg(0)?;
+    }
+    // A late pointer enter also has opcode zero but owns no descriptor.
+    peer.write_all(&message(pointer, 0, &[1, surface, 256, 512]))?;
+    peer.write_all(&message(old, 0, &[1, MAP.len() as u32]))?;
+    peer.write_all(&message(keyboard, 0, &[1, fresh.len() as u32]))?;
+    peer.write_all(&message(keyboard, 1, &[2, surface, 0]))?;
+    peer.write_all(&message(keyboard, 3, &[3, 4, 16, 1]))?;
+    peer.write_all(&message(xdg, 0, &[5]))?;
+    peer.write_all(&message(top, 1, &[]))?;
+    client.join().unwrap()?;
+    assert_eq!(rx.try_recv().unwrap(), [Input::Text("z".into())]);
+    Ok(())
+}
+
+#[test]
 fn seat_handoff_cancels_press_and_releases_shift_before_new_input() -> io::Result<()> {
     let Session { mut peer, client, rx, wm, seat, surface, top, xdg, .. } = session([(4, 5), (8, 4)].into())?;
     peer.write_all(&message(seat, 0, &[3]))?;
@@ -166,11 +242,14 @@ fn seat_handoff_cancels_press_and_releases_shift_before_new_input() -> io::Resul
     args.push(4);
     peer.write_all(&message(REGISTRY, 0, &args))?;
     peer.write_all(&message(REGISTRY, 1, &[7]))?;
+    peer.write_all(&message(mouse, 2, &[6, 15 * 256, 24 * 256]))?;
     peer.write_all(&message(keyboard, 3, &[6, 7, 30, 1]))?;
     peer.write_all(&message(wm, 0, &[10]))?;
     let pong = Event::read(&mut peer)?;
     assert_eq!((pong.id, pong.op), (wm, 3));
     peer.write_all(&message(REGISTRY, 1, &[4]))?;
+    peer.write_all(&message(mouse, 3, &[7, 8, 272, 0]))?;
+    peer.write_all(&message(keyboard, 3, &[7, 8, 30, 1]))?;
     peer.write_all(&message(wm, 0, &[11]))?;
     let release = Event::read(&mut peer)?;
     assert_eq!((release.id, release.op), (mouse, 1));
@@ -200,7 +279,7 @@ fn seat_handoff_cancels_press_and_releases_shift_before_new_input() -> io::Resul
     client.join().unwrap()?;
     let shift = |pressed| Input::Key(Key::Modifier { modifier: "shift", pressed });
     assert_eq!(rx.try_recv().unwrap(), [
-        shift(true), Input::Hover(Some((12., 20.))), Input::PressDown(12., 20.), Input::Text("A".into()),
+        shift(true), Input::Hover(Some((12., 20.))), Input::PressDown(12., 20.), Input::Drag(15., 24.), Input::Text("A".into()),
         Input::Hover(None), shift(false), Input::Hover(Some((12., 20.))),
         Input::PressDown(12., 20.), Input::PressUp(12., 20.),
         Input::Scroll { x: 12., y: 20., dx: 0.25, dy: 0. }, Input::Text("a".into()),
