@@ -421,18 +421,24 @@ fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool
 // Plain glyphs stay in source order for cache replay. Paint each RTL group
 // in visual order so overlapping masks blend like the shaped host. Embedded
 // numbers and Latin runs move as units, including across colour boundaries.
-fn visual_glyphs(cells: &[inuit_text::Cell]) -> impl Iterator<Item = usize> + '_ {
+fn visual_runs(cells: &[inuit_text::Cell]) -> impl Iterator<Item = (usize, &[inuit_text::Cell])> + '_ {
     let mut end = 0;
     cells.chunk_by(|a, b| a.top == b.top && (a.level == 0) == (b.level == 0)).flat_map(move |group| {
         let start = end;
         end = group[group.len() - 1].glyph_end;
         let mut remaining = group.len();
-        group.chunk_by(|a, b| a.level == b.level).rev().flat_map(move |run| {
+        group.chunk_by(|a, b| a.level == b.level).rev().map(move |run| {
             remaining -= run.len();
             let left = if remaining == 0 { start } else { group[remaining - 1].glyph_end };
-            let right = run[run.len() - 1].glyph_end;
-            (left..right).map(move |i| if run[0].level == 1 { left + (right - i - 1) } else { i })
+            (left, run)
         })
+    })
+}
+
+fn visual_glyphs(cells: &[inuit_text::Cell]) -> impl Iterator<Item = usize> + '_ {
+    visual_runs(cells).flat_map(|(left, run)| {
+        let right = run[run.len() - 1].glyph_end;
+        (left..right).map(move |i| if run[0].level == 1 { left + (right - i - 1) } else { i })
     })
 }
 
@@ -445,22 +451,30 @@ fn link_lines(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32) 
         if laid.plain_cells.is_empty() { cell.span }
         else { node.inline.partition_point(|s| s.end <= cell.start) }
     };
-    // Plain inline intervals follow source order; a direction change can
-    // leave another link between two pieces of the same span.
-    cells.chunk_by(move |a, b| a.top == b.top && run(a) == run(b)
-        && (laid.plain_cells.is_empty() || a.level == b.level)).filter_map(move |row| {
-        let first = row.first()?;
-        let span = node.inline.get(run(first)).filter(|s| s.focused && alpha(s.color) != 0)?;
-        // Negative advances can move the pen backwards. Plain RTL cells
-        // also run backwards because the guest keeps them in source order.
-        let (start, end) = if span.letter_spacing < 0. || (!laid.plain_cells.is_empty() && first.level == 1) {
-            row.iter().filter(|c| c.right > c.left).map(|c| (c.left, c.right))
-                .reduce(|(a, b), (l, r)| (a.min(l), b.max(r)))?
-        } else { (first.left, row.last()?.right) };
-        let left = round(x + start);
-        let width = round(x + end) - left;
+    // Only the plain guest keeps source order. Group links after reordering:
+    // a retreating run can separate two positive steps of one underline.
+    let (host, plain) = cells.split_at(if laid.plain_cells.is_empty() { cells.len() } else { 0 });
+    let mut visual = host.iter().chain(visual_runs(plain).flat_map(|(_, part)| {
+        (0..part.len()).map(move |i| &part[if part[0].level == 1 { part.len() - 1 - i } else { i }])
+    })).peekable();
+    core::iter::from_fn(move || loop {
+        let first = visual.next()?;
+        let index = run(first);
+        let mut left = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+        let mut cell = first;
+        loop {
+            if cell.right > cell.left { left = left.min(cell.left); right = right.max(cell.right); }
+            let Some(next) = visual.next_if(|c| c.top == first.top && run(c) == index) else { break };
+            cell = next;
+        }
+        let Some(span) = node.inline.get(index).filter(|s| s.focused && alpha(s.color) != 0) else { continue };
+        if span.letter_spacing >= 0. { (left, right) = (first.left, cell.right); }
+        if right <= left { continue; }
+        let left = round(x + left);
+        let width = round(x + right) - left;
         let h = round(2. * scale).max(1.);
-        (width > 0.).then(|| DrawRecord::fill([left, round(y + first.bottom) - h, width, h], [0.; 4], span.color))
+        if width > 0. { return Some(DrawRecord::fill([left, round(y + first.bottom) - h, width, h], [0.; 4], span.color)); }
     })
 }
 

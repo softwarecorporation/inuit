@@ -1602,7 +1602,10 @@ with sorted keys and a new `id` for each change.
   paragraph direction. Trailing spaces stay selectable outside the ink width.
   Each cell keeps its source byte range for clicks and selections, including
   equal halves or thirds of a Latin ligature. Pair kerning prefers the Latin script before the default
-  script and stops at span boundaries. Guest snapshots keep the byte end,
+  script and stops at span boundaries. A leading number can inherit Hebrew
+  from the next letter in its span even though the digits run left to right.
+  Focus underlines group adjacent cells in visual order after that choice.
+  Guest snapshots keep the byte end,
   letter spacing and size of each span in 12 bytes. Moving a boundary through
   `AV` or changing its size reshapes the pair. Changing focus alone reuses
   its positions. When a span overrides the parent size, the guest reserves

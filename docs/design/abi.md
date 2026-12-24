@@ -589,12 +589,13 @@ stack, and no more than that limit allows. The face of a font alone takes
 Lend the freestanding x86_64 renderer 64 KiB of stack. It does floating point
 in software. In a QEMU release build with rustc 1.100.1 and Inauguration
 0.9.322, drawing a picture inside 22 clipped columns on a 128 × 24 screen
-touched 52,744 bytes for `inuit_render`, 53,576 for a cold `inuit_render_cached` and 15,552
-for a matching warm call. The cold call previously touched 63,880 bytes.
-Placement now borrows each node's style and keeps text layout in a separate
-function so its temporaries occupy the stack only at a text or input leaf.
-With `Test` as the text leaf, the cold call fell from 74,112 to 64,048 bytes.
-The 22-level auto grid also reached 64,048, leaving 1,488 bytes of headroom.
+touched 46,488 bytes for `inuit_render`, 47,320 for a cold `inuit_render_cached`
+and 15,552 for a matching warm call. Placement borrows each node's style and
+shares a frame with stack and wrapping-row layout. Text layout uses a separate
+frame only at a text or input leaf. With `Test` as the text leaf, the cold
+call touched 58,752 bytes. A cold call with 22 nested one-column grids touched
+58,608 bytes with a fraction track and 58,752 with an auto track, leaving
+6,784 bytes of headroom in the latter case.
 These are observed writes with the input, working memory and cache outside
 the stack, not upper bounds for other screens or builds.
 

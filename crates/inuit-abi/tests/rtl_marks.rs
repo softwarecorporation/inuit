@@ -173,6 +173,28 @@ fn missing_dot_below_moves_and_wraps_with_the_linked_base() {
 }
 
 #[test]
+fn linked_numbers_inherit_script_inside_their_span() {
+    let geist = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+    // In A|12ב, Hebrew disables Latin GPOS. In A12|ב, the same digits
+    // follow Latin, and the pair must retain its adjustment.
+    check_edges(geist, &[("אA12בB", 64, 0, 0, [3, 5]), ("אA12בB", 15, 2, -2, [2, 3])]);
+    check_edges(geist, &[("אffi12בB", 9, 0, -6, [4, 5])]);
+    check_font(geist.to_vec(), &["אA12בB", "A12ב", "א12A"], 12, 16, 0, Some((64, 0)), Runs::default());
+    let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    check_font(instrument.to_vec(), &["אA1,2בB"], 12, 16, 0, Some((15, 2)), Runs {
+        gaps: Some((-2, -2)), widths: Some((75, 100)), weights: Some((700, 400)), ..Runs::default()
+    });
+}
+
+#[test]
+fn focused_link_spans_a_retreating_number_in_visual_order() {
+    let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    check_font(instrument.to_vec(), &["אA12בB"], 12, 16, 0, Some((64, 0)), Runs {
+        gaps: Some((-6, -6)), widths: Some((75, 100)), weights: Some((700, 400)), ..Runs::default()
+    });
+}
+
+#[test]
 fn mixed_links_share_the_exact_visual_edge() {
     let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let geist = include_bytes!("../../../examples/fonts/Geist[wght].ttf");

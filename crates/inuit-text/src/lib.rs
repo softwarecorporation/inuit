@@ -445,6 +445,14 @@ impl<'a> Face<'a> {
         self.varied_metric(s, left, Some(right))
     }
 
+    // HarfRust's Hebrew shaper disables GPOS when the selected script
+    // isn't hebr. A legacy kern table can still supply pair adjustments.
+    #[doc(hidden)]
+    pub fn hebrew_kerning(&self) -> bool {
+        self.kerning.table.is_some() || self.kerning.gpos.is_some_and(|gpos|
+            gpos.scripts.find(ttf_parser::Tag::from_bytes(b"hebr")).is_some())
+    }
+
     #[doc(hidden)]
     pub fn cluster_kerning(&self, ink: &[Placed], next: u16) -> f32 {
         let Some((base, marks)) = ink.split_first() else { return 0. };
@@ -1007,7 +1015,10 @@ fn plain_run<'a>(
     let mut axes = face.axes;
     let mut levels = (!spans.is_empty() && !text.is_ascii() && text.chars().any(|c| matches!(c, 'א'..='ת')))
         .then(|| Levels::new(text, starts_right(text)));
-    let mut previous = 0;
+    // The byte classifier distinguishes letters only in the replay alphabet.
+    // Other Hebrew characters can share the same UTF-8 lead byte.
+    let resolve_script = levels.is_some() && (!check_boundaries || Levels::marked_link(face, text));
+    let mut previous = (0, false);
     let mut latin_base = None;
     let mut last_pair = None;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
@@ -1081,11 +1092,13 @@ fn plain_run<'a>(
             if tab { em * 4.0 * px } else { em * px }
         };
         if let Some(slot) = advances.get_mut(shaped.len()) { *slot = advance; }
-        // A pair adjustment cannot cross a directional run boundary.
+        // A pair adjustment cannot cross a directional or script boundary.
         if let Some(levels) = &mut levels {
-            let level = levels.at(start);
-            join &= previous == level;
-            previous = level;
+            let current = if resolve_script {
+                levels.inline_at(start, runs.peek().map_or(text.len(), |s| s.end))
+            } else { (levels.at(start), false) };
+            join &= previous == current;
+            previous = current;
         }
         // The host shapes a tab as its own control run, not as a kerned space.
         if join && !tab && let Some(before) = shaped.as_mut_slice().last_mut()
@@ -1094,7 +1107,7 @@ fn plain_run<'a>(
             let kerning = if let Some(font) = reader.as_deref() {
                 source.kerning.adjustment(font, GlyphId(before.glyph), GlyphId(glyph)) as f32 * source.per_unit
             } else { source.kerning(before.glyph, glyph) };
-            before.advance += kerning * px;
+            if kerning != 0. && (!previous.1 || source.hebrew_kerning()) { before.advance += kerning * px; }
             // Only IgnoreMarks lookups can see the preceding Latin base.
             // Keep its adjustment out of both the mark advance and the
             // ordinary pair cache, which also includes adjacent-only rules.

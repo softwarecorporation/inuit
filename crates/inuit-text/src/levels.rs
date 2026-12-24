@@ -10,6 +10,8 @@ pub struct Levels<'a> {
     in_neutrals: bool,
     symbols_end: usize,
     numeric_symbols: bool,
+    script_end: usize,
+    hebrew_source: Option<usize>,
 }
 
 impl<'a> Levels<'a> {
@@ -55,7 +57,47 @@ impl<'a> Levels<'a> {
 
     pub fn new(text: &'a str, base: bool) -> Self {
         Self { bytes: text.as_bytes(), base, strong: base, right: base,
-            in_neutrals: false, symbols_end: 0, numeric_symbols: false }
+            in_neutrals: false, symbols_end: 0, numeric_symbols: false, script_end: 0, hebrew_source: None }
+    }
+
+    // Bidi context crosses spans, but the shaping script restarts in each
+    // span. Leading digits inherit the next letter's script even when that
+    // letter starts a new level. A level change between neutrals ends the
+    // pending run first, as in shaping::shape_range.
+    #[doc(hidden)]
+    pub fn inline_at(&mut self, at: usize, end: usize) -> (u8, bool) {
+        let level = self.at(at);
+        let strong = |b: u8| b == 0xd7 || b == 0xc3 || b.is_ascii_alphabetic();
+        let byte = self.bytes[at];
+        if byte.is_ascii_control() {
+            self.script_end = at + 1;
+            self.hebrew_source = None;
+        } else if strong(byte) {
+            self.hebrew_source = (byte == 0xd7).then_some(at);
+            self.script_end = end;
+        } else if at >= self.script_end {
+            self.script_end = end;
+            self.hebrew_source = None;
+            let mut ahead = self.clone();
+            for i in at + 1..end.min(self.bytes.len()) {
+                let next = self.bytes[i];
+                if next & 0xc0 == 0x80 { continue; }
+                if strong(next) {
+                    self.hebrew_source = (next == 0xd7).then_some(i);
+                    break;
+                }
+                if next.is_ascii_control() || ahead.at(i) != level {
+                    self.script_end = i;
+                    break;
+                }
+            }
+        }
+        (level, self.hebrew_source.is_some())
+    }
+
+    #[doc(hidden)]
+    pub fn hebrew_source(&self) -> Option<usize> {
+        self.hebrew_source
     }
 
     // Follow source order so each neutral sequence needs only one lookahead.

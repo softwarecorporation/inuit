@@ -269,6 +269,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut triple = triple_at(face, node);
     let mut levels = rtl::Levels::new(node.text, rtl);
     let mut baseline = None;
+    let mut script_limit = 0..text.len();
     let mut after_separator = false;
     let mut previous_left = 0.;
     // Dropping the final gap makes the last blank a positive step even
@@ -348,7 +349,24 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             glyph.glyph
         };
         let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
-        let mut level = if ascii { 0 } else { levels.at(start) };
+        let (mut level, hebrew) = if ascii { (0, false) } else { levels.inline_at(start, run.end) };
+        // A wrapped line starting in RTL or across a kerned pair is shaped
+        // again. Leading numbers cannot inherit a script on the next row.
+        if dense && !marked && breaks != 0 && (start == 0 || wrap) {
+            let split_pair = wrap && !hebrew && index >= 2 && cells.as_slice().last().is_some_and(|c| c.span == span && c.level == level)
+                && face.inline_kerning(Some(run), glyphs[index - 2].glyph, id) != 0.;
+            script_limit = if split_pair || level == 1 {
+                // Count the same source characters as replay, including ligatures.
+                let mut tail = chars.clone();
+                for g in glyphs[index..visible].iter().take_while(|g| Some(g.baseline) == baseline) {
+                    if let Some((at, 'f')) = tail.next() && g.glyph != f {
+                        tail.next();
+                        if triple(at, g.glyph)? { tail.next(); }
+                    }
+                }
+                start..tail.next().map_or(text.len(), |(at, _)| at)
+            } else { 0..text.len() };
+        }
         let mut advance = face.inline_advance(Some(run), id) * scale;
         let nominal = advance;
         if missing != 0 {
@@ -362,7 +380,10 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             };
             if next != 0 {
                 let kern = face.inline_kerning(Some(run), id, next);
-                if kern != 0. && (ascii || levels.clone().at(end) == level) { advance += kern * px; }
+                if kern != 0. && (ascii || levels.clone().inline_at(end, run.end) == (level, hebrew))
+                    && (levels.hebrew_source().is_none_or(|at| !script_limit.contains(&at)) || face.hebrew_kerning()) {
+                    advance += kern * px;
+                }
             }
         }
         let gap = if end < node.text.len() || suffix != 0 { run.letter_spacing } else { 0. };
@@ -1766,7 +1787,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 
     /// Lays out a row that wraps: its children go on one line until the room
     /// runs out, and the rest continue on the next line.
+    // A wrapped row recurses too, so share the guest placement frame here as well.
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(target_os = "none", inline(always))]
     fn wrapped(
         &mut self,
         node: &Node<'p>,
@@ -1903,6 +1926,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     }
 
     /// Lays out a stack and everything inside it.
+    // Share temporaries with place instead of retaining two frames per level.
+    #[cfg_attr(target_os = "none", inline(always))]
     fn stack(
         &mut self,
         node: &Node<'p>,
