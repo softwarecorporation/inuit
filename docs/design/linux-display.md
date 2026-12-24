@@ -107,7 +107,9 @@ fits its symbol row. Without XKB the client uses the first plain and Shift
 pair from `GetKeyboardMapping` and refreshes on core `MappingNotify`.
 Both [compose](../../crates/inuit-window/src/linux/compose.rs) thirteen dead accents
 and a small set of Compose pairs. Focus loss and layout changes clear pending
-composition. On `wl_keyboard.leave`, Wayland sends the screen a release for
+composition. Wayland tracks pointer and keyboard focus independently. Entering
+another surface cancels the old focus; a late leave for that surface cannot
+clear fresh focus here. On keyboard focus loss, the client sends a release for
 each modifier it reported as held, even if the physical release goes to another
 window. Left and right Shift share one state. Caps Lock stays a toggle. The
 [Sway test](../../crates/inuit-window/tests/linux/main.rs) releases Shift on

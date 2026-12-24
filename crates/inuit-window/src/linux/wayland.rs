@@ -89,16 +89,18 @@ impl Event {
 
 #[derive(Default)]
 struct Keyboard {
+    focused: bool,
     mods: u32,
     group: u32,
 }
 
 impl Keyboard {
-    fn event(&mut self, e: &Event) -> io::Result<Option<(u32, bool, u32)>> {
+    fn event(&mut self, e: &Event, surface: u32) -> io::Result<Option<(u32, bool, u32)>> {
         match e.op {
-            2 => *self = Self::default(),
-            3 => return Ok(Some((e.arg(2)?, e.arg(3)? != 0, self.mods))),
-            4 => {
+            1 => *self = Self { focused: e.arg(1)? == surface, ..Self::default() },
+            2 if e.arg(1)? == surface => *self = Self::default(),
+            3 if self.focused => return Ok(Some((e.arg(2)?, e.arg(3)? != 0, self.mods))),
+            4 if self.focused => {
                 self.mods = e.arg(1)? | e.arg(2)? | e.arg(3)?;
                 self.group = e.arg(4)?;
             }
@@ -123,11 +125,12 @@ impl Pointer {
         self.position.take().map(|_| Input::Hover(None))
     }
 
-    fn event(&mut self, e: &Event) -> io::Result<Option<Input>> {
+    fn event(&mut self, e: &Event, surface: u32) -> io::Result<Option<Input>> {
         let fixed = |i| e.arg(i).map(|v| v as i32 as f32 / 256.);
         match e.op {
+            0 if e.arg(1)? != surface => return Ok(self.leave()),
             0 => self.position = Some((fixed(2)?, fixed(3)?)),
-            1 => return Ok(self.leave()),
+            1 if e.arg(1)? == surface => return Ok(self.leave()),
             2 if self.position.is_some() => self.position = Some((fixed(1)?, fixed(2)?)),
             _ => {}
         }
@@ -222,14 +225,16 @@ mod tests {
         let mut keyboard = Keyboard::default();
         let mut input = vec![];
         for bytes in [
+            message(8, 1, &[0, 7, 0]),
             message(8, 4, &[1, 1, 0, 0, 0]),
             message(8, 3, &[2, 100, 30, 1]),
             message(8, 3, &[3, 101, 30, 0]),
             message(8, 2, &[4, 7]),
+            message(8, 1, &[5, 7, 0]),
             message(8, 3, &[5, 110, 30, 1]),
         ] {
             let e = Event::read(&mut &bytes[..]).unwrap();
-            if let Some((code, pressed, mods)) = keyboard.event(&e).unwrap() {
+            if let Some((code, pressed, mods)) = keyboard.event(&e, 7).unwrap() {
                 crate::linux::keys::key(&mut input, code, pressed, mods, None);
             }
         }
@@ -263,7 +268,7 @@ mod tests {
         let mut pointer = Pointer::default();
         let mut send = |op, args: &[u32]| {
             let event = Event::read(&mut &message(12, op, args)[..]).unwrap();
-            let mut input = pointer.event(&event).unwrap().unwrap();
+            let mut input = pointer.event(&event, 7).unwrap().unwrap();
             pointer_pixels(std::slice::from_mut(&mut input), 1.25);
             input
         };
@@ -279,7 +284,7 @@ mod tests {
         let mut pointer = Pointer::default();
         let mut send = |op, args: &[u32]| {
             let event = Event::read(&mut &message(12, op, args)[..]).unwrap();
-            pointer.event(&event).unwrap()
+            pointer.event(&event, 7).unwrap()
         };
         send(0, &[1, 7, 195 * 256, 176 * 256]);
         assert_eq!(send(3, &[2, 1, 272, 1]), Some(Input::PressDown(195., 176.)));

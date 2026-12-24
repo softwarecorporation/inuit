@@ -183,6 +183,8 @@ fn unplug_discards_in_flight_keymap_and_overdue_repeat() -> io::Result<()> {
     let new = Event::read(&mut peer)?.arg(0)?;
     assert_eq!(new, old);
     peer.write_all(&message(new, 0, &[1, fresh.len() as u32]))?;
+    // Reusing the object ID does not restore its old keyboard focus.
+    peer.write_all(&message(new, 3, &[6, 7, 17, 1]))?;
     peer.write_all(&message(new, 1, &[7, surface, 0]))?;
     peer.write_all(&message(new, 3, &[8, 9, 16, 1]))?;
     peer.write_all(&message(callback, 0, &[10]))?;
@@ -220,6 +222,49 @@ fn legacy_keymap_can_arrive_after_several_seat_changes() -> io::Result<()> {
     peer.write_all(&message(top, 1, &[]))?;
     client.join().unwrap()?;
     assert_eq!(rx.try_recv().unwrap(), [Input::Text("z".into())]);
+    Ok(())
+}
+
+#[test]
+fn only_the_current_surface_receives_pointer_and_keyboard_input() -> io::Result<()> {
+    let Session { mut peer, client, rx, seat, surface, top, xdg, .. } = session([(4, 5)].into())?;
+    peer.write_all(&message(seat, 0, &[3]))?;
+    let mouse = Event::read(&mut peer)?.arg(0)?;
+    let keyboard = Event::read(&mut peer)?.arg(0)?;
+    let other = surface + 100;
+    // Switch surfaces with a press, an unfinished wheel frame and Shift held.
+    for event in [
+        message(mouse, 0, &[1, surface, 256, 512]),
+        message(mouse, 3, &[2, 0, 272, 1]),
+        message(mouse, 4, &[0, 0, 256]),
+        message(keyboard, 1, &[3, surface, 0]),
+        message(keyboard, 3, &[4, 0, 42, 1]),
+        message(keyboard, 4, &[5, 1, 0, 0, 0]),
+        message(mouse, 0, &[6, other, 768, 1024]),
+        message(keyboard, 1, &[7, other, 0]),
+        message(mouse, 5, &[]),
+        message(mouse, 3, &[8, 0, 272, 0]),
+        message(keyboard, 3, &[9, 0, 30, 1]),
+        // Late leaves for the other surface cannot interrupt fresh focus.
+        message(mouse, 0, &[10, surface, 512, 768]),
+        message(keyboard, 1, &[11, surface, 0]),
+        message(mouse, 1, &[12, other]),
+        message(keyboard, 2, &[13, other]),
+        message(keyboard, 3, &[14, 0, 30, 1]),
+        message(keyboard, 2, &[15, surface]),
+        message(keyboard, 3, &[16, 0, 48, 1]),
+        message(mouse, 3, &[17, 0, 272, 1]),
+        message(mouse, 3, &[18, 0, 272, 0]),
+        message(xdg, 0, &[19]),
+        message(top, 1, &[]),
+    ] { peer.write_all(&event)?; }
+    client.join().unwrap()?;
+    let shift = |pressed| Input::Key(Key::Modifier { modifier: "shift", pressed });
+    assert_eq!(rx.try_recv().unwrap(), [
+        Input::Hover(Some((1., 2.))), Input::PressDown(1., 2.), shift(true),
+        Input::Hover(None), shift(false), Input::Hover(Some((2., 3.))),
+        Input::Text("a".into()), Input::PressDown(2., 3.), Input::PressUp(2., 3.),
+    ]);
     Ok(())
 }
 

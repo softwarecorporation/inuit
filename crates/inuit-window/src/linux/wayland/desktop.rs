@@ -437,7 +437,7 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                 }
             }
             (id, _) if id == mouse => {
-                if let Some(input) = pointer.event(&e)? {
+                if let Some(input) = pointer.event(&e, surface)? {
                     host.input.push(input);
                 }
             }
@@ -452,7 +452,8 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
             }
             (id, _) if id == keyboard => {
                 let group = keys.group;
-                if let Some((code, pressed, mods)) = keys.event(&e)? {
+                let focused = keys.focused;
+                if let Some((code, pressed, mods)) = keys.event(&e, surface)? {
                     let start = host.input.len();
                     if let Some(state) = &mut layout {
                         let capturing = host.capturing_key();
@@ -473,7 +474,7 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                         host.key(code, pressed, mods);
                     }
                     held.update(code, &mut host.input, start);
-                } else if e.op == 2 {
+                } else if focused && !keys.focused {
                     repeat.cancel();
                     held.leave(&mut host.input);
                     compose.reset();
@@ -505,10 +506,10 @@ fn active_group_and_shift_select_the_symbol_on_the_same_key() {
         }; };
     };"#;
     let mut state = xkb::State::new(map.parse().unwrap());
-    let mut keys = Keyboard::default();
+    let mut keys = Keyboard { focused: true, ..Keyboard::default() };
     for (group, shift, expected) in [(0, 0, 'q'), (1, 0, 'a'), (1, 1, 'A'), (0, 1, 'Q')] {
         let event = Event::read(&mut &message(8, 4, &[1, 0, shift, 0, group])[..]).unwrap();
-        keys.event(&event).unwrap();
+        keys.event(&event, 7).unwrap();
         assert_eq!(keys.symbol(&mut state, 16).unwrap(), expected as u32);
     }
 }
