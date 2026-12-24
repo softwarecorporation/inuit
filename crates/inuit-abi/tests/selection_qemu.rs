@@ -55,14 +55,28 @@ fn single_line_selection_matches_the_shaped_host() {
 #[ignore = "requires the freestanding release library and QEMU"]
 fn inherited_link_axes_fit_the_64_kib_guest_stack() {
     use serde_json::json;
-    let mut node = json!({"kind":"text","style":{"id":"route","fontSize":16,"lineHeight":22,
+    let node = json!({"kind":"text","style":{"id":"route","fontSize":16,"lineHeight":22,
         "letterSpacing":-2,"fontWeight":700,"fontWidth":75,"foregroundColor":"#0000ff"},"parts":[
         {"kind":"literal","value":"x\u{301}\u{302}A","link":"0","onClick":"/open0"},
         {"kind":"literal","value":"W\u{302}\u{301}B","link":"1","onClick":"/open1"}
     ]});
     // One more parent exceeds the JSON depth limit for inline parts.
+    guarded_render(node, 128);
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn mixed_field_ligatures_fit_the_64_kib_guest_stack() {
+    guarded_render(serde_json::json!({"kind":"stack","axis":"column","style":{
+        "width":32,"height":32,"overflowHidden":true,"classes":["grid","grid-cols-[auto]","grid-rows-1"],
+        "fontSize":11,"lineHeight":12,"letterSpacing":-1,"fontWeight":600,"fontWidth":83
+    },"children":[{"kind":"input","bind":"s"}]}), 32);
+}
+
+fn guarded_render(mut node: serde_json::Value, width: usize) {
+    use serde_json::json;
     for level in 0..21 {
-        let mut style = json!({"width":128,"height":24,"overflowHidden":true});
+        let mut style = json!({"width":width,"height":32,"overflowHidden":true});
         if level % 2 == 0 { style["classes"] = json!(["grid","grid-cols-[auto]","grid-rows-1"]); }
         node = json!({"kind":"stack","axis":"column","style":style,"children":[node]});
     }

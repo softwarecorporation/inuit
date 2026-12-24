@@ -522,7 +522,11 @@ an emoji with skin tone, a flag, a ZWJ family and marked Arabic and Hebrew
 letters. Their first graphemes end at bytes 3, 8, 8, 25, 4 and 4 respectively.
 Run `cargo test -p inuit-abi --test selection_qemu -- --ignored --nocapture`
 to compare the guest pixels and caret column against the shaped host in
-wide and narrow fields. Set `INUIT_RTL_FONT` to DejaVu Sans if it is not
+wide and narrow fields. The same command boots cold renders of two links
+under 21 parents and a mixed-direction field under 22. An unmapped page
+below the 64 KiB render stack traps overflow. The field identifies `ffi`
+and `ffl` by looking up the font's `ff` substitution without laying out a
+second run. Set `INUIT_RTL_FONT` to DejaVu Sans if it is not
 installed at `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`.
 
 Read the result only on `OK`, except that `NO_ROOM` gives the required
@@ -603,6 +607,10 @@ the smaller placement frames. Reusing the tables brought that cold call to
 58,864 bytes without GPOS and 57,432 with it. The larger of the two left
 6,672 bytes free. Two links with negative tracking under 21 parents touched
 57,888 bytes without GPOS. Adding another parent exceeded the JSON depth limit.
+In a selected single-line field under 22 parents, looking up the `ff` glyph
+directly reduced cold stack use for `אב ffi ffl גד` from 65,128 to 57,864
+bytes. The largest cold call across 768 field cases touched 59,056 bytes,
+leaving 6,480 bytes for the caller if it shares the same stack.
 These are observed writes with the input, working memory and cache outside
 the stack, not upper bounds for other screens or builds.
 

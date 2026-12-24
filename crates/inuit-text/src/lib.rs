@@ -928,6 +928,18 @@ pub fn has_latin_pair(text: &str) -> bool {
     text.contains("ff") || text.contains("fi") || text.contains("fl") || text.contains("tt")
 }
 
+// Cached ink lacks source lengths. Reuse the plain shaper's substitution
+// order without measuring another variable font run on the guest stack.
+#[doc(hidden)]
+pub fn triple_at<'a>(face: &'a Face<'_>, text: &'a str) -> impl FnMut(usize, u16) -> bool + 'a {
+    let mut ff = None;
+    move |start, glyph| {
+        matches!(text.get(start..start + 3), Some("ffi" | "ffl"))
+            && glyph != *ff.get_or_insert_with(|| latin_ligature(face, 'f', 'f', None)
+                .map_or_else(|| face.glyph('f'), |(id, _)| id))
+    }
+}
+
 // A presentation form in the cmap alone does not enable a ligature.
 fn latin_ligature(face: &Face<'_>, leading: char, second: char, third: Option<char>) -> Option<(u16, usize)> {
     use ttf_parser::gsub::SubstitutionSubtable;

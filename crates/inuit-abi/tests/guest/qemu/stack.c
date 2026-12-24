@@ -17,9 +17,12 @@ __asm__(".text\nguarded:\n"
 
 __attribute__((section(".entry")))
 int boot(const uint8_t *font, const uint8_t *ir, const uint8_t *end) {
-    uint8_t scratch[1 << 20], storage[1 << 20] = {0}, pixels[128 * 24 * 4];
+    uint8_t scratch[1 << 20], storage[1 << 20] = {0}, pixels[128 * 32 * 4];
+    static const uint8_t context[] = "{\"s\":\"אב ffi ffl גד\","
+        "\"inuit\":{\"fields\":{\"#0\":{\"caret\":17,\"anchor\":0}}}}";
     RenderRequest req = {
-        .view_ir = ir, .view_ir_len = end - ir, .width = 128, .height = 24, .scale = 1,
+        .view_ir = ir, .view_ir_len = end - ir, .width = 128, .height = 32, .scale = 1,
+        .context = context, .context_len = sizeof context - 1,
         .font = font, .font_len = ir - font, .scratch = scratch, .scratch_len = sizeof scratch,
         .pixels = pixels, .stride = 128 * 4,
     };
