@@ -545,6 +545,15 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
     if (cases.size) fail("trailing case data");
     printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, BINDING, differed);
     BindingHole *hole = (BindingHole *)load(object, "inuit-binding-hole");
+    typedef size_t ListSource(Bytes, size_t, Bytes);
+    ListSource *source = (ListSource *)load(object, "inuit-binding-list-source");
+    const uint8_t chain[] = "rows.enumerate()\xe3\x80\x80. iter().iter()";
+    const uint8_t method[] = "iter()";
+    for (size_t n = 0; n <= sizeof chain - 1; ++n) {
+        if (n > 16 && n < 19) continue; // Interior of U+3000.
+        size_t expected = n == sizeof chain - 1 || n == sizeof chain - 8 ? 16 : n;
+        if (source(chain, n, method) != expected) fail("wrong list source");
+    }
     // Slide both ends across a stray close, a zero, adjacent holes and an unmatched open.
     const uint8_t action[] = "}\0{one}{}{two}tail{";
     for (size_t start = 0; start < sizeof action; ++start) {

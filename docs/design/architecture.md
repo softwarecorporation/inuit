@@ -533,7 +533,9 @@ two inputs that share a key, each under another group, keep their own text and
 binding, and new data gives the focus back to the input at the same path.
 The reader ignores surrounding whitespace when it builds the write address,
 just as it does when reading the value. This applies to [nested loops](../../crates/inuit/tests/editing.rs)
-and their fields, including a list expression ending in `.iter()`.
+and their fields. Each trailing `iter()` preserves item positions, so
+`groups.iter() .iter()` still writes the second item to `groups[1]`.
+The reader stops at `enumerate()` or `lines()` because they create new values.
 The host reveals the target and its outline by index. `inuit.focus` maps
 the keyboard target's full path to its resolved `focus:` style, or `{}`.
 The reader applies that style after hover and before press. The scene draws

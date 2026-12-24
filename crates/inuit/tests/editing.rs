@@ -68,8 +68,8 @@ fn tab_between_two_inputs_that_share_a_key_edits_the_second() {
 fn binding_whitespace_does_not_redirect_an_edit() {
     let mut host = host();
     let ir = json!({"version":7,"root":[{
-        "kind":"forEach", "bind":" groups.iter()\t", "itemName":"group", "itemBody":[{
-            "kind":"forEach", "bind":"\u{2009}group.tags\u{3000}", "itemName":"tag", "itemBody":[
+        "kind":"forEach", "bind":" groups.iter() .iter()\t", "itemName":"group", "itemBody":[{
+            "kind":"forEach", "bind":"\u{2009}group.tags\u{3000}. iter()", "itemName":"tag", "itemBody":[
                 {"kind":"input", "bind":" tag.name "}
             ]
         }]

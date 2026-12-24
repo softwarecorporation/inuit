@@ -547,8 +547,7 @@ impl<'a> Lower<'a, '_> {
             // Each item is named by where its list lies in the context and by
             // its position in it, so that a binding inside the loop can be
             // written to: `rows[1]` for the second item of `rows`.
-            let source = bind.trim();
-            let source = source.strip_suffix(".iter()").unwrap_or(source);
+            let source = list_source_through(bind.trim());
             let list = self.address(source, scope, scratch)?;
             // The keys of the body name the list as the template writes it,
             // as `rows[1]` does, and that name is unique under the parent while
@@ -2314,6 +2313,16 @@ pub fn name_without_one<'a>(
 fn parse_step_through(step: &str) -> Option<(&str, Option<usize>)> {
     inuit_inaug::binding()
         .map_or_else(|| parse_step(step), |inaug| inaug.parse_step_of(step))
+}
+
+/// Only iter() preserves the source list's positions for write-back.
+fn list_source_through(mut source: &str) -> &str {
+    if !source.ends_with(')') { return source; }
+    if let Some(binding) = inuit_inaug::binding() { return binding.list_source(source); }
+    while let Some(rest) = source.strip_suffix("iter()").and_then(|s| s.trim_end().strip_suffix('.')) {
+        source = rest.trim_end();
+    }
+    source
 }
 
 /// True when a binding is a plain path, through Inauguration when the build

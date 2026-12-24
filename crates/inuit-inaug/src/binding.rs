@@ -21,6 +21,7 @@ pub type Parsing = unsafe extern "C" fn(
 
 /// The functions of `inaug/data/binding.in`, each with the C calling convention.
 pub struct Binding {
+    list_source: unsafe extern "C" fn(*const u8, usize, *const u8) -> usize,
     hole: unsafe extern "C" fn(*const u8, usize, *mut usize) -> usize,
     prefix: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
     replacement: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
@@ -33,6 +34,13 @@ pub struct Binding {
 }
 
 impl Binding {
+    /// The model expression beneath trailing iter() calls in a trimmed binding.
+    pub fn list_source<'a>(&self, text: &'a str) -> &'a str {
+        // SAFETY: both spans stay readable, including all six bytes of the method.
+        let end = unsafe { (self.list_source)(text.as_ptr(), text.len(), b"iter()".as_ptr()) };
+        &text[..end]
+    }
+
     /// Byte range inside the first brace pair, ending at the string length
     /// if the opening brace has no matching close.
     pub fn action_hole(&self, text: &str) -> Option<core::ops::Range<usize>> {
@@ -89,6 +97,8 @@ impl Binding {
 #[cfg(inauguration_binding)]
 pub fn binding() -> Option<&'static Binding> {
     unsafe extern "C" {
+        #[link_name = "inuit-binding-list-source"]
+        fn list_source(text: *const u8, len: usize, iter: *const u8) -> usize;
         #[link_name = "inuit-binding-hole"]
         fn hole(text: *const u8, len: usize, end: *mut usize) -> usize;
         #[link_name = "inuit-binding-prefix"]
@@ -108,6 +118,7 @@ pub fn binding() -> Option<&'static Binding> {
         fn is_path(text: *const u8, len: usize) -> usize;
     }
     static BINDING: Binding = Binding {
+        list_source,
         hole,
         prefix,
         replacement,

@@ -150,6 +150,19 @@ fn inuit-binding-prefix(old: Int, before: Int, data: Int, after: Int) -> Int {
 extern c fn memcmp(left: Int, right: Int, count: Int) -> Int;
 extern c fn inuit_valid_utf8(text: Int, len: Int) -> Int;
 
+// iter() preserves item positions. Stop at any call that creates a new list.
+fn inuit-binding-list-source(text: Int, len: Int, iter: Int) -> Int {
+  let end = len;
+  while end >= 7 {
+    if memcmp(text + end - 6, iter, 6) != 0 { break; }
+    let dot = inuit_utf8_trim_end(text, end - 6);
+    if dot == 0 { break; }
+    if load8(text + dot - 1) != 46 { break; }
+    end = inuit_utf8_trim_end(text, dot - 1);
+  }
+  return end;
+}
+
 // The suffix starts at the closing quote. Return the byte count before it,
 // or zero when the change needs a full JSON read.
 fn inuit-binding-replacement(suffix: Int, tail: Int, data: Int, remaining: Int) -> Int {
