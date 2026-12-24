@@ -176,7 +176,7 @@ impl<'a> Kerning<'a> {
     /// How far the pen moves after `left` before `right` is drawn, beyond
     /// the advance of `left`. A positive value moves the glyphs apart.
     fn adjustment(&self, face: &ttf_parser::Face<'_>, left: GlyphId, right: GlyphId) -> i32 {
-        if let Some(gpos) = self.gpos && let Some(total) = gpos_adjustment(face, &gpos, left, right) {
+        if let Some(gpos) = self.gpos && let Some(total) = gpos_adjustment(face, &gpos, left, right, false) {
             return total;
         }
         let mut total = 0i32;
@@ -203,7 +203,7 @@ fn positioning_language<'a>(gpos: &LayoutTable<'a>, hebrew: bool) -> Option<Lang
 /// The pair adjustments that the `kern` feature of `GPOS` holds for a pair,
 /// added together over its lookups. The result is None when the feature
 /// names no pair subtable, so that the `kern` table is read instead.
-fn gpos_adjustment(face: &ttf_parser::Face<'_>, gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId) -> Option<i32> {
+fn gpos_adjustment(face: &ttf_parser::Face<'_>, gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId, across_marks: bool) -> Option<i32> {
     let langsys = positioning_language(gpos, false)?;
     let mut total = 0i32;
     let mut found = false;
@@ -214,6 +214,7 @@ fn gpos_adjustment(face: &ttf_parser::Face<'_>, gpos: &LayoutTable<'_>, left: Gl
         }
         for lookup_index in feature.lookup_indices {
             let Some(lookup) = gpos.lookups.get(lookup_index) else { continue };
+            if across_marks && !lookup.flags.ignore_marks() { continue; }
             for at in 0..lookup.subtables.len() {
                 let Some(PositioningSubtable::Pair(pair)) = lookup.subtables.get::<PositioningSubtable>(at) else {
                     continue;
@@ -723,7 +724,7 @@ impl<'a> TextLayout<'a> {
 const FITS: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum BreakAfter { #[default] Normal, Soft, InsideCluster }
+enum BreakAfter { #[default] Normal, Soft, InsideCluster, KernedMark }
 
 /// One character after shaping.
 #[derive(Clone, Copy, Debug, Default)]
@@ -989,7 +990,8 @@ fn plain_run<'a>(
     // character does.
     let space_glyph = face.glyph(' ');
     let mut shaped = ScratchVec::<Shaped>::with_capacity(scratch, text.chars().count())?;
-    let check_boundaries = (!sizes.is_empty() || reader.is_some() || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.))
+    let check_boundaries = (spans.len() > 1 || !sizes.is_empty() || reader.is_some()
+        || spacing != 0. || spans.iter().any(|s| s.letter_spacing != 0.))
         && !text.is_ascii() && !Levels::simple_label(text);
     let mut join = true;
     let mut runs = spans.iter().peekable();
@@ -1026,6 +1028,7 @@ fn plain_run<'a>(
         let space = ch == ' ' || tab;
         let control = ch.is_control() && !newline && !space;
         let mut glyph = if newline || control { 0 } else if space { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
+        let previous_base = latin_base;
         if !matches!(ch, '\u{300}'..='\u{36f}') {
             latin_base = (glyph != 0 && text.as_bytes().get(start).is_some_and(u8::is_ascii_alphabetic)).then_some(shaped.len());
         } else if glyph == 0 {
@@ -1084,6 +1087,24 @@ fn plain_run<'a>(
                 source.kerning.adjustment(font, GlyphId(before.glyph), GlyphId(glyph)) as f32 * source.per_unit
             } else { source.kerning(before.glyph, glyph) };
             before.advance += kerning * px;
+            // Only IgnoreMarks lookups can see the preceding Latin base.
+            // Keep its adjustment out of both the mark advance and the
+            // ordinary pair cache, which also includes adjacent-only rules.
+            if fallback == 0 && !matches!(ch, '\u{300}'..='\u{36f}')
+                && let Some(at) = previous_base && at + 1 < shaped.len()
+                && let Some(gpos) = face.kerning.gpos
+                && shaped.as_slice()[at + 1..].iter().all(|m| m.fallback == 0 && face.is_mark(m.glyph))
+            {
+                let font = reader.as_deref().unwrap_or(&face.face);
+                let cluster = &mut shaped.as_mut_slice()[at..];
+                let units = gpos_adjustment(font, &gpos, GlyphId(cluster[0].glyph), GlyphId(glyph), true).unwrap_or(0);
+                if units != 0 {
+                    cluster[0].advance += units as f32 * face.per_unit * px;
+                    let (last, rest) = cluster.split_last_mut().unwrap();
+                    for item in rest { item.after = BreakAfter::InsideCluster; }
+                    last.after = BreakAfter::KernedMark;
+                }
+            }
         }
         join = !tab;
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
@@ -1399,6 +1420,17 @@ struct Broken {
     suffix: Option<Marker>,
 }
 
+// After a break the host reshapes the last cluster without its neighbour.
+// A mark without an anchor sits at the base's restored pen.
+fn restore_mark_pen(row: &mut [Shaped], start: usize, line_end: &mut dyn FnMut(usize, &Shaped) -> f32) -> Option<f32> {
+    if row.last()?.after != BreakAfter::KernedMark { return None; }
+    let mut at = row.len() - 1;
+    while at > 0 && row[at - 1].after == BreakAfter::InsideCluster { at -= 1; }
+    let edge = row[at].x + line_end(start + at, &row[at]);
+    for mark in &mut row[at + 1..] { mark.x = edge; }
+    Some(edge)
+}
+
 fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut ScratchVec<'_, Shaped>,
                line_end: &mut dyn FnMut(usize, &Shaped) -> f32) -> Broken {
 
@@ -1485,6 +1517,9 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
             }
             // Replay from the new origin: even on an empty row the moved
             // word and the letter that triggered the break may not fit.
+            if let Some(edge) = restore_mark_pen(&mut shaped.as_mut_slice()[line_start..index], line_start, line_end) {
+                ink = edge;
+            }
             widest = widest.max(ink);
             line += 1;
             pen = 0.0;
@@ -1559,6 +1594,9 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
                     }
                 }
                 visible -= 1;
+            }
+            if let Some(edge) = restore_mark_pen(&mut last[..visible - before.len()], before.len(), line_end) {
+                marker.left = edge + last[visible - before.len() - 1].spacing;
             }
             suffix = Some(marker);
             widest = widest.max(marker.left + width);

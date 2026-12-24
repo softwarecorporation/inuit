@@ -1252,6 +1252,9 @@ it needs.
    it and the glyph before it, read from `GPOS` or from the `kern` table. Line
    breaking decides where each line ends. In each lookup of `GPOS`, only the
    first pair subtable that holds a pair counts, so a pair is kerned once.
+   An `IgnoreMarks` lookup can pair a Latin base with the letter after its
+   accents. If a wrap or ellipsis removes that letter, the guest restores
+   the base's unpaired advance before positioning the marks.
    After wrapping, the plain guest tries the font's `mkmk` anchors from the
    preceding zero-advance mark's placed origin, then `mark` anchors from the
    original base. Without either pair the mark stays at the pen. Only the ink

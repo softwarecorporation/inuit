@@ -146,6 +146,23 @@ fn wrapped_pairs_fit_without_their_next_letter() {
 }
 
 #[test]
+fn kerning_across_attached_marks_stays_in_the_base_span() {
+    let geist = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+    let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let labels = ["Ax\u{301}B", "x\u{301}\u{302}B!", "אx\u{301}B", "x\u{301}Bא"];
+    for (font, widths) in [(geist.as_slice(), None), (instrument.as_slice(), Some((75, 100)))] {
+        let runs = Runs { weights: Some((700, 400)), widths, ..Runs::default() };
+        check_font(font.to_vec(), &labels, 24, 32, 0, None, runs);
+    }
+    // The next letter no longer kerns with the base after wrapping or clamping.
+    for width in [42, 43] {
+        check_font(geist.to_vec(), &["Ax\u{301}BBBB"], 24, 32, 0, Some((width, 1)), Runs::default());
+    }
+    check_font(geist.to_vec(), &["Ax\u{301}B"], 12, 16, 0, Some((22, 1)), Runs::default());
+    check_font(instrument.to_vec(), &["אx\u{301}V"], 12, 16, 0, Some((13, 0)), Runs::default());
+}
+
+#[test]
 fn focused_accents_keep_variable_advances_across_spaces() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let runs = Runs { weights: Some((700, 400)), widths: Some((75, 100)), ..Runs::default() };
