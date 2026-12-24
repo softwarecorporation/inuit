@@ -340,6 +340,9 @@ pub struct Face<'a> {
     intact: [AtomicU64; 3],
 }
 
+#[derive(PartialEq)]
+enum AccentSplit { Canonical(char, char), Other }
+
 impl<'a> Face<'a> {
     /// Reads face number `index` of a font file.
     pub fn new(data: &'a [u8], index: u32, weight: u16) -> Result<Self, FontError> {
@@ -421,7 +424,7 @@ impl<'a> Face<'a> {
     pub fn composed_pair(&self, base: char, mark: char) -> Option<char> {
         let pair = latin_pair(base, mark)?;
         let glyph = self.glyph(pair);
-        (glyph != 0 && self.expansion(pair, GlyphId(glyph)) != Some((base, mark))).then_some(pair)
+        (glyph != 0 && self.expansion(pair, GlyphId(glyph)) != Some(AccentSplit::Canonical(base, mark))).then_some(pair)
     }
 
     #[doc(hidden)]
@@ -436,14 +439,16 @@ impl<'a> Face<'a> {
             (word, bit)
         };
         let glyph = self.glyph(ch);
-        if glyph != 0 && let Some(pair) = self.expansion(ch, GlyphId(glyph)) { return Some(pair); }
+        if glyph != 0 && let Some(AccentSplit::Canonical(base, mark)) = self.expansion(ch, GlyphId(glyph)) {
+            return Some((base, mark));
+        }
         #[cfg(target_has_atomic = "64")]
         word.fetch_or(bit, Ordering::Relaxed);
         None
     }
 
     #[inline(never)]
-    fn expansion(&self, ch: char, glyph: GlyphId) -> Option<(char, char)> {
+    fn expansion(&self, ch: char, glyph: GlyphId) -> Option<AccentSplit> {
         use ttf_parser::gsub::SubstitutionSubtable;
         let table = self.face.tables().gsub.as_ref()?;
         let script = table.scripts.find(ttf_parser::Tag::from_bytes(b"latn"))?;
@@ -458,12 +463,14 @@ impl<'a> Face<'a> {
                     match (split, sub) {
                         (None, SubstitutionSubtable::Multiple(m)) if let Some(at) = m.coverage.get(glyph) => {
                             let seq = m.sequences.get(at)?.substitutes;
-                            let (base, mark) = ('\u{300}'..='\u{30c}').chain(['\u{327}', '\u{328}']).find_map(|mark| {
+                            let Some((base, mark)) = ('\u{300}'..='\u{30c}').chain(['\u{327}', '\u{328}']).find_map(|mark| {
                                 let (prefix, _) = latin_pairs(mark)?.split_once(ch)?;
                                 Some((prefix.chars().next_back()?, mark))
-                            })?;
+                            }) else { return Some(AccentSplit::Other) };
                             let (a, b) = (GlyphId(self.glyph(base)), GlyphId(self.glyph(mark)));
-                            if a.0 == 0 || b.0 == 0 || seq.len() != 2 || seq.get(0)? != a || seq.get(1)? != b { return None; }
+                            if a.0 == 0 || b.0 == 0 || seq.len() != 2 || seq.get(0) != Some(a) || seq.get(1) != Some(b) {
+                                return Some(AccentSplit::Other);
+                            }
                             split = Some((a, b, base, mark));
                             break;
                         }
@@ -477,7 +484,7 @@ impl<'a> Face<'a> {
                 }
             }
         }
-        split.map(|(_, _, base, mark)| (base, mark))
+        split.map(|(_, _, base, mark)| AccentSplit::Canonical(base, mark))
     }
 
     /// How far the pen moves after a glyph, in ems.
@@ -996,6 +1003,21 @@ pub fn canonical_latin_pair(base: char, mark: char) -> Option<char> {
 
 fn plain_pair(composed: char, mark: char) -> bool {
     composed <= '\u{17f}' || matches!(mark, '\u{301}' | '\u{327}' | '\u{328}')
+}
+
+// A terminal accent after two controls must stay composed or expand back
+// into exactly the two source glyphs. An unrelated split is not intact.
+#[doc(hidden)]
+pub fn terminal_pair_supported(face: Option<&Face<'_>>, base: char, mark: char) -> bool {
+    let Some(pair) = latin_pair(base, mark) else { return false };
+    let Some(face) = face else { return true };
+    let glyph = face.glyph(pair);
+    if glyph == 0 { return false; }
+    match face.expansion(pair, GlyphId(glyph)) {
+        None => true,
+        Some(AccentSplit::Canonical(a, b)) => (a, b) == (base, mark) && face.field_mark_supported(mark),
+        Some(AccentSplit::Other) => false,
+    }
 }
 
 // Hit testing has cells but no face. Check the same repertoire there;

@@ -183,9 +183,9 @@ fn kerning_across_attached_marks_stays_in_the_base_span() {
     check_font(instrument.to_vec(), &["אx\u{301}V"], 12, 16, 0, Some((13, 0)), Runs::default());
 }
 
-// Replace only Geist's GSUB in memory. The Latin script splits é into e and
-// acute, leaves í intact and joins ff into one glyph of a different width.
-fn split_accent_font() -> Vec<u8> {
+// Replace only Geist's GSUB in memory. The Latin script splits é into the
+// requested glyphs, leaves í intact and joins ff into one wider glyph.
+fn split_accent_font(base: char, mark: char) -> Vec<u8> {
     let mut font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec();
     let face = Face::new(&font, 0, 400).unwrap();
     let words: &[u16] = &[
@@ -193,7 +193,7 @@ fn split_accent_font() -> Vec<u8> {
         1, 0x6c61, 0x746e, 8, 4, 0, 0, 0xffff, 2, 0, 1, // latn
         2, 0x6363, 0x6d70, 14, 0x6c69, 0x6761, 20, 0, 1, 0, 0, 1, 1, // ccmp, liga
         2, 6, 34,
-        2, 0, 1, 8, 1, 14, 1, 8, 2, face.glyph('e'), face.glyph('\u{301}'), 1, 1, face.glyph('é'),
+        2, 0, 1, 8, 1, 14, 1, 8, 2, face.glyph(base), face.glyph(mark), 1, 1, face.glyph('é'),
         4, 0, 1, 8, 1, 18, 1, 8, 1, 4, face.glyph('W'), 2, face.glyph('f'), 1, 1, face.glyph('f'),
     ];
     let record = font[12..].chunks_exact(16).find(|r| &r[..4] == b"GSUB").unwrap();
@@ -204,9 +204,39 @@ fn split_accent_font() -> Vec<u8> {
 }
 
 #[test]
+fn a_reexpanded_accent_after_two_controls_keeps_one_field_stop() {
+    let font = split_accent_font('e', '\u{301}');
+    let mut spacing = font.clone();
+    let acute = Face::new(&font, 0, 400).unwrap().glyph('\u{301}');
+    let metrics = spacing[12..].chunks_exact(16).find(|r| &r[..4] == b"hmtx").unwrap();
+    let at = u32::from_be_bytes(metrics[8..12].try_into().unwrap()) as usize + usize::from(acute) * 4;
+    spacing[at..at + 2].copy_from_slice(&500u16.to_be_bytes());
+    assert!(Face::new(&spacing, 0, 400).unwrap().advance(acute) > 0.);
+    let text = "א\u{200b}\u{200d}e\u{301}";
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"fontSize":11,"letterSpacing":-4}}]}"#;
+    let data = serde_json::json!({"s":text}).to_string();
+    let mut bytes = vec![0; 64 * 1024];
+    let mem = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., mem).unwrap();
+    for other in [spacing, split_accent_font('x', '\u{301}'), split_accent_font('e', '\u{300}')] {
+        let face = Face::new(&other, 0, 400).unwrap();
+        let field = layout(&screen, 256., 40., &mut SingleFace(&face), mem).unwrap().nodes[1];
+        assert!(field.cells().is_empty());
+    }
+    let face = Face::new(&font, 0, 400).unwrap();
+    let field = layout(&screen, 256., 40., &mut SingleFace(&face), mem).unwrap().nodes[1];
+    let runs = inuit_text::shape(&face, &[], text, 11.);
+    let stops = inuit_text::shaping::stops_spaced(text, &runs, -4.);
+    assert_eq!(field.cells().len() + 1, stops.len());
+    for stop in stops {
+        assert_eq!(inuit_layout::field_position(text, field.cells(), 40., stop.byte).0, stop.x);
+    }
+}
+
+#[test]
 fn latin_composition_follows_the_fonts_final_substitution() {
     use inuit_text::TextMeasurer;
-    let font = split_accent_font();
+    let font = split_accent_font('e', '\u{301}');
     let face = Face::new(&font, 0, 400).unwrap();
     let mut bytes = [0; 4096];
     let laid = SingleFace(&face).measure("e\u{301}i\u{301}", 16., 400, inuit_core::tree::Family::Sans, 96.,
@@ -580,6 +610,7 @@ fn compare_clicks(face: &Face<'_>, spacing: f32) {
         "אa\u{200f}b", "אA\u{200e}V", "אA\u{200b}V", "אa\u{200d}B", "אf\u{200c}i", "אa\tB",
         "אa\u{301}\u{200f}b", "אa\u{5b0}\u{200d}B", "אa\u{301}\u{200f}", "אa\u{5b0}\u{200d}",
         "אa\u{200f}b\u{301}", "אa\u{5b0}\u{200d}B\u{301}", "אa\u{200d}q\u{323}", "אa\u{200b}i\u{308}",
+        "אa\u{200b}\u{200d}a\u{300}", "אA\u{200f}\u{200d}i\u{308}", "אf\u{200c}\u{200b}i\u{301}",
         "אA\u{200b}\u{2060}V", "אf\u{200b}\u{200d}fi", "א\u{200f}\u{200d}B",
         "\u{200c}\u{200d}aא", "אa\u{200b}\u{200d}", "אf\u{200d}\u{200d}i",
         "א\u{200b}a", "א\u{200d}b", "א\u{200f}a", "אa\u{61c}b",

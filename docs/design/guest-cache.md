@@ -163,8 +163,8 @@ kerning. Beside letters or at the field edge, directional marks take their
 own direction. A zero-width space inherits the previous cell's direction,
 or the paragraph direction at the start. Joiners stay in the preceding
 grapheme. A final invisible cell has a stop but no extra letter spacing.
-Without combining marks, up to two adjacent invisible controls can sit
-between ASCII or Hebrew letters or at either field edge. A zero-width
+Up to two adjacent invisible controls can sit between ASCII or Hebrew
+letters or at either field edge. A zero-width
 joiner after a directional mark or zero-width space shares one spacing
 step with it, with a separate stop halfway through that step. A pair of
 joiners on a letter stays in that letter's grapheme.
@@ -173,7 +173,11 @@ Before an invisible control, a Latin letter at the start of the field or
 just after Hebrew can carry one composed or supported attached mark.
 After a control, the final ASCII letter can carry a Hebrew point or a
 diacritic that canonically composes with at least one ASCII letter.
-The pair itself need not compose: a grave accent can attach to `q`.
+The letter and mark need not compose: a grave accent can attach to `q`.
+With adjacent controls, only the final letter immediately after the pair
+can carry a mark. The font must compose them into one glyph or split
+that glyph back into exactly the original base and zero-advance mark.
+The field must have no adjacent letters that the plain cache might join.
 Fields share the plain shaper's Latin pair table. If the font has a composed glyph
 the plain shaper cannot reproduce, or a coverage-based `ccmp` rule
 replaces the base, the field keeps its old source order. The same

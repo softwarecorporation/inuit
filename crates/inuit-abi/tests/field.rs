@@ -85,6 +85,7 @@ fn mixed_fields_distinguish_directional_marks_joiners_and_tabs() {
     for text in ["אa\u{200f}b", "אA\u{200e}V", "אA\u{200b}V", "אa\u{200d}B", "אf\u{200c}i", "אa\tB", "a\u{200f}bא",
         "אa\u{301}\u{200f}b", "אa\u{5b0}\u{200d}B", "אa\u{301}\u{200f}", "אa\u{5b0}\u{200d}",
         "אa\u{200f}b\u{301}", "אa\u{5b0}\u{200d}B\u{301}", "אa\u{200d}q\u{323}", "אa\u{200b}i\u{308}",
+        "אa\u{200b}\u{200d}a\u{300}", "אA\u{200f}\u{200d}i\u{308}", "אf\u{200c}\u{200b}i\u{301}",
         "אA\u{200b}\u{2060}V", "אA\u{200b}\u{200f}V", "אA\u{200d}\u{200c}V",
         "אa\u{200e}\u{200d}", "א\u{61c}\u{200d}B", "\u{200e}אa", "\u{200d}\u{200d}aא",
         "א\u{200b}a", "א\u{200d}b", "אa\u{200b}", "אa\u{200f}", "אa\u{200d}", "\u{200f}aא", "אa\u{61c}b"] {

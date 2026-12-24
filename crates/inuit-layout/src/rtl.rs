@@ -65,15 +65,21 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
     if controls {
         if !hebrew || !latin_or_separator || stacked { return FieldRun::Unsupported; }
         if attached || composed {
-            if double { return FieldRun::Unsupported; }
             for (at, mark) in text.char_indices().filter(|&(_, ch)| field_mark(ch)) {
                 let mut before = text[..at].chars().rev();
                 let Some(base) = before.next() else { return FieldRun::Unsupported };
                 let previous = before.next();
                 let after = &text[at + mark.len_utf8()..];
+                if double {
+                    // Keep cached ligature splits in source order even when
+                    // hit testing has no font to consult.
+                    if !after.is_empty() || !before.clone().next().is_some_and(invisible)
+                        || inuit_text::has_latin_pair(text) { return FieldRun::Unsupported; }
+                }
                 if previous.is_none_or(|c| matches!(c, 'א'..='ת')) && after.starts_with(invisible) { continue; }
                 if !after.is_empty() || !previous.is_some_and(invisible) { return FieldRun::Unsupported; }
-                if !inuit_text::field_pair_supported(face, base, mark) { return FieldRun::Unsupported; }
+                let supported = if double { inuit_text::terminal_pair_supported } else { inuit_text::field_pair_supported };
+                if !supported(face, base, mark) { return FieldRun::Unsupported; }
                 let Some(face) = face else { continue };
                 // A transparent control can leave this base inside a pair or
                 // triple. Replay has no mark anchor for a ligature component.
@@ -113,11 +119,16 @@ fn trailing_field_marks_require_an_ascii_base_and_a_known_accent() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let face = Face::new(font, 0, 400).unwrap();
     for reader in [Some(&face), None] {
-        for text in ["אa\u{200d}À\u{300}", "אa\u{200d}ב\u{5b0}", "אa\u{200d}q\u{305}", "אa\u{200d}\u{200b}q\u{300}"] {
+        for text in ["אa\u{200d}À\u{300}", "אa\u{200d}ב\u{5b0}", "אa\u{200d}q\u{305}",
+            "אf\u{301}\u{200d}\u{200b}i", "אa\u{200d}\u{200b}q\u{300}", "אa\u{200d}\u{200b}a\u{300}\u{301}",
+            "אff\u{200b}\u{200e}i\u{301}", "אa\u{301}\u{200b}\u{200d}i\u{301}"] {
             assert!(field_run(text, reader) == FieldRun::Unsupported, "{text:?}");
         }
         assert!(field_run("אa\u{200d}q\u{300}", reader) == FieldRun::Controls);
+        assert!(field_run("אa\u{200d}\u{200b}a\u{300}", reader) == FieldRun::Controls);
     }
+    assert!(field_run("אf\u{200d}\u{200b}i\u{301}", Some(&face)) == FieldRun::Unsupported);
+    assert!(field_run("אf\u{200c}\u{200b}i\u{301}", Some(&face)) == FieldRun::Controls);
 }
 
 // A compact cell can cover many glyphs. Reuse the output pens for raw
