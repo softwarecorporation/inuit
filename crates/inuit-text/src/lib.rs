@@ -1442,8 +1442,8 @@ pub fn accent_cells(text: &str, glyphs: usize) -> bool {
     glyphs > ink
 }
 
-// A single zero-width space replays pair kerning. Repeated blanks can
-// keep their separate slots only when the surrounding pair is unkerned.
+// A single zero-width space or a run of joiners can replay letter kerning.
+// A ligature needs the host's cluster boundaries instead.
 fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
     let joiner = control == '\u{200d}';
     while let Some((before, rest)) = text.split_once(control) {
@@ -1452,7 +1452,8 @@ fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
         text = rest.trim_start_matches(control);
         if let (Some(&a), Some(&b)) = (before.as_bytes().last(), text.as_bytes().first())
             && (matches!((a, b), (b'f', b'f' | b'i' | b'j' | b'l') | (b't', b't'))
-                || repeated && face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
+                || repeated && !(joiner && a.is_ascii_alphabetic() && b.is_ascii_alphabetic())
+                    && face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
             return false;
         }
     }
@@ -1613,15 +1614,20 @@ fn plain_run<'a>(
             }
         }
         if across_gap && ch.is_ascii_alphabetic() && fallback == 0
-            && let [.., base, space] = shaped.as_mut_slice()
-            && base.fallback == 0 && base.after == BreakAfter::Normal {
+            && let Some((space, before)) = shaped.as_mut_slice().split_last_mut()
+            && let Some(base) = before.iter_mut().rev().find(|item| !item.control)
+            && base.fallback == 0 && (space.control || base.after == BreakAfter::Normal) {
             let adjustment = face.kerning(base.glyph, glyph);
             if adjustment != 0. {
                 base.advance += adjustment * px;
-                space.after = BreakAfter::KernedZeroWidthSpace;
+                space.after = if space.control { BreakAfter::KernedMark } else { BreakAfter::KernedZeroWidthSpace };
             }
         }
-        across_gap = gap && text.as_bytes()[..start].last().is_some_and(u8::is_ascii_alphabetic);
+        across_gap = (gap || repeated) && {
+            let before = &text[..start];
+            let prefix = if repeated { before.trim_end_matches(ch) } else { before };
+            prefix.as_bytes().last().is_some_and(u8::is_ascii_alphabetic)
+        };
         join = !tab && !blank;
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.

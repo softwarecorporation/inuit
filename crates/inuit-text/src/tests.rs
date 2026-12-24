@@ -150,6 +150,23 @@ fn adjacent_zero_width_spaces_keep_individual_stops_and_tracking() {
 }
 
 #[test]
+fn repeated_joiners_restore_kerning_only_while_the_pair_shares_a_line() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., line_clamp: 2, ..Style::plain_text(1.) };
+    let mut bytes = [0; 8192];
+    let text = "a\u{200d}\u{200d}b\u{200d}\u{200d}c";
+    let a = face.glyph('a');
+    let kern = face.kerning(a, face.glyph('b')) * 20.;
+    assert!(kern < 0.);
+    let cells = plain_cells(&face, text, &style, 35., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(cells.len(), 3);
+    assert_eq!(cells[1].left, face.advance(a) * 20. + kern);
+    assert_eq!(cells[2].top, 0.);
+    let cells = plain_cells(&face, text, &style, 20., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(cells[0].right, face.advance(a) * 20.);
+}
+
+#[test]
 fn zero_width_space_keeps_a_stop_and_tracking_without_missing_ink() {
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let text = "a\u{200b}b";
