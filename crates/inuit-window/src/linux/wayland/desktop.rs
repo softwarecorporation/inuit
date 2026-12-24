@@ -306,11 +306,25 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
     let mut configured = false;
     let mut reconfigure = false;
     let mut scale = 1.;
+    let mut press_pending = false;
+    let mut drained = 0;
     loop {
-        if configured
-            && (reconfigure || host.needs_frame())
-            && let Some(index) = pace.available(reconfigure)
-        {
+        let available = if configured { pace.available(reconfigure) } else { None };
+        // Draw the original press before repeating it. Pointer input can
+        // share a frame with a repeat, even on a continuously moving mouse.
+        let deadline = if available.is_some() && !press_pending { repeat.deadline() } else { None };
+        let due = deadline.is_some_and(|at| at <= Instant::now());
+        // Give queued releases priority, but bound the batch as on X11.
+        let queued = due && drained < 256 && readable(&c.socket, deadline)?;
+        drained = if queued { drained + 1 } else { 0 };
+        if due && !queued && let Some(code) = repeat.due(Instant::now()) && let Some(state) = &mut layout {
+            if host.capturing_key() {
+                repeat.cancel();
+            } else {
+                compose.key(&mut host, code, true, keys.mods, keys.symbol(state, code)?);
+            }
+        }
+        if !queued && let Some(index) = available && (reconfigure || host.needs_frame()) {
             let size = extent(host.size, scale)?;
             let slot = &mut slots[index];
             if slot.as_ref().is_none_or(|b| b.size != size) {
@@ -322,6 +336,7 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
             let buffer = slot.as_ref().unwrap();
             super::pointer_pixels(&mut host.input, scale);
             let pixels = host.draw(scale)?;
+            press_pending = false;
             buffer.file.write_all_at(&pixels, 0)?;
             if viewport != 0 {
                 c.send(viewport, 2, &[host.size.0, host.size.1])?;
@@ -334,18 +349,9 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
             pace.busy[index] = Some(buffer.id);
             c.send(surface, 6, &[])?;
             reconfigure = false;
+            continue;
         }
-        // A queued release or leave takes priority over an expired timer.
-        // Don't accumulate synthetic input while the compositor stalls frames.
-        let deadline = if host.input.is_empty() { repeat.deadline() } else { None };
-        if !readable(&c.socket, deadline)? {
-            if deadline.is_some() && let Some(code) = repeat.due(Instant::now()) && let Some(state) = &mut layout {
-                if host.capturing_key() {
-                    repeat.cancel();
-                } else {
-                    compose.key(&mut host, code, true, keys.mods, keys.symbol(state, code)?);
-                }
-            }
+        if !queued && !readable(&c.socket, deadline)? {
             continue;
         }
         let e = Event::read(&mut c)?;
@@ -447,7 +453,10 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                         } else if state.key_repeats(code + 8) {
                             match host.input.get(start) {
                                 Some(Input::Key(Key::Modifier { .. })) => {}
-                                Some(_) if !capturing => repeat.press(code, Instant::now()),
+                                Some(_) if !capturing => {
+                                    repeat.press(code, Instant::now());
+                                    press_pending = true;
+                                }
                                 _ => repeat.cancel(),
                             }
                         }

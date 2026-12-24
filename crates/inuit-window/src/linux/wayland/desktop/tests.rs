@@ -47,6 +47,10 @@ struct Session {
 }
 
 fn session(seats: VecDeque<(u32, u32)>) -> io::Result<Session> {
+    session_with_files(seats, VecDeque::new())
+}
+
+fn session_with_files(seats: VecDeque<(u32, u32)>, files: VecDeque<File>) -> io::Result<Session> {
     let (socket, mut peer) = UnixStream::pair()?;
     let (tx, rx) = std::sync::mpsc::channel();
     // Deadlock guard only. Pongs, not timeouts, delimit the observed requests.
@@ -54,7 +58,7 @@ fn session(seats: VecDeque<(u32, u32)>) -> io::Result<Session> {
     let client = std::thread::spawn(move || {
         let c = Connection {
             socket,
-            files: VecDeque::new(),
+            files,
             globals: HashMap::from([
                 ("wl_compositor".into(), (1, 4)),
                 ("wl_shm".into(), (2, 1)),
@@ -86,6 +90,60 @@ fn session(seats: VecDeque<(u32, u32)>) -> io::Result<Session> {
         }
     };
     Ok(Session { peer, client, rx, wm, seat, surface, top, xdg, fractional })
+}
+
+#[test]
+fn release_before_frame_callback_discards_overdue_repeat() -> io::Result<()> {
+    let map = b"xkb_keymap { xkb_keycodes { <AD01> = 24; <AD02> = 25; };
+        xkb_types { type \"ONE_LEVEL\" { modifiers = None; }; }; xkb_compatibility { };
+        xkb_symbols { key <AD01> { [ q ], repeat=yes }; key <AD02> { [ w ], repeat=yes }; }; };\0";
+    // SAFETY: the name is terminated and the new descriptor belongs to this test.
+    let fd = unsafe { libc::memfd_create(c"keymap".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 { return Err(io::Error::last_os_error()); }
+    let file = unsafe { File::from_raw_fd(fd) };
+    file.write_all_at(map, 0)?;
+    let Session { mut peer, client, rx, seat, surface, top, xdg, .. } =
+        session_with_files([(4, 5)].into(), [file].into())?;
+    peer.write_all(&message(seat, 0, &[3]))?;
+    let mouse = Event::read(&mut peer)?.arg(0)?;
+    let keyboard = Event::read(&mut peer)?.arg(0)?;
+    peer.write_all(&message(keyboard, 0, &[1, map.len() as u32]))?;
+    peer.write_all(&message(keyboard, 5, &[10, 0]))?;
+    peer.write_all(&message(keyboard, 1, &[1, surface, 0]))?;
+    peer.write_all(&message(keyboard, 3, &[2, 3, 16, 1]))?;
+    peer.write_all(&message(xdg, 0, &[4]))?;
+    let frame = |peer: &mut UnixStream| -> io::Result<_> {
+        let mut buffer = 0;
+        loop {
+            let e = Event::read(peer)?;
+            if e.id == surface && e.op == 1 { buffer = e.arg(0)?; }
+            if e.id == surface && e.op == 3 { return Ok((buffer, e.arg(0)?)); }
+        }
+    };
+    let (buffer, callback) = frame(&mut peer)?;
+    assert_eq!(rx.try_recv().unwrap(), [Input::Text("q".into())]);
+    // Zero delay makes the timer due immediately, but the first frame is
+    // still pending. Release q and switch to w before allowing another draw.
+    peer.write_all(&message(keyboard, 3, &[5, 6, 16, 0]))?;
+    peer.write_all(&message(keyboard, 3, &[7, 8, 17, 1]))?;
+    peer.write_all(&message(callback, 0, &[9]))?;
+    let (_, next) = frame(&mut peer)?;
+    assert_eq!(rx.try_recv().unwrap(), [Input::Text("w".into())]);
+    // Motion on both sides of the callback must neither suppress the new
+    // owner's repeat nor force the client to drain the whole burst first.
+    peer.write_all(&message(mouse, 0, &[9, surface, 256, 512]))?;
+    peer.write_all(&message(buffer, 0, &[]))?;
+    let motions = 1024;
+    let burst = message(mouse, 2, &[11, 512, 768]).repeat(motions);
+    peer.write_all(&[message(next, 0, &[10]), message(DISPLAY, 1, &[next]), burst].concat())?;
+    frame(&mut peer)?;
+    peer.write_all(&message(top, 1, &[]))?;
+    client.join().unwrap()?;
+    let events = rx.try_recv().unwrap();
+    assert_eq!(events.first(), Some(&Input::Hover(Some((1., 2.)))));
+    assert_eq!(events.last(), Some(&Input::Text("w".into())));
+    assert!(events.len() < motions + 2);
+    Ok(())
 }
 
 #[test]

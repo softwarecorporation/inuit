@@ -246,6 +246,35 @@ fn companion_pixels_and_input() {
     assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Key(Key::Down));
     assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), Input::Text("a".into()));
     eprintln!("press and release at ({x}, {y}) points, {action}, Down, text a");
+    // Releasing the previous owner must not stop w. Shift changes its
+    // symbol without taking ownership, on both X11 and Wayland.
+    run("xdotool", &["keydown", "q", "keydown", "w", "keyup", "q"]);
+    let next = || received.recv_timeout(TIMEOUT).unwrap();
+    let letter = |s: &str| Input::Text(s.into());
+    let shift = |pressed| Input::Key(Key::Modifier { modifier: "shift", pressed });
+    let until_shift = |pressed, previous| {
+        let end = Instant::now() + TIMEOUT;
+        loop {
+            let input = received.recv_timeout(end.saturating_duration_since(Instant::now())).unwrap();
+            if input == shift(pressed) {
+                break;
+            }
+            assert_eq!(input, letter(previous));
+        }
+    };
+    assert_eq!(next(), letter("q"));
+    assert_eq!(next(), letter("w"));
+    assert_eq!(next(), letter("w"));
+    for (action, pressed, before, after) in [("keydown", true, "w", "W"), ("keyup", false, "W", "w")] {
+        run("xdotool", &[action, "Shift_L"]);
+        until_shift(pressed, before);
+        assert_eq!(next(), letter(after));
+    }
+    run("xdotool", &["keyup", "w", "key", "Shift_L"]);
+    until_shift(true, "w");
+    assert_eq!(next(), shift(false));
+    assert_eq!(received.recv_timeout(Duration::from_millis(350)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+    eprintln!("repeat q → w → W → w → quiet");
     if wayland {
         let keyboard = |setting, value| {
             run("swaymsg", &["input", "type:keyboard", setting, value]);

@@ -119,7 +119,11 @@ missing repeat settings disable repeat. The [timer](../../crates/inuit-window/sr
 tracks the most recent repeatable XKB key and looks up its symbol with the
 current modifiers on each tick. Releasing that key, losing keyboard focus or
 capability, or changing keymap or layout group cancels it. Returning focus
-does not replay held keys. The Sway test checks release, focus and zero rate.
+does not replay held keys. The client draws the initial press before repeating
+and waits for a free frame before generating another tick. It processes up to
+256 queued events first so a release can cancel a late tick without letting
+continuous pointer motion starve a held key. The Sway test checks release,
+focus and zero rate.
 Other X11 groups and levels, system input methods, clipboard, reconnect and
 GPU memory export remain separate work.
 
