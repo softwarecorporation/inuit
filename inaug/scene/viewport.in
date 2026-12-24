@@ -127,6 +127,21 @@ fn column-centre(column: Int) -> f32 {
   return x + 0.5;
 }
 
+// Every row of an unmapped picture samples the same columns. Start at
+// the visible device column, but measure from the original picture edge.
+fn inuit-scene-picture-columns(axis: Int, first: Int, count: Int, out: Int) -> void {
+  let left = f32_from_bits(load32(axis));
+  let width = f32_from_bits(load32(axis + 4));
+  let start = f32_from_bits(load32(axis + 8));
+  let span = f32_from_bits(load32(axis + 12));
+  let i = 0;
+  while i < count {
+    let x = start + (column-centre(first + i) - left) / width * span;
+    store32(out + i * 4, x.to_bits());
+    i = i + 1;
+  }
+}
+
 // Search each half towards the centre. Keep the sum of squares in the same
 // order as the point sample, including at tangencies. A negative result
 // requests point sampling if rounding moved the arc across the midpoint.

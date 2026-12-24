@@ -23,6 +23,7 @@ pub struct Viewport {
     scroll_interior:
         unsafe extern "C" fn(*const f32, *const f32, isize, isize, *mut isize) -> usize,
     clip_row: unsafe extern "C" fn(*const usize, *const usize, usize, *mut usize) -> usize,
+    picture_columns: unsafe extern "C" fn(*const f32, usize, usize, *mut f32),
     rounded: unsafe extern "C" fn(*const usize, *const usize, usize, usize) -> usize,
     offscreen: unsafe extern "C" fn(*const usize, *const usize, *const usize) -> usize,
     visible: unsafe extern "C" fn(*const usize, *const usize, *const usize, *mut usize) -> usize,
@@ -46,6 +47,8 @@ pub fn viewport() -> Option<&'static Viewport> {
         ) -> usize;
         #[link_name = "inuit-scene-clip-row"]
         fn clip_row(rect: *const usize, radii: *const usize, py: usize, span: *mut usize) -> usize;
+        #[link_name = "inuit-scene-picture-columns"]
+        fn picture_columns(axis: *const f32, first: usize, count: usize, out: *mut f32);
         #[link_name = "inuit-scene-rounded"]
         fn rounded(rect: *const usize, radii: *const usize, px: usize, py: usize) -> usize;
         #[link_name = "inuit-scene-offscreen"]
@@ -71,6 +74,7 @@ pub fn viewport() -> Option<&'static Viewport> {
         cell_at,
         scroll_interior,
         clip_row,
+        picture_columns,
         rounded,
         offscreen,
         visible,
@@ -129,6 +133,13 @@ impl Viewport {
             )
         };
         (hit == 1).then(|| edges.map(|n| n as i32))
+    }
+
+    /// Source positions for consecutive device columns, given destination
+    /// left and width followed by source left and width.
+    pub fn picture_columns(&self, axis: [f32; 4], first: usize, out: &mut [f32]) {
+        // SAFETY: axis lends four floats and out lends exactly count writable floats.
+        unsafe { (self.picture_columns)(axis.as_ptr(), first, out.len(), out.as_mut_ptr()) };
     }
 
     /// Narrow a half-open range of device columns. None requests point sampling.

@@ -2045,6 +2045,16 @@ offsets 0, 4, 8 and 12. Indexing an `Int` pointer instead would step by a
 machine word. The [test](../../crates/inuit-scene/tests/inauguration-viewport.rs)
 covers overlaps, empty input and fractional boundaries on both axes.
 
+### Picture rows share source columns
+
+For an untransformed picture with square corners and a rectangular clip,
+the software painter checks both extreme pixel centres for full coverage.
+When at least 32 columns and eight rows are visible, `inuit-scene-picture-columns`
+maps up to 128 centres at a time into the source picture. Rows reuse those
+512 bytes on the stack. Clipping changes the first column, never the origin
+or the order of the floating-point operations. Partial edges, rounded clips
+and builds without the binding keep the point sampler.
+
 ### Rounded clips use points for hits and spans for paint
 
 `inuit-scene-rounded` tests a pointer against the selected corner. The box

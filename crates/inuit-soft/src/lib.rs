@@ -748,6 +748,35 @@ fn paint_image(record: &DrawRecord, table: &[DrawRecord], image: RgbaPage<'_>, s
     let map = target.map;
     let rect = Rect::new(left, top, width, height);
     let (x0, y0, x1, y1) = draw_bounds(record, region, map);
+    // For a square-cornered picture both coverage and the rectangular clip
+    // hold throughout if they hold at opposite extremes. Keep partial edges
+    // on the point sampler and never reorder overlapping target rows.
+    let solid = |x: i32, y: i32| {
+        let [cx, cy] = sample(None, x, y);
+        inside(record, table, cx, cy) && edge(cx, cy, record.rect, [0.; 4], 0.) == 255
+    };
+    if map.is_none() && record.border == 0. && record.clip_index() == 0
+        && x1.saturating_sub(x0) >= 32 && y1.saturating_sub(y0) >= 8 && x1 <= 1 << 23
+        && target.stride / 4 >= (x1 - x0) as usize
+        && solid(x0, y0) && solid(x1 - 1, y1 - 1)
+        && let Some(native) = inuit_inaug::viewport()
+    {
+        let mut columns = [0.; 128];
+        for first in (x0..x1).step_by(columns.len()) {
+            let count = columns.len().min((x1 - first) as usize);
+            let (span, _) = columns.split_at_mut(count);
+            native.picture_columns([left, width, from_x, source_width], first as usize, span);
+            for py in y0..y1 {
+                let y = from_y + (py as f32 + 0.5 - top) / height * source_height;
+                for (px, &x) in (first..x1).zip(span.iter()) {
+                    if let Some(rgba) = pixel(image.pixels, image.width, image.height, stride, x as i32, y as i32) {
+                        blend(target, px, py, u32::from_be_bytes(rgba), 255);
+                    }
+                }
+            }
+        }
+        return;
+    }
     for py in y0..y1 {
         for px in x0..x1 {
             let [cx, cy] = sample(map, px, py);
