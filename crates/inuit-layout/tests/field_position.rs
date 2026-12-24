@@ -37,6 +37,15 @@ fn tied_rows_keep_both_pens_and_ignore_the_farther_row_between_them() {
 }
 
 #[test]
+fn a_row_with_only_a_combining_mark_cannot_hide_the_nearest_stop() {
+    let mut cells = [cell(0, 0., 0., 0), cell(1, 0., 12., 0), cell(3, 0., 24., 0)];
+    cells[1].end = 3;
+    for (y, byte) in [(11., 0), (12., 0), (13., 3)] {
+        assert_eq!(field_hit("a\u{301}b", &cells, 12., 0., y), byte, "y={y}");
+    }
+}
+
+#[test]
 fn trailing_newline_can_win_without_a_cell_on_its_row() {
     let cells = [cell(0, 0., 0., 0), cell(1, 4., 12., 1)];
     assert_eq!(field_position("a\n", &cells, 12., 1), (10., 12.));

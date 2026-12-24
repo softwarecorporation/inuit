@@ -2086,6 +2086,8 @@ returns two indices into the existing cells, covering every tied nearest row.
 The final comparison still checks row distance before horizontal distance
 and byte offset, since a farther row can sit between two equally close rows.
 Without the library, or when the outer tops match, it compares all cells.
+It also checks all cells if the nearest span starts with an attached mark:
+a row made entirely of such marks has no insertion point of its own.
 Mixed-direction single lines keep their separate visual stops.
 
 For a source byte, Rust's slice search selects the first containing cell

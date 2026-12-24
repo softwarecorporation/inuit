@@ -873,18 +873,21 @@ pub fn field_hit(text: &str, cells: &[Cell], line: f32, x: f32, top: f32) -> usi
         return best.1;
     }
     let (end, bottom) = field_end(text, cells, line);
+    let attached = |cell: &Cell| matches!(text.as_bytes().get(cell.start), Some(0xcc | 0xcd))
+        && !inuit_core::edit::is_grapheme_boundary(text, cell.start);
     // Equal outer rows are a hint to skip narrowing, not an ordering guarantee.
     let cells = if cells.first().zip(cells.last()).is_some_and(|(a, b)| a.top != b.top)
         && let Some(native) = inuit_inaug::viewport() {
-        native.field_rows(cells, top, bottom)
+        let nearest = native.field_rows(cells, top, bottom);
+        // A row containing only attached marks has no insertion point.
+        if nearest.first().is_some_and(attached) { cells } else { nearest }
     } else { cells };
     let row = |y: f32| (y - top).abs().to_bits();
     let mut best = (row(bottom), column(end, text.len()));
     for cell in cells {
         // Plain cells preserve each mark's byte offset. Its pen can coincide
         // with the next letter, but it is not a separate insertion point.
-        if matches!(text.as_bytes().get(cell.start), Some(0xcc | 0xcd))
-            && !inuit_core::edit::is_grapheme_boundary(text, cell.start) { continue; }
+        if attached(cell) { continue; }
         let pen = if cell.level % 2 == 0 { cell.left } else { cell.right };
         best = best.min((row(cell.top), column(pen, cell.start)));
     }
