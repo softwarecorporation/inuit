@@ -547,7 +547,9 @@ impl<'a> Lower<'a, '_> {
             // Each item is named by where its list lies in the context and by
             // its position in it, so that a binding inside the loop can be
             // written to: `rows[1]` for the second item of `rows`.
-            let list = self.address(bind.strip_suffix(".iter()").unwrap_or(bind), scope, scratch)?;
+            let source = bind.trim();
+            let source = source.strip_suffix(".iter()").unwrap_or(source);
+            let list = self.address(source, scope, scratch)?;
             // The keys of the body name the list as the template writes it,
             // as `rows[1]` does, and that name is unique under the parent while
             // no other loop stands over this one. A loop read in the body of
@@ -558,7 +560,7 @@ impl<'a> Lower<'a, '_> {
             // the list is the context's own.
             let named = match turn {
                 None => bind,
-                Some(_) if list != bind => list,
+                Some(_) if list != source => list,
                 Some(_) => match scope.map(|scope| scope.path) {
                     Some(outer) => concat_through(scratch, &[outer, ".", bind])?,
                     None => bind,
@@ -867,7 +869,7 @@ impl<'a> Lower<'a, '_> {
                     // Whoever keeps the state of the field writes its text back
                     // through the binding, so an input inside a loop keeps the
                     // path of its value, as `rows[1].label`, and not `item.label`.
-                    out.bind = self.address(bind, scope, scratch)?;
+                    out.bind = self.address(bind.trim(), scope, scratch)?;
                     if secure { (self.secure_field)(out.path, text, scratch)?; }
                     // The caret stands in the text itself, and is placed among
                     // the marks that a field which hides it draws for it. The

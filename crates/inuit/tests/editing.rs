@@ -65,6 +65,46 @@ fn tab_between_two_inputs_that_share_a_key_edits_the_second() {
 }
 
 #[test]
+fn binding_whitespace_does_not_redirect_an_edit() {
+    let mut host = host();
+    let ir = json!({"version":7,"root":[{
+        "kind":"forEach", "bind":" groups.iter()\t", "itemName":"group", "itemBody":[{
+            "kind":"forEach", "bind":"\u{2009}group.tags\u{3000}", "itemName":"tag", "itemBody":[
+                {"kind":"input", "bind":" tag.name "}
+            ]
+        }]
+    }]}).to_string();
+    let mut context = json!({"groups":[{"tags":[{"name":"a"}]},{"tags":[{"name":"b"},{"name":"c"}]}]});
+    let data = context.to_string();
+    let frame = host.frame(ir.as_bytes(), data.as_bytes(), 300., 160., 1.).unwrap();
+    let field = frame.screen.nodes.last().unwrap();
+    assert_eq!(field.text, "c");
+    let mut fields = Fields::new();
+    assert!(fields.focus_key(&frame, field.key).unwrap());
+    fields.apply(&Input::Text("!".into())).unwrap();
+    fields.bind(&mut context);
+    assert_eq!(context["groups"], json!([{"tags":[{"name":"a"}]},{"tags":[{"name":"b"},{"name":"c!"}]}]));
+    assert_eq!(field.bind, "groups[1].tags[1].name");
+}
+
+#[test]
+fn a_shared_list_inside_two_rows_has_distinct_focus_paths() {
+    let mut host = host();
+    let data = br#"{"rows":[1,2],"tags":["a"]}"#;
+    for list in ["tags", " tags ", "tags.iter()", " tags.iter() "] {
+        let ir = json!({"version":7,"root":[{
+            "kind":"forEach", "bind":"rows", "itemBody":[{
+                "kind":"forEach", "bind":list, "itemBody":[{"kind":"input", "bind":"item"}]
+            }]
+        }]}).to_string();
+        let frame = host.frame(ir.as_bytes(), data, 300., 160., 1.).unwrap();
+        let [_, first, second] = frame.screen.nodes else { panic!("expected two fields") };
+        assert_ne!(first.path, second.path, "{list}");
+        assert_eq!((first.bind, second.bind), ("tags[0]", "tags[0]"));
+    }
+}
+
+#[test]
 fn an_edit_inside_a_loop_is_written_to_the_item_the_input_belongs_to() {
     let mut frame_host = host();
     // An input in a loop is bound to the item of its turn, as `item.label` is.
