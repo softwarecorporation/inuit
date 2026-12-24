@@ -476,9 +476,10 @@ of that string. Each string is read with every size of arena that matters: one
 byte too small for each block its bytes need, exactly enough for each, and more.
 
 The reader skips four bytes at a time until a word might contain a control
-byte, a backslash or a quote. It then reads individual bytes through the end
-of the string, so errors still identify the exact byte. It loads only whole
-words inside the input and still validates the complete UTF-8 string.
+byte, a backslash or a quote. It checks that word one byte at a time so errors
+identify the exact byte. After a backslash and the byte that follows it, the
+reader waits for four ordinary bytes before scanning words again. It loads
+only whole words inside the input and still validates the complete UTF-8 string.
 
 On an M5 Pro, reading all 39 keys and string values in the previous companion
 context took 1.16 µs of thread CPU
