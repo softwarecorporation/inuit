@@ -144,6 +144,22 @@ pub fn path_radius(width: f32, scale: f32) -> Option<u16> {
     None
 }
 
+/// One dimension of a path mask, in whole device pixels.
+pub fn path_extent(length: f32) -> Option<i32> {
+    #[cfg(all(inauguration_path, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-path-extent"]
+            fn extent(bits: u64) -> i64;
+        }
+        // SAFETY: only the bits of a single float cross the call.
+        return Some(unsafe { extent(length.to_bits().into()) } as i32);
+    }
+    #[cfg(not(all(inauguration_path, target_pointer_width = "64")))]
+    let _ = length;
+    None
+}
+
 /// Upper bound on the edges needed to flatten a path image.
 pub fn path_edge_room(commands: &[PathCommand]) -> Option<usize> {
     #[cfg(all(inauguration_path, target_pointer_width = "64"))]

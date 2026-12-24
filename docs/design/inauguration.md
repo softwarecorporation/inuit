@@ -1960,7 +1960,9 @@ the nearest quarter device pixel and ignores radii outside 1–16384 quarter
 pixels. The image bounds clip the outline. These classes leave ordinary
 picture sources alone and require no change to View IR or the mask page.
 
-`inuit-path-radius` converts stroke widths to quarter pixels. Before
+`inuit-path-radius` converts stroke widths to quarter pixels. `inuit-path-extent`
+rounds each device dimension to 1–4096 pixels before the scene looks up
+shared coverage or allocates the mask. Before
 rasterization, `inuit-path-edge-room` reserves sixteen edges per curve
 and one per other command, including a possible closing edge for each move.
 The [path comparison](../../crates/inuit-inaug/tests/path.rs) checks the

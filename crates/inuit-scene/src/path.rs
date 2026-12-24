@@ -64,7 +64,8 @@ pub(super) fn image<'a, 's>(
 ) -> Result<DrawRecord, Full> {
     // No path coordinate can reach beyond 4096 device pixels. A larger
     // layout box therefore needs no coverage beyond that point.
-    let [w, h] = [rect.w, rect.h].map(|n| round(n).clamp(1., 4096.) as i32);
+    let [w, h] = [rect.w, rect.h]
+        .map(|n| inuit_inaug::path_extent(n).unwrap_or_else(|| round(n).clamp(1., 4096.) as i32));
     // Page numbers live only for this emission. Position, clip and ink
     // belong to the individual draw, not to the coverage it samples.
     let key = Coverage { size: [w, h], paint, commands };

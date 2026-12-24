@@ -2,7 +2,7 @@
 #![cfg(feature = "rust-way")]
 
 use inuit::{Host, software};
-use inuit_inaug::{PathCommand as C, Way, choose, path_edge_room, path_radius};
+use inuit_inaug::{PathCommand as C, Way, choose, path_edge_room, path_extent, path_radius};
 
 fn draw(way: Way, classes: &str, scale: f32) -> Vec<u8> {
     choose(way);
@@ -45,7 +45,26 @@ fn path_image_geometry_matches_rust() {
     ] {
         assert_eq!(path_radius(width, 1.), Some(radius), "width {width}");
     }
+    for n in 0..=4096 {
+        let half = n as f32 + 0.5;
+        for (length, expected) in [
+            (half.next_down(), n),
+            (half, n + 1),
+            (half.next_up(), n + 1),
+        ] {
+            assert_eq!(
+                path_extent(length),
+                Some(expected.clamp(1, 4096)),
+                "length {length}"
+            );
+        }
+    }
+    for length in [f32::NEG_INFINITY, -1., 0., f32::NAN] {
+        assert_eq!(path_extent(length), Some(1));
+    }
+    assert_eq!(path_extent(f32::INFINITY), Some(4096));
     choose(Way::Rust);
+    assert_eq!(path_extent(1.), None);
     assert_eq!(path_edge_room(&commands), None);
     assert_eq!(path_radius(1., 1.), None);
     for scale in [1., 1.5, 2.] {

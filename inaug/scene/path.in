@@ -109,6 +109,16 @@ fn inuit-path-radius(width-bits: Int, scale-bits: Int) -> Int {
   return 0;
 }
 
+// Round a device length to a whole mask dimension. Path coordinates
+// cannot reach beyond 4096 pixels. Bound the value before conversion.
+fn inuit-path-extent(bits: Int) -> Int {
+  let length: f32 = f32_from_bits(bits);
+  let biased = length + 0.5;
+  if biased >= 4096.0 { return 4096; }
+  if biased >= 1.0 { return biased.to_i32(); }
+  return 1;
+}
+
 // Reserve one edge per command, including a possible implicit close for
 // each move. Quadratics and cubics each need sixteen instead of one.
 fn inuit-path-edge-room(commands: Int, count: Int) -> Int {
