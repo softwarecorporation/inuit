@@ -139,6 +139,8 @@ unsafe extern "C" {
     fn inline_row(top: usize, size: usize, height: usize, ascent: usize, minimum: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-line-end"]
     fn line_end(x: usize, advance: usize, gap: usize, marker: usize, limit: usize, out: *mut usize) -> usize;
+    #[link_name = "inuit-layout-gap-fits"]
+    safe fn gap_fits(pen: usize, advance: usize, alone: usize, tracking: usize, next: usize, limit: usize) -> usize;
     #[link_name = "inuit-layout-hebrew-class"]
     safe fn hebrew_class(ch: usize) -> usize;
     #[link_name = "inuit-layout-number-run"]
@@ -583,6 +585,17 @@ pub fn line_end_of(x: f32, advance: f32, gap: f32, marker: f32, limit: f32) -> (
     }
     let edge = x + advance + gap;
     (edge, edge + marker <= limit)
+}
+
+/// Whether shortening a gap-only row can now admit the following letter.
+pub fn gap_row_fits(pen: f32, advance: f32, alone: f32, tracking: f32, next: f32, limit: f32) -> bool {
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        let [x, a, end, gap, after, room] = [pen, advance, alone, tracking, next, limit].map(|v| v.to_bits() as usize);
+        return gap_fits(x, a, end, gap, after, room) != 0;
+    }
+    let edge = pen + advance;
+    tracking > 0. && edge <= limit && (pen + alone <= limit || edge + tracking + next <= limit)
 }
 
 /// Baseline and bottom of a mixed-size row, in device pixels.

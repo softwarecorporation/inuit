@@ -256,6 +256,26 @@ fn cases() -> Vec<u8> {
             count += 1;
         }
     }
+    // The letter has to fit with its kern and at least one legal ending.
+    for (advance, alone, next) in [(4.68_f32, 4.88_f32, 5_f32), (9., 15., 2.), (12., 11., 7.), (0., 0., 0.)] {
+        for tracking in [-2_f32, -0., 0., 0.000001, 0.1, 2.] {
+            let mut x = 0_f32;
+            for _ in 0..17 {
+                x += tracking;
+                let edge = x + advance;
+                let needed = edge.max((x + alone).min(edge + tracking + next));
+                for limit in [needed.next_down(), needed, needed.next_up(), f32::INFINITY] {
+                    let fits = tracking > 0. && needed <= limit;
+                    assert_eq!(inuit_inaug::gap_row_fits(x, advance, alone, tracking, next, limit), fits);
+                    let args = [x, advance, alone, tracking, next, limit].map(f32::to_bits);
+                    for word in [28, 6].into_iter().chain(args).chain([1, fits.into()]) {
+                        bytes.extend(u64::from(word).to_le_bytes());
+                    }
+                    count += 1;
+                }
+            }
+        }
+    }
     // Odd negative halves truncate towards zero. Below marks never move up.
     for (advance, left, right, x) in [(501, -120, 80, 270), (10, -3, 12, 1), (0, -32768, 32767, 1)] {
         for (edge, near, em, above, y) in [

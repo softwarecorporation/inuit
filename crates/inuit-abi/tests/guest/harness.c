@@ -1256,6 +1256,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*text_origin)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-text-origin");
     Word (*inline_row)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-inline-row");
     Word (*line_end)(Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-line-end");
+    Word (*gap_fits)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-gap-fits");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
     Word (*hebrew_class)(Word) = load(object, "inuit-layout-hebrew-class");
     Word (*number_run)(const uint8_t *, Word, Word) = load(object, "inuit-layout-number-run");
@@ -1286,7 +1287,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 27 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 28 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 28 && words != 6) fail("expected six gap retry arguments");
         if (helper == 27 && words != 7) fail("expected seven unanchored mark arguments");
         if (helper == 26 && words != 3) fail("expected three single track arguments");
         if (helper == 25 && words != 6) fail("expected six grid contribution arguments");
@@ -1435,6 +1437,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             free_mark(in[0], in[1], in[2], in[3], in[4], in[5], in[6], out + 1);
             if (out[0] != MARK || out[3] != MARK) fail("unanchored mark wrote outside the two lent words");
             memcpy(got, out + 1, 2 * sizeof(Word));
+            break;
+        case 28:
+            if (results != 1) fail("expected one gap retry decision");
+            got[0] = gap_fits(in[0], in[1], in[2], in[3], in[4], in[5]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

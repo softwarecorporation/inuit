@@ -133,8 +133,11 @@ keeps a blank glyph slot and a separate caret stop. Letters kern across it
 and recover their own advances when the pair wraps. The gap adds only
 tracking, and no width at the end of a row before an ellipsis-only row.
 Adjacent gaps keep individual stops even between kerned letters. If a row
-holds only gaps, the breaker reuses its pen positions for identical rows
-until the next letter can fit or the line limit intervenes. It needs no
+holds only gaps, the breaker searches the stored pens rather than rounding
+tracking again. Inauguration tests whether the next letter fits alone or
+with its neighbour. With zero or negative tracking a shorter run cannot
+bring the letter closer. The breaker copies only full rows before the line
+limit and leaves the final row for ordinary wrapping. It needs no
 extra scratch. Kerned nonletter pairs across multiple gaps and potential
 ligatures (`ff`, `fi`, `fj`, `fl`, `tt`) still need the host's cluster boundaries.
 

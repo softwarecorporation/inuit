@@ -209,6 +209,19 @@ fn inuit-layout-line-end(x: Int, advance: Int, gap: Int, marker: Int, limit: Int
   return 0;
 }
 
+// A shorter gap run can bring the letter closer only with positive
+// tracking. A kerned letter must fit alone or with its next neighbour.
+fn inuit-layout-gap-fits(pen: Int, advance: Int, alone: Int, tracking: Int, next: Int, limit: Int) -> Int {
+  let x = f32_from_bits(pen);
+  let gap = f32_from_bits(tracking);
+  let room = f32_from_bits(limit);
+  let edge = x + f32_from_bits(advance);
+  if gap > 0.0 && edge <= room {
+    if x + f32_from_bits(alone) <= room || edge + gap + f32_from_bits(next) <= room { return 1; }
+  }
+  return 0;
+}
+
 // A printable ASCII row has one pen per nonblank byte unless shaping
 // joined letters. Reject other rows before reusing measured positions.
 fn inuit-layout-ink-count(text: Int, len: Int) -> Int {

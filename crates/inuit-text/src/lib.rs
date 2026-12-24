@@ -2040,8 +2040,8 @@ fn restore_mark_pen(row: &mut [Shaped], start: usize, line_end: &mut dyn FnMut(u
 fn repeat_gap_rows(row: &mut [Shaped], count: usize, room: f32, line: &mut u32, last: u32,
                    mut nominal: impl FnMut(usize, &Shaped) -> f32) -> usize {
     let Some(end) = row.iter().position(|g| g.after != BreakAfter::KernedZeroWidthSpace) else { return 0; };
-    if end <= count { return 0; }
-    let mut left = end - count;
+    if end <= count * 2 || *line == last { return 0; }
+    let left = end - count;
     let letter = row[end];
     // A narrow letter can fit only with its next kern. If it cannot end
     // the row, neither the following gap nor the next letter may fit either.
@@ -2051,16 +2051,13 @@ fn repeat_gap_rows(row: &mut [Shaped], count: usize, room: f32, line: &mut u32, 
     if let Some(gap) = tail.first() && gap.after == BreakAfter::KernedZeroWidthSpace {
         next = next.min(nominal(end + 1, gap));
     }
-    // With nonpositive tracking a shorter run cannot bring the letter closer.
-    while left > count && *line < last {
-        let x = row[left].x;
-        let edge = x + letter.advance;
-        if letter.spacing > 0. && edge <= room
-            && (x + alone <= room || edge + letter.spacing + next <= room) { break; }
-        left -= count;
-        *line += 1;
-    }
-    let (first, rest) = row[..end - left].split_at_mut(count);
+    // Positive tracking gives a prefix of fitting pens. Otherwise none
+    // fit. Leave the final partial or complete row to the ordinary breaker.
+    let pens = &row[count + 1..=left];
+    let fits = pens.partition_point(|g| inuit_inaug::gap_row_fits(g.x, letter.advance, alone, letter.spacing, next, room));
+    let copies = (pens.len() - fits).div_ceil(count).min((last - *line) as usize);
+    *line += copies as u32;
+    let (first, rest) = row[..count * (1 + copies)].split_at_mut(count);
     for (i, copy) in rest.chunks_exact_mut(count).enumerate() {
         for (gap, original) in copy.iter_mut().zip(first.iter()) {
             gap.x = original.x;
