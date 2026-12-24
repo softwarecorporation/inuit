@@ -471,15 +471,37 @@ fn repeated_grid_probes_need_only_one_column_table() {
         assert_eq!(laid.nodes[3].rect.w, 4096. / cols as f32);
         Ok::<_, inuit_core::scratch::Full>(scratch.used())
     };
-    let budget = measure(8, 65536).unwrap() + (2048 - 8) * 8;
+    let budget = measure(2048, 65536).unwrap();
+    assert!(budget <= measure(8, 65536).unwrap() + 32 * 8);
     assert_eq!(measure(2048, budget - 1).unwrap_err().needed, budget);
     assert_eq!(measure(2048, budget).unwrap(), budget);
 }
 
 #[test]
+fn sparse_equal_tracks_keep_far_offsets_with_a_small_loan() {
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-65535","grid-rows-65535"]},"children":[
+        {"kind":"spacer","style":{"classes":["col-start--2","row-start--2"]}},
+        {"kind":"spacer","style":{"classes":["col-span-4","col-start-63","row-start-65"]}}
+    ]}]}"#;
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut input = [0; 16384];
+    let screen = read_view_ir(ir, None, 1., &mut Scratch::new(&mut input)).unwrap();
+    let mut memory = vec![0; 24 * 1024];
+    let result = layout(&screen, 1234.5, 678.25, &mut SingleFace(&face), &mut Scratch::new(&mut memory)).unwrap();
+    let offset = |extent: f32, n| (0..n).fold(0f32, |x, _| x + extent / 65535.);
+    let last = result.nodes[2].rect;
+    assert_eq!((last.x, last.y), (offset(1234.5, 65534), offset(678.25, 65534)));
+    let span = result.nodes[3].rect;
+    assert_eq!((span.x, span.y), (offset(1234.5, 62), offset(678.25, 64)));
+    assert_eq!(span.w, offset(1234.5, 65) - span.x + 1234.5 / 65535.);
+}
+
+#[test]
 fn grid_reports_the_track_loan_instead_of_truncating_the_template() {
     let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column",
-        "style":{"classes":["grid","grid-cols-65535"]},"children":[{"kind":"spacer"}]}]}"#;
+        "style":{"classes":["grid","grid-cols-65535"]},"children":[
+        {"kind":"spacer","style":{"classes":["col-start--1"]}}]}]}"#;
     let face = Face::new(include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf"), 0, 400).unwrap();
     let mut memory = vec![0; 64 * 1024];
     let mut scratch = Scratch::new(&mut memory);

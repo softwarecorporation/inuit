@@ -1266,6 +1266,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     int64_t (*grid_sparse)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t) = load(object, "inuit-layout-grid-sparse");
     int64_t (*grid_expiry)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t, Word *) = load(object, "inuit-layout-grid-expiry");
     Word (*grid_single)(Word, Word, Word) = load(object, "inuit-layout-grid-single");
+    Word (*checkpoints)(uint32_t *, Word, Word, Word, Word) = load(object, "inuit-layout-grid-checkpoints");
     Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
     Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
     Style *gap_points = load(object, "inuit-style-gap-points");
@@ -1534,6 +1535,33 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             fail("grid row preflight did not decline before writing");
     }
     printf("67 grid row checks matched, including overflow and both preflight exits.\n");
+    uint32_t tracks[2 * 1024 + 2];
+    const uint32_t counts[] = {1, 63, 64, 65, 127, 128, 129, 2048, 65535};
+    for (size_t k = 0; k < sizeof counts / sizeof counts[0]; ++k) {
+        uint32_t n = counts[k], slots = (n + 63) / 64;
+        float size = 1234.5f / n, gap = 0.1f, offset = 0;
+        uint32_t size_bits, gap_bits, bits;
+        memcpy(&size_bits, &size, 4);
+        memcpy(&gap_bits, &gap, 4);
+        memset(tracks, 0xa5, sizeof tracks);
+        if (checkpoints(tracks + 1, slots - 1, n, size_bits, gap_bits) != UINT64_C(0x100000000))
+            fail("short checkpoint loan accepted");
+        for (size_t i = 0; i < 2 * slots + 2; ++i)
+            if (tracks[i] != (uint32_t)MARK) fail("short checkpoint loan changed");
+        Word end = checkpoints(tracks + 1, slots, n, size_bits, gap_bits);
+        for (uint32_t i = 0; i < n; ++i) {
+            if (i % 64 == 0) {
+                memcpy(&bits, &offset, 4);
+                if (tracks[1 + 2 * (i / 64)] != size_bits || tracks[2 + 2 * (i / 64)] != bits)
+                    fail("grid checkpoint rounding");
+            }
+            offset += size + gap;
+        }
+        memcpy(&bits, &offset, 4);
+        if (end != bits || tracks[0] != (uint32_t)MARK || tracks[1 + 2 * slots] != (uint32_t)MARK)
+            fail("grid checkpoint tail or guard");
+    }
+    printf("9 grid checkpoint fills matched, including guard words and short loans.\n");
     // Two reservations fill 32,000 rows. The last column stays occupied for
     // one more row. Exercise both ends of the mask and a negative origin.
     int32_t sparse[][4] = {

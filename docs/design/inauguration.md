@@ -1820,8 +1820,15 @@ Between them `inuit-layout-grid-space` keeps a fixed extent or caps the
 natural length at the available space before applying the inner minimum.
 It reserves pixels and gaps and divides the rest between automatic and
 fractional tracks. Only the totals and constraints
-cross the binding, once per axis. The host checks the three results against
+cross that binding, once per axis. The host checks the three results against
 Rust and the guest repeats the [same cases](../../crates/inuit-layout/tests/common/grid_space.rs).
+
+For sparse equal axes of at least 1,024 tracks, `inuit-layout-grid-checkpoints`
+writes one size and offset per 64 tracks. Within one exponent, the spacing of
+positive `f32` values is constant. The first addition settles halfway ties on
+an even value. The second gives the exact increment in units of that spacing.
+The helper advances by that increment only up to the last value with the same
+exponent, then adds again. Short axes keep the direct loop in Rust.
 
 | Function in `inaug/layout/layout.in` | Takes | Gives |
 | --- | --- | --- |
@@ -1844,6 +1851,7 @@ Rust and the guest repeats the [same cases](../../crates/inuit-layout/tests/comm
 | `inuit-layout-grid-expiry` | same arguments plus 72 writable 64-bit words | Same result codes. A decline leaves the area table unchanged. |
 | `inuit-layout-grid-order` | area table, mutable child indices, index count, row flag | Sorts indices by span and source position without moving areas. |
 | `inuit-layout-grid-single` | current size, track weight and child size | Updated size of one track. |
+| `inuit-layout-grid-checkpoints` | output pairs, pair count, track count, size and gap | Offset after the last step, including the trailing gap. Returns `2^32` without writes for an invalid loan or an unsupported step. |
 | `inuit-layout-grid-contribution` | child size, gap count and length, occupied length, fraction flag and auto count | Total length for fractions or increase per auto track. |
 | `inuit-layout-grid-space` | rigid and automatic lengths, fraction weight and unit, auto count, fixed size, limit, inner minimum and wrap | Spare length, optional shrink ratio and extra per auto track. Absent lengths use `2^32`. |
 | `inuit-layout-clipped` | a clip, which may be absent, and the rectangle of a node | The part of the clip inside the rectangle, or an empty one at the corner of the clip. |

@@ -172,6 +172,8 @@ unsafe extern "C" {
         work: *mut u64) -> isize;
     #[link_name = "inuit-layout-grid-single"]
     safe fn grid_single(current: usize, weight: usize, request: usize) -> usize;
+    #[link_name = "inuit-layout-grid-checkpoints"]
+    fn grid_checkpoints(out: *mut grid_cells::Track, slots: usize, count: usize, size: usize, gap: usize) -> usize;
     #[link_name = "inuit-layout-grid-contribution"]
     safe fn grid_contribution(size: usize, gaps: usize, gap: usize, used: usize, fractions: usize, autos: usize) -> usize;
     #[link_name = "inuit-layout-grid-space"]
@@ -190,6 +192,26 @@ unsafe extern "C" {
 // Shared scratch representation, private to the layout and its binding.
 #[doc(hidden)]
 pub mod grid_cells {
+    // After sizing, weight holds the offset instead of the fraction weight.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Track {
+        pub size: f32,
+        pub weight: f32,
+    }
+
+    #[cfg(inauguration_layout)]
+    pub fn checkpoints(out: &mut [Track], count: usize, size: f32, gap: f32) -> Option<f32> {
+        super::layout()?;
+        // SAFETY: the helper checks the slot count before writing two f32s per slot.
+        let bits = unsafe { super::grid_checkpoints(out.as_mut_ptr(), out.len(), count,
+            size.to_bits() as usize, gap.to_bits() as usize) };
+        u32::try_from(bits).ok().map(f32::from_bits)
+    }
+
+    #[cfg(not(inauguration_layout))]
+    pub fn checkpoints(_: &mut [Track], _: usize, _: f32, _: f32) -> Option<f32> { None }
+
     #[repr(C)]
     #[derive(Clone, Copy, Default, PartialEq)]
     pub struct Lines {

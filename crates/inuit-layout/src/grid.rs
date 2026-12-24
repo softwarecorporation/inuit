@@ -1,7 +1,7 @@
 //! Grid lines are zero based here. Line zero is the explicit grid's start,
 //! even when a negative placement creates implicit tracks before it.
 use super::*;
-use inuit_inaug::grid_cells::{Area, Lines, place_expiring, place_rows, place_sparse};
+use inuit_inaug::grid_cells::{Area, Lines, Track, checkpoints, place_expiring, place_rows, place_sparse};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Template<'a> {
@@ -21,7 +21,7 @@ impl<'a> Template<'a> {
         let list = value.strip_prefix('[')?.strip_suffix(']')?;
         let mut count = 0u16;
         for token in list.split('_') {
-            Track::parse(token, 1.0)?;
+            parse_track(token, 1.0)?;
             count = count.checked_add(1)?;
         }
         Some(Self {
@@ -343,26 +343,18 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
 
 // During sizing the second word is a fraction weight, zero for pixels and
 // negative for auto. Once sizes are settled it holds the track's offset.
-#[derive(Clone, Copy)]
-struct Track {
-    size: f32,
-    weight: f32,
-}
+const AUTO_TRACK: Track = Track { size: 0., weight: -1. };
 
-impl Track {
-    const AUTO: Self = Self { size: 0., weight: -1. };
-
-    fn parse(token: &str, scale: f32) -> Option<Self> {
-        if token == "auto" {
-            return Some(Self::AUTO);
-        }
-        if let Some(fr) = token.strip_suffix("fr") {
-            let weight = fr.parse::<f32>().ok()?;
-            return (weight.is_finite() && weight > 0.).then_some(Self { size: 0., weight });
-        }
-        let size = token.strip_suffix("px")?.parse::<f32>().ok()? * scale;
-        (size.is_finite() && size >= 0.).then_some(Self { size, weight: 0. })
+fn parse_track(token: &str, scale: f32) -> Option<Track> {
+    if token == "auto" {
+        return Some(AUTO_TRACK);
     }
+    if let Some(fr) = token.strip_suffix("fr") {
+        let weight = fr.parse::<f32>().ok()?;
+        return (weight.is_finite() && weight > 0.).then_some(Track { size: 0., weight });
+    }
+    let size = token.strip_suffix("px")?.parse::<f32>().ok()? * scale;
+    (size.is_finite() && size >= 0.).then_some(Track { size, weight: 0. })
 }
 
 #[derive(Default)]
@@ -383,8 +375,11 @@ fn table<'s, 'a, T: Copy>(storage: &'s mut &'a mut [T], len: usize, initial: T, 
     Ok(items)
 }
 
+const BLOCK: usize = 64;
+
 struct Tracks<'a> {
     items: &'a mut [Track],
+    uniform: usize,
     start: i32,
     gap: f32,
 }
@@ -418,22 +413,35 @@ impl Pass<'_> {
 }
 
 impl<'a> Tracks<'a> {
-    fn new(t: Template<'_>, bounds: Lines, gap: f32, scale: f32, items: &'a mut [Track]) -> Self {
+    fn new<'b>(
+        t: Template<'_>, bounds: Lines, gap: f32, scale: f32, children: usize,
+        storage: &'a mut &'b mut [Track], scratch: &mut Scratch<'b>,
+    ) -> Result<Self, Full> {
+        let count = bounds.span as usize;
+        let uniform = t.list.is_none() && bounds.start == 0 && bounds.span == t.count;
+        let sparse = uniform && count >= 2 * BLOCK && children <= count / 16;
+        let len = if sparse { count.div_ceil(BLOCK) } else { count };
+        if uniform {
+            let items = table(storage, len, Track { size: 0., weight: 1. }, scratch)?;
+            return Ok(Self { items, uniform: count, start: 0, gap });
+        }
+        let items = table(storage, count, AUTO_TRACK, scratch)?;
         let explicit = items.iter_mut().skip((-bounds.start) as usize).take(t.count as usize);
         if let Some(list) = t.list {
             for (item, token) in explicit.zip(list.split('_')) {
-                *item = Track::parse(token, scale).unwrap_or(Track::AUTO);
+                *item = parse_track(token, scale).unwrap_or(AUTO_TRACK);
             }
         } else {
             for item in explicit {
                 item.weight = 1.;
             }
         }
-        Self {
+        Ok(Self {
             items,
+            uniform: 0,
             start: bounds.start,
             gap,
-        }
+        })
     }
 
     fn range(&self, lines: Lines) -> core::ops::Range<usize> {
@@ -528,9 +536,10 @@ impl<'a> Tracks<'a> {
     }
 
     fn contribute(&mut self, lines: Lines, size: f32, pass: Pass) {
-        let range = self.range(lines);
+        // Equal fractions only need the largest share. Accumulate it in the first track.
+        let range = if self.uniform != 0 { 0..1 } else { self.range(lines) };
         let Some(items) = self.items.get_mut(range) else { return };
-        if let [track] = items && self.gap.is_finite()
+        if lines.span == 1 && let [track] = items && self.gap.is_finite()
             && let Some(next) = inuit_inaug::grid_single_of(track.size, track.weight, size)
         {
             track.size = next;
@@ -545,7 +554,8 @@ impl<'a> Tracks<'a> {
                 autos += usize::from(t.weight.is_sign_negative());
             }
         }
-        let values = [size, gaps(items.len()), self.gap, used];
+        if self.uniform != 0 { weight = f64::from(lines.span); }
+        let values = [size, gaps(lines.span as usize), self.gap, used];
         let extra = inuit_inaug::grid_contribution_of(values, weight > 0., autos)
             .unwrap_or_else(|| grid_contribution(values, weight > 0., autos));
         if weight > 0. {
@@ -566,6 +576,24 @@ impl<'a> Tracks<'a> {
     }
 
     fn resolve(&mut self, fixed: Option<f32>, limit: Option<f32>, minimum: f32, wrap: bool) -> f32 {
+        if self.uniform != 0 {
+            let unit = self.items.first().map_or(0., |t| t.size);
+            let flexible = (f64::from(unit) * self.uniform as f64) as f32;
+            let totals = [gaps(self.uniform) * self.gap, 0., 1., flexible, 0.];
+            let (spare, _, _) = inuit_inaug::grid_space_of(totals, fixed, limit, minimum, wrap)
+                .unwrap_or_else(|| grid_space(totals, fixed, limit, minimum, wrap));
+            let size = (f64::from(spare) / self.uniform as f64) as f32;
+            let mut offset = 0.;
+            if self.items.len() == self.uniform {
+                for t in self.items.iter_mut() {
+                    *t = Track { size, weight: offset };
+                    offset += size + self.gap;
+                }
+            } else {
+                offset = self.fill_checkpoints(size);
+            }
+            return (offset - self.gap).max(0.);
+        }
         let mut rigid = gaps(self.items.len()) * self.gap;
         let (mut auto, mut count, mut weight, mut unit) = (0., 0usize, 0f64, 0f64);
         for t in self.items.iter() {
@@ -606,12 +634,40 @@ impl<'a> Tracks<'a> {
         (offset - self.gap).max(0.)
     }
 
+    #[inline]
     fn area(&self, lines: Lines) -> (f32, f32) {
+        if self.uniform > self.items.len() {
+            let a = self.checkpoint(lines.start as usize);
+            let b = if lines.span == 1 { a } else { self.checkpoint((lines.end() - 1) as usize) };
+            return (a.weight, b.weight - a.weight + b.size);
+        }
         let items = self.items.get(self.range(lines)).unwrap_or_default();
         match (items.first(), items.last()) {
             (Some(a), Some(b)) => (a.weight, b.weight - a.weight + b.size),
             _ => (0., 0.),
         }
+    }
+
+    #[inline(never)]
+    fn fill_checkpoints(&mut self, size: f32) -> f32 {
+        // For short axes the additions cost less than finding runs of equal increments.
+        if self.uniform >= 1024 && let Some(end) = checkpoints(self.items, self.uniform, size, self.gap) {
+            return end;
+        }
+        let mut offset = 0.;
+        for (block, t) in self.items.iter_mut().enumerate() {
+            *t = Track { size, weight: offset };
+            for _ in 0..BLOCK.min(self.uniform - block * BLOCK) { offset += size + self.gap; }
+        }
+        offset
+    }
+
+    #[inline(never)]
+    fn checkpoint(&self, i: usize) -> Track {
+        let Some(t) = self.items.get(i / BLOCK) else { return AUTO_TRACK };
+        let mut offset = t.weight;
+        for _ in 0..i % BLOCK { offset += t.size + self.gap; }
+        Track { weight: offset, size: t.size }
     }
 }
 
@@ -670,10 +726,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             a.row = Lines::read(child, "row-", template.1.count);
         }
         let bounds = place(areas, template.0.count, template.1.count)?;
-        let columns = table(&mut tables.cols, bounds.col.span as usize, Track::AUTO, scratch)?;
-        let rows = table(&mut tables.rows, bounds.row.span as usize, Track::AUTO, scratch)?;
-        let mut cols = Tracks::new(template.0, bounds.col, gap.0, self.screen.scale, columns);
-        let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, rows);
+        let mut cols = Tracks::new(template.0, bounds.col, gap.0, self.screen.scale, areas.len(), &mut tables.cols, scratch)?;
+        let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, areas.len(), &mut tables.rows, scratch)?;
         let cells = node.children().zip(areas.iter());
         if fixed.0.is_none() || cols.items.iter().any(|t| t.weight < 0.) {
             let can_grow = fixed.0.is_some() || cols.can_grow();
@@ -693,9 +747,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             }
         }
         let w = cols.resolve(fixed.0, limit.0, style.min_width - pad.horizontal(), true);
-        let width = |child: &Node<'_>, a: &Area| {
-            let room = Some(cols.area(a.col).1);
-            Self::offer(child.style.width, true, room, room, child.style.margin.horizontal())
+        let width = |child: &Node<'_>, room: f32| {
+            Self::offer(child.style.width, true, Some(room), Some(room), child.style.margin.horizontal())
         };
         if fixed.1.is_none() || rows.items.iter().any(|t| t.weight < 0.) {
             let can_grow = fixed.1.is_some() || rows.can_grow();
@@ -705,7 +758,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     let Some(child) = self.node(i) else { continue };
                     let height = match child.style.height {
                         Size::Points(n) => clamp(n, child.style.min_height, child.style.max_height),
-                        _ => self.measure(i, width(child, a), Constraint::Content, scratch)?.1,
+                        _ => self.measure(i, width(child, cols.area(a.col).1), Constraint::Content, scratch)?.1,
                     };
                     if can_grow {
                         rows.contribute(a.row, height + child.style.margin.vertical(), pass);
@@ -750,13 +803,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         for (i, a) in cells {
             let Some(child) = self.node(i) else { continue };
             let margin = child.style.margin;
+            let (dx, available) = cols.area(a.col);
             let (dy, room) = rows.area(a.row);
             let height = Self::offer(child.style.height, true, Some(room), Some(room), margin.vertical());
             self.place(
                 i,
-                width(child, a),
+                width(child, available),
                 height,
-                x + pad.left + cols.area(a.col).0 + margin.left - scroll_x,
+                x + pad.left + dx + margin.left - scroll_x,
                 y + pad.top + dy + margin.top - scroll_y,
                 clip,
                 scratch,
@@ -1004,10 +1058,34 @@ fn span_order_matches_length_then_source_on_both_axes() {
 }
 
 #[test]
+fn grid_checkpoints_match_each_rounded_step() {
+    if inuit_inaug::layout().is_none() { return; }
+    for count in [1024usize, 1025, 65535] {
+        let slots = count.div_ceil(BLOCK);
+        let mut tracks = vec![AUTO_TRACK; slots + 2];
+        for step in [0., f32::from_bits(1), f32::from_bits(0x3f804000), 0.1, f32::MAX] {
+            let end = checkpoints(&mut tracks[1..=slots], count, step, 0.).unwrap();
+            let mut offset = 0f32;
+            for i in 0..count {
+                if i % BLOCK == 0 {
+                    let t = tracks[1 + i / BLOCK];
+                    assert_eq!((t.size.to_bits(), t.weight.to_bits()), (step.to_bits(), offset.to_bits()));
+                }
+                offset += step;
+            }
+            assert_eq!(end.to_bits(), offset.to_bits());
+            for guard in [tracks[0], tracks[slots + 1]] {
+                assert_eq!((guard.size, guard.weight), (0., -1.));
+            }
+        }
+    }
+}
+
+#[test]
 fn grid_single_track() {
     space_cases::singles(|size, weight, request, expected| {
         let mut items = [Track { size, weight }];
-        let mut tracks = Tracks { items: &mut items, start: -1, gap: 3.5 };
+        let mut tracks = Tracks { items: &mut items, uniform: 0, start: -1, gap: 3.5 };
         tracks.contribute(Lines { start: -1, span: 1 }, request, Pass::Single { prepare_auto: false });
         assert_eq!(items[0].size.to_bits(), expected.to_bits(), "{size}, {weight}, {request}");
     });

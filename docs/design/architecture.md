@@ -914,7 +914,11 @@ are outside this subset.
 
 For each grid probe or placement, layout borrows 16 bytes per child for two
 half-open line ranges and 8 bytes per column and row for position and size,
-plus alignment and the usual child measurements. When an axis has auto tracks
+plus alignment and the usual child measurements. Numeric templates with at
+least 128 tracks, at least 16 tracks per child and no implicit tracks on that
+axis borrow 8 bytes per group of up to 64 tracks instead. Layout replays the
+same additions from each saved offset so fractional positions round identically.
+When an axis has auto tracks
 and several different multi-track span lengths, layout sorts a four-byte
 index per spanning child by length and source position. The axes reuse that
 table when it fits. A length with just one child updates its tracks directly;

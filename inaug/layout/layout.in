@@ -415,6 +415,53 @@ fn inuit-layout-grid-space(rigid-bits: Int, auto-bits: Int, weight-bits: Int, un
   return spare.to_bits();
 }
 
+// Sparse equal tracks share a size. Save the offset before each block of 64.
+// Multiplying the stride would skip the rounding at each track boundary.
+fn inuit-layout-grid-checkpoints(out: Int, slots: Int, count: Int, size: Int, gap: Int) -> Int {
+  if count < 1 || count > 65535 || slots != (count + 63) / 64 { return 0x100000000; }
+  let step = f32_from_bits(size) + f32_from_bits(gap);
+  if step.to_bits() >= 0x7f800000 { return 0x100000000; }
+  let bits = 0;
+  let i = 0;
+  let next = 0;
+  while i < count {
+    if i == next {
+      store32(out, size);
+      store32(out + 4, bits);
+      out = out + 8;
+      next = next + 64;
+    }
+    let first = f32_from_bits(bits) + step;
+    let after = first.to_bits();
+    i = i + 1;
+    // With a constant exponent every step rounds to the same number of
+    // representable values. Even on a half-way tie the first sum ends even,
+    // so measure the second step. Never extrapolate across a power of two.
+    let last = bits | 0x7fffff;
+    bits = after;
+    if after <= last {
+      let second = (first + step).to_bits();
+      if second <= last {
+        let delta = second - after;
+        let end = count;
+        if delta > 0 {
+          let limit = i + (last - after) / delta;
+          if limit < end { end = limit; }
+        }
+        while next <= end && next < count {
+          store32(out, size);
+          store32(out + 4, after + (next - i) * delta);
+          out = out + 8;
+          next = next + 64;
+        }
+        bits = after + (end - i) * delta;
+        i = end;
+      }
+    }
+  }
+  return bits;
+}
+
 // Automatic cells one row tall with a common span need no collision search.
 // A span wider than the template adds implicit columns. A partial last row
 // still counts, and unused explicit rows stay in the grid.
