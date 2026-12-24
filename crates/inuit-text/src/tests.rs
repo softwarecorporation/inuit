@@ -486,6 +486,7 @@ fn an_atlas_keeps_each_mask_once() {
     assert_eq!(first, again);
 }
 
+#[cfg(target_has_atomic = "64")]
 #[test]
 fn a_remembered_pair_keeps_its_place_until_its_set_is_full() {
     let remembered = Remembered::new();
@@ -516,6 +517,26 @@ fn a_face_can_be_read_from_several_threads() {
     shared::<Face<'_>>();
     fn moved<T: Send>() {}
     moved::<Face<'_>>();
+
+    // Force concurrent evictions of AV by pairs with a different advance.
+    let face = font();
+    let a = face.glyph('A');
+    let v = face.glyph('V');
+    let set = |l: u16, r: u16| Remembered::set(u32::from(l) << 16 | u32::from(r));
+    let av = face.kerning(a, v);
+    assert_ne!(av, 0.);
+    let n = face.face.number_of_glyphs();
+    let others: Vec<_> = (1..n).flat_map(|l| (1..n).map(move |r| (l, r)))
+        .filter(|&(l, r)| set(l, r) == set(a, v) && face.kerning(l, r) == 0.).take(WAYS).collect();
+    assert_eq!(others.len(), WAYS);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..10_000 { assert_eq!(face.kerning(a, v), av); }
+        });
+        for _ in 0..10_000 {
+            for &(l, r) in &others { assert_eq!(face.kerning(l, r), 0.); }
+        }
+    });
 }
 
 #[test]

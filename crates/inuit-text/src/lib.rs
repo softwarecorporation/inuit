@@ -58,7 +58,8 @@ fn plain_starts_right(text: &str) -> bool {
     false
 }
 
-use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+#[cfg(target_has_atomic = "64")]
+use core::sync::atomic::{AtomicU64, Ordering};
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
 use inuit_core::tree::{Family, FontAxes, Inline, Style};
 use ttf_parser::gpos::{PairAdjustment, PositioningSubtable, ValueRecord};
@@ -100,55 +101,54 @@ const WAYS: usize = 4;
 /// [`REMEMBERED_PAIRS`] slots make, [`WAYS`] to a set.
 const _: () = assert!(REMEMBERED_PAIRS / WAYS == 1 << 7);
 
-/// Pair adjustments read from a face's tables. Each pair is kept in one of
-/// the [`WAYS`] slots of the set its number hashes to. The slots are atomic,
-/// so a face can be read from several threads, as it could be before it
-/// remembered pairs.
+/// A reader must see the same eviction for both the pair and its adjustment.
+/// Targets without atomic 64-bit loads read the font directly.
 struct Remembered {
-    /// Each pair as its two glyph numbers. Zero is an empty slot, which no
-    /// pair that is looked up has: a pair with glyph 0 is never kerned.
-    pairs: [AtomicU32; REMEMBERED_PAIRS],
-    /// Each pair's adjustment in font units.
-    adjustments: [AtomicI32; REMEMBERED_PAIRS],
+    #[cfg(target_has_atomic = "64")]
+    slots: [AtomicU64; REMEMBERED_PAIRS],
 }
 
 impl Remembered {
     /// Nothing remembered.
     const fn new() -> Self {
-        Self { pairs: [const { AtomicU32::new(0) }; REMEMBERED_PAIRS], adjustments: [const { AtomicI32::new(0) }; REMEMBERED_PAIRS] }
+        Self {
+            #[cfg(target_has_atomic = "64")]
+            slots: [const { AtomicU64::new(0) }; REMEMBERED_PAIRS],
+        }
     }
 
     /// The first slot of the set a pair belongs to. The top seven bits of the
     /// pair's number, multiplied by an odd constant, mix its two glyph numbers.
+    #[cfg(any(test, target_has_atomic = "64"))]
     fn set(key: u32) -> usize {
         (key.wrapping_mul(0x9E37_79B9) as usize >> 25) * WAYS
     }
 
-    /// The adjustment remembered for a pair, when it is in its set.
+    #[cfg(target_has_atomic = "64")]
     fn get(&self, key: u32) -> Option<i32> {
         let set = Self::set(key);
         (0..WAYS).find_map(|way| {
-            let slot = set + way;
-            self.pairs.get(slot).filter(|pair| pair.load(Ordering::Acquire) == key).map(|_| self.adjustments.get(slot).map_or(0, |held| held.load(Ordering::Relaxed)))
+            let entry = self.slots.get(set + way)?.load(Ordering::Relaxed);
+            (entry as u32 == key).then_some((entry >> 32) as i32)
         })
     }
 
     /// Keeps the adjustment of a pair in its set, in an empty slot or else in
     /// the first of the set.
+    #[cfg(target_has_atomic = "64")]
     fn keep(&self, key: u32, adjustment: i32) {
         let set = Self::set(key);
-        let free = (0..WAYS).find(|way| self.pairs.get(set + way).is_none_or(|pair| pair.load(Ordering::Relaxed) == 0)).unwrap_or(0);
-        let slot = set + free;
-        // The adjustment is stored before the pair that names it, and read
-        // after, so a face shared between threads never pairs a key with
-        // another pair's adjustment.
-        if let Some(held) = self.adjustments.get(slot) {
-            held.store(adjustment, Ordering::Relaxed);
-        }
-        if let Some(pair) = self.pairs.get(slot) {
-            pair.store(key, Ordering::Release);
+        let free = (0..WAYS).find(|way| self.slots.get(set + way).is_some_and(|slot| slot.load(Ordering::Relaxed) == 0)).unwrap_or(0);
+        if let Some(slot) = self.slots.get(set + free) {
+            slot.store((adjustment as u64) << 32 | u64::from(key), Ordering::Relaxed);
         }
     }
+
+    #[cfg(not(target_has_atomic = "64"))]
+    fn get(&self, _: u32) -> Option<i32> { None }
+
+    #[cfg(not(target_has_atomic = "64"))]
+    fn keep(&self, _: u32, _: i32) {}
 }
 
 /// The pair kerning of a face, in font units.
