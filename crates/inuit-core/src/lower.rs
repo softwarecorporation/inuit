@@ -124,6 +124,7 @@ fn read<'a>(
 
     let mut lower = Lower {
         secure_field,
+        action: Action::default(),
         nodes: ScratchVec::with_capacity(scratch, root.len().saturating_add(1))?,
         warnings: ScratchVec::new(scratch)?,
         pictures: ScratchVec::new(scratch)?,
@@ -289,6 +290,7 @@ fn root_node(scale: f32) -> Node<'static> {
 
 struct Lower<'a, 'f> {
     secure_field: &'f mut SecureField<'a, 'f>,
+    action: Action<'a>,
     nodes: ScratchVec<'a, Node<'a>>,
     warnings: ScratchVec<'a, Warning<'a>>,
     pictures: ScratchVec<'a, crate::tree::Image<'a>>,
@@ -1368,14 +1370,29 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<&'a str, ReadError> {
         let handler = node.field("onClick").and_then(Json::str).unwrap_or("");
+        let repeat = core::ptr::eq(handler, self.action.handler);
+        if handler.is_empty() || (repeat && self.action.holes[0].start == 0) { return Ok(handler); }
+        self.action.handler = handler;
         // Three prefix/value pairs and the final suffix fit one native join.
-        const PAIR_SLOTS: usize = 3 * 2;
+        const PAIR_SLOTS: usize = ACTION_HOLES * 2;
         let mut pieces = [""; PAIR_SLOTS + 1];
         let mut count = 0;
         let mut out = ScratchVec::with_capacity(scratch, 0)?;
         let mut rest = handler;
-        while let Some((prefix, after)) = rest.split_once('{') {
-            let (name, tail) = after.split_once('}').ok_or_else(|| unsupported_expression(at, handler))?;
+        while !rest.is_empty() {
+            let slot = self.action.holes.get_mut(count / 2);
+            let hole = match slot {
+                Some(range) if repeat => range.clone(),
+                _ => {
+                    let range = action_hole(rest).unwrap_or(0..0);
+                    if let Some(slot) = slot { *slot = range.clone(); }
+                    range
+                }
+            };
+            if hole.start == 0 { break; }
+            let tail = rest.get(hole.end + 1..).ok_or_else(|| unsupported_expression(at, handler))?;
+            let prefix = &rest[..hole.start - 1];
+            let name = &rest[hole];
             let value = self.held(name, scope, at, scratch)?.unwrap_or(Json::Null);
             // A live frame also exposes the resolved event to its caller.
             if self.live && matches!(value, Json::Str(_)) { self.direct = false; }
@@ -2159,6 +2176,23 @@ fn decimal_through<'a>(scratch: &mut Scratch<'a>, integer: usize) -> Result<&'a 
     }
 }
 
+const ACTION_HOLES: usize = 3;
+
+/// Repeated rows share handler bytes, never their resolved values. Ranges
+/// are relative to each remaining suffix. Zero start means no opening brace.
+#[derive(Default)]
+struct Action<'a> {
+    handler: &'a str,
+    holes: [core::ops::Range<usize>; ACTION_HOLES],
+}
+
+fn action_hole(text: &str) -> Option<core::ops::Range<usize>> {
+    if let Some(binding) = inuit_inaug::binding() { return binding.action_hole(text); }
+    let start = text.find('{')? + 1;
+    let end = text[start..].find('}').map_or(text.len(), |offset| start + offset);
+    Some(start..end)
+}
+
 /// Joins pieces of text in the arena, through Inauguration when the build has
 /// linked `inaug/data/address.in` and through the Rust otherwise, which also joins
 /// them when there are more than eight pieces.
@@ -2679,6 +2713,7 @@ mod tests {
         let mut storage = Scratch::new(arena(4096));
         let mut lower = Lower {
             secure_field: &mut |_, _, _| Ok(()),
+            action: Action::default(),
             nodes: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             warnings: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             pictures: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
@@ -2815,7 +2850,8 @@ mod tests {
             {"kind":"button","onClick":"open:{action}:now"},
             {"kind":"button","onClick":"{empty}{action}{id}:done"},
             {"kind":"button","onClick":"{empty}{empty}{empty}{action}:{id}:done"},
-            {"kind":"button","onClick":"a:{id}/{action}/{empty}/{id}:end"}
+            {"kind":"button","onClick":"a:{id}/{action}/{empty}/{id}:end"},
+            {"kind":"button","onClick":"雪}{ id }{action}終"}
         ]}"#;
         let screen = read(ir, r#"{"empty":"","action":"臺北/{id}","id":42}"#, 1.0);
         let mut buttons = screen.nodes.iter().filter(|n| n.kind == Kind::Button).map(|n| n.event);
@@ -2824,6 +2860,34 @@ mod tests {
         assert_eq!(buttons.next(), Some("臺北/{id}42:done"));
         assert_eq!(buttons.next(), Some("臺北/{id}:42:done"));
         assert_eq!(buttons.next(), Some("a:42/臺北/{id}//42:end"));
+        assert_eq!(buttons.next(), Some("雪}42臺北/{id}終"));
+    }
+
+    #[test]
+    fn action_errors_report_the_first_bad_expression_or_the_unclosed_handler() {
+        for (handler, bad) in [
+            ("go:{id}tail{", "go:{id}tail{"),
+            ("{ bad + 1 }tail{", "bad + 1"),
+            ("{{id}}", "{id"),
+            ("{}", ""),
+        ] {
+            let ir = r#"{"version":7,"root":[{"kind":"button","onClick":"ACTION"}]}"#.replace("ACTION", handler);
+            let mut bytes = [0; 8192];
+            let result = read_view_ir(ir.as_bytes(), Some(br#"{"id":42}"#), 1., &mut Scratch::new(&mut bytes));
+            assert_eq!(result.unwrap_err(), unsupported_expression(1, bad), "{handler}");
+        }
+    }
+
+    #[test]
+    fn repeated_actions_reuse_only_the_template_not_the_row_values() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"forEach","bind":"items","itemBody":[{"kind":"button","onClick":"{item.a}:{item.b}/{item.a}{item.b}"}]},
+            {"kind":"forEach","bind":"items","itemBody":[{"kind":"button","onClick":"fixed"}]},
+            {"kind":"forEach","bind":"items","itemBody":[{"kind":"button","onClick":"{item.b}!"}]}
+        ]}"#;
+        let screen = read(ir, r#"{"items":[{"a":"雪","b":7},{"a":"{item.b}","b":32}]}"#, 1.0);
+        let events = screen.nodes.iter().filter(|n| n.kind == Kind::Button).map(|n| n.event);
+        assert!(events.eq(["雪:7/雪7", "{item.b}:32/{item.b}32", "fixed", "fixed", "7!", "32!"]));
     }
 
     #[test]

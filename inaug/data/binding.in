@@ -215,6 +215,16 @@ fn inuit-binding-parse-step(text: Int, len: Int, name-len: Int, position: Int) -
   return binding-step(text, len, name-len, position);
 }
 
+// The first opening brace and the next closing brace delimit an action value.
+// Return len for no opening brace. A missing close leaves the end at len.
+fn inuit-binding-hole(text: Int, len: Int, end: Int) -> Int {
+  let start = inuit_utf8_find(text, len, 123);
+  if start == len { return len; }
+  let body = start + 1;
+  end[0] = body + inuit_utf8_find(text + body, len - body, 125);
+  return start;
+}
+
 // The host and guest keep different node tables but compare the same bytes.
 fn inuit-binding-prefix(old: Int, before: Int, data: Int, after: Int) -> Int {
   let diff = 0;
@@ -238,6 +248,7 @@ fn inuit-binding-prefix(old: Int, before: Int, data: Int, after: Int) -> Int {
 
 // The system C library on a host, compiler-builtins in the guest.
 extern c fn memcmp(left: Int, right: Int, count: Int) -> Int;
+extern c fn inuit_utf8_find(text: Int, len: Int, ascii: Int) -> Int;
 extern c fn inuit_valid_utf8(text: Int, len: Int) -> Int;
 
 // The suffix starts at the closing quote. Return the byte count before it,

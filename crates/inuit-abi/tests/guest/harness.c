@@ -130,6 +130,7 @@ typedef uint8_t *ScratchAlloc(Word *, Word, Word, Word *);
 typedef size_t KeyName(size_t, uint8_t *, size_t);
 typedef size_t ParseStep(Bytes, size_t, size_t *, size_t *);
 typedef size_t IsPath(Bytes, size_t);
+typedef size_t BindingHole(Bytes, size_t, size_t *);
 typedef size_t BindingCompare(Bytes, size_t, Bytes, size_t);
 typedef size_t AddressDecimal(size_t *, size_t, size_t *);
 typedef size_t AddressConcat(size_t *, const size_t *, size_t, size_t *);
@@ -543,6 +544,22 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
     }
     if (cases.size) fail("trailing case data");
     printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, BINDING, differed);
+    BindingHole *hole = (BindingHole *)load(object, "inuit-binding-hole");
+    // Slide both ends across a stray close, a zero, adjacent holes and an unmatched open.
+    const uint8_t action[] = "}\0{one}{}{two}tail{";
+    for (size_t start = 0; start < sizeof action; ++start) {
+        for (size_t len = 0; len < sizeof action - start; ++len) {
+            Bytes text = action + start;
+            size_t open = 0, end = SIZE_MAX;
+            while (open < len && text[open] != '{') ++open;
+            if (open < len) {
+                end = open + 1;
+                while (end < len && text[end] != '}') ++end;
+            }
+            size_t got = SIZE_MAX;
+            if (hole(text, len, &got) != open || got != end) fail("wrong action hole");
+        }
+    }
     // Run the linked comparison after moving the image. Both tails contain
     // embedded zeros, and the first differing byte can have either sign.
     BindingCompare *replacement = (BindingCompare *)load(object, "inuit-binding-replacement");

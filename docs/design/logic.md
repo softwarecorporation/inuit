@@ -39,7 +39,10 @@ presses both quoted forms of the model binding, replaces the action before
 release and checks that only a fresh tap delivers the new action.
 
 The [View IR reader](../../crates/inuit-core/src/lower.rs) borrows a
-whole action string from the model. For up to three substitutions, such as
+whole action string from the model. [Inauguration](../../inaug/data/binding.in)
+finds the first `{` and the next `}`. Consecutive rows using the same
+handler bytes reuse up to three expression ranges within one read. Each
+row resolves its own values. For up to three substitutions, such as
 `open:{item.id}/{item.slug}`, [Inauguration](../../inaug/data/address.in)
 joins the prefixes, values and final suffix in one allocation. A fourth
 substitution moves the pieces into a growing buffer without reading the model

@@ -613,6 +613,7 @@ without the library and explicit Rust comparisons use the Rust parser.
 | --- | --- | --- |
 | `inuit-binding-parse-step` | `text`, `len`, `name-len`, `position` | 0 when the step is not an address, 1 for a name, 2 for a name with a position in brackets, 3 for a position on its own. |
 | `inuit-binding-is-path` | `text`, `len` | 1 when the text is a plain path, and 0 otherwise. |
+| `inuit-binding-hole` | UTF-8 `text`, `len`, writable `end` | Byte offset of the first `{`, or `len` without writing if absent. Writes the next `}` offset, or `len` for an unclosed expression. |
 | `inuit-binding-prefix` | Two byte spans | Number of equal leading bytes, up to the shorter length. |
 | `inuit-binding-replacement` | Old suffix starting at the closing quote, new bytes starting at the string body | Length of the unescaped body if the suffix matches, or 0 for a full read. |
 | `inuit-binding-rebind` | Old and new documents, host offset pairs and count | 1 after updating all uses of a changed string, or 0 without writes. |
@@ -623,6 +624,12 @@ paths must already be UTF-8. Inauguration checks the new string body with
 a cache hit or moving any offsets. A malformed replacement leaves even
 repeated bindings untouched. The guest falls back to the full JSON reader
 to report the error. Neither path needs scratch for the validation.
+
+For action templates, Inauguration searches the remaining text for each
+delimiter through [Rust core's byte iterator](../../crates/inuit-inaug/utf8.rs).
+ASCII delimiters cannot split a UTF-8 character. The [guest harness](../../crates/inuit-abi/tests/guest/harness.c)
+checks every subspan of a handler with embedded zero, adjacent expressions
+and an unmatched opening brace after relocating the code.
 
 The prefix scan finds the exact offset of the first change. For the suffix,
 only equality matters. Inauguration calls `memcmp` directly after checking

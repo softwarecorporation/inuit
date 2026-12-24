@@ -21,6 +21,7 @@ pub type Parsing = unsafe extern "C" fn(
 
 /// The functions of `inaug/data/binding.in`, each with the C calling convention.
 pub struct Binding {
+    hole: unsafe extern "C" fn(*const u8, usize, *mut usize) -> usize,
     prefix: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
     replacement: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
     rebind: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut [usize; 2], usize) -> usize,
@@ -32,6 +33,15 @@ pub struct Binding {
 }
 
 impl Binding {
+    /// Byte range inside the first brace pair, ending at the string length
+    /// if the opening brace has no matching close.
+    pub fn action_hole(&self, text: &str) -> Option<core::ops::Range<usize>> {
+        let mut end = text.len();
+        // SAFETY: the scanner borrows the string bytes and one writable word.
+        let open = unsafe { (self.hole)(text.as_ptr(), text.len(), &mut end) };
+        (open < text.len()).then(|| open + 1..end)
+    }
+
     /// Count matching bytes up to the shorter document's end.
     pub fn prefix(&self, old: &[u8], data: &[u8]) -> usize {
         // SAFETY: the function only reads the two borrowed spans.
@@ -79,6 +89,8 @@ impl Binding {
 #[cfg(inauguration_binding)]
 pub fn binding() -> Option<&'static Binding> {
     unsafe extern "C" {
+        #[link_name = "inuit-binding-hole"]
+        fn hole(text: *const u8, len: usize, end: *mut usize) -> usize;
         #[link_name = "inuit-binding-prefix"]
         fn prefix(old: *const u8, before: usize, data: *const u8, after: usize) -> usize;
         #[link_name = "inuit-binding-replacement"]
@@ -96,6 +108,7 @@ pub fn binding() -> Option<&'static Binding> {
         fn is_path(text: *const u8, len: usize) -> usize;
     }
     static BINDING: Binding = Binding {
+        hole,
         prefix,
         replacement,
         rebind,

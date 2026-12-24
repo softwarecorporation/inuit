@@ -9,13 +9,18 @@ unsafe extern "C" fn inuit_valid_utf8(text: *const u8, len: usize) -> usize {
     usize::from(core::str::from_utf8(bytes).is_ok())
 }
 
-// The editing and masking APIs take valid UTF-8. The raw guest entry checks
+// The binding, editing and masking APIs take valid UTF-8. The raw guest entry checks
 // it with inuit_valid_utf8 before calling any of these operations.
 unsafe fn valid_text<'a>(text: *const u8, len: usize) -> &'a str {
     if len == 0 {
         return "";
     }
     unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(text, len)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_utf8_find(text: *const u8, len: usize, ascii: usize) -> usize {
+    unsafe { valid_text(text, len) }.bytes().position(|byte| byte == ascii as u8).unwrap_or(len)
 }
 
 #[unsafe(no_mangle)]
