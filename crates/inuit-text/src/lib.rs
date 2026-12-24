@@ -1510,7 +1510,7 @@ fn plain_run<'a>(
         }
         let previous_base = latin_base;
         if !matches!(ch, '\u{300}'..='\u{36f}') {
-            latin_base = (glyph != 0 && (start == end || ch == '-' || text.as_bytes().get(start).is_some_and(u8::is_ascii_alphabetic))).then_some(shaped.len());
+            latin_base = (glyph != 0 && (start == end || matches!(ch, '-' | '/') || text.as_bytes().get(start).is_some_and(u8::is_ascii_alphabetic))).then_some(shaped.len());
         } else if glyph == 0 {
             latin_base = None;
         } else if let Some(cluster @ [base, ..]) = latin_base.and_then(|at| shaped.as_slice().get(at..)) {
@@ -1569,7 +1569,7 @@ fn plain_run<'a>(
                 source.kerning.adjustment(font, GlyphId(before.glyph), GlyphId(glyph)) as f32 * source.per_unit
             } else { source.kerning(before.glyph, glyph) };
             if kerning != 0. && (!previous.1 || source.hebrew_kerning()) { before.advance += kerning * px; }
-            // Only IgnoreMarks lookups can see the preceding letter or hyphen.
+            // Only IgnoreMarks lookups can see the preceding base through a mark.
             // Keep its adjustment out of both the mark advance and the
             // ordinary pair cache, which also includes adjacent-only rules.
             if fallback == 0 && !matches!(ch, '\u{300}'..='\u{36f}')
@@ -1765,10 +1765,9 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
         &mut |i, item| unkerned(face, px, item, i, sizes, advances));
     let inline = !spans.is_empty();
     let visible = &shaped.into_slice()[..broken.visible];
-    let marker = broken.suffix.filter(|_| inline);
     let pens = visible.iter().enumerate().map(move |(i, item)| {
         let right = visible.get(i + 1).filter(|next| next.line == item.line)
-            .map_or_else(|| match marker {
+            .map_or_else(|| match broken.suffix {
                 Some(marker) if item.line == broken.line => marker.left,
                 _ if (inline || i + 1 == visible.len()) && item.line < broken.line && !item.space && !item.newline =>
                     item.x + unkerned(face, px, item, i, sizes, advances),
@@ -1776,7 +1775,9 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
             }, |next| next.x);
         (item.x, right, item.line)
     });
-    Ok((pens, marker))
+    // The field stops at the marker's edge, but only inline replay needs
+    // a cell for the marker itself.
+    Ok((pens, broken.suffix.filter(|_| inline)))
 }
 
 fn unkerned(face: &Face<'_>, px: f32, last: &Shaped, i: usize, sizes: &[f32], advances: &[f32]) -> f32 {

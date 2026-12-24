@@ -306,6 +306,17 @@ fn plain_marks_stack_from_the_last_origin_and_stop_at_a_newline() {
 }
 
 #[test]
+fn the_last_field_stop_includes_tracking_before_the_ellipsis() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., line_clamp: 2, letter_spacing: 2., ..Style::plain_text(1.) };
+    let mut bytes = [0; 4096];
+    let cells = plain_cells(&face, "x/\u{301}W", &style, 23., &mut Scratch::new(&mut bytes)).unwrap();
+    let last = cells.last().unwrap();
+    assert_eq!(last.end, 4);
+    assert_eq!(last.right, face.advance(face.glyph('/')) * style.font_size + style.letter_spacing);
+}
+
+#[test]
 fn a_hidden_row_cannot_kern_the_last_visible_field_cell() {
     let face = font();
     let style = Style { font_size: 20., line_clamp: 2, ..Style::plain_text(1.) };
