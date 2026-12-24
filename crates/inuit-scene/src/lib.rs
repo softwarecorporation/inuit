@@ -556,6 +556,23 @@ pub fn viewport_record_buffer<'a>(
     viewport_record_buffer_cached(screen, layout, scratch, &[])
 }
 
+// A viewport run already includes exactly the visible ink, even for a
+// partially clipped paragraph. Pictures and effects need fresh table indices.
+fn viewport_run<'a>(
+    node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, view: [f32; 4],
+    previous: &[Option<&'a [DrawRecord]>], index: usize,
+) -> Option<&'a [DrawRecord]> {
+    let run = (*previous.get(index)?)?;
+    if run.is_empty() { return Some(run); }
+    // Leave offscreen boxes with overhanging ink to the regular visibility pass.
+    let [x, y, w, h] = view;
+    let visible = laid.rect.intersect(Rect::new(x, y, w, h))?;
+    if let Some(clip) = laid.clip { visible.intersect(clip)?; }
+    let clip = laid.clip.map_or(view, bounds);
+    (node.kind != Kind::Image && node.style.gradient.is_none() && node.style.shadow.is_none()
+        && run.iter().all(|r| matches!(r.operation(), op::RECT | op::BLIT) && r.clip == clip)).then_some(run)
+}
+
 /// Pass the same pre-occlusion runs to reservation and `build_viewport_cached`.
 /// An unchanged empty run still needs its entry in the rounded clip table.
 pub fn viewport_record_buffer_cached<'a>(
@@ -578,7 +595,9 @@ pub fn viewport_record_buffer_cached<'a>(
         let node = screen.nodes.get(index)?;
         let laid = layout.nodes.get(index)?;
         let total = total.checked_add(usize::from(clips_children(node)))?;
-        if layout.paint_indices.is_empty() && matches!(previous.get(index), Some(Some([]))) { return Some(total); }
+        if layout.paint_indices.is_empty() && let Some(run) = viewport_run(node, laid, whole, previous, index) {
+            return total.checked_add(run.len());
+        }
         if collapsed.is_some() { return Some(total); }
         let outer = visible(whole, layout.nodes.get(node.parent as usize).and_then(|p| p.clip));
         if node.style.opacity == 0. || (layer.is_none() && outer.is_none()) {
@@ -718,6 +737,8 @@ pub fn build_viewport<'a>(
 /// Like `build_viewport`, reusing unchanged runs from the same viewport and atlas.
 /// `save` sees the runs before occlusion removes glyphs. Only pass runs from
 /// that callback, and only for nodes with identical placement, content and clip.
+/// Pass `None` when scrolling changes placement or the viewport changes:
+/// a run contains neither the old text origin nor glyphs outside the old view.
 /// `Some(&[])` means no ink, not a cache miss. Grouped paint has no per-node
 /// runs: pass `None` for nodes saved while grouping was active.
 #[allow(clippy::too_many_arguments)]
@@ -728,6 +749,15 @@ pub fn build_viewport_cached<'a>(
     save: impl FnOnce(&[usize], &[DrawRecord]),
 ) -> Result<usize, Full> {
     emit::<true>(screen, layout, masks, images, scratch, out, previous, starts, save)
+}
+
+fn copy_run(out: &mut [DrawRecord], written: usize, run: &[DrawRecord], inherited: u32) -> Result<usize, Full> {
+    let end = written + run.len();
+    let dest = out.get_mut(written..end).ok_or(Full { needed: end * core::mem::size_of::<DrawRecord>() })?;
+    dest.copy_from_slice(run);
+    // An earlier sibling can change the numbering of rounded clips.
+    for draw in dest { draw.op = draw.operation() | (inherited << 8); }
+    Ok(end)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -780,6 +810,11 @@ fn emit<'a, const VIEWPORT: bool>(
         let Some(node) = screen.nodes.get(index) else { continue };
         let Some(laid) = layout.nodes.get(index) else { continue };
         let mut inherited = clips.get(node.parent as usize).copied().unwrap_or(0);
+        if !grouped && let Some(start) = starts.get_mut(index) { *start = written; }
+        if VIEWPORT && !grouped && let Some(run) = viewport_run(node, laid, whole, previous, index) {
+            written = copy_run(out, written, run, inherited)?;
+            continue;
+        }
         let mut outer = layout.nodes.get(node.parent as usize).and_then(|p| p.clip);
         // Only intersect clips in the same coordinate system and filter layer.
         if let Some(root) = root && !leaving {
@@ -793,8 +828,6 @@ fn emit<'a, const VIEWPORT: bool>(
                 parent = ancestor.parent as usize;
             }
         }
-        if !grouped && let Some(start) = starts.get_mut(index) { *start = written; }
-        if VIEWPORT && !grouped && matches!(previous.get(index), Some(Some([]))) { continue; }
         // This clip applies to the composited result, before entering any
         // new coordinate system. An unclipped parent may overflow freely.
         if VIEWPORT && !leaving && (node.style.opacity == 0. || visible(local_view, outer).is_none()) {
@@ -850,17 +883,13 @@ fn emit<'a, const VIEWPORT: bool>(
         // A cover that moved may reveal a whole node or just a few glyphs.
         // The last cached run can include the previous frame's table. Indices
         // depend on which boxes survive compaction, so rebuild effect draws.
-        if !grouped && node.kind != Kind::Image && has_box && ink_view.is_some() && let Some(Some(run)) = previous.get(index)
+        if !VIEWPORT && !grouped && node.kind != Kind::Image && let Some(Some(run)) = previous.get(index)
             && let (run, _) = split_effects(run) && !run.is_empty() && node.style.gradient.is_none()
             && node.style.shadow.is_none()
             && !run.iter().any(|r| matches!(r.operation(), op::EFFECT | op::BEGIN))
-            && (VIEWPORT || laid.text.is_none_or(|text| run.iter().filter(|r| r.operation() == op::BLIT).count() == text.glyphs.len()))
+            && laid.text.is_none_or(|text| run.iter().filter(|r| r.operation() == op::BLIT).count() == text.glyphs.len())
         {
-            let end = written + run.len();
-            let dest = out.get_mut(written..end).ok_or(Full { needed: end * core::mem::size_of::<DrawRecord>() })?;
-            dest.copy_from_slice(run);
-            for draw in dest { draw.op = draw.operation() | (inherited << 8); }
-            written = end;
+            written = copy_run(out, written, run, inherited)?;
             continue;
         }
         let mut push = |record: DrawRecord| -> Result<(), Full> {

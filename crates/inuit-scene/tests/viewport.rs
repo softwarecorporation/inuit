@@ -209,9 +209,13 @@ fn only_visible_ink_needs_output_slots_and_scrolling_rebuilds_a_partial_run() {
         |starts, draws| previous.extend_from_slice(&draws[starts[1]..])).unwrap();
     assert_eq!((n, starts, masks.0), (5, [0, 1], 1));
     assert_eq!(out[1].rect, [8., 0., 4., 4.]);
-    let n = build_cached(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, &mut out,
-        &[None, Some(&previous)], &mut starts, |_, _| {}).unwrap();
-    assert_eq!((n, masks.0), (5, 1));
+    let runs = [None, Some(previous.as_slice())];
+    let cached = inuit_scene::viewport_record_buffer_cached(&screen, &laid, &mut scratch, &runs).unwrap();
+    assert_eq!(cached.len(), n);
+    let count = build_cached(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, cached,
+        &runs, &mut starts, |_, _| {}).unwrap();
+    assert_eq!((count, starts, masks.0), (5, [0, 1], 1));
+    assert_eq!(cached, &out);
 
     let mut nodes = laid.nodes.to_vec();
     nodes[1].text_origin.1 = -801.;
@@ -221,6 +225,59 @@ fn only_visible_ink_needs_output_slots_and_scrolling_rebuilds_a_partial_run() {
         &[None, None], &mut starts, |_, _| {}).unwrap();
     assert_eq!(n, 2);
     assert_eq!(out[1].rect, [8., 7., 4., 4.]);
+}
+
+#[test]
+fn a_nonempty_run_with_a_different_clip_is_rebuilt_in_both_directions() {
+    let glyphs = [placed(1, 4., 8.), placed(1, 32., 8.)];
+    let mut bytes = vec![0; 65536];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut prior = Vec::new();
+    let narrow = Some(Rect::new(0., 0., 16., 32.));
+    for clip in [None, narrow, None, Some(Rect::ZERO)] {
+        let mut nodes = laid.nodes.to_vec();
+        nodes[1].clip = clip;
+        let view = Layout { nodes: &nodes, ..laid };
+        let runs = [None, (!prior.is_empty()).then_some(prior.as_slice())];
+        let cached = inuit_scene::viewport_record_buffer_cached(&screen, &view, &mut scratch, &runs).unwrap();
+        let mut saved = Vec::new();
+        let count = build_cached(&screen, &view, &mut Masks::default(), &mut NoPictures, &mut scratch,
+            cached, &runs, &mut [0; 2], |starts, draws| saved.extend_from_slice(&draws[starts[1]..])).unwrap();
+        let fresh = record_buffer(&screen, &view, &mut scratch).unwrap();
+        let n = build(&screen, &view, &mut Masks::default(), &mut NoPictures, &mut scratch, fresh).unwrap();
+        assert_eq!(cached[..count], fresh[..n]);
+        assert_eq!(saved.len(), if clip.is_none() { 2 } else { usize::from(clip == narrow) });
+        prior = saved;
+    }
+}
+
+#[test]
+fn a_saved_glyph_uses_the_current_rounded_clip_table() {
+    let glyphs = [placed(1, 8., 8.)];
+    let mut bytes = vec![0; 65536];
+    let mut scratch = Scratch::new(&mut bytes);
+    let (screen, laid) = paragraph(&mut scratch, &glyphs);
+    let mut starts = [0; 2];
+    let mut glyph = Vec::new();
+    let mut masks = Masks::default();
+    let out = record_buffer(&screen, &laid, &mut scratch).unwrap();
+    build_cached(&screen, &laid, &mut masks, &mut NoPictures, &mut scratch, out, &[], &mut starts,
+        |starts, draws| glyph.extend_from_slice(&draws[starts[1]..])).unwrap();
+    assert_eq!(glyph[0].clip_index(), 0);
+
+    let mut tree = screen.nodes.to_vec();
+    tree[0].style.clip = true;
+    tree[0].style.corner_radius = 4.;
+    let rounded = Screen { nodes: &tree, ..screen };
+    let runs = [None, Some(glyph.as_slice())];
+    let cached = inuit_scene::viewport_record_buffer_cached(&rounded, &laid, &mut scratch, &runs).unwrap();
+    let count = build_cached(&rounded, &laid, &mut masks, &mut NoPictures, &mut scratch, cached,
+        &runs, &mut starts, |_, _| {}).unwrap();
+    assert_eq!((cached[starts[1]].clip_index(), masks.0), (1, 1));
+    let fresh = record_buffer(&rounded, &laid, &mut scratch).unwrap();
+    let n = build(&rounded, &laid, &mut masks, &mut NoPictures, &mut scratch, fresh).unwrap();
+    assert_eq!(cached[..count], fresh[..n]);
 }
 
 #[test]

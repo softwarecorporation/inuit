@@ -528,6 +528,12 @@ No pointer into scratch survives a frame. `Host::frame` still does a full
 layout, as does the guest on a changed frame. The guest's separate cache
 retains measurements and masks as described in [guest-cache.md](guest-cache.md).
 
+For an unchanged viewport, placement and clip, the host reserves the saved
+number of visible rectangles and glyphs before copying them. It refreshes
+rounded clip indices because an earlier sibling can change the clip table.
+Pictures, gradients and shadows still resolve their page or effect indices
+in the new frame. Scrolling or resizing invalidates affected runs.
+
 ### What Metal redraws
 
 Metal keeps the last completed picture in a texture and compares its records
