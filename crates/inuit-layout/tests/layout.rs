@@ -498,16 +498,86 @@ fn sparse_equal_tracks_keep_far_offsets_with_a_small_loan() {
 }
 
 #[test]
-fn grid_reports_the_track_loan_instead_of_truncating_the_template() {
+fn missing_grid_child_does_not_shift_implicit_rows_without_gaps() {
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid"]},"children":[
+        {"kind":"spacer","style":{"classes":["row-start-1"]}},
+        {"kind":"spacer","style":{"classes":["row-start-128"]}},
+        {"kind":"spacer"},{"kind":"spacer"}]}]}"#;
+    let mut input = [0; 16384];
+    let mut screen = read_view_ir(ir, None, 1., &mut Scratch::new(&mut input)).unwrap();
+    screen.nodes = &screen.nodes[..5];
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut memory = [0; 16384];
+    let placed = layout(&screen, 2031.75, 1997.5, &mut SingleFace(&face), &mut Scratch::new(&mut memory)).unwrap();
+    let row = 1997.5 / 128.;
+    assert_eq!(placed.nodes[2].rect.y, 0.);
+    assert_eq!(placed.nodes[3].rect.y, 127. * row);
+    assert_eq!(placed.nodes[4].rect.y, row);
+}
+
+#[test]
+fn missing_grid_child_does_not_add_a_leading_gap_to_sparse_tracks() {
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid","grid-cols-3","gap-x-1"]},"children":[
+        {"kind":"spacer","style":{"classes":["col-start-32767"]}},
+        {"kind":"spacer"},{"kind":"spacer"}]}]}"#;
+    let mut input = [0; 16384];
+    let mut screen = read_view_ir(ir, None, 1., &mut Scratch::new(&mut input)).unwrap();
+    screen.nodes = &screen.nodes[..4];
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut memory = vec![0; 512 * 1024];
+    let result = layout(&screen, 120., 60., &mut SingleFace(&face), &mut Scratch::new(&mut memory));
+    // The linked row preflight rejects the missing child's zero span.
+    if inuit_inaug::layout().is_some() {
+        assert_eq!(result.err().unwrap().needed, usize::MAX);
+    } else {
+        let placed = result.unwrap();
+        assert_eq!(placed.nodes[2].rect.x, 32766. * 4.);
+        assert_eq!(placed.nodes[3].rect.x, 0.);
+    }
+}
+
+#[test]
+fn sparse_implicit_tracks_preserve_the_template_and_report_short_loans() {
     let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column",
         "style":{"classes":["grid","grid-cols-65535"]},"children":[
         {"kind":"spacer","style":{"classes":["col-start--1"]}}]}]}"#;
     let face = Face::new(include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf"), 0, 400).unwrap();
-    let mut memory = vec![0; 64 * 1024];
-    let mut scratch = Scratch::new(&mut memory);
-    let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
-    let full = layout(&screen, 100., 50., &mut SingleFace(&face), &mut scratch).err().unwrap();
-    assert!(full.needed >= 65535 * 8);
+    let mut input = [0; 16384];
+    let screen = read_view_ir(ir, None, 1., &mut Scratch::new(&mut input)).unwrap();
+    let measure = |capacity| {
+        let mut memory = vec![0; capacity];
+        let mut scratch = Scratch::new(&mut memory);
+        let result = layout(&screen, 100., 50., &mut SingleFace(&face), &mut scratch)?;
+        let end = (0..65535).fold(0f32, |x, _| x + 100. / 65535.);
+        assert_eq!(result.nodes[2].rect.x, end);
+        Ok::<_, inuit_core::scratch::Full>(scratch.used())
+    };
+    let budget = measure(4096).unwrap();
+    assert_eq!(measure(budget - 1).unwrap_err().needed, budget);
+    assert_eq!(measure(budget).unwrap(), budget);
+}
+
+#[test]
+fn sparse_implicit_axes_share_empty_tracks_but_keep_both_span_edges() {
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column",
+        "style":{"classes":["grid"]},"children":[
+        {"kind":"spacer","style":{"classes":["col-start-32767","row-start-32767"]}},
+        {"kind":"spacer","style":{"classes":["col-span-30000","row-span-20000","col-start-3","row-start-2"]}}
+    ]}]}"#;
+    let mut input = [0; 16384];
+    let screen = read_view_ir(ir, None, 1., &mut Scratch::new(&mut input)).unwrap();
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut memory = [0; 4096];
+    let result = layout(&screen, 1234.5, 678.25, &mut SingleFace(&face), &mut Scratch::new(&mut memory)).unwrap();
+    let offset = |extent: f32, n| (0..n).fold(0f32, |x, _| x + extent / 32767.);
+    let last = result.nodes[2].rect;
+    assert_eq!((last.x, last.y), (offset(1234.5, 32766), offset(678.25, 32766)));
+    let span = result.nodes[3].rect;
+    assert_eq!((span.x, span.y), (offset(1234.5, 2), offset(678.25, 1)));
+    assert_eq!(span.w, offset(1234.5, 30001) - span.x + 1234.5 / 32767.);
+    assert_eq!(span.h, offset(678.25, 20000) - span.y + 678.25 / 32767.);
 }
 
 const KEYCAP: &str = r##"{"version":7,"root":[{"kind":"if","condition":"selected","thenChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#e4e4e7","cornerRadius":4.0},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#18181b"}}]}],"elseChildren":[{"kind":"stack","axis":"row","alignItems":"center","justifyContent":"center","style":{"backgroundColor":"#414147","cornerRadius":4.0},"children":[{"kind":"text","content":"","bind":"title","style":{"fontSize":12.0,"foregroundColor":"#ededf0"}}]}]}]}"##;

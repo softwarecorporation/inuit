@@ -919,6 +919,12 @@ plus alignment and the usual child measurements. Numeric templates with at
 least 128 tracks, at least 16 tracks per child and no implicit tracks on that
 axis borrow 8 bytes per group of up to 64 tracks instead. Layout replays the
 same additions from each saved offset so fractional positions round identically.
+At the same density, axes with implicit tracks store one 8-byte track per
+run of identical contributions. A list template uses this path only if it
+covers at most one eighth of the axis. The run table borrows four bytes per
+boundary slot: four for the axis and template ends, three per child (start,
+Hill trail and end), and one per listed track. Layout repeats additions in
+track order so even the Hill trail of a long span keeps its rounded offset.
 When an axis has auto tracks
 and several different multi-track span lengths, layout sorts a four-byte
 index per spanning child by length and source position. The axes reuse that

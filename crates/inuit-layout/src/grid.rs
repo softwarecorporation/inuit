@@ -360,9 +360,15 @@ fn parse_track(token: &str, scale: f32) -> Option<Track> {
 #[derive(Default)]
 pub(super) struct Tables<'a> {
     areas: &'a mut [Area],
-    cols: &'a mut [Track],
-    rows: &'a mut [Track],
+    cols: AxisTable<'a>,
+    rows: AxisTable<'a>,
     order: &'a mut [u32],
+}
+
+#[derive(Default)]
+struct AxisTable<'a> {
+    tracks: &'a mut [Track],
+    cuts: &'a mut [i32],
 }
 
 fn table<'s, 'a, T: Copy>(storage: &'s mut &'a mut [T], len: usize, initial: T, scratch: &mut Scratch<'a>) -> Result<&'s mut [T], Full> {
@@ -379,6 +385,7 @@ const BLOCK: usize = 64;
 
 struct Tracks<'a> {
     items: &'a mut [Track],
+    cuts: &'a [i32],
     uniform: usize,
     start: i32,
     gap: f32,
@@ -414,19 +421,25 @@ impl Pass<'_> {
 
 impl<'a> Tracks<'a> {
     fn new<'b>(
-        t: Template<'_>, bounds: Lines, gap: f32, scale: f32, children: usize,
-        storage: &'a mut &'b mut [Track], scratch: &mut Scratch<'b>,
+        t: Template<'_>, bounds: Lines, gap: f32, scale: f32, areas: &[Area], rows: bool,
+        storage: &'a mut AxisTable<'b>, scratch: &mut Scratch<'b>,
     ) -> Result<Self, Full> {
         let count = bounds.span as usize;
         let uniform = t.list.is_none() && bounds.start == 0 && bounds.span == t.count;
-        let sparse = uniform && count >= 2 * BLOCK && children <= count / 16;
-        let len = if sparse { count.div_ceil(BLOCK) } else { count };
+        let sparse = count >= 2 * BLOCK && areas.len() <= count / 16;
         if uniform {
-            let items = table(storage, len, Track { size: 0., weight: 1. }, scratch)?;
-            return Ok(Self { items, uniform: count, start: 0, gap });
+            let len = if sparse { count.div_ceil(BLOCK) } else { count };
+            let items = table(&mut storage.tracks, len, Track { size: 0., weight: 1. }, scratch)?;
+            return Ok(Self { items, cuts: &[], uniform: count, start: 0, gap });
         }
-        let items = table(storage, count, AUTO_TRACK, scratch)?;
-        let explicit = items.iter_mut().skip((-bounds.start) as usize).take(t.count as usize);
+        let cuts = if sparse && (t.list.is_none() || t.count as usize <= count / 8) {
+            run_boundaries(t, bounds, areas, rows, &mut storage.cuts, scratch)?
+        } else { &[] };
+        let len = if cuts.is_empty() { count } else { cuts.len() - 1 };
+        let items = table(&mut storage.tracks, len, AUTO_TRACK, scratch)?;
+        let axis = Self { items, cuts, uniform: 0, start: bounds.start, gap };
+        let explicit = axis.range(Lines { start: 0, span: t.count });
+        let explicit = axis.items.iter_mut().skip(explicit.start).take(explicit.len());
         if let Some(list) = t.list {
             for (item, token) in explicit.zip(list.split('_')) {
                 *item = parse_track(token, scale).unwrap_or(AUTO_TRACK);
@@ -436,15 +449,13 @@ impl<'a> Tracks<'a> {
                 item.weight = 1.;
             }
         }
-        Ok(Self {
-            items,
-            uniform: 0,
-            start: bounds.start,
-            gap,
-        })
+        Ok(axis)
     }
 
     fn range(&self, lines: Lines) -> core::ops::Range<usize> {
+        if !self.cuts.is_empty() {
+            return self.cuts.partition_point(|&x| x < lines.start)..self.cuts.partition_point(|&x| x < lines.end());
+        }
         (lines.start - self.start) as usize..(lines.end() - self.start) as usize
     }
 
@@ -538,6 +549,7 @@ impl<'a> Tracks<'a> {
     fn contribute(&mut self, lines: Lines, size: f32, pass: Pass) {
         // Equal fractions only need the largest share. Accumulate it in the first track.
         let range = if self.uniform != 0 { 0..1 } else { self.range(lines) };
+        let start = range.start;
         let Some(items) = self.items.get_mut(range) else { return };
         if lines.span == 1 && let [track] = items && self.gap.is_finite()
             && let Some(next) = inuit_inaug::grid_single_of(track.size, track.weight, size)
@@ -546,12 +558,13 @@ impl<'a> Tracks<'a> {
             return;
         }
         let (mut weight, mut autos, mut used) = (0f64, 0usize, 0f32);
-        for t in items.iter() {
+        for (i, t) in items.iter().enumerate() {
+            let n = run_length(self.cuts, start + i);
             if t.weight > 0. {
-                weight += f64::from(t.weight);
+                weight += f64::from(t.weight) * n as f64;
             } else {
-                used += t.size;
-                autos += usize::from(t.weight.is_sign_negative());
+                used = advance(used, t.size, n);
+                if t.weight.is_sign_negative() { autos += n; }
             }
         }
         if self.uniform != 0 { weight = f64::from(lines.span); }
@@ -594,18 +607,20 @@ impl<'a> Tracks<'a> {
             }
             return (offset - self.gap).max(0.);
         }
-        let mut rigid = gaps(self.items.len()) * self.gap;
+        let len = self.cuts.last().map_or(self.items.len(), |&end| (end - self.start) as usize);
+        let mut rigid = gaps(len) * self.gap;
         let (mut auto, mut count, mut weight, mut unit) = (0., 0usize, 0f64, 0f64);
-        for t in self.items.iter() {
+        for (i, t) in self.items.iter().enumerate() {
+            let n = run_length(self.cuts, i);
             if t.weight > 0. {
-                weight += f64::from(t.weight);
+                weight += f64::from(t.weight) * n as f64;
                 // Only a content-sized axis needs a natural fraction size.
                 if fixed.is_none() {
                     unit = unit.max(f64::from(t.size) / f64::from(t.weight));
                 }
             } else if t.weight.is_sign_negative() {
-                auto += t.size;
-                count += 1;
+                auto = advance(auto, t.size, n);
+                count += n;
             } else {
                 rigid += t.size;
             }
@@ -618,7 +633,7 @@ impl<'a> Tracks<'a> {
         let (spare, shrink, extra) = inuit_inaug::grid_space_of(totals, fixed, limit, minimum, wrap)
             .unwrap_or_else(|| grid_space(totals, fixed, limit, minimum, wrap));
         let mut offset = 0.;
-        for t in self.items.iter_mut() {
+        for (i, t) in self.items.iter_mut().enumerate() {
             if t.weight > 0. {
                 t.size = (f64::from(spare) * f64::from(t.weight) / weight) as f32;
             } else if t.weight.is_sign_negative() {
@@ -629,7 +644,7 @@ impl<'a> Tracks<'a> {
                 }
             }
             t.weight = offset;
-            offset += t.size + self.gap;
+            offset = advance(offset, t.size + self.gap, run_length(self.cuts, i));
         }
         (offset - self.gap).max(0.)
     }
@@ -669,6 +684,52 @@ impl<'a> Tracks<'a> {
         for _ in 0..i % BLOCK { offset += t.size + self.gap; }
         Track { weight: offset, size: t.size }
     }
+}
+
+// Tracks between two cuts have the same kind and receive the same contributions.
+// Isolate the last track of each span too: area() needs its exact rounded offset.
+#[inline(never)]
+fn run_boundaries<'s, 'a>(
+    t: Template<'_>, bounds: Lines, areas: &[Area], rows: bool,
+    storage: &'s mut &'a mut [i32], scratch: &mut Scratch<'a>,
+) -> Result<&'s [i32], Full> {
+    // A truncated child slice leaves a suffix of zero-span areas. Keep the
+    // original track table: a missing cell has no last track to isolate.
+    if areas.last().is_some_and(|a| a.col.span == 0) { return Ok(&[]); }
+    let listed = if t.list.is_some() { t.count } else { 0 };
+    let cuts = table(storage, 4 + listed as usize + 3 * areas.len(), 0, scratch)?;
+    let edges = [bounds.start, bounds.end(), 0, t.count].into_iter().chain(0..listed);
+    let cells = areas.iter().flat_map(|a| {
+        let l = if rows { a.row } else { a.col };
+        [l.start, l.end() - 1, l.end()]
+    });
+    for (slot, line) in cuts.iter_mut().zip(edges.chain(cells)) { *slot = line; }
+    cuts.sort_unstable();
+    let mut n = 1;
+    for i in 1..cuts.len() {
+        if cuts[i] != cuts[n - 1] {
+            cuts[n] = cuts[i];
+            n += 1;
+        }
+    }
+    Ok(cuts.split_at(n).0)
+}
+
+fn run_length(cuts: &[i32], i: usize) -> usize {
+    if cuts.is_empty() { return 1; }
+    match cuts.get(i..=i + 1) {
+        Some([a, b]) => (b - a) as usize,
+        _ => 1,
+    }
+}
+
+fn advance(mut offset: f32, step: f32, count: usize) -> f32 {
+    for _ in 0..count {
+        let next = offset + step;
+        if next == offset { return next; }
+        offset = next;
+    }
+    offset
 }
 
 fn grid_contribution([size, gaps, gap, used]: [f32; 4], fractions: bool, autos: usize) -> f32 {
@@ -726,8 +787,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             a.row = Lines::read(child, "row-", template.1.count);
         }
         let bounds = place(areas, template.0.count, template.1.count)?;
-        let mut cols = Tracks::new(template.0, bounds.col, gap.0, self.screen.scale, areas.len(), &mut tables.cols, scratch)?;
-        let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, areas.len(), &mut tables.rows, scratch)?;
+        let mut cols = Tracks::new(template.0, bounds.col, gap.0, self.screen.scale, areas, false, &mut tables.cols, scratch)?;
+        let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, areas, true, &mut tables.rows, scratch)?;
         let cells = node.children().zip(areas.iter());
         if fixed.0.is_none() || cols.items.iter().any(|t| t.weight < 0.) {
             let can_grow = fixed.0.is_some() || cols.can_grow();
@@ -1085,7 +1146,7 @@ fn grid_checkpoints_match_each_rounded_step() {
 fn grid_single_track() {
     space_cases::singles(|size, weight, request, expected| {
         let mut items = [Track { size, weight }];
-        let mut tracks = Tracks { items: &mut items, uniform: 0, start: -1, gap: 3.5 };
+        let mut tracks = Tracks { items: &mut items, cuts: &[], uniform: 0, start: -1, gap: 3.5 };
         tracks.contribute(Lines { start: -1, span: 1 }, request, Pass::Single { prepare_auto: false });
         assert_eq!(items[0].size.to_bits(), expected.to_bits(), "{size}, {weight}, {request}");
     });
