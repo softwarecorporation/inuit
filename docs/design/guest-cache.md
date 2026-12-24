@@ -163,6 +163,9 @@ kerning. Beside letters or at the field edge, directional marks take their
 own direction. A zero-width space inherits the previous cell's direction,
 or the paragraph direction at the start. Joiners stay in the preceding
 grapheme. A final invisible cell has a stop but no extra letter spacing.
+Before an invisible control, a Latin letter at the start of the field or
+just after Hebrew can carry one composed or supported attached mark.
+This keeps the mark on its base without splitting a possible ligature.
 
 The field and plain shaper use the same Latin `liga` lookup. When a
 transparent control interrupts `ffi` or `ffl`, the field replays the font's

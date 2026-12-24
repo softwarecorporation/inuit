@@ -36,7 +36,7 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
                 // A strong letter or paragraph edge fixes the adjacent level.
                 let next = text[at + ch.len_utf8()..].chars().next();
                 let letter = |c: char| c.is_ascii_alphabetic() || matches!(c, 'א'..='ת');
-                if (at != 0 && !letter(previous)) || !next.is_none_or(letter) { return FieldRun::Unsupported; }
+                if (at != 0 && !letter(previous) && !field_mark(previous)) || !next.is_none_or(letter) { return FieldRun::Unsupported; }
                 controls = true;
             }
             ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'a'..='z' | 'A'..='Z'
@@ -54,9 +54,21 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
         }
         previous = ch;
     }
+    let supported = |face: &Face<'_>| text.chars().filter(|&ch| field_mark(ch)).all(|ch| face.field_mark_supported(ch));
     if controls {
-        return if hebrew && latin_or_separator && !attached && !composed { FieldRun::Controls }
-            else { FieldRun::Unsupported };
+        if !hebrew || !latin_or_separator || stacked { return FieldRun::Unsupported; }
+        if attached || composed {
+            // Replay a marked Latin base at a run start before a control.
+            // A preceding Latin letter could absorb the base into a ligature.
+            for (at, mark) in text.char_indices().filter(|&(_, ch)| field_mark(ch)) {
+                if !text[..at].chars().rev().nth(1).is_none_or(|c| matches!(c, 'א'..='ת'))
+                    || !text[at + mark.len_utf8()..].chars().next().is_some_and(invisible) {
+                    return FieldRun::Unsupported;
+                }
+            }
+            if attached && !face.is_none_or(supported) { return FieldRun::Unsupported; }
+        }
+        return FieldRun::Controls;
     }
     if attached {
         if !hebrew { return FieldRun::Unsupported; }
@@ -64,7 +76,7 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
         if Levels::marked_label(face, text) { return FieldRun::Attached; }
         // A single mark can travel with its Latin base without reordering
         // the cluster or reconstructing stacked mark positions.
-        if !stacked && text.chars().filter(|&ch| field_mark(ch)).all(|ch| face.field_mark_supported(ch)) {
+        if !stacked && supported(face) {
             return FieldRun::SingleMark;
         }
         return FieldRun::Unsupported;

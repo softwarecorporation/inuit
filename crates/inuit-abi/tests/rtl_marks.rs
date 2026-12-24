@@ -578,6 +578,7 @@ fn compare_clicks(face: &Face<'_>, spacing: f32) {
         "אב #42", "A אב $$12%% B", "אב $ A", "A אב 1-+2", "A אב $ 42", "אב 12% A",
         "אב ₪12.30", "A אב 12€ B", "אב £$2%", "אב 4−5", "A אב −12", "אב ₪ € A",
         "אa\u{200f}b", "אA\u{200e}V", "אA\u{200b}V", "אa\u{200d}B", "אf\u{200c}i", "אa\tB",
+        "אa\u{301}\u{200f}b", "אa\u{5b0}\u{200d}B", "אa\u{301}\u{200f}", "אa\u{5b0}\u{200d}",
         "א\u{200b}a", "א\u{200d}b", "א\u{200f}a", "אa\u{61c}b",
         "אf\u{200b}i", "אf\u{200d}i", "אf\u{200e}i", "אf\u{200f}i", "אf\ti",
         "אf\u{200d}f", "אf\u{200b}l", "אt\u{200e}t", "אf\u{200c}f", "אffi f\u{200b}l",
@@ -594,9 +595,14 @@ fn compare_clicks(face: &Face<'_>, spacing: f32) {
         for stop in &stops {
             let (x, _) = inuit_layout::field_position(text, field.cells(), 40., stop.byte);
             assert!((x - stop.x).abs() < 0.001, "{text}: {stop:?} vs {x}");
+        }
+        // Both sides of a trailing directional mark share a pen. A click
+        // there, or midway to the next pen, prefers the earlier byte.
+        stops.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.byte.cmp(&b.byte)));
+        stops.dedup_by(|a, b| a.x == b.x);
+        for stop in &stops {
             assert_eq!(inuit_layout::field_hit(text, field.cells(), 40., stop.x, 0.), stop.byte);
         }
-        stops.sort_by(|a, b| a.x.total_cmp(&b.x));
         for pair in stops.windows(2) {
             let [a, b] = pair else { unreachable!() };
             let x = (a.x + b.x) * 0.5;
