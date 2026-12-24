@@ -223,6 +223,36 @@ fn the_exported_scene_is_painted_to_the_same_pixels() {
 }
 
 #[test]
+fn inline_pictures_follow_their_rows_on_host_and_cached_guest() {
+    use inuit_abi::{inuit_render_cached, RenderCache};
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"row","children":[
+        {"kind":"forEach","bind":"rows","itemName":"row","itemBody":[
+            {"kind":"image","srcBind":"row.photo","style":{"width":32,"height":32}}
+        ]}]}]}"#;
+    let host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let mut live = inuit::ScreenFrames::from_ir(host, ir.to_vec(), br#"{"rows":[]}"#).unwrap();
+    let mut fixture = Fixture::new(512 * 1024);
+    let mut bytes = vec![0; FONT.len() + 128 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+    let [red, green, blue, yellow] = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
+    for colors in [[red, green, blue], [blue, red, green], [blue, yellow, green]] {
+        let rows = colors.map(|[r, g, b]| serde_json::json!({"photo":{"width":1,"height":1,"rgba":[r,g,b,255]}}));
+        let data = serde_json::to_vec(&serde_json::json!({"rows":rows})).unwrap();
+        live.handle().set_data(&data).unwrap();
+        let mut host_pixels = Vec::new();
+        live.show(&[], 160., 140., 1., &mut |frame| host_pixels = inuit::software(frame)).unwrap();
+        let req = RenderRequest { view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32,
+            context: data.as_ptr(), context_len: data.len() as u32, ..fixture.request() };
+        // SAFETY: the fixture, documents and separate cache storage outlive the call.
+        assert_eq!(unsafe { inuit_render_cached(&req, &mut RenderReport::default(), &mut cache) }, OK);
+        let sample = |pixels: &[u8]| [16, 48, 80].map(|x| pixel(pixels, x, 16));
+        let expected = colors.map(|[r, g, b]| [b, g, r, 255]);
+        assert_eq!((sample(&host_pixels), sample(&fixture.pixels)), (expected, expected));
+        assert!(host_pixels == fixture.pixels);
+    }
+}
+
+#[test]
 fn a_bound_path_exports_a_mask_and_replays_with_its_parent_clip() {
     let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start",
         "style":{"width":8,"height":12,"overflowHidden":true},"children":[

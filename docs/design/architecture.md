@@ -17,6 +17,9 @@ guest cells also bypass replay. The snapshot never borrows JSON or the last
 frame's arena. See [the cost of replaying styled text](../benchmarks/renderers.md#replaying-styled-text).
 The host caches decoded images by name. A [change of folder](../../crates/inuit/tests/image_href.rs)
 or scale clears that cache before the next layout resolves relative names.
+For inline RGBA pictures, the host and guest use the resolved binding address
+for both layout and drawing. In a loop, `row.photo` can name `rows[0].photo`
+and `rows[1].photo` on successive turns.
 
 An idle `ScreenFrames::frame` can submit its previous records again when
 there is no input, pending update or layout callback. The host keeps the

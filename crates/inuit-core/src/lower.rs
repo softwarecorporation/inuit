@@ -577,8 +577,8 @@ impl<'a> Lower<'a, '_> {
             // own names even when it is the only child in the template.
             let only = match body { [child] => child.field("kind").and_then(Json::str), _ => None };
             let reuse = only.is_some() && named == list && only != Some("if");
-            // Text and pictures cannot contain bindings that write back.
-            let needs_path = reuse || !matches!(only, Some("text" | "image"));
+            // Inline pictures need the item's address even without a writable field.
+            let needs_path = reuse || only != Some("text");
             for (position, item) in items.iter().enumerate() {
                 let path = if needs_path { item_address_through(scratch, list, position)? } else { "" };
                 #[cfg(not(target_os = "none"))]
@@ -945,6 +945,7 @@ impl<'a> Lower<'a, '_> {
                     self.held(name, scope, at, scratch)?.unwrap_or(Json::Null)
                 };
                 if from.field("rgba").is_some() {
+                    let name = self.address(name.trim(), scope, scratch)?;
                     self.picture(name, from, scratch)?;
                     out.src = name;
                 } else if name.is_empty() {
