@@ -22,10 +22,13 @@ for GLES. [Inauguration](../../crates/inuit-gpu/tests/gles/retained.in) owns
 the context, uploads, compute passes and readback. Six frames compare 1,846
 pixels against software, including a changed mask and picture, a blur, and a
 retry after an invalid upload. The buffer grows from 1,156 to 6,220 bytes
-and stays that size for smaller frames until reset. The same session then
+and stays that size for smaller frames until reset. Six more 19 × 5 frames
+reuse one mask twice and change the last byte of a second mask. All 2,280
+bytes must match software, including the retry that recreates the context
+with a 732-byte buffer. The same session then
 draws the [Metal and Vulkan fixtures](../../crates/inuit-gpu/tests/parity.rs),
 including the companion at 2×, clipped pictures and layered effects. Those
-comparisons use the shared RGB tolerance, unlike the six byte-exact frames.
+comparisons use the shared RGB tolerance, unlike the twelve byte-exact frames.
 Buffer sizes are allocation requests, not measured GPU memory.
 
 Two processes check fallback separately. With at least eight bits per RGBA

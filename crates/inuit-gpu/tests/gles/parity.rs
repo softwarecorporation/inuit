@@ -163,9 +163,50 @@ fn scenes(bits: i32, expected_status: usize) {
         }
     }
     if !expect_refusal {
+        mask_replay(|source, w, h, retry| render(source, w, h, retry).unwrap());
         shared::screens(|source, w, h| render(source, w, h, false).unwrap());
     }
     // SAFETY: a null request releases the session on the owning thread.
     assert_eq!(unsafe { dispatch(std::ptr::null(), state.as_mut_ptr()) }, 0);
     assert_eq!(state[..3], [0; 3]);
+}
+
+fn mask_replay(mut render: impl FnMut(&Source<'_>, u32, u32, bool) -> crate::Picture) {
+    let screen = [0., 0., 19., 5.];
+    let fill = DrawRecord::fill(screen, screen, 0x000000ff);
+    let blit = |x, page| DrawRecord {
+        op: op::BLIT,
+        color: 0xffffffff,
+        rect: [x, 1., 5., 3.],
+        detail: [0., 0., 5., 3.],
+        extra: page,
+        ..fill
+    };
+    let records = [fill, blit(1., 0), blit(7., 1), blit(13., 0)];
+    let shared = [0, 64, 128, 192, 255, 11, 22, 33, 44, 55, 90, 80, 70, 60, 50];
+    let mut changing = shared;
+    // Reuse both slices and the page layout. Change only the last byte in
+    // page 1's partial word, then replay that frame on the replacement context.
+    for (index, coverage) in [50, 50, 255, 255, 0, 50].into_iter().enumerate() {
+        changing[14] = coverage;
+        let masks = [
+            MaskPage { width: 5, height: 3, pixels: &shared },
+            MaskPage { width: 5, height: 3, pixels: &changing },
+        ];
+        let source = Source { records: &records, masks: &masks, pictures: &[], marks: &[] };
+        let actual = render(&source, 19, 5, index == 3);
+        let mut cpu = [0u8; 19 * 5 * 4];
+        inuit_soft::paint(
+            &records,
+            &masks,
+            &[],
+            &mut inuit_soft::Target { width: 19, height: 5, stride: 19 * 4, pixels: &mut cpu },
+        );
+        for (x, expected) in [(5, 50), (11, coverage), (17, 50)] {
+            let at = (3 * 19 + x) * 4;
+            assert_eq!(cpu[at..at + 4], [expected, expected, expected, 255]);
+        }
+        assert_eq!(actual.pixels, cpu, "mask replay {index}");
+        eprintln!("mask replay {index}: page 1 tail {coverage}, exact match");
+    }
 }
