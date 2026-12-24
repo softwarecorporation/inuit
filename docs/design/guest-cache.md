@@ -180,8 +180,11 @@ point, even when the font [draws three periods](../../crates/inuit/tests/shaped_
 When only that marker fits on the first and last allowed
 row, the guest skips a second pass over the hidden letters. A [1,024-letter
 field](../../crates/inuit-layout/tests/audit_space_wrap.rs) fits in 32 KiB of
-layout scratch. Mixed scripts and fonts missing both the ellipsis and
-the period use the ordinary multiline path.
+layout scratch. In a right-to-left input with Latin letters and a zero-width
+joiner, the guest can reuse single-line visual order when the whole run
+fits one row before and after substitution. A one-line clamp can hide a
+suffix, so it skips this shortcut. Other mixed rows and fonts missing both
+the ellipsis and the period use the ordinary multiline path.
 
 When a [one-line clamp leaves only an ellipsis](../../crates/inuit/tests/shaped_fields.rs),
 the host keeps the shaper's empty cell list. The marker represents no source

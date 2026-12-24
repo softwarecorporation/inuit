@@ -319,6 +319,26 @@ fn an_ellipsis_only_field_fits_without_reshaping_the_hidden_word() {
 }
 
 #[test]
+fn joined_latin_letters_keep_visual_stops_in_a_multiline_hebrew_field() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let text = "אf\u{200d}\u{200d}i";
+    let data = format!(r#"{{"s":"{text}"}}"#);
+    for clamp in [0, 2] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"input","bind":"s","multiline":true,
+            "style":{{"width":120,"height":96,"fontSize":20,"lineHeight":24,"padding":0,"lineClamp":{clamp}}}}}]}}"#);
+        let mut bytes = [0; 32768];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir.as_bytes(), Some(data.as_bytes()), 1., scratch).unwrap();
+        let field = layout(&screen, 120., 96., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+        let cells = field.cells();
+        assert_eq!(cells.iter().map(|c| c.start).collect::<Vec<_>>(), [2, 9, 0]);
+        assert_eq!(field.text.unwrap().width, 34.);
+        assert_eq!(inuit_layout::field_hit(text, cells, 24., 12., 0.), 9);
+        assert_eq!(inuit_layout::field_hit(text, cells, 24., 34., 0.), 0);
+    }
+}
+
+#[test]
 fn multiline_hebrew_reverses_each_row_and_excludes_the_marker() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     for (text, width, starts) in [("אבג", 25, &[2, 0, 4][..]), ("אבגדהוז", 20, &[2, 0][..])] {
