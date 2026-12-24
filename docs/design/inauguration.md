@@ -606,6 +606,20 @@ without the library and explicit Rust comparisons use the Rust parser.
 
 Each span is a pointer and a length in bytes. The two byte comparisons work
 before the guest checks UTF-8. Host documents and paths must already be UTF-8.
+The prefix scan finds the exact offset of the first change. For the suffix,
+only equality matters. Inauguration calls `memcmp` directly after checking
+that both spans contain the full tail. It reads only the low 32 bits of the
+C `int` result. The host supplies the C library and the freestanding guest
+links the implementation from compiler-builtins.
+
+The [guest test](../../crates/inuit-abi/tests/guest/harness.c) checks equal
+tails and a change in either direction at the last byte for lengths 1 to 257,
+including embedded zeros. In ten alternating M5 Pro runs against `753ac785`,
+checking an 11-byte plain replacement and an equal 4,096-byte tail took a
+median 299 ns instead of 1,896 ns. The old tail started at 16 different byte
+alignments. This measures `inuit-binding-replacement` alone, excluding the
+prefix scan, layout and paint.
+
 For the three kinds of address, `inuit-binding-parse-step` writes
 the length of the name through `name-len`: the name starts at the first byte of
 the step and is empty for a position on its own. For a name with a position, and

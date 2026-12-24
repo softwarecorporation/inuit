@@ -130,6 +130,7 @@ typedef uint8_t *ScratchAlloc(Word *, Word, Word, Word *);
 typedef size_t KeyName(size_t, uint8_t *, size_t);
 typedef size_t ParseStep(Bytes, size_t, size_t *, size_t *);
 typedef size_t IsPath(Bytes, size_t);
+typedef size_t Replacement(Bytes, size_t, Bytes, size_t);
 typedef size_t AddressDecimal(size_t *, size_t, size_t *);
 typedef size_t AddressConcat(size_t *, const size_t *, size_t, size_t *);
 typedef size_t AddressItem(size_t *, const uint8_t *, size_t, size_t, size_t *);
@@ -542,6 +543,20 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
     }
     if (cases.size) fail("trailing case data");
     printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, BINDING, differed);
+    // Run the linked comparison after moving the image. Both tails contain
+    // embedded zeros, and the first differing byte can have either sign.
+    Replacement *replacement = (Replacement *)load(object, "inuit-binding-replacement");
+    uint8_t suffix[257] = {'"'}, data[260] = {'c', 'a', 't', '"'};
+    for (size_t len = 1; len <= sizeof suffix; ++len) {
+        if (replacement(suffix, len, data, len + 3) != 3) fail("equal binding suffix");
+        data[len + 2] ^= 0x80;
+        if (replacement(suffix, len, data, len + 3)) fail("changed new suffix");
+        data[len + 2] ^= 0x80;
+        suffix[len - 1] ^= 0x80;
+        if (replacement(suffix, len, data, len + 3)) fail("changed old suffix");
+        suffix[len - 1] ^= 0x80;
+    }
+    printf("%u binding suffix comparisons matched.\n", (unsigned)(3 * sizeof suffix));
     return differed ? 1 : 0;
 }
 

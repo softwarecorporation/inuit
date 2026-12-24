@@ -232,12 +232,15 @@ fn inuit-binding-prefix(old: Int, before: Int, data: Int, after: Int) -> Int {
   return diff;
 }
 
+// The system C library on a host, compiler-builtins in the guest.
+extern c fn memcmp(left: Int, right: Int, count: Int) -> Int;
+
 // The suffix starts at the closing quote. Return the byte count before it,
 // or zero when the change needs a full JSON read.
 fn inuit-binding-replacement(suffix: Int, tail: Int, data: Int, remaining: Int) -> Int {
   if tail <= 0 || remaining <= tail { return 0; }
   let length = remaining - tail;
-  if inuit-binding-prefix(suffix, tail, data + length, tail) != tail { return 0; }
+  if (memcmp(suffix, data + length, tail) & 0xffffffff) != 0 { return 0; }
   let at = 0;
   while at < length {
     let byte = load8(data + at);
