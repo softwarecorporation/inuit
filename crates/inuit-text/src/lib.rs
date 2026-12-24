@@ -1442,7 +1442,7 @@ pub fn accent_cells(text: &str, glyphs: usize) -> bool {
     glyphs > ink
 }
 
-// A single zero-width space or a run of joiners can replay letter kerning.
+// Runs of zero-width spaces or joiners can replay letter kerning.
 // A ligature needs the host's cluster boundaries instead.
 fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
     let joiner = control == '\u{200d}';
@@ -1452,7 +1452,7 @@ fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
         text = rest.trim_start_matches(control);
         if let (Some(&a), Some(&b)) = (before.as_bytes().last(), text.as_bytes().first())
             && (matches!((a, b), (b'f', b'f' | b'i' | b'j' | b'l') | (b't', b't'))
-                || repeated && !(joiner && a.is_ascii_alphabetic() && b.is_ascii_alphabetic())
+                || repeated && !(a.is_ascii_alphabetic() && b.is_ascii_alphabetic())
                     && face.kerning(face.glyph(a as char), face.glyph(b as char)) != 0.) {
             return false;
         }
@@ -1492,7 +1492,7 @@ fn plain_run<'a>(
     let mut latin_base = None;
     let mut last_pair = None;
     let mut blank_slots = None;
-    let mut across_gap = false;
+    let mut gap_base = None;
     for (start, end, ch, pair) in plain_chars(face, text, spans, join_pairs) {
         if boundary {
             while runs.next_if(|s| s.end <= start).is_some() { join = false; }
@@ -1613,21 +1613,25 @@ fn plain_run<'a>(
                 }
             }
         }
-        if across_gap && ch.is_ascii_alphabetic() && fallback == 0
-            && let Some((space, before)) = shaped.as_mut_slice().split_last_mut()
-            && let Some(base) = before.iter_mut().rev().find(|item| !item.control)
-            && base.fallback == 0 && (space.control || base.after == BreakAfter::Normal) {
+        if gap || ch == '\u{200d}' && joiner {
+            if text.as_bytes()[..start].last().is_some_and(u8::is_ascii_alphabetic) {
+                gap_base = Some(shaped.len() - 1);
+            }
+        } else if let Some(at) = gap_base.take() && ch.is_ascii_alphabetic() && fallback == 0
+            && let [base, spaces @ .., last] = &mut shaped.as_mut_slice()[at..]
+            && base.fallback == 0 && last.after == BreakAfter::Normal
+            && (last.control || base.after == BreakAfter::Normal) {
             let adjustment = face.kerning(base.glyph, glyph);
             if adjustment != 0. {
                 base.advance += adjustment * px;
-                space.after = if space.control { BreakAfter::KernedMark } else { BreakAfter::KernedZeroWidthSpace };
+                if last.control {
+                    last.after = BreakAfter::KernedMark;
+                } else {
+                    for gap in spaces { gap.after = BreakAfter::KernedZeroWidthSpace; }
+                    last.after = BreakAfter::KernedZeroWidthSpace;
+                }
             }
         }
-        across_gap = (gap || repeated) && {
-            let before = &text[..start];
-            let prefix = if repeated { before.trim_end_matches(ch) } else { before };
-            prefix.as_bytes().last().is_some_and(u8::is_ascii_alphabetic)
-        };
         join = !tab && !blank;
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
@@ -1944,7 +1948,7 @@ fn plain_spans<'a>(
         run = Some((item.line, item.fallback));
         let mut placed = Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline };
         // Move only the ink after wrapping. Cells keep their insertion points.
-        if item.control {
+        if item.control || item.after == BreakAfter::KernedZeroWidthSpace {
             // A blank control blocks mark attachment to the preceding letter.
             base = None;
             mark = None;
@@ -2011,11 +2015,16 @@ struct Broken {
 // After a break the host reshapes the last cluster without its neighbour.
 // A mark without an anchor sits at the base's restored pen.
 fn restore_mark_pen(row: &mut [Shaped], start: usize, line_end: &mut dyn FnMut(usize, &Shaped) -> f32) -> Option<f32> {
-    if let Some((space, before)) = row.split_last_mut() && space.after == BreakAfter::KernedZeroWidthSpace {
-        if let Some(base) = before.last() {
-            space.x = base.x + line_end(start + before.len() - 1, base) + base.spacing;
+    if row.last()?.after == BreakAfter::KernedZeroWidthSpace {
+        if let Some(at) = row.iter().rposition(|item| item.after != BreakAfter::KernedZeroWidthSpace) {
+            let base = row[at];
+            let mut x = base.x + line_end(start + at, &base) + base.spacing;
+            for space in &mut row[at + 1..] {
+                space.x = x;
+                x += space.spacing;
+            }
         }
-        return Some(space.x);
+        return Some(row.last()?.x);
     }
     if row.last()?.after != BreakAfter::KernedMark { return None; }
     let mut at = row.len() - 1;
@@ -2023,6 +2032,42 @@ fn restore_mark_pen(row: &mut [Shaped], start: usize, line_end: &mut dyn FnMut(u
     let edge = row[at].x + line_end(start + at, &row[at]);
     for mark in &mut row[at + 1..] { mark.x = edge; }
     Some(edge)
+}
+
+// When only gaps fit, each retry would rescan the remaining run. Count
+// identical rows before overwriting their pens: repeated additions of
+// fractional tracking need not round like a multiplication.
+fn repeat_gap_rows(row: &mut [Shaped], count: usize, room: f32, line: &mut u32, last: u32,
+                   mut nominal: impl FnMut(usize, &Shaped) -> f32) -> usize {
+    let Some(end) = row.iter().position(|g| g.after != BreakAfter::KernedZeroWidthSpace) else { return 0; };
+    if end <= count { return 0; }
+    let mut left = end - count;
+    let letter = row[end];
+    // A narrow letter can fit only with its next kern. If it cannot end
+    // the row, neither the following gap nor the next letter may fit either.
+    let alone = nominal(end, &letter);
+    let tail = &row[end + 1..];
+    let mut next = tail.iter().find(|g| g.after != BreakAfter::KernedZeroWidthSpace).map_or(0., |g| g.advance);
+    if let Some(gap) = tail.first() && gap.after == BreakAfter::KernedZeroWidthSpace {
+        next = next.min(nominal(end + 1, gap));
+    }
+    // With nonpositive tracking a shorter run cannot bring the letter closer.
+    while left > count && *line < last {
+        let x = row[left].x;
+        let edge = x + letter.advance;
+        if letter.spacing > 0. && edge <= room
+            && (x + alone <= room || edge + letter.spacing + next <= room) { break; }
+        left -= count;
+        *line += 1;
+    }
+    let (first, rest) = row[..end - left].split_at_mut(count);
+    for (i, copy) in rest.chunks_exact_mut(count).enumerate() {
+        for (gap, original) in copy.iter_mut().zip(first.iter()) {
+            gap.x = original.x;
+            gap.line = original.line + 1 + i as u32;
+        }
+    }
+    rest.len()
 }
 
 fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut ScratchVec<'_, Shaped>,
@@ -2123,7 +2168,8 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
             }
             // Replay from the new origin: even on an empty row the moved
             // word and the letter that triggered the break may not fit.
-            if shaped.as_slice().get(index).is_some_and(|gap| gap.after == BreakAfter::KernedZeroWidthSpace) {
+            if shaped.as_slice().get(index).is_some_and(|gap| gap.after == BreakAfter::KernedZeroWidthSpace)
+                && shaped.as_slice()[index - 1].after != BreakAfter::KernedZeroWidthSpace {
                 let base = &mut shaped.as_mut_slice()[index - 1];
                 base.advance = line_end(index - 1, base);
             }
@@ -2132,6 +2178,10 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
             }
             widest = widest.max(ink);
             line += 1;
+            if shaped.as_slice()[index].after == BreakAfter::KernedZeroWidthSpace {
+                index += repeat_gap_rows(&mut shaped.as_mut_slice()[line_start..], index - line_start,
+                    max_width + FITS, &mut line, last_line, |i, item| line_end(line_start + i, item));
+            }
             pen = 0.0;
             ink = 0.0;
             line_start = index;

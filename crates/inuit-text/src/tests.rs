@@ -150,6 +150,26 @@ fn adjacent_zero_width_spaces_keep_individual_stops_and_tracking() {
 }
 
 #[test]
+fn kerned_gap_rows_keep_each_stop_and_restart_tracking() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., letter_spacing: 2., ..Style::plain_text(1.) };
+    let text = format!("A{}V", "\u{200b}".repeat(17));
+    let mut bytes = [0; 8192];
+    let cells = plain_cells(&face, &text, &style, 9., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(cells.len(), 19);
+    for (i, gap) in cells[1..18].iter().enumerate() {
+        assert_eq!(gap.start, 1 + 3 * i);
+        assert_eq!(gap.top, cells[0].bottom * (1 + i / 3) as f32);
+        assert_eq!(gap.left, 2. * (i % 3) as f32);
+    }
+    assert_eq!(cells[18].top, cells[17].bottom);
+
+    let cells = plain_cells(&face, &text, &style, 23., &mut Scratch::new(&mut bytes)).unwrap();
+    let advance = face.advance(face.glyph('A')) * 20.;
+    assert_eq!((cells[1].left, cells[2].left, cells[3].left), (advance + 2., advance + 4., advance + 6.));
+}
+
+#[test]
 fn repeated_joiners_restore_kerning_only_while_the_pair_shares_a_line() {
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let style = Style { font_size: 20., line_clamp: 2, ..Style::plain_text(1.) };
