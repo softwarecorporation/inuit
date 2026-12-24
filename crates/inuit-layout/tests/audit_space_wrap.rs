@@ -236,6 +236,32 @@ fn a_link_after_a_full_row_starts_at_its_first_glyph() {
 }
 
 #[test]
+fn joined_fields_wrap_at_the_same_byte_with_and_without_a_line_limit() {
+    let mono = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let instrument = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    for (font, text, width, next) in [(mono.as_slice(), "a👩‍👧b", 36., 12), (instrument.as_slice(), "x-\u{301}W", 18., 4)] {
+        let face = Face::new(font, 0, 400).unwrap();
+        for line_clamp in [0, 2] {
+            let style = inuit_core::tree::Style { font_size: 20., line_clamp, ..inuit_core::tree::Style::plain_text(1.) };
+            let mut bytes = [0; 8192];
+            let cells = inuit_text::plain_cells(&face, text, &style, width, &mut Scratch::new(&mut bytes)).unwrap();
+            let line = cells[0].bottom;
+            if line_clamp == 2 && next == 4 {
+                assert_eq!(cells.last().unwrap().end, next);
+            } else {
+                assert_eq!(inuit_layout::field_position(text, cells, line, next), (0., line));
+                assert_eq!(inuit_layout::field_hit(text, cells, line, 0., line), next);
+            }
+        }
+    }
+    let face = Face::new(mono, 0, 400).unwrap();
+    let style = inuit_core::tree::Style { font_size: 20., ..inuit_core::tree::Style::plain_text(1.) };
+    let mut bytes = [0; 8192];
+    let cells = inuit_text::plain_cells(&face, "a👩‍👧b", &style, 120., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(inuit_layout::field_hit("a👩‍👧b", cells, cells[0].bottom, 23., 0.), 12);
+}
+
+#[test]
 fn plain_field_cells_follow_wrapped_spaces() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
         "style":{"width":6,"height":100,"padding":0,"fontSize":20}}]}"#;

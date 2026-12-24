@@ -117,6 +117,10 @@ with its mark. It counts toward the word's minimum width, even though only
 the accent paints. An ordinary space still ends the word.
 A wrapped line ends at the last glyph's own advance,
 without the kerning adjustment for its former neighbour on the next line.
+The plain measurer applies kerning across an attached mark on a hyphen
+when the font's pair lookup ignores marks. Inside a joined emoji, the
+zero-width joiner keeps a blank glyph slot for replay without adding width.
+The joined parts share [one caret interval](../../crates/inuit-layout/tests/audit_space_wrap.rs).
 
 For fields and focused links, `plain_cells` counts Unicode scalars rather
 than UTF-8 bytes. Without a line limit it borrows the output buffer for

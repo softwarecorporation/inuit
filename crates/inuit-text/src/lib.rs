@@ -1498,7 +1498,9 @@ fn plain_run<'a>(
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
         let control = ch.is_control() && !newline && !space;
-        let mut glyph = if newline || control { 0 } else if space { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
+        // Keep the joiner's glyph slot for replay without painting a missing glyph.
+        let joiner = ch == '\u{200d}' && !boundary;
+        let mut glyph = if newline || control { 0 } else if space || joiner { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
         if matches!(ch, 'i' | 'j') && glyph != 0
             && let Some(accent @ '\u{300}'..='\u{36f}') = text[end..].chars().next()
             && let next = face.glyph(accent) && next != 0
@@ -1508,7 +1510,7 @@ fn plain_run<'a>(
         }
         let previous_base = latin_base;
         if !matches!(ch, '\u{300}'..='\u{36f}') {
-            latin_base = (glyph != 0 && (start == end || text.as_bytes().get(start).is_some_and(u8::is_ascii_alphabetic))).then_some(shaped.len());
+            latin_base = (glyph != 0 && (start == end || ch == '-' || text.as_bytes().get(start).is_some_and(u8::is_ascii_alphabetic))).then_some(shaped.len());
         } else if glyph == 0 {
             latin_base = None;
         } else if let Some(cluster @ [base, ..]) = latin_base.and_then(|at| shaped.as_slice().get(at..)) {
@@ -1542,7 +1544,7 @@ fn plain_run<'a>(
         static MARKS: &[u32] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
         let missing_mark = glyph == 0 && !ch.is_ascii() && MARKS.partition_point(|&at| at <= ch as u32) % 2 == 1
             && (spans.is_empty() || !source.face.tables().gdef.is_some_and(|g| g.has_glyph_classes()));
-        let advance = if newline || control || missing_mark
+        let advance = if newline || control || missing_mark || joiner
             || (matches!(ch, '\u{300}'..='\u{36f}') && glyph != 0 && source.is_mark(glyph)) {
             0.0
         } else {
@@ -1560,14 +1562,14 @@ fn plain_run<'a>(
             previous = current;
         }
         // The host shapes a tab as its own control run, not as a kerned space.
-        if join && !tab && let Some(before) = shaped.as_mut_slice().last_mut()
+        if join && !tab && !joiner && let Some(before) = shaped.as_mut_slice().last_mut()
             && before.fallback == fallback && before.glyph != 0 && glyph != 0
         {
             let kerning = if let Some(font) = reader.as_deref() {
                 source.kerning.adjustment(font, GlyphId(before.glyph), GlyphId(glyph)) as f32 * source.per_unit
             } else { source.kerning(before.glyph, glyph) };
             if kerning != 0. && (!previous.1 || source.hebrew_kerning()) { before.advance += kerning * px; }
-            // Only IgnoreMarks lookups can see the preceding Latin base.
+            // Only IgnoreMarks lookups can see the preceding letter or hyphen.
             // Keep its adjustment out of both the mark advance and the
             // ordinary pair cache, which also includes adjacent-only rules.
             if fallback == 0 && !matches!(ch, '\u{300}'..='\u{36f}')
@@ -1586,7 +1588,7 @@ fn plain_run<'a>(
                 }
             }
         }
-        join = !tab;
+        join = !tab && !joiner;
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let after = if !boundary { BreakAfter::InsideCluster }
@@ -1674,6 +1676,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
     let mut span = 0;
     let mut glyph_end = 0;
     let mut stop = (0., 0., 0);
+    let mut joined = false;
     for (start, end, ch, pair) in plain_chars(face, text, spans, true) {
         // Restore the original byte range without consuming ink or a tracking gap.
         let (left, right, line) = if directional_control(ch) {
@@ -1684,9 +1687,13 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         };
         stop = if ch == '\n' { (0., 0., line + 1) } else { (right, right, line) };
         if plain_ink(ch) { glyph_end += 1; }
-        // A style boundary inside a grapheme cannot move its marks to a different link.
-        if matches!(ch, '\u{300}'..='\u{36f}') && let Some(base) = cells.as_mut_slice().last_mut()
-            && (base.start == start || (!spans.is_empty() && !inuit_core::edit::is_grapheme_boundary(text, start))) {
+        // An internal joiner and its continuation share the preceding insertion point.
+        let continuation = joined;
+        joined = ch == '\u{200d}' && !inuit_core::edit::is_grapheme_boundary(text, end);
+        if let Some(base) = cells.as_mut_slice().last_mut()
+            && (continuation || (joined && !inuit_core::edit::is_grapheme_boundary(text, start))
+                || (matches!(ch, '\u{300}'..='\u{36f}') && (base.start == start
+                    || (!spans.is_empty() && !inuit_core::edit::is_grapheme_boundary(text, start))))) {
             base.end = end;
             base.glyph_end = glyph_end;
             base.right = right;
