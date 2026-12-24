@@ -557,6 +557,11 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
         suffix[len - 1] ^= 0x80;
     }
     printf("%u binding suffix comparisons matched.\n", (unsigned)(3 * sizeof suffix));
+    // Crossing the last Unicode scalar must fail before offsets move.
+    uint8_t scalar[] = {0xf4, 0x8f, 0xbf, 0xbf, '"'};
+    if (replacement(suffix, 1, scalar, sizeof scalar) != 4) fail("valid binding scalar");
+    scalar[1] = 0x90;
+    if (replacement(suffix, 1, scalar, sizeof scalar)) fail("invalid binding scalar");
     BindingCompare *prefix = (BindingCompare *)load(object, "inuit-binding-prefix");
     uint8_t old[1025] = {0}, changed[1026] = {0};
     for (size_t i = 0; i < sizeof old; ++i) {

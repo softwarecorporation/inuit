@@ -9,7 +9,7 @@
 // its own after a dot, as in `items.0`.
 //
 // Each span is a pointer and a byte count. Path readers require UTF-8. The
-// guest compares document bytes before checking the replacement's encoding.
+// guest can pass raw document bytes. Only the changed body needs UTF-8 validation.
 // Every argument and result occupies one native word. Nothing is allocated.
 //
 // `inuit-binding-parse-step` writes through the two words the caller lends and
@@ -238,6 +238,7 @@ fn inuit-binding-prefix(old: Int, before: Int, data: Int, after: Int) -> Int {
 
 // The system C library on a host, compiler-builtins in the guest.
 extern c fn memcmp(left: Int, right: Int, count: Int) -> Int;
+extern c fn inuit_valid_utf8(text: Int, len: Int) -> Int;
 
 // The suffix starts at the closing quote. Return the byte count before it,
 // or zero when the change needs a full JSON read.
@@ -251,11 +252,12 @@ fn inuit-binding-replacement(suffix: Int, tail: Int, data: Int, remaining: Int) 
     if byte < 32 || byte == 34 || byte == 92 { return 0; }
     at = at + 1;
   }
+  if inuit_valid_utf8(data, length) == 0 { return 0; }
   return length;
 }
 
 // Each pair is the offset and length of one unescaped string in the old
-// document, or two zeros for literal text. Both documents are valid UTF-8.
+// document, or two zeros for literal text. The old document is valid UTF-8.
 // Change all uses of one nonempty string together. A miss writes nothing.
 fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int, count: Int) -> Int {
   let diff = inuit-binding-prefix(old, before, data, after);

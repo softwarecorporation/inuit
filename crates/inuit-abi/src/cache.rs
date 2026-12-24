@@ -483,9 +483,11 @@ fn rebind<'a>(
     let body = if let Some(binding) = native {
         binding.replacement(suffix, &context[start..])
     } else {
-        context[start..].strip_suffix(suffix).filter(|s| !s.is_empty() && !s.iter().any(|&b| b < 32 || b == b'"' || b == b'\\'))
+        context[start..].strip_suffix(suffix).filter(|s| {
+            !s.is_empty() && !s.iter().any(|&b| b < 32 || b == b'"' || b == b'\\') && core::str::from_utf8(s).is_ok()
+        })
     };
-    let Some(body) = body.filter(|s| core::str::from_utf8(s).is_ok()) else { return Ok(None) };
+    let Some(body) = body else { return Ok(None) };
     let mut bytes = Scratch::new(payload);
     let nodes = scratch.reserve::<Node>(saved.len())?;
     for (node, was) in nodes.iter_mut().zip(saved) {

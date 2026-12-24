@@ -38,7 +38,7 @@ impl Binding {
         unsafe { (self.prefix)(old.as_ptr(), old.len(), data.as_ptr(), data.len()) }
     }
 
-    /// Find the nonempty unescaped bytes preceding the unchanged JSON suffix.
+    /// Find a nonempty, unescaped UTF-8 string before the unchanged JSON suffix.
     pub fn replacement<'a>(&self, suffix: &[u8], data: &'a [u8]) -> Option<&'a [u8]> {
         // SAFETY: the function only reads the two borrowed spans.
         let len = unsafe { (self.replacement)(suffix.as_ptr(), suffix.len(), data.as_ptr(), data.len()) };

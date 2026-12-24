@@ -617,8 +617,13 @@ without the library and explicit Rust comparisons use the Rust parser.
 | `inuit-binding-replacement` | Old suffix starting at the closing quote, new bytes starting at the string body | Length of the unescaped body if the suffix matches, or 0 for a full read. |
 | `inuit-binding-rebind` | Old and new documents, host offset pairs and count | 1 after updating all uses of a changed string, or 0 without writes. |
 
-Each span is a pointer and a length in bytes. The two byte comparisons work
-before the guest checks UTF-8. Host documents and paths must already be UTF-8.
+Each span is a pointer and a length in bytes. The previous document and
+paths must already be UTF-8. Inauguration checks the new string body with
+[Rust's UTF-8 validator](../../crates/inuit-inaug/utf8.rs) before accepting
+a cache hit or moving any offsets. A malformed replacement leaves even
+repeated bindings untouched. The guest falls back to the full JSON reader
+to report the error. Neither path needs scratch for the validation.
+
 The prefix scan finds the exact offset of the first change. For the suffix,
 only equality matters. Inauguration calls `memcmp` directly after checking
 that both spans contain the full tail. It reads only the low 32 bits of the

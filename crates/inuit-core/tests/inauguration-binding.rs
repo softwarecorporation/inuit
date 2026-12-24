@@ -19,6 +19,19 @@ mod binding_steps;
 use binding_steps::UNWRITTEN;
 
 #[test]
+fn malformed_replacements_leave_all_bindings_intact() {
+    let Some(binding) = inuit_inaug::binding() else { return };
+    let old = br#"["cat","dog"]"#;
+    for body in [&b"\x80"[..], b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"prefix\xf0\x9f\x92"] {
+        let data = [&old[..2], body, &old[5..]].concat();
+        let mut pairs = [[2, 3], [7, 3], [2, 3]];
+        assert!(!binding.rebind(old, &data, &mut pairs));
+        assert_eq!(pairs, [[2, 3], [7, 3], [2, 3]]);
+        assert_eq!(binding.replacement(&old[5..], &data[2..]), None);
+    }
+}
+
+#[test]
 fn word_comparisons_check_every_prefix_and_suffix_byte() {
     let Some(binding) = inuit_inaug::binding() else { return };
     for padding in 0..16 {
