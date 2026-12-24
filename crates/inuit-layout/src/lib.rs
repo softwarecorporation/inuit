@@ -747,9 +747,11 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
                     }
                     break;
                 }
-                step += style.letter_spacing;
             }
-            step
+            // Stops add the whole cluster width. Ink adds the advance and
+            // tracking separately, in visual order. Keep both until reorder.
+            left = step;
+            if chars.peek().is_some() { step + style.letter_spacing } else { step }
         } else if chars.peek().is_some_and(|&(_, c)| !matches!(c, ' ' | '\t')) && let Some(next) = glyphs.peek() {
             next.x
         } else {

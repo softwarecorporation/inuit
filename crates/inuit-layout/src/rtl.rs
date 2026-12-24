@@ -99,7 +99,7 @@ pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
                     || letters.next().is_some_and(|first| matches!(join(first, second, Some(base)), Some((_, 3)))) {
                     // An intact composition has already passed the ligature
                     // check with its actual glyph. For example, f + í is not fi.
-                    if double && !face.is_variable() && inuit_text::terminal_pair_glyph(face, base, mark).is_some() { continue; }
+                    if double && inuit_text::terminal_pair_glyph(face, base, mark).is_some() { continue; }
                     return FieldRun::Unsupported;
                 }
             }
@@ -146,7 +146,8 @@ fn trailing_field_marks_keep_missing_accents_but_exclude_canonical_replacements(
     assert!(field_run("אa\u{200d}\u{200b}q\u{5b0}", Some(&face)) == FieldRun::Controls);
     assert!(field_run(attached, Some(&regular)) == FieldRun::Controls);
     assert!(field_run(attached, None) == FieldRun::Controls);
-    assert!(field_run("אf\u{200d}\u{200b}i\u{301}", Some(&face)) == FieldRun::Unsupported);
+    assert!(field_run("אf\u{200d}\u{200b}i\u{301}", Some(&face)) == FieldRun::Controls);
+    assert!(field_run("אf\u{200d}\u{200b}i\u{305}", Some(&face)) == FieldRun::Unsupported);
     assert!(field_run("אf\u{200c}\u{200b}i\u{301}", Some(&face)) == FieldRun::Controls);
 }
 
@@ -307,7 +308,12 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
         if c.span < c.glyph_end {
             let source = &laid.glyphs[c.span..c.glyph_end];
             let mut pen = visual;
-            if c.level == 1 && c.end < text.len() { pen += node.style.letter_spacing; }
+            let rtl = c.level == 1;
+            let end = if rtl { c.end } else { cluster[count - 1].end };
+            let gap = if end < text.len() { node.style.letter_spacing } else { 0. };
+            if rtl { pen += gap; }
+            next = pen + c.left;
+            if !rtl { next += gap; }
             for (i, mut glyph) in source.iter().copied().enumerate() {
                 // The substitution can span more than one source grapheme.
                 if count > 1 && let Some((_, id)) = joined(c.start) {

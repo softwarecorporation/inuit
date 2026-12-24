@@ -1074,7 +1074,8 @@ pub fn terminal_pair_supported(face: Option<&Face<'_>>, preceding: Option<char>,
         return field_pair_supported(Some(face), base, mark)
             && preceding.is_none_or(|ch| latin_ligature(face, ch, base, None).is_none());
     };
-    if face.is_variable() && !plain_pair(pair, mark) {
+    if face.is_variable() && (!plain_pair(pair, mark)
+        || preceding.is_some_and(|ch| latin_ligature(face, ch, base, None).is_some())) {
         return terminal_accent_supported(face, preceding, pair);
     }
     match face.expansion(pair, GlyphId(glyph)) {
@@ -1089,7 +1090,7 @@ pub fn terminal_pair_supported(face: Option<&Face<'_>>, preceding: Option<char>,
 #[doc(hidden)]
 pub fn terminal_pair_glyph(face: &Face<'_>, base: char, mark: char) -> Option<u16> {
     let pair = canonical_latin_pair(base, mark)?;
-    if face.is_variable() && plain_pair(pair, mark) { return None; }
+    if face.is_variable() && plain_pair(pair, mark) && !terminal_accent_supported(face, None, pair) { return None; }
     let glyph = face.glyph(pair);
     (glyph != 0 && (face.is_variable() || face.expansion(pair, GlyphId(glyph)).is_none())).then_some(glyph)
 }
