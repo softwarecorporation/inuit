@@ -8,6 +8,23 @@ fn font() -> Face<'static> {
 }
 
 #[test]
+fn blank_joiner_slots_interrupt_mark_attachment_without_splitting_emoji() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let mut bytes = [0; 8192];
+    for (text, acute) in [("a\u{200d}\u{301}b", 2), ("a\u{200d}\u{200d}\u{301}\u{302}b", 3)] {
+        let row = layout(&face, text, 20., 12., &mut Scratch::new(&mut bytes)).unwrap();
+        assert_eq!(row.glyphs[1].glyph, face.glyph(' '));
+        assert_eq!(row.glyphs[acute].x, row.glyphs[1].x);
+    }
+    let text = "👩🏽‍❤️‍👩";
+    let row = layout(&face, text, 20., 120., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(row.glyphs[4].glyph, face.glyph(' '));
+    let cells = plain_cells(&face, text, &Style::plain_text(1.), 120., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(cells.len(), 1);
+    assert_eq!(cells[0].end, text.len());
+}
+
+#[test]
 fn mixed_inline_wraps_shaped_pairs_with_one_run_of_scratch() {
     let face = font();
     let text = "אב five";

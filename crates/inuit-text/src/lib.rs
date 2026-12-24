@@ -1498,8 +1498,8 @@ fn plain_run<'a>(
         let tab = ch == '\t';
         let space = ch == ' ' || tab;
         let control = ch.is_control() && !newline && !space;
-        // Keep the joiner's glyph slot for replay without painting a missing glyph.
-        let joiner = ch == '\u{200d}' && !boundary;
+        // Keep blank slots for internal joiners and emoji presentation selectors.
+        let joiner = (ch == '\u{200d}' && !boundary) || ch == '\u{fe0f}';
         let mut glyph = if newline || control { 0 } else if space || joiner { space_glyph } else { pair.unwrap_or_else(|| face.glyph(ch)) };
         if matches!(ch, 'i' | 'j') && glyph != 0
             && let Some(accent @ '\u{300}'..='\u{36f}') = text[end..].chars().next()
@@ -1595,7 +1595,7 @@ fn plain_run<'a>(
             else if matches!(ch, '"' | ',' | ':' | '-' | '/') { BreakAfter::Soft }
             else { BreakAfter::Normal };
         let spacing = if boundary { runs.peek().map_or(spacing, |s| s.letter_spacing) } else { 0. };
-        shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, control, after, newline, ..Shaped::default() })?;
+        shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, control: control || joiner, after, newline, ..Shaped::default() })?;
     }
     Ok(shaped)
 }
@@ -1691,7 +1691,8 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         let continuation = joined;
         joined = ch == '\u{200d}' && !inuit_core::edit::is_grapheme_boundary(text, end);
         if let Some(base) = cells.as_mut_slice().last_mut()
-            && (continuation || (joined && !inuit_core::edit::is_grapheme_boundary(text, start))
+            && (continuation || ((joined || matches!(ch, '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}'))
+                && !inuit_core::edit::is_grapheme_boundary(text, start))
                 || (matches!(ch, '\u{300}'..='\u{36f}') && (base.start == start
                     || (!spans.is_empty() && !inuit_core::edit::is_grapheme_boundary(text, start))))) {
             base.end = end;
@@ -1869,11 +1870,15 @@ fn plain_spans<'a>(
             base = None;
             mark = None;
         }
-        if item.space || item.newline || item.control { continue; }
+        if item.space || item.newline || (item.control && item.glyph == 0) { continue; }
         run = Some((item.line, item.fallback));
         let mut placed = Placed { glyph: item.glyph, fallback: item.fallback, x: item.x, baseline };
         // Move only the ink after wrapping. Cells keep their insertion points.
-        if item.advance == 0. && item.glyph != 0
+        if item.control {
+            // A blank control blocks mark attachment to the preceding letter.
+            base = None;
+            mark = None;
+        } else if item.advance == 0. && item.glyph != 0
             && let Some(source) = core::iter::once(face).chain(fallbacks).nth(usize::from(item.fallback))
         {
             // HarfRust accepts the ten-byte GPOS header even if a lookup
