@@ -48,6 +48,8 @@ fn inline_tracking_follows_the_previous_cluster_across_focus_and_wraps() {
             12, 16, 0, Some((16, 1)), Some((gap, gap)));
         for clamp in [Some((40, 0)), Some((16, 1)), Some((12, 2))] {
             check_inline_labels(&["א\t1", "אi\t1", "א.\tA", "Aא\tא", "1i\tא"], 12, 16, 0, clamp, Some((gap, gap)));
+            check_inline_labels(&["אe\u{301}", "e\u{301}אב", "אA\u{301}ב", "c\u{327}אב", "אe\u{301}   "],
+                12, 16, 0, clamp, Some((gap, gap)));
         }
     }
 }

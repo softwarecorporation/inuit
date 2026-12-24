@@ -89,8 +89,10 @@ keeps the cached glyphs and masks. For links mixing Hebrew and Latin letters,
 cached baselines locate each wrapped word. A comma or period between digits
 stays inside the number. Placement replays spaces and four-space tabs because
 they have no glyphs, then orders the ink and underlines within each row.
-[Combining accents](../../crates/inuit-abi/tests/rtl_marks.rs#L54) belong
-to the base letter's span even if a link ends between them. The guest reads
+[Combining accents](../../crates/inuit-abi/tests/rtl_marks.rs#L47) belong
+to the base letter's span even if a link ends between them. In mixed Hebrew
+and Latin links, replay counts the pair as one glyph only when the font
+can compose it. Separate marks still use the full cluster layout. The guest reads
 variable anchor offsets for both the base and mark. Focus replay measures
 spaces using the same font coordinates as the label, so a condensed space
 does not extend the underline into its neighbour. It keeps those coordinates

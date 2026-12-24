@@ -64,7 +64,8 @@ newline. `img src` and `image href` select a local asset or `path:v1:` mask;
 An `a` can stand alone or appear inside text. On a host, tapping it or
 activating it with a screen reader sends its `href` to the program. A named
 click handler takes precedence. `aria-label` changes the spoken name without
-changing the drawn text. The guest does not expose inline link actions.
+changing the drawn text. The guest can query the link with
+[`inuit_action_at`](abi.md#tap-actions) and dispatch the returned action itself.
 
 `label for` (`htmlFor` in JSX) refers to the field's `id`. Inputs accept
 `text`, `search`, `email`, `password`, `tel`, `url` and `number`. `name`,

@@ -250,7 +250,8 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // trailing spaces on a line which reached the limit without truncation.
     let last_ink = if laid.lines == node.style.line_clamp { node.text.trim_end_matches([' ', '\t']).len() } else { 0 };
     let blank_clamp = ascii_ink == Some(0) && glyphs.is_empty() && laid.lines == node.style.line_clamp;
-    let mut chars = node.text.char_indices().peekable();
+    // Composed accents belong to the preceding glyph, even across a link split.
+    let mut chars = node.text.char_indices().filter(|&(_, c)| !matches!(c, '\u{300}'..='\u{36f}')).peekable();
     let (mut span, mut index, mut left) = (0, 0, 0.);
     let mut triple = triple_at(face, node);
     let mut levels = rtl::Levels::new(node.text, rtl);
@@ -336,8 +337,10 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         if blank && below && !wrap { level = u8::from(rtl); }
         // Blank steps have no glyph to recover their edges if the pen retreats.
         let split = !ascii && right < left && (starts_blank(start) || text.get(start.wrapping_sub(1)) == Some(&b'\t'));
+        // Unlike earlier blanks, the final space never pays a tracking gap.
+        let keep_edge = ascii || ch == '\t' || (blank && end == text.len());
         if let Some(last) = cells.as_mut_slice().last_mut() && last.span == span && last.level == level
-            && last.top == top && !split && ((!ascii && ch != '\t') || left >= last.left) {
+            && last.top == top && !split && (!keep_edge || left >= last.left) {
             last.end = end;
             // Only ASCII can widen the hit interval here. Bidi placement
             // below still needs the logical pen to mirror the run.
@@ -1547,7 +1550,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, Some(ink), scratch)?,
                 Some(face) if non_ascii && (linked || clamped || node.text.chars().any(|c| matches!(c, 'א'..='ת')))
-                    && rtl::Levels::simple_label(node.text)
+                    && (rtl::Levels::simple_label(node.text) || rtl::Levels::composed_label(face, node.text))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, None, scratch)?,
                 _ if !pairs && !node.multiline && !linked && !split_accent && !accents() => visual,

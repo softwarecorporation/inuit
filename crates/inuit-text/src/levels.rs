@@ -17,8 +17,20 @@ impl<'a> Levels<'a> {
     // marks and other cluster continuations on the full boundary path.
     #[doc(hidden)]
     pub fn simple_label(text: &str) -> bool {
-        text.chars().all(|c| c.is_ascii_alphanumeric()
-            || matches!(c, ' ' | '\t' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
+        text.chars().all(Self::simple_char)
+    }
+
+    fn simple_char(c: char) -> bool {
+        c.is_ascii_alphanumeric()
+            || matches!(c, ' ' | '\t' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ')
+    }
+
+    // Replay can skip a Latin accent only if this font actually composed
+    // it. A missing precomposed glyph or a second mark needs full cells.
+    #[doc(hidden)]
+    pub fn composed_label(face: &super::Face<'_>, text: &str) -> bool {
+        text.chars().any(|c| matches!(c, 'א'..='ת'))
+            && super::plain_chars(face, text, &[], false).all(|(_, _, c, _)| Self::simple_char(c))
     }
 
     pub fn new(text: &'a str, base: bool) -> Self {
