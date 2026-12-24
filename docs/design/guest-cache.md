@@ -137,6 +137,12 @@ interval covers both UTF-8 sequences. The snapshot omits caret cells, so
 replay rebuilds them for a non-ASCII selection or marked range even when its
 endpoints haven't moved. One selection can cover several visual runs.
 
+In a [multiline field](../../crates/inuit-layout/tests/audit_space_wrap.rs),
+a missing accent on a Latin letter or space can add the font's missing-glyph
+advance. Measurement and caret replay use the same span and available width.
+The accent stays with its base, and a clamped ellipsis adds no caret stop.
+Plain text without a span still gives a missing nonspacing mark zero advance.
+
 For a single-line field, the plain measurer can resume at the last placed
 glyph and advance over trailing spaces and tabs. It still probes the prefix
 when there is no reliable glyph position, for example after composition.

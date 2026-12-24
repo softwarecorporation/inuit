@@ -167,14 +167,14 @@ fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>
 
 // A missing Latin accent can have a .notdef advance, but it still belongs
 // to its base. Use the same span for shaping and replaying the field stops.
-fn missing_accent(face: &inuit_text::Face<'_>, text: &str, style: &Style) -> Option<Inline<'static>> {
+fn missing_accent(face: &inuit_text::Face<'_>, text: &str, style: &Style, multiline: bool) -> Option<Inline<'static>> {
     let mut latin = false;
     let mut missing = false;
     for ch in text.chars() {
         if matches!(ch, '\u{300}'..='\u{36f}') && latin {
             missing |= face.glyph(ch) == 0;
         } else if ch.is_ascii() || matches!(ch, 'À'..='ÿ') {
-            latin = ch.is_ascii_alphabetic();
+            latin = ch.is_ascii_alphabetic() || (multiline && ch == ' ');
         } else { return None; }
     }
     missing.then_some(Inline { end: text.len(), family: style.family, font_weight: style.font_weight,
@@ -184,8 +184,8 @@ fn missing_accent(face: &inuit_text::Face<'_>, text: &str, style: &Style) -> Opt
 
 // Keep the temporary node out of ordinary guest layouts.
 #[inline(never)]
-fn measure_accent<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, span: &Inline<'_>, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-    fonts.measure_inline(&Node { inline: core::slice::from_ref(span), ..*node }, f32::INFINITY, scratch)
+fn measure_accent<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, span: &Inline<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+    fonts.measure_inline(&Node { inline: core::slice::from_ref(span), ..*node }, room, scratch)
 }
 
 // Keep a single stop at the base and move any remaining marks with it.
@@ -1704,8 +1704,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             else { rtl::FieldRun::Unsupported };
         let mixed = !matches!(run, rtl::FieldRun::Simple | rtl::FieldRun::Unsupported);
         let plain_rtl = single && (rtl || mixed);
-        let accent = if single && !plain_rtl && style.line_clamp == 0 {
-            self.text.plain_face().and_then(|face| missing_accent(face, node.text, &style))
+        let accent = if (single && !plain_rtl && style.line_clamp == 0)
+            || (node.multiline && node.kind == Kind::Input && node.inline.is_empty() && !node.text.is_ascii()) {
+            self.text.plain_face().and_then(|face| missing_accent(face, node.text, &style, node.multiline))
         } else { None };
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
@@ -1742,7 +1743,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         && self.text.plain_face().is_some_and(|face| node.text.chars()
                             .any(|ch| matches!(ch, '\u{300}'..='\u{36f}') && face.glyph(ch) == 0));
                     let laid = if let Some(span) = &accent {
-                        measure_accent(self.text, node, span, scratch)?
+                        measure_accent(self.text, node, span, room, scratch)?
                     } else if inline || missing_mark {
                         self.text.measure_inline(&node, room, scratch)?
                     } else if style.line_height.is_some() || style.line_clamp != 0
@@ -1830,6 +1831,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     || held.marked.is_some_and(|(a, b)| at_mark(a) || at_mark(b))
             });
             match self.text.plain_face() {
+                Some(face) if node.multiline && let Some(span) = &accent => {
+                    let cells = inuit_text::plain_inline_cells(face, node.text, &style, core::slice::from_ref(span), room, scratch)?;
+                    // The inline ellipsis has no source bytes and is not a field stop.
+                    match cells.split_last() {
+                        Some((last, text)) if last.start == node.text.len() => text,
+                        _ => cells,
+                    }
+                }
                 Some(face) if let Some(span) = &accent
                     => inuit_text::accent_field_cells(face, node.text, &style, span, laid.height, scratch)?,
                 Some(face) if (clamped || linked) && !non_ascii

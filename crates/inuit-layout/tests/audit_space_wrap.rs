@@ -262,6 +262,35 @@ fn joined_fields_wrap_at_the_same_byte_with_and_without_a_line_limit() {
 }
 
 #[test]
+fn multiline_missing_accent_wraps_with_its_base_without_an_ellipsis_stop() {
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    assert_eq!(face.glyph('\u{323}'), 0);
+    for text in ["a \u{323}b", "xq\u{323}W"] {
+        let data = format!(r#"{{"s":"{text}"}}"#);
+        for clamp in [0, 2] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"input","bind":"s","multiline":true,
+                "style":{{"width":18,"height":100,"padding":0,"fontSize":20,"lineClamp":{clamp}}}}}]}}"#);
+            let mut bytes = vec![0; 64 * 1024];
+            let scratch = &mut Scratch::new(&mut bytes);
+            let screen = read_view_ir(ir.as_bytes(), Some(data.as_bytes()), 1., scratch).unwrap();
+            let field = layout(&screen, 120., 100., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+            let cells = field.cells();
+            let line = cells[0].bottom;
+            if clamp == 0 {
+                assert_eq!(field.text.unwrap().lines, 3);
+                assert_eq!((cells[1].start, cells[1].end, cells[1].top), (1, 4, line));
+                assert_eq!(inuit_layout::field_hit(text, cells, line, 0., 2. * line), 4);
+            } else {
+                assert_eq!(field.text.unwrap().lines, 2);
+                assert_eq!(cells.len(), 1);
+                assert_eq!(cells[0].end, 1);
+            }
+        }
+    }
+}
+
+#[test]
 fn plain_field_cells_follow_wrapped_spaces() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
         "style":{"width":6,"height":100,"padding":0,"fontSize":20}}]}"#;
