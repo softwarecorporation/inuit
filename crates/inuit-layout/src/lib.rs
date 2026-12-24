@@ -799,11 +799,13 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
 /// Recover the plain measurer's line positions from its placed glyphs. It
 /// omits spaces and breaks; probe the advance only where no next pen exists.
 fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-    let probe = if node.style.line_clamp != 0 && laid.glyphs.is_empty() && let Some(first) = node.inline.first() {
-        // An inline shaper that supplies cells intentionally left this row
-        // empty. Glyph-only measurers still need stops for visible blanks.
-        let inline = &[inuit_core::tree::Inline { end: 2, ..*first }];
-        let probe = fonts.measure_inline(&Node { text: " x", inline, ..*node }, f32::INFINITY, scratch)?;
+    let empty_span = node.style.line_clamp != 0 && laid.glyphs.is_empty() && !node.inline.is_empty();
+    let marker_only = node.multiline && node.style.line_clamp == 1 && laid.glyphs.len() == 1;
+    let probe = if empty_span || marker_only {
+        // A shaper that supplies cells intentionally left this row empty.
+        // Do not assign the ellipsis to the first hidden character.
+        let span = node.inline.first().map(|first| inuit_core::tree::Inline { end: 2, ..*first });
+        let probe = fonts.measure_inline(&Node { text: " x", inline: span.as_slice(), ..*node }, f32::INFINITY, scratch)?;
         if !probe.cells().is_empty() { return Ok(&[]); }
         probe
     } else {

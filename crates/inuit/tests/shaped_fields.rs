@@ -7,6 +7,30 @@ const IR: &[u8] =
     br#"{"version":7,"root":[{"kind":"input","bind":"query","style":{"fontSize":32,"width":240,"height":60}}]}"#;
 
 #[test]
+fn a_clamped_field_does_not_assign_hidden_letters_to_the_ellipsis() {
+    let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
+    let face = inuit_text::Face::new(font, 0, 400).unwrap();
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    let data = json!({"s":"אבג"}).to_string();
+    for width in [12, 36, 12] {
+        let ir = json!({"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+            "style":{"width":width,"height":48,"fontSize":20,"padding":0,"lineClamp":1}}]}).to_string();
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 100., 48., 1.).unwrap();
+        let field = frame.layout.nodes[1];
+        let mut bytes = [0; 8192];
+        let shaped = inuit_text::shaping::inline(&mut (&face, &[][..]), frame.screen.node(1).unwrap(),
+            width as f32, &mut inuit_core::scratch::Scratch::new(&mut bytes)).unwrap();
+        if width == 12 {
+            assert_eq!(shaped.glyphs[0].glyph, face.glyph('…'));
+            assert!(shaped.cells().is_empty());
+        } else {
+            assert_eq!(shaped.cells().len(), 3);
+        }
+        assert_eq!(field.cells().len(), shaped.cells().len());
+    }
+}
+
+#[test]
 fn a_full_row_keeps_its_caret_without_rewrapping_the_text() {
     let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let mut host = Host::new(font.to_vec(), 0).unwrap();

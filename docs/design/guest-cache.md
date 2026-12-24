@@ -166,6 +166,10 @@ widest row. A single-glyph ellipsis appears on the left without adding an
 insertion point. Mixed scripts and three-dot fallback markers use the
 ordinary multiline path.
 
+When a [one-line clamp leaves only an ellipsis](../../crates/inuit/tests/shaped_fields.rs),
+the host keeps the shaper's empty cell list. The marker represents no source
+bytes, so a selection cannot highlight it as the first hidden letter.
+
 Between ASCII letters in plain text, a right-to-left mark followed by one
 or more supported combining accents (U+0300 through U+036F) shares the
 accents’ tracking interval. The mark starts at the far edge and the accents
