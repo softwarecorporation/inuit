@@ -302,6 +302,7 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                 *slot = Some(Buffer::new(&mut c, shm, size)?);
             }
             let buffer = slot.as_ref().unwrap();
+            super::pointer_pixels(&mut host.input, scale);
             let pixels = host.draw(scale)?;
             buffer.file.write_all_at(&pixels, 0)?;
             if viewport != 0 {
@@ -353,6 +354,13 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                 let caps = e.arg(0)?;
                 if caps & 1 != 0 && mouse == 0 {
                     mouse = c.create(seat, 0, &[])?;
+                } else if caps & 1 == 0 && mouse != 0 {
+                    // A disconnected mouse need not send leave or button-up.
+                    host.input.extend(pointer.leave());
+                    if c.globals["wl_seat"].1 >= 3 {
+                        c.send(mouse, 1, &[])?; // wl_pointer.release
+                        mouse = 0;
+                    }
                 }
                 if caps & 2 != 0 && keyboard == 0 {
                     keyboard = c.create(seat, 1, &[])?;
@@ -368,7 +376,7 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
                 }
             }
             (id, _) if id == mouse => {
-                if let Some(input) = pointer.event(&e, scale)? {
+                if let Some(input) = pointer.event(&e)? {
                     host.input.push(input);
                 }
             }

@@ -127,6 +127,11 @@ resize it replaces only a free slot. The other file survives until release.
 The compositor may withhold frame callbacks while the window is hidden.
 A configure or scale change can therefore use a free slot immediately,
 keeping the outstanding callback to pace the next ordinary redraw.
+Pointer positions stay in surface coordinates until a buffer is free. The
+host converts the whole input batch with the scale of the frame it draws,
+so a scale change cannot split a stationary click. Wheel deltas stay in points.
+Leaving the surface or losing the pointer cancels the press. After re-entry
+only a fresh press can start a drag or activate a control on release.
 
 1. On the compositor socket, use `wl_display.get_registry` and `wl_registry.bind`
    for `wl_compositor` (version 4 or later), `wl_shm` and `xdg_wm_base`.
@@ -322,7 +327,8 @@ If negotiation or import fails, use the host copy.
   points (450 × 1000 pixels at 125% on Sway, 360 × 800 pixels on X11).
   X11 also compares the entire client after resize bursts ending at 359 × 773
   and 387 × 839, including the last partial image band.
-  The test clicks the second action (`choose:1`) at the new scale,
+  Sway also checks a wheel event at 150% (558 × 1212 pixels) before the
+  final resize. The test clicks the second action (`choose:1`) at the new scale,
   then sends Down and `a`. Sway gets its keyboard from a nested X11 output;
   the window and screen capture use only its headless Wayland output.
   German AltGr selects a level without sending shortcut Alt or cancelling a

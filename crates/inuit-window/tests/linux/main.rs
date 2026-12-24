@@ -136,12 +136,13 @@ impl Frames for Probe {
         input: &[Input],
         draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
     ) -> Result<(), String> {
-        self.screen.frame(width, height, scale, input, draw)?;
+        // Let the driver release keys or move focus before a slow draw outlasts repeat_delay.
         for event in input {
             if !matches!(event, Input::Hover(_)) {
                 self.events.send(event.clone()).unwrap();
             }
         }
+        self.screen.frame(width, height, scale, input, draw)?;
         // Xvfb has no window manager to send WM_DELETE_WINDOW.
         if input.contains(&Input::Key(Key::Up)) {
             return Err("end of companion script".into());
@@ -202,6 +203,14 @@ fn companion_pixels_and_input() {
     compare(WIDTH, HEIGHT, 1.);
     // Resize the live window to 360 × 800 points, then click in logical coordinates.
     let ([x, y], scale) = if wayland {
+        run("swaymsg", &["output", "HEADLESS-1", "mode", "558x1212", "scale", "1.5"]);
+        let [x, y] = compare(558, 1212, 1.5);
+        run("swaymsg", &["seat", "seat0", "cursor", "set", &x.to_string(), &y.to_string()]);
+        run("xdotool", &["click", "4"]);
+        let wheel = received.recv_timeout(TIMEOUT).unwrap();
+        assert!(matches!(wheel, Input::Scroll { x: px, y: py, dx: 0., dy }
+            if px == x * 1.5 && py == y * 1.5 && dy < 0.), "{wheel:?}");
+        run("swaymsg", &["seat", "seat0", "cursor", "set", "10", "10"]);
         run("swaymsg", &["output", "HEADLESS-1", "mode", "450x1000", "scale", "1.25"]);
         (compare(450, 1000, 1.25), 1.25)
     } else {
@@ -334,6 +343,11 @@ fn companion_pixels_and_input() {
         run("swaymsg", &["focus", "output", "X11-1"]);
         run("xdotool", &["keyup", "d"]);
         run("swaymsg", &["focus", "output", "HEADLESS-1"]);
+        // Wait for the client to process the focus round trip before timing silence.
+        // Shift cannot replace a stuck repeat, and no intervening text is allowed.
+        run("xdotool", &["key", "Shift_L"]);
+        assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), modifier("shift", true));
+        assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), modifier("shift", false));
         quiet();
         keyboard("repeat_rate", "0");
         run("xdotool", &["keydown", "e"]);

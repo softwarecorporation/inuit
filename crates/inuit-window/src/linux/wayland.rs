@@ -110,26 +110,34 @@ impl Keyboard {
 
 #[derive(Default)]
 struct Pointer {
-    x: f32,
-    y: f32,
+    position: Option<(f32, f32)>,
     down: bool,
 }
 
 impl Pointer {
-    fn event(&mut self, e: &Event, scale: f32) -> io::Result<Option<Input>> {
+    fn leave(&mut self) -> Option<Input> {
+        self.down = false;
+        self.position.take().map(|_| Input::Hover(None))
+    }
+
+    fn event(&mut self, e: &Event) -> io::Result<Option<Input>> {
         let fixed = |i| e.arg(i).map(|v| v as i32 as f32 / 256.);
-        if matches!(e.op, 0 | 2) {
-            let first = if e.op == 0 { 2 } else { 1 };
-            self.x = fixed(first)?;
-            self.y = fixed(first + 1)?;
+        match e.op {
+            0 => self.position = Some((fixed(2)?, fixed(3)?)),
+            1 => return Ok(self.leave()),
+            2 if self.position.is_some() => self.position = Some((fixed(1)?, fixed(2)?)),
+            _ => {}
         }
-        let (x, y) = (self.x * scale, self.y * scale);
+        let Some((x, y)) = self.position else { return Ok(None) };
         Ok(Some(match e.op {
             2 if self.down => Input::Drag(x, y),
             0 | 2 => Input::Hover(Some((x, y))),
-            1 => Input::Hover(None),
             3 if e.arg(2)? == 0x110 => {
-                self.down = e.arg(3)? != 0;
+                let pressed = e.arg(3)? != 0;
+                if pressed == self.down {
+                    return Ok(None);
+                }
+                self.down = pressed;
                 if self.down { Input::PressDown(x, y) } else { Input::PressUp(x, y) }
             }
             4 => {
@@ -139,6 +147,21 @@ impl Pointer {
             }
             _ => return Ok(None),
         }))
+    }
+}
+
+// The preferred scale can change while input waits for a buffer. Convert the
+// whole batch to the drawing frame's pixels, leaving wheel deltas in points.
+fn pointer_pixels(input: &mut [Input], scale: f32) {
+    for event in input {
+        match event {
+            Input::Hover(Some((x, y))) | Input::PressDown(x, y) | Input::PressUp(x, y)
+            | Input::Drag(x, y) | Input::Scroll { x, y, .. } => {
+                *x *= scale;
+                *y *= scale;
+            }
+            _ => {}
+        }
     }
 }
 
@@ -228,13 +251,33 @@ mod tests {
         let mut pointer = Pointer::default();
         let mut send = |op, args: &[u32]| {
             let event = Event::read(&mut &message(12, op, args)[..]).unwrap();
-            pointer.event(&event, 1.25).unwrap().unwrap()
+            let mut input = pointer.event(&event).unwrap().unwrap();
+            pointer_pixels(std::slice::from_mut(&mut input), 1.25);
+            input
         };
         assert_eq!(send(0, &[1, 7, 384, 1024]), Input::Hover(Some((1.875, 5.))));
         assert_eq!(send(3, &[2, 3, 272, 1]), Input::PressDown(1.875, 5.));
         assert_eq!(send(2, &[4, 512, 768]), Input::Drag(2.5, 3.75));
         assert_eq!(send(3, &[5, 6, 272, 0]), Input::PressUp(2.5, 3.75));
         assert_eq!(send(4, &[7, 1, (-128i32) as u32]), Input::Scroll { x: 2.5, y: 3.75, dx: -0.5, dy: 0. });
+    }
+
+    #[test]
+    fn leaving_while_pressed_does_not_drag_or_release_over_the_next_control() {
+        let mut pointer = Pointer::default();
+        let mut send = |op, args: &[u32]| {
+            let event = Event::read(&mut &message(12, op, args)[..]).unwrap();
+            pointer.event(&event).unwrap()
+        };
+        send(0, &[1, 7, 195 * 256, 176 * 256]);
+        assert_eq!(send(3, &[2, 1, 272, 1]), Some(Input::PressDown(195., 176.)));
+        assert_eq!(send(1, &[3, 7]), Some(Input::Hover(None)));
+        assert_eq!(send(2, &[4, 0, 0]), None);
+        send(0, &[5, 7, 195 * 256, 220 * 256]);
+        assert_eq!(send(2, &[6, 196 * 256, 220 * 256]), Some(Input::Hover(Some((196., 220.)))));
+        assert_eq!(send(3, &[7, 7, 272, 0]), None);
+        assert_eq!(send(3, &[8, 8, 272, 1]), Some(Input::PressDown(196., 220.)));
+        assert_eq!(send(3, &[9, 9, 272, 0]), Some(Input::PressUp(196., 220.)));
     }
 
     #[test]
