@@ -152,6 +152,29 @@ fn keyboard_focus_and_enter_follow_the_same_keyed_button() {
 }
 
 #[test]
+fn a_reader_action_follows_the_original_item_through_enumeration() {
+    use inuit_window::Frames;
+    use std::{cell::RefCell, rc::Rc};
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows.iter().enumerate()","itemBody":[
+        {"kind":"button","onClick":"open","label":"Open"}]}]}"#;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = inuit::ScreenFrames::from_ir(host(), ir.to_vec(), br#"{"rows":[{"id":7},{"id":9}]}"#)
+        .unwrap().on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    let press = app.accessibility()[0].activate.clone();
+    press();
+    app.handle().set_data(br#"{"rows":[{"id":9},{"id":7}]}"#).unwrap();
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(events.borrow()[0]["path"], "screen/rows.iter().enumerate()[1]");
+    press();
+    app.handle().set_data(br#"{"rows":[{"id":9},{"id":11}]}"#).unwrap();
+    app.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+    assert_eq!(events.borrow().len(), 1);
+}
+
+#[test]
 fn a_retained_action_never_follows_a_same_name_replacement() {
     use inuit_window::Frames;
     use std::{cell::RefCell, rc::Rc};

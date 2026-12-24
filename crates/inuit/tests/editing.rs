@@ -88,6 +88,31 @@ fn binding_whitespace_does_not_redirect_an_edit() {
 }
 
 #[test]
+fn enumerated_fields_write_the_value_but_never_the_index() {
+    let mut host = host();
+    for (list, value) in [("rows.enumerate()", "row.1"), ("rows.iter().enumerate().iter()", "row[1]"),
+                          ("rows.enumerate() . enumerate()", "row[1].1")] {
+        let ir = json!({"version":7,"root":[{
+            "kind":"forEach", "bind":list, "itemName":"row", "itemBody":[
+                {"kind":"input", "bind":"row.0"},
+                {"kind":"input", "bind":format!("{value}.label")}
+            ]
+        }]}).to_string();
+        let mut context = json!({"rows":[{"label":"a"},{"label":"b"}]});
+        let data = context.to_string();
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 300., 200., 1.).unwrap();
+        let [_, _, _, index, field] = frame.screen.nodes else { panic!("expected two pairs") };
+        assert_eq!((index.text, field.text), ("1", "b"));
+        assert_eq!((index.bind, field.bind), ("", "rows[1].label"), "{list}");
+        let mut fields = Fields::new();
+        assert!(fields.focus_key(&frame, field.key).unwrap());
+        fields.apply(&Input::Text("!".into())).unwrap();
+        fields.bind(&mut context);
+        assert_eq!(context["rows"], json!([{"label":"a"},{"label":"b!"}]));
+    }
+}
+
+#[test]
 fn a_shared_list_inside_two_rows_has_distinct_focus_paths() {
     let mut host = host();
     let data = br#"{"rows":[1,2],"tags":["a"]}"#;

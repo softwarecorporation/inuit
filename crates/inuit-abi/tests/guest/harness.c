@@ -547,13 +547,23 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
     BindingHole *hole = (BindingHole *)load(object, "inuit-binding-hole");
     typedef size_t ListSource(Bytes, size_t, Bytes);
     ListSource *source = (ListSource *)load(object, "inuit-binding-list-source");
+    typedef size_t LoopSource(Bytes, size_t, Bytes, Bytes, size_t *);
+    LoopSource *loop = (LoopSource *)load(object, "inuit-binding-loop");
     const uint8_t chain[] = "rows.enumerate()\xe3\x80\x80. iter().iter()";
     const uint8_t method[] = "iter()";
+    const uint8_t enumerate[] = "enumerate()";
     for (size_t n = 0; n <= sizeof chain - 1; ++n) {
         if (n > 16 && n < 19) continue; // Interior of U+3000.
         size_t expected = n == sizeof chain - 1 || n == sizeof chain - 8 ? 16 : n;
         if (source(chain, n, method) != expected) fail("wrong list source");
+        size_t pairs = SIZE_MAX;
+        if (loop(chain, n, method, enumerate, &pairs) != (expected == 16 ? 4 : expected) ||
+            pairs != (expected == 16)) fail("wrong enumeration source");
     }
+    const uint8_t nested[] = "rows.lines().enumerate().iter().enumerate()";
+    size_t depth = 0;
+    if (loop(nested, sizeof nested - 1, method, enumerate, &depth) != 12 || depth != 2)
+        fail("enumeration crossed a derived list");
     // Slide both ends across a stray close, a zero, adjacent holes and an unmatched open.
     const uint8_t action[] = "}\0{one}{}{two}tail{";
     for (size_t start = 0; start < sizeof action; ++start) {

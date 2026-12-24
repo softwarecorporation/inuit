@@ -402,6 +402,7 @@ struct Scope<'a, 'p> {
     items: &'a [(&'a str, usize)],
     value: Json<'a>,
     path: &'a str,
+    enumerations: usize,
     parent: Option<&'p Scope<'a, 'p>>,
 }
 
@@ -547,7 +548,7 @@ impl<'a> Lower<'a, '_> {
             // Each item is named by where its list lies in the context and by
             // its position in it, so that a binding inside the loop can be
             // written to: `rows[1]` for the second item of `rows`.
-            let source = list_source_through(bind.trim());
+            let (source, enumerations) = list_source_through(bind.trim());
             let list = self.address(source, scope, scratch)?;
             // The keys of the body name the list as the template writes it,
             // as `rows[1]` does, and that name is unique under the parent while
@@ -574,15 +575,18 @@ impl<'a> Lower<'a, '_> {
             };
             // A conditional can expand into several keys. Let it choose its
             // own names even when it is the only child in the template.
-            let reuse = body.len() == 1 && named == list && body[0].field("kind").and_then(Json::str) != Some("if");
+            let only = match body { [child] => child.field("kind").and_then(Json::str), _ => None };
+            let reuse = only.is_some() && named == list && only != Some("if");
+            // Text and pictures cannot contain bindings that write back.
+            let needs_path = reuse || !matches!(only, Some("text" | "image"));
             for (position, item) in items.iter().enumerate() {
-                let path = item_address_through(scratch, list, position)?;
+                let path = if needs_path { item_address_through(scratch, list, position)? } else { "" };
                 #[cfg(not(target_os = "none"))]
                 let items: &[_] = if self.location.is_some() {
                     let outer = scope.map_or(&[][..], |s| s.items);
                     scratch.init_with(outer.len() + 1, |i| if i == 0 { (list, position) } else { outer[i - 1] })?
                 } else { &[] };
-                let scope = Scope { name: item_name, value: *item, path, parent: scope,
+                let scope = Scope { name: item_name, value: *item, path, enumerations, parent: scope,
                     #[cfg(not(target_os = "none"))]
                     items,
                 };
@@ -1197,12 +1201,8 @@ impl<'a> Lower<'a, '_> {
                 ("len()", Some(Json::Arr(a))) => Json::Num(a.len() as f64),
                 ("iter()", Some(v @ Json::Arr(_))) => v,
                 ("enumerate()", Some(Json::Arr(items))) => {
-                    let mut pairs = ScratchVec::with_capacity(scratch, items.len())?;
-                    for (index, item) in items.iter().enumerate() {
-                        let pair = scratch.put_slice(&[Json::Num(index as f64), *item])?;
-                        pairs.push(scratch, Json::Arr(pair))?;
-                    }
-                    Json::Arr(pairs.into_slice())
+                    let pairs = scratch.init_with(items.len(), |i| [Json::Num(i as f64), items[i]])?;
+                    Json::Arr(scratch.init_with(items.len(), |i| Json::Arr(&pairs[i]))?)
                 }
                 ("lines()", Some(Json::Str(s))) => {
                     let mut lines = ScratchVec::new(scratch)?;
@@ -1254,9 +1254,21 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<&'a str, ReadError> {
         let Some(scope) = scope else { return Ok(binding) };
-        let (first, rest) = binding.split_once('.').map_or((binding, None), |(first, rest)| (first, Some(rest)));
-        let (name, index) = split_index(first);
+        let (first, mut rest) = binding.split_once('.').map_or((binding, None), |(first, rest)| (first, Some(rest)));
+        let (name, mut index) = split_index(first);
         let Some(item) = scope.holding(name) else { return Ok(binding) };
+        // Each enumerate() wraps the original value in [position, value].
+        // Neither the pair nor its generated position is writable.
+        for _ in 0..item.enumerations {
+            if let Some(position) = index.take() {
+                if position != 1 { return Ok(""); }
+            } else {
+                let Some(tail) = rest else { return Ok("") };
+                let (step, next) = tail.split_once('.').map_or((tail, None), |(s, n)| (s, Some(n)));
+                if parse_step_through(step) != Some(("", Some(1))) { return Ok(""); }
+                rest = next;
+            }
+        }
         let path = match index {
             Some(position) => item_address_through(scratch, item.path, position)?,
             None => item.path,
@@ -2315,14 +2327,20 @@ fn parse_step_through(step: &str) -> Option<(&str, Option<usize>)> {
         .map_or_else(|| parse_step(step), |inaug| inaug.parse_step_of(step))
 }
 
-/// Only iter() preserves the source list's positions for write-back.
-fn list_source_through(mut source: &str) -> &str {
-    if !source.ends_with(')') { return source; }
-    if let Some(binding) = inuit_inaug::binding() { return binding.list_source(source); }
-    while let Some(rest) = source.strip_suffix("iter()").and_then(|s| s.trim_end().strip_suffix('.')) {
+/// Peel the calls that preserve row positions, counting generated pairs.
+fn list_source_through(mut source: &str) -> (&str, usize) {
+    if !source.ends_with(')') { return (source, 0); }
+    if let Some(binding) = inuit_inaug::binding() { return binding.loop_source(source); }
+    let mut pairs = 0;
+    while let Some((rest, call)) = source.rsplit_once('.') {
+        match call.trim_start() {
+            "iter()" => (),
+            "enumerate()" => pairs += 1,
+            _ => break,
+        }
         source = rest.trim_end();
     }
-    source
+    (source, pairs)
 }
 
 /// True when a binding is a plain path, through Inauguration when the build

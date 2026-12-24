@@ -21,6 +21,7 @@ pub type Parsing = unsafe extern "C" fn(
 
 /// The functions of `inaug/data/binding.in`, each with the C calling convention.
 pub struct Binding {
+    loop_source: unsafe extern "C" fn(*const u8, usize, *const u8, *const u8, *mut usize) -> usize,
     list_source: unsafe extern "C" fn(*const u8, usize, *const u8) -> usize,
     hole: unsafe extern "C" fn(*const u8, usize, *mut usize) -> usize,
     prefix: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
@@ -34,6 +35,16 @@ pub struct Binding {
 }
 
 impl Binding {
+    /// The position-preserving list expression and the number of index pairs around each item.
+    pub fn loop_source<'a>(&self, text: &'a str) -> (&'a str, usize) {
+        let mut pairs = 0;
+        // SAFETY: the scanner borrows the text, both method names and a writable word.
+        let end = unsafe {
+            (self.loop_source)(text.as_ptr(), text.len(), b"iter()".as_ptr(), b"enumerate()".as_ptr(), &mut pairs)
+        };
+        (&text[..end], pairs)
+    }
+
     /// The model expression beneath trailing iter() calls in a trimmed binding.
     pub fn list_source<'a>(&self, text: &'a str) -> &'a str {
         // SAFETY: both spans stay readable, including all six bytes of the method.
@@ -97,6 +108,8 @@ impl Binding {
 #[cfg(inauguration_binding)]
 pub fn binding() -> Option<&'static Binding> {
     unsafe extern "C" {
+        #[link_name = "inuit-binding-loop"]
+        fn loop_source(text: *const u8, len: usize, iter: *const u8, enumerate: *const u8, pairs: *mut usize) -> usize;
         #[link_name = "inuit-binding-list-source"]
         fn list_source(text: *const u8, len: usize, iter: *const u8) -> usize;
         #[link_name = "inuit-binding-hole"]
@@ -118,6 +131,7 @@ pub fn binding() -> Option<&'static Binding> {
         fn is_path(text: *const u8, len: usize) -> usize;
     }
     static BINDING: Binding = Binding {
+        loop_source,
         list_source,
         hole,
         prefix,

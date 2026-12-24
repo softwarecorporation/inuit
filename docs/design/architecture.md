@@ -535,7 +535,10 @@ The reader ignores surrounding whitespace when it builds the write address,
 just as it does when reading the value. This applies to [nested loops](../../crates/inuit/tests/editing.rs)
 and their fields. Each trailing `iter()` preserves item positions, so
 `groups.iter() .iter()` still writes the second item to `groups[1]`.
-The reader stops at `enumerate()` or `lines()` because they create new values.
+Each `enumerate()` wraps a row in an index and its value. Inside a loop over
+`rows.iter().enumerate()`, `row.1.label` and `row[1].label` edit the original
+label. Neither `row.0` nor the pair has a write address. The reader stops at
+`lines()` because a generated line has no corresponding item in the model.
 The host reveals the target and its outline by index. `inuit.focus` maps
 the keyboard target's full path to its resolved `focus:` style, or `{}`.
 The reader applies that style after hover and before press. The scene draws

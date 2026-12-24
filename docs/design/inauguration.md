@@ -614,6 +614,7 @@ without the library and explicit Rust comparisons use the Rust parser.
 | `inuit-binding-parse-step` | `text`, `len`, `name-len`, `position` | 0 when the step is not an address, 1 for a name, 2 for a name with a position in brackets, 3 for a position on its own. |
 | `inuit-binding-is-path` | `text`, `len` | 1 when the text is a plain path, and 0 otherwise. |
 | `inuit-binding-list-source` | Trimmed UTF-8 `text`, `len`, six bytes of `iter()` | Length of the model expression before trailing iterator calls. C `memcmp` checks the method and Rust core trims whitespace around the dot. |
+| `inuit-binding-loop` | Trimmed UTF-8 `text`, `len`, bytes of `iter()` and `enumerate()`, writable `pairs` | Length before the trailing chain of both calls. Writes the number of generated index pairs around each value. |
 | `inuit-binding-hole` | UTF-8 `text`, `len`, writable `end` | Byte offset of the first `{`, or `len` without writing if absent. Writes the next `}` offset, or `len` for an unclosed expression. |
 | `inuit-binding-prefix` | Two byte spans | Number of equal leading bytes, up to the shorter length. |
 | `inuit-binding-replacement` | Old suffix starting at the closing quote, new bytes starting at the string body | Length of the unescaped body if the suffix matches, or 0 for a full read. |

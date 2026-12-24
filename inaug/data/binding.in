@@ -154,12 +154,28 @@ extern c fn inuit_valid_utf8(text: Int, len: Int) -> Int;
 fn inuit-binding-list-source(text: Int, len: Int, iter: Int) -> Int {
   let end = len;
   while end >= 7 {
-    if memcmp(text + end - 6, iter, 6) != 0 { break; }
+    if (memcmp(text + end - 6, iter, 6) & 0xffffffff) != 0 { break; }
     let dot = inuit_utf8_trim_end(text, end - 6);
     if dot == 0 { break; }
     if load8(text + dot - 1) != 46 { break; }
     end = inuit_utf8_trim_end(text, dot - 1);
   }
+  return end;
+}
+
+// Each enumerate() keeps the position but wraps the item in another pair.
+fn inuit-binding-loop(text: Int, len: Int, iter: Int, enumerate: Int, pairs: Int) -> Int {
+  let end = inuit-binding-list-source(text, len, iter);
+  let depth = 0;
+  while end >= 12 {
+    if (memcmp(text + end - 11, enumerate, 11) & 0xffffffff) != 0 { break; }
+    let dot = inuit_utf8_trim_end(text, end - 11);
+    if dot == 0 { break; }
+    if load8(text + dot - 1) != 46 { break; }
+    depth = depth + 1;
+    end = inuit-binding-list-source(text, inuit_utf8_trim_end(text, dot - 1), iter);
+  }
+  pairs[0] = depth;
   return end;
 }
 

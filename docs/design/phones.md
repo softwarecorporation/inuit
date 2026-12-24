@@ -235,7 +235,9 @@ element by path and name. Inside `forEach`, a path names a position. The phone
 instead keeps an opaque reader key for the same template control, name and
 action in the same item. Each enclosing list must identify its item by a unique
 `id`, or `key` if there is no usable `id` (nonempty string or integer, with
-types kept distinct). The application must not reuse a key for a different item.
+types kept distinct). Through `iter()` and `enumerate()` the [reader follows
+the original row](../../crates/inuit/tests/accessibility.rs), even when its
+position changes. The application must not reuse a key for a different item.
 Missing or duplicate keys keep their elements on unchanged redraws only.
 When the data changes, those elements retire. An action queued before the
 update checks its reader key against the new frame, so a moved row reports
