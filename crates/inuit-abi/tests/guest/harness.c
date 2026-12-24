@@ -1570,6 +1570,26 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     const int32_t expected_mixed[][4] = {{0, 64, 4, 3}, {63, 2, 2, 2}, {64, 63, 4, 2}};
     if (grid_expiry(mixed[0], 3, 0, 0, 128, 0, expiry + 1) != 7 || memcmp(mixed, expected_mixed, sizeof mixed))
         fail("multi-row grid missed a future reservation");
+    int32_t columns[][4] = {
+        {62, 3, INT32_MIN, 3}, {63, 1, INT32_MIN, 2}, {63, 1, 4, 2},
+        {61, 1, INT32_MIN, 1}, {INT32_MIN, 1, INT32_MIN, 1}, {63, 1, 2, 2},
+    };
+    const int32_t expected_columns[][4] = {
+        {62, 3, 6, 3}, {63, 1, 9, 2}, {63, 1, 4, 2}, {61, 1, 10, 1}, {62, 1, 10, 1}, {63, 1, 2, 2},
+    };
+    if (grid_expiry(columns[0], 6, 0, 0, 65, 0, expiry + 1) != 11 || memcmp(columns, expected_columns, sizeof columns))
+        fail("fixed column skipped a gap or lost the row cursor");
+    int32_t fixed_wall[] = {0, 1, 0, INT32_MAX, 0, 1, INT32_MIN, 1};
+    if (grid_expiry(fixed_wall, 2, 0, 0, 1, 0, expiry + 1) != -1 || fixed_wall[6] != INT32_MIN)
+        fail("fixed column overflow after expiry");
+    int32_t singles[][4] = {
+        {-2, 1, INT32_MIN, 4}, {125, 1, INT32_MIN, 2}, {-2, 1, INT32_MIN, 3}, {-1, 1, INT32_MIN, 1},
+    };
+    if (grid_expiry(singles[0], 4, -2, -3, 125, 0, expiry + 1) != -1 || singles[0][2] != INT32_MIN)
+        fail("out-of-bounds column changed a preceding cell");
+    const int32_t expected_singles[][4] = {{-2, 1, -3, 4}, {125, 1, -3, 2}, {-2, 1, 1, 3}, {-1, 1, 1, 1}};
+    if (grid_expiry(singles[0], 4, -2, -3, 126, 0, expiry + 1) != 4 || memcmp(singles, expected_singles, sizeof singles))
+        fail("single columns lost a signed offset or an earlier expiry");
     if (grid_expiry(wall, 2, 0, 0, 1, 0, expiry + 1) != -1 || wall[6] != INT32_MIN || expiry[0] != 77 || expiry[73] != 88)
         fail("grid expiry overflow or guard");
     return differed || grid_differed;

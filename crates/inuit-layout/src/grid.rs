@@ -808,6 +808,28 @@ fn multi_row_cells_respect_both_fixed_ends_until_they_expire() {
 }
 
 #[test]
+fn fixed_columns_skip_occupied_rows_without_advancing_the_column_cursor() {
+    if inuit_inaug::layout().is_none() { return; }
+    let cell = |x, w, y, h| Area { col: Lines { start: x, span: w }, row: Lines { start: y, span: h } };
+    for columns in [3, 63, 64, 65, 127, 128] {
+        let mut input = [cell(AUTO, 1, AUTO, 1); 39];
+        for (i, a) in input.iter_mut().enumerate() {
+            let w = 1 + i as i32 % 3;
+            let x = if i % 4 == 0 { AUTO } else { -2 + (i as i32 * 17) % (columns - w + 1) };
+            *a = cell(x, w, AUTO, 1 + i as i32 % 5);
+        }
+        input[17] = cell(-2, 2, 5, 3);
+        input[28] = cell(-1, 2, -3, 7);
+        input[36] = cell(-2, 1, 2, 4);
+        // Below 64 cells the general pass uses the Rust cursor.
+        let mut expected = input;
+        let bounds = place_general(&mut expected, columns - 2, 0).unwrap();
+        assert_eq!(place_expiring(&mut input, -2, -3, columns - 2, 0), Some(bounds.row.end()));
+        assert!(input == expected, "{columns} columns");
+    }
+}
+
+#[test]
 fn mixed_heights_check_the_entire_span_against_future_reservations() {
     if inuit_inaug::layout().is_none() { return; }
     let cell = |x, w, y, h| Area { col: Lines { start: x, span: w }, row: Lines { start: y, span: h } };

@@ -1780,8 +1780,12 @@ For mixed heights, `inuit-layout-grid-expiry` tracks the last occupied row
 end in each of up to 128 columns. The cursor never moves up. A reservation
 that starts below the first row can leave a gap, so the helper checks up to
 eight such reservations separately against each cell's full height. The
-binding lends 576 stack bytes. For more reservations, fixed columns on auto
-rows or grids outside these limits, Rust scans fixed runs at either end
+binding lends 576 stack bytes. For a fixed column on an automatic row, the
+cursor moves down to the latest expiry across its span, then skips any
+overlapping reservations. It stays at the cell's starting column. When every
+cell has an automatic row and one fixed column, the same preflight selects
+a loop that reads and updates only that column's expiry. For more
+reservations or grids outside these limits, Rust scans fixed runs at either end
 separately so a tall reservation cannot keep expired middle rows in the scan.
 
 When auto tracks have several multi-track span lengths, `inuit-layout-grid-order`
