@@ -294,6 +294,13 @@ fn joined_fields_wrap_at_the_same_byte_with_and_without_a_line_limit() {
     let mut bytes = [0; 8192];
     let cells = inuit_text::plain_cells(&face, "a👩‍👧b", &style, 120., &mut Scratch::new(&mut bytes)).unwrap();
     assert_eq!(inuit_layout::field_hit("a👩‍👧b", cells, cells[0].bottom, 23., 0.), 12);
+    let flags = "x🇨🇦🇯🇵🇳y";
+    let cells = inuit_text::plain_cells(&face, flags, &style, 120., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(cells.iter().map(|c| c.start).collect::<Vec<_>>(), [0, 1, 9, 17, 21]);
+    for x in 0..120 {
+        let at = inuit_layout::field_hit(flags, cells, cells[0].bottom, x as f32, 0.);
+        assert!(inuit_core::edit::is_grapheme_boundary(flags, at));
+    }
 }
 
 #[test]

@@ -1748,7 +1748,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         let continuation = joined;
         joined = ch == '\u{200d}' && !inuit_core::edit::is_grapheme_boundary(text, end);
         if let Some(base) = cells.as_mut_slice().last_mut()
-            && (continuation || ((joined || matches!(ch, '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}'))
+            && (continuation || ((joined || matches!(ch, '\u{fe0f}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}'))
                 && !inuit_core::edit::is_grapheme_boundary(text, start))
                 || (matches!(ch, '\u{300}'..='\u{36f}') && (base.start == start
                     || (!spans.is_empty() && !inuit_core::edit::is_grapheme_boundary(text, start))))) {
