@@ -452,9 +452,10 @@ impl<'a> Tracks<'a> {
         Ok(axis)
     }
 
+    #[inline]
     fn range(&self, lines: Lines) -> core::ops::Range<usize> {
         if !self.cuts.is_empty() {
-            return self.cuts.partition_point(|&x| x < lines.start)..self.cuts.partition_point(|&x| x < lines.end());
+            return run_range(self.cuts, lines);
         }
         (lines.start - self.start) as usize..(lines.end() - self.start) as usize
     }
@@ -465,13 +466,18 @@ impl<'a> Tracks<'a> {
         self.items.iter().any(|t| t.weight != 0.)
     }
 
+    #[inline]
+    fn has_auto(&self) -> bool {
+        self.uniform == 0 && self.items.iter().any(|t| t.weight < 0.)
+    }
+
     // A fraction claims only the space left after all auto tracks have grown.
     // On fixed axes resolve ignores the intrinsic sizes of fractions.
     fn passes<'s, 'b>(
         &self, fixed: Option<f32>, areas: &'s [Area], rows: bool,
         storage: &'s mut &'b mut [u32], scratch: &mut Scratch<'b>,
     ) -> Result<impl Iterator<Item = Pass<'s>> + use<'s>, Full> {
-        let auto = self.items.iter().any(|t| t.weight < 0.);
+        let auto = self.has_auto();
         let defer_fractions = auto && fixed.is_none() && self.items.iter().any(|t| t.weight > 0.);
         let lines = move |a: &Area| if rows { a.row } else { a.col };
         let spans = areas.iter().enumerate().filter(|(_, a)| lines(a).span > 1);
@@ -715,6 +721,11 @@ fn run_boundaries<'s, 'a>(
     Ok(cuts.split_at(n).0)
 }
 
+#[inline(never)]
+fn run_range(cuts: &[i32], lines: Lines) -> core::ops::Range<usize> {
+    cuts.partition_point(|&x| x < lines.start)..cuts.partition_point(|&x| x < lines.end())
+}
+
 fn run_length(cuts: &[i32], i: usize) -> usize {
     if cuts.is_empty() { return 1; }
     match cuts.get(i..=i + 1) {
@@ -723,7 +734,13 @@ fn run_length(cuts: &[i32], i: usize) -> usize {
     }
 }
 
-fn advance(mut offset: f32, step: f32, count: usize) -> f32 {
+#[inline]
+fn advance(offset: f32, step: f32, count: usize) -> f32 {
+    if count == 1 { offset + step } else { advance_run(offset, step, count) }
+}
+
+#[inline(never)]
+fn advance_run(mut offset: f32, step: f32, count: usize) -> f32 {
     if count >= 1024 && step != 0. && let Some(end) = inuit_inaug::grid_cells::advance(offset, step, count) {
         return end;
     }
@@ -783,9 +800,15 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // Nested grids need separate tables while these are live. Return them only
         // after the last child, without rewinding cached text in the same arena.
         let mut tables = core::mem::take(&mut self.grid_tables);
-        let areas = table(&mut tables.areas, node.children().len(), Area::default(), scratch)?;
+        let auto = Lines { start: AUTO, span: 1 };
+        let areas = table(&mut tables.areas, node.children().len(), Area { col: auto, row: auto }, scratch)?;
         for (i, a) in node.children().zip(areas.iter_mut()) {
-            let Some(child) = self.node(i) else { continue };
+            let Some(child) = self.node(i) else {
+                // A truncated caller-built Screen has no cell at this index.
+                *a = Area::default();
+                continue;
+            };
+            if child.classes.is_empty() { continue; }
             a.col = Lines::read(child, "col-", template.0.count);
             a.row = Lines::read(child, "row-", template.1.count);
         }
@@ -793,7 +816,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut cols = Tracks::new(template.0, bounds.col, gap.0, self.screen.scale, areas, false, &mut tables.cols, scratch)?;
         let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, areas, true, &mut tables.rows, scratch)?;
         let cells = node.children().zip(areas.iter());
-        if fixed.0.is_none() || cols.items.iter().any(|t| t.weight < 0.) {
+        if fixed.0.is_none() || cols.has_auto() {
             let can_grow = fixed.0.is_some() || cols.can_grow();
             for pass in cols.passes(fixed.0, areas, false, &mut tables.order, scratch)? {
                 for (i, a) in pass.cells(areas, node.first_child) {
@@ -814,7 +837,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let width = |child: &Node<'_>, room: f32| {
             Self::offer(child.style.width, true, Some(room), Some(room), child.style.margin.horizontal())
         };
-        if fixed.1.is_none() || rows.items.iter().any(|t| t.weight < 0.) {
+        if fixed.1.is_none() || rows.has_auto() {
             let can_grow = fixed.1.is_some() || rows.can_grow();
             for pass in rows.passes(fixed.1, areas, true, &mut tables.order, scratch)? {
                 for (i, a) in pass.cells(areas, node.first_child) {
