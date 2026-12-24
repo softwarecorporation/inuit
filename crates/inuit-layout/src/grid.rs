@@ -385,13 +385,8 @@ impl<'a> Tracks<'a> {
         let fractions = if weight > 0. { 1. } else { 0. };
         let flexible = (unit * weight) as f32;
         let totals = [rigid, auto, fractions, flexible, count as f32];
-        // A minimum that enlarges the box must also enlarge its tracks before text wraps.
-        let fixed = fixed.or_else(|| {
-            (minimum > 0. && (rigid + auto + flexible < minimum || limit.is_some_and(|n| n < minimum)))
-                .then_some(minimum)
-        });
-        let (spare, shrink, extra) = inuit_inaug::grid_space_of(totals, fixed, limit, wrap)
-            .unwrap_or_else(|| grid_space(totals, fixed, limit, wrap));
+        let (spare, shrink, extra) = inuit_inaug::grid_space_of(totals, fixed, limit, minimum, wrap)
+            .unwrap_or_else(|| grid_space(totals, fixed, limit, minimum, wrap));
         let mut offset = 0.;
         for t in self.items.iter_mut() {
             if t.weight > 0. {
@@ -428,10 +423,12 @@ fn grid_space(
     [rigid, auto, weight, unit, count]: [f32; 5],
     fixed: Option<f32>,
     limit: Option<f32>,
+    minimum: f32,
     wrap: bool,
 ) -> (f32, Option<f32>, f32) {
     let natural = rigid + auto + unit * weight;
-    let room = (fixed.unwrap_or_else(|| natural.min(limit.unwrap_or(natural))) - rigid).max(0.);
+    let extent = fixed.unwrap_or_else(|| natural.min(limit.unwrap_or(natural)).max(minimum));
+    let room = (extent - rigid).max(0.);
     let spare = (room - auto).max(0.);
     let shrink = (wrap && auto > room).then(|| room / auto);
     let extra = if shrink.is_none() && weight == 0. && count > 0. { spare / count } else { 0. };
@@ -611,12 +608,12 @@ fn grid_space_matches_rust() {
     if inuit_inaug::layout().is_none() {
         return;
     }
-    space_cases::cases(|totals, fixed, limit, wrap| {
+    space_cases::cases(|totals, fixed, limit, minimum, wrap| {
         let bits = |(spare, shrink, extra): (f32, Option<f32>, f32)| {
             (spare.to_bits(), shrink.map(f32::to_bits), extra.to_bits())
         };
-        let actual = inuit_inaug::grid_space_of(totals, fixed, limit, wrap).unwrap();
-        assert_eq!(bits(actual), bits(grid_space(totals, fixed, limit, wrap)),
-            "{totals:?}, fixed {fixed:?}, limit {limit:?}, wrap {wrap}");
+        let actual = inuit_inaug::grid_space_of(totals, fixed, limit, minimum, wrap).unwrap();
+        assert_eq!(bits(actual), bits(grid_space(totals, fixed, limit, minimum, wrap)),
+            "{totals:?}, fixed {fixed:?}, limit {limit:?}, minimum {minimum}, wrap {wrap}");
     });
 }

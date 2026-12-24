@@ -14,10 +14,10 @@ pub fn contributions(mut check: impl FnMut([f32; 4], bool, usize, f32)) {
 
 // The totals after the first scan: rigid length including gaps, auto length,
 // fraction weight, natural length of a fraction and number of auto tracks.
-pub fn cases(mut check: impl FnMut([f32; 5], Option<f32>, Option<f32>, bool)) {
-    check([f32::INFINITY, 7.75, 0., 0., 1.], None, Some(1.), true);
-    check([0.25, 0., 2.75, 9.5, 0.], Some(f32::MAX), None, false);
-    check([13., 30.25, 0., 0., 2.], Some(16.25), None, true);
+pub fn cases(mut check: impl FnMut([f32; 5], Option<f32>, Option<f32>, f32, bool)) {
+    check([f32::INFINITY, 7.75, 0., 0., 1.], None, Some(1.), 0., true);
+    check([0.25, 0., 2.75, 9.5, 0.], Some(f32::MAX), None, 0., false);
+    check([13., 30.25, 0., 0., 2.], Some(16.25), None, 50., true);
     for gap in [0., 0.625, 1.1] {
         for totals in [
             [0.; 5],
@@ -31,8 +31,10 @@ pub fn cases(mut check: impl FnMut([f32; 5], Option<f32>, Option<f32>, bool)) {
                 (None, None), (None, Some(0.)), (None, Some(15.125)), (None, Some(89.)),
                 (Some(4.), None), (Some(63.75), Some(2.)),
             ] {
-                for wrap in [false, true] {
-                    check(totals, fixed, limit, wrap);
+                for minimum in [-4., 0., 15.125, 32., 100.] {
+                    for wrap in [false, true] {
+                        check(totals, fixed, limit, minimum, wrap);
+                    }
                 }
             }
         }

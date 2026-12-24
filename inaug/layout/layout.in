@@ -354,7 +354,7 @@ fn inuit-layout-grid-contribution(size: Int, gaps: Int, gap: Int, used: Int, fra
 // Divide one axis after measuring its tracks. The caller keeps the two
 // scans; no track crosses the binding. Missing lengths use a word outside
 // the range of f32 bits, including the ratio when no shrinking is needed.
-fn inuit-layout-grid-space(rigid-bits: Int, auto-bits: Int, weight-bits: Int, unit-bits: Int, count-bits: Int, fixed: Int, limit: Int, wrap: Int, out: Int) -> Int {
+fn inuit-layout-grid-space(rigid-bits: Int, auto-bits: Int, weight-bits: Int, unit-bits: Int, count-bits: Int, fixed: Int, limit: Int, minimum: Int, wrap: Int, out: Int) -> Int {
   let absent = 0x100000000;
   let rigid = f32_from_bits(rigid-bits);
   let auto = f32_from_bits(auto-bits);
@@ -364,6 +364,10 @@ fn inuit-layout-grid-space(rigid-bits: Int, auto-bits: Int, weight-bits: Int, un
     if limit != absent {
       extent = extent.min(f32_from_bits(limit));
     }
+    // A content-sized axis must meet its inner minimum before text wraps,
+    // even when the available space is smaller. A fixed axis is already sized.
+    let floor = f32_from_bits(minimum);
+    if extent < floor { extent = floor; }
   }
   let room: f32 = 0.0;
   if extent > rigid { room = extent - rigid; }

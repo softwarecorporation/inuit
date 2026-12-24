@@ -151,13 +151,13 @@ fn cases() -> Vec<u8> {
     });
     // The host checks these same outputs against the Rust fallback.
     if inuit_inaug::layout().is_some() {
-        grid_space::cases(|totals, fixed, limit, wrap| {
+        grid_space::cases(|totals, fixed, limit, minimum, wrap| {
             let bits = |n: f32| u64::from(n.to_bits());
             let optional = |n: Option<f32>| n.map_or(1u64 << 32, bits);
-            let (spare, shrink, extra) = inuit_inaug::grid_space_of(totals, fixed, limit, wrap).unwrap();
-            let args = [optional(fixed), optional(limit), wrap.into()];
+            let (spare, shrink, extra) = inuit_inaug::grid_space_of(totals, fixed, limit, minimum, wrap).unwrap();
+            let args = [optional(fixed), optional(limit), bits(minimum), wrap.into()];
             let results = [3, bits(spare), optional(shrink), bits(extra)];
-            for word in [17, 8].into_iter().chain(totals.map(bits)).chain(args).chain(results) {
+            for word in [17, 9].into_iter().chain(totals.map(bits)).chain(args).chain(results) {
                 bytes.extend(word.to_le_bytes());
             }
             count += 1;

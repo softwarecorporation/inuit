@@ -1250,7 +1250,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
     Word (*grid_flow)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-flow");
     Word (*grid_contribution)(Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-grid-contribution");
-    Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
+    Word (*grid_space)(Word, Word, Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-space");
     Style *gap_points = load(object, "inuit-style-gap-points");
     Word (*stack_gaps)(const Word *, Word, Word, Word, Word *, Word *, Word) = load(object, "inuit-style-stack-gaps");
     const Word MARK = UINT64_C(0xa5a5a5a5a5a5a5a5);
@@ -1269,7 +1269,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         if (helper == 20 && words != 7) fail("expected seven mark origin arguments");
         if (helper == 19 && words != 2) fail("expected two font axis arguments");
         if (helper == 18 && words != 5) fail("expected five inline row arguments");
-        if (helper == 17 && words != 8) fail("expected eight grid space arguments");
+        if (helper == 17 && words != 9) fail("expected nine grid space arguments");
         if (helper == 16 && words != 7) fail("expected seven alignment arguments");
         if (helper == 14 && words != 5) fail("expected five justify arguments");
         if (helper == 15 && words != 8) fail("expected eight cross arguments");
@@ -1356,7 +1356,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             break;
         case 17:
             if (results != 3) fail("expected three grid space results");
-            got[0] = grid_space(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], out + 1);
+            got[0] = grid_space(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], out + 1);
             if (out[0] != MARK || out[3] != MARK) fail("grid space wrote outside the two lent words");
             memcpy(got + 1, out + 1, 2 * sizeof(Word));
             break;
