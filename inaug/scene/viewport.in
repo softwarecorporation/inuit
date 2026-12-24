@@ -3,6 +3,19 @@ import "./edge.in";
 struct ClipPoint { f32 x; f32 y }
 struct ClipBox { f32 x; f32 y; f32 width; f32 height }
 
+// The slice search supplies the run boundaries. Copy the chosen pen exactly.
+fn inuit-scene-mixed-pen(cell: Int, first: Int, last: Int, ltr: Int, level: Int, left: Int) -> Int {
+  if cell == 0 {
+    if ltr != 0 { return load32(last + left + 4); }
+    return load32(first + left);
+  }
+  let direction = load8(cell + level);
+  if direction == 2 && cell == first { return load32(last + left + 4); }
+  if direction != 1 { return load32(cell + left); }
+  if ltr != 0 && cell[0] == last[0] { return load32(first + left); }
+  return load32(cell + left + 4);
+}
+
 // Keep every row tied for the nearest insertion point. The rows need not
 // be sorted. The caller compares pen distances within the returned span.
 fn inuit-scene-field-rows(tops: Int, count: Int, stride: Int, target: Int, terminal: Int, span: Int) -> void {

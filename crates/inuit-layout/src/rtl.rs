@@ -480,6 +480,7 @@ pub(super) fn stops(cells: &[Cell]) -> impl Iterator<Item = (&Cell, f32)> {
 }
 
 pub(super) fn pen(cells: &[Cell], byte: usize) -> f32 {
+    if let Some(native) = inuit_inaug::viewport() { return native.mixed_pen(cells, byte); }
     if let Some((_, x)) = stops(cells).find(|(c, _)| c.start <= byte && byte < c.end) { return x; }
     end_pen(cells)
 }

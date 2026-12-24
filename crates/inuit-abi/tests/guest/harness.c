@@ -1945,6 +1945,19 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
 // intersections. A miss must leave all four output words untouched.
 enum { VIEWPORT = 26 };
 static int viewport_cases(Span object, Span cases, uint32_t count) {
+    Word (*pen)(const void *, const void *, const void *, Word, Word, Word) = load(object, "inuit-scene-mixed-pen");
+    // A compact borrowed layout with an embedded number and asymmetric edges.
+    struct PenCell { Word start, level; uint32_t left, right; } line[] = {
+        {0, 0, 1, 2}, {5, 1, 3, 4}, {3, 2, 5, 6}, {4, 2, 7, 8}, {1, 1, 9, 10}
+    };
+    const Word edges[] = {1, 4, 8, 7, 3, 10};
+    const Word first[] = {0, 1, 2, 2, 1, 0}, last[] = {0, 4, 3, 3, 4, 4};
+    for (Word i = 0; i <= 5; ++i)
+        if (pen(i == 5 ? NULL : line + i, line + first[i], line + last[i], 1, 8, 16) != edges[i])
+            fail("mixed field edge differed");
+    line[4].start = 5;
+    if (pen(line + 1, line + 1, line + 4, 1, 8, 16) != 3 || pen(NULL, line, line + 4, 0, 8, 16) != 1)
+        fail("repeated or terminal field edge differed");
     Word (*offscreen)(const Word *, const Word *, const Word *) = load(object, functions[VIEWPORT]);
     Word (*outside)(Word, Word, Word, Word, Word) = load(object, "inuit-scene-outside");
     Word (*visible)(const Word *, const Word *, const Word *, Word *) = load(object, "inuit-scene-visible");

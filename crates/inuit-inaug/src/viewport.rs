@@ -18,6 +18,7 @@ pub struct Cell {
 }
 
 pub struct Viewport {
+    mixed_pen: unsafe extern "C" fn(*const Cell, *const Cell, *const Cell, usize, usize, usize) -> usize,
     field_rows: unsafe extern "C" fn(*const u8, usize, usize, usize, usize, *mut usize),
     cell_at: unsafe extern "C" fn(*const u8, usize, usize, *const f32) -> usize,
     scroll_interior:
@@ -33,6 +34,8 @@ pub struct Viewport {
 #[cfg(inauguration_viewport)]
 pub fn viewport() -> Option<&'static Viewport> {
     unsafe extern "C" {
+        #[link_name = "inuit-scene-mixed-pen"]
+        fn mixed_pen(cell: *const Cell, first: *const Cell, last: *const Cell, ltr: usize, level: usize, left: usize) -> usize;
         #[link_name = "inuit-scene-field-rows"]
         fn field_rows(tops: *const u8, count: usize, stride: usize, target: usize, terminal: usize, span: *mut usize);
         #[link_name = "inuit-scene-cell-at"]
@@ -70,6 +73,7 @@ pub fn viewport() -> Option<&'static Viewport> {
         ) -> usize;
     }
     static VIEWPORT: Viewport = Viewport {
+        mixed_pen,
         field_rows,
         cell_at,
         scroll_interior,
@@ -93,6 +97,34 @@ fn bits(value: f32) -> usize {
 }
 
 impl Viewport {
+    pub fn mixed_pen(&self, cells: &[Cell], byte: usize) -> f32 {
+        let Some(first) = cells.first() else { return 0. };
+        let ltr = first.level == 0;
+        let mut cell = core::ptr::null();
+        let (mut lo, mut hi) = (0, cells.len());
+        if let Some(i) = cells.iter().position(|c| c.start <= byte && byte < c.end) {
+            cell = &cells[i];
+            let tail = &cells[i + 1..];
+            match cells[i].level {
+                2 if i == 0 || cells[i - 1].level != 2 => {
+                    lo = i;
+                    hi = i + 1 + tail.iter().position(|c| c.level != 2).unwrap_or(tail.len());
+                }
+                1 if ltr => {
+                    hi = i + 1 + tail.iter().position(|c| c.level == 0).unwrap_or(tail.len());
+                    if cells[hi - 1].start == cells[i].start {
+                        lo = cells[..i].iter().rposition(|c| c.level == 0).map_or(0, |j| j + 1);
+                    }
+                }
+                _ => (),
+            }
+        }
+        // SAFETY: both boundaries are live cells. A null target denotes the end pen.
+        let bits = unsafe { (self.mixed_pen)(cell, &cells[lo], &cells[hi - 1], ltr as usize,
+            core::mem::offset_of!(Cell, level), core::mem::offset_of!(Cell, left)) };
+        f32::from_bits(bits as u32)
+    }
+
     /// Span covering all rows tied for the nearest insertion point.
     pub fn field_rows<'a>(&self, cells: &'a [Cell], top: f32, terminal: f32) -> &'a [Cell] {
         let tops = cells.as_ptr().cast::<u8>().wrapping_add(core::mem::offset_of!(Cell, top));

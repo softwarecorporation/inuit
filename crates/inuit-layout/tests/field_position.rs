@@ -9,6 +9,22 @@ fn cell(start: usize, left: f32, top: f32, level: u8) -> Cell {
 }
 
 #[test]
+fn mixed_pen_uses_the_outer_edge_of_each_embedded_run() {
+    let text = "Aא12ב";
+    let mut cells = [cell(0, 0., 0., 0), cell(5, 7., 0., 1), cell(3, 11., 0., 2),
+        cell(4, 22., 0., 2), cell(1, 34., 0., 1)];
+    cells[1].end = 7;
+    cells[4].end = 3;
+    for (byte, x) in [0., 7., 7., 28., 22., 13., 13., 40.].into_iter().enumerate() {
+        assert_eq!(field_position(text, &cells, 12., byte), (x, 0.), "byte {byte}");
+    }
+    // A repeated start shares the group boundary even at the first match.
+    cells[4].start = 5;
+    cells[4].end = 7;
+    assert_eq!(field_position(text, &cells, 12., 5), (7., 0.));
+}
+
+#[test]
 fn tied_rows_keep_both_pens_and_ignore_the_farther_row_between_them() {
     let cells = [
         cell(2, 0., 12., 3), cell(3, 12., 12., 0),

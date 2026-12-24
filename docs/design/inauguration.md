@@ -2085,6 +2085,16 @@ and byte offset, since a farther row can sit between two equally close rows.
 Without the library, or when the outer tops match, it compares all cells.
 Mixed-direction single lines keep their separate visual stops.
 
+For a source byte, Rust's slice search selects the first containing cell
+and locates the run boundaries needed for that direction.
+`inuit-scene-mixed-pen` reads its direction and returns the stored edge
+bits without floating-point arithmetic. At the start of an embedded number
+it reads the far edge of the number. At the logical start of a reversed
+group in a left-to-right paragraph, it uses the group's left edge, even
+when two cells share that source byte. A tap still compares all visual
+stops in Rust. [Field positions](../../crates/inuit-layout/tests/field_position.rs)
+and the relocated guest's viewport cases check both boundaries.
+
 ### Inline links share one visual cell search
 
 The [host and guest](../../crates/inuit-scene/src/transform.rs) map a tap
