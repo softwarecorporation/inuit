@@ -20,6 +20,9 @@ impl Bindings {
     pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], budget: usize) -> Option<Self> {
         inuit_inaug::binding()?;
         if !screen.warnings.is_empty() || context.len() > 256 * 1024 { return None; }
+        // A direct rebind needs at least one nonempty string borrowed from the data.
+        let is_bound = |text: &str| !text.is_empty() && context.as_ptr_range().contains(&text.as_ptr());
+        if !screen.nodes.iter().any(|node| is_bound(node.text)) { return None; }
         let mut strings = String::new();
         let mut room = budget.checked_sub(std::mem::size_of_val(screen.nodes) + 5 * align_of::<Node>())?;
         let mut store = |s: &str| {
@@ -58,7 +61,7 @@ impl Bindings {
                 span
             };
             let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
-            let bound = !n.text.is_empty() && offset < context.len();
+            let bound = is_bound(n.text);
             // frame_context serializes compact JSON. Rebind can only replace
             // one of these exact string values, never its property name.
             if bound && (context[..offset].ends_with(b"\"id\":\"") || context[..offset].ends_with(b"\"key\":\"")) {
@@ -79,7 +82,7 @@ impl Bindings {
         }
         if classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
             + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>() > room { return None; }
-        text.iter().any(|p| p[1] != 0).then(|| Self { context: context.to_vec(), text, key_bindings, strings, classes, names, rows, templates, items })
+        Some(Self { context: context.to_vec(), text, key_bindings, strings, classes, names, rows, templates, items })
     }
 
     pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>)
