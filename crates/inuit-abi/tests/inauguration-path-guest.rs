@@ -108,6 +108,27 @@ fn path_pixels_and_limits() {
     let closed = check(&square, window, 4, 4, 144, 0);
     assert_eq!((open.1[6 * 12 + 2], closed.1[6 * 12 + 2]), (0, 255));
     assert_eq!(open.1[12 + 1], 191); // Three quarter samples in the round start cap.
+    // Both rows touch the stroke exactly at its radius. The same two
+    // heights as fill boundaries include only the smaller coordinate.
+    let seam = [C::move_to(-4, 0), C::line_to(8, 0)];
+    let strip = [
+        C::move_to(-4, -1),
+        C::line_to(8, -1),
+        C::line_to(8, 1),
+        C::line_to(-4, 1),
+    ];
+    let column = [0, -2, 1, 4];
+    assert_eq!(check(&seam, column, 1, 1, 4, 0).1, [0, 128, 128, 0]);
+    for (a, b) in [(-8, 8), (8, -8)] {
+        let vertical = [C::move_to(2, a), C::line_to(2, b)];
+        assert_eq!(check(&vertical, column, 1, 1, 4, 0).1, [255; 4]);
+    }
+    // Empty rows must clear every byte of the crop, not the trailing room.
+    let sparse = check(&seam, [0, -2, 2, 4], 1, 1, 9, 0);
+    assert_eq!(sparse.1, [0, 0, 128, 128, 128, 128, 0, 0, 0xa5]);
+    for mode in [-1, 0] {
+        assert_eq!(check(&strip, column, mode, 4, 4, 0).1, [0, 128, 0, 0]);
+    }
     let solid = check(&square[..4], window, 0, 4, 144, 0);
     let crop = check(&square, [4, 3, 5, 4], 0, 4, 21, 0);
     assert_eq!(&crop.1[..20], &[255; 20]);

@@ -237,15 +237,35 @@ fn reference(
     if out.len() as u64 * (charged as u64 + 1) > 1 << 24 {
         return Err(Error::WorkLimit);
     }
-    let edges = edges.get(..n).ok_or(Error::EdgesFull)?;
-    for (i, pixel) in out.iter_mut().enumerate() {
-        let x = 4 * (left + i as i64 % w);
-        let y = 4 * (top + i as i64 / w);
-        let hits = [(1, 1), (3, 1), (1, 3), (3, 3)]
-            .into_iter()
-            .filter(|&(dx, dy)| hit(edges, x + dx, y + dy, mode))
-            .count();
-        *pixel = ((hits * 255 + 2) / 4) as u8;
+    if out.is_empty() {
+        return Ok(());
+    }
+    let edges = &mut edges[..n];
+    for (row, line) in out.chunks_exact_mut(w as usize).enumerate() {
+        let y = 4 * (top + row as i64) + 1;
+        // Both sample heights share one active prefix. Edge order does not
+        // affect winding sums or the union of round strokes.
+        let low = if mode > 0 { y - mode } else { y + 1 };
+        let high = y + 2 + mode.max(0);
+        let mut active = 0;
+        for i in 0..n {
+            let [_, b, _, d] = edges[i];
+            if b.max(d) >= low && b.min(d) <= high {
+                if active != i {
+                    edges.swap(active, i);
+                }
+                active += 1;
+            }
+        }
+        let edges = &edges[..active];
+        for (col, pixel) in line.iter_mut().enumerate() {
+            let x = 4 * (left + col as i64) + 1;
+            let hits = [(0, 0), (2, 0), (0, 2), (2, 2)]
+                .into_iter()
+                .filter(|&(dx, dy)| hit(edges, x + dx, y + dy, mode))
+                .count();
+            *pixel = ((hits * 255 + 2) / 4) as u8;
+        }
     }
     Ok(())
 }

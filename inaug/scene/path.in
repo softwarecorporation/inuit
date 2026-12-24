@@ -266,6 +266,33 @@ fn path-hit(edges: Int, count: Int, px: Int, py: Int, mode: Int) -> Int {
   return 0;
 }
 
+// Partition in the caller's scratch. Fills exclude the upper endpoint;
+// round strokes include both endpoints and extend by the radius.
+fn path-row(edges: Int, n: Int, py: Int, mode: Int) -> Int {
+  let low = py + 1;
+  let high = py + 2;
+  if mode > 0 { low = py - mode; high = high + mode; }
+  let active = 0;
+  let i = 0;
+  while i < n {
+    let edge = edges + i * 32;
+    let b = edge[1];
+    let d = edge[3];
+    if (b >= low || d >= low) && (b <= high || d <= high) {
+      if active != i {
+        let other = edges + active * 32;
+        let a = edge[0];
+        let c = edge[2];
+        path-edge(edges, i, other[0], other[1], other[2], other[3]);
+        path-edge(edges, active, a, b, c, d);
+      }
+      active = active + 1;
+    }
+    i = i + 1;
+  }
+  return active;
+}
+
 // Window in whole pixels, then -1 for even-odd, 0 for nonzero or the stroke
 // radius in quarters. Bounds keep squared cross products inside signed i64.
 fn inuit-path-mask(commands: Int, count: Int, spec: Int, edges: Int, room: Int, pixels: Int, bytes: Int) -> Int {
@@ -284,16 +311,32 @@ fn inuit-path-mask(commands: Int, count: Int, spec: Int, edges: Int, room: Int, 
   if mode <= 0 { fill = 1; }
   let n = path-flatten(commands, count, fill, edges, room, area);
   if n < 0 { return 0 - n; }
+  if area == 0 { return 0; }
+  // A single edge spanning the crop is already active on every row.
+  let partition = 1;
+  if n == 1 {
+    let y = top * 4;
+    let end = y + height * 4;
+    if (edges[1] <= y && edges[3] >= end) || (edges[3] <= y && edges[1] >= end) { partition = 0; }
+  }
   let row = 0;
   while row < height {
     let py = (top + row) * 4 + 1;
+    let active = n;
+    if partition == 1 { active = path-row(edges, n, py, mode); }
     let col = 0;
+    if active == 0 {
+      while col < width {
+        store8(pixels + row * width + col, 0);
+        col = col + 1;
+      }
+    }
     while col < width {
       let px = (left + col) * 4 + 1;
-      let hits = path-hit(edges, n, px, py, mode);
-      hits = hits + path-hit(edges, n, px + 2, py, mode);
-      hits = hits + path-hit(edges, n, px, py + 2, mode);
-      hits = hits + path-hit(edges, n, px + 2, py + 2, mode);
+      let hits = path-hit(edges, active, px, py, mode);
+      hits = hits + path-hit(edges, active, px + 2, py, mode);
+      hits = hits + path-hit(edges, active, px, py + 2, mode);
+      hits = hits + path-hit(edges, active, px + 2, py + 2, mode);
       store8(pixels + row * width + col, (hits * 255 + 2) >> 2);
       col = col + 1;
     }

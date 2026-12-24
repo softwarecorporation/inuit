@@ -1894,6 +1894,11 @@ the flattened geometry. This rounding applies after command scaling. When all
 controls lie on the segment between the endpoints, the rasterizer draws that
 segment exactly and still counts 16 edges against both limits.
 
+For each pixel row, both rasterizers move the edges that can reach either
+sample height to the front of the existing edge buffer. Fills exclude the
+upper numeric endpoint. Strokes include both endpoints and extend by their
+radius. Reordering preserves winding sums and needs no extra scratch.
+
 The clip window is `[left, top, width, height]` in whole device pixels. Supply
 one byte per window pixel and one four-word edge per line or closing segment,
 16 per curve. Coordinates and window edges must lie within ±4096 pixels.
