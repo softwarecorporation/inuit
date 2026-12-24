@@ -40,6 +40,32 @@ extern c fn inuit_utf16_len(text: Int, len: Int) -> Int;
 extern c fn inuit_utf8_floor(text: Int, len: Int, at: Int) -> Int;
 extern c fn memcpy(out: Int, text: Int, len: Int) -> Int;
 
+// A keyboard reports UTF-16 units. Stop before a split surrogate pair.
+fn inuit-mask-source(text: Int, len: Int, units: Int) -> Int {
+  if units >= len || units < 0 { return len; }
+  let at = 0;
+  // A UTF-8 byte accounts for at most one unit. Consume the longest
+  // complete prefix that cannot overshoot the requested position.
+  while units >= 4 {
+    if units >= len - at { return len; }
+    let chunk = inuit_utf8_floor(text, len, at + units) - at;
+    units = units - inuit_utf16_len(text + at, chunk);
+    at = at + chunk;
+  }
+  while units > 0 && at < len {
+    let lead = load8(text + at);
+    if lead >= 0xf0 {
+      if units == 1 { break; }
+      units = units - 1;
+      at = at + 4;
+    } else if lead >= 0xe0 { at = at + 3; }
+    else if lead >= 0xc0 { at = at + 2; }
+    else { at = at + 1; }
+    units = units - 1;
+  }
+  return at;
+}
+
 // Where a position of the text lies among its bullets: three bytes for each
 // unit before it. A position that does not start a character inside the text,
 // or that lies beyond the text, takes the whole text.

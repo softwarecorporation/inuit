@@ -43,6 +43,23 @@ pub struct Mask {
     pub caret: Caret,
 }
 
+/// Map a keyboard offset to a UTF-8 boundary when the mask library is linked.
+#[cfg(inauguration_mask)]
+pub fn mask_source_of(text: &str, units: usize) -> Option<usize> {
+    mask()?;
+    unsafe extern "C" {
+        #[link_name = "inuit-mask-source"]
+        fn source(text: *const u8, len: usize, units: usize) -> usize;
+    }
+    // SAFETY: the library reads only the supplied valid UTF-8 slice.
+    Some(unsafe { source(text.as_ptr(), text.len(), units) })
+}
+
+#[cfg(not(inauguration_mask))]
+pub fn mask_source_of(_: &str, _: usize) -> Option<usize> {
+    None
+}
+
 /// The functions of `inaug/input/mask.in`, or `None` without the library.
 #[cfg(inauguration_mask)]
 pub fn mask() -> Option<&'static Mask> {

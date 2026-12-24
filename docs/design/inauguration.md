@@ -819,7 +819,14 @@ stands in the text itself. `hidden_text` and `caret_in_hidden` of
 | Function in `inaug/input/mask.in` | Arguments | Returns |
 | --- | --- | --- |
 | `inuit-mask-text` | `arena`, `text`, `len`, `out` | 0 with the address of the bullets in `out[0]` and their length in `out[1]`, or 3 with 0 and the size the arena needed. |
+| `inuit-mask-source` | `text`, `len`, `units` | Source byte at a keyboard offset. A split surrogate rounds down and a position beyond the text returns `len`. |
 | `inuit-mask-caret` | `text`, `len`, `caret`, `anchor`, `marked`, `start`, `end`, `out` | 0, after writing the new caret and anchor to `out[0]` and `out[1]`, and, when `marked` is not 0, the new range to `out[2]` and `out[3]`. |
+
+For a keyboard offset, Inauguration consumes complete UTF-8 prefixes no
+longer in bytes than the remaining unit count. Such a prefix cannot overshoot.
+The Rust core binding counts leading bytes and adds one for each four-byte
+scalar, even when the scalar crosses a 64-byte block. Inauguration walks the
+last three units or fewer one scalar at a time.
 
 Each bullet is U+2022, of three bytes. Inauguration counts UTF-16 units once
 through `inuit_utf16_len` and reserves the exact output length. It writes

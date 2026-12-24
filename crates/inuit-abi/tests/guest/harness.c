@@ -776,6 +776,17 @@ _Static_assert(sizeof(MaskResult) == 64, "guest mask result layout");
 static int mask_cases(Span object, Span cases, uint32_t count) {
     MaskText *mask_text = (MaskText *)load(object, mask_functions[0]);
     MaskCaret *mask_caret = (MaskCaret *)load(object, mask_functions[1]);
+    size_t (*source_byte)(Bytes, size_t, size_t) = load(object, "inuit-mask-source");
+    static const uint8_t mixed[] = "abcdé😀文efgh";
+    static const size_t offsets[] = {0, 1, 2, 3, 4, 6, 6, 10, 13, 14, 15, 16, 17};
+    for (size_t i = 0; i < sizeof offsets / sizeof *offsets; ++i)
+        if (source_byte(mixed, sizeof mixed - 1, i) != offsets[i]) fail("UTF-16 keyboard offset");
+    if (source_byte(mixed, sizeof mixed - 1, SIZE_MAX) != sizeof mixed - 1) fail("oversized keyboard offset");
+    uint8_t boundary[72];
+    memset(boundary, 'a', 63);
+    memcpy(boundary + 63, "😀文é", 9);
+    if (source_byte(boundary, sizeof boundary, 64) != 63 || source_byte(boundary, sizeof boundary, 66) != 70)
+        fail("keyboard offset across UTF-8 block boundary");
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
         MaskCase c;

@@ -75,5 +75,9 @@ unsafe extern "C" fn inuit_grapheme_word(text: *const u8, len: usize) -> usize {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn inuit_utf16_len(text: *const u8, len: usize) -> usize {
-    unsafe { valid_text(text, len) }.encode_utf16().count()
+    // Each leading byte contributes a unit, and four-byte scalars add a second.
+    // The sum of 64 bytes fits in u8 even when every byte counts twice.
+    unsafe { valid_text(text, len) }.as_bytes().chunks(64).map(|chunk| {
+        chunk.iter().map(|&b| u8::from(b & 0xc0 != 0x80) + u8::from(b >= 0xf0)).sum::<u8>() as usize
+    }).sum()
 }

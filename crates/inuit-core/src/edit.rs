@@ -47,6 +47,7 @@ impl<'a> Field<'a> {
 
 /// Convert UTF-16 units to a source byte, rounding a split surrogate down.
 pub fn scalar_offset(text: &str, units: usize) -> usize {
+    if let Some(at) = inuit_inaug::mask_source_of(text, units) { return at; }
     let mut seen = 0;
     for (at, ch) in text.char_indices() {
         seen += ch.len_utf16();

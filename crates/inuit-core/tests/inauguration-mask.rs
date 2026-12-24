@@ -17,6 +17,23 @@ mod hidden;
 use hidden::{Ask, FILL, UNWRITTEN};
 
 #[test]
+fn keyboard_units_round_split_surrogates_back_to_the_source() {
+    use inuit_core::edit::scalar_offset;
+    let text = "abcdé😀文efgh";
+    for (units, byte) in [0, 1, 2, 3, 4, 6, 6, 10, 13, 14, 15, 16, 17].into_iter().enumerate() {
+        assert_eq!(scalar_offset(text, units), byte);
+    }
+    assert_eq!(scalar_offset(text, usize::MAX), text.len());
+    assert_eq!(scalar_offset("", 1), 0);
+    for prefix in 60..=65 {
+        let text = format!("{}😀文é", "a".repeat(prefix));
+        for (extra, bytes) in [0, 0, 4, 7, 9, 9].into_iter().enumerate() {
+            assert_eq!(scalar_offset(&text, prefix + extra), prefix + bytes);
+        }
+    }
+}
+
+#[test]
 fn bullets_use_only_their_final_bytes() {
     use inuit_core::{lower::hidden_text, scratch::Scratch};
     let mut bytes = [FILL; 13];
