@@ -124,6 +124,9 @@ covers flip state and event decoding only. KMS and DMA-BUF below are proposals.
 The [Wayland host](../../crates/inuit-window/src/linux/wayland/desktop.rs) has two
 slots, allocated on demand. If both are busy it keeps dispatching events. On
 resize it replaces only a free slot. The other file survives until release.
+The compositor may withhold frame callbacks while the window is hidden.
+A configure or scale change can therefore use a free slot immediately,
+keeping the outstanding callback to pace the next ordinary redraw.
 
 1. On the compositor socket, use `wl_display.get_registry` and `wl_registry.bind`
    for `wl_compositor` (version 4 or later), `wl_shm` and `xdg_wm_base`.

@@ -281,12 +281,12 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
     let (mut mouse, mut keyboard) = (0, 0);
     let mut pending = None;
     let mut configured = false;
-    let mut dirty = false;
+    let mut reconfigure = false;
     let mut scale = 1.;
     loop {
         if configured
-            && (dirty || host.needs_frame())
-            && let Some(index) = pace.available()
+            && (reconfigure || host.needs_frame())
+            && let Some(index) = pace.available(reconfigure)
         {
             let size = extent(host.size, scale)?;
             let slot = &mut slots[index];
@@ -304,10 +304,12 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
             }
             c.send(surface, 1, &[buffer.id, 0, 0])?;
             c.send(surface, 9, &[0, 0, size.0, size.1])?;
-            pace.callback = Some(c.create(surface, 3, &[])?);
+            if pace.callback.is_none() {
+                pace.callback = Some(c.create(surface, 3, &[])?);
+            }
             pace.busy[index] = Some(buffer.id);
             c.send(surface, 6, &[])?;
-            dirty = false;
+            reconfigure = false;
         }
         // A queued release or leave takes priority over an expired timer.
         // Don't accumulate synthetic input while the compositor stalls frames.
@@ -336,11 +338,11 @@ pub(in crate::linux) fn run(mut host: Host, display: OsString) -> io::Result<()>
                     host.size = size;
                 }
                 configured = true;
-                dirty = true;
+                reconfigure = true;
             }
             (id, 0) if id == fractional => {
                 scale = e.arg(0)? as f32 / 120.;
-                dirty = true;
+                reconfigure = true;
             }
             (id, 0) if id == seat => {
                 let caps = e.arg(0)?;

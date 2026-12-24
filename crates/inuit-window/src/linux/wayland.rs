@@ -150,8 +150,10 @@ struct Pacing {
 }
 
 impl Pacing {
-    fn available(&self) -> Option<usize> {
-        if self.callback.is_some() {
+    fn available(&self, reconfigure: bool) -> Option<usize> {
+        // A compositor can withhold callbacks while the surface is hidden.
+        // Answer a configure or scale change as soon as a slot is free.
+        if !reconfigure && self.callback.is_some() {
             return None;
         }
         self.busy.iter().position(Option::is_none)
@@ -241,13 +243,26 @@ mod tests {
         for (id, expected) in [(15, None), (99, None), (14, Some(1))] {
             let event = Event::read(&mut &message(id, 0, &[])[..]).unwrap();
             pace.done(event.id);
-            assert_eq!(pace.available(), expected);
+            assert_eq!(pace.available(false), expected);
         }
         pace.callback = Some(16);
         pace.busy[1] = Some(14);
         pace.done(12);
-        assert_eq!(pace.available(), None);
+        assert_eq!(pace.available(false), None);
         pace.done(16);
-        assert_eq!(pace.available(), Some(0));
+        assert_eq!(pace.available(false), Some(0));
+    }
+
+    #[test]
+    fn resize_waits_for_a_free_buffer_but_not_a_frame_callback() {
+        let mut pace = Pacing { callback: Some(15), busy: [Some(12), None] };
+        assert_eq!(pace.available(true), Some(1));
+        pace.busy[1] = Some(14);
+        assert_eq!(pace.available(true), None);
+        pace.done(12);
+        assert_eq!(pace.available(true), Some(0));
+        assert_eq!(pace.available(false), None);
+        pace.done(15);
+        assert_eq!(pace.available(false), Some(0));
     }
 }
