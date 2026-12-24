@@ -149,6 +149,39 @@ fn inuit-style-border-width(text: Int, len: Int, out: Int, work: Int, room: Int)
   return 1;
 }
 
+// A positive line-clamp-N, zero for truncate, or -1 for neither. Keep
+// truncate distinct: textOverflow can cancel it without losing a clamp.
+fn inuit-style-line-limit(text: Int, len: Int) -> Int {
+  // Read the little-endian words only after checking the whole prefix fits.
+  if len == 8 && load64(text) == 0x657461636e757274 {
+    return 0;
+  }
+  // "line-clamp-" followed by a positive i32, with an optional plus.
+  if len <= 11 || load64(text) != 0x616c632d656e696c || load32(text + 7) != 0x2d706d61 {
+    return 0 - 1;
+  }
+  let i = 11;
+  if load8(text + i) == 43 {
+    i = i + 1;
+  }
+  let n = 0;
+  while i < len {
+    let digit = load8(text + i) - 48;
+    if digit < 0 || digit > 9 {
+      return 0 - 1;
+    }
+    n = n * 10 + digit;
+    if n > 2147483647 {
+      return 0 - 1;
+    }
+    i = i + 1;
+  }
+  if n == 0 {
+    return 0 - 1;
+  }
+  return n;
+}
+
 // Reads a class that names a leading. Writes 1 to `out[0]` when it is a number
 // of points and 2 when it is a multiple of the size of the font, and the 32
 // bits of the number to `out[1]`.

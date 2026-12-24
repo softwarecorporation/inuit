@@ -1622,14 +1622,20 @@ cargo test -p inuit-core --test inauguration-style -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-style-guest -j 2 -- --nocapture
 ```
 
+`inuit-style-line-limit` reads a class without decimal work space. It returns
+zero for `truncate`, a positive signed 32-bit count for `line-clamp-N`, and
+−1 otherwise. `line_limit_of` uses the Rust parser without the library.
+The two utilities stay distinct so `textOverflow` can cancel truncation
+without losing an earlier clamp.
+
 **Inuit reads a class through Inauguration** when the build has linked their
 library. `inuit-core` reads a leading, a border and a radius through
 `leading_through`, `border_through` and `rounding_through` in `lower.rs`, and
 `inuit-layout` reads the gaps of a stack through `stack_gaps_through`. The Rust
 functions stay as they are, as the measure and as the way when nothing is
-linked. A reader of `inaug/layout/style.in` reads a class one byte at a time with
-`load8`, so the binding lends the class as it is and nothing beyond its bytes
-is read. A node with more than 48 classes, or a number that needs more than
+linked. The line-limit reader checks the length before reading the prefix in
+little-endian words. The other readers use `load8`. None reads beyond the
+class. A node with more than 48 classes, or a number that needs more than
 eight words of room, is read by the Rust, which gives the same answer. The
 comparison of the layout reads every stack through that binding too, beside
 the reader that is lent the words directly.
@@ -2773,9 +2779,9 @@ iOS, a device with iOS and Android are such targets today: for them the
 compiler answers `native-target-not-implemented`, so Inuit draws with the Rust
 there, as it does on a machine without the compiler.
 
-**How a class is lent.** A reader of `inaug/layout/style.in` reads a class one byte
-at a time with `load8`. So the binding lends the class as it is, and nothing
-beyond its bytes is read, wherever the class ends.
+**How a class is lent.** The binding lends the class as it is. The line-limit
+reader checks the length before each word read. Other class readers use
+`load8`. No reader needs padding after the class.
 
 **Pictures.** [`crates/inuit/tests/drawn_both_ways.rs`](../../crates/inuit/tests/drawn_both_ways.rs)
 draws every screen under `examples/` three times in one program: through the

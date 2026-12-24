@@ -1136,6 +1136,13 @@ static int decimal_cases(Span object, Span cases, uint32_t count) {
 // it was. The two words and the words of work beyond the 40 lent hold a mark
 // before the call and must still hold it after, unless the reader writes them.
 static int style_cases(Span object, Span cases, uint32_t count) {
+    int64_t (*limit)(const uint8_t *, Word) = load(object, "inuit-style-line-limit");
+    const uint8_t clamp[] = "_line-clamp-+2147483647";
+    if (limit((const uint8_t *)"truncate", 8) != 0 ||
+        limit(clamp + 1, sizeof clamp - 2) != INT32_MAX ||
+        limit(clamp + 1, 12) != -1 ||
+        limit((const uint8_t *)"line-clamp-2147483648", 21) != -1)
+        fail("guest line limits disagree at the signed boundary");
     Style *asked[4];
     for (int ask = 0; ask < 4; ++ask) asked[ask] = load(object, style_functions[ask]);
     const Word MARK = UINT64_C(0xa5a5a5a5a5a5a5a5);

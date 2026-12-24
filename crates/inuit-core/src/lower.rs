@@ -1726,11 +1726,14 @@ impl<'a> Lower<'a, '_> {
             self.borders(&mut style, source, at)?;
             let mut height = None;
             for class in source.field("classes").map(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str()) {
-                height = leading_through(class).or(height);
-                if class == "truncate" {
-                    truncate = true;
-                } else if let Some(n) = class.strip_prefix("line-clamp-").and_then(|s| s.parse::<i32>().ok()).filter(|n| *n > 0) {
-                    style.line_clamp = n as u32;
+                match class.as_bytes() {
+                    [b'l', b'e', ..] => height = leading_through(class).or(height),
+                    [b'l' | b't', ..] => match inuit_inaug::line_limit_of(class) {
+                        Some(0) => truncate = true,
+                        Some(n) => style.line_clamp = n,
+                        None => {}
+                    },
+                    _ => {}
                 }
             }
             if height.is_none() && let Some(value) = source.field("lineHeight") {
@@ -2692,6 +2695,20 @@ mod tests {
         assert!(!screen.nodes[9].style.isolated());
         assert_eq!(screen.warnings.len(), 1);
         assert!(screen.warnings[0].text.contains("eight nested groups"));
+    }
+
+    #[test]
+    fn line_limits_keep_the_last_valid_clamp_separate_from_truncation() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"text","style":{"classes":["line-clamp-2","line-clamp-+003","line-clamp-0","line-clamp-2147483648"]}},
+            {"kind":"text","style":{"classes":["truncate","line-clamp-4"],"lineClamp":5}},
+            {"kind":"text","style":{"classes":["truncate","line-clamp-4"],"textOverflow":"clip"}},
+            {"kind":"text","style":{"classes":["line-clamp-3"],"lineClamp":6}}
+        ]}"#;
+        let screen = read(ir, "{}", 1.);
+        for (node, expected) in screen.nodes[1..].iter().zip([3, 1, 4, 6]) {
+            assert_eq!(node.style.line_clamp, expected);
+        }
     }
 
     #[test]

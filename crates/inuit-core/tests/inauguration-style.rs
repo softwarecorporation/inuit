@@ -21,6 +21,17 @@ mod style_names;
 const MARK: usize = 0xa5a5_a5a5_a5a5_a5a5;
 
 #[test]
+fn line_limits_accept_only_positive_signed_32_bit_counts() {
+    assert_eq!(inuit_inaug::line_limit_of("truncate"), Some(0));
+    assert_eq!(inuit_inaug::line_limit_of("truncate-1"), None);
+    for suffix in ["", "+", "-1", "0", "+0", "1", "+0000000000000012", "2147483647",
+        "2147483648", "4294967297", "9999999999999999999999", "1.0", " 2", "2\0", "１２"] {
+        let expected = suffix.parse::<i32>().ok().filter(|n| *n > 0).map(|n| n as u32);
+        assert_eq!(inuit_inaug::line_limit_of(&format!("line-clamp-{suffix}")), expected, "{suffix:?}");
+    }
+}
+
+#[test]
 fn class_names_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::style() else {
         println!("inauguration: the library of inaug/layout/style.in is not linked into this test, so nothing was compared. The build of inuit-inaug links it when it finds Inauguration's compiler `in` on the PATH or in ~/.cargo/bin and INUIT_INAUGURATION is not off.");

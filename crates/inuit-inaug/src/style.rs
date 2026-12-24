@@ -150,6 +150,21 @@ pub fn style() -> Option<&'static Style> {
 /// has few digits, and nine of them fit in one limb of the reader.
 const WORK: usize = 8;
 
+/// A positive line clamp, zero for `truncate`, or no line limit utility.
+pub fn line_limit_of(class: &str) -> Option<u32> {
+    #[cfg(all(inauguration_style, target_endian = "little"))]
+    if style().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-style-line-limit"]
+            fn limit(text: *const u8, len: usize) -> isize;
+        }
+        // SAFETY: the reader only inspects bytes within the borrowed class.
+        return u32::try_from(unsafe { limit(class.as_ptr(), class.len()) }).ok();
+    }
+    if class == "truncate" { return Some(0); }
+    class.strip_prefix("line-clamp-")?.parse::<i32>().ok().filter(|n| *n > 0).map(|n| n as u32)
+}
+
 impl Style {
     /// Reads `class` as the reader `read` does, and gives the two words it
     /// wrote. Gives `None` when the class names nothing of that kind or when
