@@ -1,7 +1,24 @@
 //! The viewport tests of `inaug/scene/viewport.in`. A null effects pointer requests
 //! an exact intersection instead of expanding the box for focus and shadow.
 
+/// A grapheme in visual order, including spaces. Coordinates are relative to
+/// the paragraph. A ligature shares its glyphs between several cells.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell {
+    pub start: usize,
+    pub end: usize,
+    pub glyph_end: usize,
+    pub span: usize,
+    pub level: u8,
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
 pub struct Viewport {
+    cell_at: unsafe extern "C" fn(*const u8, usize, usize, *const f32) -> usize,
     scroll_interior:
         unsafe extern "C" fn(*const f32, *const f32, isize, isize, *mut isize) -> usize,
     clip_row: unsafe extern "C" fn(*const usize, *const usize, usize, *mut usize) -> usize,
@@ -14,6 +31,8 @@ pub struct Viewport {
 #[cfg(inauguration_viewport)]
 pub fn viewport() -> Option<&'static Viewport> {
     unsafe extern "C" {
+        #[link_name = "inuit-scene-cell-at"]
+        fn cell_at(edges: *const u8, count: usize, stride: usize, query: *const f32) -> usize;
         #[link_name = "inuit-scene-scroll-interior"]
         fn scroll_interior(
             rect: *const f32,
@@ -45,6 +64,7 @@ pub fn viewport() -> Option<&'static Viewport> {
         ) -> usize;
     }
     static VIEWPORT: Viewport = Viewport {
+        cell_at,
         scroll_interior,
         clip_row,
         rounded,
@@ -65,6 +85,16 @@ fn bits(value: f32) -> usize {
 }
 
 impl Viewport {
+    /// First visual cell containing the point, including left and top edges only.
+    pub fn cell_at(&self, cells: &[Cell], (ox, oy): (f32, f32), [x, y]: [f32; 2]) -> Option<usize> {
+        let query = [ox, oy, x, y];
+        let edges = cells.as_ptr().cast::<u8>().wrapping_add(core::mem::offset_of!(Cell, left));
+        // SAFETY: repr(C) places four consecutive f32s at left. The callee
+        // reads only those edges per cell and the four f32s of the query.
+        let index = unsafe { (self.cell_at)(edges, cells.len(), size_of::<Cell>(), query.as_ptr()) };
+        (index < cells.len()).then_some(index)
+    }
+
     /// Intersect left, top, right and bottom with one fixed scroll clip.
     pub fn scroll_interior(
         &self,

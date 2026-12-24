@@ -154,8 +154,13 @@ pub fn link_at<'a>(screen: &Screen<'a>, layout: &Layout<'_>, hit: u32, x: f32, y
     if node.inline.is_empty() || disabled(screen, hit) { return None; }
     let [x, y] = mapping(screen, layout, index)?.point(x, y);
     let laid = layout.nodes.get(index)?;
-    let (ox, oy) = laid.text_origin;
-    let cell = laid.cells().iter().find(|c| ox + c.left <= x && x < ox + c.right && oy + c.top <= y && y < oy + c.bottom)?;
+    let cells = laid.cells();
+    let cell = if let Some(native) = inuit_inaug::viewport() {
+        cells.get(native.cell_at(cells, laid.text_origin, [x, y])?)?
+    } else {
+        let (ox, oy) = laid.text_origin;
+        cells.iter().find(|c| ox + c.left <= x && x < ox + c.right && oy + c.top <= y && y < oy + c.bottom)?
+    };
     node.inline.get(cell.span)?.link
 }
 

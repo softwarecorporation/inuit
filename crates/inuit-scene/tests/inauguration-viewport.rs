@@ -42,6 +42,47 @@ fn viewport_matches_rust() {
 }
 
 #[test]
+fn cell_at_matches_translated_half_open_visual_cells() {
+    use inuit_text::Cell;
+    let Some(native) = inuit_inaug::viewport() else {
+        println!("viewport.in not linked, skipping comparison");
+        return;
+    };
+    let cell = |start, [left, right, top, bottom]: [f32; 4]| Cell {
+        start, end: start + 1, glyph_end: 0, span: 0, level: 0,
+        left, right, top, bottom,
+    };
+    // Visual order differs from byte and row order; the first overlap wins.
+    let cells = [
+        cell(90, [4., 10., 8., 12.]), cell(3, [-3., 5., 1., 6.]),
+        cell(40, [2., 8., 4., 10.]), cell(0, [10., 14., 8., 12.]),
+    ];
+    let origin = (13.5, -7.25);
+    for (local, expected) in [
+        ([4., 8.], Some(0)),   // Inclusive left/top, overlapping rows.
+        ([-3., 1.], Some(1)), ([3., 5.], Some(1)),
+        ([6., 5.], Some(2)),   // Taller row beyond the earlier row's right.
+        ([4., 6.], Some(2)), ([4., 7.], Some(2)),
+        ([10., 8.], Some(3)), // Shared right/left edge.
+        ([14., 9.], None), ([9., 12.], None), ([2., 10.], None),
+        ([0., 6.], None), ([3.5, 11.], None), ([9., 7.5], None),
+    ] {
+        let point = [origin.0 + local[0], origin.1 + local[1]];
+        assert_eq!(native.cell_at(&cells, origin, point), expected, "{local:?}");
+    }
+    assert_eq!(native.cell_at(&[], origin, [0., 0.]), None);
+
+    let fractional = [cell(90, [0.1, 0.2, 0.1, 0.2])];
+    // Subtracting 0.3 rounds below both edges, on either axis.
+    for (point, expected) in [
+        ([0.3 + 0.1, 0.45], Some(0)), ([0.3 + 0.2, 0.45], None),
+        ([0.45, 0.3 + 0.1], Some(0)), ([0.45, 0.3 + 0.2], None),
+    ] {
+        assert_eq!(native.cell_at(&fractional, (0.3, 0.3), point), expected, "{point:?}");
+    }
+}
+
+#[test]
 fn rounded_clips_match_rust() {
     use inuit_scene::{DrawRecord, inside_clips, inside_rounded};
     let mut count = 0;

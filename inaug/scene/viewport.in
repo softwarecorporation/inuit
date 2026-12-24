@@ -3,6 +3,28 @@ import "./edge.in";
 struct ClipPoint { f32 x; f32 y }
 struct ClipBox { f32 x; f32 y; f32 width; f32 height }
 
+// Walk in visual order. Translate the edges, not the pointer: at fractional
+// origins subtraction can move a shared edge into the preceding link.
+fn inuit-scene-cell-at(edges: Int, count: Int, stride: Int, query: Int) -> Int {
+  let ox: f32 = f32_from_bits(load32(query));
+  let oy: f32 = f32_from_bits(load32(query + 4));
+  let x: f32 = f32_from_bits(load32(query + 8));
+  let y: f32 = f32_from_bits(load32(query + 12));
+  let index = 0;
+  while index < count {
+    let cell = edges + index * stride;
+    if x < ox + f32_from_bits(load32(cell + 4)) {
+      if ox + f32_from_bits(load32(cell)) <= x {
+        if oy + f32_from_bits(load32(cell + 8)) <= y && y < oy + f32_from_bits(load32(cell + 12)) {
+          return index;
+        }
+      }
+    }
+    index = index + 1;
+  }
+  return count;
+}
+
 // Narrow the caller's four device edges in place. The rectangle and radii
 // each borrow four consecutive f32s. Unequal corners also constrain
 // the stationary axis. Inset both axes by 30% to stay inside the arcs.

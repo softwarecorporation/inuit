@@ -1943,6 +1943,23 @@ the library is absent or `Way::Rust` is selected. The linked test and guest
 kind 26 share [the same cases](../../crates/inuit-scene/tests/common/viewport.rs),
 including the bits of both intersections. A miss leaves the output untouched.
 
+### Inline links share one visual cell search
+
+The [host and guest](../../crates/inuit-scene/src/transform.rs) map a tap
+into the text's coordinate system. When linked, `inuit-scene-cell-at` in
+[viewport.in](../../inaug/scene/viewport.in) walks the laid-out cells in
+visual order and returns the first match, or the cell count for a miss.
+It adds the text origin to both edges before comparing. Subtracting it from
+the pointer can round a tap on a shared edge into the preceding link.
+
+The [binding](../../crates/inuit-inaug/src/viewport.rs) borrows the first
+cell's left edge and the stride of the existing `inuit_text::Cell` array.
+It copies no cells and allocates no scratch. The four edges and the four
+query coordinates are packed `f32` values. `load32` reads them at byte
+offsets 0, 4, 8 and 12. Indexing an `Int` pointer instead would step by a
+machine word. The [test](../../crates/inuit-scene/tests/inauguration-viewport.rs)
+covers overlaps, empty input and fractional boundaries on both axes.
+
 ### Rounded clips use points for hits and spans for paint
 
 `inuit-scene-rounded` tests a pointer against the selected corner. The box

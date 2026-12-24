@@ -623,20 +623,7 @@ pub struct Placed {
     pub baseline: f32,
 }
 
-/// A grapheme in visual order, including spaces. Coordinates are relative to
-/// the paragraph. A ligature shares its glyphs between several cells.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cell {
-    pub start: usize,
-    pub end: usize,
-    pub glyph_end: usize,
-    pub span: usize,
-    pub level: u8,
-    pub left: f32,
-    pub right: f32,
-    pub top: f32,
-    pub bottom: f32,
-}
+pub use inuit_inaug::Cell;
 
 /// Text that has been laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
