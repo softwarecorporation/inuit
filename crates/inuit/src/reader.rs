@@ -1,6 +1,7 @@
 //! Bridge from loop scopes to opaque, screen-local reader actions. Only
 //! identities in the last published tree may lend their number to a frame.
 use inuit_core::tree::Row;
+use inuit_inaug::ReaderRetention;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
@@ -158,12 +159,12 @@ impl Readers {
                 keyed += usize::from(key.is_some());
                 scope.push((position, key));
             }
-            let eligible = inuit_inaug::reader_keep(changed, items.len(), keyed);
+            let retention = inuit_inaug::reader_retention(changed, items.len(), keyed);
             let mut add = |target: Part, name: String, event: &str| {
-                // A repeated anchor has a position only within unchanged data.
-                // Its distinct variant also prevents a match in either direction
-                // when a unique anchor becomes ambiguous or vice versa.
-                let keep = eligible && !(changed && matches!(target, Part::RepeatedLink(_)));
+                let keep = match target {
+                    Part::RepeatedLink(_) => retention == ReaderRetention::All,
+                    Part::Link(_) | Part::Position(_) => retention != ReaderRetention::None,
+                };
                 let at = offset;
                 offset += 1;
                 if let [old, rest @ ..] = &mut self.last[at..] {

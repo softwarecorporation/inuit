@@ -18,10 +18,11 @@ fn inuit-reader-unique(first: Int, count: Int, unique: Int) -> Int {
   return 0;
 }
 
-// An exact template and action match may keep its handle on a redraw.
-// Across a data change every enclosing loop must identify its own item.
-fn inuit-reader-keep(changed: Int, depth: Int, keyed: Int) -> Int {
-  if changed == 0 { return 1; }
+// One answer for all matching parts of a node. Only an unchanged redraw
+// can keep repeated anchors (2). Across edits, distinct actions alone (1)
+// can survive, and every enclosing loop must identify its own item.
+fn inuit-reader-retention(changed: Int, depth: Int, keyed: Int) -> Int {
+  if changed == 0 { return 2; }
   if keyed == depth { return 1; }
   return 0;
 }

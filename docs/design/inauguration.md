@@ -2041,7 +2041,11 @@ decides whether a matching action survives a data change. The [host](../../crate
 supplies the first sibling index of each typed key, including siblings that
 drew nothing. Inauguration replaces each index with its uniqueness flag
 after reading it. A duplicate clears only an earlier slot, so the two lists
-share storage. The host keeps handles only for the current tree. [The tests](../../crates/inuit/tests/accessibility.rs#L68-L119)
+share storage. One call per node tells the host which matching actions can
+keep their handles: all on unchanged data, only distinct actions after a
+fully keyed edit, or none when an enclosing key is missing or ambiguous.
+The host compares names and events and owns the current tree's handles.
+[The tests](../../crates/inuit/tests/accessibility.rs#L68-L119)
 cover reordered, replaced and nested rows.
 
 ### Viewport visibility
