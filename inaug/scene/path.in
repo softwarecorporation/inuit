@@ -127,12 +127,14 @@ fn inuit-path-edge-room(commands: Int, count: Int) -> Int {
 // per flattened edge. No pointer is kept once the call returns.
 fn path-curve(kind: Int, a: Int, b: Int, c: Int, d: Int, t: Int) -> Int {
   let u = 16 - t;
-  // Bias the numerator before division so negative coordinates round the
-  // same way on both sides of zero. The weights sum to 256 or 4096.
+  // Offset by 16384 quarters to keep shifts nonnegative without changing
+  // parity. At a half step, advance only from an odd quarter to the even one.
   if kind == 2 {
-    return ((u * u * a + 2 * u * t * b + t * t * c + 4194432) >> 8) - 16384;
+    let q = u * u * a + 2 * u * t * b + t * t * c + 4194304;
+    return ((q + 127 + ((q >> 8) & 1)) >> 8) - 16384;
   }
-  return ((u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d + 67110912) >> 12) - 16384;
+  let n = u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d + 67108864;
+  return ((n + 2047 + ((n >> 12) & 1)) >> 12) - 16384;
 }
 
 fn path-edge(edges: Int, n: Int, x: Int, y: Int, end-x: Int, end-y: Int) -> Int {
@@ -153,8 +155,9 @@ fn path-on-chord(a: Int, b: Int, x: Int, y: Int, u: Int, v: Int) -> Int {
 
 // Fills close each contour at a move or at the end. Strokes close only on
 // an explicit close. A fresh move must follow a close before another segment.
-fn path-flatten(commands: Int, count: Int, fill: Int, edges: Int, room: Int) -> Int {
+fn path-flatten(commands: Int, count: Int, fill: Int, edges: Int, room: Int, area: Int) -> Int {
   let n = 0;
+  let skipped = 0;
   let x = 0;
   let y = 0;
   let first-x = 0;
@@ -177,11 +180,14 @@ fn path-flatten(commands: Int, count: Int, fill: Int, edges: Int, room: Int) -> 
     if verb == 0 || verb == 4 {
       if active == 1 && (fill == 1 || verb == 4) {
         if x != first-x || y != first-y {
-          if n >= room { return 0 - 2; }
+          if n + skipped >= room { return 0 - 2; }
           n = path-edge(edges, n, x, y, first-x, first-y);
         }
       }
-      if i == count { return n; }
+      if i == count {
+        if area * (n + skipped + 1) > 16777216 { return 0 - 4; }
+        return n;
+      }
       active = 0;
       if verb == 0 {
         x = cmd[1];
@@ -191,31 +197,34 @@ fn path-flatten(commands: Int, count: Int, fill: Int, edges: Int, room: Int) -> 
         active = 1;
       }
     } else if verb == 1 {
-      if n >= room { return 0 - 2; }
+      if n + skipped >= room { return 0 - 2; }
       n = path-edge(edges, n, x, y, cmd[1], cmd[2]);
       x = cmd[1];
       y = cmd[2];
     } else {
-      if n + 16 > room { return 0 - 2; }
+      if n + skipped + 16 > room { return 0 - 2; }
       let a = x;
       let b = y;
       let u = cmd[verb * 2 - 1];
       let v = cmd[verb * 2];
       let straight = path-on-chord(a, b, cmd[1], cmd[2], u, v);
       if verb == 3 && path-on-chord(a, b, cmd[3], cmd[4], u, v) == 0 { straight = 0; }
-      // Keep the edge budget but never round points off a straight chord.
-      let t = 1;
-      while t <= 16 {
-        let next-x = u;
-        let next-y = v;
-        if straight == 0 {
-          next-x = path-curve(verb, a, cmd[1], cmd[3], cmd[5], t);
-          next-y = path-curve(verb, b, cmd[2], cmd[4], cmd[6], t);
+      if straight == 1 {
+        // Charge a full curve, but sample only the exact chord.
+        skipped = skipped + 15;
+        n = path-edge(edges, n, x, y, u, v);
+        x = u;
+        y = v;
+      } else {
+        let t = 1;
+        while t <= 16 {
+          let next-x = path-curve(verb, a, cmd[1], cmd[3], cmd[5], t);
+          let next-y = path-curve(verb, b, cmd[2], cmd[4], cmd[6], t);
+          n = path-edge(edges, n, x, y, next-x, next-y);
+          x = next-x;
+          y = next-y;
+          t = t + 1;
         }
-        n = path-edge(edges, n, x, y, next-x, next-y);
-        x = next-x;
-        y = next-y;
-        t = t + 1;
       }
     }
     i = i + 1;
@@ -273,9 +282,8 @@ fn inuit-path-mask(commands: Int, count: Int, spec: Int, edges: Int, room: Int, 
   if area > bytes { return 3; }
   let fill = 0;
   if mode <= 0 { fill = 1; }
-  let n = path-flatten(commands, count, fill, edges, room);
+  let n = path-flatten(commands, count, fill, edges, room, area);
   if n < 0 { return 0 - n; }
-  if area * (n + 1) > 16777216 { return 4; }
   let row = 0;
   while row < height {
     let py = (top + row) * 4 + 1;

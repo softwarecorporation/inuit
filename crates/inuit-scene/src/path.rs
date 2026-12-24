@@ -130,11 +130,14 @@ pub fn rasterize<'a>(
 fn curve(degree: i64, a: i64, b: i64, c: i64, d: i64, t: i64) -> i64 {
     let mix = |x, y| (16 - t) * x + t * y;
     let first = mix(mix(a, b), mix(b, c));
-    if degree == 2 {
-        (first + 128) >> 8
+    let (numerator, shift) = if degree == 2 {
+        (first, 8)
     } else {
-        (mix(first, mix(mix(b, c), mix(c, d))) + 2048) >> 12
-    }
+        (mix(first, mix(mix(b, c), mix(c, d))), 12)
+    };
+    // At a half step, advance only from an odd quarter to the even one.
+    let half = 1 << (shift - 1);
+    (numerator + half - 1 + ((numerator >> shift) & 1)) >> shift
 }
 
 fn reference(
@@ -160,8 +163,13 @@ fn reference(
         .get_mut(..(w * h) as usize)
         .ok_or(Error::PixelsFull)?;
     let mut n = 0;
-    let mut add = |[x, y]: [i64; 2], [u, v]: [i64; 2]| {
-        *edges.get_mut(n).ok_or(Error::EdgesFull)? = [x, y, u, v];
+    let mut charged = 0;
+    let mut add = |[x, y]: [i64; 2], [u, v]: [i64; 2], cost: usize| {
+        charged += cost;
+        if charged > edges.len() {
+            return Err(Error::EdgesFull);
+        }
+        edges[n] = [x, y, u, v];
         n += 1;
         Ok::<_, Error>(())
     };
@@ -180,7 +188,7 @@ fn reference(
                 && let Some(start) = first
                 && start != pen
             {
-                add(pen, start)?;
+                add(pen, start, 1)?;
             }
             pen = [x, y];
             first = Some(pen);
@@ -189,7 +197,7 @@ fn reference(
         let start = first.ok_or(Error::Invalid)?;
         match verb {
             1 => {
-                add(pen, [x, y])?;
+                add(pen, [x, y], 1)?;
                 pen = [x, y];
             }
             2 | 3 => {
@@ -200,22 +208,21 @@ fn reference(
                     (px - a) * (ey - b) == (py - b) * (ex - a)
                         && (px - a) * (px - ex) + (py - b) * (py - ey) <= 0
                 };
-                // Rounding intermediate points can bend a straight line. Keep
-                // all 16 edge slots for the same capacity and work limits.
-                let straight = on_chord(x, y) && (verb == 2 || on_chord(u, v));
+                // Charge a full curve, but sample only the exact chord.
+                if on_chord(x, y) && (verb == 2 || on_chord(u, v)) {
+                    add(pen, end, 16)?;
+                    pen = end;
+                    continue;
+                }
                 for step in 1..=16 {
-                    let next = if straight {
-                        end
-                    } else {
-                        [curve(verb, a, x, u, s, step), curve(verb, b, y, v, t, step)]
-                    };
-                    add(pen, next)?;
+                    let next = [curve(verb, a, x, u, s, step), curve(verb, b, y, v, t, step)];
+                    add(pen, next, 1)?;
                     pen = next;
                 }
             }
             _ => {
                 if pen != start {
-                    add(pen, start)?;
+                    add(pen, start, 1)?;
                 }
                 first = None;
             }
@@ -225,9 +232,9 @@ fn reference(
         && let Some(start) = first
         && pen != start
     {
-        add(pen, start)?;
+        add(pen, start, 1)?;
     }
-    if out.len() as u64 * (n as u64 + 1) > 1 << 24 {
+    if out.len() as u64 * (charged as u64 + 1) > 1 << 24 {
         return Err(Error::WorkLimit);
     }
     let edges = edges.get(..n).ok_or(Error::EdgesFull)?;

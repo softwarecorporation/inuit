@@ -157,9 +157,56 @@ fn path_pixels_and_limits() {
     }
     let straight = [start, C::quadratic_to([22, 10], [40, 16])];
     check(&straight, window, 3, 15, 144, Error::EdgesFull as i64);
+    check(&straight, window, 0, 16, 144, Error::EdgesFull as i64);
+    // Even compressed chords count as 16 edges each, plus one for the window.
+    let heavy_straight = straight.repeat(64);
+    check(
+        &heavy_straight,
+        [0, 0, 128, 128],
+        3,
+        1024,
+        16384,
+        Error::WorkLimit as i64,
+    );
+    let point = [start, C::quadratic_to([4, 4], [4, 4])];
+    let dot = [start, C::line_to(4, 4)];
+    assert_eq!(
+        check(&point, window, 3, 16, 144, 0),
+        check(&dot, window, 3, 1, 144, 0)
+    );
     // A control beyond the endpoint makes the stroke extend past the chord.
     let backtrack = [start, C::cubic_to([8, 4], [52, 4], [12, 4])];
     assert_eq!(check(&backtrack, window, 3, 16, 144, 0).1[12 + 5], 255);
+    // The midpoint heights are 8.5 and 10.5 quarter pixels. Mirroring the
+    // round stroke must reflect its coverage, even across negative crops.
+    for cubic in [false, true] {
+        let arch = |sign: i64, offset: i64, dir: i64| {
+            let start = C::move_to(-16 * dir, offset);
+            let end = [16 * dir, offset];
+            let y = offset + sign * if cubic { 14 } else { 17 };
+            let curve = if cubic {
+                C::cubic_to([-8 * dir, y], [8 * dir, y], end)
+            } else {
+                C::quadratic_to([0, y], end)
+            };
+            [start, curve]
+        };
+        let crop = [-6, -6, 12, 12];
+        for mode in [-1, 0, 3] {
+            let base = check(&arch(1, 0, 1), crop, mode, 17, 144, 0).1;
+            assert_eq!(base, check(&arch(1, 0, -1), crop, mode, 17, 144, 0).1);
+            assert_eq!(
+                base,
+                check(&arch(1, -36, 1), [-6, -15, 12, 12], mode, 17, 144, 0).1
+            );
+            if mode > 0 {
+                let mirrored = check(&arch(-1, 0, 1), crop, mode, 17, 144, 0).1;
+                for (row, reflected) in base.chunks_exact(12).zip(mirrored.rchunks_exact(12)) {
+                    assert_eq!(row, reflected);
+                }
+            }
+        }
+    }
     for scale in [1, 2] {
         let path = [
             C::move_to(-4 * scale, 12 * scale),
