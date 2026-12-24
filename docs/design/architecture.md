@@ -1610,7 +1610,9 @@ with sorted keys and a new `id` for each change.
   `AV` or changing its size reshapes the pair. Changing focus alone reuses
   its positions. When a span overrides the parent size, the guest reserves
   four scratch bytes per source scalar for sizes after composition. The
-  largest em on each row sets its natural height and shared baseline. The
+  largest em on each row sets its natural height and shared baseline. A
+  requested line height is a minimum for inline labels, even when all spans
+  have the same size. The
   [inline size test](../../crates/inuit-abi/tests/rtl_marks.rs#L40) compares
   fresh and cached frames with the shaped host, including focus changes,
   wrapping, tabs, Hebrew and combining marks. Letter spacing ends before the

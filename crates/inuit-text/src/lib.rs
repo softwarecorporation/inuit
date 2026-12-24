@@ -1221,11 +1221,17 @@ impl Marker {
     }
 }
 
+// Inline rows treat a requested height as a minimum, even when all spans
+// share one size and need no per-cluster size table.
+fn row_height(natural: f32, requested: Option<f32>, spans: &[Inline<'_>]) -> f32 {
+    if spans.is_empty() { requested.unwrap_or(natural) } else { requested.unwrap_or(0.).max(natural) }
+}
+
 fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &Style,
     mut pens: impl Iterator<Item = (f32, f32, u32)>, count: usize, marker: Option<Marker>, scratch: &mut Scratch<'a>,
 ) -> Result<&'a [Cell], Full> {
     let mut cells = ScratchVec::<Cell>::with_capacity(scratch, count + usize::from(marker.is_some()))?;
-    let height = style.line_height.unwrap_or(face.line_height() * style.font_size);
+    let height = row_height(face.line_height() * style.font_size, style.line_height, spans);
     let mut span = 0;
     let mut glyph_end = 0;
     let mut stop = (0., 0., 0);
@@ -1373,7 +1379,7 @@ fn plain_spans<'a>(
     });
     let Broken { mut widest, min_width, line, visible, suffix } = broken;
     let natural = face.line_height() * px;
-    let line_height = height.unwrap_or(natural);
+    let line_height = row_height(natural, height, spans);
     let ascent = face.ascent() * px + (line_height - natural) * 0.5;
     let mut glyphs = ScratchVec::<Placed>::with_capacity(scratch, visible + suffix.map_or(0, |s| s.glyphs))?;
     let mut base: Option<Placed> = None;

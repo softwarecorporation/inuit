@@ -125,7 +125,8 @@ fn check_ligatures(font: &[u8], counts: [usize; 5]) {
             "style":{"width":51.5,"fontSize":16,"lineHeight":20,"letterSpacing":spacing},"parts":[
             {"kind":"expr","value":"a","link":"one","onClick":"/one"},
             {"kind":"expr","value":"b","link":"two","onClick":"/two","style":{"foregroundColor":"#ff0000"}}]}]}).to_string();
-        for text in ["אב ffi", "אב ffl"] {
+        // At spacing 2, tee wraps in Geist. Its natural row exceeds 20px.
+        for text in ["אב ffi", "אב ffl", "אב tee"] {
             for at in [5, 6, 7, 5] {
                 let (a, b) = text.split_at(at);
                 compare(&links, &serde_json::json!({"a":a,"b":b}).to_string());
