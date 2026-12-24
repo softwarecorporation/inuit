@@ -632,6 +632,14 @@ without the library and explicit Rust comparisons use the Rust parser.
 | `inuit-binding-prefix` | Two byte spans | Number of equal leading bytes, up to the shorter length. |
 | `inuit-binding-replacement` | Old suffix starting at the closing quote, new bytes starting at the string body | Length of the unescaped body if the suffix matches, or 0 for a full read. |
 | `inuit-binding-rebind` | Old and new documents, host offset pairs and count | 1 after updating all uses of a changed string, or 0 without writes. |
+| `inuit-binding-has-key` | Compact JSON, offset pairs and count | 1 if a displayed string is an `id` or `key` value, otherwise 0. |
+| `inuit-binding-edit` | Same arguments as `inuit-binding-rebind` | One-based index of the first use, negative for a key, or 0 on a miss without writes. |
+
+The live host keeps row scopes only when it displays a key. A direct edit
+invalidates every use of the changed offset and its ancestors, starting at
+the first use. Only a key edit rebuilds reader identities. An identical
+redraw skips both scans. Without the native binding the host reads the full
+document.
 
 Each span is a pointer and a length in bytes. The previous document and
 paths must already be UTF-8. Inauguration checks the new string body with

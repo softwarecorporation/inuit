@@ -944,7 +944,7 @@ impl Retained {
         }
     }
 
-    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32, rebound: bool, shaped: &mut Shapings) {
+    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32, first: Option<usize>, shaped: &mut Shapings) {
         let viewport = (width, height, screen.scale);
         let count = screen.nodes.len();
         if self.viewport != viewport || self.nodes.len() != count {
@@ -970,13 +970,16 @@ impl Retained {
             trim_tree_buffer(&mut self.starts);
             return;
         }
+        // A direct edit changes only uses of one offset. The matcher already
+        // skipped every earlier node; an identical redraw has no first use.
+        let edit = first.zip(self.bindings.as_ref());
         // Parents precede children. Invalidate the path, not sibling rows.
-        for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate() {
+        for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate().skip(first.unwrap_or(0)) {
+            if let Some((start, bindings)) = edit && bindings.text[i][0] != bindings.text[start][0] { continue; }
             let same_text = node.text == old.text;
-            if rebound && same_text { continue; }
             // Only a direct edit proves the omitted classes stayed the same.
             // A branch switch can remove a grid or placement as well as add one.
-            let classes_match = rebound || (!old.uses_layout_classes && !inuit_layout::uses_layout_classes(node, screen.scale));
+            let classes_match = first.is_some() || (!old.uses_layout_classes && !inuit_layout::uses_layout_classes(node, screen.scale));
             // A picture may change dimensions without changing its name.
             let current = inputs(*node);
             if classes_match && node.kind != Kind::Image && same_text && paint_runs(*node).eq(old.inline.iter().copied())
@@ -1235,8 +1238,9 @@ impl<'f> BorrowedHost<'f> {
                 rebound = bindings.rebind(&cache.nodes, context, scale, scratch)?;
             }
         }
-        let reused = rebound.is_some();
-        let (screen, rows) = if let Some(pair) = rebound { pair } else {
+        let (screen, rows, first) = if let Some((screen, rows, first)) = rebound {
+            (screen, rows, Some(first))
+        } else {
             let mut rows = &[][..];
             let mut field = |path, text| secure_fields.push((path, text));
             let (screen, direct) = if headless {
@@ -1247,8 +1251,9 @@ impl<'f> BorrowedHost<'f> {
             if let Some(cache) = cache.as_deref_mut() {
                 cache.bindings = if direct { bindings::Bindings::capture(&screen, rows, context, scratch.used()) } else { None };
             }
-            (screen, Some(rows))
+            (screen, Some(rows), None)
         };
+        let reused = first.is_some();
         if self.picture_scale != scale {
             self.pictures.clear();
             self.picture_scale = scale;
@@ -1296,7 +1301,7 @@ impl<'f> BorrowedHost<'f> {
         let view = Screen { images: &[], ..screen };
         let saved_pages = measurer.pictures.len();
         let layout = if let Some(cache) = cache {
-            cache.prepare(&screen, width, height, reused, measurer.shaped);
+            cache.prepare(&screen, width, height, first, measurer.shaped);
             let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
                 text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, cells: &old.cells, ..t }),
                 plain_cells: &old.plain_cells,
@@ -2587,6 +2592,20 @@ mod live {
             assert_ne!(old[0].0, new[0].0);
             assert_eq!(old[1].0, new[1].0);
             assert_ne!(old[2].0, new[2].0);
+        }
+
+        #[test]
+        fn direct_edits_track_repeated_keys_around_a_label() {
+            let template = "for item in {items}\n  vstack\n    span\n      \"{item.key}\"\n    button @click=\"open\"\n      \"{item.label}\"\n    span\n      \"{item.key}\"\n";
+            let data = |key, label| serde_json::to_vec(&json!({"items":[{"key":"one","label":"A"},{"key":key,"label":label}]})).unwrap();
+            let mut live = screen(template, &data("two", "A"));
+            let mut full = screen(template, &data("two", "A"));
+            let size = (200., 240., 1.);
+            compare(&mut live, &mut full, &[], size);
+            for (key, label) in [("longer", "A"), ("longer", "A"), ("longer", "B"), ("two", "B"), ("two", "A")] {
+                for view in [&live, &full] { view.handle().set_data(&data(key, label)).unwrap(); }
+                assert_eq!(compare_edit(&mut live, &mut full, &[], size).1, inuit_inaug::binding().is_some());
+            }
         }
 
         #[test]

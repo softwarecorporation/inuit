@@ -649,6 +649,21 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
         changed[i + 1] = 0;
     }
     printf("%u binding prefix comparisons matched.\n", (unsigned)(3 * sizeof old));
+    // A leading literal, two uses of the same id and a later label.
+    typedef int64_t Edit(Bytes, size_t, Bytes, size_t, Word *, size_t);
+    typedef Word HasKey(Bytes, size_t, const Word *, size_t);
+    Edit *edit = (Edit *)load(object, "inuit-binding-edit");
+    HasKey *has_key = (HasKey *)load(object, "inuit-binding-has-key");
+    const uint8_t a[] = "{\"id\":\"a\",\"label\":\"X\"}";
+    const uint8_t b[] = "{\"id\":\"abc\",\"label\":\"X\"}";
+    const uint8_t c[] = "{\"id\":\"abc\",\"label\":\"Y\"}";
+    const uint8_t k[] = "{\"key\":\"b\"}";
+    Word pairs[] = {0, 0, 7, 1, 7, 1, 19, 1}, key[] = {8, 1}, bad[] = {UINT64_MAX, 1, 99, 1};
+    if (!has_key(a, sizeof a - 1, pairs, 4) || !has_key(k, sizeof k - 1, key, 1)
+        || has_key(a, sizeof a - 1, pairs + 6, 1) || has_key(a, sizeof a - 1, bad, 2)) fail("bound row key");
+    if (edit(a, sizeof a - 1, c, sizeof c - 1, pairs, 4) || pairs[3] != 1 || pairs[6] != 19) fail("multiple edits");
+    if (edit(a, sizeof a - 1, b, sizeof b - 1, pairs, 4) != -2 || pairs[3] != 3 || pairs[5] != 3 || pairs[6] != 21) fail("id edit");
+    if (edit(b, sizeof b - 1, c, sizeof c - 1, pairs, 4) != 4) fail("label edit");
     return differed ? 1 : 0;
 }
 

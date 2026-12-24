@@ -6,8 +6,7 @@ use std::{collections::BTreeMap, ops::Range};
 
 pub(super) struct Bindings {
     context: Vec<u8>,
-    text: Vec<[usize; 2]>,
-    key_bindings: Vec<usize>,
+    pub(super) text: Vec<[usize; 2]>,
     strings: String,
     classes: Vec<Range<usize>>,
     names: Vec<[Range<usize>; 5]>,
@@ -18,7 +17,7 @@ pub(super) struct Bindings {
 
 impl Bindings {
     pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], budget: usize) -> Option<Self> {
-        inuit_inaug::binding()?;
+        let binding = inuit_inaug::binding()?;
         if !screen.warnings.is_empty() || context.len() > 256 * 1024 { return None; }
         // A direct rebind needs at least one nonempty string borrowed from the data.
         let is_bound = |text: &str| !text.is_empty() && context.as_ptr_range().contains(&text.as_ptr());
@@ -37,9 +36,8 @@ impl Bindings {
         let mut spans = BTreeMap::<_, Range<usize>>::new();
         let mut names = Vec::with_capacity(screen.nodes.len());
         let mut text = Vec::with_capacity(screen.nodes.len());
-        let mut key_bindings = Vec::new();
         let (mut rows, mut templates, mut items) = (Vec::new(), Vec::new(), Vec::new());
-        for (index, n) in screen.nodes.iter().enumerate() {
+        for n in screen.nodes {
             if n.semantics.is_some() || !n.inline.is_empty() || n.focused || n.pressed
                 || n.name != n.text
                 || matches!(n.kind, Kind::Input | Kind::Image) { return None; }
@@ -62,17 +60,12 @@ impl Bindings {
             };
             let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
             let bound = is_bound(n.text);
-            // frame_context serializes compact JSON. Rebind can only replace
-            // one of these exact string values, never its property name.
-            if bound && (context[..offset].ends_with(b"\"id\":\"") || context[..offset].ends_with(b"\"key\":\"")) {
-                key_bindings.push(index);
-            }
             text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
             names.push([store(n.key)?, store(n.path)?, store(n.event)?, store(if bound { "" } else { n.text })?, span]);
         }
         // A string edit cannot change an unbound key. Only screens that
         // display a key as text need scope addresses on a direct rebind.
-        if !key_bindings.is_empty() {
+        if binding.has_key(context, &text) {
             for row in scopes {
                 let start = (templates.len(), items.len());
                 templates.extend_from_slice(row.template);
@@ -82,21 +75,21 @@ impl Bindings {
         }
         if classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
             + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>() > room { return None; }
-        Some(Self { context: context.to_vec(), text, key_bindings, strings, classes, names, rows, templates, items })
+        Some(Self { context: context.to_vec(), text, strings, classes, names, rows, templates, items })
     }
 
     pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>)
-        -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>)>, Full>
+        -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>, usize)>, Full>
     {
         // The native matcher looks for one changed string. An identical
         // redraw already has the right offsets, including after an edit.
-        if self.context != context {
-            if context.len() > 256 * 1024 || !inuit_inaug::binding().is_some_and(|b| b.rebind(&self.context, context, &mut self.text)) {
-                return Ok(None);
-            }
+        let (first, key_changed) = if self.context != context {
+            if context.len() > 256 * 1024 { return Ok(None); }
+            let Some(changed) = inuit_inaug::binding().and_then(|b| b.edit(&self.context, context, &mut self.text)) else { return Ok(None) };
             self.context.clear();
             self.context.extend_from_slice(context);
-        }
+            changed
+        } else { (self.text.len(), false) };
         let strings = scratch.put_str(&self.strings)?;
         let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&strings[self.classes[i].clone()]))?;
         let nodes = scratch.init_with(saved.len(), |i| {
@@ -109,8 +102,8 @@ impl Bindings {
                 path: &strings[path.clone()], event: &strings[event.clone()], classes: &classes[span.clone()], ..saved[i].input }
         })?;
         let screen = Screen { nodes, scale, warnings: &[], images: &[], paths: &[] };
-        if self.key_bindings.iter().all(|&i| nodes[i].text == saved[i].text) {
-            return Ok(Some((screen, None)));
+        if !key_changed {
+            return Ok(Some((screen, None, first)));
         }
         let templates = scratch.put_slice(&self.templates)?;
         let items = scratch.init_with(self.items.len(), |i| (&strings[self.items[i].0.clone()], self.items[i].1))?;
@@ -118,6 +111,6 @@ impl Bindings {
             let (index, template, scope) = &self.rows[i];
             Row { index: *index, template: &templates[template.clone()], items: &items[scope.clone()] }
         })?;
-        Ok(Some((screen, Some(rows))))
+        Ok(Some((screen, Some(rows), first)))
     }
 }

@@ -223,10 +223,36 @@ fn inuit-binding-replacement(suffix: Int, tail: Int, data: Int, remaining: Int) 
   return length;
 }
 
+// frame_context emits compact JSON. A displayed id or key can change
+// reader identity even when the button's own label stays the same.
+fn bound-key(text: Int, start: Int) -> Int {
+  if start < 6 { return 0; }
+  let end = text + start;
+  // Reject ordinary names before checking the shared `":"` delimiter.
+  let last = load8(end - 4);
+  if last != 100 && last != 121 { return 0; }
+  if load8(end - 1) != 34 || load8(end - 2) != 58 || load8(end - 3) != 34 { return 0; }
+  if last == 100 && load8(end - 6) == 34 && load8(end - 5) == 105 { return 1; }
+  if last == 121 && start >= 7 && load8(end - 7) == 34 && load8(end - 6) == 107 && load8(end - 5) == 101 { return 1; }
+  return 0;
+}
+
+// Capture needs the scope addresses only if some bound value is a key.
+fn inuit-binding-has-key(text: Int, len: Int, pairs: Int, count: Int) -> Int {
+  let i = 0;
+  while i < count {
+    let start = pairs[2 * i];
+    if start > 0 && start < len && bound-key(text, start) != 0 { return 1; }
+    i = i + 1;
+  }
+  return 0;
+}
+
 // Each pair is the offset and length of one unescaped string in the old
 // document, or two zeros for literal text. The old document is valid UTF-8.
 // Change all uses of one nonempty string together. A miss writes nothing.
-fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int, count: Int) -> Int {
+// Return the one-based first use, negative for a row key.
+fn inuit-binding-edit(old: Int, before: Int, data: Int, after: Int, pairs: Int, count: Int) -> Int {
   let diff = inuit-binding-prefix(old, before, data, after);
   let i = 0;
   while i < count {
@@ -239,7 +265,9 @@ fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int
       let stop = start + len;
       let length = inuit-binding-replacement(old + stop, before - stop, data + start, after - start);
       if length == 0 { return 0; }
-      if before == after { return 1; }
+      let kind = i + 1;
+      if bound-key(old, start) != 0 { kind = 0 - kind; }
+      if before == after { return kind; }
       let j = 0;
       while j < count {
         let offset = pairs[2 * j];
@@ -250,9 +278,14 @@ fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int
         }
         j = j + 1;
       }
-      return 1;
+      return kind;
     }
     i = i + 1;
   }
+  return 0;
+}
+
+fn inuit-binding-rebind(old: Int, before: Int, data: Int, after: Int, pairs: Int, count: Int) -> Int {
+  if inuit-binding-edit(old, before, data, after, pairs, count) != 0 { return 1; }
   return 0;
 }

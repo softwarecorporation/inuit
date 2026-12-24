@@ -27,6 +27,8 @@ pub struct Binding {
     hole: unsafe extern "C" fn(*const u8, usize, *mut usize) -> usize,
     prefix: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
     replacement: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> usize,
+    has_key: unsafe extern "C" fn(*const u8, usize, *const [usize; 2], usize) -> usize,
+    edit: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut [usize; 2], usize) -> isize,
     rebind: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut [usize; 2], usize) -> usize,
     /// Reads one step of a binding, as `parse_step` does in the Rust.
     pub parse_step: Parsing,
@@ -83,6 +85,21 @@ impl Binding {
         data.get(..len).filter(|s| !s.is_empty())
     }
 
+    /// Whether a displayed value in compact JSON can change a reader key.
+    pub fn has_key(&self, data: &[u8], pairs: &[[usize; 2]]) -> bool {
+        // SAFETY: the scanner checks offsets against the lent document.
+        unsafe { (self.has_key)(data.as_ptr(), data.len(), pairs.as_ptr(), pairs.len()) != 0 }
+    }
+
+    /// Move the borrowed ranges, returning the first use and whether it is a row key.
+    pub fn edit(&self, old: &[u8], data: &[u8], pairs: &mut [[usize; 2]]) -> Option<(usize, bool)> {
+        // SAFETY: both documents and the entire mutable pair table are lent.
+        match unsafe { (self.edit)(old.as_ptr(), old.len(), data.as_ptr(), data.len(), pairs.as_mut_ptr(), pairs.len()) } {
+            0 => None,
+            n => Some((n.unsigned_abs() - 1, n < 0)),
+        }
+    }
+
     /// Move borrowed text ranges across a single plain string replacement.
     pub fn rebind(&self, old: &[u8], data: &[u8], pairs: &mut [[usize; 2]]) -> bool {
         // SAFETY: both slices and all pairs are lent for the duration of the call.
@@ -130,6 +147,10 @@ pub fn binding() -> Option<&'static Binding> {
         fn prefix(old: *const u8, before: usize, data: *const u8, after: usize) -> usize;
         #[link_name = "inuit-binding-replacement"]
         fn replacement(suffix: *const u8, tail: usize, data: *const u8, remaining: usize) -> usize;
+        #[link_name = "inuit-binding-has-key"]
+        fn has_key(data: *const u8, len: usize, pairs: *const [usize; 2], count: usize) -> usize;
+        #[link_name = "inuit-binding-edit"]
+        fn edit(old: *const u8, before: usize, data: *const u8, after: usize, pairs: *mut [usize; 2], count: usize) -> isize;
         #[link_name = "inuit-binding-rebind"]
         fn rebind(old: *const u8, before: usize, data: *const u8, after: usize, pairs: *mut [usize; 2], count: usize) -> usize;
         #[link_name = "inuit-binding-parse-step"]
@@ -149,6 +170,8 @@ pub fn binding() -> Option<&'static Binding> {
         hole,
         prefix,
         replacement,
+        has_key,
+        edit,
         rebind,
         parse_step,
         is_path,
