@@ -86,10 +86,12 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     let mut depth = 0;
     let mut saved = 0;
     let mut mask_count = 0;
+    let mut sparse = false;
     for (i, draw) in draws.iter().enumerate() {
         match draw.operation() {
             // Keep page numbers intact. The shader skips out-of-range BLITs.
             op::BLIT if (draw.extra as usize) < source.masks.len() => {
+                sparse |= draw.extra as usize > mask_count;
                 mask_count = mask_count.max(draw.extra as usize + 1);
             }
             op::BEGIN => {
@@ -144,8 +146,17 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     if data > capacity {
         return Err(TOO_LARGE.into());
     }
-    // Retained atlases can outlive the draws. Validate the suffix without
-    // charging it to the device buffer or copying its pixels.
+    // First uses in page order prove the prefix is dense. Only a jump
+    // needs a second pass: later draws may fill in any of the gaps.
+    let mut used = Vec::new();
+    if sparse {
+        used.resize(mask_count, false);
+        for draw in draws {
+            if draw.operation() == op::BLIT && let Some(slot) = used.get_mut(draw.extra as usize) {
+                *slot = true;
+            }
+        }
+    }
     let (masks, unused) = source.masks.split_at(mask_count);
     if unused.iter().any(|p| u64::from(p.width) * u64::from(p.height) > p.pixels.len() as u64) {
         return Err("truncated Vulkan page".into());
@@ -155,8 +166,14 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     let pages = masks.chain(pictures);
     // Check the borrowed pages before reserving their combined storage.
     let mut end = data;
-    for (w, h, bytes, mask) in pages.clone() {
+    for (i, (w, h, bytes, mask)) in pages.clone().enumerate() {
         let pixels = u64::from(w) * u64::from(h);
+        if used.get(i) == Some(&false) {
+            if pixels > bytes.len() as u64 {
+                return Err("truncated Vulkan page".into());
+            }
+            continue;
+        }
         let len = if mask { pixels.div_ceil(4) } else { pixels };
         if len > (capacity - end) as u64 {
             return Err(TOO_LARGE.into());
@@ -183,6 +200,9 @@ pub(crate) fn pack(source: &Source<'_>, output: Output, limit: u32) -> Result<Fr
     words.extend_from_slice(records);
     words.resize(data, 0);
     for (i, (w, h, bytes, mask)) in pages.enumerate() {
+        if used.get(i) == Some(&false) {
+            continue; // Leave the directory entry zeroed without renumbering later pages.
+        }
         let pixels = w as usize * h as usize;
         let at = table + i * 3;
         let base = words.len() as u32;
@@ -813,28 +833,40 @@ mod tests {
         let gradient = DrawRecord::linear_gradient([0., 0., 1., 1.], 0, 1);
         let clip = DrawRecord::rounded_clip([0., 0., 1., 1.], [0.; 4], 0);
         let clipped = DrawRecord { op: op::BLIT | (1 << 8), ..blit(2) };
-        for (records, expected) in [
-            (&[rect, image][..], 0),
-            (&[begin, effect, DrawRecord::end(), gradient][..], 0),
-            (&[blit(u32::MAX)][..], 0),
-            (&[blit(0), rect, image][..], 1),
-            (&[clipped, blit(0), image, clip][..], 3),
-            (&[blit(3)][..], 4),
+        for (records, expected, pixels) in [
+            (&[rect, image][..], 0, &[][..]),
+            (&[begin, effect, DrawRecord::end(), gradient][..], 0, &[][..]),
+            (&[blit(u32::MAX)][..], 0, &[][..]),
+            (&[blit(0), rect, image][..], 1, &[1][..]),
+            (&[clipped, blit(0), image, clip][..], 3, &[1, 3][..]),
+            (&[blit(3), image, blit(3), blit(u32::MAX)][..], 4, &[4][..]),
+            (&[blit(2), blit(0), blit(1)][..], 3, &[1, 2, 3][..]),
         ] {
             let source = Source { records, masks: &masks, pictures: &pictures, marks: &[] };
             let table = 7 + records.len() * 16;
             let data = table + 3 * (expected + 1);
-            let limit = ((data + expected + 1 + 3 + 1) * 4) as u32;
+            let picture = data + pixels.len();
+            let limit = ((picture + 1 + 3 + 1) * 4) as u32;
             let words = pack(&source, output, limit).unwrap().words;
             assert_eq!(words[3] as usize, expected);
-            assert_eq!(&words[data..data + expected], &[1, 2, 3, 4][..expected]);
-            assert_eq!(words[table + expected * 3 + 2] as usize, data + expected);
-            assert_eq!(words[data + expected], 0x05060708);
+            assert_eq!(&words[data..picture], pixels);
+            for (page, slot) in words[table..data - 3].chunks_exact(3).enumerate() {
+                let value = page as u32 + 1;
+                if pixels.contains(&value) {
+                    assert_eq!(words[slot[2] as usize], value);
+                } else {
+                    assert_eq!(slot, &[0, 0, 0]);
+                }
+            }
+            assert_eq!(words[data - 1] as usize, picture);
+            assert_eq!(words[picture], 0x05060708);
             assert!(pack(&source, output, limit - 1).is_err());
         }
         let short = MaskPage { width: 2, ..masks[1] };
         let source = Source { records: &[blit(0)], masks: &[masks[0], short], pictures: &[], marks: &[] };
         assert_eq!(pack(&source, output, u32::MAX).err().as_deref(), Some("truncated Vulkan page"));
+        let gap = Source { records: &[blit(2)], masks: &[masks[0], short, masks[2]], ..source };
+        assert_eq!(pack(&gap, output, u32::MAX).err().as_deref(), Some("truncated Vulkan page"));
     }
 
     #[test]

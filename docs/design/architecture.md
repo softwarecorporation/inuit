@@ -1015,9 +1015,10 @@ order. That keeps clipping, border composition and integer blending in the
 [shader](../../crates/inuit-gpu/src/paint.comp) without a render pass or
 per-record synchronization. The cost grows with pixels times records. The
 input, pages and BGRX output must fit one host-visible, coherent storage
-buffer. Vulkan validates every mask but packs only through the highest valid
-mask page a draw references. Gaps keep their page numbers, and pictures
-follow the packed masks. The host atlas and Metal textures keep their usual
+buffer. Vulkan validates every mask but copies pixels only for referenced
+masks. Its directory ends the mask list at the highest valid reference and
+leaves gaps zeroed so page numbers stay stable. Pictures follow the mask
+entries. The host atlas and Metal textures keep their usual
 lifetimes. A shader-to-host barrier and a queue wait precede readback. This is
 a synchronous path for pictures, not a window swapchain.
 
