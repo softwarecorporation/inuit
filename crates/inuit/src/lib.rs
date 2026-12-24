@@ -1216,6 +1216,7 @@ impl<'f> BorrowedHost<'f> {
             atlas: &mut self.atlas,
             tried_emoji: &mut self.tried_emoji,
             owned: &mut self.owned,
+            held: screen.images,
             pictures: &mut self.pictures,
             next_picture: 0,
             scale,
@@ -1243,6 +1244,8 @@ impl<'f> BorrowedHost<'f> {
         }
         let mut update = None;
         let mut rebound: &[Memo] = &[];
+        // Resolve inline pictures and files together in Measurer::image_size.
+        let view = Screen { images: &[], ..screen };
         let layout = if let Some(cache) = cache {
             cache.prepare(&screen, width, height, reused, measurer.shaped);
             let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
@@ -1250,12 +1253,12 @@ impl<'f> BorrowedHost<'f> {
                 plain_cells: &old.plain_cells,
                 ..old.layout
             }).collect();
-            let layout = inuit_layout::layout_cached_borrowed(&screen, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous)?;
+            let layout = inuit_layout::layout_cached_borrowed(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous)?;
             if reused { rebound = &cache.memo; }
             update = Some((&cache.nodes, &cache.memo, &mut cache.starts, &mut cache.pending));
             layout
         } else {
-            inuit_layout::layout(&screen, width * scale, height * scale, &mut measurer, scratch)?
+            inuit_layout::layout(&view, width * scale, height * scale, &mut measurer, scratch)?
         };
         let input_stops = measurer.input_stops;
         let runs: Vec<_> = update.as_ref().map_or_else(Vec::new, |(nodes, memo, _, _)| {
@@ -1339,11 +1342,14 @@ fn picture_index(read: &[(String, inuit_image::Image)], next: &mut usize, name: 
     Some(index)
 }
 
+fn inline_picture(held: &[ScreenImage<'_>], name: &str) -> Option<(u32, u32, u32)> {
+    let (position, image) = held.iter().enumerate().find(|(_, image)| core::ptr::eq(image.name, name))?;
+    Some((position as u32, image.width, image.height))
+}
+
 impl ImageSource for Pictures<'_, '_> {
     fn image(&mut self, name: &str) -> Option<(u32, u32, u32)> {
-        if let Some((position, held)) = self.held.iter().enumerate().find(|(_, held)| held.name == name) {
-            return Some((position as u32, held.width, held.height));
-        }
+        if let Some(image) = inline_picture(self.held, name) { return Some(image); }
         let position = picture_index(self.read, &mut self.next, name)?;
         let read = &self.read[position].1;
         Some((self.held.len() as u32 + position as u32, read.width, read.height))
@@ -1447,6 +1453,7 @@ struct Measurer<'h, 'f> {
     atlas: &'h mut Atlas<'f>,
     tried_emoji: &'h mut bool,
     owned: &'h mut Vec<FontBytes>,
+    held: &'h [ScreenImage<'h>],
     pictures: &'h mut Vec<(String, inuit_image::Image)>,
     next_picture: usize,
     scale: f32,
@@ -1494,6 +1501,9 @@ impl TextMeasurer for Measurer<'_, '_> {
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
+        if let Some((_, width, height)) = inline_picture(self.held, name) {
+            return Some((width as f32, height as f32));
+        }
         let (width, height) = picture(self.pictures, &mut self.next_picture, self.folder, name, self.scale)?;
         Some((width as f32, height as f32))
     }

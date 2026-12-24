@@ -207,7 +207,9 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     }
     let paths = ScratchVec::with_capacity(scratch, 0).map_err(|e| no_room(e, report))?;
     let mut text = Text { face: &face, store: &mut store, paths };
-    let laid = layout_cached(&screen, req.width * req.scale, req.height * req.scale, &mut text, scratch, memo, prior)
+    let view = Screen { images: &[], ..screen };
+    let mut measure = WithPictures(&mut text, Held(screen.images));
+    let laid = layout_cached(&view, req.width * req.scale, req.height * req.scale, &mut measure, scratch, memo, prior)
         .map_err(|e| no_room(e, report))?;
     let out = record_buffer(&screen, &laid, scratch).map_err(|e| no_room(e, report))?;
     let starts = scratch.filled(count, 0usize).map_err(|e| no_room(e, report))?;

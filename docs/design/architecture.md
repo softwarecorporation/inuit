@@ -19,7 +19,11 @@ The host caches decoded images by name. A [change of folder](../../crates/inuit/
 or scale clears that cache before the next layout resolves relative names.
 For inline RGBA pictures, the host and guest use the resolved binding address
 for both layout and drawing. In a loop, `row.photo` can name `rows[0].photo`
-and `rows[1].photo` on successive turns.
+and `rows[1].photo` on successive turns. The node's `src` and its inline
+picture's `name` borrow the same slice. The host and guest resolve sizes
+through `image_size` using the same slice identity as drawing, so a file
+with the same spelling still resolves separately. Public layout continues
+to match caller-supplied pictures by name, even across independent copies.
 
 An idle `ScreenFrames::frame` can submit its previous records again when
 there is no input, pending update or layout callback. The host keeps the

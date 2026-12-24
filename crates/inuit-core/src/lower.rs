@@ -945,7 +945,12 @@ impl<'a> Lower<'a, '_> {
                     self.held(name, scope, at, scratch)?.unwrap_or(Json::Null)
                 };
                 if from.field("rgba").is_some() {
-                    let name = self.address(name.trim(), scope, scratch)?;
+                    // The node and picture share a slice, never a filename's bytes.
+                    // A scoped address is already in scratch. The original binding
+                    // may also be read as a filename if IR and context overlap.
+                    let binding = name.trim();
+                    let name = self.address(binding, scope, scratch)?;
+                    let name = if core::ptr::eq(name, binding) { scratch.put_str(name)? } else { name };
                     self.picture(name, from, scratch)?;
                     out.src = name;
                 } else if name.is_empty() {

@@ -21,6 +21,25 @@ fn laid(ir: &str, context: &str, width: f32, height: f32) -> Laid {
 }
 
 #[test]
+fn caller_supplied_images_match_by_value_even_when_one_node_shares_the_name() {
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"start","children":[
+        {"kind":"image","src":"photo"},{"kind":"image","src":"photo"}
+    ]}]}"#;
+    let mut bytes = [0; 32768];
+    let mut scratch = Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = Face::new(font, 0, 400).unwrap();
+    let copied = screen.nodes[2].src.to_owned();
+    for name in [copied.as_str(), screen.nodes[2].src] {
+        let images = [inuit_core::tree::Image { name, width: 2, height: 1, pixels: &[255; 8] }];
+        let view = Screen { images: &images, ..screen };
+        let laid = layout(&view, 100., 40., &mut SingleFace(&face), &mut scratch).unwrap();
+        assert_eq!([2, 3].map(|i| laid.nodes[i].rect.w), [2., 2.]);
+    }
+}
+
+#[test]
 fn uncapped_growth_preserves_proportions_at_extreme_scales() {
     for (first, second, room, widths) in [
         ("1", "2", 150., [50., 100.]),

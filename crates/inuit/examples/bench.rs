@@ -273,7 +273,7 @@ struct Held<'a>(&'a [inuit_core::tree::Image<'a>]);
 
 impl ImageSource for Held<'_> {
     fn image(&mut self, name: &str) -> Option<(u32, u32, u32)> {
-        let (position, found) = self.0.iter().enumerate().find(|(_, held)| held.name == name)?;
+        let (position, found) = self.0.iter().enumerate().find(|(_, held)| core::ptr::eq(held.name, name))?;
         Some((position as u32, found.width, found.height))
     }
 }

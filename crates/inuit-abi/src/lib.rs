@@ -47,7 +47,7 @@ use inuit_core::read_view_ir;
 use inuit_layout::layout;
 use inuit_scene::{build, record_buffer, DrawRecord, ImageSource};
 use inuit_soft::{paint_with_scratch, scratch_bytes, PageSource, Target};
-use inuit_text::{Face, FontError, MaskPage, RgbaPage, ScratchMasks, SingleFace};
+use inuit_text::{Face, FontError, MaskPage, RgbaPage, ScratchMasks, SingleFace, TextLayout, TextMeasurer};
 
 mod cache;
 pub use cache::{inuit_render_cached, RenderCache};
@@ -628,7 +628,9 @@ fn place<'a, T>(request: &RenderRequest, report: &mut RenderReport, scratch: &mu
         Ok(face) => face,
         Err(FontError::BadFont) => return Err(BAD_FONT),
     };
-    let laid = layout(screen, width, height, &mut SingleFace(&face), scratch)
+    let view = inuit_core::Screen { images: &[], ..*screen };
+    let mut measure = WithPictures(&mut SingleFace(&face), Held(screen.images));
+    let laid = layout(&view, width, height, &mut measure, scratch)
         .map_err(|full| no_room(full, report))?;
     report.warnings = (screen.warnings.len() + laid.warnings.len()) as u32;
     with(scratch, screen, &laid, &face, report)
@@ -857,9 +859,35 @@ fn pages<'a>(images: &'a [inuit_core::tree::Image<'a>], scratch: &mut Scratch<'a
 /// Names the pictures the context holds by their position.
 struct Held<'a>(&'a [inuit_core::tree::Image<'a>]);
 
+// Use the same source as drawing, bypassing public layout's lookup by value.
+struct WithPictures<'a, T>(&'a mut T, Held<'a>);
+
+impl<T: TextMeasurer> TextMeasurer for WithPictures<'_, T> {
+    fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
+        let (_, width, height) = self.1.image(name)?;
+        Some((width as f32, height as f32))
+    }
+
+    fn plain_face(&self) -> Option<&Face<'_>> { self.0.plain_face() }
+
+    fn input_pen(&self, node: u32, byte: usize) -> Option<f32> { self.0.input_pen(node, byte) }
+
+    fn measure_inline<'a>(&mut self, node: &inuit_core::Node<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        self.0.measure_inline(node, room, scratch)
+    }
+
+    fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        self.0.measure_styled(text, style, room, scratch)
+    }
+
+    fn measure<'a>(&mut self, text: &str, px: f32, weight: u16, family: inuit_core::tree::Family, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        self.0.measure(text, px, weight, family, room, scratch)
+    }
+}
+
 impl ImageSource for Held<'_> {
     fn image(&mut self, name: &str) -> Option<(u32, u32, u32)> {
-        let (position, found) = self.0.iter().enumerate().find(|(_, held)| held.name == name)?;
+        let (position, found) = self.0.iter().enumerate().find(|(_, held)| core::ptr::eq(held.name, name))?;
         Some((position as u32, found.width, found.height))
     }
 }

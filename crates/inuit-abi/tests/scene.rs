@@ -253,6 +253,48 @@ fn inline_pictures_follow_their_rows_on_host_and_cached_guest() {
 }
 
 #[test]
+fn inline_bindings_and_files_can_share_a_name() {
+    // The context also reads a filename from the first node's srcBind.
+    // Give both readers the same buffer to exercise that exact alias.
+    let doc = br#"{"version":7,"sixteen":{"png":{"width":1,"height":1,"rgba":[255,0,0,255]}},
+        "root":[{"kind":"stack","axis":"row","alignItems":"start","children":[
+            {"kind":"image","srcBind":"sixteen.png","style":{"width":16,"height":16}},
+            {"kind":"image","srcBind":"root[0].children[0].srcBind"},
+            {"kind":"image","srcBind":"sixteen.png"},
+            {"kind":"image","src":"sixteen.png","style":{"width":16,"height":16}}
+        ]}]}"#;
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    host.set_folder(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/pictures"));
+    let frame = host.frame(doc, doc, 160., 140., 1.).unwrap();
+    assert_eq!(frame.screen.images.len(), 2);
+    assert!(frame.screen.images.iter().all(|image| image.name == "sixteen.png"));
+    assert!(frame.screen.nodes[2..].iter().all(|node| node.src == "sixteen.png"));
+    assert_eq!(frame.images.len(), 3);
+    assert_eq!([2, 3, 4, 5].map(|i| frame.layout.nodes[i].rect.w), [16., 96., 1., 16.]);
+    let pages: Vec<_> = frame.records.iter().filter(|r| r.operation() == inuit_scene::op::IMAGE)
+        .map(|r| r.extra).collect();
+    assert_eq!(pages, [0, 2, 1, 2]);
+    let mut f = Fixture::new(512 * 1024);
+    let data = doc.to_vec();
+    let req = RenderRequest { view_ir: doc.as_ptr(), view_ir_len: doc.len() as u32,
+        context: data.as_ptr(), context_len: data.len() as u32, ..f.request() };
+    // SAFETY: the documents and fixture buffers are disjoint and live through the call.
+    assert_eq!(unsafe { inuit_render(&req, &mut RenderReport::default()) }, OK);
+    let red = [0, 0, 255, 255];
+    // The unavailable file takes no space, leaving the 1px alias at x=16.
+    let sample = |pixels: &[u8]| [8, 16, 17, 24].map(|x| pixel(pixels, x, 0));
+    let expected = [red, red, [255; 4], [255; 4]];
+    assert_eq!(sample(&f.pixels), expected);
+    f.pixels.fill(0);
+    let req = RenderRequest { pixels: f.pixels.as_mut_ptr(), ..req };
+    let mut bytes = vec![0; FONT.len() + 128 * 1024];
+    let mut cache = inuit_abi::RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, ..Default::default() };
+    // SAFETY: the fixture and the separate cache storage outlive the call.
+    assert_eq!(unsafe { inuit_abi::inuit_render_cached(&req, &mut RenderReport::default(), &mut cache) }, OK);
+    assert_eq!(sample(&f.pixels), expected);
+}
+
+#[test]
 fn a_bound_path_exports_a_mask_and_replays_with_its_parent_clip() {
     let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"column","alignItems":"start",
         "style":{"width":8,"height":12,"overflowHidden":true},"children":[
