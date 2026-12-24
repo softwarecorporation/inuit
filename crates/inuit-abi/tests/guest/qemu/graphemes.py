@@ -7,7 +7,8 @@ import tempfile
 
 here = Path(__file__).resolve().parent
 release = Path(sys.argv[1]).resolve() / "x86_64-unknown-none/release"
-font = Path(sys.argv[2]) if len(sys.argv) == 3 else None
+font = Path(sys.argv[2]) if len(sys.argv) >= 3 else None
+probe = "stack.c" if sys.argv[3:] == ["--stack"] else "selection.c" if font else "graphemes.c"
 lld = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], text=True).strip()).parent / "bin/rust-lld"
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -15,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(args, cwd=tmp, check=True, env={k: v for k, v in os.environ.items() if k != "SDKROOT"})
 
     build("clang", "--target=x86_64-unknown-none", "-ffreestanding", "-fno-stack-protector", "-O2",
-          "-c", here / ("selection.c" if font else "graphemes.c"), "-o", "probe.o")
+          "-c", here / probe, "-o", "probe.o")
     # Cargo can place each dependency in its own build directory instead of deps/.
     paths = {release / "deps", *(lib.parent for lib in release.glob("build/*/*/out/*.rlib"))}
     build("rustc", "--edition=2024", "--target=x86_64-unknown-none", "--crate-type=staticlib", "-Cpanic=abort",
@@ -44,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # isa-debug-exit returns (status << 1) | 1. Require the guest marker too.
     if font:
         if result.returncode != 1 or not result.stdout.endswith(b"OK"):
-            raise SystemExit(f"QEMU selection status {result.returncode}, received {len(result.stdout)} bytes")
+            raise SystemExit(f"QEMU {probe} status {result.returncode}, received {len(result.stdout)} bytes")
         sys.stdout.buffer.write(result.stdout[:-2])
         sys.exit(0)
     if result.returncode != 1 or result.stdout != b"OK":

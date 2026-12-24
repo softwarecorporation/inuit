@@ -41,7 +41,7 @@ long_mode:
     out 0xf4, eax
     hlt
 
-; Identity map 512 MiB with 2 MiB pages.
+; Leave the 2 MiB below the render stack at 256 MiB unmapped.
 align 4096, db 0
 pml4: dq pdpt + 3
 align 4096, db 0
@@ -50,7 +50,11 @@ align 4096, db 0
 pd:
 %assign page 0
 %rep 256
+%if page = 127
+    dq 0
+%else
     dq (page << 21) + 0x83
+%endif
 %assign page page + 1
 %endrep
 

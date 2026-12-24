@@ -583,22 +583,26 @@ companion screen, the keycap, the fixture under `examples/scene` and a screen
 nested 22 levels deep was 20,480 bytes, and 16,384 bytes overflowed. The
 reader refuses a document nested deeper than 48 levels, and the lowering calls
 itself for the children of a node, so a screen nested more deeply needs more
-stack, and no more than that limit allows. The face of a font alone takes
-6,784 bytes of that.
+stack. A plain font face with its 512 cached pairs took 6,824 bytes in the
+Linux x86_64 release build.
 
 Lend the freestanding x86_64 renderer 64 KiB of stack. It does floating point
 in software. In a QEMU release build with rustc 1.100.1 and Inauguration
 0.9.322, drawing a picture inside 22 clipped columns on a 128 × 24 screen
-touched 46,488 bytes for `inuit_render`, 47,320 for a cold `inuit_render_cached`
-and 15,552 for a matching warm call. Placement borrows each node's style and
-shares a frame with stack and wrapping-row layout. Text layout uses a separate
-frame only at a text or input leaf. With `Test` as the text leaf, the cold
-call touched 58,752 bytes. A cold call with 22 nested one-column grids touched
-58,608 bytes with a fraction track and 58,752 with an auto track, leaving
-6,784 bytes of headroom in the latter case. At the same depth, placing an
-acute and a circumflex on `x` in Geist without a GPOS table touched 60,600
-bytes cold and 15,552 warm. Without sharing the placement frame, the cold
-call needed 67,000 bytes and exceeded the 64 KiB stack.
+touched 39,864 bytes for `inuit_render`, 43,072 for a cold `inuit_render_cached`
+and 15,552 for a matching warm call. Placement borrows each node's style,
+shares a frame with stack and wrapping-row layout and keeps only the pending
+grid pass flags and span iterator while measuring children. A cold call with
+22 nested one-column grids touched 51,384 bytes with a fraction track and
+51,528 with an auto track. At the same depth, placing an acute and a
+circumflex on `x` in Geist without a GPOS table touched 53,720 bytes cold.
+
+Variable text reuses parsed font tables when it changes axes. Parsing again
+at the leaf of 22 alternating grids and stacks needed 71,824 bytes even with
+the smaller placement frames. Reusing the tables brought that cold call to
+58,864 bytes without GPOS and 57,432 with it. The larger of the two left
+6,672 bytes free. Two links with negative tracking under 21 parents touched
+57,888 bytes without GPOS. Adding another parent exceeded the JSON depth limit.
 These are observed writes with the input, working memory and cache outside
 the stack, not upper bounds for other screens or builds.
 

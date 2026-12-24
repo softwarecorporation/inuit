@@ -1819,8 +1819,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         clip: Option<Rect>,
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
-        let style = node.style;
-        let padding = inset(&style);
+        let style = &node.style;
+        let padding = inset(style);
         // Keep the width without gaps for justification. The running width
         // includes gaps so fractional line breaks retain their rounding order.
         let mut lines = ScratchVec::<(usize, usize, f32, f32)>::new(scratch)?;
@@ -1848,7 +1848,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + gap_y * gaps_through(lines.len());
         let width = fixed.0.unwrap_or_else(|| sized_through(style.width, None, Some(room), widest.max(used)) + padding.horizontal());
         let height = fixed.1.unwrap_or_else(|| sized_through(style.height, None, inner_cross, content) + padding.vertical());
-        let rect = final_box(&style, x, y, width, height);
+        let rect = final_box(style, x, y, width, height);
         // A measurement asks for the size of the row only. Its children were
         // each measured at their final size before, so placing them here would
         // lay them out again at a position that is thrown away.
@@ -2149,22 +2149,22 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 // shrink factor. Padding and gaps cannot give up space.
                 for (item, slot) in plan.iter().zip(sizes.iter_mut()) {
                     let Some(child) = self.node(item.index) else { continue };
-                    let s = child.style;
+                    let s = &child.style;
                     let basis = if row { s.width } else { s.height };
                     if s.flex_shrink == 0.0 || item.main == 0.0 || basis == Size::Fit {
                         continue;
                     }
                     let mut min = if row {
-                        s.min_width.max(inset(&s).horizontal())
+                        s.min_width.max(inset(s).horizontal())
                     } else {
-                        s.min_height.max(inset(&s).vertical())
+                        s.min_height.max(inset(s).vertical())
                     };
                     if child.kind == Kind::Text && !s.clip {
                         if row && s.line_clamp == 0 {
                             if fixed_through(s.width).is_some() {
                                 self.measure(item.index, Constraint::Fixed(item.main), Constraint::Content, scratch)?;
                             }
-                            min = min.max(self.longest_word(item.index) + inset(&s).horizontal());
+                            min = min.max(self.longest_word(item.index) + inset(s).horizontal());
                         } else if !row {
                             min = min.max(self.measure(item.index, item.cross, Constraint::Content, scratch)?.1);
                         }

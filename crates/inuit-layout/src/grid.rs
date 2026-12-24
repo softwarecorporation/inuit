@@ -440,14 +440,24 @@ impl<'a> Tracks<'a> {
             inuit_inaug::grid_cells::sort_spans(areas, order, rows);
             order
         } else { &[] };
-        let unsorted = (first.is_some() && order.is_empty()).then_some(if auto {
-            Pass::Auto { indices: &[], defer_fractions }
-        } else { Pass::Spans });
-        let groups = order.chunk_by(move |&a, &b| length(a) == length(b))
-            .map(move |indices| Pass::Auto { indices, defer_fractions });
-        let single = Pass::Single { prepare_auto: auto && first.is_some() };
-        Ok(core::iter::once(single).chain(unsorted).chain(groups)
-            .chain((first.is_some() && defer_fractions).then_some(Pass::WithFractions)))
+        // This iterator stays live while measuring nested grids. Keep flags
+        // instead of storing several pending Pass values in every guest frame.
+        let mut single = true;
+        let prepare_auto = auto && first.is_some();
+        let mut unsorted = first.is_some() && order.is_empty();
+        let mut fractions = first.is_some() && defer_fractions;
+        let mut groups = order.chunk_by(move |&a, &b| length(a) == length(b));
+        Ok(core::iter::from_fn(move || {
+            if core::mem::take(&mut single) {
+                Some(Pass::Single { prepare_auto })
+            } else if core::mem::take(&mut unsorted) {
+                Some(if auto { Pass::Auto { indices: &[], defer_fractions } } else { Pass::Spans })
+            } else if let Some(indices) = groups.next() {
+                Some(Pass::Auto { indices, defer_fractions })
+            } else {
+                core::mem::take(&mut fractions).then_some(Pass::WithFractions)
+            }
+        }))
     }
 
     fn accepts(&self, pass: Pass, lines: Lines) -> bool {
@@ -614,15 +624,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         clip: Option<Rect>,
         scratch: &mut Scratch<'a>,
     ) -> Result<(f32, f32), Full> {
-        let mut style = node.style;
-        let pad = inset(&style);
+        let style = &node.style;
+        let pad = inset(style);
         // A conflicting minimum wins for both the outer box and its inner tracks.
         if style.min_width > style.max_width {
-            style.max_width = style.min_width;
             fixed.0 = Some((style.min_width - pad.horizontal()).max(0.));
         }
         if style.min_height > style.max_height {
-            style.max_height = style.min_height;
             fixed.1 = Some((style.min_height - pad.vertical()).max(0.));
         }
         // Nested grids need separate tables while these are live. Return them only
@@ -680,10 +688,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             }
         }
         let h = rows.resolve(fixed.1, limit.1, style.min_height - pad.vertical(), false);
-        let rect = final_box(&style, x, y,
+        let mut rect = final_box(style, x, y,
             sized(style.width, fixed.0, limit.0, w) + pad.horizontal(),
             sized(style.height, fixed.1, limit.1, h) + pad.vertical(),
         );
+        // Enforce conflicting minima without copying Style to change its maxima.
+        rect.w = rect.w.max(style.min_width);
+        rect.h = rect.h.max(style.min_height);
         let size = (rect.w, rect.h);
         if self.measuring {
             self.grid_tables = tables;

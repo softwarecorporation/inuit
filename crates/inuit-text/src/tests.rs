@@ -269,6 +269,9 @@ fn width_and_weight_select_the_same_instance_for_measurement_and_masks() {
     let glyph = face.glyph('M');
     assert!(narrow.advance(glyph) < bold.advance(glyph));
     assert!(narrow.varied(700, axes).is_none());
+    let restored = narrow.varied(700, FontAxes::default()).unwrap();
+    assert_eq!(restored.advance(glyph), bold.advance(glyph));
+    assert!(narrow.advance(glyph) < restored.advance(glyph));
     let mut buffer = vec![0; 256 * 1024];
     let mut scratch = Scratch::new(&mut buffer);
     let style = Style { axes, font_size: 48., font_weight: 700, ..Style::plain_text(1.) };

@@ -360,22 +360,26 @@ impl<'a> Face<'a> {
 
     /// Sets supported design axes before reading metrics, outlines or shaping data.
     pub fn with_axes(data: &'a [u8], index: u32, weight: u16, axes: FontAxes) -> Result<Self, FontError> {
-        let mut face = ttf_parser::Face::parse(data, index).map_err(|_| FontError::BadFont)?;
+        let face = ttf_parser::Face::parse(data, index).map_err(|_| FontError::BadFont)?;
+        Self::instance(face, index, weight, FontAxes::default(), axes).ok_or(FontError::BadFont)
+    }
+
+    fn instance(mut face: ttf_parser::Face<'a>, index: u32, weight: u16, old: FontAxes, axes: FontAxes) -> Option<Self> {
         if face.is_variable() {
             let _ = face.set_variation(WEIGHT, f32::from(weight));
-            Self::set_axes(&mut face, FontAxes::default(), axes);
+            Self::set_axes(&mut face, old, axes);
         }
         let per_unit = 1.0 / f32::from(face.units_per_em().max(1));
         let ascent = f32::from(face.ascender()) * per_unit;
         let descent = f32::from(face.descender()) * per_unit;
         let line_gap = f32::from(face.line_gap()) * per_unit;
         let kerning = Kerning::new(&face);
-        Ok(Self {
+        Some(Self {
             index,
             weight,
             axes,
             #[cfg(feature = "shaping")]
-            font: shaping::Font::new(data, index, face.variation_coordinates())?,
+            font: shaping::Font::new(face.raw_face().data, index, face.variation_coordinates()).ok()?,
             face,
             per_unit,
             ascent,
@@ -389,7 +393,8 @@ impl<'a> Face<'a> {
     /// A different instance of this face, or `None` when the caller can use this one.
     pub fn varied(&self, weight: u16, axes: FontAxes) -> Option<Self> {
         if !self.is_variable() || (weight == self.weight && axes == self.axes) { return None; }
-        Self::with_axes(self.face.raw_face().data, self.index, weight, axes).ok()
+        // Reuse parsed tables: parsing again at a deep text leaf can exhaust the guest stack.
+        Self::instance(self.face.clone(), self.index, weight, self.axes, axes)
     }
 
     /// Lay out a single style with signed device pixels between clusters.
