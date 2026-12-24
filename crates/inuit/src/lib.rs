@@ -871,12 +871,13 @@ struct Retained {
     nodes: Vec<Saved>,
     // Unchanged runs can still be borrowed by the returned frame. Install
     // replacements only once that frame has been released.
-    pending: Vec<(usize, Saved)>,
+    pending: Vec<Saved>,
     memo: Vec<Memo>,
     starts: Vec<usize>,
 }
 
 struct Saved {
+    index: u32,
     input: inuit_core::Node<'static>,
     uses_layout_classes: bool,
     inline: Vec<inuit_core::tree::Inline<'static>>,
@@ -906,11 +907,12 @@ impl Retained {
         // A cold frame replaces every node. Do not retain a second tree's
         // worth of staging space for subsequent single-row changes.
         if self.nodes.is_empty() && !self.pending.is_empty() {
-            self.nodes = std::mem::take(&mut self.pending).into_iter().map(|(_, saved)| saved).collect();
+            self.nodes = std::mem::take(&mut self.pending);
             return;
         }
-        for (i, saved) in self.pending.drain(..) {
-            self.nodes[i] = saved;
+        for saved in self.pending.drain(..) {
+            let index = saved.index as usize;
+            self.nodes[index] = saved;
         }
     }
 
@@ -924,8 +926,15 @@ impl Retained {
                 }
             }
             self.viewport = viewport;
-            self.nodes.clear();
-            self.pending.reserve_exact(count);
+            // A resize invalidates every placement. No frame can borrow these
+            // nodes now, so stage the new tree in the old tree's storage.
+            if self.nodes.len() == count {
+                self.pending = std::mem::take(&mut self.nodes);
+                self.pending.clear();
+            } else {
+                self.nodes = Vec::new();
+                self.pending = Vec::with_capacity(count);
+            }
             self.memo.clear();
             self.memo.resize_with(count, Memo::default);
             self.starts.resize(count, 0);
@@ -961,11 +970,19 @@ impl Retained {
         }
     }
 
-    fn save(pending: &mut Vec<(usize, Saved)>, memo: &[Memo], starts: &[usize], screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord]) {
+    fn save(pending: &mut Vec<Saved>, memo: &[Memo], starts: &[usize], screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord]) {
         for (i, (&node, &laid)) in screen.nodes.iter().zip(layout.nodes).enumerate() {
             if memo[i].reused() { continue; }
+            // Count only on growth. Keep room for larger edits, but a scroll
+            // can never need more replacements than there are nodes.
+            if pending.len() == pending.capacity() {
+                let needed = pending.len() + memo[i..].iter().filter(|m| !m.reused()).count();
+                let capacity = needed.next_power_of_two().min(memo.len());
+                pending.reserve_exact(capacity - pending.len());
+            }
             let end = starts.get(i + 1).copied().unwrap_or(records.len());
             let saved = Saved {
+                index: i as u32,
                 input: inputs(node),
                 uses_layout_classes: inuit_layout::uses_layout_classes(&node, screen.scale),
                 text: node.text.to_owned(),
@@ -976,7 +993,7 @@ impl Retained {
                 glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
                 records: layout.paint_indices.is_empty().then(|| records[starts[i]..end].to_vec()),
             };
-            pending.push((i, saved));
+            pending.push(saved);
         }
     }
 }
@@ -2592,6 +2609,19 @@ mod live {
                 let (_, hit) = compare_edit(&mut live, &mut full, &[], (width, 844., 2.));
                 assert_eq!(hit, direct && inuit_inaug::binding().is_some(), "{row} {key}");
             }
+            // Queue two full edits, resize, then change one row in the rebuilt tree.
+            for label in ["Queued", "A longer label that wraps onto a second line"] {
+                for row in context["items"].as_array_mut().unwrap() { row["label"] = label.into(); }
+                context["inuit"] = json!({"scroll":{"screen/#0":105.25}});
+                let bytes = serde_json::to_vec(&context).unwrap();
+                for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
+            }
+            compare(&mut live, &mut full, &[], (360., 844., 2.));
+            compare(&mut live, &mut full, &[], (390., 844., 2.));
+            context["items"][3]["label"] = "Short".into();
+            let bytes = serde_json::to_vec(&context).unwrap();
+            for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
+            compare(&mut live, &mut full, &[], (390., 844., 2.));
         }
 
         #[test]

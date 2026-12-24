@@ -43,6 +43,9 @@ An idle `ScreenFrames::frame` can submit its previous records again when
 there is no input, pending update or layout callback. The host keeps the
 accessibility controls. An edit still binds the document and visits its
 nodes. Unchanged branches lend their glyphs and cells until the frame ends.
+The host stages changed nodes until those borrows end. Staging grows up to
+the node count. A cold frame hands its buffer to the retained tree, and a
+resize with the same node count reuses that buffer for the new placements.
 When scrolling moves a clipped stack, layout replays its local offsets and
 updates its descendants' rectangles, clips and warnings in order. It does
 not estimate row heights or drop offscreen controls. The scene saves runs
