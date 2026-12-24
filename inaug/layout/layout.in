@@ -278,6 +278,20 @@ fn inuit-layout-hebrew-class(ch: Int) -> Int {
   return (classes >> ((ch & 7) * 8)) & 255;
 }
 
+// Without anchors, centre the mark on the advance and leave 1/16 em
+// between it and the previous ink. All rounding is in signed font units.
+fn inuit-layout-free-mark(advance: Int, left: Int, right: Int, edge: Int, near: Int, em: Int, above: Int, out: Int) -> Int {
+  out[0] = (advance - (right - left)) / 2 - left;
+  let gap = em / 16;
+  let y = edge - gap - near;
+  if above == 1 {
+    y = edge + gap - near;
+    if y < 0 { y = y - y / 2; }
+  } else if y > 0 { y = 0; }
+  out[1] = y;
+  return 1;
+}
+
 // Attach the mark to a letter or another mark. Font y points up, screen y down.
 fn inuit-layout-mark-origin(x: Int, baseline: Int, parent-x: Int, parent-y: Int, mark-x: Int, mark-y: Int, scale: Int, out: Int) -> Int {
   let px = f32_from_bits(scale);

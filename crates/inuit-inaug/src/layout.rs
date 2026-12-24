@@ -145,6 +145,8 @@ unsafe extern "C" {
     fn number_run(text: *const u8, len: usize, at: usize) -> isize;
     #[link_name = "inuit-layout-ink-count"]
     fn printable_ink(text: *const u8, len: usize) -> isize;
+    #[link_name = "inuit-layout-free-mark"]
+    fn free_mark(advance: i64, left: i64, right: i64, edge: i64, near: i64, em: i64, above: i64, out: *mut i64) -> i64;
     #[link_name = "inuit-layout-mark-origin"]
     fn mark_origin(x: usize, baseline: usize, parent_x: usize, parent_y: usize, mark_x: usize, mark_y: usize, scale: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-font-axis"]
@@ -467,6 +469,25 @@ pub fn hebrew_class_of(ch: char) -> u8 {
         '\u{59a}' | '\u{5ad}' => 222, '\u{5ae}' => 228,
         _ => 230,
     }
+}
+
+/// Offset an unanchored accent from its base in signed font units.
+pub fn free_mark_of(advance: u16, horizontal: (i16, i16), edge: i32, near: i16, em: u16, above: bool) -> (i32, i32) {
+    let (left, right) = horizontal;
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        let mut out = [0; 2];
+        // SAFETY: the binding writes only the two lent offsets.
+        unsafe { free_mark(advance.into(), left.into(), right.into(), edge.into(), near.into(), em.into(), above.into(), out.as_mut_ptr()) };
+        return (out[0] as i32, out[1] as i32);
+    }
+    let x = (i32::from(advance) - (i32::from(right) - i32::from(left))) / 2 - i32::from(left);
+    let gap = i32::from(em) / 16;
+    let y = if above {
+        let shift = edge + gap - i32::from(near);
+        shift - shift.min(0) / 2
+    } else { (edge - gap - i32::from(near)).min(0) };
+    (x, y)
 }
 
 /// Attach two font-unit anchors at the parent's device-pixel origin.

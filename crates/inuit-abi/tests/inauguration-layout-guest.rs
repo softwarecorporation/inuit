@@ -256,6 +256,21 @@ fn cases() -> Vec<u8> {
             count += 1;
         }
     }
+    // Odd negative halves truncate towards zero. Below marks never move up.
+    for (advance, left, right, x) in [(501, -120, 80, 270), (10, -3, 12, 1), (0, -32768, 32767, 1)] {
+        for (edge, near, em, above, y) in [
+            (520, 470, 1000, true, 112), (500, 569, 1000, true, -4),
+            (-170, -50, 2048, false, -248), (-100, -300, 2048, false, 0),
+            (71000, -32768, 16384, true, 104792),
+        ] {
+            assert_eq!(inuit_inaug::free_mark_of(advance, (left, right), edge, near, em, above), (x, y));
+            for word in [27_i64, 7, advance.into(), left.into(), right.into(), edge.into(), near.into(),
+                         em.into(), above.into(), 2, x.into(), y.into()] {
+                bytes.extend(word.to_le_bytes());
+            }
+            count += 1;
+        }
+    }
     for (x, baseline, parent_x, parent_y, mark_x, mark_y) in [
         (12.25_f32, 47.5_f32, 7.75_f32, -9.5_f32, -3.25_f32, 14.75_f32),
         (-31.875, 5.0625, -18.25, 29.5, 4.75, -6.125),

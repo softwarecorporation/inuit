@@ -495,18 +495,14 @@ impl<'a> Face<'a> {
             let _ = reader.set_variation(WEIGHT, f32::from(s.font_weight));
             Self::set_axes(&mut reader, self.axes, s.axes);
         }
-        let advance = i32::from(reader.glyph_hor_advance(GlyphId(base.glyph))?);
+        let advance = reader.glyph_hor_advance(GlyphId(base.glyph))?;
         let bounds = reader.glyph_bounding_box(GlyphId(mark.glyph))?;
-        let x = (advance - (i32::from(bounds.x_max) - i32::from(bounds.x_min))) / 2 - i32::from(bounds.x_min);
         let edge = if let Some((_, edge)) = stack.filter(|&(up, _)| up == above) { edge } else {
             let b = reader.glyph_bounding_box(GlyphId(base.glyph))?;
             i32::from(if above { b.y_max } else { b.y_min })
         };
-        let gap = i32::from(reader.units_per_em()) / 16;
-        let y = if above {
-            let shift = edge + gap - i32::from(bounds.y_min);
-            shift - shift.min(0) / 2
-        } else { (edge - gap - i32::from(bounds.y_max)).min(0) };
+        let near = if above { bounds.y_min } else { bounds.y_max };
+        let (x, y) = inuit_inaug::free_mark_of(advance, (bounds.x_min, bounds.x_max), edge, near, reader.units_per_em(), above);
         mark.x = base.x + x as f32 * self.per_unit * px;
         mark.baseline = base.baseline - y as f32 * self.per_unit * px;
         Some((above, y + i32::from(if above { bounds.y_max } else { bounds.y_min })))

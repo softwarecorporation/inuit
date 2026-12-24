@@ -1624,8 +1624,10 @@ with sorted keys and a new `id` for each change.
   width, slant, optical size and italic coordinates to advances, pair kerning
   and outlines. Explicit pairs and class pairs read their GPOS deltas from
   the GDEF variation store. Without a readable ten-byte GPOS header, the
-  guest centres ordinary above and below accents on the base advance and
-  stacks successive accents on the same side in font units. A missing
+  font reader supplies the advance and ink bounds to Inauguration's
+  `inuit-layout-free-mark`. It centres ordinary above and below accents on
+  the advance and stacks successive accents on the same side in signed
+  font units before the guest converts them to pixels. A missing
   lookup inside a readable table does not trigger this fallback.
   Overriding one or more coordinates
   costs four scratch bytes per source scalar for the unkerned advance at
