@@ -1,5 +1,39 @@
 # Benchmarks of Inuit against GPUI and Rune
 
+## Daily comparison, 2026-12-24
+
+On the [320-row trace](#repeat-the-320-row-trace), Inuit submitted a changed
+frame in **322 µs**, compared with 395 µs for Rune and 2,599 µs for GPUI.
+Inuit used 1.6 MiB less peak memory than Rune. Their first submission,
+edit p95 and GPU ranges overlapped. Submission excludes drawable wait and
+does not measure time to display.
+
+| Median [range] of five runs | Inuit `ac7dc8c1` | Rune `2e1b499` | GPUI 0.2.2 |
+|---|---:|---:|---:|
+| First submission, ms | 19.9 [18.1–20.4] | 20.1 [17.7–237.9] | 57.3 [51.3–65.7] |
+| Unchanged submission, µs | 59 [56–63] | 283 [273–308] | 2,571 [2,459–2,745] |
+| Edited submission, µs | 322 [310–358] | 395 [378–437] | 2,599 [2,570–2,762] |
+| Edited submission p95, µs | 408 [376–609] | 469 [414–679] | 2,797 [2,667–2,941] |
+| Edited process CPU, µs | 322 [310–358] | 395 [378–438] | 2,635 [2,609–2,824] |
+| Edited GPU, µs | 109 [56–257] | 433 [124–433] | 317 [317–317] |
+| Peak RSS, MiB | 31.5 [31.5–31.5] | 44.4 [44.3–44.8] | 62.5 [62.4–62.6] |
+| Peak footprint, MiB | 102.3 [102.2–102.3] | 103.9 [103.8–104.3] | 123.1 [123.0–123.3] |
+
+The M5 Pro ran all three programs in rotating order at load averages of
+7.2–7.8. All 4,215 frames passed the size, sequence, draw count and GPU
+checks. Inuit's edit changed 102 pixels and reverting restored the original
+PNG exactly. GPUI presents in a window; the others render offscreen.
+Text weights still differ. Inuit's edit median rose from 283 µs in the
+earlier comparison, and Rune's rose from 335 µs. These separate runs do
+not isolate a code regression.
+
+The separate [stage history](history.json) tracks the [companion](companion.svg),
+[panel](panel.svg) and [keycap](keycap.svg). Their charts show the shortest
+sample, not the medians above. Run the release `bench` example with
+`--write docs/benchmarks --revision "$(git rev-parse --short HEAD)"` to refresh them.
+
+## Companion comparison, 2026-12-22
+
 **One screen, three renderers, one Mac under load.** Machine load: load average
 between 47 and 51 on 15 processors while the runs of the first table were made,
 and between 65 and 174 while the runs of the second were made. The screen is
@@ -540,7 +574,7 @@ include `set_data` and `ScreenFrames::frame`, alternating the longer label on
 odd frames and the original on even frames. The program rejects failed commands,
 missing frames and edits that do not add exactly one record.
 
-### The current renderer submitted edits in 283 µs
+### Revision `20dae05` submitted edits in 283 µs
 
 Five release rounds on the M5 Pro rotated Inuit, Rune and GPUI, starting one
 position later each round. Load averages ranged from 8.3 to 10.3. All 4,215

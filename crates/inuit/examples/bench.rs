@@ -421,7 +421,9 @@ fn shade(which: usize) -> &'static str {
 
 /// A time in microseconds, with a unit a reader can compare.
 fn micros(value: f64) -> String {
-    if value >= 1000.0 { format!("{:.2} ms", value / 1000.0) } else { format!("{value:.0} µs") }
+    if value < 1.0 { format!("{:.0} ns", value * 1000.0) }
+    else if value >= 1000.0 { format!("{:.2} ms", value / 1000.0) }
+    else { format!("{value:.0} µs") }
 }
 
 /// Keeps text a reader wrote out of the markup of a chart.
