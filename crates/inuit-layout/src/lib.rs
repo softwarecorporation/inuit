@@ -164,6 +164,12 @@ fn triple_at<'a>(face: &'a inuit_text::Face<'_>, node: &'a Node<'_>) -> impl FnM
     }
 }
 
+// Both replay paths check composition first. Keep a single stop at the base
+// and let the next source offset include the accent in its byte range.
+fn replay_chars(text: &str) -> impl Iterator<Item = (usize, char)> + Clone + '_ {
+    text.char_indices().filter(|&(_, c)| !matches!(c, '\u{300}'..='\u{36f}'))
+}
+
 // Keep source order for colours, but give each directional piece of a link
 // its own visual interval. Spaces between unlike runs follow the paragraph.
 fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, room: f32, ascii_ink: Option<usize>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
@@ -250,8 +256,7 @@ fn mixed_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // trailing spaces on a line which reached the limit without truncation.
     let last_ink = if laid.lines == node.style.line_clamp { node.text.trim_end_matches([' ', '\t']).len() } else { 0 };
     let blank_clamp = ascii_ink == Some(0) && glyphs.is_empty() && laid.lines == node.style.line_clamp;
-    // Composed accents belong to the preceding glyph, even across a link split.
-    let mut chars = node.text.char_indices().filter(|&(_, c)| !matches!(c, '\u{300}'..='\u{36f}')).peekable();
+    let mut chars = replay_chars(node.text).peekable();
     let (mut span, mut index, mut left) = (0, 0, 0.);
     let mut triple = triple_at(face, node);
     let mut levels = rtl::Levels::new(node.text, rtl);
@@ -492,10 +497,10 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let space = face.glyph(' ');
     let f = face.glyph('f');
     let mixed = !node.text.is_ascii();
-    let count = if mixed { node.text.chars().count() } else { node.text.len() };
+    let mut chars = replay_chars(node.text).peekable();
+    let count = if mixed { chars.clone().count() } else { node.text.len() };
     let mut cells = ScratchVec::with_capacity(scratch, count)?;
     let mut glyphs = laid.glyphs.iter().peekable();
-    let mut chars = node.text.char_indices().peekable();
     let mut triple = triple_at(face, node);
     let mut left = 0.;
     while let Some((start, ch)) = chars.next() {
@@ -509,6 +514,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
         };
         let pair = ch == 'f' && glyph != f && chars.next_if(|&(_, c)| matches!(c, 'f' | 'i' | 'l')).is_some();
         let letters = if pair && triple(start, glyph)? { chars.next(); 3 } else if pair { 2 } else { 1 };
+        let end = chars.peek().map_or(node.text.len(), |&(at, _)| at);
         let right = if chars.peek().is_some_and(|&(_, c)| !matches!(c, ' ' | '\t')) && let Some(next) = glyphs.peek() {
             next.x
         } else {
@@ -516,7 +522,7 @@ fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLa
             if chars.peek().is_some() && glyph != 0 && space != 0 { advance += face.kerning(glyph, space) * px; }
             left + advance + if chars.peek().is_some() { style.letter_spacing } else { 0. }
         };
-        let cell = Cell { start, end: start + ch.len_utf8(), top: 0., bottom: laid.height, left, right,
+        let cell = Cell { start, end, top: 0., bottom: laid.height, left, right,
             level: 0, span: 0, glyph_end: laid.glyphs.len() - glyphs.len() };
         if pair {
             let edge = |i| left + (right - left) * i as f32 / letters as f32;
@@ -582,7 +588,7 @@ fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLa
 fn mixed_line(text: &str, cells: &[Cell]) -> bool {
     !text.is_ascii() && cells.first().zip(cells.last()).is_some_and(|(a, b)| {
         a.top == b.top && cells.iter().any(|c| c.level != a.level)
-            && rtl::field_run(text) != rtl::FieldRun::Unsupported
+            && rtl::field_run(text, None) != rtl::FieldRun::Unsupported
     })
 }
 
@@ -1423,7 +1429,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let rtl = (align != 1 || node.kind == Kind::Input) && inuit_text::starts_right(node.text);
         let single = single_line && node.inline.is_empty()
             && !node.text.is_ascii() && self.text.plain_face().is_some();
-        let mixed = single && style.line_clamp == 0 && rtl::field_run(node.text) == rtl::FieldRun::Mixed;
+        let mixed = single && style.line_clamp == 0 && matches!(rtl::field_run(node.text, self.text.plain_face()),
+            rtl::FieldRun::Mixed | rtl::FieldRun::Composed);
         let plain_rtl = single && (rtl || mixed);
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
@@ -1490,7 +1497,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 // A blank separates runs even when a glyph is missing. Within
                 // a word, keep the plain fallback's source order in that case.
                 if laid.glyphs.iter().any(|g| g.glyph == 0)
-                    && node.text.split(' ').any(|word| rtl::field_run(word) == rtl::FieldRun::Mixed) {
+                    && node.text.split(' ').any(|word| rtl::field_run(word, Some(face)) == rtl::FieldRun::Mixed) {
                     &[]
                 } else {
                     field_ink(face, node, &mut laid, scratch)?

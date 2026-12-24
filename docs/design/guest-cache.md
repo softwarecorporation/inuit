@@ -110,6 +110,12 @@ the cells over the temporary shapes. With a line limit it allocates cells
 only for visible text. The [scratch test](../../crates/inuit-text/src/tests.rs)
 compares both paths when the limit hides nothing and checks a one-line budget.
 
+In a [single-line field](../../crates/inuit-abi/tests/field.rs#L47), a Latin
+letter and an accent that the font combines share one caret interval. The
+interval covers both UTF-8 sequences. The snapshot omits caret cells, so
+replay rebuilds them for a non-ASCII selection or marked range even when its
+endpoints haven't moved. One selection can cover several visual runs.
+
 For a single-line field, the plain measurer can resume at the last placed
 glyph and advance over trailing spaces and tabs. It still probes the prefix
 when there is no reliable glyph position, for example after composition.

@@ -5,21 +5,29 @@ use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, 
 use inuit_text::{Cell, Face, Placed, TextLayout};
 
 #[derive(PartialEq, Eq)]
-pub(super) enum FieldRun { Simple, Mixed, Unsupported }
+pub(super) enum FieldRun { Simple, Mixed, Composed, Unsupported }
 
 // Layout and hit testing must agree on the alphabet handled by Levels.
-pub(super) fn field_run(text: &str) -> FieldRun {
+pub(super) fn field_run(text: &str, face: Option<&Face<'_>>) -> FieldRun {
     let (mut latin_or_separator, mut hebrew) = (false, false);
+    let mut previous = ' ';
+    let mut composed = false;
     for ch in text.chars() {
         match ch {
             ' ' | '0'..='9' => (),
             ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'a'..='z' | 'A'..='Z'
-                | '\u{fb00}'..='\u{fb06}' => latin_or_separator = true,
+                | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ' | '\u{fb00}'..='\u{fb06}' => latin_or_separator = true,
             'א'..='ת' => hebrew = true,
+            // Layout checks the actual font. Hit testing already has its cells.
+            '\u{300}'..='\u{36f}' if previous.is_ascii_alphabetic()
+                && inuit_text::latin_pair(previous, ch).is_some_and(|c| face.is_none_or(|f| f.glyph(c) != 0)) => composed = true,
             _ => return FieldRun::Unsupported,
         }
+        previous = ch;
     }
-    if latin_or_separator && hebrew { FieldRun::Mixed } else { FieldRun::Simple }
+    if latin_or_separator && hebrew { FieldRun::Mixed }
+    else if composed { FieldRun::Composed }
+    else { FieldRun::Simple }
 }
 
 pub(super) use inuit_text::Levels;

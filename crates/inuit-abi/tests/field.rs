@@ -44,6 +44,18 @@ fn mixed_fields_match_the_host_at_run_boundaries() {
     for spacing in [0., 2.] { compare_fields(&cases, spacing, None); }
 }
 
+#[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn composed_fields_keep_visual_selections_across_accents() {
+    let mut cases = Vec::new();
+    for text in ["אe\u{301}", "e\u{301}אב", "אéב", "אe\u{301}ב", "e\u{301}אבe\u{301}", "Ae\u{301}B"] {
+        for caret in 0..=text.len() {
+            for anchor in 0..=text.len() { cases.push((text, caret, anchor)); }
+        }
+    }
+    for spacing in [0., -4., -6.] { compare_fields(&cases, spacing, None); }
+}
+
 fn compare_fields(cases: &[(&str, usize, usize)], spacing: f32, marked: Option<[usize; 2]>) {
     use inuit_abi::{RenderCache, inuit_render_cached};
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());

@@ -377,7 +377,10 @@ fn restore<'a, 'b: 'a>(
             && (text_only || (!was.layout_classes && !inuit_layout::uses_layout_classes(&node, screen.scale)
                 && inputs(node) == (Node { caret: node.caret, ..was.input })))
         {
-            if !node.multiline && node.caret == was.input.caret && !node.inline.iter().any(|run| run.focused) {
+            // The snapshot drops cells. Even an unchanged selection can need
+            // several highlight records when it crosses directional runs.
+            let highlights = node.caret.is_some_and(|c| !c.selection.is_empty() || c.marked.is_some()) && !node.text.is_ascii();
+            if !node.multiline && !highlights && node.caret == was.input.caret && !node.inline.iter().any(|run| run.focused) {
                 // Even without focus, the clamp marker needs a cell outside the links.
                 if node.inline.is_empty() || !(node.style.line_clamp != 0
                     || node.text.contains("ff") || node.text.contains("fi") || node.text.contains("fl")

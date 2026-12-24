@@ -794,7 +794,8 @@ use plain_lines as layout_lines;
 // offline with Python's unicodedata: for each c in U+00C0..U+017F
 // (all Unicode for the cedilla and ogonek) with
 // NFD(c) = ASCII base + mark and NFC(NFD(c)) = c, append base then c.
-fn latin_pair(base: char, mark: char) -> Option<char> {
+#[doc(hidden)]
+pub fn latin_pair(base: char, mark: char) -> Option<char> {
     let pairs = match mark {
         '\u{300}' => "AÀEÈIÌOÒUÙaàeèiìoòuù",
         '\u{301}' => "AÁEÉIÍOÓUÚYÝaáeéiíoóuúyýCĆcćLĹlĺNŃnńRŔrŕSŚsśZŹzź",
