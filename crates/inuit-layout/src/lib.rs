@@ -800,7 +800,7 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
 /// omits spaces and breaks; probe the advance only where no next pen exists.
 fn plain_field<'a>(fonts: &mut impl TextMeasurer, node: &Node<'_>, laid: &TextLayout<'_>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let empty_span = node.style.line_clamp != 0 && laid.glyphs.is_empty() && !node.inline.is_empty();
-    let marker_only = node.multiline && node.style.line_clamp == 1 && laid.glyphs.len() == 1;
+    let marker_only = node.multiline && node.style.line_clamp == 1 && matches!(laid.glyphs.len(), 1 | 3);
     let probe = if empty_span || marker_only {
         // A shaper that supplies cells intentionally left this row empty.
         // Do not assign the ellipsis to the first hidden character.
