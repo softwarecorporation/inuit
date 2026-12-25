@@ -3820,6 +3820,8 @@ part has passed:
 Run `sh examples/bench-languages/run.sh 3 1` for three rounds at 1% of the
 shared workloads. The benchmark keeps the Rust layout as a baseline and
 compares whole pictures as well as distances, coverages, byte traces and springs.
+Linux CI runs `sh examples/bench-languages/run.sh --compile-in` to catch stale
+engine imports in all five workloads without linking, timing or writing a report.
 
 Apple Silicon runs write the [Mac report](../benchmarks/languages.md).
 On x86-64 Linux with glibc, redirect stdout to save a separate run. Use cached

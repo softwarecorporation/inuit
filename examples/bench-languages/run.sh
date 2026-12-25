@@ -46,6 +46,9 @@ for part in edit data springs paint layout; do
     build "$compiler" compile --path "$part.in" --target native --target-triple "$triple" \
         --linkage static-lib --profile lean --entry "in_$part" --out "$BENCH_NATIVE/lib$part.a"
 done
+if [ "${1:-}" = --compile-in ]; then
+    exit 0
+fi
 build "$zig" build-obj bench.zig -O ReleaseFast -fllvm -mcpu=native -j2 $pic -femit-bin="$BENCH_NATIVE/bench.o"
 export RUSTFLAGS='-C target-cpu=native'
 # Keep the Rust reference independent of the .in ports linked above.

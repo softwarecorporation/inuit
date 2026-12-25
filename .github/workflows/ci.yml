@@ -47,6 +47,9 @@ jobs:
           cargo install --locked -j 2 --git https://github.com/softwarecorporation/inauguration --rev "${{ matrix.compiler }}" inauguration
       - if: matrix.compiler
         run: rustup target add x86_64-unknown-none
+      - name: Check native benchmark imports against the engine
+        if: runner.os == 'Linux'
+        run: sh examples/bench-languages/run.sh --compile-in
       - name: Install Linux guest and window test dependencies
         if: runner.os == 'Linux'
         timeout-minutes: 40
