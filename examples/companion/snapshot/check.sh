@@ -40,8 +40,12 @@ snapshot "$out/long.json"
 cmp "$out/long.png" "$out/direct.png"
 printf '{' > "$out/invalid"
 dd if=/dev/zero of="$out/full" bs=65536 count=1 2>/dev/null
-for context in /dev/null "$out/invalid" "$out/full"; do
-    if snapshot "$context"; then exit 1; fi
+reject() {
+    if snapshot "$1"; then exit 1; else status=$?; fi
+    test "$status" -eq "$2"
     test ! -s "$out/direct.png"
-done
+}
+reject /dev/null 12
+reject "$out/invalid" 16
+reject "$out/full" 12
 echo 'Direct PNG matches the CLI; empty, malformed and oversized inputs wrote nothing.'
