@@ -198,7 +198,7 @@ mod tests {
         };
         let view = Entity(Rc::new(RefCell::new(Count(0))));
         let scene = view.scene(&mut window).unwrap();
-        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap().with_rounded_layout();
         let mut live = Live::new(host, view, window, scene).unwrap();
         let mut frame = |width, input: &[Input], expected: &str| {
             let mut draws = 0;
@@ -217,6 +217,14 @@ mod tests {
         frame(300., &[Input::Key(Key::Tab)], "2");
         frame(300., &[Input::Key(Key::Enter)], "3");
         frame(300., &[Input::Key(Key::Enter)], "4");
+        // A centered button at [20.5, 80.5) rounds to [21, 81). Check
+        // both edges again after a retained update changes the label.
+        frame(101., &[], "4");
+        frame(101., &[PressDown(20.75, 20.), PressUp(20.75, 20.)], "4");
+        frame(101., &[PressDown(80.75, 20.), PressUp(80.75, 20.)], "5");
+        frame(101., &[PressDown(21., 20.), PressUp(21., 20.)], "6");
+        frame(101., &[PressDown(81., 20.), PressUp(81., 20.)], "6");
+        assert_eq!(live.accessibility()[0].rect, [21., 0., 60., 40.]);
     }
 
     #[test]

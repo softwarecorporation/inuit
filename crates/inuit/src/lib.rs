@@ -130,6 +130,7 @@ pub struct BorrowedHost<'f> {
     /// The folder a screen's picture names are read beside.
     folder: std::path::PathBuf,
     arena: Box<[u8]>,
+    round_layout: bool,
     replay: Option<replay::Replay>,
     /// The font bytes the host owns, which its faces borrow. They come after
     /// the fields that borrow from them, so they are dropped last.
@@ -1103,6 +1104,7 @@ impl<'f> BorrowedHost<'f> {
             picture_scale: 1.0,
             folder: std::path::PathBuf::from("."),
             arena: vec![0u8; room].into_boxed_slice(),
+            round_layout: false,
             replay: None,
             owned: Vec::new(),
             shaped: Shapings::default(),
@@ -1210,6 +1212,14 @@ impl<'f> BorrowedHost<'f> {
         // Every shaping was made with the fonts there were before.
         self.replay = None;
         self.shaped.clear();
+    }
+
+    /// Round shared layout edges to whole logical points before painting and input.
+    /// Measurement and flex distribution keep their fractional coordinates.
+    pub fn with_rounded_layout(mut self) -> Self {
+        self.round_layout = true;
+        self.replay = None;
+        self
     }
 
     /// Reads View IR with its context, lays it out and writes its records.
@@ -1333,6 +1343,14 @@ impl<'f> BorrowedHost<'f> {
             inuit_layout::layout(&view, width * scale, height * scale, &mut measurer, scratch)
         }.inspect_err(|_| measurer.pictures.truncate(saved_pages))?;
         let input_stops = measurer.input_stops;
+        // Placement reuse needs the original fractional sizes and offsets, not
+        // the edges shared by this frame's masks, accessibility and hit tests.
+        let measured = layout;
+        let layout = if self.round_layout {
+            let nodes = scratch.put_slice_mut(measured.nodes).inspect_err(|_| self.pictures.truncate(saved_pages))?;
+            round_layout(nodes, scale);
+            Layout { nodes, ..measured }
+        } else { measured };
         // Only a successful layout can release old files. Paint resolves image
         // nodes by name after compaction, even when other runs are replayed.
         trim_pictures(&mut self.pictures, &screen);
@@ -1349,7 +1367,7 @@ impl<'f> BorrowedHost<'f> {
         let mut masks = masks::prepare(&mut self.atlas, &screen, &layout);
         let count = if let Some((_, memo, starts, pending)) = update {
             inuit_scene::build_viewport_cached(&screen, &layout, &mut masks, &mut pictures, scratch, records, &runs, starts,
-                |starts, draws| Retained::save(pending, memo, starts, &screen, &layout, draws))?
+                |starts, draws| Retained::save(pending, memo, starts, &screen, &measured, draws))?
         } else {
             inuit_scene::build_viewport(&screen, &layout, &mut masks, &mut pictures, scratch, records)?
         };
@@ -1394,6 +1412,28 @@ impl<'f> BorrowedHost<'f> {
             self.replay = replay::Replay::capture(ir, context, viewport, &frame);
         }
         Ok(frame)
+    }
+}
+
+fn round_layout(nodes: &mut [LayoutNode<'_>], scale: f32) {
+    let math = inuit_inaug::math();
+    let edge = |value: f32| {
+        if let Some(math) = math {
+            // SAFETY: the function reads and returns only f32 bits.
+            return f32::from_bits(unsafe { (math.snap)(value.to_bits(), scale.to_bits()) });
+        }
+        let points = value / scale;
+        if points.abs() >= 8388608. { value } else { points.round() * scale }
+    };
+    let rect = |r: Rect| {
+        let (x, y) = (edge(r.x), edge(r.y));
+        Rect::new(x, y, edge(r.right()) - x, edge(r.bottom()) - y)
+    };
+    // Keep glyph origins, selections and carets together on the text engine's
+    // subpixel grid. Only boxes and clips share these logical edges.
+    for node in nodes {
+        node.rect = rect(node.rect);
+        node.clip = node.clip.map(rect);
     }
 }
 

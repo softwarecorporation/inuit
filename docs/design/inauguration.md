@@ -1132,6 +1132,7 @@ rectangle comes out in four words of eight bytes.
 | `inuit-math-floor` | a value | The largest whole number not greater than it. |
 | `inuit-math-ceil` | a value | The smallest whole number not less than it. |
 | `inuit-math-round` | a value | The nearest whole number. Halfway cases go away from zero. |
+| `inuit-math-snap-bits` | device edge and scale as `f32` bits | Round the edge in logical points, then return device coordinates as bits. |
 | `inuit-math-sqrt` | a value | The square root, and zero for a value that is not above zero. |
 | `inuit-math-right`, `inuit-math-bottom` | a corner and a size | The edge on the right, and the edge at the bottom. |
 | `inuit-math-is-empty` | a size | 1 when the rectangle has no area, and 0. |

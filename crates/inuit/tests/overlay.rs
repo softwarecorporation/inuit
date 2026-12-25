@@ -17,6 +17,32 @@ fn host() -> Host {
 }
 
 #[test]
+fn rounded_layout_shares_the_painted_edge_with_hits_only_when_requested() {
+    let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"row","children":[
+        {"kind":"button","onClick":"a","style":{"id":"a","width":20.5,"height":16,"cornerRadius":0,"padding":0,"backgroundColor":"#ff0000"}},
+        {"kind":"button","onClick":"b","style":{"id":"b","width":20.5,"height":16,"cornerRadius":0,"padding":0,"backgroundColor":"#00ff00"}}
+    ]}]}"##;
+    for scale in [1., 1.5, 2.] {
+        let mut plain = host();
+        let frame = plain.frame(ir, b"{}", 48., 24., scale).unwrap();
+        assert_eq!(frame.hit(20.75 * scale, 8. * scale), frame.screen.find("b"));
+        let mut rounded = plain.with_rounded_layout();
+        for _ in 0..2 {
+            let frame = rounded.frame(ir, b"{}", 48., 24., scale).unwrap();
+            assert_eq!(frame.hit(20.75 * scale, 8. * scale), frame.screen.find("a"));
+            assert_eq!(frame.hit(21. * scale, 8. * scale), frame.screen.find("b"));
+            assert_eq!(frame.key_center("b").unwrap(), [31. * scale, 8. * scale]);
+            if scale == 2. {
+                let pixels = inuit::software(&frame);
+                let edge = (16 * 96 + 42) * 4;
+                assert_eq!(pixels[edge - 4..edge - 1], [0, 0, 255]);
+                assert_eq!(pixels[edge..edge + 3], [0, 255, 0]);
+            }
+        }
+    }
+}
+
+#[test]
 fn overflowing_controls_only_receive_hits_inside_the_viewport() {
     let mut host = host();
     let input = br#"{"version":7,"root":[{"kind":"input","bind":"query","style":{"id":"search","width":104,"height":32,"textAlign":"center"}}]}"#;

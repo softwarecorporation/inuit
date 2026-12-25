@@ -35,10 +35,9 @@ impl Render for Palette {
                 }),
             );
         }
-        if std::env::var("PALETTE_CHILD").as_deref() == Ok("dashed") {
+        if let Ok(mode @ ("dashed" | "fractional")) = std::env::var("PALETTE_CHILD").as_deref() {
             return div()
-                .w(px(22.))
-                .h(px(22.))
+                .size(px(if mode == "fractional" { 21.75 } else { 22. }))
                 .bg(gpui::blue())
                 .border(px(2.))
                 .border_color(gpui::red())
@@ -126,6 +125,13 @@ fn palette() {
         assert_eq!(dashed(3, 0), [255, 0, 0]);
         assert_eq!(dashed(4, 0), [0, 0, 255]);
         assert_eq!(dashed(6, 0), [255, 0, 0]);
+        // Rounding only the fill would leave a different dash phase and mask.
+        let fractional = render("fractional");
+        for y in 0..23 {
+            for x in 0..23 {
+                assert_eq!(fractional(x, y), dashed(x, y), "{x},{y}");
+            }
+        }
         let pixel = render("centered");
         // Swatch centers from GPUI 0.2.2's Hello World, including half-intensity green.
         assert_eq!(pixel(14, 62), [255, 0, 0]);
@@ -135,9 +141,11 @@ fn palette() {
         assert_eq!(pixel(94, 62), [0, 0, 0]);
         assert_eq!(pixel(114, 62), [255, 255, 255]);
         assert_eq!(pixel(24, 62), [0x10, 0x20, 0x30]);
-        // Centering a 16px × phi line, an 8px gap and 16px tiles puts the row at y≈57.
-        assert_eq!(pixel(14, 55), [0x10, 0x20, 0x30]);
-        assert_eq!(pixel(14, 71), [255, 0, 0]);
+        // A 16px × phi line centers the row at fractional edges 56.944 and 72.944.
+        assert_eq!(pixel(14, 56), [0x10, 0x20, 0x30]);
+        assert_eq!(pixel(14, 57), [255, 0, 0]);
+        assert_eq!(pixel(14, 72), [255, 0, 0]);
+        assert_eq!(pixel(14, 73), [0x10, 0x20, 0x30]);
         assert!((10..45).any(|y| (40..88).any(|x| pixel(x, y).iter().all(|c| *c > 200))));
         // 6px padding + 18px × phi + 3px gap, then a 12 × 8 marker.
         let pixel = render("column");

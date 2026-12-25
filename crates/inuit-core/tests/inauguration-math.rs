@@ -29,6 +29,19 @@ fn scalar_origin(origin: f32, offset: f32) -> u32 {
 }
 
 #[test]
+fn logical_edges_round_before_scaling() {
+    let Some(math) = inuit_inaug::math() else { return };
+    for scale in [1_f32, 1.25, 1.5, 2., 3.] {
+        for edge in [-21.5_f32, -0.5, 0., f32::from_bits(0.5_f32.to_bits() - 1), 0.5, 21.5, 256.18, 16_777_216.] {
+            let device = edge * scale;
+            // SAFETY: this entry point only takes and returns f32 bit patterns.
+            let result = unsafe { (math.snap)(device.to_bits(), scale.to_bits()) };
+            assert_eq!(f32::from_bits(result), (device / scale).round() * scale, "{edge} at {scale}x");
+        }
+    }
+}
+
+#[test]
 fn rectangles_in_inauguration_match_rust() {
     let Some(inaug) = inuit_inaug::math() else {
         println!("inauguration: the library of inaug/scene/math.in is not linked into this test, so nothing was compared.");

@@ -29,6 +29,8 @@ pub struct Math {
     pub ceil: One,
     /// The nearest whole number. Halfway cases go away from zero.
     pub round: One,
+    /// Round a device coordinate to a whole logical point at this scale.
+    pub snap: unsafe extern "C" fn(edge: u32, scale: u32) -> u32,
     /// The square root, and zero for a value that is not above zero.
     pub sqrt: One,
     /// The edge on the right of a rectangle.
@@ -67,6 +69,8 @@ pub fn math() -> Option<&'static Math> {
         fn ceil(bits: u32) -> u32;
         #[link_name = "inuit-math-round-bits"]
         fn round(bits: u32) -> u32;
+        #[link_name = "inuit-math-snap-bits"]
+        fn snap(edge: u32, scale: u32) -> u32;
         #[link_name = "inuit-math-sqrt-bits"]
         fn sqrt(bits: u32) -> u32;
         #[link_name = "inuit-math-right-bits"]
@@ -87,6 +91,7 @@ pub fn math() -> Option<&'static Math> {
         floor,
         ceil,
         round,
+        snap,
         sqrt,
         right,
         bottom,

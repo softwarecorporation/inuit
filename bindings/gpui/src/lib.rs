@@ -221,7 +221,7 @@ impl App {
                 .ok_or("set INUIT_GPUI_FONT to a TrueType or OpenType file")
             })?,
         };
-        let mut host = inuit::Host::new(font, index)?;
+        let mut host = inuit::Host::new(font, index)?.with_rounded_layout();
         if let Some(path) = std::env::var_os("INUIT_GPUI_PNG") {
             let frame = host
                 .frame(&scene.ir, &scene.data, w, h, 1.)

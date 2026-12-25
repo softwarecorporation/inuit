@@ -81,6 +81,19 @@ fn inuit-math-round-bits(value: Int) -> Int {
   return inuit-math-round(f32_from_bits(value)).to_bits();
 }
 
+// Snap a device edge in logical coordinates. Test the fraction directly:
+// adding 0.5 first rounds the f32 immediately below a half up to one.
+fn inuit-math-snap-bits(edge: Int, scale: Int) -> Int {
+  let factor = f32_from_bits(scale);
+  let points = f32_from_bits(edge) / factor;
+  if points.abs() >= 8388608.0 { return edge; }
+  let whole: f32 = points.to_i32();
+  let fraction = points - whole;
+  if fraction >= 0.5 { return ((whole + 1.0) * factor).to_bits(); }
+  if fraction <= -0.5 { return ((whole - 1.0) * factor).to_bits(); }
+  return (whole * factor).to_bits();
+}
+
 // Widen before estimating so even subnormal f32 inputs have a leading one.
 // Round only once, after the last Newton step, at the pixel boundary.
 fn inuit-math-sqrt(value: f32) -> f32 {
