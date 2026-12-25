@@ -15,6 +15,55 @@ pub const fn px(value: f32) -> Pixels {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rems(pub f32);
+pub const fn rems(value: f32) -> Rems {
+    Rems(value)
+}
+
+#[derive(Clone, Copy)]
+pub enum AbsoluteLength {
+    Pixels(Pixels),
+    Rems(Rems),
+}
+impl From<Pixels> for AbsoluteLength {
+    fn from(value: Pixels) -> Self {
+        Self::Pixels(value)
+    }
+}
+impl From<Rems> for AbsoluteLength {
+    fn from(value: Rems) -> Self {
+        Self::Rems(value)
+    }
+}
+
+// The window's rem size can change during render, after children are built.
+fn length(value: impl Into<AbsoluteLength>) -> Value {
+    match value.into() {
+        AbsoluteLength::Pixels(px) => px.0.into(),
+        AbsoluteLength::Rems(rem) => json!({"rem":rem.0}),
+    }
+}
+fn resolve_rems(value: &mut Value, rem: Pixels) {
+    match value {
+        Value::Object(fields) => {
+            if let Some(n) = fields.get("rem").and_then(Value::as_f64) {
+                *value = (n as f32 * rem.0).into();
+            } else {
+                for field in fields.values_mut() {
+                    resolve_rems(field, rem);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                resolve_rems(item, rem);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size<T> {
     pub width: T,
     pub height: T,
@@ -45,8 +94,15 @@ pub struct TitlebarOptions {
 }
 pub struct Window {
     size: Size<Pixels>,
+    rem_size: Pixels,
 }
 impl Window {
+    pub fn rem_size(&self) -> Pixels {
+        self.rem_size
+    }
+    pub fn set_rem_size(&mut self, size: impl Into<Pixels>) {
+        self.rem_size = size.into();
+    }
     pub fn viewport_size(&self) -> Size<Pixels> {
         self.size
     }
@@ -102,11 +158,21 @@ impl App {
             return Err("invalid window size".into());
         }
         self.opened = true;
-        let mut window = Window { size: viewport };
+        let mut window = Window {
+            size: viewport,
+            rem_size: px(16.),
+        };
         let mut view = build(&mut window, self).0;
-        let root = view
+        let mut root = view
             .render(&mut window, &mut Context(PhantomData))
             .into_element();
+        resolve_rems(&mut root.0, window.rem_size());
+        let style = &mut root.0["style"];
+        if style.get("fontSize").is_none() {
+            style["fontSize"] = window.rem_size().0.into();
+        }
+        // GPUI 0.2.2 TextStyle defaults to phi(), relative to each leaf's font.
+        style["lineHeight"] = 1.618_034_f32.into();
         let ir = serde_json::to_vec(&json!({"version":7, "root":[root.0]}))
             .map_err(|e| e.to_string())?;
         let (font, index) = match std::env::var_os("INUIT_GPUI_FONT") {
@@ -276,25 +342,26 @@ impl Div {
     pub fn justify_end(self) -> Self {
         self.field("justifyContent", "end")
     }
-    pub fn gap(self, n: Pixels) -> Self {
-        self.field("spacing", n.0)
+    pub fn gap(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.field("spacing", length(n))
     }
-    pub fn p(self, n: Pixels) -> Self {
-        self.style("padding", n.0)
+    pub fn p(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("padding", length(n))
     }
-    pub fn px(self, n: Pixels) -> Self {
-        self.style("paddingHorizontal", n.0)
+    pub fn px(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("paddingHorizontal", length(n))
     }
-    pub fn py(self, n: Pixels) -> Self {
-        self.style("paddingVertical", n.0)
+    pub fn py(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("paddingVertical", length(n))
     }
-    pub fn w(self, n: Pixels) -> Self {
-        self.style("width", n.0)
+    pub fn w(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("width", length(n))
     }
-    pub fn h(self, n: Pixels) -> Self {
-        self.style("height", n.0)
+    pub fn h(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("height", length(n))
     }
-    pub fn size(self, n: Pixels) -> Self {
+    pub fn size(self, n: impl Into<AbsoluteLength>) -> Self {
+        let n = n.into();
         self.w(n).h(n)
     }
     pub fn bg(self, c: Rgba) -> Self {
@@ -303,8 +370,8 @@ impl Div {
     pub fn text_color(self, c: Rgba) -> Self {
         self.style("foregroundColor", format!("#{:08x}", c.0))
     }
-    pub fn text_size(self, n: Pixels) -> Self {
-        self.style("fontSize", n.0)
+    pub fn text_size(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("fontSize", length(n))
     }
     pub fn border_color(self, c: Rgba) -> Self {
         self.style("borderColor", format!("#{:08x}", c.0))
@@ -315,8 +382,8 @@ impl Div {
     pub fn border_dashed(self) -> Self {
         self.style("classes", json!(["border-dashed"]))
     }
-    pub fn rounded(self, n: Pixels) -> Self {
-        self.style("cornerRadius", n.0)
+    pub fn rounded(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("cornerRadius", length(n))
     }
     pub fn shadow_lg(self) -> Self {
         self.style("shadowRadius", 15)
@@ -324,14 +391,14 @@ impl Div {
             .style("shadowColor", "#0000001a")
     }
     presets! {
-        gap_1 => gap(px(4.)), gap_2 => gap(px(8.)), gap_3 => gap(px(12.)), gap_4 => gap(px(16.)), gap_6 => gap(px(24.)),
-        p_1 => p(px(4.)), p_2 => p(px(8.)), p_3 => p(px(12.)), p_4 => p(px(16.)), p_6 => p(px(24.)), p_8 => p(px(32.)),
-        px_2 => px(px(8.)), px_4 => px(px(16.)), py_1 => py(px(4.)), py_2 => py(px(8.)),
+        gap_1 => gap(rems(0.25)), gap_2 => gap(rems(0.5)), gap_3 => gap(rems(0.75)), gap_4 => gap(rems(1.)), gap_6 => gap(rems(1.5)),
+        p_1 => p(rems(0.25)), p_2 => p(rems(0.5)), p_3 => p(rems(0.75)), p_4 => p(rems(1.)), p_6 => p(rems(1.5)), p_8 => p(rems(2.)),
+        px_2 => px(rems(0.5)), px_4 => px(rems(1.)), py_1 => py(rems(0.25)), py_2 => py(rems(0.5)),
         w_full => w(px(-1.)), h_full => h(px(-1.)), size_full => size(px(-1.)),
-        size_4 => size(px(16.)), size_6 => size(px(24.)), size_8 => size(px(32.)), size_10 => size(px(40.)),
-        text_xs => text_size(px(12.)), text_sm => text_size(px(14.)), text_base => text_size(px(16.)),
-        text_lg => text_size(px(18.)), text_xl => text_size(px(20.)), text_2xl => text_size(px(24.)),
-        border_1 => border(px(1.)), border_2 => border(px(2.)), rounded_sm => rounded(px(2.)),
-        rounded_md => rounded(px(6.)), rounded_lg => rounded(px(8.)), rounded_xl => rounded(px(12.)),
+        size_4 => size(rems(1.)), size_6 => size(rems(1.5)), size_8 => size(rems(2.)), size_10 => size(rems(2.5)),
+        text_xs => text_size(rems(0.75)), text_sm => text_size(rems(0.875)), text_base => text_size(rems(1.)),
+        text_lg => text_size(rems(1.125)), text_xl => text_size(rems(1.25)), text_2xl => text_size(rems(1.5)),
+        border_1 => border(px(1.)), border_2 => border(px(2.)), rounded_sm => rounded(rems(0.25)),
+        rounded_md => rounded(rems(0.375)), rounded_lg => rounded(rems(0.5)), rounded_xl => rounded(rems(0.75)),
     }
 }

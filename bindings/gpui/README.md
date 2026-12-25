@@ -10,7 +10,9 @@ Run the application normally for an Inuit desktop window. To draw one software f
 
 `Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render` once, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
 
-This is a source subset, not GPUI binary compatibility. `open_window` blocks until close or PNG completion and returns `Result<(), String>`. A second window fails. `Bounds::centered` passes the size only; the desktop controls placement and activation (`activate` has no effect). `Context` has no reactive state. There are no input callbacks, notifications, async tasks, actions, custom painting or GPUI macros. Unsupported methods fail to compile. Layout and fonts follow Inuit; spacing presets assume 16 px per rem, `flex_1` sets growth only, dashed borders draw solid and `shadow_lg` uses a single shadow.
+The window starts at 16 px per rem. `window.set_rem_size(px(20.))` changes the base font, `rems()` lengths and presets for spacing, size, text and corner radius. Explicit `px()` values and border widths stay fixed. As in GPUI 0.2.2, the default line height is 1.618034 times the effective font size. Inuit retains fractional positions, so edges can cover an extra pixel compared with GPUI's rounded layout.
+
+This is a source subset, not GPUI binary compatibility. `open_window` blocks until close or PNG completion and returns `Result<(), String>`. A second window fails. `Bounds::centered` passes the size only; the desktop controls placement and activation (`activate` has no effect). `Context` has no reactive state. There are no input callbacks, notifications, async tasks, actions, custom painting or GPUI macros. Unsupported methods fail to compile. Layout and fonts follow Inuit; `flex_1` sets growth only, dashed borders draw solid and `shadow_lg` uses a single shadow.
 
 ## Check the adapter
 

@@ -9,6 +9,19 @@ struct Palette;
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         assert_eq!(window.viewport_size(), size(px(128.), px(96.)));
+        if std::env::var("PALETTE_CHILD").as_deref() == Ok("column") {
+            window.set_rem_size(px(12.));
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_start()
+                .p_2()
+                .gap_1()
+                .bg(rgb(0x102030))
+                .child(div().text_2xl().child("Ink"))
+                .child(div().w(gpui::rems(1.)).h(px(8.)).bg(gpui::red()));
+        }
         div()
             .size_full()
             .flex()
@@ -41,27 +54,30 @@ fn palette() {
     if std::env::var_os("PALETTE_CHILD").is_none() {
         let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("inuit-palette-{}.png", std::process::id()));
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "palette"])
-            .env("PALETTE_CHILD", "1")
-            .env("INUIT_GPUI_PNG", &path)
-            .env(
-                "INUIT_GPUI_FONT",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../examples/fonts/Geist-Regular.ttf"
-                ),
-            )
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let image = inuit_image::decode(&std::fs::read(&path).unwrap()).unwrap();
-        std::fs::remove_file(path).unwrap();
-        assert_eq!((image.width, image.height), (128, 96));
-        let pixel = |x: usize, y: usize| {
-            let start = (128 * y + x) * 4;
-            &image.pixels[start..start + 3]
+        let render = |layout: &str| {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "palette"])
+                .env("PALETTE_CHILD", layout)
+                .env("INUIT_GPUI_PNG", &path)
+                .env(
+                    "INUIT_GPUI_FONT",
+                    concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/../../examples/fonts/Geist-Regular.ttf"
+                    ),
+                )
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let image = inuit_image::decode(&std::fs::read(&path).unwrap()).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!((image.width, image.height), (128, 96));
+            move |x: usize, y: usize| -> [u8; 3] {
+                let start = (128 * y + x) * 4;
+                image.pixels[start..start + 3].try_into().unwrap()
+            }
         };
+        let pixel = render("centered");
         // Swatch centers from GPUI 0.2.2's Hello World, including half-intensity green.
         assert_eq!(pixel(14, 62), [255, 0, 0]);
         assert_eq!(pixel(34, 62), [0, 128, 0]);
@@ -70,7 +86,17 @@ fn palette() {
         assert_eq!(pixel(94, 62), [0, 0, 0]);
         assert_eq!(pixel(114, 62), [255, 255, 255]);
         assert_eq!(pixel(24, 62), [0x10, 0x20, 0x30]);
+        // Centering a 16px × phi line, an 8px gap and 16px tiles puts the row at y≈57.
+        assert_eq!(pixel(14, 55), [0x10, 0x20, 0x30]);
+        assert_eq!(pixel(14, 71), [255, 0, 0]);
         assert!((10..45).any(|y| (40..88).any(|x| pixel(x, y).iter().all(|c| *c > 200))));
+        // 6px padding + 18px × phi + 3px gap, then a 12 × 8 marker.
+        let pixel = render("column");
+        assert_eq!(pixel(6, 37), [0x10, 0x20, 0x30]);
+        assert_eq!(pixel(6, 39), [255, 0, 0]);
+        assert_eq!(pixel(17, 45), [255, 0, 0]);
+        assert_eq!(pixel(18, 45), [0x10, 0x20, 0x30]);
+        assert_eq!(pixel(6, 47), [0x10, 0x20, 0x30]);
         return;
     }
     Application::new().run(|cx| {
