@@ -1,40 +1,20 @@
-import "../../inaug/scene/math.in";
+import "../../inaug/scene/edge.in";
 
 fn read_float(p: Int) -> f32 {
   let bits = load32(p);
   return f32_from_bits(bits);
 }
 
-fn point_distance(px: f32, py: f32, rect: Int, radii: Int) -> f32 {
-  let hw: f32 = read_float(rect + 8) * 0.5;
-  let hh: f32 = read_float(rect + 12) * 0.5;
-  let mx: f32 = read_float(rect) + hw;
-  let my: f32 = read_float(rect + 4) + hh;
-  let i: Int = 0;
-  if px < mx {
-    if py >= my { i = 3; }
-  } else {
-    i = 1;
-    if py >= my { i = 2; }
+// The benchmark packs f32s. The renderer takes one word per coordinate.
+fn unpack-shape(rect: Int, radii: Int, shape: Int) -> void {
+  for i in 0..4 {
+    shape[i] = load32(rect + i * 4);
+    shape[i + 4] = load32(radii + i * 4);
   }
-  let corner: f32 = read_float(radii + i * 4);
-  let r: f32 = corner.min(hw).min(hh).max(0.0);
-  let a: f32 = (px - mx).abs() - (hw - r);
-  let b: f32 = (py - my).abs() - (hh - r);
-  let x: f32 = a.max(0.0);
-  let y: f32 = b.max(0.0);
-  let length: f32 = inuit-math-sqrt(x * x + y * y);
-  return length + a.max(b).min(0.0) - r;
+  return;
 }
 
-fn point_coverage(d: f32) -> Int {
-  let v: f32 = (0.5 - d) * 255.0 + 0.5;
-  if v <= 0.0 { return 0; }
-  if v >= 255.0 { return 255; }
-  return v.to_int();
-}
-
-fn in_points(points: Int, count: Int, shapes: Int, dst: Int) -> void {
+fn in_points(points: Int, count: Int, shapes: Int, dst: Int, shape: Int) -> void {
   let i: Int = 0;
   while i < count {
     let p = points + i * 12;
@@ -42,8 +22,9 @@ fn in_points(points: Int, count: Int, shapes: Int, dst: Int) -> void {
     let py: f32 = read_float(p + 4);
     let index = load32(p + 8);
     let rect = shapes + index * 32;
-    let d: f32 = point_distance(px, py, rect, rect + 16);
-    let coverage = point_coverage(d);
+    unpack-shape(rect, rect + 16, shape);
+    let d = inuit-edge-distance(px, py, shape, shape + 32);
+    let coverage = inuit-edge-coverage(d);
     let packed = (d.to_bits() << 32) | coverage;
     store64(dst + i * 8, packed);
     i = i + 1;

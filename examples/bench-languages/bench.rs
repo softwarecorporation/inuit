@@ -21,13 +21,20 @@ struct Shape {
     radii: [f32; 4],
 }
 unsafe extern "C" {
-    fn in_points(p: *const Point, n: usize, shapes: *const Shape, out: *mut u64);
+    fn in_points(
+        p: *const Point,
+        n: usize,
+        shapes: *const Shape,
+        out: *mut u64,
+        shape: &mut [u64; 8],
+    );
     fn in_paint(
         records: *const DrawRecord,
         n: usize,
         pixels: *mut u32,
         masks: *const u8,
         side: usize,
+        shape: &mut [u64; 8],
     );
     fn zig_points(p: *const Point, n: usize, shapes: *const Shape, out: *mut u64);
     fn zig_paint(
@@ -81,14 +88,16 @@ fn inputs(count: usize) -> (Vec<Shape>, Vec<Point>) {
 
 fn batch(lang: usize, points: &[Point], shapes: &[Shape], out: &mut [u64]) {
     if lang != 0 {
-        let run = if lang == 1 { zig_points } else { in_points };
+        let p = points.as_ptr();
+        let n = points.len();
+        let shapes = shapes.as_ptr();
+        let out = out.as_mut_ptr();
         unsafe {
-            run(
-                points.as_ptr(),
-                points.len(),
-                shapes.as_ptr(),
-                out.as_mut_ptr(),
-            )
+            if lang == 1 {
+                zig_points(p, n, shapes, out)
+            } else {
+                in_points(p, n, shapes, out, &mut [0; 8])
+            }
         }
     } else {
         for (p, result) in points.iter().zip(out) {
@@ -104,15 +113,15 @@ const MASKS: &[u8] = include_bytes!("companion.masks");
 
 fn draw(lang: usize, records: &[DrawRecord], pages: &[MaskPage], pixels: &mut [u32]) {
     if lang != 0 {
-        let run = if lang == 1 { zig_paint } else { in_paint };
+        let n = records.len();
+        let records = records.as_ptr();
+        let pixels = pixels.as_mut_ptr();
         unsafe {
-            run(
-                records.as_ptr(),
-                records.len(),
-                pixels.as_mut_ptr(),
-                MASKS.as_ptr(),
-                SIDE,
-            )
+            if lang == 1 {
+                zig_paint(records, n, pixels, MASKS.as_ptr(), SIDE)
+            } else {
+                in_paint(records, n, pixels, MASKS.as_ptr(), SIDE, &mut [0; 8])
+            }
         }
     } else {
         let bytes = unsafe {

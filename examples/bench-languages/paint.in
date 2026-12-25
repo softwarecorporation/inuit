@@ -48,15 +48,15 @@ fn paint_mask(r: Int, pixels: Int, page: Int, side: Int, x0: Int, y0: Int, x1: I
   return;
 }
 
-fn paint_edges(r: Int, row: Int, cy: f32, lo: Int, hi: Int, inset: f32, color: Int) -> void {
+fn paint_edges(r: Int, row: Int, cy: f32, lo: Int, hi: Int, inset: f32, color: Int, shape: Int) -> void {
   let x = lo;
   while x < hi {
     let cx: f32 = x;
-    let d: f32 = point_distance(cx + 0.5, cy, r + 8, r + 40);
-    let fill = point_coverage(d);
+    let d = inuit-edge-distance(cx + 0.5, cy, shape, shape + 32);
+    let fill = inuit-edge-coverage(d);
     if fill > 0 {
       let inner = fill;
-      if inset > 0.0 { inner = point_coverage(d + inset); }
+      if inset > 0.0 { inner = inuit-edge-coverage(d + inset); }
       let pixel = row + x * 4;
       if inner > 0 { paint_blend(pixel, color, inner); }
       if inner < fill { paint_blend(pixel, load32(r + 56), fill - inner); }
@@ -66,7 +66,8 @@ fn paint_edges(r: Int, row: Int, cy: f32, lo: Int, hi: Int, inset: f32, color: I
   return;
 }
 
-fn paint_rect(r: Int, pixels: Int, x0: Int, y0: Int, x1: Int, y1: Int) -> void {
+fn paint_rect(r: Int, pixels: Int, x0: Int, y0: Int, x1: Int, y1: Int, shape: Int) -> void {
+  unpack-shape(r + 8, r + 40, shape);
   let color = load32(r + 4);
   let pixel = (color >> 8) | 4278190080;
   let pair = pixel | (pixel << 32);
@@ -105,14 +106,14 @@ fn paint_rect(r: Int, pixels: Int, x0: Int, y0: Int, x1: Int, y1: Int) -> void {
         if pos < stop { store32(pos, pixel); }
       }
     }
-    paint_edges(r, row, cy, x0, start, inset, color);
-    paint_edges(r, row, cy, end, x1, inset, color);
+    paint_edges(r, row, cy, x0, start, inset, color, shape);
+    paint_edges(r, row, cy, end, x1, inset, color, shape);
     py = py + 1;
   }
   return;
 }
 
-fn in_paint(records: Int, count: Int, pixels: Int, masks: Int, side: Int) -> void {
+fn in_paint(records: Int, count: Int, pixels: Int, masks: Int, side: Int, shape: Int) -> void {
   let i = 0;
   while i < count {
     let r = records + i * 64;
@@ -133,7 +134,7 @@ fn in_paint(records: Int, count: Int, pixels: Int, masks: Int, side: Int) -> voi
       let y1 = (y + read_float(r + 20) + margin).ceil().min((cb - 0.5).ceil()).min(1688.0).to_int();
       if x0 < x1 && y0 < y1 {
         if op == 1 {
-          paint_rect(r, pixels, x0, y0, x1, y1);
+          paint_rect(r, pixels, x0, y0, x1, y1, shape);
         } else {
           let page = masks + load32(r + 56) * side * side;
           paint_mask(r, pixels, page, side, x0, y0, x1, y1);
