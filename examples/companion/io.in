@@ -1,0 +1,29 @@
+extern c fn read(fd: Int, data: Int, size: Int) -> Int;
+extern c fn write(fd: Int, data: Int, size: Int) -> Int;
+
+// Leave one byte for detecting an oversized input instead of rendering a prefix.
+fn receive(fd: Int, span: Int, data: Int, capacity: Int) -> Int {
+  let used = 0;
+  while used < capacity {
+    let remaining = capacity - used;
+    let n = read(fd, data + used, remaining);
+    if n < 0 { return 0; }
+    if n == 0 {
+      span[0] = data;
+      span[1] = used;
+      return used;
+    }
+    used = used + n;
+  }
+  return 0;
+}
+
+fn write-all(fd: Int, data: Int, len: Int) -> Int {
+  while len > 0 {
+    let n = write(fd, data, len);
+    if n <= 0 { return 1; }
+    data = data + n;
+    len = len - n;
+  }
+  return 0;
+}

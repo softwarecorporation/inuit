@@ -1,0 +1,36 @@
+import "../io.in";
+import "../../../inaug/image/snapshot.in";
+extern c fn inuit_render(request: Int, report: Int) -> Int;
+
+// RenderRequest from inuit_controls.h. The font length and face index
+// share a word, as do the context length and the logical width.
+fn snapshot(request: Int, report: Int, input: Int) -> Int {
+  if receive(3, request, input, 65536) == 0 { return 11; }
+  if receive(4, request + 16, input + 65536, 65536) == 0 { return 12; }
+  if receive(5, request + 40, input + 131072, 1048576) == 0 { return 13; }
+  let width: f32 = 390.0;
+  let height: f32 = 844.0;
+  let scale: f32 = 2.0;
+  store32(request + 28, width.to_bits());
+  store32(request + 32, height.to_bits());
+  store32(request + 36, scale.to_bits());
+  let scratch = input + 1179648;
+  let pixels = scratch + 8388608;
+  request[7] = scratch;
+  request[8] = 8388608;
+  request[9] = pixels;
+  request[10] = 780 * 4;
+  if (inuit_render(request, report) & 0xffffffff) != 0 { return 14; }
+  // The encoder can reuse the layout arena as soon as the frame is drawn.
+  let bytes = inuit-png(780, 1688, pixels, scratch, 8388608);
+  if bytes == 0 { return 15; }
+  return write-all(1, scratch, bytes);
+}
+
+fn main() -> Int {
+  let storage = calloc(1, 112 + 1179648 + 8388608 + 780 * 1688 * 4);
+  if storage == 0 { return 10; }
+  let code = snapshot(storage, storage + 88, storage + 112);
+  free(storage);
+  return code;
+}
