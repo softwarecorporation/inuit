@@ -9,7 +9,41 @@ pub struct Options {
 }
 
 /// Run one desktop window until the window manager closes it.
-pub fn show(options: Options, mut frames: Box<dyn Frames>) -> Result<(), String> {
+pub fn show(options: Options, frames: Box<dyn Frames>) -> Result<(), String> {
+    run(options, frames)
+}
+
+#[doc(hidden)]
+pub trait LinuxFrames: Frames {
+    fn linux_press(&mut self, index: usize, code: u32, sym: u32, shift: bool, pending: bool, prefix: bool);
+}
+
+// Select at the window entry point, not by Cargo feature. The two trait
+// objects occupy the same space and ordinary windows keep their old vtable.
+pub(super) trait WindowFrames: LinuxFrames {
+    const ORIGIN: bool;
+}
+
+impl WindowFrames for dyn Frames {
+    const ORIGIN: bool = false;
+}
+
+#[cfg(feature = "linux-key-origin")]
+impl WindowFrames for dyn LinuxFrames {
+    const ORIGIN: bool = true;
+}
+
+impl LinuxFrames for dyn Frames {
+    fn linux_press(&mut self, _: usize, _: u32, _: u32, _: bool, _: bool, _: bool) {}
+}
+
+#[cfg(feature = "linux-key-origin")]
+#[doc(hidden)]
+pub fn show_with_origin(options: Options, frames: Box<dyn LinuxFrames>) -> Result<(), String> {
+    run(options, frames)
+}
+
+fn run<F: WindowFrames + ?Sized>(options: Options, mut frames: Box<F>) -> Result<(), String> {
     let size = (options.size.0.round() as u32, options.size.1.round() as u32);
     extent(size, 1.).map_err(|e| e.to_string())?;
     let mut host = Host {
@@ -29,13 +63,13 @@ pub fn show(options: Options, mut frames: Box<dyn Frames>) -> Result<(), String>
     }
 }
 
-pub(super) struct Host {
+pub(super) struct Host<F: ?Sized = dyn Frames> {
     pub size: (u32, u32),
     pub title: String,
     pub input: Vec<Input>,
     pub repeats: Vec<usize>,
     capture: Option<std::rc::Rc<std::cell::Cell<bool>>>,
-    frames: Box<dyn Frames>,
+    pub(super) frames: Box<F>,
     gpu: Option<inuit_gpu::Renderer>,
 }
 
@@ -49,12 +83,14 @@ pub(super) fn extent((w, h): (u32, u32), scale: f32) -> io::Result<(u32, u32)> {
     Ok((width, height))
 }
 
+#[cfg(test)]
 impl Host {
-    #[cfg(test)]
     pub(super) fn software(frames: Box<dyn Frames>) -> Self {
         Self { size: (1, 1), title: String::new(), input: vec![], repeats: vec![], capture: None, frames, gpu: None }
     }
+}
 
+impl<F: WindowFrames + ?Sized> Host<F> {
     pub fn capturing_key(&self) -> bool {
         self.capture.as_ref().is_some_and(|flag| flag.get())
     }

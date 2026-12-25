@@ -259,7 +259,11 @@ impl App {
                 return inuit::show_in_window(host, scene.ir, scene.data, (w, h), title);
             }
             let live = live::Live::new(host, view, window, scene)?;
-            inuit_window::show(
+            #[cfg(not(all(target_os = "linux", feature = "linux-key-origin")))]
+            use inuit_window::show;
+            #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+            use inuit_window::show_with_origin as show;
+            show(
                 inuit_window::Options {
                     size: (w, h),
                     title,

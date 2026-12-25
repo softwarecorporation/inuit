@@ -26,7 +26,9 @@ Click-only views without tracked handles or key listeners keep Inuit's native bu
 
 `.capture_key_down(cx.listener(...))` runs from the root to the focused div. Then `.on_key_down(cx.listener(...))` bubbles back from that div to the root. Listeners on the same div run in registration order within each phase. `cx.stop_propagation()` skips all remaining listeners for that key, including the bubble phase if called during capture. Moving focus affects the next key. Call `cx.notify()` to redraw.
 
-The adapter translates single printable ASCII characters, navigation and editing keys, and command chords supplied by Inuit. Modifier information depends on the native backend. Key-up, physical key codes, IME and non-ASCII text input are unsupported.
+By default the adapter translates single printable ASCII characters, navigation and editing keys, and command chords supplied by Inuit. Modifier information depends on the native backend. Key-up, physical key codes in the application API and IME integration are unsupported.
+
+The experimental `linux-key-origin` feature routes physical non-ASCII Linux keys separately from text edits. A German `ö` key reports `;`, while French dead diaeresis followed by `o` reports `odiaeresis`. On the first prefix the window reads a Compose table using `LC_CTYPE` with a `C` fallback. Without a table, dead acute followed by `e` reports plain `e`. This leaves Inuit's text edits unchanged. Only sequences recognized by Inuit's prefix handling are covered, not arbitrary custom Compose sequences. Untagged non-ASCII commits stay text. This does not add a Wayland input-method client.
 
 Each auto-repeat delivers another key-down. As in GPUI 0.2.2, `KeyDownEvent.is_held` is `true` for Wayland timer repeats and `false` for X11 repeats. Initial presses and presses after release report `false`. Other hosts still report `false`; their upstream behavior has not been verified.
 

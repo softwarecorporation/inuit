@@ -59,7 +59,7 @@ impl Keyboard {
         }
     }
 
-    pub(super) fn key(&mut self, host: &mut Host, code: u32, pressed: bool, mods: u32) {
+    pub(super) fn key<F: crate::linux::host::WindowFrames + ?Sized>(&mut self, host: &mut Host<F>, code: u32, pressed: bool, mods: u32) {
         let group = (mods >> 13) & 3;
         if self.group != group {
             self.pending.reset();

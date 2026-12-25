@@ -18,7 +18,7 @@ impl Pending {
         *self = Pending::None;
     }
 
-    pub(super) fn key(&mut self, host: &mut super::Host, code: u32, pressed: bool, mods: u32, sym: u32) {
+    pub(super) fn key<F: super::host::WindowFrames + ?Sized>(&mut self, host: &mut super::Host<F>, code: u32, pressed: bool, mods: u32, sym: u32) {
         // AltGr selects a symbol level. It neither presses shortcut Alt nor
         // consumes a pending accent, even when mapped to a printing position.
         if sym == ISO_LEVEL3_SHIFT || (!pressed && sym == MULTI_KEY) {
@@ -40,8 +40,12 @@ impl Pending {
         {
             return;
         }
+        let pending = F::ORIGIN && !matches!(self, Pending::None);
         if let Some(text) = self.feed(sym) {
             host.input.truncate(start);
+            if F::ORIGIN {
+                host.frames.linux_press(start, code, sym, mods & 1 != 0, pending, text.is_empty());
+            }
             if !text.is_empty() {
                 host.input.push(Input::Text(text));
             }
@@ -53,6 +57,8 @@ impl Pending {
 
     // None leaves non-text events with the shared keyboard handler. An empty
     // string consumes a prefix or cancellation without editing the field.
+    // Keep the ordinary path inlined when both window specializations link.
+    #[cfg_attr(feature = "linux-key-origin", inline(always))]
     pub(super) fn feed(&mut self, sym: u32) -> Option<String> {
         match sym {
             MULTI_KEY => *self = Pending::Compose,

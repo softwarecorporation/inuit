@@ -2,6 +2,9 @@ use super::*;
 use inuit_window::{Frames, Input};
 use std::collections::HashMap;
 
+#[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+mod origin;
+
 pub(super) struct Scene {
     pub ir: Vec<u8>,
     pub data: Vec<u8>,
@@ -69,6 +72,8 @@ pub(super) struct Live<T> {
     keys: Keys,
     shift: bool,
     wayland: bool,
+    #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+    origin: origin::Keyboard,
     events: Rc<RefCell<Vec<String>>>,
 }
 
@@ -101,6 +106,8 @@ impl<T: Render> Live<T> {
             keys: scene.keys,
             shift: false,
             wayland: false,
+            #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+            origin: origin::Keyboard::default(),
             events,
         })
     }
@@ -117,6 +124,19 @@ impl<T: Render> Live<T> {
         self.clicks = scene.clicks;
         self.keys = scene.keys;
         Ok(replaced)
+    }
+
+    fn dispatch_key(&mut self, event: &KeyDownEvent) -> Result<bool, String> {
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let routed = self.keys.dispatch(event, &mut self.window, &mut app);
+        if app.notified {
+            self.refresh()?;
+        }
+        Ok(routed)
     }
 
     fn dispatch_clicks(&mut self) -> Result<(), String> {
@@ -162,6 +182,22 @@ impl<T: Render> Live<T> {
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+impl<T: Render> inuit_window::LinuxFrames for Live<T> {
+    fn linux_press(
+        &mut self,
+        index: usize,
+        evdev: u32,
+        keysym: u32,
+        shift: bool,
+        pending: bool,
+        prefix: bool,
+    ) {
+        self.origin
+            .press(index, evdev, keysym, shift, pending, prefix);
+    }
+}
+
 impl<T: Render> Frames for Live<T> {
     #[cfg(target_os = "linux")]
     fn wayland_keyboard(&mut self) {
@@ -194,15 +230,54 @@ impl<T: Render> Frames for Live<T> {
             self.refresh()?;
         }
         if self.keys.is_empty() {
+            #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+            {
+                // A resize can restore listeners mid-repeat. Remember which
+                // physical key started it even when nobody handles this frame.
+                for (i, item) in input.iter().enumerate() {
+                    while self.origin.take_prefix(i).is_some() {}
+                    if let Input::Text(_) = item {
+                        self.origin
+                            .take(i, self.wayland, repeats.binary_search(&i).is_ok());
+                    }
+                }
+                self.origin.queued.clear();
+            }
             return self.screen_frame(width, height, scale, input, draw);
         }
+        // A trailing compose prefix still needs dispatch after the last pointer event.
+        let last_input = input.len();
+        #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+        let last_input = last_input
+            + usize::from(
+                self.origin
+                    .queued
+                    .back()
+                    .is_some_and(|(i, _)| *i == input.len()),
+            );
         let mut start = 0;
-        for (i, item) in input.iter().enumerate() {
-            let mut event = KeyDownEvent::from_input(item, &mut self.shift);
-            if self.wayland
-                && let Some(key) = &mut event
-            {
-                key.is_held = repeats.binary_search(&i).is_ok();
+        for i in 0..=input.len() {
+            #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+            while let Some(prefix) = self.origin.take_prefix(i) {
+                if start < i {
+                    self.screen_frame(width, height, scale, &input[start..i], &mut |_| {})?;
+                    start = i;
+                }
+                self.dispatch_key(&prefix)?;
+            }
+            let Some(item) = input.get(i) else { break };
+            let held = self.wayland && repeats.binary_search(&i).is_ok();
+            #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+            let event = if let Input::Text(_) = item {
+                self.origin.take(i, self.wayland, held)
+            } else {
+                None
+            };
+            #[cfg(not(all(target_os = "linux", feature = "linux-key-origin")))]
+            let event: Option<KeyDownEvent> = None;
+            let mut event = event.or_else(|| KeyDownEvent::from_input(item, &mut self.shift));
+            if let Some(key) = &mut event {
+                key.is_held = held;
             }
             if event.is_none() && !matches!(item, Input::PressDown(..) | Input::Tap(..)) {
                 continue;
@@ -235,7 +310,7 @@ impl<T: Render> Frames for Live<T> {
                             }
                         }
                         if target.is_none()
-                            && start == input.len()
+                            && start == last_input
                             && self.events.borrow().is_empty()
                         {
                             presented = true;
@@ -279,27 +354,22 @@ impl<T: Render> Frames for Live<T> {
                 }
                 continue;
             }
-            let mut app = App {
-                opened: true,
-                notified: false,
-                stopped: false,
-            };
             // An unfocused Tab must not give an Inuit button a separate focus
             // that Enter or Space can activate behind the view's back.
             if let Some(event) = event
-                && (self.keys.dispatch(&event, &mut self.window, &mut app)
-                    || event.keystroke.key == "tab")
+                && (self.dispatch_key(&event)? || event.keystroke.key == "tab")
             {
                 start = i + 1;
-                if app.notified {
-                    self.refresh()?;
-                }
             }
         }
         self.screen_frame(width, height, scale, &input[start..], draw)
     }
 
     fn needs_frame(&self) -> bool {
+        #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+        if !self.origin.queued.is_empty() {
+            return true;
+        }
         self.screen.needs_frame()
     }
     fn accessibility(&self) -> &[inuit_window::Control] {
@@ -320,6 +390,50 @@ impl<T: Render> Frames for Live<T> {
 mod tests {
     use super::*;
     use Input::{PressDown, PressUp};
+
+    #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+    #[test]
+    fn resizing_listeners_preserves_the_current_physical_key() {
+        use inuit_window::LinuxFrames;
+        struct Probe(FocusHandle, Vec<(String, bool)>);
+        impl Render for Probe {
+            fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let root = div().id("click").size_full().on_click(|_, _, _| {});
+                if w.viewport_size().width.0 < 100. {
+                    return root;
+                }
+                self.0.focus(w);
+                root.track_focus(&self.0).on_key_down(cx.listener(
+                    |probe, event: &KeyDownEvent, _, _| {
+                        probe.1.push((event.keystroke.key.clone(), event.is_held));
+                    },
+                ))
+            }
+        }
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let view = app.new(|cx| Probe(cx.focus_handle(), vec![]));
+        let mut window = Window::new(size(px(80.), px(60.)));
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let mut live = Live::new(host, view, window, scene).unwrap();
+        live.wayland_keyboard();
+        live.linux_press(0, 39, 0xf6, false, false, false);
+        live.frame(120., 60., 1., &[Input::Text("ö".into())], &mut |_| {})
+            .unwrap();
+        let w = [Input::Text("w".into())];
+        live.frame(80., 60., 1., &w, &mut |_| {}).unwrap();
+        live.frame_with_repeats(120., 60., 1., &w, &[0], &mut |_| {})
+            .unwrap();
+        assert_eq!(
+            live.view.0.borrow().1,
+            [(";".into(), false), ("w".into(), true)]
+        );
+    }
 
     #[test]
     fn explicit_tab_order_matches_gpui_x11() {
@@ -624,6 +738,19 @@ mod tests {
             live.frame_with_repeats(100., 100., 1., &mixed, &[2, 4], &mut |_| {})
                 .unwrap();
             assert_eq!(live.view.0.borrow().log, "down*down*xx");
+        }
+
+        #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+        {
+            // Only the middle Ö comes from a keyboard. Adjacent commits
+            // must neither claim its origin nor inherit its repeat flag.
+            live.view.0.borrow_mut().log.clear();
+            inuit_window::LinuxFrames::linux_press(&mut live, 1, 18, 0xd6, true, false, false);
+            let input = ["Ö", "Ö", "Ö", "日本", "e\u{301}", "ö"].map(|s| Input::Text(s.into()));
+            live.frame_with_repeats(100., 100., 1., &input, &[1], &mut |_| {})
+                .unwrap();
+            live.frame(100., 100., 1., &input, &mut |_| {}).unwrap();
+            assert_eq!(live.view.0.borrow().log, "*e");
         }
 
         // A press focuses before release. Releasing elsewhere cancels only

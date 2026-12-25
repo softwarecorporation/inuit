@@ -270,11 +270,11 @@ impl Buffer {
     }
 }
 
-pub(in crate::linux) fn run(host: Host, display: OsString) -> io::Result<()> {
+pub(in crate::linux) fn run<F: crate::linux::host::WindowFrames + ?Sized>(host: Host<F>, display: OsString) -> io::Result<()> {
     run_connected(host, Connection::connect(display)?)
 }
 
-fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
+fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>, mut c: Connection) -> io::Result<()> {
     let compositor = c.bind("wl_compositor", 4)?;
     let shm = c.bind("wl_shm", 1)?;
     let wm = c.bind("xdg_wm_base", 1)?;

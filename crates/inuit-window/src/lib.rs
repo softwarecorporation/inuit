@@ -275,3 +275,6 @@ mod linux;
 
 #[cfg(target_os = "linux")]
 pub use linux::{Options, show};
+#[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+#[doc(hidden)]
+pub use linux::{LinuxFrames, show_with_origin};

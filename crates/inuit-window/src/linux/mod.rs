@@ -10,3 +10,5 @@ mod host;
 use host::{Host, readable};
 #[cfg(target_os = "linux")]
 pub use host::{Options, show};
+#[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+pub use host::{LinuxFrames, show_with_origin};

@@ -361,7 +361,7 @@ fn authority(number: u16) -> io::Result<Option<Vec<u8>>> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn run(mut host: super::Host) -> io::Result<()> {
+pub(super) fn run<F: super::host::WindowFrames + ?Sized>(mut host: super::Host<F>) -> io::Result<()> {
     use std::os::{
         linux::net::SocketAddrExt,
         unix::net::{SocketAddr, UnixStream},
