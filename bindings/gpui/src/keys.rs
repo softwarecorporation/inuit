@@ -150,6 +150,7 @@ type Handler = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 #[derive(Default)]
 pub(super) struct Keys {
     focus: Option<FocusHandle>,
+    capture: Vec<Handler>,
     handlers: Vec<Handler>,
     pub children: Vec<Keys>,
 }
@@ -157,6 +158,14 @@ pub(super) struct Keys {
 impl Div {
     pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
         self.keys.focus = Some(handle.clone());
+        self
+    }
+
+    pub fn capture_key_down(
+        mut self,
+        f: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.keys.capture.push(Box::new(f));
         self
     }
 
@@ -169,18 +178,63 @@ impl Div {
     }
 }
 
+// Borrow the search stack until we reach the focused div. Only then can we
+// run captures from the root without visiting unrelated branches again.
+struct Capture<'a> {
+    parent: Option<&'a Capture<'a>>,
+    listeners: &'a [Handler],
+}
+
+impl Capture<'_> {
+    fn run(&self, event: &KeyDownEvent, window: &mut Window, app: &mut App) {
+        if let Some(parent) = self.parent {
+            parent.run(event, window, app);
+        }
+        for listener in self.listeners {
+            if app.stopped {
+                break;
+            }
+            listener(event, window, app);
+        }
+    }
+}
+
 impl Keys {
     pub fn is_empty(&self) -> bool {
-        self.focus.is_none() && self.handlers.is_empty() && self.children.is_empty()
+        self.focus.is_none()
+            && self.capture.is_empty()
+            && self.handlers.is_empty()
+            && self.children.is_empty()
     }
 
-    // Resolve the target once. A listener moving focus changes the next key's route.
     pub fn dispatch(&self, event: &KeyDownEvent, window: &mut Window, app: &mut App) -> bool {
-        if !self.focus.as_ref().is_some_and(|h| h.is_focused(window))
-            && !self
-                .children
-                .iter()
-                .any(|child| child.dispatch(event, window, app))
+        self.route(event, window, app, None)
+    }
+
+    fn route(
+        &self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        app: &mut App,
+        parent: Option<&Capture<'_>>,
+    ) -> bool {
+        let capture = Capture {
+            parent,
+            listeners: &self.capture,
+        };
+        let route = if self.capture.is_empty() {
+            parent
+        } else {
+            Some(&capture)
+        };
+        if self.focus.as_ref().is_some_and(|h| h.is_focused(window)) {
+            if let Some(route) = route {
+                route.run(event, window, app);
+            }
+        } else if !self
+            .children
+            .iter()
+            .any(|child| child.route(event, window, app, route))
         {
             return false;
         }

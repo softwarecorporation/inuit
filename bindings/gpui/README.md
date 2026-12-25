@@ -14,9 +14,11 @@ Add `features = ["quarter-pixel-text"]` to the dependency to opt into quarter-pi
 
 Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit root for a two-button example. Give each clickable div a unique nonempty string `id` and one `on_click(cx.listener(...))`. Inuit handles hit testing and release cancellation. Call `cx.notify()` in the listener after changing the view. The binding renders again after each notified click or a resize. It dispatches queued clicks by ID against the latest listeners and skips removed IDs.
 
-For keyboard input, store a `cx.focus_handle()` in the view, call `window.focus(&handle)` and attach `.track_focus(&handle)` to one div. Register `.on_key_down(cx.listener(...))` on that div or its ancestors. Keys bubble from the focused div until `cx.stop_propagation()`. Moving focus affects the next key. Call `cx.notify()` to redraw. Clicks and Tab do not automatically move this focus.
+For keyboard input, store a `cx.focus_handle()` in the view, call `window.focus(&handle)` and attach `.track_focus(&handle)` to one div. Clicks and Tab do not automatically move this focus.
 
-The adapter translates single printable ASCII characters, navigation and editing keys, and command chords supplied by Inuit. Modifier information depends on the native backend. Key-up, capture, physical key codes, IME and non-ASCII text input are unsupported.
+`.capture_key_down(cx.listener(...))` runs from the root to the focused div. Then `.on_key_down(cx.listener(...))` bubbles back from that div to the root. Listeners on the same div run in registration order within each phase. `cx.stop_propagation()` skips all remaining listeners for that key, including the bubble phase if called during capture. Moving focus affects the next key. Call `cx.notify()` to redraw.
+
+The adapter translates single printable ASCII characters, navigation and editing keys, and command chords supplied by Inuit. Modifier information depends on the native backend. Key-up, physical key codes, IME and non-ASCII text input are unsupported.
 
 Each auto-repeat delivers another key-down with `KeyDownEvent.is_held` set to `false`. This matches GPUI 0.2.2 on X11: for both `q` and Down, the initial press, eight repeats and the press after release all reported `false`. The adapter uses this behavior on all hosts. Other upstream backends have not been verified.
 

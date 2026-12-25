@@ -231,6 +231,19 @@ mod tests {
                 let initial = self.log.is_empty();
                 div()
                     .size_full()
+                    .capture_key_down(cx.listener(|board, event: &KeyDownEvent, window, cx| {
+                        match event.keystroke.key.as_str() {
+                            "escape" => {
+                                board.log.push('!');
+                                cx.stop_propagation();
+                            }
+                            "tab" => {
+                                board.log.push('r');
+                                board.second.focus(window);
+                            }
+                            _ => {}
+                        }
+                    }))
                     .on_key_down(cx.listener(|board, _, _, _| board.log.push('R')))
                     .child(
                         div()
@@ -238,9 +251,9 @@ mod tests {
                             .id("start")
                             .size(px(40.))
                             .on_click(cx.listener(|board, _, window, _| window.focus(&board.first)))
-                            .on_key_down(cx.listener(|board, _, window, cx| {
+                            .capture_key_down(cx.listener(|board, _, _, _| board.log.push('a')))
+                            .on_key_down(cx.listener(|board, _, _, cx| {
                                 board.log.push('A');
-                                board.second.focus(window);
                                 cx.notify();
                             })),
                     )
@@ -286,20 +299,23 @@ mod tests {
             assert_eq!(draws, 1);
             live.view.0.borrow().log.clone()
         };
-        assert_eq!(frame(&[Input::Key(Key::Up)]), "");
+        assert_eq!(frame(&[Input::Key(Key::Escape)]), "");
+        // Escape stops at the root. Tab moves focus during capture, but both
+        // phases still visit the first div. Only X goes to the second div.
         assert_eq!(
             frame(&[
                 Input::Tap(10., 10.),
+                Input::Key(Key::Escape),
                 Input::Key(Key::Tab),
                 Input::Text("X".into())
             ]),
-            "ARx"
+            "!raARx"
         );
         frame(&[Input::Key(Key::Modifier {
             modifier: "shift",
             pressed: true,
         })]);
-        assert_eq!(frame(&[Input::Key(Key::Up)]), "ARxup");
+        assert_eq!(frame(&[Input::Key(Key::Up)]), "!raARxup");
         live.view.0.borrow_mut().log.clear();
         let mixed = [
             Input::Key(Key::Down),
