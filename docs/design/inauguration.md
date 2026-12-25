@@ -66,7 +66,13 @@ depends on details of `b77db352` that need checking when the compiler changes:
 - At `b77db352` the host supplied loads and stores. The native compiler at
   `0ed6b598` emits them directly, so the driver no longer supplies them.
 - Calls within the object use fixed branch offsets. `run.sh` keeps helper
-  functions in place because stripping one invalidated the branch to `data_parse`.
+  functions in place because stripping one broke the old data reader.
+
+The [data benchmark](../../examples/bench-languages/data.in) now calls
+`inuit-core`’s JSON parser through native bindings on every iteration. The
+compiler represents borrowed document, value and writer handles as `Int`.
+Only the binding knows their layout. The keys and action prefix are native
+`String` literals, and the handles expire when `in_data` returns.
 
 ## The parts of Inuit in Inauguration
 

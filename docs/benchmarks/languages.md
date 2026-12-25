@@ -28,10 +28,12 @@ shortest time. A ratio below 1 means less time. A dash means no measurement.
   at scale 2. No font work runs inside the paint timer.
 - **Data.** Each call parsed that fixture's JSON and read the bindings for
   headings, repeated rows and text.
-  The recorded run compared 309 output bytes per call. The current fixture compares 300. Rust uses `inuit-core`’s
-  general JSON parser and field lookup. The ports read the compact fixture’s
-  unescaped strings and unsigned decimal IDs, copying the digits directly.
-  This measures those lookups and substitutions, not View IR parsing.
+  These timings cover the old 309-byte output. Only Rust used `inuit-core`’s
+  general JSON parser then. Both ports read compact unescaped strings and
+  copied decimal digits directly. The current 300-byte benchmark calls the
+  same parser from Rust and Inauguration on every timed iteration. `data.in`
+  selects fields, traverses arrays and assembles actions through bindings.
+  Zig still uses its compact reader. The table predates this change.
 - **Editing.** Replace the selection `文` in `A文Z` with `é界`, move left
   twice and right once, then delete backward and forward. The check compares
   all three UTF-8 text snapshots and six caret byte offsets per trace against

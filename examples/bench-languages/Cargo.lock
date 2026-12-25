@@ -311,6 +311,7 @@ dependencies = [
  "inuit-image",
  "inuit-inaug",
  "miniz_oxide",
+ "once_cell",
  "ttf-parser",
  "unicode-bidi",
  "unicode-script",

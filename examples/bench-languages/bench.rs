@@ -298,6 +298,7 @@ fn main() {
             },
         )
     };
+    data::check_bindings();
     let bindings = checked(
         n,
         &format!("Companion data × {}", 100 * percent),

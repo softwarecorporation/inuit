@@ -1,120 +1,43 @@
-// Compact companion JSON only. Each token holds a borrowed byte span and
-// the address of the next sibling. Open containers use that link as a stack.
-fn data_parse(src: Int, len: Int, tokens: Int) -> Int {
-  let pos = src;
-  let limit = src + len;
-  let next = tokens;
-  let parent = 0;
-  while pos < limit {
-    let c = load8(pos);
-    pos = pos + 1;
-    if c == 125 || c == 93 {
-      if parent == 0 { return 0; }
-      let closed = parent;
-      parent = load64(closed + 16);
-      store64(closed + 16, next);
-    } else if c != 58 && c != 44 {
-      if next >= tokens + 64 * 24 { return 0; }
-      let token = next;
-      next = next + 24;
-      if c == 123 || c == 91 {
-        store64(token, pos);
-        store64(token + 8, 0);
-        store64(token + 16, parent);
-        parent = token;
-      } else {
-        let start = pos - 1;
-        if c == 34 {
-          start = pos;
-          while pos < limit && load8(pos) != 34 {
-            pos = pos + 1;
-          }
-          if pos == limit { return 0; }
-          store64(token + 8, pos - start);
-          pos = pos + 1;
-        } else {
-          if c < 48 || c > 57 { return 0; }
-          while pos < limit && load8(pos) >= 48 && load8(pos) <= 57 {
-            pos = pos + 1;
-          }
-          store64(token + 8, pos - start);
-        }
-        store64(token, start);
-        store64(token + 16, next);
-      }
-    }
-  }
-  if parent != 0 || next == tokens { return 0; }
-  return 1;
-}
+// Borrowed handles last for one call. Writes fail together if a field is
+// missing, has the wrong type or doesn't fit the caller's output buffer.
+extern c fn bench_parse(source: Int) -> Int;
+extern c fn bench_field(object: Int, key: String) -> Int;
+extern c fn bench_count(array: Int) -> Int;
+extern c fn bench_at(array: Int, index: Int) -> Int;
+extern c fn bench_text(out: Int, object: Int, key: String) -> void;
+extern c fn bench_number(out: Int, object: Int, key: String) -> void;
+extern c fn bench_append(out: Int, text: String) -> void;
 
-fn data_field(obj: Int, literals: Int, index: Int) -> Int {
-  let key = load64(literals + index * 16);
-  let len = load64(literals + index * 16 + 8);
-  let limit = load64(obj + 16);
-  let field = obj + 24;
-  while field + 24 < limit {
-    if load64(field + 8) == len {
-      let name = load64(field);
-      let i = 0;
-      while i < len && load8(name + i) == load8(key + i) {
-        i = i + 1;
-      }
-      if i == len { return field + 24; }
-    }
-    field = load64(field + 24 + 16);
-  }
-  return 0;
-}
+fn in_data(source: Int, out: Int) -> Int {
+  let root = bench_parse(source);
+  if root == 0 { return 0; }
+  bench_text(out, root, "title");
+  bench_text(out, root, "subtitle");
+  bench_text(out, root, "linkStatus");
+  bench_text(out, root, "itemsTitle");
 
-fn data_append(dst: Int, limit: Int, span: Int) -> Int {
-  if span == 0 || dst == 0 { return 0; }
-  let src = load64(span);
-  let len = load64(span + 8);
-  if dst + len > limit { return 0; }
+  let items = bench_field(root, "items");
+  let itemCount = bench_count(items);
+  if itemCount < 0 { return 0; }
   let i = 0;
-  while i < len {
-    // A nested call in store8's second argument overwrites x0 at b77db352.
-    let byte = load8(src + i);
-    store8(dst + i, byte);
+  while i < itemCount {
+    let item = bench_at(items, i);
+    bench_append(out, "choose:");
+    bench_number(out, item, "id");
+    bench_text(out, item, "label");
+    bench_text(out, item, "tag");
     i = i + 1;
   }
-  return dst + len;
-}
 
-// Literal indices follow LITERALS in data.rs. IDs are already decimal text.
-fn in_data(src: Int, len: Int, dst: Int, cap: Int, literals: Int, tokens: Int) -> Int {
-  if data_parse(src, len, tokens) == 0 { return 0; }
-  let limit = dst + cap;
-  let cursor = dst;
-  let key = 0;
-  while key < 4 {
-    cursor = data_append(cursor, limit, data_field(tokens, literals, key));
-    key = key + 1;
+  let log = bench_field(root, "log");
+  let entryCount = bench_count(log);
+  if entryCount < 0 { return 0; }
+  let j = 0;
+  while j < entryCount {
+    let entry = bench_at(log, j);
+    bench_text(out, entry, "caption");
+    bench_text(out, entry, "json");
+    j = j + 1;
   }
-  let items = data_field(tokens, literals, 4);
-  if items == 0 { return 0; }
-  let item = items + 24;
-  while item < load64(items + 16) {
-    cursor = data_append(cursor, limit, literals + 11 * 16);
-    key = 5;
-    while key < 8 {
-      cursor = data_append(cursor, limit, data_field(item, literals, key));
-      key = key + 1;
-    }
-    item = load64(item + 16);
-  }
-  let log = data_field(tokens, literals, 8);
-  if log == 0 { return 0; }
-  let entry = log + 24;
-  while entry < load64(log + 16) {
-    key = 9;
-    while key < 11 {
-      cursor = data_append(cursor, limit, data_field(entry, literals, key));
-      key = key + 1;
-    }
-    entry = load64(entry + 16);
-  }
-  if cursor == 0 { return 0; }
-  return cursor - dst;
+  return 1;
 }
