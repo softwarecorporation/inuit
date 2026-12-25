@@ -2039,6 +2039,9 @@ On 64-bit targets [Inauguration](../../inaug/image/png.in) expands grey
 and RGB rows with a transparency key at depths 8 and 16. The key spans one
 pixel. `inuit-png-keyed` chooses the loop once per row, compares every byte
 before dropping the low bytes and writes only the current pass's columns.
+For 16-bit RGB it reads eight bytes and masks off the following sample.
+The last pixel uses two overlapping four-byte reads inside its six bytes,
+including when an Adam7 pass has only one pixel in a row.
 Packed samples still use the palette. Opaque images keep their Rust loop:
 using the same native comparison for them slowed the RGB controls.
 
@@ -2049,6 +2052,14 @@ the key, one-byte differences, white and black. Median CPU time fell from
 for RGB8 and 1,215 to 1,106 µs for RGB16. The RGB16 ranges were 1,204–1,248
 and 1,085–1,121 µs. Allocation requests were unchanged. These fixtures
 exercise key matching, not typical photographic compression.
+
+The first RGB16 loop slowed Linux x86-64 decoding. Against `63cd2440`,
+the wide read reduced median CPU time on a 513 × 385 keyed image from
+3.169 to 2.575 ms and its Adam7 counterpart from 2.954 to 2.361 ms in
+12 rotated rounds. The 31 × 33 Adam7 case still trailed `c83558b1` by
+4.3% on one core. On Apple Silicon, ten samples of ten decodes with
+alternating key matches took 3.615 versus 3.356 ms per ordinary image
+and 3.496 versus 3.194 ms per Adam7 image at 513 × 385.
 
 ### PNG alpha samples
 

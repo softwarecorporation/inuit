@@ -92,14 +92,24 @@ fn inuit-png-keyed(line: Int, bytes: Int, key: Int, count: Int, out: Int, step: 
       out = out + step;
     }
   } else {
-    while line < end {
-      // Two overlapping words read exactly six bytes, including the last pixel.
+    // A wide load can borrow two bytes from the next pixel, never the next row.
+    let last = end - 6;
+    let clear = (transparent & 255) | ((transparent >> 8) & 0xff00) | ((transparent >> 16) & 0xff0000);
+    while line < last {
+      let pixel = load64(line) & 0xffffffffffff;
+      if pixel == transparent {
+        store32(out, clear);
+      } else {
+        store32(out, (pixel & 255) | ((pixel >> 8) & 0xff00) | ((pixel >> 16) & 0xff0000) | 0xff000000);
+      }
+      line = line + 6;
+      out = out + step;
+    }
+    if line < end {
       let pixel = (load32(line) & 0xffff) | ((load32(line + 2) & 0xffffffff) << 16);
       let rgb = (pixel & 255) | ((pixel >> 8) & 0xff00) | ((pixel >> 16) & 0xff0000);
       if pixel != transparent { rgb = rgb | 0xff000000; }
       store32(out, rgb);
-      line = line + 6;
-      out = out + step;
     }
   }
   return 1;
