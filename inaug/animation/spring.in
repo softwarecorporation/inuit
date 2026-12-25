@@ -249,19 +249,22 @@ fn spring-apply(start-value: Int, start-velocity: Int, target: Int, stiffness: I
 
 struct SpringGoal { Float target; Float stiffness; Float damping; Float gap; Float seconds }
 
+// The pinned Apple backend needs a typed Int between indexing and conversion.
+fn spring-number(word: Int) -> Float { return f64_from_bits(word); }
+
 // Both records use the segment ABI. The proposed start is unknown until
 // we sample the old trajectory at the event, not at the predicted frame.
 fn inuit-spring-retarget(segment: Int, proposed: Int, curves: Int, out: Int) -> Int {
   let old = SpringGoal {
-    target: f64_from_bits(segment[2]), stiffness: f64_from_bits(segment[3]),
-    damping: f64_from_bits(segment[4]), gap: f64_from_bits(segment[5]), seconds: f64_from_bits(segment[6])
+    target: spring-number(segment[2]), stiffness: spring-number(segment[3]),
+    damping: spring-number(segment[4]), gap: spring-number(segment[5]), seconds: spring-number(segment[6])
   };
   let next = SpringGoal {
-    target: f64_from_bits(proposed[2]), stiffness: f64_from_bits(proposed[3]),
-    damping: f64_from_bits(proposed[4]), gap: f64_from_bits(proposed[5]), seconds: f64_from_bits(proposed[6])
+    target: spring-number(proposed[2]), stiffness: spring-number(proposed[3]),
+    damping: spring-number(proposed[4]), gap: spring-number(proposed[5]), seconds: spring-number(proposed[6])
   };
-  let time = f64_from_bits(proposed[7]);
-  let since = f64_from_bits(segment[7]);
+  let time = spring-number(proposed[7]);
+  let since = spring-number(segment[7]);
   if spring-power(next.target.to_bits()) == 2047 { return 3; }
   if spring-power(time.to_bits()) == 2047 { return 2; }
   let same_curve = old.stiffness == next.stiffness && old.damping == next.damping && old.gap == next.gap;
@@ -288,9 +291,9 @@ fn inuit-spring-retarget(segment: Int, proposed: Int, curves: Int, out: Int) -> 
 // and the time the goal changed. Sampling never advances the segment.
 fn inuit-spring-sample(segment: Int, clock: Int, frame: Int, out: Int) -> Int {
   let time = f64_from_bits(clock);
-  let since = f64_from_bits(segment[7]);
+  let since = spring-number(segment[7]);
   if spring-power(clock) == 2047 || time < since { return 0; }
-  let seconds = f64_from_bits(segment[6]);
+  let seconds = spring-number(segment[6]);
   let start = segment[0];
   let velocity = segment[1];
   let goal = segment[2];
