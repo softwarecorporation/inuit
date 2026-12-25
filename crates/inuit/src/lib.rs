@@ -2079,28 +2079,43 @@ mod live {
                 if bind_field { self.fields.bind(context); }
                 self.pointer.bind(context);
                 self.fields.bind_focus(context);
-                let bytes = serde_json::to_vec(context).map_err(|e| e.to_string())?;
                 if let Some(cache) = &mut self.retained {
                     cache.scroll = None;
                     // Host style overrides can themselves bind sizes to scroll.
-                    if let Some(state) = context["inuit"].as_object()
+                    if let Some(root) = context.as_object()
+                        && let Some(state) = root.get("inuit").and_then(Value::as_object)
                         && let Some(map) = state.get("scroll").and_then(Value::as_object)
                         && !map.is_empty() && map.values().all(Value::is_number)
                         && state.iter().all(|(k, v)| k == "scroll" || (k == "fields" && v.as_object().is_some_and(|m| m.is_empty())))
-                        && bytes.len() <= 256 * 1024 && inuit_inaug::binding().is_some()
+                        && inuit_inaug::binding().is_some()
                         && *cache.independent.get_or_insert_with(|| bindings::independent(&self.ir, &mut self.host.arena))
                     {
-                        // Compare everything except the map, after all interaction
-                        // state is bound. Use the reader's decimal rounding.
-                        let data = serde_json::to_vec(&context["inuit"]["scroll"].take()).map_err(|e| e.to_string())?;
-                        if let Ok(map) = inuit_core::json::parse(&data, &mut Scratch::new(&mut self.host.arena)) {
-                            let base = serde_json::to_vec(context).map_err(|e| e.to_string())?;
-                            let offsets = map.fields().iter().map(|f| (f.key.to_owned(), f.value.num().unwrap() as f32)).collect();
-                            cache.scroll = Some(bindings::Scroll { base, offsets });
+                        // Record the top-level state as we write it. A nested
+                        // object may have the same name and identical bytes.
+                        let mut bytes = Vec::with_capacity(128);
+                        let mut state = 0..0;
+                        bytes.push(b'{');
+                        for (key, value) in root {
+                            if bytes.len() > 1 { bytes.push(b','); }
+                            serde_json::to_writer(&mut bytes, key).map_err(|e| e.to_string())?;
+                            bytes.push(b':');
+                            let start = bytes.len();
+                            serde_json::to_writer(&mut bytes, value).map_err(|e| e.to_string())?;
+                            if key == "inuit" { state = start..bytes.len(); }
                         }
+                        bytes.push(b'}');
+                        // Use the reader's decimal rounding.
+                        if bytes.len() <= 256 * 1024
+                            && let Ok(interaction) = inuit_core::json::parse(&bytes[state.clone()], &mut Scratch::new(&mut self.host.arena))
+                            && let Some(map) = interaction.field("scroll")
+                        {
+                            let offsets = map.fields().iter().map(|f| (f.key.to_owned(), f.value.num().unwrap() as f32)).collect();
+                            cache.scroll = Some(bindings::Scroll { state, offsets });
+                        }
+                        return Ok(bytes);
                     }
                 }
-                Ok(bytes)
+                serde_json::to_vec(context).map_err(|e| e.to_string())
             };
             // Only a focused editor can replace an application value. Otherwise
             // save just the interaction state, not every row in the document.
@@ -2727,14 +2742,15 @@ mod live {
 
         #[test]
         fn scrolling_nested_rows_matches_full_lowering() {
-            let template = "scroll #outer h-[72px] w-full\n  scroll #inner h-[100px] w-full\n    for row in {rows}\n      button h-[40px] @click=\"read:{row}\"\n        \"{row}\"\n";
-            let data = br#"{"rows":["a","b","c","d","e"],"inuit":{"scroll":{"screen/outer":1}}}"#;
+            let template = "scroll #outer h-[72px] w-full\n  scroll #inner h-[100px] w-full\n    for row in {rows}\n      button h-[40px] @click=\"read:{row}\"\n        \"{caption}:{row}\"\n";
+            let data = br#"{"caption":"old","inuit":{"scroll":{"screen/outer":1}},"rows":["a","b","c","d","e"]}"#;
             let (mut live, mut full) = (screen(template, data), screen(template, data));
             let mut context: Value = serde_json::from_slice(data).unwrap();
             compare(&mut live, &mut full, &[], (180., 120., 1.25));
             assert_eq!(live.retained.as_ref().unwrap().bindings.is_some(), inuit_inaug::binding().is_some());
             for (i, scale) in [1.25, 1.25, 1.25, 1.5, 1.5].into_iter().enumerate() {
                 context["inuit"]["scroll"] = json!({"screen/outer": 14.75, "screen/outer/inner": 19.375 * i as f32});
+                if i == 1 { context["caption"] = json!("new"); }
                 if i == 2 { context["rows"][2] = json!("changed"); }
                 if i == 4 { context["inuit"]["scroll"].as_object_mut().unwrap().remove("screen/outer"); }
                 let bytes = serde_json::to_vec(&context).unwrap();
@@ -2742,6 +2758,7 @@ mod live {
                 compare(&mut live, &mut full, &[], (180., 120., scale));
                 if i == 1 {
                     live.show(&[], 180., 120., scale, &mut |frame| {
+                        assert!(frame.screen.nodes.iter().any(|n| n.text == "new:a"));
                         let offsets: Vec<_> = frame.screen.nodes.iter().filter(|n| n.kind == Kind::Scroll).map(|n| n.scroll).collect();
                         assert_eq!(offsets, [14.75 * scale, 19.375 * scale]);
                     }).unwrap();

@@ -599,8 +599,9 @@ data would need more scratch, the next edit uses the full reader.
 For a numeric `inuit.scroll` map, the live host can reuse lowering while
 still comparing every layout input. It checks the decoded template root
 once for any mention of `inuit`, and rejects other interaction state except
-an empty fields map. Both the viewport and the serialized context outside
-the scroll map must match. The host restores every row scope and applies
+an empty fields map. The host records the byte range of that top-level
+state while writing the context once. The viewport and the bytes on both
+sides of the range must match. The host restores every row scope and applies
 the new offsets at the current scale. Each changed scroll or list invalidates
 its ancestors, and previously clipped rows can draw again.
 Only direct text edits keep a table of source offsets. Both caches store

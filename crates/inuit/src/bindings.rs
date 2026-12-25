@@ -20,7 +20,7 @@ pub(super) fn independent(ir: &[u8], arena: &mut [u8]) -> bool {
 }
 
 pub(super) struct Scroll {
-    pub base: Vec<u8>,
+    pub state: Range<usize>,
     pub offsets: BTreeMap<String, f32>,
 }
 
@@ -101,8 +101,10 @@ impl Bindings {
         }
         if classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
             + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>() > room { return None; }
-        let context = scroll.map_or(context, |s| s.base.as_slice());
-        Some(Self { context: context.to_vec(), text, strings: strings.into_boxed_str(), classes, names, rows, templates, items })
+        let context = if let Some(scroll) = scroll {
+            [&context[..scroll.state.start], &context[scroll.state.end..]].concat()
+        } else { context.to_vec() };
+        Some(Self { context, text, strings: strings.into_boxed_str(), classes, names, rows, templates, items })
     }
 
     pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>, scroll: Option<&Scroll>)
@@ -112,7 +114,9 @@ impl Bindings {
         // Scroll changes can move several subtrees. Restore every row scope
         // and let ordinary layout comparison invalidate each ancestor chain.
         let (first, restore_rows) = if let Some(scroll) = scroll {
-            if self.context != scroll.base { return Ok(None); }
+            if self.context.strip_prefix(&context[..scroll.state.start]) != Some(&context[scroll.state.end..]) {
+                return Ok(None);
+            }
             (None, true)
         } else if self.context != context {
             // The native matcher looks for one changed string. An identical
