@@ -2014,6 +2014,13 @@ and checked 30 images after two warmup pairs. On Linux x86-64, 100 pairs
 at 780 × 1,688 reduced RGBA16 Sub, Up and unfiltered decode times by
 13.5%, 17.3% and 25.0% respectively. These are full decodes, not row timings.
 
+Packing the high bytes in pairs instead of shifting each channel separately
+then reduced RGBA16 Sub from 1,915 to 1,851 µs in a separate 12-pair Mac run
+against the first native conversion.
+Both decoders used identical bindings. The three RGBA8 controls differed by
+less than 1%. The guest conversion code shrank by 86 bytes and matched
+12,544 strided row comparisons. This does not establish a win over Rust on Mac.
+
 ### Path masks
 
 [`inuit_scene::path::rasterize`](../../crates/inuit-scene/src/path.rs) returns

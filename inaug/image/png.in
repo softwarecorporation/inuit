@@ -41,10 +41,10 @@ fn inuit-png-alpha(line: Int, depth: Int, colour: Int, count: Int, out: Int, ste
     }
   } else if depth == 16 {
     while count > 0 {
-      let rgba = load64(line);
-      let rg = (rgba & 255) | ((rgba >> 8) & 0xff00);
-      let ba = ((rgba >> 16) & 0xff0000) | ((rgba >> 24) & 0xff000000);
-      store32(out, rg | ba);
+      // Close the byte gaps within each pair, then the gap between pairs.
+      let samples = load64(line) & 0x00ff00ff00ff00ff;
+      let pairs = (samples | (samples >> 8)) & 0x0000ffff0000ffff;
+      store32(out, pairs | (pairs >> 16));
       line = line + 8;
       out = out + step;
       count = count - 1;
