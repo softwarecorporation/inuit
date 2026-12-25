@@ -48,6 +48,15 @@ caller-owned storage. On supported Mac and GNU/Linux builds, [Inauguration](inau
 validates incoming PNG chunks and encodes the same pixel rows that the
 freestanding renderer produces.
 
+## Bindings and examples
+
+- [Python](bindings/python/) calls the host library in process. [Electron](bindings/electron/) runs the CLI for each snapshot. Both replay scripted input without keeping a live session.
+- [Tauri](bindings/tauri/) renders a trusted `.inui` template and JSON data to a PNG at the requested scale. The app owns the WebView and handles input.
+- [Rune](bindings/rune/) supports a subset of Rust view builders, named scenes, and press handlers on desktop or in snapshots. It omits keyboard input, animation, and mobile hosts.
+- [React Native](bindings/react-native/) accepts a resolved `View` and `Text` tree without running React. [Native UI](bindings/native-ui/) translates a subset of `.native` views without running app logic.
+- [GPUI](bindings/gpui/) supports a static subset of Rust source for one window or PNG, without reactive updates or input callbacks.
+- The [Inauguration counter](examples/window/) handles clicks in a native window on x86-64 GNU/Linux. Compiled Inauguration updates the count and Rust draws the screen.
+
 ## Documentation
 
 - [Write a screen](docs/screens.md) or [browse the examples](examples/).
