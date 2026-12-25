@@ -2180,7 +2180,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let padding = inset(style);
         // Keep the width without gaps for justification. The running width
         // includes gaps so fractional line breaks retain their rounding order.
-        let mut lines = ScratchVec::<(usize, usize, f32, f32)>::new(scratch)?;
+        // Measurement needs only the sum of line heights. Placement remembers
+        // each break, with the last line still in the running accumulators.
+        let mut lines = ScratchVec::<(u32, f32, f32)>::with_capacity(scratch, 0)?;
+        let mut heights = 0.0f32;
+        let mut breaks = 0;
         let mut widest = 0.0f32;
         let (mut first, mut used, mut tallest, mut widths) = (0usize, 0.0f32, 0.0f32, 0.0f32);
         for (position, child) in plan.iter().enumerate() {
@@ -2191,7 +2195,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let before = if position > first { gap_x } else { 0.0 };
             if position > first && used + before + width > room + 0.01 {
                 widest = widest.max(used);
-                lines.push(scratch, (first, position - first, tallest, widths))?;
+                if !self.measuring {
+                    lines.push(scratch, (position as u32, tallest, widths))?;
+                }
+                heights += tallest;
+                breaks += 1;
                 (first, used, tallest, widths) = (position, 0.0, 0.0, 0.0);
             }
             if position > first {
@@ -2201,8 +2209,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             widths += width;
             tallest = tallest.max(sizes[position].1 + margins.vertical());
         }
-        lines.push(scratch, (first, plan.len() - first, tallest, widths))?;
-        let content = lines.as_slice().iter().map(|line| line.2).sum::<f32>() + gap_y * gaps_through(lines.len());
+        let content = heights + tallest + gap_y * gaps_through(breaks + 1);
         let width = fixed.0.unwrap_or_else(|| sized_through(style.width, None, Some(room), widest.max(used)) + padding.horizontal());
         let height = fixed.1.unwrap_or_else(|| sized_through(style.height, None, inner_cross, content) + padding.vertical());
         let rect = final_box(style, x, y, width, height);
@@ -2221,9 +2228,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut top = 0.0f32;
         // A row with no children has one line that holds nothing: its range of
         // children is empty, so no child is placed.
-        for (first, count, tallest, used) in lines.as_slice().iter().copied() {
-            let (mut cursor, gap) = justify_line(node.justify, room, used, gap_x, count, false);
-            for position in first..first + count {
+        first = 0;
+        let last = (plan.len() as u32, tallest, widths);
+        for (end, tallest, used) in lines.as_slice().iter().copied().chain([last]) {
+            let end = end as usize;
+            let (mut cursor, gap) = justify_line(node.justify, room, used, gap_x, end - first, false);
+            for position in first..end {
                 let child_node = self.node(plan[position].index).ok_or(Full { needed: 0 })?;
                 let margins = child_node.style.margin;
                 let across = sizes[position].1 + margins.vertical();
@@ -2248,6 +2258,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 )?;
                 cursor += sizes[position].0 + margins.horizontal() + gap;
             }
+            first = end;
             top += tallest + gap_y;
         }
         Ok((rect.w, rect.h))

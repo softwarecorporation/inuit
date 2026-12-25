@@ -3118,7 +3118,10 @@ library, Inuit calls it where it called the Rust:
   steps of a binding, the addresses, the hidden text and the editing.
 - `inuit-core` reads a leading, a border and a radius through
   `inaug/layout/style.in`, and `inuit-layout` reads the gaps of a stack through it.
-- `inuit-layout` aligns and justifies stacks and wrapped lines through `inaug/layout/layout.in`. Each wrapped line keeps its total child width before gaps in the line record instead of borrowing two margin arrays from scratch. It shrinks
+- `inuit-layout` aligns and justifies stacks and wrapped lines through `inaug/layout/layout.in`.
+  Measurement sums line heights without storing lines. Placement saves the
+  next child index, height and width before gaps at each break. The final
+  line needs no record, so a row that fits uses no line storage. It shrinks
   the children of a stack through `inaug/layout/shrink.in`.
 - `inuit-anim` samples its springs through `inaug/animation/spring.in`.
 - `inuit-scene` places a picture and counts the rings of a border through

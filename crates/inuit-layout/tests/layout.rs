@@ -612,6 +612,24 @@ fn empty_wrapping_row(children: &str) {
 }
 
 #[test]
+fn wrapped_rows_fit_the_same_arena_with_one_break_record_per_line() {
+    let children = [r#"{"kind":"spacer","style":{"width":12.125,"height":6.375}}"#; 65].join(",");
+    let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"row","spacing":0.25,
+        "style":{{"flexWrap":true}},"children":[{children}]}}]}}"#);
+    let mut input = vec![0; 512 * 1024];
+    let screen = read_view_ir(ir.as_bytes(), None, 1., &mut Scratch::new(&mut input)).unwrap();
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut memory = vec![0; 65536];
+    let mut scratch = Scratch::new(&mut memory);
+    let wide = layout(&screen, 1000., 500., &mut SingleFace(&face), &mut scratch).unwrap();
+    assert_eq!(wide.nodes.last().unwrap().rect.y, 0.);
+    let budget = scratch.used() + 2048;
+    let mut narrow = Scratch::new(&mut memory[..budget]);
+    let placed = layout(&screen, 16., 500., &mut SingleFace(&face), &mut narrow).unwrap();
+    assert_eq!(placed.nodes.last().unwrap().rect.y, 64. * (6.375 + 0.25));
+}
+
+#[test]
 fn wrapped_rows_keep_asymmetric_margins_when_aligning_each_line() {
     let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"center",
         "style":{"flexWrap":true},"children":[
