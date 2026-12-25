@@ -129,12 +129,19 @@ fn capture_is_one_down_in_the_same_field() {
         r#"{"modifier":"shift","pressed":true,"type":"modifier"}"#
     );
     assert_eq!(r.capture, 3);
+    e.phase = 2;
+    let r = send(&e, OK);
+    assert_eq!(line(&r), r#"{"modifier":"shift","pressed":false,"type":"modifier"}"#);
+    e.phase = 3;
+    let r = send(&e, OK);
+    assert_eq!((r.capture, r.effect, r.line_len, r.suppress_text), (3, 0, 0, 0));
     e = event(14, Some('К'), 32 | 128 | 256);
     e.capture = r.capture;
     for phase in [2, 3] {
         e.phase = phase;
         let r = send(&e, OK);
         assert_eq!((r.capture, r.effect, r.line_len), (3, 0, 0));
+        assert_eq!(r.suppress_text, u32::from(phase == 3));
     }
     e.phase = 1;
     let r = send(&e, OK);
@@ -148,11 +155,20 @@ fn capture_is_one_down_in_the_same_field() {
     );
     e = event(41, None, 0);
     e.capture = 3;
+    e.usage = 4; // Logical Escape alone cancels.
     let r = send(&e, OK);
     assert_eq!((r.capture, r.effect), (0, 4));
     e.focused = 4;
     let r = send(&e, OK);
     assert_eq!((r.capture, r.effect), (0, 1));
+    e = event(41, Some('x'), 0);
+    e.capture = 3;
+    assert_eq!(send(&e, OK).effect, 4); // Physical Escape on the keyboard page.
+    e.usage_page = 8;
+    assert_eq!(send(&e, OK).effect, 3);
+    e.phase = 2;
+    e.focused = 0;
+    assert_eq!(send(&e, OK).capture, 0);
 }
 
 #[test]

@@ -580,7 +580,14 @@ two tables of names in [`keys.rs`](../../crates/inuit-abi/src/keys.rs), the
 first part of `inuit_key`, are written again in [`inaug/input/keys.in`](../../inaug/input/keys.in), bound by
 [`keys.rs`](../../crates/inuit-inaug/src/keys.rs) and compared with the Rust by
 [`inauguration-key-names.rs`](../../crates/inuit-abi/tests/inauguration-key-names.rs).
-After capture, `inuit_key` uses `inuit-key-route` to choose a visual row move,
+`inuit_key` validates the key and commit before calling `inuit-key-phase` for
+modifiers, releases and events with a live capture. Rust drops stale field IDs
+and combines physical and logical Escape. Ordinary downs and repeats without
+capture go straight to routing.
+Only a capture for the focused field survives. Modifiers and releases leave it
+armed. A captured repeat suppresses text without consuming the capture. A down
+consumes it, cancelling on either physical or logical Escape. Rust formats the
+result. `inuit-key-route` chooses a visual row move,
 a newline or a chord to report. A reported chord can still edit the field:
 `inuit-key-input` accepts committed text from AltGr even when the keyboard
 also reports Control. It handles printable keys without shortcuts directly
@@ -597,6 +604,7 @@ checks every modifier combination with and without committed text.
 | --- | --- | --- |
 | `inuit-key-place` | `code`, `out`, `room` | The length of the name of the key with a usage code `code` of a keyboard, or 0 when it has none. |
 | `inuit-key-modifier` | `code`, `out`, `room` | The length of the name of the key with the usage code `code` when it modifies others, or 0. |
+| `inuit-key-phase` | `phase`, `modifier`, `escape` | 0 to ignore, 1 to report a modifier, 2 to suppress text, 3 to capture, 4 to cancel. |
 | `inuit-key-route` | `code`, `modifiers`, `screen`, `focused` | 0 to continue, 1 for vertical movement, 2 for newline, or 3 plus the modifiers to report. |
 | `inuit-key-input` | `code`, `modifiers`, `letter-a`, `committed`, `newline` | The low byte is the edit. Bit 8 suppresses text, bit 9 requests selection snapping, and bits 16–23 give the RTL edit or zero for no change. A successful insert also suppresses duplicate text. |
 | `inuit-key-edit` | `code`, `modifiers`, `letter-a`, `insert` | An `inuit_edit` operation, or 0 for a key that does not edit. |

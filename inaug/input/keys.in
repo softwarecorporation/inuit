@@ -5,7 +5,7 @@
 // are the two tables of the Rust that give the names: `place`, for a key with
 // a usage code of a keyboard, and `modifier`, for a key that modifies others.
 // The edit decision below uses the operations of inuit_edit. Rust validates
-// the event, handles capture and reads the field direction when requested.
+// the event, formats reports and reads the field direction when requested.
 //
 // Inauguration `0.9.322` cannot hold read-only data in a library for the Mac:
 // it refuses every global that has a value at the start, for the reason that
@@ -18,6 +18,19 @@
 // length of the name in bytes, or 0 when the code names no key. It writes the
 // name to `out` when `room` is at least its length, so a caller that lends ten
 // bytes always receives it. Nothing else is written and nothing is allocated.
+
+// Rust sends modifiers, releases and keys with a live capture here.
+// Only a non-modifier down consumes capture. Up is 2 and Repeat is 3.
+fn inuit-key-phase(phase: Int, modifier: Int, escape: Int) -> Int {
+  if modifier != 0 {
+    if phase == 3 { return 0; }
+    return 1; // Report modifier press or release.
+  }
+  if phase == 2 { return 0; }
+  if phase == 3 { return 2; } // Suppress text without spending capture.
+  if escape != 0 { return 4; } // Cancel.
+  return 3; // Capture.
+}
 
 // After capture: 0 continues to editing, 1 moves between visual rows,
 // 2 inserts a newline, and 3 plus the chord modifiers reports before editing.

@@ -1,7 +1,7 @@
 //! One event, with the field and one-shot capture owned by the guest.
 use super::{EditReport, EditRequest, INVALID, NO_ROOM, OK, bytes, edit, inuit_edit};
 use core::fmt::{self, Write};
-use inuit_inaug::{KeyInput, KeyRoute};
+use inuit_inaug::{KeyInput, KeyPhase, KeyRoute};
 
 /// The name of the key with a usage code of a keyboard, or `None` when the
 /// code names no key. It is for the tests that compare the names with the code
@@ -154,38 +154,41 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
         _ => return Err(INVALID),
     };
 
-    if e.capture == e.focused {
-        out.capture = e.capture;
-    }
-    if let Some(key) = modifier(physical).or_else(|| modifier(named)) {
-        if e.phase != REPEAT {
-            write!(
-                out,
-                "{{\"modifier\":\"{key}\",\"pressed\":{},\"type\":\"modifier\"}}",
-                e.phase == DOWN
-            )
-            .map_err(|_| NO_ROOM)?;
-            out.effect = REPORT;
-        }
-        return Ok(());
-    }
-    if e.phase == UP {
-        return Ok(());
-    }
     let mods = e.modifiers;
-    if out.capture != 0 {
-        out.suppress_text = 1;
-        if e.phase == DOWN {
-            out.capture = 0;
-            out.handled = 1;
-            out.effect = if named == 41 || physical == 41 {
-                CANCELLED
-            } else {
-                CAPTURED
-            };
-            out.key(name, physical, mods)?;
+    let key = modifier(physical).or_else(|| modifier(named));
+    if e.capture == e.focused { out.capture = e.capture; }
+    if out.capture != 0 || e.phase == UP || key.is_some() {
+        let escape = named == 41 || physical == 41;
+        let action = inuit_inaug::key_phase(e.phase, key.is_some(), escape).unwrap_or_else(|| {
+            match (key.is_some(), e.phase) {
+                (true, REPEAT) | (false, UP) => KeyPhase::Ignore,
+                (true, _) => KeyPhase::Modifier,
+                (false, REPEAT) => KeyPhase::Suppress,
+                _ if escape => KeyPhase::Cancel,
+                _ => KeyPhase::Capture,
+            }
+        });
+        match action {
+            KeyPhase::Ignore => return Ok(()),
+            KeyPhase::Modifier => {
+                let key = key.ok_or(INVALID)?;
+                write!(out, "{{\"modifier\":\"{key}\",\"pressed\":{},\"type\":\"modifier\"}}", e.phase == DOWN)
+                    .map_err(|_| NO_ROOM)?;
+                out.effect = REPORT;
+                return Ok(());
+            }
+            KeyPhase::Suppress => {
+                out.suppress_text = 1;
+                return Ok(());
+            }
+            KeyPhase::Capture | KeyPhase::Cancel => {
+                out.capture = 0;
+                out.suppress_text = 1;
+                out.handled = 1;
+                out.effect = if matches!(action, KeyPhase::Cancel) { CANCELLED } else { CAPTURED };
+                return out.key(name, physical, mods);
+            }
         }
-        return Ok(());
     }
 
     let route = inuit_inaug::key_route(named, mods, screen.is_some(), e.focused != 0)

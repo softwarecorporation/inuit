@@ -13,6 +13,37 @@
 /// Lend `room` writable bytes at `out`.
 pub type Naming = unsafe extern "C" fn(code: usize, out: *mut u8, room: usize) -> usize;
 
+pub enum KeyPhase {
+    Ignore,
+    Modifier,
+    Suppress,
+    Capture,
+    Cancel,
+}
+
+/// For modifiers, releases and keys with a live capture only.
+#[inline]
+pub fn key_phase(phase: u32, modifier: bool, escape: bool) -> Option<KeyPhase> {
+    #[cfg(inauguration_keys)]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-key-phase"]
+            safe fn decide(phase: usize, modifier: usize, escape: usize) -> usize;
+        }
+        return Some(match decide(phase as usize, modifier as usize, escape as usize) {
+            0 => KeyPhase::Ignore,
+            1 => KeyPhase::Modifier,
+            2 => KeyPhase::Suppress,
+            3 => KeyPhase::Capture,
+            4 => KeyPhase::Cancel,
+            _ => return None,
+        });
+    }
+    #[cfg(not(inauguration_keys))]
+    let _ = (phase, modifier, escape);
+    None
+}
+
 /// What to do after capture, before selecting the logical edit.
 pub enum KeyRoute {
     Edit,
