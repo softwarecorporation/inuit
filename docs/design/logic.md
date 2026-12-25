@@ -148,7 +148,13 @@ The freestanding payload omits it. Run the [public host cases](../../crates/inui
 with `INUIT_INAUGURATION=required cargo test -p inuit --test live` and the native
 adapter with `INUIT_INAUGURATION=required cargo test -p inuit-inaug --features rust-way --test handler`.
 
-Other languages, generated bindings and field arguments remain proposals.
+The [native Inauguration binding](../../bindings/inauguration/#declare-actions)
+copies the app's declarations into `Handlers::from_owned` and attaches the
+program with `ScreenFrames::with_handlers`. The [trail list](../../examples/trails/declared.in)
+shares one state between a text action and a state-only action. The host
+checks the declared arity, but the compiler still accepts arbitrary `Int`
+values in callback positions. Only pass functions of the documented type.
+Generated bindings and field arguments remain proposals.
 
 ## What Inauguration can bind
 

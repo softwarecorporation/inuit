@@ -34,8 +34,15 @@ fn view(state: Int) -> void {
   inuit_end_rows();
 }
 
+fn choose(state: Int, trail: String) -> Int {
+  if trail == "Cedar Creek" { return 17; }
+  return state;
+}
+
+fn clear(state: Int) -> Int { return 42; }
+
 fn update(state: Int, event: String) -> Int {
-  if event == "choose:17" { return 17; }
-  if event == "choose:42" { return 42; }
+  if event == "choose:17" { return choose(state, "Cedar Creek"); }
+  if event == "choose:42" { return clear(state); }
   return state;
 }

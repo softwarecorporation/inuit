@@ -2,6 +2,14 @@
 // nonthrowing view(state: Int) -> void and update(state: Int, event: String) -> Int
 // by name. Borrow the event only during update. See README.md for buffer lifetimes.
 extern c fn inuit_window(path: String, width: Int, height: Int, initial: Int, view: Int, update: Int) -> Int;
+// declare() -> void registers named functions, not numeric handler slots.
+// An action takes state: Int and returns Int. A text action also takes a
+// borrowed String after state. The compiler does not check these signatures.
+extern c fn inuit_declared_window(path: String, width: Int, height: Int, initial: Int, view: Int, declare: Int) -> Int;
+extern c fn inuit_on(event: String, name: String) -> void;
+extern c fn inuit_on_text(event: String, name: String, argument: String) -> void;
+extern c fn inuit_action(name: String, call: Int) -> void;
+extern c fn inuit_text_action(name: String, call: Int) -> void;
 extern c fn inuit_snapshot(path: String, output: String, width: Int, height: Int, scale: Int, state: Int, view: Int) -> Int;
 extern c fn inuit_render_file(path: String, context: String, output: String, width: Int, height: Int, scale: Int) -> Int;
 extern c fn inuit_text(key: String, value: String) -> void;

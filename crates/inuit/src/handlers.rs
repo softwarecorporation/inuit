@@ -1,13 +1,15 @@
 //! Declarations belong to one live screen. Only the compiled program decides
 //! which export a node names and whether a ticket is still callable.
 use super::{Screen, ScreenHandle};
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// An exact event name, its export and an optional literal (including "").
-pub struct HandlerBinding {
-    pub event: &'static str,
-    pub export: &'static str,
-    pub argument: Option<&'static str>,
+#[derive(Clone, Copy)]
+pub struct HandlerBinding<S = &'static str> {
+    pub event: S,
+    pub export: S,
+    pub argument: Option<S>,
 }
 
 /// Only the host supplies code. The template cannot select an address or
@@ -27,9 +29,9 @@ pub struct Handlers {
     api: &'static inuit_inaug::HandlerApi,
     state: [usize; 4],
     bindings: Vec<[usize; 6]>,
-    arguments: Vec<Option<&'static str>>,
+    declarations: Vec<HandlerBinding<Cow<'static, str>>>,
     exports: Vec<[usize; 4]>,
-    callbacks: Vec<Handler>,
+    callbacks: Vec<(Cow<'static, str>, Handler)>,
     rows: Vec<[usize; 2]>,
     pending: Vec<[usize; 4]>,
     deferred: Option<Box<dyn FnMut(HandlerTicket)>>,
@@ -45,19 +47,38 @@ impl Handlers {
     /// Requires a hosted build with `inaug/input/handler.in` linked. Each
     /// layout checks all nonempty events before input or presentation.
     pub fn new(bindings: &[HandlerBinding], exports: Vec<(&'static str, Handler)>) -> Result<Self, String> {
+        Self::build(bindings.iter().copied(), exports)
+    }
+
+    /// Take ownership of declarations copied from a language binding. No
+    /// caller-owned string or native buffer is needed after registration.
+    pub fn from_owned(declarations: Vec<HandlerBinding<String>>, callbacks: Vec<(String, Handler)>) -> Result<Self, String> {
+        Self::build(declarations.into_iter(), callbacks)
+    }
+
+    fn build<S: Into<Cow<'static, str>>>(
+        bindings: impl Iterator<Item = HandlerBinding<S>>, exports: Vec<(S, Handler)>,
+    ) -> Result<Self, String> {
         static NEXT: AtomicUsize = AtomicUsize::new(1);
         let api = inuit_inaug::handler().ok_or("Inauguration handlers unavailable")?;
         let id = NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |id|
             (id <= isize::MAX as usize).then_some(id + 1)).map_err(|_| "handler program IDs exhausted")?;
-        let (bindings, arguments) = bindings.iter().map(|b| {
-            let (text, len) = b.argument.map_or((0, 0), |s| (s.as_ptr() as usize, s.len()));
-            ([b.event.as_ptr() as usize, b.event.len(), b.export.as_ptr() as usize, b.export.len(), text, len], b.argument)
-        }).unzip();
-        let (exports, callbacks) = exports.into_iter().enumerate().map(|(i, (name, callback))| {
+        // Build spans only after retaining the strings. Moving the program
+        // moves neither static bytes nor the immutable String allocations.
+        let declarations: Vec<HandlerBinding<Cow<'static, str>>> = bindings.map(|b| HandlerBinding {
+            event: b.event.into(), export: b.export.into(), argument: b.argument.map(Into::into),
+        }).collect();
+        let callbacks: Vec<(Cow<'static, str>, Handler)> = exports.into_iter()
+            .map(|(name, call)| (name.into(), call)).collect();
+        let bindings = declarations.iter().map(|b| {
+            let (text, len) = b.argument.as_ref().map_or((0, 0), |s| (s.as_ptr() as usize, s.len()));
+            [b.event.as_ptr() as usize, b.event.len(), b.export.as_ptr() as usize, b.export.len(), text, len]
+        }).collect();
+        let exports = callbacks.iter().enumerate().map(|(i, (name, callback))| {
             let arity = usize::from(matches!(callback, Handler::Text(_)));
-            ([name.as_ptr() as usize, name.len(), arity, i + 1], callback)
-        }).unzip();
-        Ok(Self { api, state: [id, 0, 0, 0], bindings, arguments, exports, callbacks,
+            [name.as_ptr() as usize, name.len(), arity, i + 1]
+        }).collect();
+        Ok(Self { api, state: [id, 0, 0, 0], bindings, declarations, exports, callbacks,
             rows: Vec::new(), pending: Vec::new(), deferred: None })
     }
 
@@ -79,8 +100,8 @@ impl Handlers {
         self.rows.clear();
         self.rows.extend(events(screen).map(|s| [s.as_ptr() as usize, s.len()]));
         let table = [self.bindings.as_ptr() as usize, self.bindings.len(), self.exports.as_ptr() as usize, self.exports.len()];
-        // SAFETY: declarations borrow static text. The live screen lends the
-        // event bytes until bind replaces the spans with numeric pairs.
+        // SAFETY: retained names and literals are immutable. The live screen
+        // lends the event bytes until bind replaces the spans with numeric pairs.
         let code = unsafe { (self.api.bind)(&mut self.state, &table, self.rows.as_mut_ptr(), self.rows.len()) };
         let reason = match code {
             0 => return Ok(()),
@@ -134,9 +155,9 @@ impl Handlers {
         };
         let slot = (self.api.take)(state, &ticket.0);
         if slot < 0 { return Err("stale handler ticket".into()); }
-        match &mut self.callbacks[slot as usize / 4] {
+        match &mut self.callbacks[slot as usize / 4].1 {
             Handler::Action(call) => call(handle),
-            Handler::Text(call) => call(handle, self.arguments[(ticket.0[2] - 1) / 6].expect("checked text signature")),
+            Handler::Text(call) => call(handle, self.declarations[(ticket.0[2] - 1) / 6].argument.as_deref().expect("checked text signature")),
         }
         Ok(())
     }

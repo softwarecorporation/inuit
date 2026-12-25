@@ -1,0 +1,12 @@
+import "./trails.in";
+
+fn declare() -> void {
+  inuit_on_text("choose:17", "choose", "Cedar Creek");
+  inuit_on("choose:42", "clear");
+  inuit_text_action("choose", choose);
+  inuit_action("clear", clear);
+}
+
+fn main() -> Int {
+  return inuit_declared_window("examples/companion/CompanionScreen.inui", 360, 440, 0, view, declare);
+}

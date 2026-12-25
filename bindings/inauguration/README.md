@@ -16,7 +16,7 @@ the next state. The event is borrowed only until the callback returns.
 `inuit_snapshot(path, output, width, height, scale, state, view)` uses the same
 view. For an existing JSON object string, use `inuit_render_file(path, context,
 output, width, height, scale)`. Both write PNGs. Dimensions and scale are positive
-integers. All three entry points return 0 on success, 1 for an input or host
+integers. Window and render calls return 0 on success, 1 for an input or host
 error, or 2 for a caught Rust panic. Use trusted templates.
 
 The binding uses the x86-64 GNU/Linux compiler's eight-byte length-prefixed
@@ -38,6 +38,33 @@ Build `examples/trails/main.in` for the window or `examples/trails/snapshot.in`
 for three PNGs. Click the first row twice: Cedar Creek moves down, then Ridge
 Loop clears the list. The template uses the trail ID, not the row index.
 
+## Declare actions
+
+Build [declared.in](../../examples/trails/declared.in) instead of `main.in`
+to run the same trail list without an event switch. Pass `declare() -> void`
+as the last argument of `inuit_declared_window(path, width, height, initial,
+view, declare)`. The binding runs it once before opening the window.
+
+```in
+fn declare() -> void {
+  inuit_on_text("choose:17", "choose", "Cedar Creek");
+  inuit_on("choose:42", "clear");
+  inuit_text_action("choose", choose);
+  inuit_action("clear", clear);
+}
+```
+
+`choose(state: Int, trail: String) -> Int` receives the declared literal,
+not a parsed event. `clear(state: Int) -> Int` receives only the state.
+Both return the next state for the same `view`. The binding copies the
+names and literal during registration. Borrow the text only during the call.
+
+Each layout checks every nonempty event for an exact, unique binding and
+export with matching argument count. An invalid initial layout or unavailable
+handler engine returns 1 before the window opens. With `INUIT_INAUGURATION=off`,
+use the original `inuit_window` explicitly. Declared windows never fall back
+to parsing event lines.
+
 ## Trusted native boundary
 
 Pass function names, never numbers. The `.in` compiler rejects function types
@@ -45,8 +72,8 @@ such as `fn(Int) -> void` and accepts even mismatched functions in `Int` slots.
 The binding rejects null callbacks with status 1 before opening a window or
 writing a snapshot. It cannot validate a nonzero address or its signature.
 An invalid address or mismatched callback can cause undefined behavior.
-Use exactly the `view` and `update` signatures above, with the native C calling
-convention. Neither may throw or unwind. Keep their code live until the window
+Use exactly the callback signatures above, with the native C calling
+convention. No callback may throw or unwind. Keep their code live until the window
 closes or the snapshot returns.
 
 Every input String must point to one live, readable allocation containing an
@@ -76,6 +103,7 @@ The application compiler still builds the `.in` programs.
 
 The check compares native window pixels after each click and headless PNGs
 against `inuit render`. It checks that clicks follow the trail ID after a
-reorder and rejects malformed lists. It also exercises UTF-8 paths, labels and events, a
+reorder in both window APIs and rejects missing exports, duplicate exports,
+argument mismatches, null actions and malformed lists. It also exercises UTF-8 paths, labels and events, a
 missing template, invalid JSON, a non-object context, an invalid size and
 each null callback position independently.

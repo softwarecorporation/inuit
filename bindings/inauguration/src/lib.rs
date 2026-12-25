@@ -1,8 +1,13 @@
 //! Native x86-64 Inauguration package. Only the ABI boundary handles Instrings.
-use inuit::{Host, ScreenFrames};
+use inuit::{Handler, HandlerBinding, Handlers, Host, ScreenFrames};
 use inuit_window::{Options, show};
 use serde_json::{Map, Value};
-use std::{cell::RefCell, fs, path::Path};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    path::Path,
+    rc::Rc,
+};
 
 type View = extern "C" fn(i64);
 type Update = extern "C" fn(i64, *const u64) -> i64;
@@ -135,6 +140,13 @@ fn dispatch(update: Update, state: i64, action: &str) -> i64 {
     update(state, words.as_ptr())
 }
 
+fn publish(view: View, handle: &inuit::ScreenHandle, state: &Cell<i64>, next: i64) {
+    match model(view, next).and_then(|data| handle.set_data(&data)) {
+        Ok(_) => state.set(next),
+        Err(e) => eprintln!("inuit: {e}"),
+    }
+}
+
 fn run(
     path: InString,
     w: i64,
@@ -174,7 +186,7 @@ pub unsafe extern "C" fn inuit_window(
     path: InString,
     w: i64,
     h: i64,
-    mut state: i64,
+    state: i64,
     view: Option<View>,
     update: Option<Update>,
 ) -> i64 {
@@ -185,6 +197,7 @@ pub unsafe extern "C" fn inuit_window(
     run(path, w, h, 1, |host, ir, title| {
         let screen = ScreenFrames::from_ir(host, ir, &model(view, state)?)?;
         let handle = screen.handle();
+        let state = Cell::new(state);
         let screen = screen.on_event(move |line| {
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 return;
@@ -192,12 +205,140 @@ pub unsafe extern "C" fn inuit_window(
             let Some(action) = event["event"].as_str() else {
                 return;
             };
-            let next = dispatch(update, state, action);
-            match model(view, next).and_then(|data| handle.set_data(&data)) {
-                Ok(_) => state = next,
-                Err(e) => eprintln!("inuit: {e}"),
-            }
+            publish(view, &handle, &state, dispatch(update, state.get(), action));
         });
+        show(
+            Options {
+                size: (w as f32, h as f32),
+                title: title.into(),
+            },
+            Box::new(screen),
+        )
+    })
+}
+
+type Action = extern "C" fn(i64) -> i64;
+enum Callback {
+    Action(Action),
+    Text(Update),
+}
+
+#[derive(Default)]
+struct Declarations {
+    bindings: Vec<HandlerBinding<String>>,
+    exports: Vec<(String, Callback)>,
+}
+
+thread_local! {
+    static DECLARATIONS: RefCell<Option<Result<Declarations, String>>> = const { RefCell::new(None) };
+}
+
+fn register(add: impl FnOnce(&mut Declarations) -> Result<(), String>) {
+    DECLARATIONS.with_borrow_mut(|slot| {
+        if let Some(Ok(table)) = slot {
+            if let Err(error) = add(table) {
+                *slot = Some(Err(error));
+            }
+        }
+    });
+}
+
+/// # Safety
+/// Both names must be live native Strings during declaration.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_on(event: InString, export: InString) {
+    register(|table| {
+        table.bindings.push(HandlerBinding {
+            event: event.text()?.into(),
+            export: export.text()?.into(),
+            argument: None,
+        });
+        Ok(())
+    });
+}
+
+/// # Safety
+/// All three arguments must be live native Strings during declaration.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_on_text(event: InString, export: InString, argument: InString) {
+    register(|table| {
+        table.bindings.push(HandlerBinding {
+            event: event.text()?.into(),
+            export: export.text()?.into(),
+            argument: Some(argument.text()?.into()),
+        });
+        Ok(())
+    });
+}
+
+/// # Safety
+/// Supply a live native name and a nonthrowing Action valid through window close.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_action(name: InString, call: Option<Action>) {
+    register(|table| {
+        table.exports.push((
+            name.text()?.into(),
+            Callback::Action(call.ok_or("null action")?),
+        ));
+        Ok(())
+    });
+}
+
+/// # Safety
+/// As for inuit_action, but supply an Update borrowing the text only during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_text_action(name: InString, call: Option<Update>) {
+    register(|table| {
+        table.exports.push((
+            name.text()?.into(),
+            Callback::Text(call.ok_or("null text action")?),
+        ));
+        Ok(())
+    });
+}
+
+/// # Safety
+/// As for inuit_window, with a nonthrowing declare() callback instead of update.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_declared_window(
+    path: InString,
+    w: i64,
+    h: i64,
+    initial: i64,
+    view: Option<View>,
+    declare: Option<extern "C" fn()>,
+) -> i64 {
+    run(path, w, h, 1, |host, ir, title| {
+        let view = view.ok_or("null view")?;
+        let declare = declare.ok_or("null declaration callback")?;
+        if DECLARATIONS.with_borrow(Option::is_some) {
+            return Err("nested declaration".into());
+        }
+        DECLARATIONS.set(Some(Ok(Declarations::default())));
+        declare();
+        let table = DECLARATIONS.take().ok_or("missing declarations")??;
+        let state = Rc::new(Cell::new(initial));
+        let exports = table
+            .exports
+            .into_iter()
+            .map(|(name, callback)| {
+                let state = state.clone();
+                let handler = match callback {
+                    Callback::Action(call) => Handler::Action(Box::new(move |handle| {
+                        publish(view, handle, &state, call(state.get()));
+                    })),
+                    Callback::Text(call) => Handler::Text(Box::new(move |handle, text| {
+                        publish(view, handle, &state, dispatch(call, state.get(), text));
+                    })),
+                };
+                (name, handler)
+            })
+            .collect();
+        let program = Handlers::from_owned(table.bindings, exports)?;
+        let mut screen =
+            ScreenFrames::from_ir(host, ir, &model(view, initial)?)?.with_handlers(program);
+        // Reject an invalid initial layout before creating a native window.
+        screen.show(&[], w as f32, h as f32, 1., &mut |_| {})?;
         show(
             Options {
                 size: (w as f32, h as f32),

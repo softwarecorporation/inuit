@@ -17,6 +17,7 @@ for app in window studio trails; do
   build "examples/$app/main.in" "$app"
   build "examples/$app/snapshot.in" "$app-snapshot"
 done
+build examples/trails/declared.in declared
 cat > "$work/probe.in" <<'IN'
 import "../../../../bindings/inauguration/inuit.in";
 fn view(state: Int) -> void { inuit_number("value", state); }
@@ -28,8 +29,23 @@ fn invalid(state: Int) -> void {
   if state == 4 { inuit_rows("items"); inuit_text("label", "missing row"); inuit_end_rows(); }
 }
 fn update(state: Int, event: String) -> Int { return state; }
+fn missing() -> void { inuit_on("réservation", "absent"); }
+fn wrong() -> void {
+  inuit_on("réservation", "reserve");
+  inuit_text_action("reserve", update);
+}
+fn duplicate() -> void {
+  inuit_on_text("réservation", "reserve", "");
+  inuit_text_action("reserve", update);
+  inuit_text_action("reserve", update);
+}
+fn null_action() -> void { inuit_action("reserve", 0); }
 fn main() -> Int {
   let path: String = "café.inui";
+  if inuit_declared_window(path, 360, 240, 0, view, missing) != 1 { return 41; }
+  if inuit_declared_window(path, 360, 240, 0, view, wrong) != 1 { return 42; }
+  if inuit_declared_window(path, 360, 240, 0, view, duplicate) != 1 { return 43; }
+  if inuit_declared_window(path, 360, 240, 0, view, null_action) != 1 { return 44; }
   let i = 0;
   while i < 5 {
     if inuit_snapshot(path, "bad.png", 360, 240, 1, i, invalid) != 1 { return 30 + i; }
@@ -52,6 +68,12 @@ timeout 10 ./probe 2>probe.log || { cat probe.log; exit 1; }
 cat probe.log
 test "$(grep -cx 'inuit: null window callback' probe.log)" = 2
 grep -qx 'inuit: null snapshot callback' probe.log
+grep -qx 'inuit: null action' probe.log
+if [[ $INUIT_INAUGURATION != off ]]; then
+  grep -Fxq 'inuit: missing handler binding or export for event `réservation`' probe.log
+  grep -Fxq 'inuit: handler signature mismatch for event `réservation`' probe.log
+  grep -Fxq 'inuit: duplicate handler binding or export for event `réservation`' probe.log
+fi
 test ! -e bad.png
 ./window-snapshot
 ./studio-snapshot
@@ -109,3 +131,11 @@ clicks window counter.inui 100 10 17 24
 clicks studio studio.inui 190 free held free
 # Click the same slot twice: choose:17 moves it, then choose:42 clears it.
 clicks trails CompanionScreen.inui 155 initial reordered cleared
+if [[ $INUIT_INAUGURATION == off ]]; then
+  status=0
+  timeout 10 ./declared 2>declared.log || status=$?
+  test "$status" = 1
+  grep -qx 'inuit: Inauguration handlers unavailable' declared.log
+else
+  clicks declared CompanionScreen.inui 155 initial reordered cleared
+fi
