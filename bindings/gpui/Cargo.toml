@@ -4,16 +4,20 @@ version = "0.1.0"
 edition = "2024"
 license = "ISC"
 publish = false
-description = "Render a static subset of GPUI source with Inuit"
+description = "Render a single-window subset of GPUI source with Inuit"
 
 [dependencies]
 inuit = { path = "../../crates/inuit" }
+inuit-window = { path = "../../crates/inuit-window" }
+inuit-gpu = { path = "../../crates/inuit-gpu" }
 serde_json = "1"
 
 [dev-dependencies]
 inuit-image = { path = "../../crates/inuit-image" }
 
 [workspace]
+members = ["counter"]
+resolver = "2"
 
 [profile.dev.package."*"]
 debug = false

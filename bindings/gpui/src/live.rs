@@ -1,0 +1,215 @@
+use super::*;
+use inuit_window::{Frames, Input};
+use std::collections::HashMap;
+
+pub(super) struct Scene {
+    pub ir: Vec<u8>,
+    pub data: Vec<u8>,
+    pub clicks: HashMap<String, Click>,
+}
+
+// Give each text leaf a stable binding so Inuit can update the retained screen.
+fn bind_text(node: &mut Value, data: &mut serde_json::Map<String, Value>) {
+    if node["kind"] == "text" {
+        let key = format!("text{}", data.len());
+        data.insert(key.clone(), node["content"].take());
+        node["content"] = "".into();
+        node["bind"] = key.into();
+    } else if let Some(children) = node["children"].as_array_mut() {
+        for child in children {
+            bind_text(child, data);
+        }
+    }
+}
+
+impl<T: Render> Entity<T> {
+    pub(super) fn scene(&self, window: &mut Window) -> Result<Scene, String> {
+        let mut cx = Context {
+            view: Rc::downgrade(&self.0),
+            notified: false,
+        };
+        let AnyElement(mut root, handlers) =
+            self.0.borrow_mut().render(window, &mut cx).into_element();
+        resolve_rems(&mut root, window.rem_size());
+        let style = &mut root["style"];
+        if style.get("fontSize").is_none() {
+            style["fontSize"] = window.rem_size().0.into();
+        }
+        // GPUI 0.2.2 TextStyle defaults to phi(), relative to each leaf's font.
+        style["lineHeight"] = 1.618_034_f32.into();
+        let mut clicks = HashMap::new();
+        for (id, handler) in handlers {
+            if id.is_empty() || clicks.insert(id, handler).is_some() {
+                return Err("each clickable div needs a unique nonempty id".into());
+            }
+        }
+        let mut data = serde_json::Map::new();
+        if !clicks.is_empty() {
+            bind_text(&mut root, &mut data);
+        }
+        Ok(Scene {
+            ir: serde_json::to_vec(&json!({"version":7,"root":[root]}))
+                .map_err(|e| e.to_string())?,
+            data: serde_json::to_vec(&data).map_err(|e| e.to_string())?,
+            clicks,
+        })
+    }
+}
+
+pub(super) struct Live<T> {
+    view: Entity<T>,
+    window: Window,
+    screen: inuit::ScreenFrames,
+    ir: Vec<u8>,
+    clicks: HashMap<String, Click>,
+    events: Rc<RefCell<Vec<String>>>,
+}
+
+impl<T: Render> Live<T> {
+    pub fn new(
+        host: inuit::Host,
+        view: Entity<T>,
+        window: Window,
+        scene: Scene,
+    ) -> Result<Self, String> {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let queue = events.clone();
+        let screen = inuit::ScreenFrames::from_ir(host, scene.ir.clone(), &scene.data)?.on_event(
+            move |line| {
+                if let Ok(event) = serde_json::from_str::<Value>(line)
+                    && event["type"] == "event"
+                    && event["event"] == "click"
+                    && let Some(key) = event["key"].as_str()
+                {
+                    queue.borrow_mut().push(key.to_owned());
+                }
+            },
+        );
+        Ok(Self {
+            view,
+            window,
+            screen,
+            ir: scene.ir,
+            clicks: scene.clicks,
+            events,
+        })
+    }
+
+    fn refresh(&mut self) -> Result<(), String> {
+        let scene = self.view.scene(&mut self.window)?;
+        if scene.ir != self.ir {
+            return Err(
+                "interactive views can change text and listeners, not structure or styling".into(),
+            );
+        }
+        self.screen.handle().set_data(&scene.data)?;
+        self.clicks = scene.clicks;
+        Ok(())
+    }
+}
+
+impl<T: Render> Frames for Live<T> {
+    fn frame(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale: f32,
+        input: &[Input],
+        draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
+    ) -> Result<(), String> {
+        let viewport = size(px(width), px(height));
+        if self.window.size != viewport {
+            self.window.size = viewport;
+            self.refresh()?;
+        }
+        // ScreenFrames owns the press, drag and release sequence. Do not present
+        // stale records if a listener will change the view in this same frame.
+        self.screen
+            .frame(width, height, scale, input, &mut |source| {
+                if self.events.borrow().is_empty() {
+                    draw(source);
+                }
+            })?;
+        if self.events.borrow().is_empty() {
+            return Ok(());
+        }
+        let mut app = App {
+            opened: true,
+            notified: false,
+        };
+        for id in self.events.borrow_mut().drain(..) {
+            if let Some(click) = self.clicks.get(&id) {
+                click(&ClickEvent, &mut self.window, &mut app);
+            }
+        }
+        if app.notified {
+            self.refresh()?;
+        }
+        self.screen.frame(width, height, scale, &[], draw)
+    }
+    fn needs_frame(&self) -> bool {
+        self.screen.needs_frame()
+    }
+    fn accessibility(&self) -> &[inuit_window::Control] {
+        self.screen.accessibility()
+    }
+    fn reader_key(&self, index: usize) -> std::borrow::Cow<'_, str> {
+        self.screen.reader_key(index)
+    }
+    fn key_capture(&mut self) -> Option<Rc<std::cell::Cell<bool>>> {
+        self.screen.key_capture()
+    }
+    fn pointing_hand(&self) -> bool {
+        self.screen.pointing_hand()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Input::{PressDown, PressUp};
+
+    struct Count(u32);
+    impl Render for Count {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().flex().justify_center().child(
+                div()
+                    .id("count")
+                    .w(px(60.))
+                    .h(px(40.))
+                    .child(self.0.to_string())
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.0 += 1;
+                        cx.notify();
+                    })),
+            )
+        }
+    }
+
+    #[test]
+    fn release_updates_the_current_button_in_one_frame() {
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let mut window = Window {
+            size: size(px(100.), px(60.)),
+            rem_size: px(16.),
+        };
+        let view = Entity(Rc::new(RefCell::new(Count(0))));
+        let scene = view.scene(&mut window).unwrap();
+        let mut live = Live::new(host, view, window, scene).unwrap();
+        let mut frame = |width, input: &[Input], expected: &str| {
+            let mut draws = 0;
+            live.frame(width, 60., 1., input, &mut |_| draws += 1)
+                .unwrap();
+            assert_eq!(draws, 1);
+            assert_eq!(live.accessibility()[0].name, expected);
+        };
+        frame(100., &[], "0");
+        frame(100., &[PressDown(50., 20.)], "0");
+        frame(100., &[PressUp(95., 20.)], "0");
+        frame(100., &[PressDown(50., 20.), PressUp(50., 20.)], "1");
+        frame(300., &[], "1");
+        frame(300., &[PressDown(50., 20.), PressUp(50., 20.)], "1");
+        frame(300., &[PressDown(150., 20.), PressUp(150., 20.)], "2");
+    }
+}

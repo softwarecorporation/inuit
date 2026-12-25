@@ -1,6 +1,6 @@
 # GPUI source compatibility
 
-For a static Rust view, keep `use gpui::...` and replace the `gpui` dependency in the application's `Cargo.toml` with a path to this checkout:
+For a single-window Rust view, keep `use gpui::...` and replace the `gpui` dependency in the application's `Cargo.toml` with a path to this checkout:
 
 ```toml
 gpui = { package = "inuit-gpui", path = "../inuit/bindings/gpui" }
@@ -8,11 +8,13 @@ gpui = { package = "inuit-gpui", path = "../inuit/bindings/gpui" }
 
 Run the application normally for an Inuit desktop window. To draw one software frame instead, run `INUIT_GPUI_PNG=frame.png cargo run`. Set `INUIT_GPUI_FONT` to a TTF or OTF path to override font discovery (macOS system font, common DejaVu Sans or Segoe UI paths).
 
-`Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render` once, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
+`Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render`, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
+
+Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit root for a two-button example. Give each clickable div a unique nonempty string `id` and one `on_click(cx.listener(...))`. Inuit handles hit testing and release cancellation. Call `cx.notify()` in the listener after changing the view. The binding renders again after a notified input batch or a resize and updates text and listeners on the retained screen. Changing styles, IDs or tree structure returns an error. Static views and PNG output render once.
 
 The window starts at 16 px per rem. `window.set_rem_size(px(20.))` changes the base font, `rems()` lengths and presets for spacing, size, text and corner radius. Explicit `px()` values and border widths stay fixed. As in GPUI 0.2.2, the default line height is 1.618034 times the effective font size. Inuit retains fractional positions, so edges can cover an extra pixel compared with GPUI's rounded layout.
 
-This is a source subset, not GPUI binary compatibility. `open_window` blocks until close or PNG completion and returns `Result<(), String>`. A second window fails. `Bounds::centered` passes the size only; the desktop controls placement and activation (`activate` has no effect). `Context` has no reactive state. There are no input callbacks, notifications, async tasks, actions, custom painting or GPUI macros. Unsupported methods fail to compile. Layout and fonts follow Inuit; `flex_1` sets growth only, dashed borders draw solid and `shadow_lg` uses a single shadow.
+This is a source subset, not GPUI binary compatibility. `open_window` blocks until close or PNG completion and returns `Result<(), String>`. A second window fails. `Bounds::centered` passes the size only; the desktop controls placement and activation (`activate` has no effect). `ClickEvent` carries no payload. There are no async tasks, actions, custom painting or GPUI macros. Unsupported methods fail to compile. Layout and fonts follow Inuit; `flex_1` sets growth only, dashed borders draw solid and `shadow_lg` uses a single shadow.
 
 ## Check the adapter
 

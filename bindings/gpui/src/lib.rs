@@ -1,6 +1,11 @@
-//! Static GPUI source compatibility. See the README for the supported lifecycle.
+//! Single-window GPUI source compatibility. See the README for the supported lifecycle.
 use serde_json::{Value, json};
-use std::marker::PhantomData;
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
+
+mod live;
 
 pub mod prelude {
     pub use crate::{AppContext, IntoElement, Render};
@@ -108,8 +113,34 @@ impl Window {
     }
 }
 
-pub struct Context<T>(PhantomData<T>);
-pub struct Entity<T>(T);
+pub struct ClickEvent;
+type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub struct Context<T> {
+    view: Weak<RefCell<T>>,
+    notified: bool,
+}
+impl<T: 'static> Context<T> {
+    pub fn notify(&mut self) {
+        self.notified = true;
+    }
+    pub fn listener(
+        &self,
+        f: impl Fn(&mut T, &ClickEvent, &mut Window, &mut Context<T>) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let view = self.view.clone();
+        move |event, window, app| {
+            if let Some(entity) = view.upgrade() {
+                let mut cx = Context {
+                    view: view.clone(),
+                    notified: false,
+                };
+                f(&mut entity.borrow_mut(), event, window, &mut cx);
+                app.notified |= cx.notified;
+            }
+        }
+    }
+}
+pub struct Entity<T>(Rc<RefCell<T>>);
 pub trait Render: Sized {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement;
 }
@@ -121,19 +152,28 @@ impl Application {
         Self
     }
     pub fn run(self, launch: impl FnOnce(&mut App)) {
-        let mut app = App { opened: false };
+        let mut app = App {
+            opened: false,
+            notified: false,
+        };
         launch(&mut app);
     }
 }
 pub struct App {
     opened: bool,
+    notified: bool,
 }
 pub trait AppContext {
     fn new<T>(&mut self, build: impl FnOnce(&mut Context<T>) -> T) -> Entity<T>;
 }
 impl AppContext for App {
     fn new<T>(&mut self, build: impl FnOnce(&mut Context<T>) -> T) -> Entity<T> {
-        Entity(build(&mut Context(PhantomData)))
+        Entity(Rc::new_cyclic(|view| {
+            RefCell::new(build(&mut Context {
+                view: view.clone(),
+                notified: false,
+            }))
+        }))
     }
 }
 impl App {
@@ -141,7 +181,7 @@ impl App {
     pub fn activate(&mut self, _ignoring_other_apps: bool) {}
 
     /// Draw once to INUIT_GPUI_PNG, or block until the native window closes.
-    pub fn open_window<T: Render>(
+    pub fn open_window<T: Render + 'static>(
         &mut self,
         options: WindowOptions,
         build: impl FnOnce(&mut Window, &mut App) -> Entity<T>,
@@ -162,19 +202,8 @@ impl App {
             size: viewport,
             rem_size: px(16.),
         };
-        let mut view = build(&mut window, self).0;
-        let mut root = view
-            .render(&mut window, &mut Context(PhantomData))
-            .into_element();
-        resolve_rems(&mut root.0, window.rem_size());
-        let style = &mut root.0["style"];
-        if style.get("fontSize").is_none() {
-            style["fontSize"] = window.rem_size().0.into();
-        }
-        // GPUI 0.2.2 TextStyle defaults to phi(), relative to each leaf's font.
-        style["lineHeight"] = 1.618_034_f32.into();
-        let ir = serde_json::to_vec(&json!({"version":7, "root":[root.0]}))
-            .map_err(|e| e.to_string())?;
+        let view = build(&mut window, self);
+        let scene = view.scene(&mut window)?;
         let (font, index) = match std::env::var_os("INUIT_GPUI_FONT") {
             Some(path) => (
                 std::fs::read(path).map_err(|e| format!("INUIT_GPUI_FONT: {e}"))?,
@@ -195,7 +224,7 @@ impl App {
         let mut host = inuit::Host::new(font, index)?;
         if let Some(path) = std::env::var_os("INUIT_GPUI_PNG") {
             let frame = host
-                .frame(&ir, b"{}", w, h, 1.)
+                .frame(&scene.ir, &scene.data, w, h, 1.)
                 .map_err(|e| e.to_string())?;
             let png = inuit::png_bytes(w as u32, h as u32, &inuit::software(&frame));
             return std::fs::write(path, png).map_err(|e| e.to_string());
@@ -206,7 +235,17 @@ impl App {
                 .titlebar
                 .and_then(|bar| bar.title)
                 .map_or_else(|| "Inuit".into(), |s| s.to_string());
-            inuit::show_in_window(host, ir, b"{}".to_vec(), (w, h), title)
+            if scene.clicks.is_empty() {
+                return inuit::show_in_window(host, scene.ir, scene.data, (w, h), title);
+            }
+            let live = live::Live::new(host, view, window, scene)?;
+            inuit_window::show(
+                inuit_window::Options {
+                    size: (w, h),
+                    title,
+                },
+                Box::new(live),
+            )
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         Err("set INUIT_GPUI_PNG on non-desktop targets".into())
@@ -240,7 +279,7 @@ pub fn black() -> Rgba {
     rgb(0)
 }
 
-pub struct AnyElement(Value);
+pub struct AnyElement(Value, Vec<(String, Click)>);
 pub trait IntoElement {
     fn into_element(self) -> AnyElement;
 }
@@ -251,7 +290,7 @@ impl IntoElement for AnyElement {
 }
 impl IntoElement for &str {
     fn into_element(self) -> AnyElement {
-        AnyElement(json!({"kind":"text", "content":self}))
+        AnyElement(json!({"kind":"text", "content":self}), vec![])
     }
 }
 impl IntoElement for String {
@@ -268,11 +307,15 @@ impl IntoElement for SharedString {
 pub struct Div {
     node: Value,
     children: Vec<Value>,
+    clicks: Vec<(String, Click)>,
+    click: Option<Click>,
 }
 pub fn div() -> Div {
     Div {
         node: json!({"kind":"stack", "style":{}}),
         children: vec![],
+        clicks: vec![],
+        click: None,
     }
 }
 impl IntoElement for Div {
@@ -280,8 +323,27 @@ impl IntoElement for Div {
         if self.node.get("axis").is_none() {
             self.node["axis"] = "column".into();
         }
+        if let Some(click) = self.click {
+            let id = self.node["style"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            self.clicks.push((id, click));
+            self.node["kind"] = "button".into();
+            self.node["onClick"] = "click".into();
+            // A clickable div keeps its own styling rather than Inuit button defaults.
+            let style = self.node["style"].as_object_mut().unwrap();
+            style.entry("cornerRadius").or_insert(0.into());
+            style.entry("backgroundColor").or_insert("#00000000".into());
+            if !style.keys().any(|key| key.starts_with("padding")) {
+                style.insert("padding".into(), 0.into());
+            }
+            if self.node.get("alignItems").is_none() {
+                self.node["alignItems"] = "stretch".into();
+            }
+        }
         self.node["children"] = Value::Array(self.children);
-        AnyElement(self.node)
+        AnyElement(self.node, self.clicks)
     }
 }
 
@@ -291,14 +353,24 @@ macro_rules! presets {
     };
 }
 impl Div {
-    pub fn child(mut self, child: impl IntoElement) -> Self {
-        self.children.push(child.into_element().0);
+    pub fn id(self, id: impl Into<SharedString>) -> Self {
+        self.style("id", id.into().as_ref())
+    }
+    pub fn on_click(
+        mut self,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.click = Some(Box::new(click));
         self
     }
-    pub fn children(mut self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
-        self.children
-            .extend(children.into_iter().map(|child| child.into_element().0));
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        let AnyElement(node, clicks) = child.into_element();
+        self.children.push(node);
+        self.clicks.extend(clicks);
         self
+    }
+    pub fn children(self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        children.into_iter().fold(self, Self::child)
     }
     fn field(mut self, key: &str, value: impl Into<Value>) -> Self {
         self.node[key] = value.into();
