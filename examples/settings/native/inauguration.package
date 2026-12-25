@@ -5,6 +5,9 @@ dependencies:
     kind: rust
     version: =0.1.0
     source: path:../../../crates/inuit-abi
-  miniz_oxide_c_api:
+  inuit-inaug:
     kind: rust
-    version: =0.3.1
+    version: =0.1.0
+    source: path:../../../crates/inuit-inaug
+    build:
+      features: miniz_oxide_c_api

@@ -1,0 +1,14 @@
+import "./io.in";
+extern c fn calloc(count: Int, size: Int) -> Int;
+extern c fn free(data: Int) -> void;
+extern c fn inuit_render(request: Int, report: Int) -> Int;
+extern c fn inuit_png(width: Int, height: Int, pixels: Int, out: Int, capacity: Int) -> Int;
+
+// RenderRequest from inuit_controls.h. These programs use a tightly packed
+// BGRX frame. Once drawn, the encoder can reuse the whole layout arena.
+fn write-frame(request: Int, report: Int, width: Int, height: Int) -> Int {
+  if (inuit_render(request, report) & 0xffffffff) != 0 { return 16; }
+  let size = inuit_png(width, height, request[9], request[7], request[8]);
+  if size == 0 { return 17; }
+  return write-all(1, request[7], size);
+}

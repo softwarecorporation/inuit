@@ -1,7 +1,7 @@
-import "../../companion/io.in";
-import "../../../inaug/image/snapshot.in";
+import "../../companion/frame.in";
+extern c fn memcmp(a: Int, b: Int, length: Int) -> Int;
+extern c fn memcpy(dst: Int, src: Int, length: Int) -> Int;
 extern c fn inuit_action_at(request: Int, report: Int, point: Int) -> Int;
-extern c fn inuit_render(request: Int, report: Int) -> Int;
 
 struct Settings { Bool launch; Bool recent; Bool compact; Int position }
 
@@ -90,10 +90,7 @@ fn general(request: Int, report: Int, input: Int) -> Int {
       } else { return 15; }
     }
   }
-  if (inuit_render(request, report) & 0xffffffff) != 0 { return 16; }
-  let size = inuit-png(460, 420, pixels, scratch, ARENA);
-  if size == 0 { return 17; }
-  return write-all(1, scratch, size);
+  return write-frame(request, report, 460, 420);
 }
 
 fn main() -> Int {

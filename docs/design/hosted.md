@@ -111,6 +111,9 @@ It converts BGRX rows to opaque RGBA in bands, reusing the previous
 converted row when the input repeats within a band. It selects filter
 zero and writes the signature, big-endian lengths and IHDR, IDAT and IEND chunks. It calls
 `miniz_oxide_c_api` directly for compression at level six and for each CRC.
+The [native examples](../../examples/companion/frame.in) call the writer's
+`inuit_png` export from `inuit-inaug` after rendering. The output replaces
+layout scratch, leaving the pixel buffer intact.
 When reading a PNG, the same library checks the CRC over the tag and payload
 after Inauguration checks the chunk length and the four ASCII letters.
 The Rust encoder remains the reference for [byte comparisons](../../crates/inuit/tests/drawn_both_ways.rs)

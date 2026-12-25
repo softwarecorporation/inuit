@@ -31,7 +31,7 @@ pub fn encode_png(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
     unsafe extern "C" {
         #[link_name = "inuit-png-bound"]
         safe fn bound(width: usize, height: usize) -> usize;
-        #[link_name = "inuit-png"]
+        #[link_name = "inuit_png"]
         fn encode(
             width: usize,
             height: usize,

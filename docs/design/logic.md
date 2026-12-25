@@ -85,8 +85,9 @@ context inputs unchanged (`docs/design/abi.md:39–44`).
 The [standalone General program](../../examples/settings/native/main.in)
 owns its `Settings` model in Inauguration. It passes a fresh snapshot to
 `inuit_action_at`, matches the whole borrowed action before reusing scratch,
-then changes one switch or selects a position. It calls `inuit_render` at
-EOF. The [check](../../examples/settings/native/check.sh) compares the
+then changes one switch or selects a position. At EOF it uses the companion's
+[frame writer](../../examples/companion/frame.in) to render and encode the PNG.
+The [check](../../examples/settings/native/check.sh) compares the
 result with all six reference frames and a sequence that returns to default.
 This is synchronous, handwritten dispatch. It needs no pending ticket and
 does not generate bindings or register login items.

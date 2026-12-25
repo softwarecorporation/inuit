@@ -1,6 +1,4 @@
-import "../io.in";
-import "../../../inaug/image/snapshot.in";
-extern c fn inuit_render(request: Int, report: Int) -> Int;
+import "../frame.in";
 
 // RenderRequest from inuit_controls.h. The font length and face index
 // share a word, as do the context length and the logical width.
@@ -20,11 +18,7 @@ fn snapshot(request: Int, report: Int, input: Int) -> Int {
   request[8] = 8388608;
   request[9] = pixels;
   request[10] = 780 * 4;
-  if (inuit_render(request, report) & 0xffffffff) != 0 { return 14; }
-  // The encoder can reuse the layout arena as soon as the frame is drawn.
-  let bytes = inuit-png(780, 1688, pixels, scratch, 8388608);
-  if bytes == 0 { return 15; }
-  return write-all(1, scratch, bytes);
+  return write-frame(request, report, 780, 1688);
 }
 
 fn main() -> Int {
