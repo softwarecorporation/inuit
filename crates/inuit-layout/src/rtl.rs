@@ -397,6 +397,59 @@ pub(super) fn simple_cells(text: &str, glyphs: usize) -> Option<usize> {
     ((hebrew || isolated) && ink == glyphs).then_some(cells)
 }
 
+pub(super) fn accent_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, logical: &'a [Cell], scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let Some(&tail) = logical.last() else { return Ok(logical) };
+    let end = tail.glyph_end;
+    if laid.glyphs.iter().any(|g| g.fallback != 0) || end > laid.glyphs.len() { return Ok(logical); }
+    // A marker alone has no stop. On a shared row it precedes the text
+    // visually and supplies the final insertion point at its left edge.
+    let shared = end > 0 && laid.glyphs.get(end).is_some_and(|g| g.baseline == laid.glyphs[end - 1].baseline);
+    if shared && laid.glyphs.len() != end + 1 { return Ok(logical); }
+    let ink = scratch.put_slice_mut(laid.glyphs)?;
+    let cells = scratch.filled(logical.len() + usize::from(shared), tail)?;
+    cells[..logical.len()].copy_from_slice(logical);
+    let mut first = 0;
+    for row in cells[..logical.len()].chunk_by_mut(|a, b| a.top == b.top) {
+        let last = row[row.len() - 1];
+        let shift = laid.width - last.right;
+        let n = row.iter().take_while(|c| node.text[c.start..].starts_with(|ch| matches!(ch, 'א'..='ת'))).count();
+        let origin = row.get(n).map_or(last.right, |c| c.left);
+        let glyphs = &mut ink[first..last.glyph_end];
+        let (hebrew, latin) = row.split_at_mut(n);
+        for (i, c) in hebrew.iter_mut().enumerate() {
+            (c.left, c.right) = (laid.width - c.right, laid.width - c.left);
+            c.level = 1;
+            c.glyph_end = last.glyph_end - i;
+            glyphs[i].x = c.left + if c.end < last.end || (shared && last.top == tail.top) { node.style.letter_spacing } else { 0. };
+        }
+        for c in latin {
+            c.left += shift - origin;
+            c.right += shift - origin;
+            c.level = 2;
+            c.glyph_end -= n;
+        }
+        for g in &mut glyphs[n..] { g.x += shift - origin; }
+        hebrew.reverse();
+        glyphs[..n].reverse();
+        row.rotate_left(n);
+        glyphs.rotate_left(n);
+        first = last.glyph_end;
+    }
+    if shared {
+        let row = cells.partition_point(|c| c.top < tail.top);
+        let start = if row == 0 { 0 } else { cells[row - 1].glyph_end };
+        let right = laid.width - tail.right;
+        let left = right - face.advance(ink[end].glyph) * node.style.font_size;
+        ink[end].x = left;
+        ink[start..].rotate_right(1);
+        cells[row..].rotate_right(1);
+        cells[row] = Cell { start: node.text.len(), end: node.text.len(), left, right, level: 1, glyph_end: start + 1, ..tail };
+        for cell in &mut cells[row + 1..] { cell.glyph_end += 1; }
+    }
+    laid.glyphs = ink;
+    Ok(cells)
+}
+
 // Plain Hebrew letters each occupy two source bytes and one glyph. The
 // measured baselines already give us the breaks, even on overwide rows.
 // None asks the caller for ordinary cells. An ellipsis alone has Some(&[]).

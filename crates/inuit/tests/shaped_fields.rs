@@ -73,6 +73,31 @@ fn hebrew_rows_keep_visual_order_without_an_ellipsis_glyph() {
 }
 
 #[test]
+fn a_joined_accent_keeps_its_latin_stop_after_a_hebrew_prefix() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let face = inuit_text::Face::new(font, 0, 400).unwrap();
+    let mut host = Host::new(font.to_vec(), 0).unwrap();
+    let word = "אa\u{200d}\u{301}b";
+    for (text, width, gap) in [(word, 15, 0), (word, 20, -3), (word, 64, 2), ("אa\u{200d}\u{301}\u{302}b", 64, 2)] {
+        let data = json!({"s":text,"inuit":{"fields":{"#0":{"caret":text.len(),"anchor":0}}}}).to_string();
+        let ir = json!({"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+            "style":{"width":width,"height":72,"fontSize":20,"padding":0,"lineHeight":24,"letterSpacing":gap}}]}).to_string();
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), width as f32, 72., 1.).unwrap();
+        let mut bytes = [0; 32768];
+        let plain = inuit_layout::layout(&frame.screen, width as f32, 72., &mut inuit_text::SingleFace(&face),
+            &mut inuit_core::scratch::Scratch::new(&mut bytes)).unwrap();
+        let (guest, host) = (plain.nodes[1], frame.layout.nodes[1]);
+        assert_eq!(guest.caret, host.caret);
+        for top in [0., 24., 48.] {
+            for x in 0..width {
+                let hit = |cells: &[inuit_text::Cell]| inuit_layout::field_hit(text, cells, 24., x as f32, top);
+                assert_eq!(hit(guest.cells()), hit(host.cells()), "{width} at {x},{top}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_full_row_keeps_its_caret_without_rewrapping_the_text() {
     let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let mut host = Host::new(font.to_vec(), 0).unwrap();

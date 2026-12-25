@@ -1252,6 +1252,21 @@ fn joined_word(text: &str) -> bool {
     text.chars().all(|c| c.is_ascii_alphabetic() || c == '\u{200d}')
 }
 
+/// Mixed rows can replay a Hebrew prefix and a Latin word at two levels.
+/// Keep the kerning and visual replay decisions on the same clusters.
+#[doc(hidden)]
+pub fn joined_accent(text: &str, face: &Face<'_>) -> bool {
+    let word = text.trim_start_matches(|c| matches!(c, 'א'..='ת'));
+    if word.len() == text.len() { return false; }
+    let Some((before, after)) = word.split_once('\u{200d}') else { return false };
+    let tail = after.trim_start_matches(|c| matches!(c, '\u{300}'..='\u{36f}'));
+    !before.is_empty() && tail.len() < after.len() && before.bytes().all(|b| b.is_ascii_alphabetic())
+        && tail.bytes().all(|b| b.is_ascii_alphabetic()) && !has_latin_pair(word)
+        && !(before.ends_with('f') && tail.starts_with(['f', 'i', 'j', 'l']))
+        && !(before.ends_with('t') && tail.starts_with('t'))
+        && after[..after.len() - tail.len()].chars().all(|c| face.is_mark(face.glyph(c)))
+}
+
 // Cached ink lacks source lengths. Reuse the plain shaper's substitution
 // order without measuring another variable font run on the guest stack.
 #[doc(hidden)]
@@ -1660,7 +1675,8 @@ fn plain_run<'a>(
                     let unmarked = head.trim_end_matches(|c| matches!(c, '\u{300}'..='\u{36f}'));
                     if head.len() == unmarked.len() || !unmarked.ends_with('\u{200d}') { return None; }
                     if !*marked_word.get_or_insert_with(|| text.chars()
-                        .all(|c| c.is_ascii_alphabetic() || matches!(c, '\u{200d}' | '\u{300}'..='\u{36f}'))) { return None; }
+                        .all(|c| c.is_ascii_alphabetic() || matches!(c, '\u{200d}' | '\u{300}'..='\u{36f}'))
+                        || joined_accent(text, face)) { return None; }
                     let letters = unmarked.trim_end_matches('\u{200d}');
                     let base = letters.chars().next_back()?;
                     if !base.is_ascii_alphabetic() || latin_ligatures(face)(base, ch, text[end..].chars().next()).is_some() { return None; }

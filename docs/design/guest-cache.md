@@ -214,6 +214,11 @@ fits after substitution. If a missing joiner made the plain text wrap,
 the guest retries with the complete run before checking its width. If only
 the final Latin letter needs another row after a joiner, it can wrap to the
 right edge of the first row. The guest never splits a shared ligature.
+For a Hebrew prefix followed by a Latin word with a joiner and mapped
+combining marks, the guest keeps the measured breaks and moves the Latin
+cells and their ink together to the left of the Hebrew on each row. The
+marks share their base's stop. Short rows align to the widest row. This
+path excludes potential ligatures and rows sharing a line with three fallback dots.
 A one-line clamp can hide a suffix, so it skips these shortcuts.
 Other mixed rows and fonts missing both
 the ellipsis and the period use the ordinary multiline path.
