@@ -79,6 +79,15 @@ fn inuit-png-alpha(line: Int, depth: Int, colour: Int, count: Int, out: Int, ste
     }
   } else {
     if step == 4 {
+      while count >= 8 {
+        store64(out, load64(line));
+        store64(out + 8, load64(line + 8));
+        store64(out + 16, load64(line + 16));
+        store64(out + 24, load64(line + 24));
+        line = line + 32;
+        out = out + 32;
+        count = count - 8;
+      }
       while count >= 2 {
         store64(out, load64(line));
         line = line + 8;
@@ -92,6 +101,32 @@ fn inuit-png-alpha(line: Int, depth: Int, colour: Int, count: Int, out: Int, ste
       out = out + step;
       count = count - 1;
     }
+  }
+  return 1;
+}
+
+// Compact ordinary RGBA8 in the inflater's own storage. Check every filter
+// before writing: another filter needs the original rows intact.
+fn inuit-png-compact(raw: Int, width: Int, height: Int) -> Int {
+  let stride = width * 4;
+  let end = raw + height * (stride + 1);
+  let row = raw;
+  while row < end {
+    let filter = load8(row);
+    if filter != 0 && filter != 2 { return 0; }
+    row = row + stride + 1;
+  }
+  row = raw;
+  let out = raw;
+  while row < end {
+    if load8(row) == 2 && row != raw {
+      inuit-png-add(row + 1, out - stride, stride);
+    }
+    // Forward loads precede the overlapping stores. The preceding row
+    // is already compacted when the next Up filter reads it.
+    inuit-png-alpha(row + 1, 8, 6, width, out, 4);
+    out = out + stride;
+    row = row + stride + 1;
   }
   return 1;
 }

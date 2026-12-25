@@ -1974,9 +1974,26 @@ passes, rounds each packed row separately and charges one filter byte per
 row. The 128 MiB budget includes straight RGBA output and a spare byte for
 the end of the compressed stream. The seven Adam7 records occupy 28 bytes
 instead of 224 on 64-bit targets. This saves static table space, not pixel
-memory. The [boundary test](../../crates/inuit-image/src/png.rs#L643) fits
+memory. The [boundary test](../../crates/inuit-image/src/png.rs#L650) fits
 32,832 × 511 RGBA8 exactly in ordinary order and rejects the extra filter
 bytes in interlaced order without allocating the image.
+
+### Reuse the inflated RGBA8 image
+
+For non-interlaced RGBA8, [`inuit-png-compact`](../../inaug/image/png.in)
+checks every filter before changing a byte. If all rows use None or Up,
+it restores each row against the preceding output and slides the pixels
+left over the filter bytes. A [late Sub filter](../../crates/inuit-image/src/png.rs#L685)
+leaves the whole input intact for the ordinary decoder. The 128 MiB limit
+still applies before inflation, regardless of the filters.
+
+The 780 × 1,688 companion PNG requested 5,268,249 bytes instead of
+10,534,809 for the two buffers. The returned vector retains 1,689 extra
+bytes of capacity (one per row and one spare). With eight adjacent pixels
+copied per loop, Mac median decode CPU time fell from 4.25 to 3.72 ms
+across ten alternating pairs after two warmups, 120 decodes per sample.
+This compares the combined change with `76daea5b`. Reusing storage alone
+did not reliably speed up decoding.
 
 ### PNG Up and Sub rows
 

@@ -19,6 +19,27 @@ pub fn png_size(width: usize, height: usize, bits: usize, passes: &[[u8; 4]]) ->
     }
 }
 
+/// Restore non-interlaced RGBA8 in place, leaving unsupported rows untouched.
+pub fn png_compact(raw: &mut [u8], width: usize, height: usize) -> bool {
+    #[cfg(inauguration_png)]
+    {
+        unsafe extern "C" {
+            #[link_name = "inuit-png-compact"]
+            fn compact(raw: *mut u8, width: usize, height: usize) -> usize;
+        }
+        let Some(restore) = crate::given(&compact) else { return false };
+        assert!(width <= 65535 && height <= 65535 && raw.len() == (width * 4 + 1) * height);
+        // SAFETY: all rows include their filter byte. Output only moves left
+        // within this exclusive slice and never exceeds the input length.
+        unsafe { restore(raw.as_mut_ptr(), width, height) != 0 }
+    }
+    #[cfg(not(inauguration_png))]
+    {
+        let _ = (raw, width, height);
+        false
+    }
+}
+
 /// Add the row above (Up), or the previous eight-byte pixel (Sub).
 pub fn png_add(line: &mut [u8], above: Option<&[u8]>) -> bool {
     #[cfg(inauguration_png)]

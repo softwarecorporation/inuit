@@ -137,6 +137,13 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
         }
     }
 
+    if colour == 6 && depth == 8 && header[12] == 0
+        && inuit_inaug::png_compact(&mut raw[..written], width, height)
+    {
+        raw.truncate(count * 4);
+        return Ok(Image { width: width as u32, height: height as u32, pixels: raw });
+    }
+
     // PNG §11.3.1.1: ignore unused high bits of each 16-bit key sample.
     // Match the unpacked pixel bytes, before scaling greys or stripping 16-bit samples.
     let mut key = [0; 3];
@@ -672,5 +679,19 @@ mod tests {
         header[8] = 16;
         assert!(decode(&picture(header, &[], &[0; 5])).is_err());
         assert_eq!(decode(b"not a picture"), Err(ImageError::UnknownFormat));
+    }
+
+    #[test]
+    fn rgba_up_reads_the_previous_row_even_before_a_late_sub_filter() {
+        let mut header = RGB;
+        header[3] = 1;
+        header[7] = 3;
+        header[9] = 6;
+        for last in [0, 1, 2] {
+            let rows = [2, 255, 2, 3, 4, 2, 1, 10, 20, 30, last, 5, 6, 7, 8];
+            let image = decode(&picture(header, &[], &rows)).unwrap();
+            assert_eq!(&image.pixels[..8], &[255, 2, 3, 4, 0, 12, 23, 34]);
+            assert_eq!(&image.pixels[8..], if last == 2 { &[5, 18, 30, 42] } else { &[5, 6, 7, 8] });
+        }
     }
 }
