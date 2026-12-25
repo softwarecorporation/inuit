@@ -1,0 +1,91 @@
+use gpui::{
+    Application, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb,
+    size,
+};
+use inuit_gpui as gpui;
+
+struct Palette;
+
+impl Render for Palette {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        assert_eq!(window.viewport_size(), size(px(128.), px(96.)));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .bg(rgb(0x102030))
+            .text_color(gpui::white())
+            .gap_2()
+            .child("Ink")
+            .child(
+                div().flex().gap_1().children(
+                    [
+                        gpui::red(),
+                        gpui::green(),
+                        gpui::blue(),
+                        gpui::yellow(),
+                        gpui::black(),
+                        gpui::white(),
+                    ]
+                    .map(|color| div().size_4().bg(color)),
+                ),
+            )
+    }
+}
+
+#[test]
+fn palette() {
+    // Isolate the output path from parallel tests and the caller's environment.
+    if std::env::var_os("PALETTE_CHILD").is_none() {
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("inuit-palette-{}.png", std::process::id()));
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "palette"])
+            .env("PALETTE_CHILD", "1")
+            .env("INUIT_GPUI_PNG", &path)
+            .env(
+                "INUIT_GPUI_FONT",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../examples/fonts/Geist-Regular.ttf"
+                ),
+            )
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let image = inuit_image::decode(&std::fs::read(&path).unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!((image.width, image.height), (128, 96));
+        let pixel = |x: usize, y: usize| {
+            let start = (128 * y + x) * 4;
+            &image.pixels[start..start + 3]
+        };
+        // Swatch centers from GPUI 0.2.2's Hello World, including half-intensity green.
+        assert_eq!(pixel(14, 62), [255, 0, 0]);
+        assert_eq!(pixel(34, 62), [0, 128, 0]);
+        assert_eq!(pixel(54, 62), [0, 0, 255]);
+        assert_eq!(pixel(74, 62), [255, 255, 0]);
+        assert_eq!(pixel(94, 62), [0, 0, 0]);
+        assert_eq!(pixel(114, 62), [255, 255, 255]);
+        assert_eq!(pixel(24, 62), [0x10, 0x20, 0x30]);
+        assert!((10..45).any(|y| (40..88).any(|x| pixel(x, y).iter().all(|c| *c > 200))));
+        return;
+    }
+    Application::new().run(|cx| {
+        let bounds = Bounds::centered(None, size(px(128.), px(96.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| Palette),
+        )
+        .unwrap();
+        assert!(
+            cx.open_window(Default::default(), |_, cx| cx.new(|_| Palette))
+                .is_err()
+        );
+    });
+}

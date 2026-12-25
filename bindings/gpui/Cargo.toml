@@ -1,0 +1,19 @@
+[package]
+name = "inuit-gpui"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+description = "Render a static subset of GPUI source with Inuit"
+
+[dependencies]
+inuit = { path = "../../crates/inuit" }
+serde_json = "1"
+
+[dev-dependencies]
+inuit-image = { path = "../../crates/inuit-image" }
+
+[workspace]
+
+[profile.dev.package."*"]
+debug = false

@@ -1,0 +1,19 @@
+# GPUI source compatibility
+
+For a static Rust view, keep `use gpui::...` and replace the `gpui` dependency in the application's `Cargo.toml` with a path to this checkout:
+
+```toml
+gpui = { package = "inuit-gpui", path = "../inuit/bindings/gpui" }
+```
+
+Run the application normally for an Inuit desktop window. To draw one software frame instead, run `INUIT_GPUI_PNG=frame.png cargo run`. Set `INUIT_GPUI_FONT` to a TTF or OTF path to override font discovery (macOS system font, common DejaVu Sans or Segoe UI paths).
+
+`Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render` once, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
+
+This is a source subset, not GPUI binary compatibility. `open_window` blocks until close or PNG completion and returns `Result<(), String>`. A second window fails. `Bounds::centered` passes the size only; the desktop controls placement and activation (`activate` has no effect). `Context` has no reactive state. There are no input callbacks, notifications, async tasks, actions, custom painting or GPUI macros. Unsupported methods fail to compile. Layout and fonts follow Inuit; spacing presets assume 16 px per rem, `flex_1` sets growth only, dashed borders draw solid and `shadow_lg` uses a single shadow.
+
+## Check the adapter
+
+From the Inuit root, run `cargo test --manifest-path bindings/gpui/Cargo.toml`. The standalone crate's integration test renders an original view using the bundled Geist font, decodes its PNG and checks the viewport, text, swatch colors, gap and single-window limit.
+
+For an external source check, use `examples/hello_world.rs` from the published `gpui` 0.2.2 crate as a Rust 2024 application's `src/main.rs`. Change only the manifest dependency as above. The expected 500 × 500 picture has a blue frame, white “Hello, World!” and six swatches in red, green, blue, yellow, black and white order on gray. The example source is not vendored here.
