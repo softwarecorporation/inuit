@@ -1,0 +1,5 @@
+import "./trails.in";
+
+fn main() -> Int {
+  return inuit_window("examples/companion/CompanionScreen.inui", 360, 440, 0, view, update);
+}

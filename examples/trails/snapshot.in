@@ -1,0 +1,11 @@
+import "./trails.in";
+
+fn main() -> Int {
+  let path: String = "examples/companion/CompanionScreen.inui";
+  let first = inuit_snapshot(path, "trails.png", 360, 440, 1, 0, view);
+  if first != 0 { return first; }
+  let moved = update(0, "choose:17");
+  let next = inuit_snapshot(path, "moved.png", 360, 440, 1, moved, view);
+  if next != 0 { return next; }
+  return inuit_snapshot(path, "empty.png", 360, 440, 1, update(moved, "choose:42"), view);
+}

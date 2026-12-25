@@ -32,20 +32,68 @@ impl InString {
 }
 
 // Each synchronous view callback writes a fresh object. No model pointer escapes into app code.
+#[derive(Default)]
+struct Fields {
+    root: Map<String, Value>,
+    rows: Option<(String, Vec<Value>)>,
+}
+
 thread_local! {
-    static FIELDS: RefCell<Option<Result<Map<String,Value>,String>>> = const { RefCell::new(None) };
+    static FIELDS: RefCell<Option<Result<Fields, String>>> = const { RefCell::new(None) };
+}
+
+fn edit(change: impl FnOnce(&mut Fields) -> Result<(), String>) {
+    FIELDS.with_borrow_mut(|slot| {
+        if let Some(Ok(fields)) = slot {
+            if let Err(e) = change(fields) {
+                *slot = Some(Err(e));
+            }
+        }
+    });
 }
 
 fn bind(key: InString, value: Result<Value, String>) {
-    FIELDS.with_borrow_mut(|slot| {
-        if let Some(Ok(fields)) = slot {
-            match key.text().and_then(|k| Ok((k.to_owned(), value?))) {
-                Ok((k, v)) => {
-                    fields.insert(k, v);
-                }
-                Err(e) => *slot = Some(Err(e)),
-            }
+    edit(|fields| {
+        let target = match &mut fields.rows {
+            None => &mut fields.root,
+            Some((_, rows)) => rows
+                .last_mut()
+                .and_then(Value::as_object_mut)
+                .ok_or("field before first row")?,
+        };
+        target.insert(key.text()?.to_owned(), value?);
+        Ok(())
+    });
+}
+
+/// # Safety
+/// The key must be a live native String during a view callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_rows(key: InString) {
+    edit(|fields| {
+        if fields.rows.is_some() {
+            return Err("nested rows".into());
         }
+        fields.rows = Some((key.text()?.to_owned(), Vec::new()));
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn inuit_row() {
+    edit(|fields| {
+        let (_, rows) = fields.rows.as_mut().ok_or("row outside list")?;
+        rows.push(Value::Object(Map::new()));
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn inuit_end_rows() {
+    edit(|fields| {
+        let (key, rows) = fields.rows.take().ok_or("no open list")?;
+        fields.root.insert(key, Value::Array(rows));
+        Ok(())
     });
 }
 
@@ -67,10 +115,13 @@ fn model(view: View, state: i64) -> Result<Vec<u8>, String> {
     if FIELDS.with_borrow(Option::is_some) {
         return Err("nested view".into());
     }
-    FIELDS.set(Some(Ok(Map::new())));
+    FIELDS.set(Some(Ok(Fields::default())));
     view(state);
     let fields = FIELDS.take().ok_or("missing view")??;
-    serde_json::to_vec(&fields).map_err(|e| e.to_string())
+    if fields.rows.is_some() {
+        return Err("unclosed rows".into());
+    }
+    serde_json::to_vec(&fields.root).map_err(|e| e.to_string())
 }
 
 fn dispatch(update: Update, state: i64, action: &str) -> i64 {

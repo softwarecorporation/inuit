@@ -1,7 +1,8 @@
 # Native Inauguration apps
 
-The [counter](../../examples/window/) and [studio](../../examples/studio/) use
-one local Cargo dependency and import `inuit.in`. Run from the Inuit root.
+The [counter](../../examples/window/), [studio](../../examples/studio/) and
+[trail list](../../examples/trails/) use one local Cargo dependency and import
+`inuit.in`. Run from the Inuit root.
 `in build` links the renderer into the native executable. The app needs no Rust
 source, renderer process or JIT. The [native check](#check-the-native-apps)
 requires the Inauguration engine by default.
@@ -20,8 +21,22 @@ error, or 2 for a caught Rust panic. Use trusted templates.
 
 The binding uses the x86-64 GNU/Linux compiler's eight-byte length-prefixed
 String ABI. The package embeds the examples' Geist
-Regular font. It supports one integer state, flat fields and named events,
+Regular font. It supports one integer state, scalar fields, lists of records and named events,
 not arbitrary event payloads. It reads the template at startup.
+
+## Bind a loop
+
+The [trail example](../../examples/trails/trails.in) supplies typed `Trail`
+records to the existing `for item in {items}` loop in
+[CompanionScreen.inui](../../examples/companion/CompanionScreen.inui).
+In `view`, call `inuit_rows("items")`, then `inuit_row()` for each record.
+`inuit_text` and `inuit_number` set fields on that row. `inuit_end_rows()`
+returns to the root object. With no rows, the loop gets an empty list.
+Nested lists, missing rows and unmatched starts or ends fail the whole view.
+
+Build `examples/trails/main.in` for the window or `examples/trails/snapshot.in`
+for three PNGs. Click the first row twice: Cedar Creek moves down, then Ridge
+Loop clears the list. The template uses the trail ID, not the row index.
 
 ## Trusted native boundary
 
@@ -60,6 +75,7 @@ To test the Rust fallback, set `INUIT_INAUGURATION=off` on both commands.
 The application compiler still builds the `.in` programs.
 
 The check compares native window pixels after each click and headless PNGs
-against `inuit render`. It also exercises UTF-8 paths, labels and events, a
+against `inuit render`. It checks that clicks follow the trail ID after a
+reorder and rejects malformed lists. It also exercises UTF-8 paths, labels and events, a
 missing template, invalid JSON, a non-object context, an invalid size and
 each null callback position independently.

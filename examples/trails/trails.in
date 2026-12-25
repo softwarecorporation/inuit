@@ -1,0 +1,41 @@
+import "../../bindings/inauguration/inuit.in";
+
+struct Trail { Int id; String label; String distance }
+
+fn trail(item: Trail) -> void {
+  inuit_row();
+  inuit_number("id", item.id);
+  inuit_text("label", item.label);
+  inuit_text("tag", item.distance);
+}
+
+fn view(state: Int) -> void {
+  let creek = Trail { id: 17, label: "Cedar Creek", distance: "3 km" };
+  let ridge = Trail { id: 42, label: "Ridge Loop", distance: "8 km" };
+  inuit_text("title", "Weekend walks");
+  inuit_text("subtitle", "Choose Cedar Creek to move it down.");
+  inuit_text("linkStatus", "Choose Ridge Loop to clear the list.");
+  inuit_rows("items");
+  if state == 0 {
+    trail(creek);
+    trail(ridge);
+  } else if state == 17 {
+    trail(ridge);
+    trail(creek);
+  }
+  inuit_end_rows();
+  inuit_text("itemsTitle", "Trails");
+  inuit_rows("log");
+  inuit_row();
+  inuit_text("caption", "Trail list");
+  if state == 0 { inuit_text("json", "Two walks available"); }
+  else if state == 17 { inuit_text("json", "Cedar Creek moved down"); }
+  else { inuit_text("json", "No walks left"); }
+  inuit_end_rows();
+}
+
+fn update(state: Int, event: String) -> Int {
+  if event == "choose:17" { return 17; }
+  if event == "choose:42" { return 42; }
+  return state;
+}

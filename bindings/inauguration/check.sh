@@ -13,16 +13,28 @@ build() {
   [[ $(df -Pk . | awk 'END {print $4}') -gt 20971520 ]] || exit 1
   "$compiler" build --path "$1" --out "$work/$2"
 }
-for app in window studio; do
+for app in window studio trails; do
   build "examples/$app/main.in" "$app"
   build "examples/$app/snapshot.in" "$app-snapshot"
 done
 cat > "$work/probe.in" <<'IN'
 import "../../../../bindings/inauguration/inuit.in";
 fn view(state: Int) -> void { inuit_number("value", state); }
+fn invalid(state: Int) -> void {
+  if state == 0 { inuit_row(); }
+  if state == 1 { inuit_end_rows(); }
+  if state == 2 { inuit_rows("items"); }
+  if state == 3 { inuit_rows("items"); inuit_rows("nested"); inuit_end_rows(); }
+  if state == 4 { inuit_rows("items"); inuit_text("label", "missing row"); inuit_end_rows(); }
+}
 fn update(state: Int, event: String) -> Int { return state; }
 fn main() -> Int {
   let path: String = "café.inui";
+  let i = 0;
+  while i < 5 {
+    if inuit_snapshot(path, "bad.png", 360, 240, 1, i, invalid) != 1 { return 30 + i; }
+    i = i + 1;
+  }
   if inuit_window(path, 360, 240, 0, 0, update) != 1 { return 21; }
   if inuit_window(path, 360, 240, 0, view, 0) != 1 { return 22; }
   if inuit_snapshot(path, "bad.png", 360, 240, 1, 0, 0) != 1 { return 23; }
@@ -43,6 +55,7 @@ grep -qx 'inuit: null snapshot callback' probe.log
 test ! -e bad.png
 ./window-snapshot
 ./studio-snapshot
+./trails-snapshot
 reference() {
   printf '%s' "$1" > context.json
   "$root/target/debug/inuit" render "$2" --context context.json --font examples/fonts/Geist-Regular.ttf \
@@ -59,6 +72,14 @@ cmp counter.png 10.png
 cmp open.png free.png
 cmp booked.png held.png
 cmp café.png unicode.png
+walks='{"title":"Weekend walks","subtitle":"Choose Cedar Creek to move it down.","linkStatus":"Choose Ridge Loop to clear the list.","itemsTitle":"Trails","items":[{"id":17,"label":"Cedar Creek","tag":"3 km"},{"id":42,"label":"Ridge Loop","tag":"8 km"}],"log":[{"caption":"Trail list","json":"Two walks available"}]}'
+template=examples/companion/CompanionScreen.inui
+reference "$walks" "$template" 440 1 initial
+reference "$(jq '.items |= reverse | .log[0].json = "Cedar Creek moved down"' <<< "$walks")" "$template" 440 1 reordered
+reference "$(jq '.items = [] | .log[0].json = "No walks left"' <<< "$walks")" "$template" 440 1 cleared
+cmp trails.png initial.png
+cmp moved.png reordered.png
+cmp empty.png cleared.png
 grep -q 'réservation' free.json
 grep -q 'Réserver' unicode.json
 if cmp -s free.png held.png || cmp -s 10.png 17.png || cmp -s 17.png 24.png; then exit 1; fi
@@ -86,3 +107,5 @@ clicks() {
 }
 clicks window counter.inui 100 10 17 24
 clicks studio studio.inui 190 free held free
+# Click the same slot twice: choose:17 moves it, then choose:42 clears it.
+clicks trails CompanionScreen.inui 155 initial reordered cleared

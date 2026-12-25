@@ -55,7 +55,7 @@ freestanding renderer produces.
 - [Rune](bindings/rune/) supports a subset of Rust view builders, named scenes, and press handlers on desktop or in snapshots. It omits keyboard input, animation, and mobile hosts.
 - [React Native](bindings/react-native/) accepts a resolved `View` and `Text` tree without running React. [Native UI](bindings/native-ui/) translates a subset of `.native` views without running app logic.
 - [GPUI](bindings/gpui/) supports a Rust source subset for one window or a single PNG. In a window, clickable divs can call `cx.notify()` to refresh text and listeners. The view structure, IDs and styles must stay fixed.
-- [Inauguration](bindings/inauguration/) runs the [counter](examples/window/) and [studio booking](examples/studio/) in native windows or renders PNGs on x86-64 GNU/Linux. Each app keeps layout in `.inui` and state in `.in`.
+- [Inauguration](bindings/inauguration/) runs the [counter](examples/window/), [studio booking](examples/studio/) and [trail list](examples/trails/) in native windows or renders PNGs on x86-64 GNU/Linux. Each app keeps layout in `.inui` and state in `.in`.
 
 ## Documentation
 
