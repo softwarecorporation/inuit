@@ -1,95 +1,73 @@
 @font-face { font-family: Host; src: url(host-grotesk.ttf); font-display: swap }
 * { box-sizing: border-box }
-:root { --ink: #0a2859; --blue: #1246bd; --rule: #b6cdea; --sky: #edf7ff; --edge: 7vw }
-body { margin: 0; color: var(--ink); background: #fbfdff; font: 18px/1.55 Host, sans-serif }
-nav, .hero { background: var(--sky); border-bottom: 1px solid var(--rule) }
-nav, .legend, .brand, .cta { display: flex; align-items: center }
-nav { padding: 0 var(--edge); gap: 3vw; font-size: 16px; font-weight: 550; height: 76px }
-a { color: var(--blue); text-underline-offset: .18em }
-nav a, .cta { text-decoration: none }
-nav a:not(.brand) { color: var(--ink) }
-.brand { gap: 9px; font-size: 28px; font-weight: 740; letter-spacing: -.055em; margin-right: auto }
-a:hover, button:hover { text-decoration: underline }
-:focus-visible { outline: 3px solid #de4813; outline-offset: 4px }
-.hero { position: relative; height: max(570px, 54vw); overflow: hidden }
-#land { position: absolute; width: 100%; height: 100% }
-.intro { position: absolute; left: var(--edge); top: 10%; width: 35vw }
-h1 { margin: 0; width: 32vw }
-h1 svg { display: block; fill: none; stroke: var(--blue); stroke-width: 35 }
-.intro p { font-size: clamp(19px, 1.65vw, 34px); letter-spacing: -.025em; line-height: 1.34; margin: 1.1em 0 }
-code { font-size: .88em }
-.cta { background: var(--blue); color: white; gap: 24px; width: fit-content; font-weight: 550; padding: 12px 22px; border-radius: 7px; font-size: 17px }
-.cta span { font-size: 1.35em; line-height: 1 }
-.cta:hover { background: #0b3594; text-decoration: none }
-.legend { position: absolute; bottom: 1%; inset-inline: var(--edge); font: 13px monospace; color: var(--blue); height: 40px }
-button { color: inherit; background: none; border: none; cursor: pointer; font: inherit; padding: 10px 0 }
-.legend span { margin-left: auto }
-.sheet, footer { width: min(86%, 1140px); margin: auto; padding: clamp(54px, 6vw, 110px) 0 }
-.sheet + .sheet, details, dt, dd, footer { border-top: 1px solid var(--rule) }
-h2, h3 { letter-spacing: -.05em; line-height: 1.05; margin: 0 0 .6em; font-weight: 610 }
-h2 { font-size: clamp(42px, 5.2vw, 78px); color: var(--blue) }
-h3 { font-size: 25px; letter-spacing: -.035em }
-p { max-width: 68ch; margin: 0 0 1.4em }
-.pair, .charts, dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 44px 6vw; margin: 42px 0 }
-pre { background: var(--sky); padding: 18px; overflow: auto; line-height: 1.65; color: var(--blue); font-size: 16px }
-figure, dd { margin: 0 }
-fieldset { display: flex; align-items: center; padding: 0; border: none; margin: 0 0 10px; gap: 12px; font-size: 16px }
-legend { float: left; margin-right: auto; font-weight: 600 }
-label, summary { cursor: pointer }
-label { padding: 10px 0 }
-input { accent-color: var(--blue) }
-img { display: block; width: 100%; height: auto; border-radius: 8px }
-figure:has([value=pulse]:checked) img[src="shuffle.png"],
-figure:has([value=shuffle]:checked) img[src="pulse.png"] { display: none }
-figcaption, .note, small { display: block; font-size: 15px; color: #405b7a; margin: 12px 0; overflow-wrap: anywhere }
-summary, dt { font-size: 21px; font-weight: 560; letter-spacing: -.025em; padding: 18px 0 }
-.charts figure div { display: grid; grid-template-columns: 45px 1fr 85px; align-items: center; gap: 10px; font-size: 16px; line-height: 2.2; font-variant-numeric: tabular-nums; text-align: right }
-.charts figure div:first-of-type { color: var(--blue); font-weight: 680 }
-meter { appearance: none; width: 100%; height: 11px; background: #e0ecfa; border: 0; --bar: #5a779a }
-div:first-of-type > meter { --bar: var(--blue) }
-meter::-webkit-meter-bar { background: none; border: none; border-radius: 0 }
-meter::-webkit-meter-optimum-value { background: var(--bar) }
-meter::-moz-meter-bar { background: var(--bar) }
-dl { grid-template-columns: 1fr 3fr; gap: 0 }
-dd { padding: 20px 0 }
-footer { padding-block: 30px }
-@keyframes ink { from { stroke-dashoffset: 1; fill-opacity: 0 } to { stroke-dashoffset: 0; fill-opacity: 1 } }
-@keyframes scan { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
-@keyframes paint { from { clip-path: inset(0 0 100% 0) } to { clip-path: inset(0) } }
-@keyframes grow { from { transform: scaleX(0) } to { transform: scaleX(1) } }
+body { --paper: white; --ink: #202c40; --accent: #086983; --edge: 6vw; margin: 0; color: var(--ink); background: var(--paper); font: 18px/1.45 Host, sans-serif }
+body.night { --paper: #2e3440; --ink: #eceff4; --accent: #88c0d0; color-scheme: dark }
+button, select, a { color: inherit; cursor: pointer; font: inherit; text-underline-offset: .22em }
+button { padding: 0; border: none; background: none }
+a { text-decoration: none }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px }
+nav { position: fixed; z-index: 3; inset: 0 0 auto; display: flex; align-items: center; gap: 2.8vw; height: 76px; padding: 0 var(--edge); background: var(--paper); font-size: 16px; font-weight: 530 }
+nav a:first-child { margin-right: auto; display: flex }
+nav button { min-width: 4em; text-align: right }
+nav a, button { padding-block: 10px }
+aside { position: fixed; inset: 76px 0 0 44%; display: grid; place-items: center; background: var(--paper) }
+canvas { width: min(56vw, 90svh); max-height: 100%; aspect-ratio: 1; cursor: grab; touch-action: pan-y; outline-offset: -5px }
+canvas:active { cursor: grabbing }
+#status { position: absolute; bottom: 3svh; font-size: 14px; color: var(--accent) }
+main { margin-left: var(--edge); width: 38vw }
+section { min-height: 100svh; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 95px 0 52px }
+h1, h2, p, figure { margin: 0 }
+h1 { width: 90%; color: var(--ink) }
+h1 svg { display: block; fill: none; stroke: currentColor; stroke-width: 33 }
+h2 { font-weight: 560; font-size: clamp(40px, 5vw, 100px); line-height: 1; letter-spacing: -.065em; padding-bottom: .15em }
+p { font-size: clamp(18px, 1.65vw, 28px); max-width: 34ch; letter-spacing: -.022em; margin: 1.2em 0 }
+.next { font-weight: 550; margin-top: 20px; color: var(--accent); padding-block: 12px }
+label { display: flex; justify-content: space-between; margin-top: 18px; width: 100%; font-size: 16px }
+input { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); cursor: ew-resize }
+select { width: 100%; font-size: clamp(17px, 1.6vw, 26px); background: var(--paper); border: 0; border-bottom: 1px solid; border-radius: 0; padding: 12px 0; font-weight: 560 }
+figure { width: 100%; margin: 24px 0; font-variant-numeric: tabular-nums }
+figure div { display: grid; grid-template-columns: 3em 1fr 5.7em; align-items: center; gap: 10px; line-height: 2.5; text-align: right }
+figure div:first-child, tbody tr:first-child { color: var(--accent); font-weight: 700 }
+figure svg { width: 100%; height: 14px; background: #899bb128; stroke: currentColor; stroke-width: 14px }
+section a:not(.next), small { font-size: 15px; color: var(--accent) }
+table { width: 100%; border-collapse: collapse; margin-block: 20px; font-size: clamp(15px, 1.2vw, 22px); line-height: 1.72 }
+td, th { text-align: center; padding: 0 }
+th:first-child { text-align: left }
+th { font-weight: 530 }
+thead { font-size: .85em }
+dialog { max-width: min(90vw, 570px); border: none; padding: 32px; color: var(--ink); background: var(--paper) }
+dialog::backdrop { background: #17233988 }
+dialog form { text-align: right }
+dialog h2 { font-size: 38px }
+dialog p { font-size: 18px; max-width: none }
+dialog a, a:hover, button:hover { text-decoration: underline }
+pre { overflow: auto; font-size: 15px; color: var(--accent) }
+@keyframes ink { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
+@keyframes wipe { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
 @media (prefers-reduced-motion: no-preference) {
-  h1 path, #terrain path { stroke-dasharray: 1; animation: ink 1.25s ease-out both }
-  h1 path:nth-child(2) { animation-delay: .14s }
-  h1 path:nth-child(3) { animation-delay: .28s }
-  h1 path:nth-child(4) { animation-delay: .42s }
-  h1 path:nth-child(5) { animation-delay: .56s }
-  .sun { animation: paint .84s ease-out both; transform-box: fill-box }
-  h2.draw, .draw img { animation: scan .85s ease-out both }
-  .draw meter { transform-origin: left; animation: grow .85s ease-out both }
-  .draw div:nth-of-type(2) meter { animation-delay: .12s }
-  .draw div:nth-of-type(3) meter { animation-delay: .24s }
-}
-@media (prefers-reduced-motion: reduce) { #replay { display: none } }
-@media (max-width: 1050px) {
-  .intro { top: 8%; width: 37vw }
-  .pair, .charts { column-gap: 4vw }
+  html { scroll-behavior: smooth }
+  h1 path, .visible line { stroke-dasharray: 1; animation: ink .85s ease-out both }
+  h1 path:nth-child(2), figure div:nth-child(2) line { animation-delay: .12s }
+  h1 path:nth-child(3), figure div:nth-child(3) line { animation-delay: .24s }
+  h1 path:nth-child(4) { animation-delay: .36s }
+  h1 path:nth-child(5) { animation-delay: .48s }
+  .visible h2, .visible tbody { animation: wipe .65s ease-out both }
 }
 @media (max-width: 800px) {
-  :root { --edge: 6vw }
-  nav { height: 64px; font-size: clamp(12px, 3.2vw, 16px) }
-  .brand { font-size: 22px; gap: 5px }
-  .brand svg { width: 24px }
-  .hero { height: auto; padding: 40px var(--edge) calc(65vw + 60px) }
-  .intro { position: relative; inset: auto; width: min(100%, 460px) }
-  h1 { width: min(67vw, 320px) }
-  .intro p { font-size: 20px; margin: 18px 0 }
-  #land { width: 145%; height: 74.5vw; bottom: 35px; right: 0 }
-  .legend { font-size: clamp(10px, 2.7vw, 13px); bottom: 4px }
-  .sheet { width: 88%; font-size: 17px }
-  .pair, .charts { grid-template-columns: minmax(0, 1fr); row-gap: 24px; margin: 28px 0 }
-  dl { display: block }
-  dd { border: 0; padding-top: 0 }
-  dt { padding-bottom: 6px }
-  pre { font-size: 15px; padding: 13px }
-  summary { font-size: 18px }
+  body { --field: min(44svh, 96vw) }
+  nav { height: 58px; font-size: clamp(12px, 3.4vw, 16px); gap: 3vw }
+  nav svg { width: 26px }
+  aside { z-index: 2; inset: 58px 0 auto; height: var(--field) }
+  canvas { width: var(--field) }
+  #status { bottom: 0; font-size: 12px }
+  main { width: 88vw; padding-top: calc(58px + var(--field)) }
+  section { scroll-margin-top: calc(58px + var(--field)); min-height: calc(100svh - 58px - var(--field)); padding: 34px 0 }
+  h1 { width: min(60vw, 260px) }
+  h2 { font-size: clamp(36px, 9vw, 56px) }
+  p { margin: 14px 0; font-size: 18px }
+  label, .next { margin-top: 5px }
+  table { font-size: 14px; margin: 12px 0 }
+  figure { font-size: 16px; margin: 14px 0 }
+  small, section a:not(.next) { font-size: 13px }
+  main :is(button, a, input, select) { scroll-margin-top: calc(80px + var(--field)) }
 }

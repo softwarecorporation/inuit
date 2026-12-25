@@ -1,82 +1,126 @@
-const terrain = document.querySelector('#terrain');
-function stroke(d, delay, width = 1, fill = 'none') {
-  const path = document.createElementNS(terrain.namespaceURI, 'path');
-  path.setAttribute('d', d);
-  path.setAttribute('fill', fill);
-  path.setAttribute('stroke-width', width);
-  path.setAttribute('pathLength', 1);
-  path.style.animationDelay = `${delay}s`;
-  terrain.append(path);
-  return path;
+const $ = selector => document.querySelector(selector);
+const sections = [...document.querySelectorAll('section')];
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const canvas = $('canvas');
+const context = canvas.getContext('2d', { alpha: false });
+let engine, stage = 0, time = 0, last = 0, pending = false;
+let paused = reduced.matches;
+
+function schedule() {
+  if (engine && !pending) {
+    pending = true;
+    requestAnimationFrame(draw);
+  }
 }
 
-// Cross sections of three ridges, sampled from skyline to shoreline.
-function ridge(points, rows, base, depth, color) {
-  const columns = points.map(([x, y, drift]) => {
-    const column = [];
-    for (let i = 0; i <= rows; i++) {
-      const t = i / rows;
-      const bend = Math.sin(t * Math.PI);
-      const u = x + drift * t + bend * (14 * Math.sin(10*t + x/70) + 5 * Math.sin(23*t + x/20));
-      const v = y + (base - y) * t + bend * (12 * Math.cos(6*t + x/48) + 4 * Math.sin(x/9 + 14*t));
-      column.push(`${u.toFixed(1)},${v.toFixed(1)}`);
-    }
-    return column;
-  });
-  const row = i => 'M' + columns.map(c => c[i]).join(' ');
-  stroke(`${row(0)}V${base}H${points[0][0]}Z`, depth, 0, color);
-  for (let i = 0; i < rows; i++) {
-    stroke(row(i), depth + .55*i/rows, i === 0 ? 2.4 : 1.05);
-  }
-  for (let j = 1; j < columns.length; j++) {
-    const a = columns[j-1], b = columns[j];
-    if (points[j][1] > points[j-1][1] + 16) {
-      stroke('M' + [...a, ...b.slice().reverse()].join(' ') + 'Z', depth + .3, 0, 'url(#hatch)');
-    }
-    stroke('M' + b.join(' '), depth + .4, .85);
-  }
-}
-ridge([[440,550,0],[590,427,-40],[623,439,-26],[716,330,-48],[747,350,-45],
-  [779,325,-40],[867,378,-10],[1030,315,0],[1193,303,0],[1270,224,12],
-  [1296,238,18],[1380,161,22],[1470,239,20]], 23, 557, .08, '#edf7ff');
-ridge([[420,566,0],[620,481,-70],[675,470,-69],[730,409,-64],[782,387,-70],
-  [824,312,-64],[857,305,-62],[907,228,-50],[932,237,-48],[986,154,-35],
-  [1021,220,-32],[1040,224,-22],[1095,318,-5],[1142,283,0],[1208,392,8],
-  [1248,389,16],[1330,478,29],[1480,540,38]], 39, 567, .24, '#f5fcff');
-ridge([[-30,444,0],[32,466,15],[81,462,23],[135,493,25],[210,511,29],
-  [301,539,20],[401,544,23],[503,565,20],[666,572,0],[760,550,-6],[840,513,-20],
-  [893,507,-26],[965,446,-30],[1021,421,-30],[1069,381,-24],[1112,411,-26],
-  [1150,430,-24],[1210,413,-30],[1280,340,-30],[1310,347,-33],[1370,276,-35],
-  [1404,282,-25],[1470,206,-20]], 32, 578, .42, '#ccedff');
-
-stroke('M0 578H1440', .7, 2);
-for (let i = 0; i < 125; i++) {
-  const x = (i * 311) % 1440;
-  const y = 581 + (i * 17 % 97) ** 2 / 80;
-  stroke(`M${x} ${y}h${12 + (i * 59 % 138)}`, .7 + i/210, i%4 === 0 ? 1.6 : .8);
-}
-for (let i = 0; i < 17; i++) {
-  const x = 1118 + 24 * Math.sin(i * 9);
-  const w = 150 - i * 8;
-  stroke(`M${x-w/2} ${583+i*6}h${w}`, .8 + i/40, 3).setAttribute('stroke', '#ff6939');
-}
-for (const [x,y,r] of [[730,174,18],[775,149,11],[789,190,8]]) {
-  stroke(`M${x-r} ${y}q${r} 0 ${r} ${r/2}q0 -${r/2} ${r} -${r*.8}`, .6, 2.6);
+function draw(now) {
+  pending = false;
+  if (!paused) time += Math.min(50, now - last) / 1000;
+  last = now;
+  const night = stage >= .5 && stage < 2.5;
+  document.body.classList.toggle('night', night);
+  const reveal = paused || stage > 0 ? 1 : Math.min(1, time / 1.25);
+  const address = engine.frame(stage, time, reveal, night);
+  const pixels = new Uint8ClampedArray(engine.memory.buffer, address, canvas.width * canvas.height * 4);
+  context.putImageData(new ImageData(pixels, canvas.width), 0, 0);
+  if (!paused) schedule();
 }
 
-const replay = document.querySelector('#replay');
-replay.hidden = false;
-replay.onclick = () => {
-  for (const animation of document.querySelector('.hero').getAnimations({subtree:true})) {
-    animation.currentTime = 0;
-    animation.play();
+function scrollField() {
+  const top = Math.max(0, scrollY) + sections[0].offsetTop;
+  const index = sections.findLastIndex(el => el.offsetTop <= top + 1);
+  const local = (top - sections[index].offsetTop) / sections[index].offsetHeight;
+  const fraction = Math.max(0, Math.min(1, (local - .14) / .72));
+  stage = Math.min(sections.length - 1, index + fraction * fraction * (3 - 2 * fraction));
+  if (reduced.matches) stage = Math.round(stage);
+  if (stage > 0) time = Math.max(time, 1.25);
+  sections.forEach((section, i) => section.classList.toggle('visible', i === Math.round(stage)));
+  schedule();
+}
+
+addEventListener('scroll', scrollField, {passive: true});
+addEventListener('resize', scrollField);
+scrollField();
+$('#code').onclick = () => $('dialog').showModal();
+
+function setPause(value) {
+  paused = value;
+  if (paused) time = Math.max(time, 1.25);
+  $('#pause').textContent = paused ? 'Play' : 'Pause';
+  scrollField();
+}
+reduced.onchange = () => setPause(reduced.matches);
+$('#pause').onclick = () => setPause(!paused);
+
+async function start() {
+  const module = await WebAssembly.instantiateStreaming(fetch('field.wasm'));
+  engine = module.instance.exports;
+  $('#pause').hidden = false;
+  $('#status').textContent = 'Drag to rotate';
+  const twist = $('#twist'), height = $('#height');
+  for (const input of [twist, height]) {
+    input.disabled = false;
+    input.oninput = () => {
+      $(`output[for=${input.id}]`).value = input.value + (input === height ? '%' : '');
+      engine.shape(twist.valueAsNumber, height.valueAsNumber / 100);
+      schedule();
+    };
+    input.oninput();
   }
-};
-const observer = new IntersectionObserver(entries => {
-  for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    entry.target.classList.add('draw');
-    observer.unobserve(entry.target);
-  }
+  let previous;
+  canvas.onpointerdown = event => {
+    canvas.setPointerCapture(event.pointerId);
+    previous = event.clientX;
+  };
+  canvas.onpointermove = event => {
+    if (!canvas.hasPointerCapture(event.pointerId)) return;
+    engine.rotate((event.clientX - previous) * 6 / canvas.clientWidth);
+    previous = event.clientX;
+    schedule();
+  };
+  canvas.onkeydown = event => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    engine.rotate(event.key === 'ArrowLeft' ? -.2 : .2);
+    schedule();
+  };
+  setPause(reduced.matches);
+}
+start().catch(() => {
+  $('#status').textContent = 'The WebAssembly demo could not load. Reload to retry.';
+  canvas.hidden = true;
 });
-document.querySelectorAll('figure, h2').forEach(el => observer.observe(el));
+
+// docs/benchmarks/renderers.md, December 24. The three columns share a zero baseline.
+const timings = [
+  ['µs', 322, 395, 2599], ['µs', 59, 283, 2571], ['ms', 19.9, 20.1, 57.3],
+  ['µs', 408, 469, 2797], ['µs', 322, 395, 2635], ['µs', 109, 433, 317],
+  ['MiB', 31.5, 44.4, 62.5], ['MiB', 102.3, 103.9, 123.1],
+];
+const metric = $('#metric');
+metric.onchange = () => {
+  const [unit, ...values] = timings[metric.selectedIndex];
+  $('figure').innerHTML = ['Inuit', 'Rune', 'GPUI'].map((name, i) => `
+    <div>${name}<svg aria-hidden="true"><line pathLength="1" y1="7" y2="7" x2="${100 * values[i] / Math.max(...values)}%"/></svg>
+    <span>${values[i].toLocaleString('en-US')} ${unit}</span></div>`).join('');
+};
+metric.onchange();
+
+// docs/design/coverage.md B5, B1, B2, B3, B4. Unknown never means unsupported.
+const backends = {
+  Inuit: 'SSSMP', Rune: 'SSSSM', GPUI: 'PSSSS', Slint: 'SSSSS', Makepad: 'MSSSS',
+  Skia: 'SSSSS', Impeller: 'MSS?S', Rive: 'MSSSS', WebRender: 'S???S', 'tiny-skia': 'SMMMM',
+};
+const key = {S: ['●','Supported'], P: ['◐','Partial'], M: ['–','Missing'], '?': ['?','Unverified']};
+for (const [name, codes] of Object.entries(backends)) {
+  const row = $('tbody').insertRow();
+  row.append(document.createElement('th'));
+  row.firstChild.textContent = name;
+  for (const code of codes) {
+    const cell = row.insertCell();
+    const [mark, label] = key[code];
+    cell.textContent = mark;
+    cell.setAttribute('aria-label', label);
+    cell.title = label;
+  }
+}
