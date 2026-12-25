@@ -60,6 +60,21 @@ jobs:
       - run: cargo test --workspace -j 2 -- --show-output
         env:
           INUIT_GUEST_REQUIRED: ${{ runner.os == 'Linux' && '1' || '0' }}
+      - name: Test GPUI, Rune, Tauri, Python and Native UI bindings
+        if: runner.os == 'Linux'
+        run: |
+          export CARGO_TARGET_DIR="$PWD/target"
+          cargo build --locked -j 2 -p inuit --bin inuit
+          cargo rustc --locked -j 2 -p inuit-host --lib --crate-type cdylib
+          # Seed the standalone workspaces with the versions just built.
+          for binding in gpui rune tauri; do
+            cp Cargo.lock "bindings/$binding/Cargo.lock"
+            cargo test --offline -j 2 --workspace --manifest-path "bindings/$binding/Cargo.toml" \
+              --config 'profile.dev.package."*".debug=false'
+          done
+          INUIT_HOST="$CARGO_TARGET_DIR/debug/libinuit_host.so" INUIT_FONT="$PWD/examples/fonts/Geist-Regular.ttf" \
+            python3 -B -m unittest discover -s bindings/python -v
+          python3 -B bindings/native-ui/test_native_ui.py -v
       - name: Compare GLES readback, software fallback and X11 presentation without Vulkan
         if: runner.os == 'Linux'
         timeout-minutes: 5
