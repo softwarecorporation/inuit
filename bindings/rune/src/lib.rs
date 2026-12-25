@@ -45,6 +45,11 @@ pub fn hex(s: &str) -> Option<Color> {
 type Press = Box<dyn Fn(&mut dyn Any)>;
 type FocusKey = Box<dyn Fn(&mut dyn Any, &KeyEvent, &mut Tx) -> bool>;
 
+struct KeyHandler {
+    handle: FocusKey,
+    parent: Option<usize>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TextStyle {
     pub size: f32,
@@ -214,19 +219,24 @@ impl El {
     fn lower(
         mut self,
         handlers: &mut Vec<(Option<String>, Press)>,
-        targets: &mut Vec<(String, FocusKey)>,
+        targets: &mut Vec<(String, usize)>,
+        keys: &mut Vec<KeyHandler>,
+        mut parent: Option<usize>,
     ) -> Value {
-        if self.focusable
-            && let Some(handle) = self.on_key
-        {
-            let key = self.node["style"]["id"]
-                .as_str()
-                .expect("Rune focus targets require .key(...)");
-            assert!(
-                !key.is_empty() && !targets.iter().any(|(id, _)| id == key),
-                "expected a unique Rune focus key: {key}"
-            );
-            targets.push((key.to_owned(), handle));
+        if let Some(handle) = self.on_key {
+            let index = keys.len();
+            keys.push(KeyHandler { handle, parent });
+            parent = Some(index);
+            if self.focusable {
+                let key = self.node["style"]["id"]
+                    .as_str()
+                    .expect("Rune focus targets require .key(...)");
+                assert!(
+                    !key.is_empty() && !targets.iter().any(|(id, _)| id == key),
+                    "expected a unique Rune focus key: {key}"
+                );
+                targets.push((key.to_owned(), index));
+            }
         }
         if let Some(press) = self.press {
             if self.node["kind"] == "text" {
@@ -248,7 +258,7 @@ impl El {
             self.node["children"] = self
                 .children
                 .into_iter()
-                .map(|child| child.lower(handlers, targets))
+                .map(|child| child.lower(handlers, targets, keys, parent))
                 .collect();
         }
         self.node
@@ -381,11 +391,16 @@ impl From<Key> for KeyEvent {
 #[derive(Clone, Debug, Default)]
 pub struct Tx {
     key_repeat: bool,
+    key_on_focused: bool,
 }
 
 impl Tx {
     pub fn key_repeat(&self) -> bool {
         self.key_repeat
+    }
+
+    pub fn key_on_focused(&self) -> bool {
+        self.key_on_focused
     }
 }
 

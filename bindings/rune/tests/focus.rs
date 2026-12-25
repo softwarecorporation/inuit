@@ -1,5 +1,67 @@
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
+#[test]
+fn nested_handlers_run_before_navigation_and_app_fallback() {
+    let view = |_: &String, _: &mut Cx<String>| {
+        let target = |id: &'static str| {
+            el().key(id).size(200., 80.).focusable(true).on_key(
+                move |log: &mut String, event, tx| {
+                    assert!(tx.key_on_focused());
+                    log.push_str(id);
+                    event.key == Key::Down
+                },
+            )
+        };
+        let parent = col()
+            .size(200., 80.)
+            .on_key(|log: &mut String, event, tx| {
+                assert!(!tx.key_on_focused());
+                log.push(if tx.key_repeat() { 'P' } else { 'p' });
+                event.key == Key::Up || (event.key == Key::Tab && tx.key_repeat())
+            })
+            .child(el().size(200., 80.).child(target("a")));
+        col()
+            .size(300., 300.)
+            .on_key(|log: &mut String, event, tx| {
+                assert!(!tx.key_on_focused());
+                log.push(if tx.key_repeat() { 'R' } else { 'r' });
+                event.key == Key::Right
+            })
+            .child(parent)
+            .child(target("b"))
+    };
+    let mut rt = Runtime::new(String::new(), view, (300., 300.), Env::default());
+    rt.on_key = Some(|log, _, tx| {
+        assert!(!tx.key_on_focused());
+        log.push(if tx.key_repeat() { 'G' } else { 'g' });
+        true
+    });
+    rt.frame(0.);
+    rt.key(Key::Down.into());
+    rt.frame(0.);
+    assert_eq!(rt.state, "g");
+    rt.pointer_down(40., 30.);
+    rt.pointer_up(40., 30.);
+    for (key, repeat, expected) in [
+        (Key::Down, false, "a"),
+        (Key::Up, true, "aP"),
+        (Key::Right, false, "apr"),
+        (Key::Text("x".into()), true, "aPRG"),
+        (Key::Tab, true, "aP"),
+        (Key::Tab, false, "apr"),
+        (Key::Up, false, "brg"),
+    ] {
+        rt.state.clear();
+        if repeat {
+            rt.repeat_key(key.into());
+        } else {
+            rt.key(key.into());
+        }
+        rt.frame(0.);
+        assert_eq!(rt.state, expected);
+    }
+}
+
 fn board(_: &String, _: &mut Cx<String>) -> El {
     col().size(300., 300.).children(["a", "b"].map(|id| {
         el().key(id)

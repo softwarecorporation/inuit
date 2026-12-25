@@ -62,15 +62,19 @@ el().key("left").size(120., 80.).focusable(true)
 
 Pointer-down inside the target or its children gives it focus. Pressing outside
 clears focus. Each key, including a repeat, goes to the current target first.
-Returning `true` consumes the event. Otherwise Tab and Shift+Tab cycle in view
-order, and other keys fall through to the app with the same repeat flag. With
+If it returns `false`, the key bubbles to each ancestor with `.on_key(...)`,
+nearest first. Ancestors need no key or focus flag to listen. Siblings never
+receive the event. `tx.key_on_focused()` is true only at the target, while
+`tx.key_repeat()` stays the same along the route. Returning `true` stops
+dispatch, including Tab navigation. Otherwise Tab and Shift+Tab cycle in view
+order, and other keys fall through to the app. With
 no focus, the app gets first refusal before Tab enters the first target or
 Shift+Tab enters the last. Focus follows the key across rebuilds. If the target
 disappears or sets `.focusable(false)`, focus moves to the next surviving
 target in the old order, then tries earlier targets, then clears.
 
 The [two-target tests](tests/focus.rs) also run against the pinned Rune crate.
-This subset excludes ancestor key bubbling, implicit or programmatic focus,
+This subset excludes preview handlers, portals, implicit or programmatic focus,
 focus rings, focus groups and keyboard activation of press handlers.
 
 ## Limits

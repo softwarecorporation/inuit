@@ -1,5 +1,5 @@
 use super::{
-    AppSpec, Cx, Env, FocusKey, Key, KeyEvent, Mods, OnKey, PhantomData, Press, Tx, Value, View,
+    AppSpec, Cx, Env, Key, KeyEvent, KeyHandler, Mods, OnKey, PhantomData, Press, Tx, Value, View,
     json,
 };
 use inuit::{Frame, Host, Input};
@@ -69,7 +69,8 @@ pub struct Runtime<S> {
     ir: Vec<u8>,
     dirty: bool,
     handlers: Vec<(Option<String>, Press)>,
-    targets: Vec<(String, FocusKey)>,
+    targets: Vec<(String, usize)>,
+    keys: Vec<KeyHandler>,
     focused: Option<usize>,
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
@@ -94,6 +95,7 @@ impl<S: 'static> Runtime<S> {
             dirty: true,
             handlers: vec![],
             targets: vec![],
+            keys: vec![],
             focused: None,
             centers: vec![],
             down: None,
@@ -200,8 +202,13 @@ impl<S: 'static> Runtime<S> {
     }
 
     pub fn repeat_key(&mut self, event: KeyEvent) {
-        self.queued
-            .push(Pending::Key(event, Tx { key_repeat: true }));
+        self.queued.push(Pending::Key(
+            event,
+            Tx {
+                key_repeat: true,
+                ..Tx::default()
+            },
+        ));
     }
 
     pub fn frame(&mut self, _dt: f64) -> bool {
@@ -224,7 +231,7 @@ impl<S: 'static> Runtime<S> {
 
     fn update(&mut self) -> bool {
         let mut dirty = std::mem::take(&mut self.dirty);
-        for event in self.queued.drain(..) {
+        'events: for event in self.queued.drain(..) {
             match event {
                 Pending::Focus(target) => self.focused = target,
                 Pending::Press(index) => {
@@ -237,9 +244,16 @@ impl<S: 'static> Runtime<S> {
                         && matches!(event.mods, Mods::NONE | Mods::SHIFT)
                         && !self.targets.is_empty();
                     if let Some(i) = self.focused {
-                        if self.targets[i].1(&mut self.state, &event, &mut tx) {
-                            dirty = true;
-                            continue;
+                        let mut next = Some(self.targets[i].1);
+                        tx.key_on_focused = true;
+                        while let Some(index) = next {
+                            let handler = &self.keys[index];
+                            if (handler.handle)(&mut self.state, &event, &mut tx) {
+                                dirty = true;
+                                continue 'events;
+                            }
+                            tx.key_on_focused = false;
+                            next = handler.parent;
                         }
                         if tab {
                             let n = self.targets.len();
@@ -278,8 +292,13 @@ impl<S: 'static> Runtime<S> {
         self.centers.clear();
         self.handlers.clear();
         let previous = std::mem::take(&mut self.targets);
-        let root =
-            (self.view)(&self.state, &mut self.cx).lower(&mut self.handlers, &mut self.targets);
+        self.keys.clear();
+        let root = (self.view)(&self.state, &mut self.cx).lower(
+            &mut self.handlers,
+            &mut self.targets,
+            &mut self.keys,
+            None,
+        );
         // Keep the same key, then try surviving siblings after it, then before it.
         self.focused = self.focused.and_then(|i| {
             previous[i..]
@@ -338,6 +357,7 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
         for (index, event) in input.iter().enumerate() {
             let tx = || Tx {
                 key_repeat: repeats.binary_search(&index).is_ok(),
+                ..Tx::default()
             };
             let mut key = |key, shift| {
                 let mods = if shift { Mods::SHIFT } else { Mods::NONE };
