@@ -8,6 +8,10 @@ extern c fn inuit_png(width: Int, height: Int, pixels: Int, out: Int, capacity: 
 // BGRX frame. Once drawn, the encoder can reuse the whole layout arena.
 fn write-frame(request: Int, report: Int, width: Int, height: Int) -> Int {
   if (inuit_render(request, report) & 0xffffffff) != 0 { return 16; }
+  return encode-frame(request, width, height);
+}
+
+fn encode-frame(request: Int, width: Int, height: Int) -> Int {
   let size = inuit_png(width, height, request[9], request[7], request[8]);
   if size == 0 { return 17; }
   return write-all(1, request[7], size);

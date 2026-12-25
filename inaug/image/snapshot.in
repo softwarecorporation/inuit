@@ -55,7 +55,10 @@ fn inuit-png-bound(width: Int, height: Int) -> Int {
 // A native package calls this export through extern c, which uses C spelling.
 fn inuit_png(width: Int, height: Int, pixels: Int, out: Int, capacity: Int) -> Int {
   let bound = inuit-png-bound(width, height);
-  if bound == 0 || capacity < bound { return 0; }
+  if bound == 0 || capacity <= 57 { return 0; }
+  // A caller may lend less than the worst case. Leave room for the IDAT
+  // checksum and IEND even if DEFLATE exhausts that smaller buffer.
+  if capacity < bound { bound = capacity; }
   let stride = width * 4;
   // LP64 mz_stream followed by a band of complete rows. The filter
   // bytes stay zero. Even a one-pixel image feeds DEFLATE in batches.

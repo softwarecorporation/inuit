@@ -113,7 +113,11 @@ zero and writes the signature, big-endian lengths and IHDR, IDAT and IEND chunks
 `miniz_oxide_c_api` directly for compression at level six and for each CRC.
 The [native examples](../../examples/companion/frame.in) call the writer's
 `inuit_png` export from `inuit-inaug` after rendering. The output replaces
-layout scratch, leaving the pixel buffer intact.
+layout scratch, leaving the pixel buffer intact. The writer reserves 57 bytes
+for the PNG framing and limits DEFLATE to the remaining capacity. A zero
+return means the caller must discard any partial output. The companion
+first lends the aligned tail of its font buffer. If only the compressed
+image exceeds that space, it retries encoding without drawing twice.
 When reading a PNG, the same library checks the CRC over the tag and payload
 after Inauguration checks the chunk length and the four ASCII letters.
 The Rust encoder remains the reference for [byte comparisons](../../crates/inuit/tests/drawn_both_ways.rs)

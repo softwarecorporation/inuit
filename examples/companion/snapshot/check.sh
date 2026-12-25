@@ -16,6 +16,15 @@ snapshot() {
 }
 snapshot "$app/context.json"
 cmp "$out/cli.png" "$out/direct.png"
+# A hundred rows exceed the spare font space. Retry with the same inputs.
+python3 -c 'import json, sys
+data = json.load(sys.stdin)
+data["items"] *= 20
+json.dump(data, sys.stdout)' < "$app/context.json" > "$out/long.json"
+"$cli" render "$app/CompanionScreen.inui" --context "$out/long.json" \
+    --width 390 --height 844 --scale 2 --font "$font" --snap "$out/long.png"
+snapshot "$out/long.json"
+cmp "$out/long.png" "$out/direct.png"
 printf '{' > "$out/invalid"
 dd if=/dev/zero of="$out/full" bs=65536 count=1 2>/dev/null
 for context in /dev/null "$out/invalid" "$out/full"; do
