@@ -63,8 +63,12 @@ rows. It collects bounds in visual cell order and emits controls in spoken
 order. Focus and activation look up the spoken group directly.
 When scrolling moves a clipped stack, layout replays its local offsets and
 updates its descendants' rectangles, clips and warnings in order. It does
-not estimate row heights or drop offscreen controls. The scene saves runs
-before removing covered glyphs so moving a cover can reveal them again.
+not estimate row heights or drop offscreen controls. The host reader skips
+projection for a clipped box with nonnegative dimensions wholly outside the
+viewport only when neither the control nor its ancestors have a transform.
+The guest reader already intersects untransformed controls with the viewport.
+The scene saves runs before removing covered glyphs so moving a cover can
+reveal them again.
 
 With an empty shaping cache the host can split a batch of at least 16
 distinct labels with the same face across the caller and one worker. A

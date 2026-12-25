@@ -638,6 +638,13 @@ fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect) -> Rect {
         return rect.intersect(Rect::new(0., 0., frame.layout.width, frame.layout.height))
             .unwrap_or(Rect::ZERO);
     }
+    // Clipping cannot bring an offscreen row back into view. A transform can.
+    if (rect.y >= frame.layout.height || rect.bottom() <= 0.
+        || rect.x >= frame.layout.width || rect.right() <= 0.)
+        && rect.w >= 0. && rect.h >= 0. && !inuit_scene::transformed(&frame.screen, index)
+    {
+        return Rect::ZERO;
+    }
     // Retain offscreen controls in reading order without a visible area.
     let Some(bounds) = inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect) else {
         return Rect::ZERO;

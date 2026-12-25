@@ -209,6 +209,36 @@ fn viewport_alone_clips_host_and_guest_reader_bounds() {
 }
 
 #[test]
+fn ancestor_translation_brings_an_offscreen_button_into_both_readers() {
+    use inuit_window::Frames;
+    // The scales cancel, but their origins differ. The inner stack doubles
+    // about y=60 and the outer halves about y=0, moving each row up 30.
+    let ir = r#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"width":80,"height":120,"scaleY":0.5,"classes":["origin-top-left"]},"children":[
+            {"kind":"stack","axis":"column","style":{"width":80,"height":120,"scaleY":2},"children":[
+                {"kind":"button","style":{"width":80,"height":40,"padding":0},"onClick":"first"},
+                {"kind":"button","style":{"width":80,"height":40,"padding":0},"onClick":"second"},
+                {"kind":"button","style":{"width":80,"height":40,"padding":0},"onClick":"third"}
+            ]}
+        ]}
+    ]}"#;
+    let mut scratch = vec![0; 128 * 1024];
+    let mut req = request(ir, &mut scratch);
+    req.height = 54.25;
+    let mut live = inuit::ScreenFrames::from_ir(inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), CONTEXT).unwrap();
+    for scale in [1., 1.25, 2.] {
+        req.scale = scale;
+        let (_, guest) = read(&req, 0);
+        live.frame(req.width, req.height, scale, &[], &mut |_| {}).unwrap();
+        for (i, expected) in [[0., 0., 80., 10.], [0., 10., 80., 40.], [0., 50., 80., 4.25]].into_iter().enumerate() {
+            let c = guest[i];
+            assert_eq!([c.x, c.y, c.w, c.h].map(|v| v / scale), expected, "guest {i}");
+            assert_eq!(live.accessibility()[i].rect, expected, "host {i}");
+        }
+    }
+}
+
+#[test]
 fn an_excluded_corner_has_no_geometry_or_focus() {
     let ir = r#"{"version":7,"root":[
         {"kind":"stack","axis":"column","style":{"width":100,"height":100,"cornerRadius":50,"overflowHidden":true},"children":[
