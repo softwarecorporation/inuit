@@ -3795,6 +3795,17 @@ part has passed:
 - **Host and guest.** A desktop host draws the same screen, and Space runs
   the same payload in its guest.
 
-Run `sh examples/bench-languages/run.sh` to check the shared workloads and
-write the timings. The benchmark keeps the Rust layout as a baseline and
+Run `sh examples/bench-languages/run.sh 3 1` for three rounds at 1% of the
+shared workloads. The benchmark keeps the Rust layout as a baseline and
 compares whole pictures as well as distances, coverages, byte traces and springs.
+
+Apple Silicon runs write the [Mac report](../benchmarks/languages.md).
+On x86-64 Linux with glibc, redirect stdout to save a separate run. Use cached
+Cargo dependencies, Rust with LLD, Zig 0.17 and `in` 0.9.323. Set `ZIG` and
+`IN` to the compiler paths and `IN_REVISION` to record the compiler revision.
+Zig builds position-independent code. The Linux benchmark executable still
+needs `-no-pie` because `in` emits absolute addresses for strings in `data.in`.
+
+Without arguments the driver runs 12 rounds at 100%. At a one-minute load
+average of 10, or the available CPU count if lower on Linux, it defaults to
+three rounds at 1% and refuses larger runs.

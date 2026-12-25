@@ -354,6 +354,14 @@ fn main() {
         layout(n, percent),
     ]
     .join("\n");
+    if cfg!(target_os = "linux") {
+        println!(
+            "Linux x86-64: {n} rounds at {percent}%\n{}\nZig {}\n{}\n{}",
+            args[3], args[4], args[5], args[6]
+        );
+        println!("{table}\nAll comparisons matched.");
+        return;
+    }
     let report = format!(
         include_str!("report.md"),
         rounds = n,
