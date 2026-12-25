@@ -2235,6 +2235,12 @@ a 512 × 256 translucent rectangle over another layer on Mac.
 SVG fills, strokes and gradient stops use the same [hex colour reader](../../inaug/scene/color.in)
 as View IR. The [image tests](../../crates/inuit-image/tests/svg.rs) check all four
 hex lengths, mixed case, channel order and malformed digits.
+For `stop-color="currentColor"`, the XML reader supplies four borrowed
+declarations, starting at the stop and ending at the SVG root. `inuit-svg-color`
+skips absent, `inherit` and `unset` values and returns the nearest color or
+the black default. The reader looks up the original `defs` only once per
+paint and only when a stop needs it. The [guest test](../../crates/inuit-abi/tests/inauguration-svg-guest.rs)
+compares all 2,401 combinations of seven declarations across four levels.
 
 ### Reader identity
 

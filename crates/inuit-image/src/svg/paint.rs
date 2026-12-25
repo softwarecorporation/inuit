@@ -185,9 +185,29 @@ impl Paint {
             .try_reserve_exact(gradient.children.len())
             .map_err(|_| FULL)?;
         let mut offset: f64 = 0.;
+        let mut ancestors = None;
         for stop in gradient.children.iter().filter(|n| n.name == "stop") {
             offset = offset.max(opacity(stop.attr("offset").unwrap_or("0"))?);
-            let mut c = colour(property(stop, "stop-color").unwrap_or("black"))?;
+            let mut ink = property(stop, "stop-color").unwrap_or("black");
+            if ink.eq_ignore_ascii_case("currentColor") {
+                let [parent, defs, root] = *ancestors.get_or_insert_with(|| {
+                    let defs = scene.root.children.iter().find(|n| {
+                        n.name == "defs" && n.children.iter().any(|g| core::ptr::eq(g, gradient))
+                    });
+                    [
+                        property(gradient, "color").unwrap_or_default(),
+                        defs.and_then(|n| property(n, "color")).unwrap_or_default(),
+                        property(&scene.root, "color").unwrap_or_default(),
+                    ]
+                });
+                ink = inuit_inaug::svg_color([
+                    property(stop, "color").unwrap_or_default(),
+                    parent,
+                    defs,
+                    root,
+                ]);
+            }
+            let mut c = colour(ink)?;
             c[3] =
                 (c[3] as f64 * opacity(property(stop, "stop-opacity").unwrap_or("1"))? + 0.5) as u8;
             stops.push(SvgStop { offset, rgba: c });

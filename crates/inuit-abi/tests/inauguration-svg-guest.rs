@@ -186,5 +186,23 @@ fn picture_and_glyph_viewports_match_across_targets() {
         }
         rows.extend(expected);
     }
-    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows].into_iter());
+    let mut colors = b"INUITCG1".to_vec();
+    colors.extend(47u32.to_le_bytes());
+    let choices = ["", "InHeRiT", "unset", "initial", "currentColor", "#123456", "green"];
+    colors.extend((choices.len() as u32).pow(4).to_le_bytes());
+    for mut code in 0..choices.len().pow(4) {
+        let values = core::array::from_fn(|_| {
+            let value = choices[code % choices.len()];
+            code /= choices.len();
+            colors.push(value.len() as u8);
+            colors.extend(value.as_bytes());
+            value
+        });
+        choose(Way::Rust);
+        let expected = inuit_inaug::svg_color(values);
+        choose(Way::Built);
+        assert_eq!(inuit_inaug::svg_color(values), expected, "{values:?}");
+        colors.push(values.iter().position(|&s| s == expected).unwrap_or(4) as u8);
+    }
+    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors].into_iter());
 }

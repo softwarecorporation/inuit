@@ -5,6 +5,34 @@ fn coordinate(bits: Int) -> Float { return f64_from_bits(bits); }
 
 struct Affine { Float a; Float b; Float c; Float d; Float x; Float y }
 
+fn svg-keyword(text: Int, word: Int, size: Int) -> Bool {
+  let i = 0;
+  while i < size {
+    if (load8(text + i) | 32) != load8(word + i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// Resolve currentColor at the declaration, never at the referring shape.
+// Each pointer/length pair is a trimmed color, from stop back to svg.
+fn inuit-svg-color(declarations: Int, words: Int) -> Int {
+  let level = 0;
+  while level < 4 {
+    let text = declarations[level * 2];
+    let size = declarations[level * 2 + 1];
+    // The shared keyword table contains inherit, unset, initial, currentcolor.
+    if size == 0 || (size == 7 && svg-keyword(text, words, 7)) || (size == 5 && svg-keyword(text, words + 7, 5)) {
+      level = level + 1;
+    } else {
+      if size == 7 && svg-keyword(text, words + 12, 7) { return 4; }
+      if size == 12 && svg-keyword(text, words + 19, 12) { return 4; }
+      return level;
+    }
+  }
+  return 4;
+}
+
 // Nearest declaration wins independently for stops, units, transform, spread
 // and the four axis coordinates. Stops always come from one definition.
 fn inuit-svg-inherit(chain: Int, count: Int, sources: Int) -> void {

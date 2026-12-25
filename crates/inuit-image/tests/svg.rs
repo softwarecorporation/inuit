@@ -203,6 +203,31 @@ fn gradient_spread_on_both_sides_of_the_axis() {
 }
 
 #[test]
+fn borrowed_stops_use_the_colour_where_they_were_declared() {
+    for (root, defs, gradient, stop, expected) in [
+        ("", "", "", "", [0, 0, 0, 255]),
+        ("color='red'", "", "", "", [255, 0, 0, 255]),
+        ("color='red'", "color='blue'", "", "", [0, 0, 255, 255]),
+        ("", "color='blue'", "color='lime'", "", [0, 255, 0, 255]),
+        (
+            "",
+            "",
+            "color='lime'",
+            "style='color:purple;stop-opacity:0.5'",
+            [128, 0, 128, 128],
+        ),
+    ] {
+        let svg = format!(
+            "<svg width='1' height='1' {root}><defs {defs}>
+            <linearGradient id='base' {gradient}><stop stop-color='currentColor' {stop}/></linearGradient>
+            </defs><defs color='yellow'><radialGradient id='ink' color='orange' href='#base'/></defs>
+            <rect width='1' height='1' color='cyan' fill='url(#ink)'/></svg>"
+        );
+        assert_eq!(decode(svg.as_bytes()).unwrap().pixels, expected, "{svg}");
+    }
+}
+
+#[test]
 fn gradient_templates_inherit_individual_attributes_and_whole_stop_lists() {
     let render = |defs: &str| {
         let svg = format!(

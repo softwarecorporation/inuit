@@ -170,7 +170,7 @@ static const char *functions[] = {
     "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow",
     "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read", "inuit-svg-view",
     "inuit-svg-compose", "inuit-svg-gradient", "inuit-svg-spread", "inuit-svg-inherit",
-    "inuit-svg-stop", "inuit-svg-row", "inuit-base64"
+    "inuit-svg-stop", "inuit-svg-row", "inuit-base64", "inuit-svg-color"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -2182,7 +2182,23 @@ static int base64_cases(Span object, Span cases, uint32_t count) {
 }
 
 enum { SVG_VIEW = 39, SVG_COMPOSE = 40, SVG_GRADIENT = 41, SVG_SPREAD = 42,
-       SVG_INHERIT = 43, SVG_STOP = 44, SVG_ROW = 45 };
+       SVG_INHERIT = 43, SVG_STOP = 44, SVG_ROW = 45, SVG_COLOR = 47 };
+static int svg_colors(Span object, Span cases, uint32_t count) {
+    Word (*resolve)(const Word *, const char *) = load(object, functions[SVG_COLOR]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word spans[8];
+        for (int j = 0; j < 8; j += 2) {
+            spans[j + 1] = *take(&cases, 1);
+            spans[j] = (uintptr_t)take(&cases, spans[j + 1]);
+        }
+        if (resolve(spans, "inheritunsetinitialcurrentcolor") != *take(&cases, 1)) ++differed;
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SVG_COLOR, differed);
+    return differed ? 1 : 0;
+}
+
 static int svg_rows(Span object, Span cases, uint32_t count) {
     void (*paint)(void *, Word *, Word, Word) = load(object, functions[SVG_ROW]);
     uint32_t differed = 0;
@@ -2369,6 +2385,7 @@ int main(int argc, char **argv) {
     if (kind == SVG_INHERIT) return inherit_cases(read_file(argv[1]), cases, count);
     if (kind == SVG_STOP) return stop_cases(read_file(argv[1]), cases, count);
     if (kind == SVG_ROW) return svg_rows(read_file(argv[1]), cases, count);
+    if (kind == SVG_COLOR) return svg_colors(read_file(argv[1]), cases, count);
     if (kind == BASE64) return base64_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {

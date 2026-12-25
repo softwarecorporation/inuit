@@ -7,6 +7,29 @@ pub enum SvgFit {
     Stretch,
 }
 
+/// Resolve stop, gradient, defs and root colors in declaration order.
+pub fn svg_color(values: [&str; 4]) -> &str {
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-color"]
+            fn resolve(values: *const [usize; 2], words: *const u8) -> usize;
+        }
+        let spans = values.map(|s| [s.as_ptr() as usize, s.len()]);
+        let words = b"inheritunsetinitialcurrentcolor";
+        // SAFETY: all four spans and the keyword table live through the call.
+        let index = unsafe { resolve(spans.as_ptr(), words.as_ptr()) };
+        return values.get(index).copied().unwrap_or("black");
+    }
+    values
+        .into_iter()
+        .find(|s| {
+            !s.is_empty() && !s.eq_ignore_ascii_case("inherit") && !s.eq_ignore_ascii_case("unset")
+        })
+        .filter(|s| !s.eq_ignore_ascii_case("initial") && !s.eq_ignore_ascii_case("currentColor"))
+        .unwrap_or("black")
+}
+
 /// Each row holds the gradient kind and a mask of declared fields, nearest first.
 /// Missing fields read from the original gradient, which supplies the defaults.
 pub fn svg_inherit(chain: &[[u8; 2]]) -> [u8; 8] {

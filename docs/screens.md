@@ -72,6 +72,9 @@ including text, scripts, filters, and external images.
   and attributes. Local stops replace the whole list. Each attribute can
   override its own default. Inuit follows up to 64 definitions including
   the first, stops at cycles or missing IDs and never loads external files.
+  A stop with `stop-color="currentColor"` uses the nearest `color` on the
+  stop, its original gradient, its `defs` or the root `svg`, defaulting to
+  black. Borrowing stops does not recolor them.
 
 ## React input
 
