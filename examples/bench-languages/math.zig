@@ -1,9 +1,5 @@
 pub fn sqrt(v: f32) f32 {
-    if (!(v > 0)) return 0;
-    const bits: u32 = @bitCast(v);
-    var g: f32 = @bitCast((bits >> 1) +% 0x1fbd1df5);
-    inline for (0..3) |_| g = (g + v / g) * 0.5;
-    return g;
+    return if (v > 0) @sqrt(v) else 0;
 }
 
 pub fn distance(px: f32, py: f32, rect: [4]f32, radii: [4]f32) f32 {

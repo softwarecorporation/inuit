@@ -1,39 +1,42 @@
 # Benchmarks of languages on Inuit’s work
 
-**Short run, provisional timings: 3 rounds at 1% of the full workload.** Machine load: ` 3:39  up 13 days,  4:07, 2 users, load averages: 14.26 23.88 25.12`.
+**Short run, provisional timings: 3 rounds at 1% of the full workload.** Machine load: ` 1:57  up 16 days,  2:25, 1 user, load averages: 23.28 26.10 27.04`.
 Every comparison with Rust gave **zero differences**. Each cell gives the
 shortest elapsed time and that time divided by Rust’s
 shortest time. A ratio below 1 means less time. A dash means no measurement.
 
 | Work | Rust | Zig | Inauguration |
 | --- | ---: | ---: | ---: |
-| Companion data × 100 | 0.10 ms (1.00×) | 0.04 ms (0.37×) | 0.19 ms (1.95×) |
-| Field edit × 1000 | 0.05 ms (1.00×) | 0.01 ms (0.25×) | 0.08 ms (1.41×) |
-| 1,000 springs × 1000 moments | 25.49 ms (1.00×) | 23.36 ms (0.92×) | 303.17 ms (11.89×) |
-| 100000 points | 2.47 ms (1.00×) | 2.31 ms (0.93×) | 32.45 ms (13.13×) |
-| Six rectangles × 1 | 0.81 ms (1.00×) | 0.26 ms (0.32×) | 7.06 ms (8.69×) |
-| Whole companion × 1 | 1.00 ms (1.00×) | 0.42 ms (0.42×) | 7.91 ms (7.92×) |
-| 37-node layout × 1 | 0.02 ms (1.00×) | — No layout port | 0.02 ms (0.88×) |
+| Companion data × 100 | 0.13 ms (1.00×) | 0.05 ms (0.38×) | 0.15 ms (1.10×) |
+| Field edit × 1000 | 0.05 ms (1.00×) | 0.02 ms (0.35×) | 0.09 ms (1.64×) |
+| 1,000 springs × 1000 moments | 38.14 ms (1.00×) | 33.26 ms (0.87×) | 406.92 ms (10.67×) |
+| 100000 points | 2.91 ms (1.00×) | 2.25 ms (0.77×) | 32.77 ms (11.26×) |
+| Six rectangles × 1 | 0.92 ms (1.00×) | 0.28 ms (0.31×) | 7.38 ms (7.98×) |
+| Whole companion × 1 | 1.48 ms (1.00×) | 0.45 ms (0.30×) | 8.76 ms (5.90×) |
+| 37-node layout × 1 | 0.04 ms (1.00×) | — No layout port | 0.03 ms (0.88×) |
 
 ## What ran and what matched
 
 - **Points.** `inuit-soft` computes distance and coverage for up to ten million
   points near or inside 1,024 rounded rectangles. The check compares the
-  32 bits of each distance and the integer coverage together.
+  32 bits of each distance and the integer coverage together. Rust uses
+  `libm::sqrtf`, Zig uses `@sqrt` and Inauguration uses `inuit-math-sqrt`
+  from `inaug/scene/math.in`. All three round the root to `f32` before
+  subtracting the radius. The painters share these distance functions.
 - **Painting.** All three CPU painters replay the six rectangles alone, then
-  all 253 records in drawing order with a 256 × 256 byte mask atlas
+  all 242 records in drawing order with a 256 × 256 byte mask atlas
   (pages: 1). Each pass starts with the opaque background. The check compares
-  all 780 × 1688 pixels after each batch. Glyphs change 35270 pixels.
-  These companion measurements used a previous fixture with Geist Regular
-  at scale 2. No font work runs inside the paint timer.
-- **Data.** Each call parsed that fixture's JSON and read the bindings for
-  headings, repeated rows and text.
-  These timings cover the old 309-byte output. Only Rust used `inuit-core`’s
-  general JSON parser then. Both ports read compact unescaped strings and
-  copied decimal digits directly. The current 300-byte benchmark calls the
-  same parser from Rust and Inauguration on every timed iteration. `data.in`
-  selects fields, traverses arrays and assembles actions through bindings.
-  Zig still uses its compact reader. The table predates this change.
+  all 780 × 1688 pixels after each batch. Glyphs change 32259 pixels.
+  The records and masks come from `CompanionScreen.inui`, `context.json`
+  and Geist Regular at scale 2. No font work runs inside the paint timer.
+- **Data.** Each call parses the companion JSON, looks up four headings,
+  the five `choose:` actions, labels and tags, then the log caption and text.
+  The check compares 300 bytes per call. Rust and Inauguration each call
+  `inuit-core`’s JSON parser inside the timer with a fresh 4 KiB arena.
+  `data.in` selects fields, traverses arrays and assembles actions through
+  bindings for JSON access, number formatting and bounded output. Zig reads
+  compact unescaped strings and copies decimal digits directly. This compares
+  whole binding workloads, not three independent parsers or View IR parsing.
 - **Editing.** Replace the selection `文` in `A文Z` with `é界`, move left
   twice and right once, then delete backward and forward. The check compares
   all three UTF-8 text snapshots and six caret byte offsets per trace against
@@ -78,7 +81,7 @@ Use `--extract` to regenerate the frozen inputs before a run. The driver
 rotates which language starts each round for each workload. It prints
 every time, the median and range, and writes this report only after all
 checks pass. The build uses `rustc 1.98.1 (48a229cea 2026-09-01)` (release, native CPU, fat LTO, one
-codegen unit), Zig `0.17.0` (`ReleaseFast`, LLVM, native CPU) and `in 0.9.322`
+codegen unit), Zig `0.17.0` (`ReleaseFast`, LLVM, native CPU) and `in 0.9.323`
 (`native`, `aarch64-apple-darwin`, `static-lib`, `lean`).
 
 The native compiler now emits the loads and stores itself. Earlier runs

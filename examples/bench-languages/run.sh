@@ -22,7 +22,7 @@ if [ "${1:-}" = --extract ]; then
     build cargo run --locked --offline -j 2 --features inuit-crepus --bin extract
     exit
 fi
-cat points.in paint.in > "$BENCH_NATIVE/paint.in"
+cat ../../inaug/scene/math.in points.in paint.in > "$BENCH_NATIVE/paint.in"
 for part in edit data springs paint layout; do
     source="$part.in"
     if [ "$part" = paint ]; then source="$BENCH_NATIVE/paint.in"; fi

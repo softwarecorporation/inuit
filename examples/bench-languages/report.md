@@ -13,7 +13,10 @@ shortest time. A ratio below 1 means less time. A dash means no measurement.
 
 - **Points.** `inuit-soft` computes distance and coverage for up to ten million
   points near or inside 1,024 rounded rectangles. The check compares the
-  32 bits of each distance and the integer coverage together.
+  32 bits of each distance and the integer coverage together. Rust uses
+  `libm::sqrtf`, Zig uses `@sqrt` and Inauguration uses `inuit-math-sqrt`
+  from `inaug/scene/math.in`. All three round the root to `f32` before
+  subtracting the radius. The painters share these distance functions.
 - **Painting.** All three CPU painters replay the six rectangles alone, then
   all {records} records in drawing order with a 256 × 256 byte mask atlas
   (pages: {pages}). Each pass starts with the opaque background. The check compares
