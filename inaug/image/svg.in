@@ -26,11 +26,11 @@ fn inuit-svg-properties(text: Int, size: Int, keys: Int, count: Int, important: 
   let priority = 0;
   let i = 0;
   while i < size {
-    while i < size && css-space(load8(text + i)) { i = i + 1; }
+    while i < size && load8(text + i) <= 32 && css-space(load8(text + i)) { i = i + 1; }
     let start = i;
     while i < size && load8(text + i) != 58 && load8(text + i) != 59 { i = i + 1; }
     let end = i;
-    while end > start && css-space(load8(text + end - 1)) { end = end - 1; }
+    while end > start && load8(text + end - 1) <= 32 && css-space(load8(text + end - 1)) { end = end - 1; }
     if i < size && load8(text + i) == 58 {
       i = i + 1;
       let value = i;
@@ -41,8 +41,8 @@ fn inuit-svg-properties(text: Int, size: Int, keys: Int, count: Int, important: 
       }
       if slot < count {
         let limit = i;
-        while value < limit && css-space(load8(text + value)) { value = value + 1; }
-        while limit > value && css-space(load8(text + limit - 1)) { limit = limit - 1; }
+        while value < limit && load8(text + value) <= 32 && css-space(load8(text + value)) { value = value + 1; }
+        while limit > value && load8(text + limit - 1) <= 32 && css-space(load8(text + limit - 1)) { limit = limit - 1; }
         let marked = false;
         if limit - value >= 10 && svg-keyword(text + limit - 9, important, 9) {
           let bang = limit - 9;
