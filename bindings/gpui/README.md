@@ -28,7 +28,7 @@ Click-only views without tracked handles or key listeners keep Inuit's native bu
 
 The adapter translates single printable ASCII characters, navigation and editing keys, and command chords supplied by Inuit. Modifier information depends on the native backend. Key-up, physical key codes, IME and non-ASCII text input are unsupported.
 
-Each auto-repeat delivers another key-down with `KeyDownEvent.is_held` set to `false`. This matches GPUI 0.2.2 on X11: for both `q` and Down, the initial press, eight repeats and the press after release all reported `false`. The adapter uses this behavior on all hosts. Other upstream backends have not been verified.
+Each auto-repeat delivers another key-down. As in GPUI 0.2.2, `KeyDownEvent.is_held` is `true` for Wayland timer repeats and `false` for X11 repeats. Initial presses and presses after release report `false`. Other hosts still report `false`; their upstream behavior has not been verified.
 
 Text and listener changes retain the screen. Changing styles, IDs or children replaces the document and resets Inuit control focus and pointer state. If pointer focus triggers that replacement, the binding restores a held press only when the same button ID is still under the pointer. A tap also cancels if focusing the button moves it away from the pointer. The native window, font, glyph cache and explicit focus handle stay in place. Only a matching `track_focus` in the current view receives keys. Static views and PNG output render once.
 

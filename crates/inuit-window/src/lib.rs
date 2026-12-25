@@ -166,6 +166,11 @@ pub struct Control {
 
 /// What a program does when its window needs a frame.
 pub trait Frames {
+    /// Called once when the Linux host selects Wayland, before keyboard input.
+    /// Repeats on this backend come from a client timer, not server key presses.
+    #[cfg(target_os = "linux")]
+    fn wayland_keyboard(&mut self) {}
+
     /// Called immediately before `frame` on macOS, after acquiring a drawable.
     /// Retarget at `now`, sample at `target`, and keep requesting frames via
     /// `needs_frame` while the sample is moving.

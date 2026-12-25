@@ -68,6 +68,7 @@ pub(super) struct Live<T> {
     clicks: HashMap<String, Click>,
     keys: Keys,
     shift: bool,
+    wayland: bool,
     events: Rc<RefCell<Vec<String>>>,
 }
 
@@ -99,6 +100,7 @@ impl<T: Render> Live<T> {
             clicks: scene.clicks,
             keys: scene.keys,
             shift: false,
+            wayland: false,
             events,
         })
     }
@@ -161,12 +163,29 @@ impl<T: Render> Live<T> {
 }
 
 impl<T: Render> Frames for Live<T> {
+    #[cfg(target_os = "linux")]
+    fn wayland_keyboard(&mut self) {
+        self.wayland = true;
+    }
+
     fn frame(
         &mut self,
         width: f32,
         height: f32,
         scale: f32,
         input: &[Input],
+        draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
+    ) -> Result<(), String> {
+        self.frame_with_repeats(width, height, scale, input, &[], draw)
+    }
+
+    fn frame_with_repeats(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale: f32,
+        input: &[Input],
+        repeats: &[usize],
         draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
     ) -> Result<(), String> {
         let viewport = size(px(width), px(height));
@@ -179,7 +198,12 @@ impl<T: Render> Frames for Live<T> {
         }
         let mut start = 0;
         for (i, item) in input.iter().enumerate() {
-            let event = KeyDownEvent::from_input(item, &mut self.shift);
+            let mut event = KeyDownEvent::from_input(item, &mut self.shift);
+            if self.wayland
+                && let Some(key) = &mut event
+            {
+                key.is_held = repeats.binary_search(&i).is_ok();
+            }
             if event.is_none() && !matches!(item, Input::PressDown(..) | Input::Tap(..)) {
                 continue;
             }
@@ -522,7 +546,9 @@ mod tests {
                             .on_key_down(cx.listener(move |board, event: &KeyDownEvent, _, cx| {
                                 assert!(!initial);
                                 assert!(event.keystroke.modifiers.shift);
-                                assert!(!event.is_held);
+                                if event.is_held {
+                                    board.log.push('*');
+                                }
                                 board.log.push_str(&event.keystroke.key);
                                 cx.stop_propagation();
                             })),
@@ -591,6 +617,14 @@ mod tests {
         live.frame_with_repeats(100., 100., 1., &mixed, &[2, 4], &mut |_| {})
             .unwrap();
         assert_eq!(live.view.0.borrow().log, "downdownxx");
+        #[cfg(target_os = "linux")]
+        {
+            live.wayland_keyboard();
+            live.view.0.borrow_mut().log.clear();
+            live.frame_with_repeats(100., 100., 1., &mixed, &[2, 4], &mut |_| {})
+                .unwrap();
+            assert_eq!(live.view.0.borrow().log, "down*down*xx");
+        }
 
         // A press focuses before release. Releasing elsewhere cancels only
         // the click. The second div has neither an id nor a click handler.

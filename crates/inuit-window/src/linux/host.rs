@@ -12,7 +12,7 @@ pub struct Options {
 pub fn show(options: Options, mut frames: Box<dyn Frames>) -> Result<(), String> {
     let size = (options.size.0.round() as u32, options.size.1.round() as u32);
     extent(size, 1.).map_err(|e| e.to_string())?;
-    let host = Host {
+    let mut host = Host {
         size,
         title: options.title,
         input: Vec::new(),
@@ -22,6 +22,7 @@ pub fn show(options: Options, mut frames: Box<dyn Frames>) -> Result<(), String>
         gpu: inuit_gpu::Renderer::for_desktop(),
     };
     if let Some(display) = std::env::var_os("WAYLAND_DISPLAY") {
+        host.frames.wayland_keyboard();
         super::wayland::run(host, display).map_err(|e| format!("Wayland: {e}"))
     } else {
         super::x11::run(host).map_err(|e| format!("X11: {e}"))
