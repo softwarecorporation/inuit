@@ -3077,8 +3077,12 @@ bytes of caller storage, including the replacement index. Stiffness, half
 damping, root gap and elapsed time must all match. Each property still uses
 its own position, velocity and target. Nothing survives the frame. The guest
 calls the sampler twice per valid trace point and guards the frame and result.
-Individual `Store::sample` calls and retargets keep their Rust clock checks
-and call `inuit-spring-value` only during motion.
+Individual `Store::sample` calls keep their Rust clock checks and call
+`inuit-spring-value` only during motion. `Store::set_target` passes the old
+and proposed segments to `inuit-spring-retarget`. The solver names each
+loaded word before converting its bits, avoiding a function call per word.
+It compares curve coefficients only when target and duration match. It still
+samples a moving segment at the event time before deciding to keep it.
 
 Nine alternating Mac release runs measured CPU time for `present` and a
 checksum of every node position, excluding paint and display. With 32 stacks

@@ -242,43 +242,45 @@ fn spring-apply(start-value: Int, start-velocity: Int, target: Int, stiffness: I
   return 1;
 }
 
-struct SpringGoal { Float target; Float stiffness; Float damping; Float gap; Float seconds }
-
-// The pinned Apple backend needs a typed Int between indexing and conversion.
-fn spring-number(word: Int) -> Float { return f64_from_bits(word); }
-
 // Both records use the segment ABI. The proposed start is unknown until
 // we sample the old trajectory at the event, not at the predicted frame.
 fn inuit-spring-retarget(segment: Int, proposed: Int, curves: Int, out: Int) -> Int {
-  let old = SpringGoal {
-    target: spring-number(segment[2]), stiffness: spring-number(segment[3]),
-    damping: spring-number(segment[4]), gap: spring-number(segment[5]), seconds: spring-number(segment[6])
-  };
-  let next = SpringGoal {
-    target: spring-number(proposed[2]), stiffness: spring-number(proposed[3]),
-    damping: spring-number(proposed[4]), gap: spring-number(proposed[5]), seconds: spring-number(proposed[6])
-  };
-  let time = spring-number(proposed[7]);
-  let since = spring-number(segment[7]);
-  if spring-power(next.target.to_bits()) == 2047 { return 3; }
-  if spring-power(time.to_bits()) == 2047 { return 2; }
-  let same_curve = old.stiffness == next.stiffness && old.damping == next.damping && old.gap == next.gap;
-  let same = old.target == next.target && old.seconds == next.seconds && same_curve;
+  // Name loaded words before converting them, as in spring-apply. Compare
+  // as floats so that the two signs of zero still describe the same goal.
+  let target = proposed[2];
+  let clock = proposed[7];
+  if spring-power(target) == 2047 { return 3; }
+  if spring-power(clock) == 2047 { return 2; }
+  let time = f64_from_bits(clock);
+  let since = segment[7];
+  let old-target = segment[2];
+  let old-seconds = segment[6];
+  let seconds = proposed[6];
+  let same = f64_from_bits(old-target) == f64_from_bits(target) && f64_from_bits(old-seconds) == f64_from_bits(seconds);
+  if same {
+    let old-k = segment[3];
+    let old-a = segment[4];
+    let old-b = segment[5];
+    let k = proposed[3];
+    let a = proposed[4];
+    let b = proposed[5];
+    same = f64_from_bits(old-k) == f64_from_bits(k) && f64_from_bits(old-a) == f64_from_bits(a) && f64_from_bits(old-b) == f64_from_bits(b);
+  }
   // No sampling or cache access on a settled rebuild. An equal target
   // alone doesn't imply rest: a reversal may carry nonzero velocity.
-  if time >= since + old.seconds {
+  if time >= f64_from_bits(since) + f64_from_bits(old-seconds) {
     if same { return 0; }
-    out[0] = old.target.to_bits();
+    out[0] = old-target;
     out[1] = 0;
   } else {
     // The sampler also handles stationary segments before their deadline.
-    if inuit-spring-sample(segment, time.to_bits(), curves, out) == 0 { return 2; }
+    if inuit-spring-sample(segment, clock, curves, out) == 0 { return 2; }
     let position = out[0];
     let velocity = out[1];
     if spring-power(position) == 2047 || spring-power(velocity) == 2047 { return 3; }
     if same { return 0; }
   }
-  if next.seconds > 0.0 && time + next.seconds == time { return 2; }
+  if f64_from_bits(seconds) > 0.0 && time + f64_from_bits(seconds) == time { return 2; }
   return 1;
 }
 
@@ -286,9 +288,11 @@ fn inuit-spring-retarget(segment: Int, proposed: Int, curves: Int, out: Int) -> 
 // and the time the goal changed. Sampling never advances the segment.
 fn inuit-spring-sample(segment: Int, clock: Int, frame: Int, out: Int) -> Int {
   let time = f64_from_bits(clock);
-  let since = spring-number(segment[7]);
+  let since-word = segment[7];
+  let since = f64_from_bits(since-word);
   if spring-power(clock) == 2047 || time < since { return 0; }
-  let seconds = spring-number(segment[6]);
+  let seconds-word = segment[6];
+  let seconds = f64_from_bits(seconds-word);
   let start = segment[0];
   let velocity = segment[1];
   let goal = segment[2];
